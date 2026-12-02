@@ -185,17 +185,6 @@ bool has_toast(Px4AppShell& shell, const std::string& title)
     return false;
 }
 
-size_t count_entries(const std::string& dir)
-{
-    size_t n = 0;
-    for (const auto& e : fs::directory_iterator(dir))
-    {
-        (void)e;
-        ++n;
-    }
-    return n;
-}
-
 // Opens `log` in `shell` and leaves one manual group: vehicle_attitude.roll.
 void plot_attitude_only(Px4AppShell& shell, const std::string& log)
 {

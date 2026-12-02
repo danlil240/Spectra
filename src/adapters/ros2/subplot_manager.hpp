@@ -675,6 +675,7 @@ class SubplotManager
     double                  prune_buffer_s_         = DEFAULT_PRUNE_BUFFER_S;
     bool                    pruning_enabled_        = true;
     bool                    x_links_enabled_        = true;
+    bool                    plot_theme_applied_     = false;   // apply_plot_theme() has run
     size_t                  auto_fit_samples_       = AUTO_FIT_SAMPLES;
 
     // Shared time origin across all slots.

@@ -193,6 +193,7 @@ void SubplotManager::apply_plot_theme()
 {
     if (!figure_)
         return;
+    plot_theme_applied_ = true;
 
     auto& style              = figure_->style();
     style.margin_left        = 52.0f;
@@ -1590,7 +1591,9 @@ bool SubplotManager::set_grid_size(int rows, int cols)
         slots_.back().axes->presented_buffer(static_cast<float>(scroll_window_s_));
     }
 
-    apply_plot_theme();
+    // Before the first draw there may be no theme yet; the shell applies it then.
+    if (plot_theme_applied_)
+        apply_plot_theme();
     rebuild_x_links();
     return true;
 }

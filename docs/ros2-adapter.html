@@ -6,7 +6,7 @@
     <title>ROS2 Adapter | Spectra Docs</title>
     <meta
       name="description"
-      content="Spectra ROS2 Adapter — GPU-accelerated topic monitoring, live plotting, bag playback, TF tree, node graph, parameter editor, service caller, CSV export, and more."
+      content="Spectra ROS2 Adapter — GPU-accelerated topic monitoring, live plotting, bag playback, TF tree, node graph, parameter editor, headless CSV export, and more."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -190,8 +190,8 @@
         <p class="lead">
           GPU-accelerated ROS2 visualization, debugging, and analysis.
           Replaces <code>rqt</code> with a single Vulkan-powered tool — topic
-          monitor, live plotter, bag player/recorder, TF tree, node graph,
-          parameter editor, service caller, and more.
+          monitor, live plotter, bag player, TF tree, node graph,
+          parameter editor, and more.
         </p>
         <div class="hero-cta" style="margin-top:1.4rem">
           <a class="btn btn-primary" href="#quick-start">Quick Start</a>
@@ -216,7 +216,7 @@
               <li><a href="#panels">Panel Overview</a></li>
               <li><a href="#live-plotting">Live Plotting</a></li>
               <li><a href="#expressions">Expression Fields</a></li>
-              <li><a href="#bag-tools">Bag Player &amp; Recorder</a></li>
+              <li><a href="#bag-tools">Bag Player</a></li>
               <li><a href="#node-graph">Node Graph</a></li>
               <li><a href="#tf-tree">TF Tree Viewer</a></li>
               <li><a href="#param-editor">Parameter Editor</a></li>
@@ -452,7 +452,7 @@
               <ul>
                 <li>Field → <code>LineSeries</code> bridge per subscribed path</li>
                 <li>Drag numeric field from echo panel to axes</li>
-                <li>Right-click: "Plot in new window / current axes / new subplot"</li>
+                <li>Right-click: "Plot in current axes / new subplot"</li>
                 <li>Auto-scroll time window (1 s – 3 600 s, default 30 s)</li>
                 <li>Pan/zoom pauses auto-scroll; Home resumes</li>
                 <li>Memory indicator + automatic data pruning</li>
@@ -462,14 +462,13 @@
 
             <article class="card">
               <p class="phase-label">Phase D</p>
-              <h3>Bag Player &amp; Recorder</h3>
+              <h3>Bag Player</h3>
               <ul>
                 <li>Open <code>.db3</code> / <code>.mcap</code> bags</li>
                 <li>Transport: play / pause / stop / step / loop</li>
                 <li>Rate control: 0.1× – 10×</li>
                 <li>Scrub bar reuses Spectra TimelineEditor</li>
                 <li>Topic activity bands visualized on timeline</li>
-                <li>Bag recorder: start/stop, auto-split by size/duration</li>
                 <li>Bag info panel: metadata, topic table, drag-and-drop open</li>
               </ul>
             </article>
@@ -512,6 +511,7 @@
             <article class="card">
               <p class="phase-label">Phase F</p>
               <h3>Service Caller</h3>
+              <p><strong>Service calls are not functional in this release.</strong></p>
               <ul>
                 <li>List all available services with type display</li>
                 <li>Auto-generated request form from introspection</li>
@@ -526,9 +526,6 @@
               <p class="phase-label">Phase E</p>
               <h3>Export Tools</h3>
               <ul>
-                <li>CSV export: ROS timestamps + field columns</li>
-                <li>Configurable separator, precision, range</li>
-                <li>Clipboard copy as TSV (Ctrl+C on plot)</li>
                 <li>Screenshot (Ctrl+Shift+S) → PNG with timestamp name</li>
                 <li>Video recording via existing Spectra RecordingSession</li>
               </ul>
@@ -537,6 +534,7 @@
             <article class="card">
               <p class="phase-label">Phase C</p>
               <h3>Expression Fields</h3>
+              <p><strong>Expression plots are not functional in this release.</strong></p>
               <ul>
                 <li>Computed topic streams: <code>sqrt($imu.accel.x^2 + ...)</code></li>
                 <li>Operators: <code>+ − * / ^ sqrt abs sin cos atan2 log exp</code></li>
@@ -573,7 +571,7 @@
                 Alternatively, use the <strong>CLI</strong>:
               </p>
               <div class="cmd-block" style="margin-top:0.5rem">
-                ./spectra-ros --topics /imu/data.linear_acceleration.x,/imu/data.angular_velocity.z
+                ./spectra-ros --topics /imu/data:linear_acceleration.x /imu/data:angular_velocity.z
               </div>
             </article>
 
@@ -596,7 +594,6 @@
               <p>
                 Add subplots from the toolbar (<strong>+</strong> button) or
                 by dragging fields to an empty area below existing plots.
-                Each row/column is configurable via the layout dropdown.
               </p>
               <ul>
                 <li>Shared X axis via <code>AxisLinkManager</code></li>
@@ -628,6 +625,7 @@
       <section class="section" id="expressions">
         <div class="container">
           <h2>Expression Fields</h2>
+          <p><strong>Not functional in this release:</strong> expressions compile but plot nothing, and the editor panel is hidden.</p>
           <p class="section-intro">
             Create computed data streams by combining raw topic fields with
             math expressions. Expressions are evaluated per-sample on the
@@ -677,7 +675,7 @@
       <!-- BAG TOOLS -->
       <section class="section" id="bag-tools">
         <div class="container">
-          <h2>Bag Player &amp; Recorder</h2>
+          <h2>Bag Player</h2>
           <p class="section-intro">
             Rosbag2 features are gated behind <code>-DSPECTRA_ROS2_BAG=ON</code>.
             Both <code>.db3</code> (SQLite) and <code>.mcap</code> formats are
@@ -690,8 +688,6 @@
               <ul>
                 <li>CLI: <code>./spectra-ros --bag /path/to/file.db3</code></li>
                 <li>Drag-and-drop a <code>.db3</code> / <code>.mcap</code> file onto the window</li>
-                <li>File → Open Bag… menu</li>
-                <li>Recent bags list in the Bag Info panel</li>
               </ul>
               <p style="margin-top:0.75rem">
                 The Bag Info panel shows metadata (duration, topic count, message
@@ -703,7 +699,7 @@
             <article class="card">
               <h3>Transport Controls</h3>
               <ul>
-                <li><strong>Play / Pause</strong> — Space bar</li>
+                <li><strong>Play / Pause</strong> — Bag Playback panel</li>
                 <li><strong>Stop</strong> — resets to beginning</li>
                 <li><strong>Step forward / back</strong> — one message at a time</li>
                 <li><strong>Seek</strong> — click the scrub bar or drag the playhead</li>
@@ -714,21 +710,6 @@
                 The scrub bar reuses Spectra's TimelineEditor with per-topic
                 activity bands showing when each topic has messages.
               </p>
-            </article>
-
-            <article class="card">
-              <h3>Bag Recorder</h3>
-              <p>
-                Record live topics to a new bag file from within Spectra.
-                The recorder panel lets you select topics, output path, format,
-                and auto-split thresholds.
-              </p>
-              <ul>
-                <li>Start / stop recording from toolbar or keyboard shortcut</li>
-                <li>Red indicator dot while recording is active</li>
-                <li>Auto-split by file size (MB) or duration (seconds)</li>
-                <li>Output format: <code>.db3</code> or <code>.mcap</code></li>
-              </ul>
             </article>
 
             <article class="card">
@@ -885,6 +866,7 @@
       <section class="section" id="service-caller">
         <div class="container">
           <h2>Service Caller</h2>
+          <p><strong>Not functional in this release:</strong> the request form is shown, but calls are not sent.</p>
           <p class="section-intro">
             List, introspect, and call any ROS2 service from a generated UI form
             — no code required.
@@ -918,25 +900,6 @@
         <div class="container">
           <h2>Export Tools</h2>
           <div class="feature-grid">
-            <article class="card">
-              <h3>CSV Export</h3>
-              <ul>
-                <li>Exports all plotted series to a CSV file</li>
-                <li>Columns: <code>timestamp_sec</code>, <code>timestamp_nsec</code>, <code>wall_clock</code>, field values</li>
-                <li>Configurable separator (<code>,</code> <code;>;</code> <code>\t</code>) and decimal precision</li>
-                <li>Export visible range or full history</li>
-                <li>File dialog via <strong>File → Export CSV…</strong></li>
-              </ul>
-            </article>
-            <article class="card">
-              <h3>Clipboard Copy</h3>
-              <ul>
-                <li><strong>Ctrl+C</strong> on the plot copies selected range as TSV</li>
-                <li>Header row: timestamp columns + series names</li>
-                <li>Union-aligned rows; missing values filled with empty cells</li>
-                <li>Paste directly into Excel, LibreOffice, or Python</li>
-              </ul>
-            </article>
             <article class="card">
               <h3>Screenshot &amp; Video</h3>
               <ul>
@@ -1098,17 +1061,14 @@
               <tr><th>Shortcut</th><th>Action</th></tr>
             </thead>
             <tbody>
-              <tr><td>Space</td><td>Play / Pause bag playback</td></tr>
+              <tr><td>Space</td><td>Pause / resume plot scrolling</td></tr>
               <tr><td>Home</td><td>Resume auto-scroll (if paused by zoom/pan)</td></tr>
-              <tr><td>Ctrl+C</td><td>Copy selected plot range as TSV to clipboard</td></tr>
+              <tr><td>G</td><td>Toggle grid on active plot</td></tr>
+              <tr><td>R</td><td>Reset plot display</td></tr>
+              <tr><td>A</td><td>Auto-fit Y on active plot</td></tr>
               <tr><td>Ctrl+Shift+S</td><td>Save screenshot as timestamped PNG</td></tr>
-              <tr><td>Ctrl+Z</td><td>Undo last parameter change (Parameter Editor)</td></tr>
               <tr><td>Ctrl+K</td><td>Open command palette</td></tr>
-              <tr><td>Ctrl+R</td><td>Refresh topic list / service list</td></tr>
-              <tr><td>Ctrl+L</td><td>Toggle legend visibility</td></tr>
-              <tr><td>Ctrl+G</td><td>Toggle grid on active axes</td></tr>
-              <tr><td>Ctrl+Shift+A</td><td>Auto-fit all axes</td></tr>
-              <tr><td>F</td><td>Auto-fit active axes</td></tr>
+              <tr><td>Ctrl+Shift+W</td><td>Save session</td></tr>
             </tbody>
           </table>
         </div>

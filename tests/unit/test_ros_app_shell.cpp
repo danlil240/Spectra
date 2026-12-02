@@ -27,6 +27,8 @@
 #include "ros_app_shell.hpp"
 #undef private
 
+#include "ui/data/axis_link.hpp"
+
 using namespace spectra::adapters::ros2;
 
 // ---------------------------------------------------------------------------

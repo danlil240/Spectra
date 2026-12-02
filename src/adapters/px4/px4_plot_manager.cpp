@@ -32,8 +32,9 @@ void Px4PlotManager::load_ulog(const ULogReader& reader)
 void Px4PlotManager::clear()
 {
     fields_.clear();
-    ulog_   = nullptr;
-    bridge_ = nullptr;
+    ulog_ = nullptr;
+    // The bridge stays attached: it belongs to the app shell, and dropping it
+    // here would silence live plots after an unrelated failed ULog open.
     last_seen_ts_.clear();
     bump_revision();
 }

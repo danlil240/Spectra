@@ -149,19 +149,24 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
     Px4AppConfig cfg;
     cfg.recent_files_path = Px4RecentFiles::default_path();
 
+    static const char* const kUsage =
+        "Usage: spectra-px4 [options] [FILE.ulg]\n"
+        "  --ulog FILE         Open ULog file on launch\n"
+        "  --host HOST         Unused (kept for compatibility); the link listens on all interfaces\n"
+        "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
+        "  --connect           Auto-connect to MAVLink on launch\n"
+        "  --window-s SEC      Time window for real-time plot (default 30)\n"
+        "  --chunked           Use chunked series (large logs, long live sessions)\n"
+        "  --budget BYTES      Memory budget for chunked series (0 = unlimited)\n"
+        "  --help              Show this help\n";
+
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = argv[i];
 
         if (arg == "--help" || arg == "-h")
         {
-            error_out = "Usage: spectra-px4 [options]\n"
-                        "  --ulog FILE         Open ULog file on launch\n"
-                        "  --host HOST         MAVLink UDP host (default 127.0.0.1)\n"
-                        "  --port PORT         MAVLink UDP port (default 14540)\n"
-                        "  --connect           Auto-connect to MAVLink on launch\n"
-                        "  --window-s SEC      Time window for real-time plot (default 30)\n"
-                        "  --help              Show this help\n";
+            error_out = kUsage;
             return cfg;
         }
 
@@ -185,11 +190,22 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         {
             cfg.time_window_s = std::atof(argv[++i]);
         }
-        else
+        else if (arg == "--chunked")
         {
-            // Unknown arg — treat as ULog file if it ends with .ulg.
-            if (arg.size() > 4 && arg.substr(arg.size() - 4) == ".ulg")
-                cfg.ulog_file = arg;
+            cfg.use_chunked = true;
+        }
+        else if (arg == "--budget" && i + 1 < argc)
+        {
+            cfg.chunked_memory_budget = static_cast<size_t>(std::strtoull(argv[++i], nullptr, 10));
+        }
+        else if (arg.size() > 1 && arg[0] == '-')
+        {
+            error_out = "Unknown or incomplete option: " + arg + "\n" + kUsage;
+            return cfg;
+        }
+        else if (Px4AppShell::is_ulog_path(arg))
+        {
+            cfg.ulog_file = arg;
         }
     }
 
@@ -232,6 +248,9 @@ bool Px4AppShell::init()
 
     file_panel_ = std::make_unique<ULogFilePanel>(reader_, active_plots().mgr);
     live_panel_ = std::make_unique<LiveConnectionPanel>(bridge_, active_plots().mgr);
+    live_panel_->set_port(cfg_.port);
+    live_panel_->set_connect_callback([this](uint16_t port) { connect_live(port); });
+    live_panel_->set_disconnect_callback([this]() { disconnect_live(); });
     file_panel_->set_file_callback(
         [this](const std::string& path)
         {
@@ -269,7 +288,7 @@ bool Px4AppShell::init()
 
     // Auto-connect if requested.
     if (cfg_.auto_connect)
-        connect_live();
+        connect_live(cfg_.port);
 
 #ifdef SPECTRA_USE_IMGUI
     initialize();
@@ -283,13 +302,23 @@ bool Px4AppShell::init()
 // connect_live
 // ---------------------------------------------------------------------------
 
-void Px4AppShell::connect_live()
+void Px4AppShell::connect_live(uint16_t port)
 {
+    cfg_.port = port;
+    if (bridge_.state() != BridgeState::Disconnected)
+        bridge_.shutdown();   // lets init() accept a new port after Error / Connected
     bridge_.init(cfg_.host, cfg_.port);
     bridge_.start();
     for (auto& fp : plots_)
         fp->mgr.set_bridge(&bridge_);
+    if (live_panel_)
+        live_panel_->set_port(cfg_.port);
     set_panel_visible("px4.live_connection", true);
+}
+
+void Px4AppShell::disconnect_live()
+{
+    bridge_.shutdown();
 }
 
 // ---------------------------------------------------------------------------
@@ -601,10 +630,8 @@ void Px4AppShell::auto_plot_ulog()
     fp.auto_groups.clear();
     fp.mgr.clear();
     fp.mgr.load_ulog(reader_);
-    if (bridge_.is_connected())
-        fp.mgr.set_bridge(&bridge_);
 
-    const auto topics       = fp.mgr.available_topics();
+    const auto topics      = fp.mgr.available_topics();
     auto       topic_exists = [&](const char* t)
     { return std::find(topics.begin(), topics.end(), std::string(t)) != topics.end(); };
 
@@ -710,8 +737,6 @@ void Px4AppShell::close_all_plots()
     fp.mgr.clear();
     if (reader_.is_open())
         fp.mgr.load_ulog(reader_);
-    if (bridge_.is_connected())
-        fp.mgr.set_bridge(&bridge_);
     sync_figure(fp, true);
 }
 
@@ -863,8 +888,7 @@ std::unique_ptr<Px4AppShell::FigurePlots> Px4AppShell::make_figure_plots(spectra
     fp->mgr.set_time_window(cfg_.time_window_s);
     if (reader_.is_open())
         fp->mgr.load_ulog(reader_);
-    if (bridge_.is_connected())
-        fp->mgr.set_bridge(&bridge_);
+    fp->mgr.set_bridge(&bridge_);
     return fp;
 }
 

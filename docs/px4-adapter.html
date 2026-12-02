@@ -107,8 +107,8 @@ cmake --build build --target spectra-px4 -j$(nproc)
             <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
             <tbody>
               <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
-              <tr><td><code>--host HOST</code></td><td>MAVLink UDP host</td><td><code>127.0.0.1</code></td></tr>
-              <tr><td><code>--port PORT</code></td><td>MAVLink UDP port</td><td><code>14540</code></td></tr>
+              <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (the link listens on all interfaces)</td><td>—</td></tr>
+              <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
               <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
               <tr><td><code>--window-s SEC</code></td><td>Real-time scrolling window length</td><td><code>30</code></td></tr>
               <tr><td><code>--chunked</code></td><td>Use chunked line series (large logs)</td><td>off</td></tr>
@@ -132,8 +132,8 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <pre><code># Auto-connect to PX4 SITL on default UDP port
 ./build/spectra-px4 --connect --port 14540
 
-# Connect to a remote autopilot
-./build/spectra-px4 --connect --host 192.168.1.42 --port 14550</code></pre>
+# Listen for a GCS-style stream (e.g. a vehicle sending to this PC)
+./build/spectra-px4 --connect --port 14550</code></pre>
 
           <h3>Mixed mode — log + live</h3>
           <pre><code># Open a reference log and connect live for comparison
@@ -152,13 +152,14 @@ cmake --build build --target spectra-px4 -j$(nproc)
             </article>
             <article class="card">
               <h3>Live Connection Panel</h3>
-              <p>Manage the MAVLink UDP link — connect, disconnect, change host
-              / port, and see the per-topic message rate.</p>
+              <p>Manage the MAVLink UDP link — connect, disconnect, choose the
+              listen port, and see the link state and overall message rate.</p>
             </article>
             <article class="card">
               <h3>Auto-Plot Groups</h3>
-              <p>One-click presets for common PX4 telemetry: IMU accel / gyro,
-              attitude (roll / pitch / yaw), GPS position, motor outputs.</p>
+              <p>Flight-review-style plots generated when a log is opened, for
+              the topics the log contains (attitude, battery, motor outputs,
+              airspeed and others).</p>
             </article>
             <article class="card">
               <h3>Standard Spectra UI</h3>

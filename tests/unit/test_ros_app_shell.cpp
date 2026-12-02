@@ -1129,7 +1129,7 @@ class RosSessionAutosaveTest : public ::testing::Test
 
     RosAppConfig make_test_cfg(const std::string& node) const
     {
-        RosAppConfig c   = make_cfg(node);
+        RosAppConfig c  = make_cfg(node);
         c.autosave_file = autosave_file().string();
         return c;
     }
@@ -1151,9 +1151,9 @@ TEST_F(RosSessionAutosaveTest, PlotStateSurvivesSaveThenLoadIntoAFreshShell)
         RosAppShell shell(make_test_cfg("autosave_src"));
         init_shell_subplot_state(shell, 2, 2);
 
-        ASSERT_TRUE(shell.subplot_mgr_
-                        ->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
-                        .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
         auto styled =
             shell.subplot_mgr_->add_plot(4, "/wo25/b", "linear.x", "geometry_msgs/msg/Twist");
         ASSERT_TRUE(styled.valid());
@@ -1245,9 +1245,9 @@ TEST_F(RosSessionAutosaveTest, ShutdownWritesTheAutosaveAndLeavesTheLoadedFileAl
 
     // Change the layout, then exit.
     const int row_slot = shell.subplot_mgr_->add_row();
-    ASSERT_TRUE(shell.subplot_mgr_
-                    ->add_plot(row_slot, "/wo25/b", "linear.x", "geometry_msgs/msg/Twist")
-                    .valid());
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(row_slot, "/wo25/b", "linear.x", "geometry_msgs/msg/Twist")
+            .valid());
     shell.autosave_enabled_ = true;
     shell.shutdown();
 
@@ -1318,9 +1318,9 @@ TEST_F(RosSessionAutosaveTest, LaunchRestoresTheAutosaveWithoutTouchingTheRecent
     {
         RosAppShell shell(make_test_cfg("autosave_prev"));
         init_shell_subplot_state(shell, 2, 1);
-        ASSERT_TRUE(shell.subplot_mgr_
-                        ->add_plot(2, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
-                        .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(2, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
         ASSERT_TRUE(shell.write_autosave());
     }
 
@@ -1338,9 +1338,9 @@ TEST_F(RosSessionAutosaveTest, NoRestoreStartsEmpty)
     {
         RosAppShell shell(make_test_cfg("autosave_prev2"));
         init_shell_subplot_state(shell);
-        ASSERT_TRUE(shell.subplot_mgr_
-                        ->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
-                        .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
         ASSERT_TRUE(shell.write_autosave());
     }
 
@@ -1358,9 +1358,9 @@ TEST_F(RosSessionAutosaveTest, SessionFlagWinsOverTheAutosave)
     {
         RosAppShell shell(make_test_cfg("autosave_prev3"));
         init_shell_subplot_state(shell);
-        ASSERT_TRUE(shell.subplot_mgr_
-                        ->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
-                        .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
         ASSERT_TRUE(shell.write_autosave());
     }
 

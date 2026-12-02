@@ -411,18 +411,18 @@ class RosAppShell
         std::string                      field_path;      // may be empty
         std::optional<SubscriptionEntry> session_entry;   // set for session restores
     };
-    void queue_pending_plot(PendingPlotRequest request);
-    void retry_pending_plots(const std::string& topic, const std::string& type_name);
-    void draw_pending_plot_notes() const;
-    void wire_panel_callbacks();
-    void on_bag_opened(const std::string& path);
-    void on_bag_closed();
-    void apply_subscription_entry(const SubscriptionEntry& entry);
+    void        queue_pending_plot(PendingPlotRequest request);
+    void        retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void        draw_pending_plot_notes() const;
+    void        wire_panel_callbacks();
+    void        on_bag_opened(const std::string& path);
+    void        on_bag_closed();
+    void        apply_subscription_entry(const SubscriptionEntry& entry);
     std::string plot_layout_signature() const;
     void        restore_startup_session();
-    void sync_playhead_to_panels(double playhead_sec);
-    void wire_bag_time_clock();
-    void handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
+    void        sync_playhead_to_panels(double playhead_sec);
+    void        wire_bag_time_clock();
+    void        handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
 
     /// Toast explaining why add_plot() refused a drop into `slot`.
     void notify_plot_rejected(int slot);

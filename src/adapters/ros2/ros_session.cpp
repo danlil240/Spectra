@@ -608,9 +608,9 @@ LoadResult RosSessionManager::load(const std::string& path)
 // ---------------------------------------------------------------------------
 
 std::optional<std::string> choose_startup_session(const std::string& session_file,
-                                                  bool                no_restore,
-                                                  const std::string&  autosave_path,
-                                                  bool                autosave_exists)
+                                                  bool               no_restore,
+                                                  const std::string& autosave_path,
+                                                  bool               autosave_exists)
 {
     if (!session_file.empty())
         return session_file;

@@ -1291,17 +1291,17 @@ TEST(SessionV3, PlotStateRoundTrips)
     s.bag_path     = "/data/run_7";
 
     SubscriptionEntry sub;
-    sub.topic             = "/imu";
-    sub.field_path        = "linear_acceleration.x";
-    sub.subplot_slot      = 3;
-    sub.y_manual          = true;
-    sub.y_min             = -2.5;
-    sub.y_max             = 7.25;
-    sub.style.has_color   = true;
-    sub.style.color       = {{0.25, 0.5, 0.75, 1.0}};
-    sub.style.width       = 4.0;
-    sub.style.visible     = false;
-    sub.style.label       = "accel x";
+    sub.topic           = "/imu";
+    sub.field_path      = "linear_acceleration.x";
+    sub.subplot_slot    = 3;
+    sub.y_manual        = true;
+    sub.y_min           = -2.5;
+    sub.y_max           = 7.25;
+    sub.style.has_color = true;
+    sub.style.color     = {{0.25, 0.5, 0.75, 1.0}};
+    sub.style.width     = 4.0;
+    sub.style.visible   = false;
+    sub.style.label     = "accel x";
     s.subscriptions.push_back(sub);
 
     RosSession  out;

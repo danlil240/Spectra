@@ -354,9 +354,9 @@ RosSession merge_sessions(const RosSession&   base,
 // `--no-restore` starts empty; otherwise the autosave is used when it exists.
 // nullopt = start empty.
 std::optional<std::string> choose_startup_session(const std::string& session_file,
-                                                  bool                no_restore,
-                                                  const std::string&  autosave_path,
-                                                  bool                autosave_exists);
+                                                  bool               no_restore,
+                                                  const std::string& autosave_path,
+                                                  bool               autosave_exists);
 
 // ---------------------------------------------------------------------------
 // RosSessionManager — save / load / recent-list management

@@ -3552,12 +3552,12 @@ void RosAppShell::apply_layout_preset(LayoutPreset preset)
 RosSession RosAppShell::capture_session() const
 {
     RosSession s;
-    s.node_name       = cfg_.node_name;
-    s.node_ns         = cfg_.node_ns;
-    s.layout          = layout_mode_name(cfg_.layout);
-    s.subplot_rows    = subplot_mgr_ ? subplot_mgr_->rows() : cfg_.subplot_rows;
-    s.subplot_cols    = subplot_mgr_ ? subplot_mgr_->cols() : cfg_.subplot_cols;
-    s.link_x          = subplot_mgr_ ? subplot_mgr_->x_links_enabled() : true;
+    s.node_name    = cfg_.node_name;
+    s.node_ns      = cfg_.node_ns;
+    s.layout       = layout_mode_name(cfg_.layout);
+    s.subplot_rows = subplot_mgr_ ? subplot_mgr_->rows() : cfg_.subplot_rows;
+    s.subplot_cols = subplot_mgr_ ? subplot_mgr_->cols() : cfg_.subplot_cols;
+    s.link_x       = subplot_mgr_ ? subplot_mgr_->x_links_enabled() : true;
     if (bag_player_ && bag_player_->is_open())
         s.bag_path = bag_player_->bag_path();
     s.time_window_s   = subplot_mgr_ ? subplot_mgr_->time_window() : cfg_.time_window_s;

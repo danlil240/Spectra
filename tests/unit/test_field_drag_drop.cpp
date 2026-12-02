@@ -5,9 +5,11 @@
 // (begin_drag_source, accept_drop_*, draw_drop_zone, is_dragging) require a live
 // ImGui context and are tested via visual smoke-test in the ROS2 adapter demo.
 
-#include "ui/field_drag_drop.hpp"
-
 #include <gtest/gtest.h>
+
+#define private public
+#include "ui/field_drag_drop.hpp"
+#undef private
 
 using namespace spectra::adapters::ros2;
 
@@ -336,6 +338,27 @@ TEST(FieldDragDropIntegration, ConsumeWithNoPendingDoesNotFireCallback)
 
     EXPECT_FALSE(consumed);
     EXPECT_FALSE(fired);
+}
+
+TEST(FieldDragDropIntegration, ConsumePendingHandsBackPayloadWithoutFiringCallback)
+{
+    FieldDragDrop dd;
+
+    int calls = 0;
+    dd.set_plot_request_callback([&](const FieldDragPayload&, PlotTarget) { ++calls; });
+
+    dd.pending_payload_.topic_name = "/imu";
+    dd.pending_target_             = PlotTarget::CurrentAxes;
+    dd.pending_                    = true;
+
+    FieldDragPayload p;
+    PlotTarget       t = PlotTarget::NewWindow;
+    EXPECT_TRUE(dd.consume_pending_request(p, t));
+    EXPECT_EQ(p.topic_name, "/imu");
+    EXPECT_EQ(t, PlotTarget::CurrentAxes);
+    // The caller handles the request; the callback must not run a second time.
+    EXPECT_EQ(calls, 0);
+    EXPECT_FALSE(dd.consume_pending_request(p, t));
 }
 
 TEST(FieldDragDropIntegration, NullCallbackSetAfterNonNull)

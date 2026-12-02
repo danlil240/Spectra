@@ -487,8 +487,8 @@ void Px4Bridge::reset_session()
 {
     origin_s_ = now_s();
     last_frame_s_.store(origin_s_, std::memory_order_relaxed);
-    last_rate_s_      = origin_s_;
-    rate_prev_total_  = total_msg_count_.load(std::memory_order_relaxed);
+    last_rate_s_     = origin_s_;
+    rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
     sources_.clear();
     anchors_.clear();
     packets_lost_.store(0, std::memory_order_relaxed);
@@ -532,18 +532,19 @@ void Px4Bridge::tick()
         last_rate_s_     = now;
 
         // History by time: each channel keeps rate x window messages.
-        const double window = history_window();
+        const double    window = history_window();
         std::lock_guard lock(channels_mutex_);
         for (auto& entry : channels_)
         {
-            TelemetryChannel& ch  = *entry.second;
-            const uint64_t    seq = ch.sequence();
+            TelemetryChannel& ch   = *entry.second;
+            const uint64_t    seq  = ch.sequence();
             const double      rate = static_cast<double>(seq - ch.rate_prev_count) / dt;
             ch.rate_prev_count     = seq;
             const double want      = std::ceil(rate * window);
-            const size_t cap       = static_cast<size_t>(
-                std::clamp(want, static_cast<double>(kMinChannelCapacity),
-                           static_cast<double>(kMaxChannelCapacity)));
+            const size_t cap =
+                static_cast<size_t>(std::clamp(want,
+                                               static_cast<double>(kMinChannelCapacity),
+                                               static_cast<double>(kMaxChannelCapacity)));
             if (cap > ch.capacity)   // grow only: a rate dip must not drop history
                 ch.set_capacity(cap);
         }
@@ -620,7 +621,7 @@ size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
 {
     const double now    = now_s();
     size_t       frames = 0;
-    size_t offset = 0;
+    size_t       offset = 0;
     while (offset < n)
     {
         if (data[offset] != MAVLINK_STX_V1 && data[offset] != MAVLINK_STX_V2)
@@ -733,7 +734,7 @@ size_t decode_mavlink_frame(const uint8_t*      data,
     if (len < 8 || (data[0] != MAVLINK_STX_V1 && data[0] != MAVLINK_STX_V2))
         return 0;
 
-    const bool     v2          = (data[0] == MAVLINK_STX_V2);
+    const bool v2 = (data[0] == MAVLINK_STX_V2);
     if (v2 && len < 12)
         return 0;   // shorter than the smallest v2 frame
     const uint8_t  payload_len = data[1];

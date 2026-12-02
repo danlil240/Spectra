@@ -535,7 +535,7 @@ TEST(Px4BridgeLink, MessagesWithoutTimeUseReceiveTimeSinceOrigin)
 
     // HEARTBEAT (id 0, CRC_EXTRA 50) has no time field.
     std::vector<uint8_t> p(9, 0);
-    now = 12.5;
+    now    = 12.5;
     auto f = make_frame(false, 0, 50, p);
     feed(bridge, f);
 

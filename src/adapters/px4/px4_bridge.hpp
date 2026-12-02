@@ -206,8 +206,8 @@ class Px4Bridge
 
     // Appends the messages of a channel that arrived after `cursor` and
     // advances it (see TelemetryChannel::read_since).  0 for an unknown channel.
-    size_t channel_read_since(const std::string&            name,
-                              uint64_t&                     cursor,
+    size_t channel_read_since(const std::string&             name,
+                              uint64_t&                      cursor,
                               std::vector<TelemetryMessage>& out) const;
 
     // Packet loss from the MAVLink sequence numbers, summed over all

@@ -369,10 +369,9 @@ struct LiveRig
         const uint32_t end = next + count;
         for (; next < end; ++next)
         {
-            now        = 0.001 * next;
-            auto frame = attitude_frame(100000 + next,
-                                        static_cast<float>(next),
-                                        static_cast<uint8_t>(next));
+            now = 0.001 * next;
+            auto frame =
+                attitude_frame(100000 + next, static_cast<float>(next), static_cast<uint8_t>(next));
             bridge.process_datagram(frame.data(), frame.size());
             if (next % 1000 == 999)
                 bridge.tick();
@@ -441,7 +440,7 @@ TEST(Px4PlotManagerLive, HistoryIsTrimmedToTheWindow)
 
 TEST(Px4PlotManagerLive, PollWithoutNewMessagesTouchesNothing)
 {
-    LiveRig rig;
+    LiveRig      rig;
     const size_t idx = rig.mgr.add_live_field("ATTITUDE", "roll");
     rig.run(200);
 
@@ -471,7 +470,7 @@ TEST(Px4PlotManagerLive, PollWithoutNewMessagesTouchesNothing)
 
 TEST(Px4PlotManagerLive, FieldAddedLaterBackfillsAndFieldsShareOneDrain)
 {
-    LiveRig rig;
+    LiveRig      rig;
     const size_t a = rig.mgr.add_live_field("ATTITUDE", "roll");
     rig.run(300);
 

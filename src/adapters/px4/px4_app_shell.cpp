@@ -1387,8 +1387,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 continue;
             const SeriesKey key = f.key();
             const auto      it  = std::find_if(fp.owned.begin(),
-                                          fp.owned.end(),
-                                          [&](const OwnedSeries& o) { return o.key == key; });
+                                         fp.owned.end(),
+                                         [&](const OwnedSeries& o) { return o.key == key; });
             if (it != fp.owned.end() && it->series && axes_hold(*axes_vec[i], it->series))
                 axes_live[i] = 1;
         }
@@ -1445,8 +1445,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 for (size_t k = 0; k < fp.mgr.field_count(); ++k)
                 {
                     const PlotField& pf = fp.mgr.fields()[k];
-                    if (pf.live
-                        && SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == key)
+                    if (pf.live && SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == key)
                     {
                         live_src = &pf;
                         live_idx = k;

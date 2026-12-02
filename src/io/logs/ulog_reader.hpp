@@ -293,7 +293,8 @@ class ULogReader
     // `*cancel` makes open() stop promptly and fail with last_error()
     // "cancelled".  The pointers are used only during open() and are cleared
     // when it returns; they must outlive that call.
-    void set_load_hooks(std::atomic<uint64_t>* bytes_parsed, const std::atomic<bool>* cancel) noexcept
+    void set_load_hooks(std::atomic<uint64_t>*   bytes_parsed,
+                        const std::atomic<bool>* cancel) noexcept
     {
         progress_ = bytes_parsed;
         cancel_   = cancel;
@@ -412,7 +413,7 @@ class ULogReader
     std::unordered_map<std::string, ULogParameterDefault> parameter_defaults_;
     uint64_t                                              last_data_timestamp_us_{0};
 
-    std::atomic<uint64_t>*  progress_{nullptr};   // see set_load_hooks()
+    std::atomic<uint64_t>*   progress_{nullptr};   // see set_load_hooks()
     const std::atomic<bool>* cancel_{nullptr};
 
     bool        open_{false};

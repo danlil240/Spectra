@@ -597,7 +597,7 @@ TEST(ULogReaderTest, LoadHooksCancelStopsOpen)
 
 TEST(ULogReaderTest, EnsureGenerationAboveOrdersAfterReplacedReader)
 {
-    ULogReader reader;
+    ULogReader     reader;
     const uint64_t g = reader.generation();
     reader.ensure_generation_above(g + 5);
     EXPECT_GT(reader.generation(), g + 5);

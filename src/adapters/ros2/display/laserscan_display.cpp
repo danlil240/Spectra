@@ -82,7 +82,8 @@ spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
                                            const std::string& frame_id,
                                            uint64_t           stamp_ns,
                                            bool               use_message_stamp,
-                                           bool&              ok_out)
+                                           bool&              ok_out,
+                                           std::string&       error_out)
 {
     ok_out = true;
     spectra::Transform transform{};
@@ -93,7 +94,8 @@ spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
         tf_buffer->lookup_transform(fixed_frame, frame_id, use_message_stamp ? stamp_ns : 0);
     if (!result.ok)
     {
-        ok_out = false;
+        ok_out    = false;
+        error_out = result.error;
         return transform;
     }
 
@@ -127,7 +129,8 @@ void LaserScanDisplay::on_enable(const DisplayContext& context)
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
-    resubscribe_requested_ = true;
+    subscribe_retry_.request();
+    clear_transform_error();
     status_                = DisplayStatus::Warn;
     status_text_           = "Waiting for laser scan topic";
 }
@@ -172,10 +175,12 @@ void LaserScanDisplay::on_update(float)
     status_text_ = std::to_string(scans_.back().point_count) + " points";
     if (scans_.size() > 1)
         status_text_ += " x" + std::to_string(scans_.size());
+    apply_transform_error();
 }
 
 void LaserScanDisplay::submit_renderables(SceneManager& scene)
 {
+    clear_transform_error();
     if (!enabled_)
         return;
 
@@ -189,14 +194,19 @@ void LaserScanDisplay::submit_renderables(SceneManager& scene)
     {
         const auto&              frame           = scans[index];
         bool                     tf_ok           = true;
+        std::string              tf_error;
         const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
                                                                            fixed_frame_,
                                                                            frame.frame_id,
                                                                            frame.stamp_ns,
                                                                            use_message_stamp_,
-                                                                           tf_ok);
+                                                                           tf_ok,
+                                                                           tf_error);
         if (!tf_ok)
+        {
+            set_transform_error(frame.frame_id, fixed_frame_, tf_error);
             continue;
+        }
 
         SceneEntity entity;
         entity.type                  = "laserscan";
@@ -342,7 +352,7 @@ void LaserScanDisplay::set_topic(const std::string& topic)
     topic_ = topic;
     topic_.copy(topic_input_.data(), topic_input_.size() - 1);
     topic_input_[std::min(topic_.size(), topic_input_.size() - 1)] = '\0';
-    resubscribe_requested_                                         = true;
+    subscribe_retry_.request();
 }
 
 std::string LaserScanDisplay::serialize_config_blob() const
@@ -419,10 +429,9 @@ size_t LaserScanDisplay::scan_count() const
 void LaserScanDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
-    if (!resubscribe_requested_)
+    if (!subscribe_retry_.due())
         return;
 
-    resubscribe_requested_ = false;
     subscription_.reset();
     subscribed_topic_.clear();
 
@@ -454,6 +463,7 @@ void LaserScanDisplay::ensure_subscription()
                 ingest_scan_frame(*frame);
         });
 
+    subscribe_retry_.done();
     subscribed_topic_ = topic_;
     status_           = DisplayStatus::Ok;
     status_text_      = "Subscribed to " + topic_;

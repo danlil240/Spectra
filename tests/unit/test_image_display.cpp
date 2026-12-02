@@ -44,6 +44,7 @@ TransformStamp make_tf(const std::string& parent,
     stamp.tx           = tx;
     stamp.qw           = 1.0;
     stamp.recv_ns      = recv_ns;
+    stamp.stamp_ns     = recv_ns;
     return stamp;
 }
 }   // namespace

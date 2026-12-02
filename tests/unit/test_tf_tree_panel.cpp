@@ -52,6 +52,7 @@ static TransformStamp make_ts(const std::string& parent,
     ts.qw           = qw;
     ts.is_static    = is_static;
     ts.recv_ns      = recv_ns;
+    ts.stamp_ns     = recv_ns;
     return ts;
 }
 

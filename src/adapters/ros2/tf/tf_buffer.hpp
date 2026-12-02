@@ -28,7 +28,8 @@ struct TransformStamp
     double qz{0.0};
     double qw{1.0};
 
-    uint64_t recv_ns{0};
+    uint64_t stamp_ns{0};   // message header time; used for lookups and interpolation
+    uint64_t recv_ns{0};    // steady-clock receive time; 0 = set on injection
     bool     is_static{false};
 };
 
@@ -44,7 +45,9 @@ struct TfFrameStats
     bool                 stale{false};
     bool                 ever_received{false};
 
-    void push(uint64_t now_ns, uint64_t stale_threshold_ms);
+    void push(uint64_t now_ns,
+              uint64_t stale_threshold_ms,
+              uint64_t hz_window_ns = 1'000'000'000ULL);
     void compute(uint64_t now_ns,
                  uint64_t stale_threshold_ms,
                  uint64_t hz_window_ns = 1'000'000'000ULL);
@@ -96,6 +99,9 @@ class TfBuffer
     double cache_duration_s() const;
 
     size_t frame_count() const;
+    // Stored receive timestamps for one frame (bounded by the Hz window).
+    size_t   recv_timestamp_count(const std::string& frame_id) const;
+    uint64_t tree_rebuild_count() const;
     bool   has_frame(const std::string& frame_id) const;
 
     TfTreeSnapshot           snapshot() const;
@@ -143,6 +149,7 @@ class TfBuffer
     uint64_t                                                    stale_threshold_ms_{500};
     uint64_t                                                    hz_window_ms_{1000};
     uint64_t cache_duration_ns_{10'000'000'000ULL};
+    uint64_t tree_rebuild_count_{0};
 };
 
 }   // namespace spectra::adapters::ros2

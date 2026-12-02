@@ -60,10 +60,9 @@ void TfDisplay::on_update(float)
         }
         else
         {
-            const uint64_t lookup_time_ns = frame.last_transform.recv_ns != 0
-                                                ? frame.last_transform.recv_ns
-                                                : snapshot.snapshot_ns;
-            result = tf_buffer_->lookup_transform(fixed_frame_, frame.frame_id, lookup_time_ns);
+            result = tf_buffer_->lookup_transform(fixed_frame_,
+                                                  frame.frame_id,
+                                                  frame.last_transform.stamp_ns);
         }
         if (!result.ok)
             continue;

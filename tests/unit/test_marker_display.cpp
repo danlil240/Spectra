@@ -32,6 +32,7 @@ TransformStamp make_ts(const std::string& parent,
     ts.qw           = 1.0;
     ts.is_static    = is_static;
     ts.recv_ns      = recv_ns;
+    ts.stamp_ns     = recv_ns;
     return ts;
 }
 }   // namespace

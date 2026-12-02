@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 #include "tf/tf_buffer.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -32,6 +34,7 @@ TransformStamp make_ts(const std::string& parent,
     ts.qw           = qw;
     ts.is_static    = is_static;
     ts.recv_ns      = recv_ns;
+    ts.stamp_ns     = recv_ns;
     return ts;
 }
 }   // namespace
@@ -528,4 +531,65 @@ TEST(TfBuffer, ClearThenReinject)
     EXPECT_EQ(buffer.frame_count(), 2u);
     EXPECT_FALSE(buffer.has_frame("map"));
     EXPECT_TRUE(buffer.has_frame("world"));
+}
+
+TEST(TfBuffer, HzAndStaleUseReceiveTimeNotHeaderStamp)
+{
+    constexpr uint64_t kStepNs = 10'000'000ULL;   // 100 Hz
+    constexpr uint64_t kCount  = 10'000;          // 100 s
+    const auto         now_ns =
+        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch())
+                                  .count());
+
+    TfBuffer buffer;
+    // Header stamps are sim time starting at 0, far from the steady clock.
+    auto silent     = make_ts("map", "silent");
+    silent.stamp_ns = 1;
+    silent.recv_ns  = now_ns - 2'000'000'000ULL;
+    buffer.inject_transform(silent);
+
+    for (uint64_t i = 0; i < kCount; ++i)
+    {
+        auto ts     = make_ts("map", "base_link");
+        ts.stamp_ns = i * kStepNs;
+        ts.recv_ns  = now_ns - (kCount - 1 - i) * kStepNs;
+        buffer.inject_transform(ts);
+    }
+
+    EXPECT_LE(buffer.recv_timestamp_count("base_link"), 101u);
+
+    const auto snapshot = buffer.snapshot();
+    bool       saw_live = false;
+    bool       saw_old  = false;
+    for (const auto& frame : snapshot.frames)
+    {
+        if (frame.frame_id == "base_link")
+        {
+            saw_live = true;
+            EXPECT_NEAR(frame.hz, 100.0, 20.0);
+            EXPECT_FALSE(frame.stale);
+        }
+        else if (frame.frame_id == "silent")
+        {
+            saw_old = true;
+            EXPECT_TRUE(frame.stale);
+        }
+    }
+    EXPECT_TRUE(saw_live);
+    EXPECT_TRUE(saw_old);
+}
+
+TEST(TfBuffer, TreeRebuildsOnlyWhenEdgeChanges)
+{
+    TfBuffer buffer;
+    buffer.inject_transform(make_ts("map", "base_link", 0, 0, 0, 0, 0, 0, 1, false, 100));
+    const uint64_t first = buffer.tree_rebuild_count();
+
+    for (uint64_t i = 2; i <= 50; ++i)
+        buffer.inject_transform(make_ts("map", "base_link", 0, 0, 0, 0, 0, 0, 1, false, i * 100));
+    EXPECT_EQ(buffer.tree_rebuild_count(), first);
+
+    buffer.inject_transform(make_ts("odom", "base_link", 0, 0, 0, 0, 0, 0, 1, false, 6'000));
+    EXPECT_EQ(buffer.tree_rebuild_count(), first + 1);
 }

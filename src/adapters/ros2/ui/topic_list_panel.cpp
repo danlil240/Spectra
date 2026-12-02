@@ -800,6 +800,8 @@ void TopicListPanel::draw(bool* p_open)
     if (!ImGui::GetCurrentContext())
         return;
     ImGui::SetNextWindowSize(ImVec2(640, 480), ImGuiCond_FirstUseEver);
+    if (focus_search_)
+        ImGui::SetNextWindowFocus();
     if (!spectra::ui::shell::begin_panel(title_.c_str(), p_open))
     {
         spectra::ui::shell::end_panel();
@@ -809,6 +811,11 @@ void TopicListPanel::draw(bool* p_open)
     // --- Search and category filters ---
     bool filter_changed = false;
     ImGui::SetNextItemWidth(-1.0f);
+    if (focus_search_)
+    {
+        ImGui::SetKeyboardFocusHere();
+        focus_search_ = false;
+    }
     if (spectra::ui::widgets::search_box(filter_buf_,
                                          sizeof(filter_buf_),
                                          "Search topics, types, fields...",
@@ -880,7 +887,6 @@ void TopicListPanel::draw(bool* p_open)
         ImGui::Dummy(ImVec2(0.0f, std::max(12.0f, ImGui::GetContentRegionAvail().y * 0.20f)));
         const spectra::ui::widgets::EmptyStateAction actions[] = {
             {.label = "Refresh graph", .id = "refresh", .primary = true},
-            {.label = "Connection settings", .id = "settings", .primary = false},
         };
         const int action =
             spectra::ui::widgets::empty_state(ui::Icon::Broadcast,

@@ -152,11 +152,6 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { workspace_state_.request_plot(); },
         {},
         [this]() { return !workspace_state_.selected_field.empty(); }));
-    plots.add(make_menu_action(
-        "Add Selected Topic to Plot",
-        [this]() { workspace_state_.request_plot(); },
-        {},
-        [this]() { return !workspace_state_.selected_topic.empty(); }));
     plots.add_separator();
     plots.add({.label    = "Add Subplot Row",
                .on_click = [this]() { cmd_registry_.execute("ros.plot.add_subplot"); }});

@@ -363,7 +363,6 @@ void TopicStatsOverlay::draw_inline()
     {
         ImGui::Dummy(ImVec2(0.0f, std::max(8.0f, ImGui::GetContentRegionAvail().y * 0.18f)));
         const spectra::ui::widgets::EmptyStateAction actions[] = {
-            {.label = "Browse topics", .id = "browse", .primary = true},
             {.label = "Open echo", .id = "echo", .primary = false},
         };
         const int action = spectra::ui::widgets::empty_state(
@@ -371,7 +370,7 @@ void TopicStatsOverlay::draw_inline()
             "Select a topic in Topic Monitor",
             "Inspect frequency, bandwidth, latency, and plotted series.",
             actions);
-        if (action == 1 && echo_cb_)
+        if (action == 0 && echo_cb_)
             echo_cb_("");
         return;
     }

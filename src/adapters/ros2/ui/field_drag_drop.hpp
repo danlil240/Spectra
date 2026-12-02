@@ -13,12 +13,11 @@
 //      payload is released, the appropriate PlotTarget action fires.
 //
 //   3. Right-click context menu — any widget calls show_context_menu() on the item under
-//      the mouse; a popup offers three actions:
-//        • "Plot in new window"
+//      the mouse; a popup offers two actions:
 //        • "Plot in current axes"
 //        • "Plot in new subplot"
 //
-// The three target actions are routed through a PlotRequestCallback so that the caller
+// The target actions are routed through a PlotRequestCallback so that the caller
 // (e.g. the spectra-ros application shell) owns the actual RosPlotManager interaction.
 //
 // Thread-safety:

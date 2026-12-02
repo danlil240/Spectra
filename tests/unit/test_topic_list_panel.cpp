@@ -530,8 +530,7 @@ TEST(TopicListPanel, TreeFilterKeepsAncestorChain)
     panel.set_topics({make_topic("/a/b/c/d/data"), make_topic("/x")});
 
     panel.set_filter("data");
-    const std::vector<std::string> expected =
-        {"/a", "/a/b", "/a/b/c", "/a/b/c/d", "/a/b/c/d/data"};
+    const std::vector<std::string> expected = {"/a", "/a/b", "/a/b/c", "/a/b/c/d", "/a/b/c/d/data"};
     EXPECT_EQ(panel.visible_tree_entries(), expected);
 
     panel.set_filter("zzz");

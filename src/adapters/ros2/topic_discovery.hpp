@@ -209,8 +209,8 @@ class TopicDiscovery
     // executor via the wait-set.  A dedicated thread breaks this cycle
     // because it never holds executor wait-set state.
     std::thread             refresh_thread_;
-    std::mutex              stop_mutex_;   // protects stop_cv_ wait
-    std::condition_variable stop_cv_;      // wakes thread for shutdown or refresh()
+    std::mutex              stop_mutex_;                 // protects stop_cv_ wait
+    std::condition_variable stop_cv_;                    // wakes thread for shutdown or refresh()
     bool                    refresh_requested_{false};   // guarded by stop_mutex_
 
     std::atomic<bool> running_{false};

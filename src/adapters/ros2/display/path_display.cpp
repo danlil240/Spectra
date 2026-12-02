@@ -65,8 +65,8 @@ void PathDisplay::on_enable(const DisplayContext& context)
 #endif
     subscribe_retry_.request();
     clear_transform_error();
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for path topic";
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for path topic";
 }
 
 void PathDisplay::on_disable()

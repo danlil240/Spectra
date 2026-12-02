@@ -65,8 +65,8 @@ void PoseDisplay::on_enable(const DisplayContext& context)
 #endif
     subscribe_retry_.request();
     clear_transform_error();
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for pose topic";
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for pose topic";
 }
 
 void PoseDisplay::on_disable()

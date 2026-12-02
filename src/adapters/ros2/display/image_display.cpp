@@ -115,8 +115,8 @@ void ImageDisplay::on_enable(const DisplayContext& context)
 #endif
     subscribe_retry_.request();
     clear_transform_error();
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for image topic";
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for image topic";
 }
 
 void ImageDisplay::on_disable()

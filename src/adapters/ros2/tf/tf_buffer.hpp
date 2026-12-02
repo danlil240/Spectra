@@ -102,7 +102,7 @@ class TfBuffer
     // Stored receive timestamps for one frame (bounded by the Hz window).
     size_t   recv_timestamp_count(const std::string& frame_id) const;
     uint64_t tree_rebuild_count() const;
-    bool   has_frame(const std::string& frame_id) const;
+    bool     has_frame(const std::string& frame_id) const;
 
     TfTreeSnapshot           snapshot() const;
     TransformResult          lookup_transform(const std::string& source_frame,

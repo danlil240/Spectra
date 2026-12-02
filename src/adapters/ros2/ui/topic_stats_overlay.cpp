@@ -35,10 +35,7 @@ static int64_t wall_ns()
 // TopicDetailStats
 // ---------------------------------------------------------------------------
 
-void TopicDetailStats::push(int64_t arrival_ns,
-                            size_t  bytes,
-                            int64_t latency_us,
-                            int64_t window_ns)
+void TopicDetailStats::push(int64_t arrival_ns, size_t bytes, int64_t latency_us, int64_t window_ns)
 {
     // Drop detection: compute gap before inserting.
     if (last_msg_ns > 0)

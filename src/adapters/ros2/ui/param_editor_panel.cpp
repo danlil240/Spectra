@@ -1724,8 +1724,7 @@ void ParamEditorPanel::draw_int_widget(ParamEntry& entry)
     const bool    has_range = entry.descriptor.has_integer_range();
     const int64_t lo        = entry.descriptor.integer_range_min;
     const int64_t hi        = entry.descriptor.integer_range_max;
-    const double  speed =
-        std::max(1.0, drag_speed_for(entry.descriptor, static_cast<double>(v)));
+    const double  speed = std::max(1.0, drag_speed_for(entry.descriptor, static_cast<double>(v)));
     ImGui::SetNextItemWidth(-1);
     // DragScalar rather than SliderScalar: it honours the step and accepts any int64 range.
     const bool changed = ImGui::DragScalar("##v",

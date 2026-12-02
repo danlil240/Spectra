@@ -131,8 +131,8 @@ void LaserScanDisplay::on_enable(const DisplayContext& context)
 #endif
     subscribe_retry_.request();
     clear_transform_error();
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for laser scan topic";
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for laser scan topic";
 }
 
 void LaserScanDisplay::on_disable()
@@ -192,8 +192,8 @@ void LaserScanDisplay::submit_renderables(SceneManager& scene)
 
     for (size_t index = 0; index < scans.size(); ++index)
     {
-        const auto&              frame           = scans[index];
-        bool                     tf_ok           = true;
+        const auto&              frame = scans[index];
+        bool                     tf_ok = true;
         std::string              tf_error;
         const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
                                                                            fixed_frame_,

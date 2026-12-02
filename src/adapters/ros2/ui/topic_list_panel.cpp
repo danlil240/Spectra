@@ -233,9 +233,7 @@ void TopicListPanel::notify_message(const std::string& topic_name, size_t bytes)
 {
     const int64_t               now = wall_clock_ns();
     std::lock_guard<std::mutex> lk(stats_mutex_);
-    stats_map_[topic_name].push(now,
-                                bytes,
-                                static_cast<int64_t>(stats_window_ms_) * 1'000'000LL);
+    stats_map_[topic_name].push(now, bytes, static_cast<int64_t>(stats_window_ms_) * 1'000'000LL);
 }
 
 // ---------------------------------------------------------------------------
@@ -444,8 +442,7 @@ bool TopicListPanel::update_subtree_visibility(
         if (tit == topics_by_name.end())
             continue;
         const auto sit = stats_map_.find(tname);
-        if (passes_topic_filter(*tit->second,
-                                sit != stats_map_.end() ? sit->second : empty_stats))
+        if (passes_topic_filter(*tit->second, sit != stats_map_.end() ? sit->second : empty_stats))
         {
             visible = true;
             break;
@@ -736,8 +733,8 @@ void TopicListPanel::draw(bool* p_open)
     // Recompute the displayed stats once per frame, locking per topic so the
     // executor thread is not blocked across all of them.  Element pointers
     // survive rehashing, and only this thread erases from stats_map_.
-    const int64_t cur_ns = wall_clock_ns();
-    const int64_t win_ns = static_cast<int64_t>(stats_window_ms_) * 1'000'000LL;
+    const int64_t            cur_ns = wall_clock_ns();
+    const int64_t            win_ns = static_cast<int64_t>(stats_window_ms_) * 1'000'000LL;
     std::vector<TopicStats*> tracked;
     {
         std::lock_guard<std::mutex> lk(stats_mutex_);

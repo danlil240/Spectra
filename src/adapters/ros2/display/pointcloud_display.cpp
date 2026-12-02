@@ -141,8 +141,8 @@ void PointCloudDisplay::on_enable(const DisplayContext& context)
 #endif
     subscribe_retry_.request();
     clear_transform_error();
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for point cloud topic";
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for point cloud topic";
 }
 
 void PointCloudDisplay::on_disable()

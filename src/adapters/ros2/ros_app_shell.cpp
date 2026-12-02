@@ -622,8 +622,9 @@ bool RosAppShell::init(int argc, char** argv)
             }
             else if (bag_player_)
             {
-                session_status_msg_ = std::string("Bag open failed: ") + bag_player_->last_error();
-                session_status_timer_ = 3.0f;
+                set_status(std::string("Bag open failed: ") + bag_player_->last_error(),
+                           3.0f,
+                           StatusSeverity::Error);
             }
         });
 
@@ -989,8 +990,7 @@ void RosAppShell::draw()
     const bool plot_visible = panel_visible("ros.plot_area");
     if (plot_area_was_visible_ && !plot_visible)
     {
-        if (subplot_mgr_)
-            subplot_mgr_->clear();
+        // Plots and subscriptions survive hide/show; only the canvas rect resets.
         if (ros_canvas_host_)
             static_cast<RosCanvasHost*>(ros_canvas_host_)->set_plot_canvas_rect({}, false);
     }
@@ -1052,7 +1052,11 @@ void RosAppShell::draw()
         if (ImGui::Begin("##ros_session_toast", nullptr, flags))
         {
             const auto& th = spectra::ui::theme();
-            ImGui::TextColored(theme_to_imvec4(th.success), "%s", session_status_msg_.c_str());
+            const auto& col = session_status_severity_ == StatusSeverity::Error     ? th.error
+                              : session_status_severity_ == StatusSeverity::Warning ? th.warning
+                              : session_status_severity_ == StatusSeverity::Success ? th.success
+                                                                                    : th.info;
+            ImGui::TextColored(theme_to_imvec4(col), "%s", session_status_msg_.c_str());
         }
         ImGui::End();
     }
@@ -1534,6 +1538,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
         .subplot_mgr           = subplot_mgr_.get(),
         .default_numeric_field = [this](const std::string& topic, const std::string& type)
         { return default_numeric_field(topic, type); },
+        .notify_rejected = [this](int slot) { notify_plot_rejected(slot); },
     };
 
     if (ImGui::Begin("Plot Area", p_open, flags))
@@ -1786,8 +1791,9 @@ void RosAppShell::draw_plot_area(bool* p_open)
 
                                 auto show_axis_config_error = [&](const std::string& error)
                                 {
-                                    session_status_msg_   = "Plot update failed: " + error;
-                                    session_status_timer_ = 4.0f;
+                                    set_status("Plot update failed: " + error,
+                                               4.0f,
+                                               StatusSeverity::Error);
                                 };
 
                                 const auto  numeric_fields = subplot_mgr_->slot_numeric_fields(s);
@@ -2861,8 +2867,7 @@ bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::stri
 
     if (field_path.empty())
     {
-        session_status_msg_   = "No plottable numeric field found for " + topic;
-        session_status_timer_ = 3.0f;
+        set_status("No plottable numeric field found for " + topic, 3.0f, StatusSeverity::Error);
         return false;
     }
 
@@ -2896,8 +2901,9 @@ bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::stri
     if (recent_topics_.size() > MAX_RECENT_TOPICS)
         recent_topics_.resize(MAX_RECENT_TOPICS);
 
-    session_status_msg_   = "Added plot: " + topic + (field_path.empty() ? "" : (":" + field_path));
-    session_status_timer_ = 2.5f;
+    set_status("Added plot: " + topic + (field_path.empty() ? "" : (":" + field_path)),
+               2.5f,
+               StatusSeverity::Success);
     return true;
 }
 
@@ -3337,9 +3343,10 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
                                                    restored_y,
                                                    &error))
             {
-                session_status_msg_ = "Plot restore fallback for slot "
-                                      + std::to_string(e.subplot_slot) + ": " + error;
-                session_status_timer_ = 4.0f;
+                set_status("Plot restore fallback for slot " + std::to_string(e.subplot_slot)
+                               + ": " + error,
+                           4.0f,
+                           StatusSeverity::Warning);
             }
         }
 
@@ -3587,8 +3594,9 @@ void RosAppShell::draw_session_save_dialog()
         if (ImGui::Button("Save", ImVec2(80, 0)))
         {
             SaveResult sr         = save_session(session_save_path_buf_);
-            session_status_msg_   = sr.ok ? "Session saved" : ("Save failed: " + sr.error);
-            session_status_timer_ = 3.0f;
+            set_status(sr.ok ? "Session saved" : ("Save failed: " + sr.error),
+                       3.0f,
+                       sr.ok ? StatusSeverity::Success : StatusSeverity::Error);
             if (sr.ok)
                 layout_unsaved_ = false;
             show_session_save_dialog_ = false;
@@ -3639,8 +3647,7 @@ void RosAppShell::draw_session_load_dialog()
             LoadResult lr = load_session(load_buf);
             if (!lr.ok)
             {
-                session_status_msg_   = "Load failed: " + lr.error;
-                session_status_timer_ = 3.0f;
+                set_status("Load failed: " + lr.error, 3.0f, StatusSeverity::Error);
             }
             show_session_load_dialog_ = false;
         }
@@ -3692,8 +3699,7 @@ void RosAppShell::draw_session_merge_dialog()
             LoadResult lr = merge_session(merge_buf);
             if (!lr.ok)
             {
-                session_status_msg_   = "Import failed: " + lr.error;
-                session_status_timer_ = 3.0f;
+                set_status("Import failed: " + lr.error, 3.0f, StatusSeverity::Error);
             }
             show_session_merge_dialog_ = false;
         }
@@ -3743,7 +3749,27 @@ std::string RosAppShell::default_numeric_field(const std::string& topic,
     if (numeric.empty())
         return {};
 
-    return numeric.front();
+    // Skip header/stamp/seq/covariance leaves: they are rarely what the user
+    // wants to see.  Prefer floating-point leaves; fall back to the first
+    // eligible leaf, then to the first numeric leaf of any kind.
+    const auto is_boring = [](const std::string& p)
+    {
+        return p.rfind("header.", 0) == 0 || p.find(".stamp.") != std::string::npos
+               || p == "seq" || p.find(".seq") != std::string::npos
+               || p.find("covariance") != std::string::npos;
+    };
+    std::string first_eligible;
+    for (const auto& path : numeric)
+    {
+        if (is_boring(path))
+            continue;
+        const FieldDescriptor* fd = schema->find_field(path);
+        if (fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64))
+            return path;
+        if (first_eligible.empty())
+            first_eligible = path;
+    }
+    return first_eligible.empty() ? numeric.front() : first_eligible;
 }
 
 }   // namespace spectra::adapters::ros2

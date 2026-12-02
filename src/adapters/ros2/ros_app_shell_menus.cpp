@@ -243,9 +243,9 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                                                  }
                                                  else
                                                  {
-                                                     session_status_msg_ =
-                                                         "Load failed: " + result.error;
-                                                     session_status_timer_ = 4.0f;
+                                                     set_status("Load failed: " + result.error,
+                                                                4.0f,
+                                                                StatusSeverity::Error);
                                                  }
                                              }});
         }
@@ -731,8 +731,7 @@ void RosAppShell::draw_recent_sessions_menu()
             }
             else
             {
-                session_status_msg_   = "Load failed: " + result.error;
-                session_status_timer_ = 4.0f;
+                set_status("Load failed: " + result.error, 4.0f, StatusSeverity::Error);
             }
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))

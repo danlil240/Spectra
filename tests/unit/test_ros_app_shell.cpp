@@ -413,6 +413,47 @@ TEST(RosAppShellSession, ApplySessionInvalidCustomAxesFallsBackAndNotifies)
     EXPECT_GT(shell.session_status_timer_, 0.0f);
 }
 
+TEST(RosAppShellDefaultField, ImuSkipsHeaderAndPrefersFloat)
+{
+    RosAppShell shell(make_cfg("default_field_imu"));
+    shell.intr_ = std::make_unique<MessageIntrospector>();
+
+    const std::string f = shell.default_numeric_field("/imu", "sensor_msgs/msg/Imu");
+    ASSERT_FALSE(f.empty());
+    EXPECT_NE(f.rfind("header.", 0), 0u);
+    EXPECT_EQ(f.find("covariance"), std::string::npos);
+}
+
+TEST(RosAppShellDefaultField, Float64IsData)
+{
+    RosAppShell shell(make_cfg("default_field_f64"));
+    shell.intr_ = std::make_unique<MessageIntrospector>();
+
+    EXPECT_EQ(shell.default_numeric_field("/x", "std_msgs/msg/Float64"), "data");
+}
+
+TEST(RosAppShellDefaultField, HeaderOnlyStillReturnsSomething)
+{
+    RosAppShell shell(make_cfg("default_field_header"));
+    shell.intr_ = std::make_unique<MessageIntrospector>();
+
+    EXPECT_FALSE(shell.default_numeric_field("/h", "std_msgs/msg/Header").empty());
+}
+
+TEST(RosAppShellStatus, ErrorSeverityIsStored)
+{
+    RosAppShell shell(make_cfg("status_severity"));
+    EXPECT_EQ(shell.session_status_severity_, StatusSeverity::Info);
+
+    shell.set_status("boom", 3.0f, StatusSeverity::Error);
+    EXPECT_EQ(shell.session_status_severity_, StatusSeverity::Error);
+    EXPECT_EQ(shell.session_status_msg_, "boom");
+    EXPECT_GT(shell.session_status_timer_, 0.0f);
+
+    shell.set_status("fyi", 1.0f);
+    EXPECT_EQ(shell.session_status_severity_, StatusSeverity::Info);
+}
+
 TEST(ParseArgs, WindowSecondsShortFlag)
 {
     std::vector<std::string> args = {"spectra-ros", "-w", "10.5"};

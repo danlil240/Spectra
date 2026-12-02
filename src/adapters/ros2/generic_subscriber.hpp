@@ -284,11 +284,11 @@ class GenericSubscriber
     // Per-subscription state resolved once in start() and reused by every
     // on_message() call.  Guarded by cb_mutex_ (held by on_message and by the
     // teardown in stop()).
-    std::mutex                                cb_mutex_;
-    std::shared_ptr<rcpputils::SharedLibrary> intro_lib_;
-    std::shared_ptr<rcpputils::SharedLibrary> cpp_lib_;
-    const rosidl_message_type_support_t*      intro_ts_{nullptr};
-    const rosidl_message_type_support_t*      cpp_ts_{nullptr};
+    std::mutex                                                  cb_mutex_;
+    std::shared_ptr<rcpputils::SharedLibrary>                   intro_lib_;
+    std::shared_ptr<rcpputils::SharedLibrary>                   cpp_lib_;
+    const rosidl_message_type_support_t*                        intro_ts_{nullptr};
+    const rosidl_message_type_support_t*                        cpp_ts_{nullptr};
     const rosidl_typesupport_introspection_cpp::MessageMembers* members_{nullptr};
     std::unique_ptr<rclcpp::SerializationBase>                  serializer_;
     FieldAccessor                                               stamp_sec_acc_;

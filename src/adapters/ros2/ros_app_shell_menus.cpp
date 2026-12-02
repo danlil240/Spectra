@@ -231,23 +231,22 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             const std::string& path  = recents[i].path;
             const auto         slash = path.rfind('/');
             const std::string  label = (slash != std::string::npos) ? path.substr(slash + 1) : path;
-            recent_parent.submenu.push_back({.label    = label,
-                                             .shortcut = recents[i].node,
-                                             .on_click = [this, path, label]()
-                                             {
-                                                 const auto result = load_session(path);
-                                                 if (result.ok)
-                                                 {
-                                                     session_status_msg_   = "Loaded: " + label;
-                                                     session_status_timer_ = 3.0f;
-                                                 }
-                                                 else
-                                                 {
-                                                     set_status("Load failed: " + result.error,
-                                                                4.0f,
-                                                                StatusSeverity::Error);
-                                                 }
-                                             }});
+            recent_parent.submenu.push_back(
+                {.label    = label,
+                 .shortcut = recents[i].node,
+                 .on_click = [this, path, label]()
+                 {
+                     const auto result = load_session(path);
+                     if (result.ok)
+                     {
+                         session_status_msg_   = "Loaded: " + label;
+                         session_status_timer_ = 3.0f;
+                     }
+                     else
+                     {
+                         set_status("Load failed: " + result.error, 4.0f, StatusSeverity::Error);
+                     }
+                 }});
         }
         if (!recents.empty())
         {

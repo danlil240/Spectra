@@ -1051,7 +1051,7 @@ void RosAppShell::draw()
             | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize;
         if (ImGui::Begin("##ros_session_toast", nullptr, flags))
         {
-            const auto& th = spectra::ui::theme();
+            const auto& th  = spectra::ui::theme();
             const auto& col = session_status_severity_ == StatusSeverity::Error     ? th.error
                               : session_status_severity_ == StatusSeverity::Warning ? th.warning
                               : session_status_severity_ == StatusSeverity::Success ? th.success
@@ -1789,8 +1789,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                             {
                                 auto* axes = slot_entry->axes;
 
-                                auto show_axis_config_error = [&](const std::string& error)
-                                {
+                                auto show_axis_config_error = [&](const std::string& error) {
                                     set_status("Plot update failed: " + error,
                                                4.0f,
                                                StatusSeverity::Error);
@@ -3343,8 +3342,8 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
                                                    restored_y,
                                                    &error))
             {
-                set_status("Plot restore fallback for slot " + std::to_string(e.subplot_slot)
-                               + ": " + error,
+                set_status("Plot restore fallback for slot " + std::to_string(e.subplot_slot) + ": "
+                               + error,
                            4.0f,
                            StatusSeverity::Warning);
             }
@@ -3593,7 +3592,7 @@ void RosAppShell::draw_session_save_dialog()
         ImGui::Spacing();
         if (ImGui::Button("Save", ImVec2(80, 0)))
         {
-            SaveResult sr         = save_session(session_save_path_buf_);
+            SaveResult sr = save_session(session_save_path_buf_);
             set_status(sr.ok ? "Session saved" : ("Save failed: " + sr.error),
                        3.0f,
                        sr.ok ? StatusSeverity::Success : StatusSeverity::Error);
@@ -3754,9 +3753,8 @@ std::string RosAppShell::default_numeric_field(const std::string& topic,
     // eligible leaf, then to the first numeric leaf of any kind.
     const auto is_boring = [](const std::string& p)
     {
-        return p.rfind("header.", 0) == 0 || p.find(".stamp.") != std::string::npos
-               || p == "seq" || p.find(".seq") != std::string::npos
-               || p.find("covariance") != std::string::npos;
+        return p.rfind("header.", 0) == 0 || p.find(".stamp.") != std::string::npos || p == "seq"
+               || p.find(".seq") != std::string::npos || p.find("covariance") != std::string::npos;
     };
     std::string first_eligible;
     for (const auto& path : numeric)

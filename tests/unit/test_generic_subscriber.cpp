@@ -907,10 +907,10 @@ TEST_F(GenericSubscriberTest, ThousandMessagesWithStringFieldKeepValues)
     {
         sensor_msgs::msg::Imu msg;
         // Varying string length exercises init/fini of the reused buffer.
-        msg.header.frame_id    = std::string(static_cast<size_t>(i % 64) + 1, 'a');
-        msg.header.stamp.sec   = 100;
+        msg.header.frame_id      = std::string(static_cast<size_t>(i % 64) + 1, 'a');
+        msg.header.stamp.sec     = 100;
         msg.header.stamp.nanosec = static_cast<uint32_t>(i + 1);
-        msg.angular_velocity.x = static_cast<double>(i);
+        msg.angular_velocity.x   = static_cast<double>(i);
         pub->publish(msg);
         if (i % 50 == 49)
         {

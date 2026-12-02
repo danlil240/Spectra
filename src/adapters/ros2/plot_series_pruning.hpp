@@ -35,7 +35,7 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
     if (xspan.empty())
         return;
 
-    const float  buffer   = static_cast<float>(std::max(0.0, prune_buffer_s));
+    const float buffer = static_cast<float>(std::max(0.0, prune_buffer_s));
     if (axes.is_presented_buffer_following() && axes.has_presented_buffer()
         && axes.presented_buffer_seconds() > 0.0f)
     {

@@ -1029,7 +1029,7 @@ TEST_F(BagPlayerBagTest, CallbacksMayReenterPlayerWithoutDeadlock)
     bag_dir_ = write_float64_bag("reentrant_cb", 20, 1000.0, 0.05);
     ASSERT_TRUE(player_->open(bag_dir_));
 
-    BagPlayer* p = player_.get();
+    BagPlayer* p       = player_.get();
     auto       reenter = [p]()
     {
         (void)p->is_open();

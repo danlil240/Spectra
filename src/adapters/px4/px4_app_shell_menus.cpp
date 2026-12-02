@@ -206,6 +206,9 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add({.label    = "Auto Plot",
                .on_click = [this]() { auto_plot_ulog(); },
                .enabled  = [this]() { return reader_.is_open(); }});
+    plots.add({.label    = "Link X Axes",
+               .on_click = [this]() { set_link_x(!link_x_); },
+               .checked  = [this]() { return link_x_; }});
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },
@@ -454,12 +457,6 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
     bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
                      .draw_fn = [this]()
                      {
-                         if (!last_open_error_.empty())
-                         {
-                             ImGui::Text("ULog open failed: %s", last_open_error_.c_str());
-                             ImGui::SameLine();
-                         }
-
                          if (reader_.is_open())
                          {
                              ImGui::Text("ULog: %s | Duration: %.1fs | Topics: %zu | Messages: %zu",

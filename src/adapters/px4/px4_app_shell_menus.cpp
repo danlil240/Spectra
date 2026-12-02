@@ -36,7 +36,6 @@ using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
 constexpr const char* kCmdOpenUlog    = "px4.file.open_ulog";
-constexpr const char* kCmdQuit        = "px4.app.quit";
 constexpr const char* kOpenRecentMenu = "Open Recent";
 
 std::string file_display_name(const std::string& path)
@@ -92,9 +91,9 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
         return;
 
     namespace tokens = spectra::ui::tokens;
-    // Approximate height of icon + title + two-line subtitle + buttons + hint,
+    // Approximate height of icon + title + two-line subtitle + buttons + two hints,
     // used to centre the block vertically in the canvas.
-    constexpr float kBlockHeight = 190.0f;
+    constexpr float kBlockHeight = 210.0f;
 
     ImGui::SetCursorScreenPos(ImVec2(region.x, region.y));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
@@ -124,14 +123,17 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
 
         const std::string hint =
             "Live link: MAVLink UDP " + cfg_.host + ":" + std::to_string(cfg_.port);
-        const auto&  c       = spectra::ui::theme();
-        const ImVec2 hint_sz = ImGui::CalcTextSize(hint.c_str());
+        const auto& c = spectra::ui::theme();
         ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_3));
-        ImGui::SetCursorPosX(std::max(0.0f, (region.w - hint_sz.x) * 0.5f));
         ImGui::PushStyleColor(
             ImGuiCol_Text,
             ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, 0.7f));
-        ImGui::TextUnformatted(hint.c_str());
+        for (const char* line : {hint.c_str(), "Ctrl+K: command palette"})
+        {
+            const float width = ImGui::CalcTextSize(line).x;
+            ImGui::SetCursorPosX(std::max(0.0f, (region.w - width) * 0.5f));
+            ImGui::TextUnformatted(line);
+        }
         ImGui::PopStyleColor();
     }
     ImGui::EndChild();
@@ -191,6 +193,20 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             return spectra::menu_shortcut_text(shortcut_mgr_, cmd_registry_, command_id);
         });
 
+    // Items for the main app's commands run them by id; they stay disabled
+    // until register_commands() has supplied the window's registry.
+    auto run_cmd = [this](const char* id) { return [this, id]() { run_command(id); }; };
+    auto has_cmd = [this](const char* id)
+    { return [this, id]() { return cmd_registry_ && cmd_registry_->find(id) != nullptr; }; };
+    auto shared = [&](const char* label, const char* id, Icon icon)
+    {
+        return spectra::ui::shell::MenuAction{.label      = label,
+                                              .command_id = id,
+                                              .icon       = static_cast<uint16_t>(icon),
+                                              .on_click   = run_cmd(id),
+                                              .enabled    = has_cmd(id)};
+    };
+
     auto& file = bar.menu("File");
     file.add({.label      = "Open ULog...",
               .command_id = kCmdOpenUlog,
@@ -199,8 +215,15 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     file.add({.label = kOpenRecentMenu});
     recent_menu_dirty_ = true;
     file.add_separator();
-    file.add(
-        {.label = "Exit", .command_id = kCmdQuit, .on_click = [this]() { request_shutdown(); }});
+    file.add(shared("Export PNG", "file.export_png", Icon::Export));
+    file.add(shared("Export SVG", "file.export_svg", Icon::Export));
+    file.add_separator();
+    // The main app's quit closes the windows, which ends the px4 loop.
+    file.add(shared("Exit", "app.quit", Icon::Close));
+
+    auto& edit = bar.menu("Edit");
+    edit.add(shared("Undo", "edit.undo", Icon::Undo));
+    edit.add(shared("Redo", "edit.redo", Icon::Redo));
 
     auto& plots = bar.menu("Plots");
     plots.add({.label    = "Auto Plot",
@@ -243,9 +266,6 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 
     // Figures and split panes, through the main app's commands so the menu,
     // command palette, pane tab "+" button and shortcuts behave the same.
-    auto run_cmd = [this](const char* id) { return [this, id]() { run_command(id); }; };
-    auto has_cmd = [this](const char* id)
-    { return [this, id]() { return cmd_registry_ && cmd_registry_->find(id) != nullptr; }; };
     view.add({.label      = "New Figure",
               .command_id = "figure.new",
               .on_click   = run_cmd("figure.new"),
@@ -290,6 +310,12 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                   },
                   .checked = [this]() { return live_panel_->is_detached(); }});
     }
+
+    auto& tools = bar.menu("Tools");
+    tools.add(shared("Crosshair", "view.toggle_crosshair", Icon::Crosshair));
+    tools.add(shared("Measure", "tool.measure", Icon::Ruler));
+    tools.add_separator();
+    tools.add(shared("Command Palette", "app.command_palette", Icon::Search));
 
     auto& connection = bar.menu("Connection");
     connection.add({.label    = "Connect",
@@ -355,24 +381,16 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         "Ctrl+O",
         "File",
         static_cast<uint16_t>(Icon::FolderOpen));
-    registry.register_command(kCmdQuit, "Exit", [this]() { request_shutdown(); }, "Ctrl+Q", "App");
 
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+O"), kCmdOpenUlog);
-    shortcuts.bind(spectra::Shortcut::from_string("Ctrl+Q"), kCmdQuit);
 }
 
 void Px4AppShell::unregister_commands()
 {
     if (shortcut_mgr_)
-    {
         shortcut_mgr_->unbind_command(kCmdOpenUlog);
-        shortcut_mgr_->unbind_command(kCmdQuit);
-    }
     if (cmd_registry_)
-    {
         cmd_registry_->unregister_command(kCmdOpenUlog);
-        cmd_registry_->unregister_command(kCmdQuit);
-    }
     shortcut_mgr_ = nullptr;
     cmd_registry_ = nullptr;
 }

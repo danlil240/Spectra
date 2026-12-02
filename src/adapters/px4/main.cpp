@@ -153,8 +153,9 @@ int main(int argc, char** argv)
             });
         // Reuse the main app's chrome: Vision command bar + icon/label nav rail.
         shell.set_chrome_integration(ui_ctx->imgui_ui.get());
-        // File > Open ULog (Ctrl+O) and Exit (Ctrl+Q) go through the app's
-        // command registry so the menu, command palette and keys agree.
+        // File > Open ULog (Ctrl+O) goes through the app's command registry so
+        // the menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
+        // app's app.quit: it closes the windows and ends the loop below.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
         // Open results and rejected drops show as the window's toasts; the
         // auto-plot subplots link X through the window's axis link manager.

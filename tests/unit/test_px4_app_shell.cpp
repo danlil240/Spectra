@@ -11,6 +11,7 @@
 
 #include "core/layout.hpp"
 #include "px4_recent_files.hpp"
+#include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
 
@@ -19,11 +20,14 @@
     #include "ui/commands/shortcut_manager.hpp"
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -819,7 +823,107 @@ const spectra::ui::shell::MenuAction* find_action(
             return &a;
     return nullptr;
 }
+
+// The main app's commands that the px4 menus point at.  They need a whole window
+// context to register for real, so the tests register stand-ins through the
+// same register_descriptors() call, which also binds the shortcut strings.
+struct SharedCommand
+{
+    const char* menu;
+    const char* item;
+    const char* id;
+    const char* shortcut;
+};
+
+constexpr SharedCommand kSharedCommands[] = {
+    {"File", "Export PNG", "file.export_png", ""},
+    {"File", "Export SVG", "file.export_svg", ""},
+    {"File", "Exit", "app.quit", "Ctrl+Q"},
+    {"Edit", "Undo", "edit.undo", ""},
+    {"Edit", "Redo", "edit.redo", ""},
+    {"Tools", "Crosshair", "view.toggle_crosshair", ""},
+    {"Tools", "Measure", "tool.measure", ""},
+    {"Tools", "Command Palette", "app.command_palette", ""},
+};
+
+void register_shared_commands(spectra::CommandRegistry&    registry,
+                              spectra::ShortcutManager&    shortcuts,
+                              const std::function<void()>& on_quit)
+{
+    std::vector<spectra::CommandDescriptor> descriptors;
+    for (const SharedCommand& cmd : kSharedCommands)
+    {
+        const bool is_quit = std::string(cmd.id) == "app.quit";
+        descriptors.push_back({cmd.id,
+                               cmd.item,
+                               cmd.shortcut,
+                               "App",
+                               0,
+                               is_quit ? on_quit : std::function<void()>([] {})});
+    }
+    spectra::register_descriptors(registry, shortcuts, descriptors);
+}
 }   // namespace
+
+TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    // Disabled while no registry can run them.
+    const auto* undo = find_action(shell.menu_bar().menu("Edit").items(), "Undo");
+    ASSERT_NE(undo, nullptr);
+    EXPECT_FALSE(undo->enabled());
+
+    register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
+    shell.register_commands(registry, shortcuts);
+
+    for (const SharedCommand& cmd : kSharedCommands)
+    {
+        const auto* action = find_action(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
+        ASSERT_NE(action, nullptr) << cmd.item;
+        EXPECT_EQ(action->command_id, cmd.id);
+        EXPECT_NE(registry.find(action->command_id), nullptr) << cmd.id;
+        EXPECT_TRUE(action->enabled()) << cmd.item;
+    }
+
+    const auto& file = shell.menu_bar().menu("File").items();
+    EXPECT_EQ(std::count_if(file.begin(),
+                            file.end(),
+                            [](const auto& a) { return a.label == "Exit"; }),
+              1);
+    const auto commands = registry.all_commands();
+    EXPECT_EQ(std::count_if(commands.begin(),
+                            commands.end(),
+                            [](const auto* c) { return c->label == "Exit"; }),
+              1);
+
+    // Clicking Exit runs app.quit.
+    find_action(file, "Exit")->on_click();
+    EXPECT_TRUE(shell.shutdown_requested());
+
+    shell.unregister_commands();
+    EXPECT_NE(registry.find("app.quit"), nullptr);   // not the px4 shell's to remove
+}
+
+// The stand-ins above are only meaningful if the main app registers these ids.
+TEST(Px4AppShellTest, SharedCommandIdsExistInTheMainApp)
+{
+    const std::filesystem::path dir =
+        std::filesystem::path(SPECTRA_SOURCE_DIR) / "src/ui/app/commands";
+    std::string sources;
+    for (const auto& entry : std::filesystem::directory_iterator(dir))
+    {
+        std::ifstream in(entry.path());
+        sources.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    for (const SharedCommand& cmd : kSharedCommands)
+        EXPECT_NE(sources.find('"' + std::string(cmd.id) + '"'), std::string::npos) << cmd.id;
+}
 
 TEST(Px4AppShellTest, FileMenuListsRecentFiles)
 {
@@ -889,9 +993,12 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
     EXPECT_EQ(resolve(open->command_id), "");
     EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
 
+    register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
     shell.register_commands(registry, shortcuts);
     EXPECT_EQ(resolve(open->command_id), "Ctrl+O");
+    EXPECT_EQ(quit->command_id, "app.quit");
     EXPECT_EQ(resolve(quit->command_id), "Ctrl+Q");
+    EXPECT_EQ(registry.find("px4.app.quit"), nullptr);
 
     EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
     EXPECT_EQ(chooser_calls, 1);
@@ -925,7 +1032,7 @@ TEST(Px4AppShellTest, ForgetCommandsAfterTheWindowContextIsGone)
     shell.forget_commands();
     const auto& resolve = shell.menu_bar().shortcut_resolver();
     EXPECT_EQ(resolve("px4.file.open_ulog"), "");
-    shell.run_command("px4.app.quit");   // no registry: a no-op
+    shell.run_command("app.quit");   // no registry: a no-op
     EXPECT_FALSE(shell.shutdown_requested());
     shell.unregister_commands();   // nothing left to unregister
 }

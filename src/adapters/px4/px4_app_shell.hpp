@@ -232,7 +232,7 @@ class Px4AppShell
 
 #ifdef SPECTRA_USE_IMGUI
     // Register the px4 commands (open ULog, quit) with the app's command
-    // registry and bind their keyboard shortcuts (Ctrl+O, Ctrl+Q).  Both must
+    // registry and bind their keyboard shortcuts (Ctrl+O).  Both must
     // outlive the shell, or call unregister_commands() before they go away.
     void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
     void unregister_commands();

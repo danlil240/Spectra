@@ -135,6 +135,66 @@ TEST(Px4AppShellTest, ParseArgsAcceptsUlogAndConnectOptions)
     EXPECT_DOUBLE_EQ(cfg.time_window_s, 45.5);
 }
 
+TEST(Px4AppShellTest, ParseArgsAcceptsChunkedAndBudget)
+{
+    std::string err;
+    const char* argv[] = {"spectra-px4", "--chunked", "--budget", "1024", "a.ulg"};
+
+    Px4AppConfig cfg =
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+
+    EXPECT_TRUE(err.empty());
+    EXPECT_TRUE(cfg.use_chunked);
+    EXPECT_EQ(cfg.chunked_memory_budget, 1024u);
+    EXPECT_EQ(cfg.ulog_file, "a.ulg");
+}
+
+TEST(Px4AppShellTest, ParseArgsRejectsUnknownFlagWithUsage)
+{
+    std::string err;
+    const char* argv[] = {"spectra-px4", "--bogus"};
+
+    parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+
+    EXPECT_FALSE(err.empty());
+    EXPECT_NE(err.find("Usage"), std::string::npos);
+    EXPECT_NE(err.find("--bogus"), std::string::npos);
+}
+
+TEST(Px4AppShellTest, ParseArgsAcceptsPositionalUlogInAnyCase)
+{
+    std::string err;
+    const char* upper[] = {"spectra-px4", "FLIGHT.ULG"};
+    const char* ulog[]  = {"spectra-px4", "x.ulog"};
+
+    EXPECT_EQ(parse_px4_args(2, const_cast<char**>(upper), err).ulog_file, "FLIGHT.ULG");
+    EXPECT_EQ(parse_px4_args(2, const_cast<char**>(ulog), err).ulog_file, "x.ulog");
+    EXPECT_TRUE(err.empty());
+}
+
+TEST(Px4AppShellTest, PanelConnectAttachesBridgeToEveryPlotManagerAndSurvivesFailedOpen)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    ASSERT_NE(shell.live_panel(), nullptr);
+
+    // Port 0: the OS picks a free port, so the test never collides with a
+    // real MAVLink listener.
+    shell.live_panel()->set_port(0);
+    shell.live_panel()->request_connect();
+
+    EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
+    EXPECT_EQ(shell.config().port, 0);
+
+    // A failed ULog open clears the plots but must keep the live link.
+    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
+
+    shell.live_panel()->request_disconnect();
+    EXPECT_FALSE(shell.bridge().is_connected());
+    shell.shutdown();
+}
+
 TEST(Px4AppShellTest, OpenUlogLoadsReaderAndPlotManager)
 {
     ULogBuilder builder;

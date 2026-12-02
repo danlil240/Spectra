@@ -252,12 +252,17 @@ class Px4AppShell
     // empty 0-1 axes, and the canvas figure has no axes.
     bool empty_state_visible() const;
 
-    // Start the MAVLink bridge with the configured host/port.
-    void connect_live();
+    // The only entry points for the MAVLink link (menus, panel, --connect).
+    // connect_live() records the port in the config, restarts the bridge and
+    // attaches it to every plot manager; disconnect_live() stops the bridge.
+    void connect_live(uint16_t port);
+    void disconnect_live();
 
     // Accessors.
     ULogReader& reader() { return reader_; }
     Px4Bridge&  bridge() { return bridge_; }
+    // Null before init().
+    LiveConnectionPanel* live_panel() { return live_panel_.get(); }
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }

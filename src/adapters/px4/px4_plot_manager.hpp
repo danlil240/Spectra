@@ -84,7 +84,8 @@ class Px4PlotManager
     // Real-time mode: set a Px4Bridge
     // ------------------------------------------------------------------
 
-    void set_bridge(Px4Bridge* bridge) { bridge_ = bridge; }
+    void             set_bridge(Px4Bridge* bridge) { bridge_ = bridge; }
+    const Px4Bridge* bridge() const { return bridge_; }
 
     // Poll the bridge for new data (call once per frame).
     void poll();

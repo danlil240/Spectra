@@ -14,6 +14,7 @@ summarise the main changes rather than listing every commit.
 ### Fixed
 
 - File > Replace Active Figure from File no longer leaves the status bar and hover readout pointing at the replaced axes, which read freed memory and could throw "Invalid argument" on the next frame.
+- `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 
 ## [0.4.2] - 2026-11-27
 

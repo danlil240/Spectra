@@ -762,6 +762,21 @@ TEST(TopicDetailStats, ResetWindowClearsData)
     EXPECT_LT(stats.latency_avg_us, 0.0);
 }
 
+TEST(TopicDetailStats, PushAloneKeepsSamplesBounded)
+{
+    // 100,000 messages over 60 s with a 1 s window.
+    constexpr int     kMessages = 100'000;
+    constexpr int64_t kStepNs   = 60'000'000'000LL / kMessages;
+    constexpr size_t  kBound    = kMessages / 60 + 5;
+
+    TopicDetailStats stats;
+    for (int i = 0; i < kMessages; ++i)
+        stats.push(static_cast<int64_t>(i) * kStepNs, 8, -1, 1'000'000'000LL);
+
+    EXPECT_LT(stats.samples.size(), kBound);
+    EXPECT_EQ(stats.total_messages, static_cast<uint64_t>(kMessages));
+}
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

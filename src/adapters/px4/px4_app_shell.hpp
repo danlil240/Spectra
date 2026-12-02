@@ -55,7 +55,7 @@ struct Px4AppConfig
     std::string host{"127.0.0.1"};
     uint16_t    port{14540};
     bool        auto_connect{false};
-    double      time_window_s{30.0};
+    double      time_window_s{60.0};
     uint32_t    window_width{1400};
     uint32_t    window_height{800};
 
@@ -240,6 +240,12 @@ class Px4AppShell
     bool link_x() const { return link_x_; }
     void set_link_x(bool on);
 
+    // Plots > Follow Live Data: live plots keep the newest sample at the right
+    // edge.  Turns itself off when the user pans or zooms a live plot; turning
+    // it on again snaps the live plots back to the newest data.
+    bool follow_live() const { return follow_live_; }
+    void set_follow_live(bool on);
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
@@ -335,6 +341,12 @@ class Px4AppShell
         bool                                placeholder_styled{false};
         std::optional<spectra::LinkGroupId> link_group;   // X link of the auto-plot axes
         uint64_t                            last_revision{static_cast<uint64_t>(-1)};
+
+        // X range last set on the live axes by the follow-live logic; a
+        // different range on one of them means the user moved the view.
+        bool   follow_valid{false};
+        double follow_lo{0.0};
+        double follow_hi{0.0};
     };
 
     FigurePlots&                 active_plots() { return *plots_[active_plots_]; }
@@ -393,6 +405,7 @@ class Px4AppShell
     spectra::AxisLinkManager  own_link_mgr_;
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
+    bool                      follow_live_{true};
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

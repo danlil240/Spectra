@@ -11,7 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
+
 ### Fixed
+
+- spectra-px4: "Exit" no longer appears twice in the File menu and the command palette. The app's own quit command (Ctrl+Q) closes the window.
 
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse

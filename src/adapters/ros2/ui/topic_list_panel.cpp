@@ -1719,11 +1719,11 @@ void TopicListPanel::draw_schema_field(
     else if (!field.children.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, kEchoNested);
-        const bool open = ImGui::TreeNodeEx("##nested",
-                                            ImGuiTreeNodeFlags_SpanFullWidth
-                                                | ImGuiTreeNodeFlags_DefaultOpen,
-                                            "%s",
-                                            field.name.c_str());
+        const bool open =
+            ImGui::TreeNodeEx("##nested",
+                              ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen,
+                              "%s",
+                              field.name.c_str());
         ImGui::PopStyleColor();
         if (open)
         {
@@ -1758,8 +1758,7 @@ void TopicListPanel::draw_schema_field(
                 payload.type_name  = type_name;
                 payload.label      = FieldDragPayload::make_label(topic_name, field.full_path);
                 drag_drop_->begin_drag_source(payload);
-                const std::string ctx_id =
-                    std::format("##topic_monitor_ctx_{}", field.full_path);
+                const std::string ctx_id = std::format("##topic_monitor_ctx_{}", field.full_path);
                 drag_drop_->show_context_menu(payload, ctx_id.c_str());
             }
 

@@ -173,11 +173,11 @@ int GenericSubscriber::add_field(const std::string& field_path, const FieldAcces
     std::lock_guard<std::mutex> lk(set_mutex_);
     const int                   id   = next_id_++;
     auto                        next = std::make_shared<ExtractorSet>(*extractors_);
-    next->items.push_back(std::make_shared<FieldExtractor>(
-        id,
-        field_path,
-        accessor,
-        std::make_shared<RingBuffer>(buffer_depth_)));
+    next->items.push_back(
+        std::make_shared<FieldExtractor>(id,
+                                         field_path,
+                                         accessor,
+                                         std::make_shared<RingBuffer>(buffer_depth_)));
     extractors_ = std::move(next);
     return id;
 }
@@ -228,7 +228,7 @@ void GenericSubscriber::set_field_callback(int extractor_id, FieldExtractor::Dir
                          [extractor_id](const auto& e) { return e->id == extractor_id; });
         if (it == next->items.end())
             return;
-        auto replacement = std::make_shared<FieldExtractor>((*it)->id,
+        auto replacement             = std::make_shared<FieldExtractor>((*it)->id,
                                                             (*it)->field_path,
                                                             (*it)->accessor,
                                                             (*it)->ring);
@@ -328,7 +328,7 @@ void GenericSubscriber::stop()
         std::lock_guard<std::mutex> lk(lifecycle_mutex_);
         running_.store(false, std::memory_order_release);
         subscription = std::move(subscription_);
-        gate = gate_;
+        gate         = gate_;
     }
     subscription.reset();
 

@@ -816,20 +816,47 @@ constexpr int kKeyS      = 83;
 constexpr int kKeyEscape = 256;
 
 const std::vector<std::string> kRosCommandIds = {
-    "ros.panel.topic_list",      "ros.panel.topic_echo",     "ros.panel.topic_stats",
-    "ros.panel.plot_area",       "ros.panel.bag_info",       "ros.panel.bag_playback",
-    "ros.panel.log_viewer",      "ros.panel.diagnostics",    "ros.panel.displays",
-    "ros.panel.node_graph",      "ros.panel.scene_viewport", "ros.panel.tf_tree",
-    "ros.panel.param_editor",    "ros.panel.service_caller", "ros.live_pause",
-    "ros.plot.resume_all",       "ros.plot.autofit",         "ros.plot.reset",
-    "ros.plot.toggle_grid",      "ros.plot.clear_active",    "ros.plot.add_subplot",
-    "ros.plot.cancel",           "ros.session.save",         "ros.session.load",
-    "ros.session.merge",         "ros.echo",                 "ros.refresh_graph",
-    "ros.time_window",           "ros.screenshot",           "ros.app.about",
-    "ros.app.shortcuts",         "ros.layout.default",       "ros.layout.debug",
-    "ros.layout.monitor",        "ros.layout.bag_review",    "ros.layout.rviz",
-    "ros.layout.rviz_plot",      "ros.template.compare_fields",
-    "ros.template.multi_axis",   "ros.template.diagnostics", "ros.template.rate_monitor",
+    "ros.panel.topic_list",
+    "ros.panel.topic_echo",
+    "ros.panel.topic_stats",
+    "ros.panel.plot_area",
+    "ros.panel.bag_info",
+    "ros.panel.bag_playback",
+    "ros.panel.log_viewer",
+    "ros.panel.diagnostics",
+    "ros.panel.displays",
+    "ros.panel.node_graph",
+    "ros.panel.scene_viewport",
+    "ros.panel.tf_tree",
+    "ros.panel.param_editor",
+    "ros.panel.service_caller",
+    "ros.live_pause",
+    "ros.plot.resume_all",
+    "ros.plot.autofit",
+    "ros.plot.reset",
+    "ros.plot.toggle_grid",
+    "ros.plot.clear_active",
+    "ros.plot.add_subplot",
+    "ros.plot.cancel",
+    "ros.session.save",
+    "ros.session.load",
+    "ros.session.merge",
+    "ros.echo",
+    "ros.refresh_graph",
+    "ros.time_window",
+    "ros.screenshot",
+    "ros.app.about",
+    "ros.app.shortcuts",
+    "ros.layout.default",
+    "ros.layout.debug",
+    "ros.layout.monitor",
+    "ros.layout.bag_review",
+    "ros.layout.rviz",
+    "ros.layout.rviz_plot",
+    "ros.template.compare_fields",
+    "ros.template.multi_axis",
+    "ros.template.diagnostics",
+    "ros.template.rate_monitor",
 };
 
 }   // namespace
@@ -858,8 +885,7 @@ TEST(RosShortcuts, EveryCommandRegisteredOnceWithUniqueShortcut)
     {
         if (!cmd->shortcut.empty())
         {
-            EXPECT_EQ(shortcuts.command_for_shortcut(
-                          spectra::Shortcut::from_string(cmd->shortcut)),
+            EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(cmd->shortcut)),
                       cmd->id);
         }
     }
@@ -926,8 +952,8 @@ TEST(RosShortcuts, ListContainsEveryBoundRosCommand)
         ASSERT_NE(cmd, nullptr);
         bool listed = false;
         for (const auto& row : rows)
-            listed = listed
-                     || (row.label == cmd->label && row.shortcut == binding.shortcut.to_string());
+            listed =
+                listed || (row.label == cmd->label && row.shortcut == binding.shortcut.to_string());
         EXPECT_TRUE(listed) << binding.command_id;
     }
     EXPECT_GT(bound, 0u);

@@ -328,11 +328,10 @@ class TopicListPanel
 
     // Render one schema field and, for nested messages, its children.
     // `values` maps field paths to the last received values.
-    void draw_schema_field(
-        const std::string&                                            topic_name,
-        const std::string&                                            type_name,
-        const FieldDescriptor&                                        field,
-        const std::unordered_map<std::string, const EchoFieldValue*>& values);
+    void draw_schema_field(const std::string&                                            topic_name,
+                           const std::string&                                            type_name,
+                           const FieldDescriptor&                                        field,
+                           const std::unordered_map<std::string, const EchoFieldValue*>& values);
 
     // Format Hz as a compact string ("12.3", "—" if 0).
     static std::string format_hz(double hz);

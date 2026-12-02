@@ -137,10 +137,7 @@ struct FieldExtractor
     using DirectWriteCallback = std::function<void(double timestamp_s, double value)>;
     DirectWriteCallback direct_write_cb;
 
-    FieldExtractor(int                         id_,
-                   std::string                 path,
-                   FieldAccessor               acc,
-                   std::shared_ptr<RingBuffer> ring_)
+    FieldExtractor(int id_, std::string path, FieldAccessor acc, std::shared_ptr<RingBuffer> ring_)
         : id(id_), field_path(std::move(path)), accessor(std::move(acc)), ring(std::move(ring_))
     {
     }

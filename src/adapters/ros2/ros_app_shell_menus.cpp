@@ -210,8 +210,8 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                          RosSessionManager::default_session_path(cfg_.node_name);
                      run_command("ros.session.save");
                  }});
-    session.add({.label    = "Load Session...",
-                 .on_click = [this]() { run_command("ros.session.load"); }});
+    session.add(
+        {.label = "Load Session...", .on_click = [this]() { run_command("ros.session.load"); }});
     session.add({.label    = "Import Session (merge)...",
                  .on_click = [this]() { run_command("ros.session.merge"); }});
     session.add_separator();
@@ -266,10 +266,9 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { return show_record_dialog_; }));
 
     auto& help = bar.menu("Help");
-    help.add({.label    = "About Spectra-ROS",
-              .on_click = [this]() { open_about_popup_ = true; }});
-    help.add({.label    = "Keyboard Shortcuts",
-              .on_click = [this]() { open_shortcuts_popup_ = true; }});
+    help.add({.label = "About Spectra-ROS", .on_click = [this]() { open_about_popup_ = true; }});
+    help.add(
+        {.label = "Keyboard Shortcuts", .on_click = [this]() { open_shortcuts_popup_ = true; }});
     help.add({.label    = "Command Palette (Ctrl+K)",
               .on_click = [this]() { run_command("app.command_palette"); }});
 }

@@ -989,7 +989,7 @@ TEST_F(GenericSubscriberTest, FieldChangesAndStopWhilePublishing)
     sub.set_field_callback(base, [&delivered](double, double) { delivered.fetch_add(1); });
     ASSERT_TRUE(sub.start());
 
-    auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+    auto                pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
     BackgroundPublisher publisher(pub);
     ASSERT_TRUE(wait_for([&] { return delivered.load() > 0; }));
 
@@ -1001,8 +1001,7 @@ TEST_F(GenericSubscriberTest, FieldChangesAndStopWhilePublishing)
         {
             // Freed right after remove_field(): a late call would use freed memory.
             auto sink = std::make_unique<std::atomic<double>>(0.0);
-            sub.set_field_callback(id,
-                                   [p = sink.get()](double, double value) { p->store(value); });
+            sub.set_field_callback(id, [p = sink.get()](double, double value) { p->store(value); });
             sub.remove_field(id);
         }
         else
@@ -1034,7 +1033,7 @@ TEST_F(GenericSubscriberTest, StopFromInsideCallbackDoesNotDeadlock)
                            });
     ASSERT_TRUE(sub.start());
 
-    auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 10);
+    auto                pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 10);
     BackgroundPublisher publisher(pub);
     EXPECT_TRUE(wait_for([&] { return stopped.load(); }));
     EXPECT_FALSE(sub.is_running());

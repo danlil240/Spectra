@@ -216,8 +216,13 @@ std::vector<uint8_t> make_frame(bool                 v2,
 template <typename T>
 void put(std::vector<uint8_t>& p, size_t off, T v)
 {
+    // Payloads are pre-sized by the caller. Growing here made GCC 15 report a
+    // false -Wstringop-overflow on vector::resize.
     if (p.size() < off + sizeof(T))
-        p.resize(off + sizeof(T), 0);
+    {
+        ADD_FAILURE() << "payload too small for offset " << off;
+        return;
+    }
     std::memcpy(p.data() + off, &v, sizeof(T));
 }
 

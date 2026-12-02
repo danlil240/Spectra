@@ -723,7 +723,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_canvas(figure);
         draw_plot_overlays(figure);
         draw_axis_link_indicators(figure);
+    }
+    if (is_axes_context_menu_enabled())
         draw_axes_context_menu(figure);
+    if (canvas_visible_)
+    {
         draw_topic_drop_target(figure);
         draw_log_field_drop_target(figure);
         draw_data_field_drop_target(figure);

@@ -1225,6 +1225,14 @@ bool axes_hold(const spectra::Axes& ax, const spectra::Series* s)
     return false;
 }
 
+bool figure_holds(const spectra::Figure& fig, const spectra::Series* s)
+{
+    for (const auto& axp : fig.axes())
+        if (axp && axes_hold(*axp, s))
+            return true;
+    return false;
+}
+
 // Removes `s` from whichever axes of `fig` holds it (no-op when none does).
 void remove_series_anywhere(spectra::Figure& fig, const spectra::Series* s)
 {
@@ -1250,10 +1258,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     if (!fig)
         return;
 
-    const uint64_t revision         = fp.mgr.revision();
-    const bool     revision_changed = (revision != fp.last_revision);
-    auto&          axes_vec         = fig->axes_mut();
-    const size_t   n                = fp.groups.size();
+    auto& axes_vec = fig->axes_mut();
 
     // Drop the series of fields that are no longer in any group.
     for (size_t i = fp.owned.size(); i-- > 0;)
@@ -1263,6 +1268,56 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         remove_series_anywhere(*fig, fp.owned[i].series);
         fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
     }
+
+    // A series the user removed (axes context menu, inspector) is gone from
+    // every axes: forget its field instead of re-creating it.  A group left
+    // without fields goes together with its subplot.  The series pointer is
+    // only compared here, never dereferenced.
+    bool user_removed = false;
+    for (size_t i = fp.owned.size(); i-- > 0;)
+    {
+        const OwnedSeries gone = fp.owned[i];
+        if (figure_holds(*fig, gone.series))
+            continue;
+        user_removed = true;
+        fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
+        for (auto& group : fp.groups)
+        {
+            const size_t before = group.fields.size();
+            std::erase_if(group.fields,
+                          [&](const AutoPlotField& f) { return f.key() == gone.key; });
+            if (group.fields.size() != before)
+                group.style_dirty = true;
+        }
+        for (size_t k = fp.mgr.field_count(); k-- > 0;)
+        {
+            const PlotField& pf = fp.mgr.fields()[k];
+            if (SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == gone.key)
+                fp.mgr.remove_field(k);
+        }
+    }
+    if (user_removed)
+    {
+        for (size_t g = fp.groups.size(); g-- > 0;)
+        {
+            if (!fp.groups[g].fields.empty())
+                continue;
+            if (g < axes_vec.size() && axes_vec[g])
+            {
+                unlink_axes(fp);
+                const spectra::Axes& dead = *axes_vec[g];
+                std::erase_if(fp.owned,
+                              [&](const OwnedSeries& o) { return axes_hold(dead, o.series); });
+                axes_vec[g]->clear_series();   // deferred GPU cleanup
+                axes_vec.erase(axes_vec.begin() + static_cast<ptrdiff_t>(g));
+            }
+            fp.groups.erase(fp.groups.begin() + static_cast<ptrdiff_t>(g));
+        }
+    }
+
+    const uint64_t revision         = fp.mgr.revision();
+    const bool     revision_changed = (revision != fp.last_revision);
+    const size_t   n                = fp.groups.size();
 
     // Grid: keep existing axes (and any foreign series on them); only add or
     // trim at the end.

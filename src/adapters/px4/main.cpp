@@ -125,6 +125,8 @@ int main(int argc, char** argv)
         // Keep the figure tabs ("+" adds a figure) and split-pane splitters
         // of the main app; the px4 shell plots into whichever figure is active.
         ui_ctx->imgui_ui->set_pane_chrome_visible(true);
+        // Right-click on a plot: remove series, link axes, export.
+        ui_ctx->imgui_ui->set_axes_context_menu_enabled(true);
         ui_ctx->imgui_ui->set_render_figure_enabled(true);
         ui_ctx->imgui_ui->set_command_bar_visible(false);
         ui_ctx->imgui_ui->set_status_bar_visible(false);

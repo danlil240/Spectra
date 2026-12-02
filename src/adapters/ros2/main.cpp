@@ -8,6 +8,7 @@
 //   --topics TOPIC[:FIELD] ...   subscribe and plot on launch
 //   --bag    FILE                open a bag file on launch
 //   --session FILE               load a .spectra-ros-session preset at startup
+//   --no-restore                 start empty instead of restoring the last autosave
 //   --layout default|plot-only|monitor
 //   --window-s SECONDS           auto-scroll time window (default 30)
 //   --node-name NAME             ROS2 node name (default spectra_ros)

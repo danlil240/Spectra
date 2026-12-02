@@ -11,6 +11,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <string_view>
 #include "display/grid_display.hpp"
@@ -242,7 +243,7 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
         if (arg == "--help" || arg == "-h")
         {
             error_out = "Usage: spectra-ros [--topics TOPIC[:FIELD] ...] [--bag BAG_FILE] "
-                        "[--session FILE.spectra-ros-session] "
+                        "[--session FILE.spectra-ros-session] [--no-restore] "
                         "[--layout default|plot-only|monitor|rviz|rviz-plot] [--window-s SECONDS] "
                         "[--rate R] [--loop true|false] [--sim-time] "
                         "[--node-name NAME] [--rows N] [--cols N]\n";
@@ -295,6 +296,12 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
         if ((arg == "--session" || arg == "-s") && i + 1 < argc)
         {
             cfg.session_file = argv[++i];
+            continue;
+        }
+
+        if (arg == "--no-restore")
+        {
+            cfg.no_restore = true;
             continue;
         }
 
@@ -377,7 +384,8 @@ RosAppShell::RosAppShell(const RosAppConfig& cfg)
     screenshot_export_     = std::make_unique<RosScreenshotExport>();
     session_mgr_           = std::make_unique<RosSessionManager>();
     session_save_path_buf_ = RosSessionManager::default_session_path(cfg_.node_name);
-    session_mgr_->set_last_path(session_save_path_buf_);
+    autosave_path_         = cfg_.autosave_file.empty() ? RosSessionManager::default_autosave_path()
+                                                        : cfg_.autosave_file;
     for (const auto& topic : session_mgr_->load_favorites())
         favorite_topics_.insert(topic);
 }
@@ -705,20 +713,97 @@ bool RosAppShell::init(int argc, char** argv)
             on_bag_opened(cfg_.bag_file);
     }
 
-    if (!cfg_.session_file.empty())
-    {
-        const LoadResult lr = load_session(cfg_.session_file);
-        if (!lr.ok)
-        {
-            SPECTRA_LOG_WARN("ros", "failed to load session '{}': {}", cfg_.session_file, lr.error);
-        }
-    }
+    restore_startup_session();
+    autosave_enabled_ = true;
 
     return true;
 }
 
+void RosAppShell::restore_startup_session()
+{
+    std::error_code ec;
+    const bool      autosave_exists =
+        !autosave_path_.empty() && std::filesystem::is_regular_file(autosave_path_, ec);
+
+    // A topic list on the command line is the plot set the user asked for.
+    const bool no_restore = cfg_.no_restore || !cfg_.initial_topics.empty();
+
+    const std::optional<std::string> choice =
+        choose_startup_session(cfg_.session_file, no_restore, autosave_path_, autosave_exists);
+    if (!choice)
+        return;
+
+    if (!cfg_.session_file.empty())
+    {
+        const LoadResult lr = load_session(*choice);
+        if (!lr.ok)
+        {
+            SPECTRA_LOG_WARN("ros", "failed to load session '{}': {}", *choice, lr.error);
+        }
+        return;
+    }
+
+    // The autosave is read without touching the recent list.
+    const LoadResult lr = session_mgr_->read_session(*choice);
+    if (!lr.ok)
+    {
+        SPECTRA_LOG_WARN("ros", "failed to restore autosave '{}': {}", *choice, lr.error);
+        return;
+    }
+    apply_session(lr.session);
+}
+
+bool RosAppShell::write_autosave()
+{
+    if (!session_mgr_ || autosave_path_.empty())
+        return false;
+
+    autosave_signature_ = plot_layout_signature();
+
+    RosSession session = capture_session();
+    session.saved_at   = RosSessionManager::current_iso8601();
+
+    const SaveResult result = session_mgr_->write_session(session, autosave_path_);
+    if (!result.ok)
+    {
+        SPECTRA_LOG_WARN("ros", "autosave failed: {}", result.error);
+        return false;
+    }
+    return true;
+}
+
+void RosAppShell::autosave_tick(double dt_s)
+{
+    if (!autosave_enabled_)
+        return;
+
+    autosave_elapsed_s_ += dt_s;
+    if (autosave_elapsed_s_ < AUTOSAVE_INTERVAL_S)
+        return;
+    autosave_elapsed_s_ = 0.0;
+
+    if (plot_layout_signature() != autosave_signature_)
+        write_autosave();
+}
+
+std::string RosAppShell::plot_layout_signature() const
+{
+    RosSession session = capture_session();
+    session.imgui_ini_data.clear();
+    session.saved_at.clear();
+    return RosSessionManager::serialize(session);
+}
+
 void RosAppShell::detach_canvas_figure()
 {
+    // The window is closing: save the plots now, while they still exist.  After
+    // the detach there is nothing left to capture, so no later write may replace it.
+    if (autosave_enabled_)
+    {
+        write_autosave();
+        autosave_enabled_ = false;
+    }
+
     if (subplot_mgr_)
         subplot_mgr_->detach_external_figure();
     canvas_figure_ = nullptr;
@@ -729,8 +814,9 @@ void RosAppShell::shutdown()
     if (!bridge_)
         return;
 
-    if (session_mgr_ && !session_mgr_->last_path().empty())
-        session_mgr_->auto_save(capture_session());
+    // Only the autosave is written on exit, never a loaded or saved session file.
+    if (autosave_enabled_)
+        write_autosave();
 
     if (discovery_)
     {
@@ -983,6 +1069,8 @@ void RosAppShell::poll()
 
     // Advance InputHandler animations (inertial pan, animated zoom, etc.).
     input_handler_.update(static_cast<float>(dt));
+
+    autosave_tick(dt);
 
     if (session_status_timer_ > 0.0f)
         session_status_timer_ = std::max(0.0f, session_status_timer_ - static_cast<float>(dt));
@@ -3467,8 +3555,11 @@ RosSession RosAppShell::capture_session() const
     s.node_name       = cfg_.node_name;
     s.node_ns         = cfg_.node_ns;
     s.layout          = layout_mode_name(cfg_.layout);
-    s.subplot_rows    = cfg_.subplot_rows;
-    s.subplot_cols    = cfg_.subplot_cols;
+    s.subplot_rows    = subplot_mgr_ ? subplot_mgr_->rows() : cfg_.subplot_rows;
+    s.subplot_cols    = subplot_mgr_ ? subplot_mgr_->cols() : cfg_.subplot_cols;
+    s.link_x          = subplot_mgr_ ? subplot_mgr_->x_links_enabled() : true;
+    if (bag_player_ && bag_player_->is_open())
+        s.bag_path = bag_player_->bag_path();
     s.time_window_s   = subplot_mgr_ ? subplot_mgr_->time_window() : cfg_.time_window_s;
     s.pruning_enabled = subplot_mgr_ ? subplot_mgr_->pruning_enabled()
                                      : (plot_mgr_ ? plot_mgr_->pruning_enabled() : true);
@@ -3565,8 +3656,35 @@ RosSession RosAppShell::capture_session() const
                 e.x_field_path = slot_entry->x_field_path;
                 e.y_field_path = slot_entry->y_field_path;
             }
+            if (slot_entry && slot_entry->manual_ylim.has_value())
+            {
+                e.y_manual = true;
+                e.y_min    = slot_entry->manual_ylim->min;
+                e.y_max    = slot_entry->manual_ylim->max;
+            }
+            if (h.series != nullptr)
+            {
+                const spectra::LineSeries& line = *h.series;
+                if (!line.has_auto_color())
+                {
+                    const spectra::Color& c = line.color();
+                    e.style.has_color       = true;
+                    e.style.color           = {{c.r, c.g, c.b, c.a}};
+                }
+                e.style.width   = line.width();
+                e.style.visible = line.visible();
+                e.style.label   = line.label();
+            }
             s.subscriptions.push_back(std::move(e));
         }
+    }
+
+    // Plots still waiting for discovery are kept, so a quit before the topic
+    // appears does not lose them.
+    for (const auto& pending : pending_plot_requests_)
+    {
+        if (pending.session_entry)
+            s.subscriptions.push_back(*pending.session_entry);
     }
 
     if (plot_mgr_)
@@ -3645,6 +3763,27 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
 
         if (e.scroll_paused)
             subplot_mgr_->pause_scroll(e.subplot_slot);
+
+        if (e.y_manual && std::isfinite(e.y_min) && std::isfinite(e.y_max) && e.y_min < e.y_max)
+            subplot_mgr_->set_slot_ylim(e.subplot_slot, e.y_min, e.y_max);
+
+        // Last, so the labels set while configuring the slot do not replace it.
+        if (h.series != nullptr)
+        {
+            const SeriesStyleEntry& style = e.style;
+            if (style.has_color)
+            {
+                h.series->color(spectra::Color(static_cast<float>(style.color[0]),
+                                               static_cast<float>(style.color[1]),
+                                               static_cast<float>(style.color[2]),
+                                               static_cast<float>(style.color[3])));
+            }
+            if (style.width > 0.0)
+                h.series->width(static_cast<float>(style.width));
+            h.series->visible(style.visible);
+            if (!style.label.empty())
+                h.series->label(style.label);
+        }
     }
     else if (plot_mgr_)
     {
@@ -3744,7 +3883,21 @@ void RosAppShell::apply_session(const RosSession& session)
 
     pending_plot_requests_.clear();
     if (subplot_mgr_)
+    {
         subplot_mgr_->clear();
+
+        // Grid first; sessions saved before the grid size was tracked may hold
+        // a plot below their recorded rows, so the grid grows to fit.
+        const int cols = std::max(session.subplot_cols, 1);
+        int       rows = std::max(session.subplot_rows, 1);
+        for (const auto& e : session.subscriptions)
+        {
+            if (e.subplot_slot > 0)
+                rows = std::max(rows, (e.subplot_slot + cols - 1) / cols);
+        }
+        subplot_mgr_->set_grid_size(rows, cols);
+        subplot_mgr_->set_x_links_enabled(session.link_x);
+    }
     if (plot_mgr_)
         plot_mgr_->clear();
     for (auto& display : displays_)
@@ -3758,6 +3911,17 @@ void RosAppShell::apply_session(const RosSession& session)
 
     for (const auto& e : session.subscriptions)
         apply_subscription_entry(e);
+
+    // The bag is reopened only when none is open yet (an explicit --bag wins).
+    std::error_code bag_ec;
+    if (!session.bag_path.empty() && bag_player_ && !bag_player_->is_open()
+        && std::filesystem::exists(session.bag_path, bag_ec))
+    {
+        if (bag_info_)
+            bag_info_->open_bag(session.bag_path);
+        if (bag_player_->open(session.bag_path))
+            on_bag_opened(session.bag_path);
+    }
 
     DisplayContext context;
     context.fixed_frame     = workspace_state_.fixed_frame;

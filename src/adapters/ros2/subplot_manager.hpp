@@ -176,6 +176,11 @@ class SubplotManager
     // removed slots.  Returns false if only 1 row remains.
     bool remove_last_row();
 
+    // Resize an empty grid to rows x cols (each clamped to >= 1).  Returns
+    // false, and changes nothing, while any slot holds a plot.  Used by session
+    // restore, which clears the plots first.
+    bool set_grid_size(int rows, int cols);
+
     // Compact the grid: shift active plots up to fill gaps, then remove
     // empty trailing rows.  Call after remove_plot() to reclaim space.
     void compact();

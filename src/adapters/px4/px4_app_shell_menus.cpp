@@ -35,8 +35,8 @@ using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
-constexpr const char* kCmdOpenUlog    = "px4.file.open_ulog";
-constexpr const char* kOpenRecentMenu = "Open Recent";
+constexpr const char* kCmdOpenUlog     = "px4.file.open_ulog";
+constexpr const char* kOpenRecentMenu  = "Open Recent";
 constexpr const char* kApplyPresetMenu = "Apply Preset";
 constexpr const char* kSavePresetPopup = "Save Layout as Preset";
 
@@ -251,8 +251,8 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     // popup (draw_preset_popup), never chosen in an OS file dialog.
     plots.add({.label    = "Save Layout as Preset...",
                .on_click = [this]() { preset_popup_requested_ = true; },
-               .enabled =
-                   [this]() { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
+               .enabled  = [this]()
+               { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
     plots.add({.label = kApplyPresetMenu});
     presets_menu_dirty_ = true;
 

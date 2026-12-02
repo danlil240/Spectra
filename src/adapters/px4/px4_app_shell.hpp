@@ -462,10 +462,10 @@ class Px4AppShell
     void        sync_layout_chrome();
 
     // Session / presets.
-    bool restore_session();
-    void restore_pending_live();
-    void autosave_session();
-    void report_layout(const LayoutResult& r);
+    bool        restore_session();
+    void        restore_pending_live();
+    void        autosave_session();
+    void        report_layout(const LayoutResult& r);
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
@@ -514,7 +514,7 @@ class Px4AppShell
     std::vector<SubplotGroup>                pending_live_;
     LayoutResult                             last_layout_;
     std::string                              last_session_error_;
-    std::string                              last_file_;   // the log open now, for the session
+    std::string                              last_file_;     // the log open now, for the session
     std::string                              session_sig_;   // of the groups last seen
     bool                                     session_dirty_{false};
     bool                                     session_exit_saved_{false};

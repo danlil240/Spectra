@@ -1037,8 +1037,8 @@ bool Px4AppShell::save_session()
         last_session_error_ = "session restore pending";
         return false;
     }
-    std::string      err;
-    const bool       ok = capture_session().save(cfg_.session_path, err);
+    std::string err;
+    const bool  ok      = capture_session().save(cfg_.session_path, err);
     last_session_error_ = ok ? std::string() : err;
     if (!ok)
         SPECTRA_LOG_WARN("px4", "could not save session: {}", err);
@@ -1068,7 +1068,7 @@ bool Px4AppShell::restore_session()
     if (!std::filesystem::exists(cfg_.session_path, ec))
         return false;   // first launch
 
-    Px4Session s;
+    Px4Session  s;
     std::string err;
     if (!s.load(cfg_.session_path, err))
     {
@@ -1098,8 +1098,7 @@ bool Px4AppShell::restore_session()
 
     // The log of the last session comes back only when it is still there; a
     // file given on the command line replaces it (and gets the groups).
-    if (cfg_.ulog_file.empty() && !s.last_file.empty()
-        && std::filesystem::exists(s.last_file, ec))
+    if (cfg_.ulog_file.empty() && !s.last_file.empty() && std::filesystem::exists(s.last_file, ec))
         open_ulog(s.last_file);
 
     session_sig_ = session_signature();
@@ -1147,12 +1146,12 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
                 continue;
             }
             ++result.total;
-            const SeriesKey key       = apf.key();
-            const bool      duplicate = has_key(fp, key)
-                                   || std::any_of(group.fields.begin(),
-                                                  group.fields.end(),
-                                                  [&](const AutoPlotField& g)
-                                                  { return g.key() == key; });
+            const SeriesKey key = apf.key();
+            const bool      duplicate =
+                has_key(fp, key)
+                || std::any_of(group.fields.begin(),
+                               group.fields.end(),
+                               [&](const AutoPlotField& g) { return g.key() == key; });
             if (duplicate)
             {
                 --result.total;

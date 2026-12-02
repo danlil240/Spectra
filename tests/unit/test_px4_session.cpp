@@ -97,10 +97,10 @@ std::string write_log(const std::string& path, bool with_attitude)
         b.subscribe(0, 3, "vehicle_attitude");
     for (uint64_t t = 1; t <= 3; ++t)
     {
-        const float ft        = static_cast<float>(t);
-        const float bat[2]    = {12.0f - 0.1f * ft, 5.0f};
-        const float pos[4]    = {-ft, 0.5f, 0.25f, -0.1f};
-        const float att[2]    = {0.1f * ft, 0.2f};
+        const float ft     = static_cast<float>(t);
+        const float bat[2] = {12.0f - 0.1f * ft, 5.0f};
+        const float pos[4] = {-ft, 0.5f, 0.25f, -0.1f};
+        const float att[2] = {0.1f * ft, 0.2f};
         b.data(1, t * 1000000, bat, 2);
         b.data(2, t * 1000000, pos, 4);
         if (with_attitude)
@@ -222,8 +222,8 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     g.title  = "Attitude \xC2\xB0";
     g.ylabel = "deg";
     AutoPlotField a;
-    a.topic    = "vehicle_attitude";
-    a.field    = "q";
+    a.topic     = "vehicle_attitude";
+    a.field     = "q";
     a.array_idx = 2;
     a.multi_id  = 1;
     a.label     = "q[2] (inst 1)";
@@ -237,7 +237,7 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     g.fields.push_back(l);
     s.groups.push_back(g);
 
-    Px4Session back;
+    Px4Session  back;
     std::string err;
     ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
 
@@ -257,8 +257,8 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
 
 TEST(Px4SessionTest, SaveAndLoadThroughAFile)
 {
-    TempDir     dir("file");
-    Px4Session  s;
+    TempDir    dir("file");
+    Px4Session s;
     s.last_file = "x.ulg";
     SubplotGroup g;
     g.title = "G";
@@ -334,9 +334,9 @@ TEST(Px4SessionTest, DefaultPathsSitBesideTheRecentFilesList)
 
 TEST(Px4SessionShellTest, GroupsAndLinkXComeBackInAFreshShellWithoutAutoPlot)
 {
-    TempDir     dir("restore");
-    const auto  log = write_log(dir.path("flight.ulg"), true);
-    const auto  cfg = make_config(dir);
+    TempDir    dir("restore");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
 
     std::vector<std::string> before;
     {
@@ -615,8 +615,7 @@ TEST(Px4SessionShellTest, AutosaveIsDebouncedAndOnlyWritesTheSessionFile)
     for (const auto& e : fs::directory_iterator(dir.dir()))
     {
         const std::string name = e.path().filename().string();
-        EXPECT_TRUE(name == "px4_session.json" || name == "px4_recent.json"
-                    || name == "flight.ulg")
+        EXPECT_TRUE(name == "px4_session.json" || name == "px4_recent.json" || name == "flight.ulg")
             << name;
     }
 }
@@ -642,8 +641,8 @@ TEST(Px4SessionShellTest, CleanExitWritesTheSession)
 
 TEST(Px4SessionShellTest, ShellWithoutASessionPathNeverWritesOne)
 {
-    TempDir     dir("off");
-    const auto  log = write_log(dir.path("flight.ulg"), true);
+    TempDir      dir("off");
+    const auto   log = write_log(dir.path("flight.ulg"), true);
     Px4AppConfig cfg;
     cfg.recent_files_path = dir.path("px4_recent.json");
     {
@@ -695,8 +694,8 @@ TEST(Px4SessionShellTest, PresetSavedInOneShellReproducesTheGroupsInAnother)
 
     // A second shell, its own session, the same log: the preset replaces its groups.
     TempDir other("preset_other");
-    auto    cfg2         = make_config(other);
-    cfg2.presets_dir     = cfg.presets_dir;
+    auto    cfg2     = make_config(other);
+    cfg2.presets_dir = cfg.presets_dir;
     cfg2.session_path.clear();
     Px4AppShell shell(cfg2);
     ASSERT_TRUE(shell.init());

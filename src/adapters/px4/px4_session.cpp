@@ -145,8 +145,8 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     }
 
     Px4Session s;
-    s.last_file = get_string(root, "last_file");
-    s.link_x    = get_bool(root, "link_x", true);
+    s.last_file        = get_string(root, "last_file");
+    s.link_x           = get_bool(root, "link_x", true);
     s.history_window_s = get_number(root, "history_window_s", 60.0);
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
@@ -164,8 +164,8 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
             if (!gj.is_object())
                 continue;
             SubplotGroup group;
-            group.title  = get_string(gj, "title");
-            group.ylabel = get_string(gj, "ylabel");
+            group.title          = get_string(gj, "title");
+            group.ylabel         = get_string(gj, "ylabel");
             const auto fields_it = gj.find("fields");
             if (fields_it != gj.end() && fields_it->is_array())
             {

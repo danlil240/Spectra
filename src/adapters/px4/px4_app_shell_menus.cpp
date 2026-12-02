@@ -35,8 +35,10 @@ using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
-constexpr const char* kCmdOpenUlog    = "px4.file.open_ulog";
-constexpr const char* kOpenRecentMenu = "Open Recent";
+constexpr const char* kCmdOpenUlog     = "px4.file.open_ulog";
+constexpr const char* kOpenRecentMenu  = "Open Recent";
+constexpr const char* kApplyPresetMenu = "Apply Preset";
+constexpr const char* kSavePresetPopup = "Save Layout as Preset";
 
 std::string file_display_name(const std::string& path)
 {
@@ -244,6 +246,15 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                    const FigurePlots& fp = active_plots();
                    return !fp.groups.empty() || fp.mgr.field_count() > 0;
                }});
+    plots.add_separator();
+    // Presets are files in the presets folder; the name is typed into a small
+    // popup (draw_preset_popup), never chosen in an OS file dialog.
+    plots.add({.label    = "Save Layout as Preset...",
+               .on_click = [this]() { preset_popup_requested_ = true; },
+               .enabled  = [this]()
+               { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
+    plots.add({.label = kApplyPresetMenu});
+    presets_menu_dirty_ = true;
 
     auto& view = bar.menu("View");
     view.add({.label = "Navigation Rail",
@@ -363,6 +374,62 @@ void Px4AppShell::refresh_recent_menu()
             break;
         }
     }
+}
+
+void Px4AppShell::refresh_presets_menu()
+{
+    if (!presets_menu_dirty_ || !is_initialized() || !menu_bar().has_menu("Plots"))
+        return;
+    presets_menu_dirty_ = false;
+
+    std::vector<spectra::ui::shell::MenuAction> items;
+    const std::vector<std::string>              names = list_presets();
+    if (names.empty())
+    {
+        items.push_back({.label = "No Presets", .enabled = []() { return false; }});
+    }
+    else
+    {
+        for (const std::string& name : names)
+            items.push_back({.label = name, .on_click = [this, name]() { apply_preset(name); }});
+    }
+    for (auto& action : menu_bar().menu("Plots").items_mut())
+    {
+        if (action.label == kApplyPresetMenu)
+        {
+            action.submenu = std::move(items);
+            break;
+        }
+    }
+}
+
+// The preset name popup.  Drawn every frame at the top level (outside menu
+// iteration), opened by the menu item through preset_popup_requested_.
+void Px4AppShell::draw_preset_popup()
+{
+    if (preset_popup_requested_)
+    {
+        preset_popup_requested_ = false;
+        preset_name_buf_[0]     = '\0';
+        ImGui::OpenPopup(kSavePresetPopup);
+    }
+    if (!ImGui::BeginPopupModal(kSavePresetPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    const bool entered = ImGui::InputText("Name",
+                                          preset_name_buf_,
+                                          sizeof(preset_name_buf_),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool save    = ImGui::Button("Save") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel");
+    if (save && save_preset(preset_name_buf_))
+        ImGui::CloseCurrentPopup();
+    else if (cancel)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void Px4AppShell::run_command(const char* id)

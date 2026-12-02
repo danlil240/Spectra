@@ -20,6 +20,7 @@
 #include "ui/ulog_file_panel.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -70,9 +71,22 @@ struct Px4AppConfig
     // Where File > Open Recent is persisted.  Empty keeps the list in memory
     // only; parse_px4_args() fills in Px4RecentFiles::default_path().
     std::string recent_files_path;
+
+    // Where the session (groups, Link X, last log) is autosaved and restored:
+    // px4_session.json beside px4_recent.json.  Empty turns the session off.
+    std::string session_path;
+    // Folder of layout presets (Plots > Save Layout as Preset).  Empty turns
+    // presets off.
+    std::string presets_dir;
+
+    // True when --window-s was given: the session's history window then does
+    // not override it.
+    bool window_from_cli{false};
 };
 
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
+
+struct Px4Session;
 
 // ---------------------------------------------------------------------------
 // SeriesKey — identity of a plotted field: topic, instance and field path.
@@ -274,6 +288,42 @@ class Px4AppShell
     // figure.  Series the shell did not create are left alone.
     void close_all_plots();
 
+    // ---- Session and layout presets -------------------------------------
+    // The groups of the active figure (and Link X, history window, open log)
+    // as a session; keys and labels only, never samples.
+    Px4Session capture_session() const;
+
+    // How a saved layout fared against the open log.
+    struct LayoutResult
+    {
+        size_t applied{0};   // log fields plotted
+        size_t missing{0};   // log fields the open log does not have
+        size_t total{0};     // applied + missing (live fields are not counted)
+    };
+    // Replace the active figure's groups with `groups`, resolving every field
+    // by key against the open log: fields it lacks are dropped.  Live fields
+    // are added once a bridge is connected (now, or on a later poll()).
+    LayoutResult apply_groups(const std::vector<SubplotGroup>& groups);
+    // Result of the last layout (session restore or preset) that was applied.
+    const LayoutResult& last_layout_result() const { return last_layout_; }
+
+    // Write the session to config().session_path.  False when sessions are
+    // off or the write failed (last_session_error() says why).
+    bool save_session();
+    // True while a restored layout waits for the log to finish loading.
+    bool session_restore_pending() const { return pending_layout_.has_value(); }
+    // Why the last session load / save failed (empty after a success).
+    const std::string& last_session_error() const { return last_session_error_; }
+    // Minimum seconds between two autosaves while the groups change (default 2).
+    void set_session_autosave_interval(double seconds) { autosave_interval_s_ = seconds; }
+
+    // Presets are files in config().presets_dir named <name>.json.
+    // Names are reduced to letters, digits, space, '-', '_' and '.'.
+    static std::string       sanitize_preset_name(const std::string& name);
+    bool                     save_preset(const std::string& name);
+    bool                     apply_preset(const std::string& name);
+    std::vector<std::string> list_presets() const;
+
     // Subplot grid {rows, cols} used for `num_groups` auto-plot groups.  Four
     // or more groups are tiled into columns so every plot fits the canvas.
     static std::pair<int, int> auto_plot_grid(int num_groups);
@@ -411,6 +461,15 @@ class Px4AppShell
     void        refresh_recent_menu();
     void        sync_layout_chrome();
 
+    // Session / presets.
+    bool        restore_session();
+    void        restore_pending_live();
+    void        autosave_session();
+    void        report_layout(const LayoutResult& r);
+    std::string session_signature() const;
+    void        refresh_presets_menu();
+    void        draw_preset_popup();
+
     void draw_ulog_file(bool* p_open = nullptr);
     void draw_live_connection(bool* p_open = nullptr);
     void draw_canvas_empty_state(const spectra::Rect& region);
@@ -447,6 +506,23 @@ class Px4AppShell
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
     bool                      follow_live_{true};
+
+    // Session state.  A restored layout waits in pending_layout_ for the log
+    // (applied by finish_load, which then skips the automatic auto-plot);
+    // live fields wait in pending_live_ for a connected bridge.
+    std::optional<std::vector<SubplotGroup>> pending_layout_;
+    std::vector<SubplotGroup>                pending_live_;
+    LayoutResult                             last_layout_;
+    std::string                              last_session_error_;
+    std::string                              last_file_;     // the log open now, for the session
+    std::string                              session_sig_;   // of the groups last seen
+    bool                                     session_dirty_{false};
+    bool                                     session_exit_saved_{false};
+    double                                   autosave_interval_s_{2.0};
+    std::chrono::steady_clock::time_point    last_autosave_{std::chrono::steady_clock::now()};
+    bool                                     presets_menu_dirty_{true};
+    bool                                     preset_popup_requested_{false};
+    char                                     preset_name_buf_[64]{};
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

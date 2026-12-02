@@ -1,0 +1,739 @@
+// Unit tests for the spectra-px4 session file and layout presets (WO-19):
+// Px4Session JSON round trip, restore / autosave in Px4AppShell, applying
+// groups to a log that lacks some signals, and presets.
+//
+// Every file lives in a per-test temp directory; nothing touches the real
+// config directory and no OS file dialog is opened.
+
+#include <gtest/gtest.h>
+
+#include "px4_app_shell.hpp"
+#include "px4_session.hpp"
+
+#include <spectra/figure.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace spectra::adapters::px4;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+// ---------------------------------------------------------------------------
+// A minimal ULog writer (little-endian host).
+// ---------------------------------------------------------------------------
+
+class LogBuilder
+{
+   public:
+    LogBuilder()
+    {
+        static const char magic[7] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35};
+        buf_.append(magic, sizeof(magic));
+        buf_.push_back(static_cast<char>(1));
+        const uint64_t flags = 1000;
+        buf_.append(reinterpret_cast<const char*>(&flags), sizeof(flags));
+    }
+
+    void format(const std::string& content) { message('F', content); }
+
+    void subscribe(uint8_t multi_id, uint16_t msg_id, const std::string& name)
+    {
+        std::string p;
+        p.push_back(static_cast<char>(multi_id));
+        p.append(reinterpret_cast<const char*>(&msg_id), sizeof(msg_id));
+        p += name;
+        message('A', p);
+    }
+
+    void data(uint16_t msg_id, uint64_t timestamp, const float* fields, size_t count)
+    {
+        std::string p;
+        p.append(reinterpret_cast<const char*>(&msg_id), sizeof(msg_id));
+        p.append(reinterpret_cast<const char*>(&timestamp), sizeof(timestamp));
+        p.append(reinterpret_cast<const char*>(fields), count * sizeof(float));
+        message('D', p);
+    }
+
+    std::string write_to(const std::string& path) const
+    {
+        std::ofstream ofs(path, std::ios::binary);
+        ofs.write(buf_.data(), static_cast<std::streamsize>(buf_.size()));
+        return path;
+    }
+
+   private:
+    void message(char type, const std::string& payload)
+    {
+        const auto len = static_cast<uint16_t>(payload.size());
+        buf_.append(reinterpret_cast<const char*>(&len), sizeof(len));
+        buf_.push_back(type);
+        buf_ += payload;
+    }
+
+    std::string buf_;
+};
+
+// battery_status + vehicle_local_position (+ vehicle_attitude when asked).
+std::string write_log(const std::string& path, bool with_attitude)
+{
+    LogBuilder b;
+    b.format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    b.format("vehicle_local_position:uint64_t timestamp;float z;float vx;float vy;float vz");
+    if (with_attitude)
+        b.format("vehicle_attitude:uint64_t timestamp;float roll;float pitch");
+    b.subscribe(0, 1, "battery_status");
+    b.subscribe(0, 2, "vehicle_local_position");
+    if (with_attitude)
+        b.subscribe(0, 3, "vehicle_attitude");
+    for (uint64_t t = 1; t <= 3; ++t)
+    {
+        const float ft     = static_cast<float>(t);
+        const float bat[2] = {12.0f - 0.1f * ft, 5.0f};
+        const float pos[4] = {-ft, 0.5f, 0.25f, -0.1f};
+        const float att[2] = {0.1f * ft, 0.2f};
+        b.data(1, t * 1000000, bat, 2);
+        b.data(2, t * 1000000, pos, 4);
+        if (with_attitude)
+            b.data(3, t * 1000000, att, 2);
+    }
+    return b.write_to(path);
+}
+
+// A fresh empty directory under the system temp dir, removed on destruction.
+class TempDir
+{
+   public:
+    explicit TempDir(const std::string& name)
+        : dir_(fs::temp_directory_path() / ("spectra_px4_session_" + name))
+    {
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+        fs::create_directories(dir_, ec);
+    }
+    ~TempDir()
+    {
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+    }
+    std::string path(const std::string& leaf) const { return (dir_ / leaf).string(); }
+    std::string dir() const { return dir_.string(); }
+
+   private:
+    fs::path dir_;
+};
+
+Px4AppConfig make_config(const TempDir& dir)
+{
+    Px4AppConfig cfg;
+    cfg.recent_files_path = dir.path("px4_recent.json");
+    cfg.session_path      = dir.path("px4_session.json");
+    cfg.presets_dir       = dir.path("presets");
+    return cfg;
+}
+
+bool pump_until_loaded(Px4AppShell& shell)
+{
+    for (int i = 0; i < 5000; ++i)
+    {
+        shell.poll();
+        if (!shell.loading())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+// One line per field: title | topic/multi_id/path | label | scale | live.
+std::vector<std::string> describe(const std::vector<SubplotGroup>& groups)
+{
+    std::vector<std::string> out;
+    for (const auto& g : groups)
+        for (const auto& f : g.fields)
+            out.push_back(g.title + "|" + f.topic + "/" + std::to_string(f.multi_id) + "/"
+                          + f.key().path() + "|" + f.label + "|" + std::to_string(f.scale) + "|"
+                          + (f.live ? "live" : "log"));
+    return out;
+}
+
+std::string read_file(const std::string& path)
+{
+    std::ifstream f(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+void write_file(const std::string& path, const std::string& text)
+{
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+}
+
+bool has_toast(Px4AppShell& shell, const std::string& title)
+{
+    for (const auto& t : shell.toasts().toasts())
+        if (t.title == title)
+            return true;
+    return false;
+}
+
+size_t count_entries(const std::string& dir)
+{
+    size_t n = 0;
+    for (const auto& e : fs::directory_iterator(dir))
+    {
+        (void)e;
+        ++n;
+    }
+    return n;
+}
+
+// Opens `log` in `shell` and leaves one manual group: vehicle_attitude.roll.
+void plot_attitude_only(Px4AppShell& shell, const std::string& log)
+{
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    shell.close_all_plots();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+    shell.poll();
+}
+
+}   // namespace
+
+// ---------------------------------------------------------------------------
+// Px4Session file format
+// ---------------------------------------------------------------------------
+
+TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
+{
+    Px4Session s;
+    s.last_file        = "C:/logs/flight \"1\".ulg";
+    s.link_x           = false;
+    s.history_window_s = 30.0;
+
+    SubplotGroup g;
+    g.title  = "Attitude \xC2\xB0";
+    g.ylabel = "deg";
+    AutoPlotField a;
+    a.topic     = "vehicle_attitude";
+    a.field     = "q";
+    a.array_idx = 2;
+    a.multi_id  = 1;
+    a.label     = "q[2] (inst 1)";
+    a.scale     = -1.0f;
+    g.fields.push_back(a);
+    AutoPlotField l;
+    l.topic = "ATTITUDE";
+    l.field = "roll";
+    l.label = "ATTITUDE.roll";
+    l.live  = true;
+    g.fields.push_back(l);
+    s.groups.push_back(g);
+
+    Px4Session  back;
+    std::string err;
+    ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
+
+    EXPECT_EQ(back.version, 1);
+    EXPECT_EQ(back.last_file, s.last_file);
+    EXPECT_FALSE(back.link_x);
+    EXPECT_DOUBLE_EQ(back.history_window_s, 30.0);
+    EXPECT_EQ(describe(back.groups), describe(s.groups));
+    ASSERT_EQ(back.groups.size(), 1u);
+    EXPECT_EQ(back.groups[0].ylabel, "deg");
+    EXPECT_EQ(back.groups[0].fields[0].multi_id, 1);
+    EXPECT_TRUE(back.groups[0].fields[1].live);
+    // Samples are never stored.
+    EXPECT_TRUE(back.groups[0].fields[0].times.empty());
+    EXPECT_EQ(s.to_json_text().find("\"times\""), std::string::npos);
+}
+
+TEST(Px4SessionTest, SaveAndLoadThroughAFile)
+{
+    TempDir    dir("file");
+    Px4Session s;
+    s.last_file = "x.ulg";
+    SubplotGroup g;
+    g.title = "G";
+    AutoPlotField f;
+    f.topic = "t";
+    f.field = "a.b";
+    f.label = "t.a.b";
+    g.fields.push_back(f);
+    s.groups.push_back(g);
+
+    std::string err;
+    const auto  path = dir.path("sub/px4_session.json");   // parent is created
+    ASSERT_TRUE(s.save(path, err)) << err;
+    EXPECT_FALSE(fs::exists(path + ".tmp"));
+
+    Px4Session back;
+    ASSERT_TRUE(back.load(path, err)) << err;
+    EXPECT_EQ(describe(back.groups), describe(s.groups));
+    EXPECT_EQ(back.last_file, "x.ulg");
+}
+
+TEST(Px4SessionTest, CorruptFileIsRejectedAndLeavesTheSessionEmpty)
+{
+    TempDir     dir("corrupt");
+    std::string err;
+    Px4Session  s;
+    s.groups.resize(1);   // proves load() clears it
+
+    write_file(dir.path("bad.json"), "{ this is not json");
+    EXPECT_FALSE(s.load(dir.path("bad.json"), err));
+    EXPECT_FALSE(err.empty());
+    EXPECT_TRUE(s.groups.empty());
+    EXPECT_TRUE(s.last_file.empty());
+
+    write_file(dir.path("array.json"), "[1,2,3]");
+    EXPECT_FALSE(s.load(dir.path("array.json"), err));
+    EXPECT_FALSE(err.empty());
+
+    EXPECT_FALSE(s.load(dir.path("missing.json"), err));
+    EXPECT_FALSE(err.empty());
+}
+
+TEST(Px4SessionTest, UnknownVersionLoadsNothingAndSaysSo)
+{
+    TempDir     dir("version");
+    std::string err;
+    Px4Session  s;
+    write_file(dir.path("v9.json"),
+               "{\"version\": 9, \"last_file\": \"a.ulg\", \"groups\": [{\"title\": \"G\", "
+               "\"fields\": [{\"topic\": \"t\", \"field\": \"f\"}]}]}");
+    EXPECT_FALSE(s.load(dir.path("v9.json"), err));
+    EXPECT_NE(err.find("version 9"), std::string::npos);
+    EXPECT_TRUE(s.groups.empty());
+    EXPECT_TRUE(s.last_file.empty());
+
+    write_file(dir.path("nov.json"), "{\"groups\": []}");
+    EXPECT_FALSE(s.load(dir.path("nov.json"), err));
+    EXPECT_NE(err.find("version"), std::string::npos);
+}
+
+TEST(Px4SessionTest, DefaultPathsSitBesideTheRecentFilesList)
+{
+    const fs::path session = Px4Session::default_path();
+    const fs::path presets = Px4Session::default_presets_dir();
+    EXPECT_EQ(session.filename(), "px4_session.json");
+    EXPECT_EQ(presets.filename(), "presets");
+    EXPECT_EQ(session.parent_path(), presets.parent_path());
+}
+
+// ---------------------------------------------------------------------------
+// Restore at launch
+// ---------------------------------------------------------------------------
+
+TEST(Px4SessionShellTest, GroupsAndLinkXComeBackInAFreshShellWithoutAutoPlot)
+{
+    TempDir    dir("restore");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+
+    std::vector<std::string> before;
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        plot_attitude_only(shell, log);
+        shell.set_link_x(false);
+        before = describe(shell.capture_session().groups);
+        ASSERT_EQ(before.size(), 1u);
+        EXPECT_TRUE(shell.save_session());
+    }
+
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.init());
+    EXPECT_FALSE(shell.link_x());
+    EXPECT_TRUE(shell.session_restore_pending());   // the log is loading
+    ASSERT_TRUE(pump_until_loaded(shell));
+
+    EXPECT_FALSE(shell.session_restore_pending());
+    EXPECT_TRUE(shell.reader().is_open());   // last_file was reopened
+    EXPECT_EQ(describe(shell.capture_session().groups), before);
+    EXPECT_EQ(shell.capture_session().last_file, log);
+    EXPECT_EQ(fig.axes().size(), 1u);   // the layout, not the 4+ auto-plot groups
+    EXPECT_EQ(shell.last_layout_result().missing, 0u);
+}
+
+TEST(Px4SessionShellTest, CommandLineFileWinsAndStillGetsTheGroups)
+{
+    TempDir    dir("cli");
+    const auto first  = write_log(dir.path("first.ulg"), true);
+    const auto second = write_log(dir.path("second.ulg"), true);
+    auto       cfg    = make_config(dir);
+
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        plot_attitude_only(shell, first);
+        ASSERT_TRUE(shell.save_session());
+    }
+
+    cfg.ulog_file = second;
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());   // opens the CLI file before returning
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_EQ(shell.capture_session().last_file, second);
+    const auto groups = describe(shell.capture_session().groups);
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_NE(groups[0].find("vehicle_attitude/0/roll"), std::string::npos);
+}
+
+TEST(Px4SessionShellTest, MissingLastFileKeepsTheLayoutForTheNextLog)
+{
+    TempDir    dir("lastfile");
+    const auto first  = write_log(dir.path("first.ulg"), true);
+    const auto second = write_log(dir.path("second.ulg"), true);
+    const auto cfg    = make_config(dir);
+
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        plot_attitude_only(shell, first);
+    }   // exit save
+    fs::remove(first);
+
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_FALSE(shell.loading());
+    EXPECT_FALSE(shell.reader().is_open());   // not reopened: the file is gone
+    EXPECT_TRUE(shell.session_restore_pending());
+
+    ASSERT_TRUE(shell.open_ulog_blocking(second));
+    EXPECT_FALSE(shell.session_restore_pending());
+    const auto groups = describe(shell.capture_session().groups);
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_NE(groups[0].find("vehicle_attitude/0/roll"), std::string::npos);
+}
+
+TEST(Px4SessionShellTest, CorruptSessionFileIsIgnoredWithAnError)
+{
+    TempDir    dir("corrupt_shell");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+    write_file(cfg.session_path, "{\"version\": 1, \"groups\": [ oops");
+
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_FALSE(shell.last_session_error().empty());
+    EXPECT_FALSE(shell.session_restore_pending());
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+    EXPECT_TRUE(shell.capture_session().last_file.empty());
+    EXPECT_TRUE(has_toast(shell, "Session not restored"));
+
+    // The app carries on normally: opening a log auto-plots.
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    EXPECT_FALSE(shell.capture_session().groups.empty());
+}
+
+TEST(Px4SessionShellTest, UnknownVersionLoadsNothingAndReportsIt)
+{
+    TempDir    dir("version_shell");
+    const auto cfg = make_config(dir);
+    write_file(cfg.session_path,
+               "{\"version\": 42, \"link_x\": false, \"groups\": [{\"title\": \"G\", \"fields\": "
+               "[{\"topic\": \"t\", \"field\": \"f\"}]}]}");
+
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_NE(shell.last_session_error().find("version 42"), std::string::npos);
+    EXPECT_TRUE(shell.link_x());   // nothing from the file was applied
+    EXPECT_FALSE(shell.session_restore_pending());
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+}
+
+TEST(Px4SessionShellTest, SessionHistoryWindowAppliesUnlessGivenOnTheCommandLine)
+{
+    TempDir dir("window");
+    auto    cfg = make_config(dir);
+    {
+        Px4Session s;
+        s.history_window_s = 25.0;
+        std::string err;
+        ASSERT_TRUE(s.save(cfg.session_path, err)) << err;
+    }
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        EXPECT_DOUBLE_EQ(shell.plot_manager().time_window(), 25.0);
+        EXPECT_DOUBLE_EQ(shell.capture_session().history_window_s, 25.0);
+    }
+    cfg.time_window_s   = 90.0;
+    cfg.window_from_cli = true;
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_DOUBLE_EQ(shell.plot_manager().time_window(), 90.0);
+}
+
+// ---------------------------------------------------------------------------
+// Applying groups to a log
+// ---------------------------------------------------------------------------
+
+TEST(Px4SessionShellTest, ApplyingGroupsToALogMissingATopicKeepsTheRestAndCountsOne)
+{
+    TempDir    dir("missing");
+    const auto log = write_log(dir.path("no_attitude.ulg"), false);
+
+    SubplotGroup g;
+    g.title = "Mixed";
+    AutoPlotField gone;
+    gone.topic = "vehicle_attitude";
+    gone.field = "roll";
+    gone.label = "roll";
+    AutoPlotField kept;
+    kept.topic = "battery_status";
+    kept.field = "voltage_v";
+    kept.label = "voltage";
+    g.fields.push_back(gone);
+    g.fields.push_back(kept);
+
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    const auto result = shell.apply_groups({g});
+    shell.poll();
+    EXPECT_EQ(result.applied, 1u);
+    EXPECT_EQ(result.missing, 1u);
+    EXPECT_EQ(result.total, 2u);
+
+    const auto desc = describe(shell.capture_session().groups);
+    ASSERT_EQ(desc.size(), 1u);
+    EXPECT_NE(desc[0].find("battery_status/0/voltage_v"), std::string::npos);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series()[0]->label(), "voltage");
+}
+
+TEST(Px4SessionShellTest, RestoreToastsHowManySignalsAreNotInTheLog)
+{
+    TempDir    dir("missing_toast");
+    const auto full    = write_log(dir.path("full.ulg"), true);
+    const auto partial = write_log(dir.path("partial.ulg"), false);
+    auto       cfg     = make_config(dir);
+
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(full));
+        shell.close_all_plots();
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("battery_status", "voltage_v")));
+    }
+
+    cfg.ulog_file = partial;
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(shell.last_layout_result().missing, 1u);
+    EXPECT_EQ(shell.last_layout_result().total, 2u);
+    EXPECT_TRUE(has_toast(shell, "1 of 2 signals not in this log"));
+    EXPECT_EQ(shell.capture_session().groups.size(), 1u);
+}
+
+TEST(Px4SessionShellTest, LiveFieldsAreSavedWithAMarkerAndReturnWhenABridgeIsConnected)
+{
+    TempDir dir("live");
+    auto    cfg = make_config(dir);
+
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        shell.bridge().begin_listening();
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("ATTITUDE", "roll", -1, true)));
+        const auto desc = describe(shell.capture_session().groups);
+        ASSERT_EQ(desc.size(), 1u);
+        EXPECT_NE(desc[0].find("|live"), std::string::npos);
+        shell.bridge().shutdown();
+    }
+    EXPECT_NE(read_file(cfg.session_path).find("\"live\": true"), std::string::npos);
+
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    // No bridge yet: nothing plotted, but the field is not lost from the session.
+    shell.poll();
+    EXPECT_EQ(shell.plot_manager().field_count(), 0u);
+    ASSERT_EQ(describe(shell.capture_session().groups).size(), 1u);
+
+    shell.bridge().begin_listening();
+    shell.poll();
+    ASSERT_EQ(shell.plot_manager().field_count(), 1u);
+    EXPECT_TRUE(shell.plot_manager().fields()[0].live);
+    EXPECT_EQ(shell.plot_manager().fields()[0].topic, "ATTITUDE");
+    ASSERT_EQ(describe(shell.capture_session().groups).size(), 1u);
+    shell.bridge().shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// Autosave
+// ---------------------------------------------------------------------------
+
+TEST(Px4SessionShellTest, AutosaveIsDebouncedAndOnlyWritesTheSessionFile)
+{
+    TempDir    dir("autosave");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    // A long debounce: the change is not written yet.
+    shell.set_session_autosave_interval(3600.0);
+    shell.poll();
+    EXPECT_FALSE(fs::exists(cfg.session_path));
+
+    // Once the interval has passed the next poll writes it.
+    shell.set_session_autosave_interval(0.0);
+    shell.poll();
+    ASSERT_TRUE(fs::exists(cfg.session_path));
+    Px4Session  saved;
+    std::string err;
+    ASSERT_TRUE(saved.load(cfg.session_path, err)) << err;
+    EXPECT_EQ(describe(saved.groups), describe(shell.capture_session().groups));
+    EXPECT_EQ(saved.last_file, log);
+
+    // A new field changes the groups: written again.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "pitch")));
+    shell.poll();
+    ASSERT_TRUE(saved.load(cfg.session_path, err)) << err;
+    EXPECT_EQ(describe(saved.groups), describe(shell.capture_session().groups));
+
+    // Autosave never writes a preset (or anything but px4_session.json; the
+    // recent-files list is the other file of the same directory).
+    EXPECT_FALSE(fs::exists(cfg.presets_dir));
+    for (const auto& e : fs::directory_iterator(dir.dir()))
+    {
+        const std::string name = e.path().filename().string();
+        EXPECT_TRUE(name == "px4_session.json" || name == "px4_recent.json" || name == "flight.ulg")
+            << name;
+    }
+}
+
+TEST(Px4SessionShellTest, CleanExitWritesTheSession)
+{
+    TempDir    dir("exit");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        shell.set_session_autosave_interval(3600.0);   // only the exit save can write it
+        plot_attitude_only(shell, log);
+        EXPECT_FALSE(fs::exists(cfg.session_path));
+    }
+    Px4Session  saved;
+    std::string err;
+    ASSERT_TRUE(saved.load(cfg.session_path, err)) << err;
+    ASSERT_EQ(saved.groups.size(), 1u);
+    EXPECT_EQ(saved.groups[0].fields[0].topic, "vehicle_attitude");
+}
+
+TEST(Px4SessionShellTest, ShellWithoutASessionPathNeverWritesOne)
+{
+    TempDir      dir("off");
+    const auto   log = write_log(dir.path("flight.ulg"), true);
+    Px4AppConfig cfg;
+    cfg.recent_files_path = dir.path("px4_recent.json");
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        EXPECT_FALSE(shell.save_session());
+        shell.poll();
+    }
+    EXPECT_FALSE(fs::exists(dir.path("px4_session.json")));
+}
+
+// ---------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------
+
+TEST(Px4SessionShellTest, PresetNamesAreReducedToSafeFileNames)
+{
+    EXPECT_EQ(Px4AppShell::sanitize_preset_name("Takeoff review"), "Takeoff review");
+    EXPECT_EQ(Px4AppShell::sanitize_preset_name("../evil"), "_evil");
+    EXPECT_EQ(Px4AppShell::sanitize_preset_name("a/b\\c:d"), "a_b_c_d");
+    EXPECT_EQ(Px4AppShell::sanitize_preset_name("  . "), "");
+    EXPECT_EQ(Px4AppShell::sanitize_preset_name(""), "");
+}
+
+TEST(Px4SessionShellTest, PresetSavedInOneShellReproducesTheGroupsInAnother)
+{
+    TempDir    dir("preset");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+
+    std::vector<std::string> expected;
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+        expected = describe(shell.capture_session().groups);
+        ASSERT_GE(expected.size(), 2u);
+
+        EXPECT_FALSE(shell.save_preset("   "));   // no name: nothing written
+        EXPECT_TRUE(shell.list_presets().empty());
+        ASSERT_TRUE(shell.save_preset("../My Layout"));
+        ASSERT_EQ(shell.list_presets().size(), 1u);
+        EXPECT_EQ(shell.list_presets()[0], "_My Layout");
+        EXPECT_TRUE(fs::exists(fs::path(cfg.presets_dir) / "_My Layout.json"));
+        EXPECT_FALSE(fs::exists(dir.path("My Layout.json")));   // never outside the folder
+    }
+
+    // A second shell, its own session, the same log: the preset replaces its groups.
+    TempDir other("preset_other");
+    auto    cfg2     = make_config(other);
+    cfg2.presets_dir = cfg.presets_dir;
+    cfg2.session_path.clear();
+    Px4AppShell shell(cfg2);
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(shell.open_ulog_blocking(log));   // auto-plot: a different set of groups
+    ASSERT_NE(describe(shell.capture_session().groups), expected);
+
+    ASSERT_TRUE(shell.apply_preset("_My Layout"));
+    EXPECT_EQ(describe(shell.capture_session().groups), expected);
+    EXPECT_EQ(shell.last_layout_result().missing, 0u);
+
+    EXPECT_FALSE(shell.apply_preset("nope"));
+    EXPECT_EQ(describe(shell.capture_session().groups), expected);   // unchanged
+}
+
+TEST(Px4SessionShellTest, ApplyingAPresetNeedsAnOpenLogForLogFields)
+{
+    TempDir    dir("preset_nolog");
+    const auto log = write_log(dir.path("flight.ulg"), true);
+    const auto cfg = make_config(dir);
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        plot_attitude_only(shell, log);
+        ASSERT_TRUE(shell.save_preset("roll"));
+    }
+    Px4AppConfig cfg2 = cfg;
+    cfg2.session_path.clear();
+    Px4AppShell shell(cfg2);
+    ASSERT_TRUE(shell.init());
+    EXPECT_FALSE(shell.apply_preset("roll"));
+    EXPECT_TRUE(has_toast(shell, "Open a ULog first"));
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+}
+
+TEST(Px4SessionShellTest, PresetsAreOffWithoutAFolder)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    EXPECT_FALSE(shell.save_preset("x"));
+    EXPECT_FALSE(shell.apply_preset("x"));
+    EXPECT_TRUE(shell.list_presets().empty());
+}

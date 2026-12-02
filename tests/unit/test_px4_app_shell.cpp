@@ -892,10 +892,9 @@ TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
     }
 
     const auto& file = shell.menu_bar().menu("File").items();
-    EXPECT_EQ(std::count_if(file.begin(),
-                            file.end(),
-                            [](const auto& a) { return a.label == "Exit"; }),
-              1);
+    EXPECT_EQ(
+        std::count_if(file.begin(), file.end(), [](const auto& a) { return a.label == "Exit"; }),
+        1);
     const auto commands = registry.all_commands();
     EXPECT_EQ(std::count_if(commands.begin(),
                             commands.end(),

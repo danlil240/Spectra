@@ -3037,7 +3037,7 @@ void RosAppShell::draw_plot_selection_overlay()
             ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(hovered ? th.accent_hover : th.accent)),
             4.0f);
         dl->AddText(ImVec2(pos.x + 6.0f, pos.y + 3.0f),
-                    ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)),
+                    ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.text_inverse)),
                     text.c_str());
         ImGui::PopID();
 

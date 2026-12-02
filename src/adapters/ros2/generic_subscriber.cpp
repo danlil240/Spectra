@@ -186,6 +186,14 @@ bool GenericSubscriber::start()
         // subscriptions used only for statistics.
     }
 
+    // Resolve type supports, serializer, stamp accessors and the message
+    // buffer once; on_message() reuses them.
+    {
+        std::lock_guard<std::mutex> lk(cb_mutex_);
+        if (!resolve_message_resources())
+            return false;
+    }
+
     running_.store(true, std::memory_order_release);
 
     // Create the generic subscription.
@@ -202,6 +210,8 @@ bool GenericSubscriber::start()
     if (!subscription_)
     {
         running_.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(cb_mutex_);
+        release_message_resources();
         return false;
     }
 
@@ -215,6 +225,81 @@ void GenericSubscriber::stop()
 
     subscription_.reset();
     running_.store(false, std::memory_order_release);
+
+    // Wait for any in-flight callback, then free the reused buffer.
+    std::lock_guard<std::mutex> lk(cb_mutex_);
+    release_message_resources();
+}
+
+bool GenericSubscriber::resolve_message_resources()
+{
+    using namespace rosidl_typesupport_introspection_cpp;
+    try
+    {
+        intro_lib_ =
+            rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_introspection_cpp");
+        intro_ts_ = rclcpp::get_typesupport_handle(type_name_,
+                                                   "rosidl_typesupport_introspection_cpp",
+                                                   *intro_lib_);
+        cpp_lib_  = rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_cpp");
+        cpp_ts_   = rclcpp::get_typesupport_handle(type_name_, "rosidl_typesupport_cpp", *cpp_lib_);
+    }
+    catch (const std::exception&)
+    {
+        release_message_resources();
+        return false;
+    }
+
+    if (!intro_ts_ || !cpp_ts_)
+    {
+        release_message_resources();
+        return false;
+    }
+
+    members_ = static_cast<const MessageMembers*>(intro_ts_->data);
+    if (!members_ || members_->size_of_ == 0)
+    {
+        release_message_resources();
+        return false;
+    }
+
+    try
+    {
+        serializer_ = std::make_unique<rclcpp::SerializationBase>(cpp_ts_);
+    }
+    catch (const std::exception&)
+    {
+        release_message_resources();
+        return false;
+    }
+
+    if (schema_)
+    {
+        stamp_sec_acc_  = intr_.make_accessor(*schema_, "header.stamp.sec");
+        stamp_nsec_acc_ = intr_.make_accessor(*schema_, "header.stamp.nanosec");
+    }
+
+    msg_buf_.assign(members_->size_of_, 0);
+    if (members_->init_function)
+        members_->init_function(msg_buf_.data(), rosidl_runtime_cpp::MessageInitialization::ZERO);
+    msg_buf_inited_ = true;
+    return true;
+}
+
+void GenericSubscriber::release_message_resources()
+{
+    if (msg_buf_inited_ && members_ && members_->fini_function)
+        members_->fini_function(msg_buf_.data());
+    msg_buf_inited_ = false;
+    msg_buf_.clear();
+    serializer_.reset();
+    stamp_sec_acc_  = FieldAccessor{};
+    stamp_nsec_acc_ = FieldAccessor{};
+    members_        = nullptr;
+    intro_ts_       = nullptr;
+    cpp_ts_         = nullptr;
+    cpp_lib_.reset();
+    intro_lib_.reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -241,146 +326,77 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
         return;
     }
 
-    // Deserialize CDR payload into a plain byte buffer.
-    // rclcpp::GenericSubscription delivers the raw serialized CDR bytes.
-    // We need a deserialized in-memory struct to use the FieldAccessor offsets.
-    // Strategy: use rcl_serialized_message_t raw buffer + CDR deserializer.
-    //
-    // The rosidl_typesupport_introspection_cpp type support includes a
-    // deserialize function.  We call it via the type support handle stored
-    // in the schema's type support pointer.
-    //
-    // Simpler and portable: use rclcpp's TypedMessageFactory with the
-    // serialization API.  Since we don't have a compile-time type, we use
-    // the raw CDR buffer directly.
-    //
-    // For field extraction we need the deserialized struct bytes.
-    // We allocate a buffer of the right size (from the rosidl members struct)
-    // and call the type support's init + deserialize functions.
-
-    // Two type-support libraries are required at runtime:
-    //   rosidl_typesupport_cpp — CDR (de)serialization via rmw/rcl
-    //   rosidl_typesupport_introspection_cpp — struct layout for field offsets
-    std::shared_ptr<rcpputils::SharedLibrary> intro_lib;
-    const rosidl_message_type_support_t*      intro_ts = nullptr;
-    std::shared_ptr<rcpputils::SharedLibrary> cpp_lib;
-    const rosidl_message_type_support_t*      cpp_ts = nullptr;
-    try
+    // Resources (type supports, serializer, accessors, buffer) were resolved
+    // once in start().  cb_mutex_ keeps stop() from tearing them down while a
+    // callback is running.
     {
-        intro_lib =
-            rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_introspection_cpp");
-        intro_ts = rclcpp::get_typesupport_handle(type_name_,
-                                                  "rosidl_typesupport_introspection_cpp",
-                                                  *intro_lib);
-        cpp_lib  = rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_cpp");
-        cpp_ts   = rclcpp::get_typesupport_handle(type_name_, "rosidl_typesupport_cpp", *cpp_lib);
-    }
-    catch (const std::exception&)
-    {
-        stat_dropped_.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-
-    if (!intro_ts || !cpp_ts)
-    {
-        stat_dropped_.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-
-    // Cast to MessageMembers to read size_of_ and call init_function.
-    using namespace rosidl_typesupport_introspection_cpp;
-    const auto* members = static_cast<const MessageMembers*>(intro_ts->data);
-
-    if (!members || members->size_of_ == 0)
-    {
-        stat_dropped_.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-
-    // Allocate and initialise the message buffer.
-    std::vector<uint8_t> msg_buf(members->size_of_, 0);
-    if (members->init_function)
-        members->init_function(msg_buf.data(), rosidl_runtime_cpp::MessageInitialization::ZERO);
-
-    // Deserialize CDR bytes into the buffer.
-    // rclcpp's SerializationBase provides the deserialize path.
-    {
-        rclcpp::SerializationBase serializer(cpp_ts);
-        try
+        std::lock_guard<std::mutex> lk(cb_mutex_);
+        if (!running_.load(std::memory_order_acquire) || !members_ || !serializer_)
         {
-            serializer.deserialize_message(serialized_msg.get(), msg_buf.data());
-        }
-        catch (const std::exception&)
-        {
-            if (members->fini_function)
-                members->fini_function(msg_buf.data());
             stat_dropped_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
+
+        // Reset the reused buffer to a default-constructed message, then
+        // deserialize the CDR bytes into it.
+        if (members_->fini_function)
+            members_->fini_function(msg_buf_.data());
+        if (members_->init_function)
+            members_->init_function(msg_buf_.data(),
+                                    rosidl_runtime_cpp::MessageInitialization::ZERO);
+
+        try
+        {
+            serializer_->deserialize_message(serialized_msg.get(), msg_buf_.data());
+        }
+        catch (const std::exception&)
+        {
+            stat_dropped_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        // Timestamp: header.stamp when present and non-zero, else wall clock.
+        int64_t ts_ns = wall_clock_ns();
+        if (stamp_sec_acc_.valid() && stamp_nsec_acc_.valid())
+        {
+            const int64_t sec  = stamp_sec_acc_.extract_int64(msg_buf_.data());
+            const int64_t nsec = stamp_nsec_acc_.extract_int64(msg_buf_.data());
+            if (sec != 0 || nsec != 0)
+                ts_ns = sec * int64_t(1000000000) + nsec;
+        }
+
+        // Push extracted values to each ring buffer (or invoke direct-write callback).
+        for (const auto& ex : extractors_)
+        {
+            if (!ex->accessor.valid())
+                continue;
+
+            const double val = ex->accessor.extract_double(msg_buf_.data());
+
+            if (ex->direct_write_cb)
+            {
+                const double t_sec = static_cast<double>(ts_ns) * 1e-9;
+                ex->direct_write_cb(t_sec, val);
+                stat_written_.fetch_add(1, std::memory_order_relaxed);
+            }
+            else
+            {
+                FieldSample sample;
+                sample.timestamp_ns = ts_ns;
+                sample.value        = val;
+
+                const size_t before = ex->ring.size();
+                ex->ring.push(sample);
+                const size_t after = ex->ring.size();
+
+                stat_written_.fetch_add(1, std::memory_order_relaxed);
+                // If size did not grow the ring was full and a sample was silently
+                // replaced (push() drops oldest).  Count as dropped.
+                if (after <= before)
+                    stat_ring_dropped_.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
     }
-
-    // Determine timestamp.
-    // Prefer the message's header.stamp field if available.
-    // Fall back to wall clock.
-    int64_t ts_ns = wall_clock_ns();
-
-    // Try to read header.stamp.sec / header.stamp.nanosec (standard pattern).
-    {
-        FieldAccessor sec_acc;
-        FieldAccessor nsec_acc;
-        if (schema_)
-        {
-            sec_acc  = intr_.make_accessor(*schema_, "header.stamp.sec");
-            nsec_acc = intr_.make_accessor(*schema_, "header.stamp.nanosec");
-        }
-        if (sec_acc.valid() && nsec_acc.valid())
-        {
-            const int64_t sec  = sec_acc.extract_int64(msg_buf.data());
-            const int64_t nsec = nsec_acc.extract_int64(msg_buf.data());
-            ts_ns              = sec * int64_t(1000000000) + nsec;
-        }
-    }
-
-    // Push extracted values to each ring buffer (or invoke direct-write callback).
-    for (const auto& ex : extractors_)
-    {
-        if (!ex->accessor.valid())
-            continue;
-
-        const double val = ex->accessor.extract_double(msg_buf.data());
-
-        if (ex->direct_write_cb)
-        {
-            // Direct-write mode: invoke callback on executor thread.
-            // The callback is expected to be thread-safe (e.g. Series::append()
-            // in thread-safe mode routes through PendingSeriesData).
-            const double t_sec = static_cast<double>(ts_ns) * 1e-9;
-            ex->direct_write_cb(t_sec, val);
-            stat_written_.fetch_add(1, std::memory_order_relaxed);
-        }
-        else
-        {
-            // Ring-buffer mode: push sample for later drain by consumer thread.
-            FieldSample sample;
-            sample.timestamp_ns = ts_ns;
-            sample.value        = val;
-
-            const size_t before = ex->ring.size();
-            ex->ring.push(sample);
-            const size_t after = ex->ring.size();
-
-            stat_written_.fetch_add(1, std::memory_order_relaxed);
-            // If size did not grow the ring was full and a sample was silently
-            // replaced (push() drops oldest).  Count as dropped.
-            if (after <= before)
-                stat_ring_dropped_.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
-
-    // Call fini to release any heap allocations inside the message struct
-    // (e.g. std::string, std::vector).
-    if (members->fini_function)
-        members->fini_function(msg_buf.data());
 
     if (msg_cb_)
         msg_cb_(stats());

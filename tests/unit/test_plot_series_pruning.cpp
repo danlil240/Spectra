@@ -63,3 +63,22 @@ TEST(PlotSeriesPruning, ThreadSafeErasesApplySameFrame)
 
     EXPECT_LT(series.point_count(), 20'000u);
 }
+
+TEST(PlotSeriesPruning, HighRateSeriesKeepsFullPresentedWindow)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.presented_buffer(30.0f);
+    ax.set_presented_buffer_right_edge(40.0);
+
+    // 1 kHz for 40 s.
+    LineSeries series;
+    for (int i = 0; i < 40'000; ++i)
+        series.append(static_cast<float>(i) * 0.001f, static_cast<float>(i));
+
+    prune_time_series(series, ax, 5.0, true);
+
+    const auto xs = series.x_data();
+    ASSERT_FALSE(xs.empty());
+    EXPECT_GE(xs.back() - xs.front(), 30.0f);
+}

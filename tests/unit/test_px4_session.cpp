@@ -89,13 +89,12 @@ std::string write_log(const std::string& path, bool with_attitude)
     LogBuilder b;
     b.format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
     b.format("vehicle_local_position:uint64_t timestamp;float z;float vx;float vy;float vz");
+    if (with_attitude)
+        b.format("vehicle_attitude:uint64_t timestamp;float roll;float pitch");
     b.subscribe(0, 1, "battery_status");
     b.subscribe(0, 2, "vehicle_local_position");
     if (with_attitude)
-    {
-        b.format("vehicle_attitude:uint64_t timestamp;float roll;float pitch");
         b.subscribe(0, 3, "vehicle_attitude");
-    }
     for (uint64_t t = 1; t <= 3; ++t)
     {
         const float ft        = static_cast<float>(t);

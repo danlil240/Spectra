@@ -141,8 +141,11 @@ TEST_F(Px4FileDropTest, NonUlogDropIsRejectedAndKeepsOpenLog)
     const fs::path csv = tmp_ / "data.csv";
     std::ofstream(csv) << "t,v\n0,1\n1,2\n";
 
+    shell_.toasts().clear();
     EXPECT_FALSE(shell_.handle_file_drop(csv.string()));
-    EXPECT_NE(shell_.last_open_error().find("not a PX4 ULog"), std::string::npos);
+    ASSERT_EQ(shell_.toasts().size(), 1u);
+    EXPECT_EQ(shell_.toasts().toasts().back().kind, spectra::ui::ToastKind::Error);
+    EXPECT_NE(shell_.toasts().toasts().back().title.find("not a PX4 ULog"), std::string::npos);
     EXPECT_FALSE(shell_.process_pending_file_drop());
     shell_.poll();
     ASSERT_TRUE(shell_.reader().is_open());
@@ -158,7 +161,9 @@ TEST_F(Px4FileDropTest, CorruptUlogDropReportsError)
     ASSERT_TRUE(wm_.dispatch_file_drop(1, bad.string().c_str()));
     shell_.poll();
     EXPECT_FALSE(shell_.reader().is_open());
-    EXPECT_FALSE(shell_.last_open_error().empty());
+    EXPECT_TRUE(shell_.last_open_error().empty());
+    ASSERT_FALSE(shell_.toasts().empty());
+    EXPECT_EQ(shell_.toasts().toasts().back().kind, spectra::ui::ToastKind::Error);
     EXPECT_TRUE(shell_.empty_state_visible());
 }
 

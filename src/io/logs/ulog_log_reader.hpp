@@ -26,8 +26,13 @@ class ULogLogReader final : public LogReader
     const std::vector<LogField>& fields() const override { return fields_; }
     bool                         read(size_t field_index, LogSeries& out) const override;
 
+    // Index an already-parsed ULogReader instead of opening a file.  `source`
+    // is not owned: it must outlive this reader and not be re-opened or closed
+    // while fields()/read() are in use.
+    void attach(const ULogReader& source);
+
     // The underlying parser (metadata, parameters, log messages).
-    const ULogReader& ulog() const { return reader_; }
+    const ULogReader& ulog() const { return *source_; }
 
     // "ULog" 0x01 0x12 0x35.
     static bool has_magic(std::span<const uint8_t> head);
@@ -47,7 +52,10 @@ class ULogLogReader final : public LogReader
                     size_t                   base_offset,
                     int                      depth);
 
+    void index_source();
+
     ULogReader            reader_;
+    const ULogReader*     source_ = &reader_;   // reader_, or the attach()ed parser
     std::vector<LogField> fields_;
     std::vector<Slot>     slots_;   // parallel to fields_
 };

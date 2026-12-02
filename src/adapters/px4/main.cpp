@@ -156,6 +156,10 @@ int main(int argc, char** argv)
         // File > Open ULog (Ctrl+O) and Exit (Ctrl+Q) go through the app's
         // command registry so the menu, command palette and keys agree.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
+        // Open results and rejected drops show as the window's toasts; the
+        // auto-plot subplots link X through the window's axis link manager.
+        shell.set_toast_queue(&ui_ctx->toasts);
+        shell.set_axis_link_manager(&ui_ctx->axis_link_mgr);
         ui_ctx->imgui_ui->set_extra_draw_callback(
             [&shell, ui_ctx]()
             {
@@ -202,6 +206,9 @@ int main(int argc, char** argv)
         {
             shell.forget_commands();
         }
+        // The window's toasts / link manager die with its context.
+        shell.set_toast_queue(nullptr);
+        shell.set_axis_link_manager(nullptr);
     }
 #endif
 

@@ -13,7 +13,9 @@
 #include <spectra/figure_registry.hpp>
 #include <spectra/fwd.hpp>
 
+#include "ui/data/axis_link.hpp"
 #include "ui/live_connection_panel.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/px4_panel_helpers.hpp"
 #include "ui/ulog_file_panel.hpp"
 
@@ -22,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,9 +84,10 @@ struct AutoPlotField
     int         array_idx{-1};
     uint8_t     multi_id{0};
     std::string label;
+    float       scale{1.0f};   // applied to the extracted values (unit conversion)
 
-    std::vector<float> times;
-    std::vector<float> values;
+    std::vector<double> times;
+    std::vector<float>  values;
 };
 
 // ---------------------------------------------------------------------------
@@ -189,6 +193,20 @@ class Px4AppShell
     // True for paths with a ULog extension (.ulg / .ulog, any case).
     static bool is_ulog_path(const std::string& path);
 
+    // Toasts (open results, rejected drops) go to `queue`, normally the
+    // window's; null falls back to the shell's own queue.
+    void                     set_toast_queue(spectra::ui::ToastQueue* queue);
+    spectra::ui::ToastQueue& toasts() { return *toasts_; }
+
+    // Axis links of the auto-plot subplots go through `mgr`, normally the
+    // window's; null falls back to the shell's own manager.
+    void                      set_axis_link_manager(spectra::AxisLinkManager* mgr);
+    spectra::AxisLinkManager& axis_link_manager() { return *link_mgr_; }
+
+    // Plots > Link X Axes: auto-plot subplots share one X range (default on).
+    bool link_x() const { return link_x_; }
+    void set_link_x(bool on);
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
@@ -234,12 +252,17 @@ class Px4AppShell
     // empty 0-1 axes, and the canvas figure has no axes.
     bool empty_state_visible() const;
 
-    // Start the MAVLink bridge with the configured host/port.
-    void connect_live();
+    // The only entry points for the MAVLink link (menus, panel, --connect).
+    // connect_live() records the port in the config, restarts the bridge and
+    // attaches it to every plot manager; disconnect_live() stops the bridge.
+    void connect_live(uint16_t port);
+    void disconnect_live();
 
     // Accessors.
     ULogReader& reader() { return reader_; }
     Px4Bridge&  bridge() { return bridge_; }
+    // Null before init().
+    LiveConnectionPanel* live_panel() { return live_panel_.get(); }
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }
@@ -258,13 +281,14 @@ class Px4AppShell
     // The plots shown in one figure: its fields plus the auto-plot groups.
     struct FigurePlots
     {
-        spectra::FigureId          id{spectra::INVALID_FIGURE_ID};
-        spectra::Figure*           figure{nullptr};
-        bool                       primary{false};   // the canvas figure
-        Px4PlotManager             mgr;
-        std::vector<AutoPlotGroup> auto_groups;
-        bool                       auto_active{false};
-        uint64_t                   last_revision{static_cast<uint64_t>(-1)};
+        spectra::FigureId                   id{spectra::INVALID_FIGURE_ID};
+        spectra::Figure*                    figure{nullptr};
+        bool                                primary{false};   // the canvas figure
+        Px4PlotManager                      mgr;
+        std::vector<AutoPlotGroup>          auto_groups;
+        bool                                auto_active{false};
+        std::optional<spectra::LinkGroupId> link_group;   // X link of the auto-plot axes
+        uint64_t                            last_revision{static_cast<uint64_t>(-1)};
     };
 
     FigurePlots&                 active_plots() { return *plots_[active_plots_]; }
@@ -276,15 +300,17 @@ class Px4AppShell
     FigurePlots* plots_for(spectra::Figure* fig);
     void         draw_field_drop_target();
 
-    bool        open_ulog_with_dialog();
-    void        sync_canvas_figure(bool force = false);
-    void        sync_figure(FigurePlots& fp, bool force);
-    void        sync_auto_plot_figure(FigurePlots& fp);
-    void        reload_auto_groups(FigurePlots& fp);
-    void        sync_manual_plot_figure(FigurePlots& fp, bool force);
-    static void rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
-    void        refresh_recent_menu();
-    void        sync_layout_chrome();
+    bool open_ulog_with_dialog();
+    void sync_canvas_figure(bool force = false);
+    void sync_figure(FigurePlots& fp, bool force);
+    void sync_auto_plot_figure(FigurePlots& fp);
+    void reload_auto_groups(FigurePlots& fp);
+    void sync_manual_plot_figure(FigurePlots& fp, bool force);
+    void rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
+    void unlink_axes(FigurePlots& fp);
+    void apply_axis_links(FigurePlots& fp);
+    void refresh_recent_menu();
+    void sync_layout_chrome();
 
     void draw_ulog_file(bool* p_open = nullptr);
     void draw_live_connection(bool* p_open = nullptr);
@@ -311,6 +337,12 @@ class Px4AppShell
 
     std::string last_open_error_;
     std::string pending_drop_path_;
+
+    spectra::ui::ToastQueue   own_toasts_;
+    spectra::ui::ToastQueue*  toasts_{&own_toasts_};
+    spectra::AxisLinkManager  own_link_mgr_;
+    spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
+    bool                      link_x_{true};
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

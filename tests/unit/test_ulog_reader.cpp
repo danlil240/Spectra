@@ -350,6 +350,91 @@ TEST(ULogReaderTest, Dropouts)
     std::remove(path.c_str());
 }
 
+TEST(ULogReaderTest, ParameterDefaultRecord)
+{
+    ULogBuilder builder;
+    builder.add_param_float("MC_ROLL_P", 6.5f);
+    builder.add_param_default_float("MC_ROLL_P", 7.0f, 0x01);
+    std::string path = builder.write_to_file(temp_ulog_path("param_default"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+
+    ASSERT_EQ(reader.parameters().size(), 1u);
+    EXPECT_EQ(reader.parameters()[0].key, "MC_ROLL_P");
+
+    const auto* def = reader.parameter_default("MC_ROLL_P");
+    ASSERT_NE(def, nullptr);
+    EXPECT_TRUE(def->has_system);
+    EXPECT_FALSE(def->has_airframe);
+    EXPECT_FLOAT_EQ(def->system_float, 7.0f);
+    EXPECT_EQ(reader.parameter_default("NOPE"), nullptr);
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, TaggedLogMessage)
+{
+    ULogBuilder builder;
+    builder.add_log_message_tagged('4', 7, 123456, "tagged text");
+    std::string path = builder.write_to_file(temp_ulog_path("tagged_log"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+
+    ASSERT_EQ(reader.log_messages().size(), 1u);
+    const auto& m = reader.log_messages()[0];
+    EXPECT_EQ(m.log_level, '4');
+    EXPECT_EQ(m.tag, 7u);
+    EXPECT_EQ(m.timestamp_us, 123456u);
+    EXPECT_EQ(m.message, "tagged text");
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, ParameterChangeAndDropoutTimestamps)
+{
+    ULogBuilder builder;
+    builder.add_format("dummy:uint64_t timestamp;float x");
+    builder.add_subscription(0, 1, "dummy");
+
+    float x = 1.0f;
+    builder.add_data(1, 100000, reinterpret_cast<const uint8_t*>(&x), sizeof(float));
+    builder.add_param_float("MC_ROLL_P", 8.0f);
+    builder.add_data(1, 250000, reinterpret_cast<const uint8_t*>(&x), sizeof(float));
+    builder.add_dropout(40);
+    std::string path = builder.write_to_file(temp_ulog_path("param_dropout_ts"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+
+    ASSERT_EQ(reader.changed_parameters().size(), 1u);
+    EXPECT_EQ(reader.changed_parameters()[0].timestamp_us, 100000u);
+
+    ASSERT_EQ(reader.dropouts().size(), 1u);
+    EXPECT_EQ(reader.dropouts()[0].timestamp_us, 250000u);
+    EXPECT_EQ(reader.dropouts()[0].duration_ms, 40u);
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, InfoMultipleContinued)
+{
+    ULogBuilder builder;
+    builder.add_info_multi("char[5] perf_counter", "hello", false);
+    builder.add_info_multi("char[6] perf_counter", " world", true);
+    std::string path = builder.write_to_file(temp_ulog_path("info_multi"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+
+    ASSERT_EQ(reader.info_messages().size(), 1u);
+    EXPECT_EQ(reader.info_messages()[0].key, "perf_counter");
+    EXPECT_EQ(reader.info_messages()[0].as_string(), "hello world");
+
+    std::remove(path.c_str());
+}
+
 TEST(ULogReaderTest, MetadataDuration)
 {
     ULogBuilder builder;

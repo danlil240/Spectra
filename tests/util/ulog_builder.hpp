@@ -62,6 +62,51 @@ class ULogBuilder
         add_message('P', payload.data(), static_cast<uint16_t>(payload.size()));
     }
 
+    // Add a PARAMETER_DEFAULT ('Q') message for a float parameter.
+    void add_param_default_float(const std::string& name, float value, uint8_t default_types)
+    {
+        std::string          type_key = "float " + name;
+        std::vector<uint8_t> payload;
+        payload.push_back(default_types);
+        payload.push_back(static_cast<uint8_t>(type_key.size()));
+        payload.insert(payload.end(), type_key.begin(), type_key.end());
+        uint8_t val_bytes[4];
+        std::memcpy(val_bytes, &value, 4);
+        payload.insert(payload.end(), val_bytes, val_bytes + 4);
+        add_message('Q', payload.data(), static_cast<uint16_t>(payload.size()));
+    }
+
+    // Add a LOGGING_TAGGED ('C') message.
+    void add_log_message_tagged(uint8_t            level,
+                                uint16_t           tag,
+                                uint64_t           timestamp,
+                                const std::string& text)
+    {
+        std::vector<uint8_t> payload;
+        payload.push_back(level);
+        uint8_t tag_bytes[2];
+        std::memcpy(tag_bytes, &tag, 2);
+        payload.insert(payload.end(), tag_bytes, tag_bytes + 2);
+        uint8_t ts_bytes[8];
+        std::memcpy(ts_bytes, &timestamp, 8);
+        payload.insert(payload.end(), ts_bytes, ts_bytes + 8);
+        payload.insert(payload.end(), text.begin(), text.end());
+        add_message('C', payload.data(), static_cast<uint16_t>(payload.size()));
+    }
+
+    // Add an INFO_MULTIPLE ('M') message part.
+    void add_info_multi(const std::string& type_and_key,
+                        const std::string& value,
+                        bool               is_continued)
+    {
+        std::vector<uint8_t> payload;
+        payload.push_back(is_continued ? 1 : 0);
+        payload.push_back(static_cast<uint8_t>(type_and_key.size()));
+        payload.insert(payload.end(), type_and_key.begin(), type_and_key.end());
+        payload.insert(payload.end(), value.begin(), value.end());
+        add_message('M', payload.data(), static_cast<uint16_t>(payload.size()));
+    }
+
     // Add an ADD_LOGGED_MSG (subscription) message.
     void add_subscription(uint8_t multi_id, uint16_t msg_id, const std::string& name)
     {
@@ -84,7 +129,10 @@ class ULogBuilder
         uint8_t ts_bytes[8];
         std::memcpy(ts_bytes, &timestamp, 8);
         payload.insert(payload.end(), ts_bytes, ts_bytes + 8);
-        payload.insert(payload.end(), fields, fields + field_len);
+        if (fields != nullptr && field_len > 0)
+        {
+            payload.insert(payload.end(), fields, fields + field_len);
+        }
         add_message('D', payload.data(), static_cast<uint16_t>(payload.size()));
     }
 

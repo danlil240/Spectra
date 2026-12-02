@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -39,6 +40,27 @@ class LiveConnectionPanel
 
     LiveConnectionPanel(const LiveConnectionPanel&)            = delete;
     LiveConnectionPanel& operator=(const LiveConnectionPanel&) = delete;
+
+    /// Connect / Disconnect go through the app shell (it also hands the bridge
+    /// to the plot managers), so the panel never drives the bridge itself.
+    void set_connect_callback(std::function<void(uint16_t)> cb) { connect_cb_ = std::move(cb); }
+    void set_disconnect_callback(std::function<void()> cb) { disconnect_cb_ = std::move(cb); }
+
+    /// Seed / update the port field (from --port or the active link).
+    void set_port(uint16_t port) { port_ = port; }
+    int  port() const { return port_; }
+
+    /// Same action as the Connect / Disconnect buttons (also used by tests).
+    void request_connect()
+    {
+        if (connect_cb_)
+            connect_cb_(static_cast<uint16_t>(port_));
+    }
+    void request_disconnect()
+    {
+        if (disconnect_cb_)
+            disconnect_cb_();
+    }
 
     /// Draw the panel — handles ImGui Begin/End and controller state.
     void draw(bool* p_open = nullptr);
@@ -76,8 +98,10 @@ class LiveConnectionPanel
     Px4PlotManager* plot_mgr_;
 
     // Connection config.
-    char host_buf_[64]{"127.0.0.1"};
-    int  port_{14540};
+    int port_{14540};
+
+    std::function<void(uint16_t)> connect_cb_;
+    std::function<void()>         disconnect_cb_;
 };
 
 }   // namespace spectra::adapters::px4

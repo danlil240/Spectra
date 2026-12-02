@@ -55,7 +55,8 @@ namespace spectra::adapters::ros2
 
 // Version 3 adds grid-independent plot state: per-series style, per-plot manual
 // Y limits, link-X and the bag path.  Version 1 and 2 files still load, with
-// defaults for the new fields.
+// defaults for the new fields.  The per-series scale, offset and line style are
+// optional keys of the same block, so version-3 files without them load as before.
 inline constexpr int SESSION_FORMAT_VERSION = 3;
 
 // ---------------------------------------------------------------------------
@@ -74,8 +75,17 @@ struct SeriesStyleEntry
 
     bool visible{true};
 
-    // Legend label; empty = keep the default.
+    // Legend label without the scale / offset suffix; empty = keep the default.
     std::string label;
+
+    // Y presented as raw * scale + offset.  Files without these keys load as
+    // the identity (1, 0).
+    double scale{1.0};
+    double offset{0.0};
+
+    // "solid", "dashed", "dotted", "dashdot", "dashdotdot" or "none"; empty or
+    // unknown = keep the default.
+    std::string line_style;
 };
 
 // ---------------------------------------------------------------------------

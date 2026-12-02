@@ -1200,6 +1200,79 @@ TEST_F(RosSessionAutosaveTest, PlotStateSurvivesSaveThenLoadIntoAFreshShell)
     EXPECT_FALSE(styled->series->visible());
 }
 
+TEST_F(RosSessionAutosaveTest, LabelScaleOffsetAndLineStyleSurviveSaveThenLoad)
+{
+    const std::string path = (dir_ / "look.spectra-ros-session").string();
+
+    {
+        RosAppShell shell(make_test_cfg("look_src"));
+        init_shell_subplot_state(shell, 2, 1);
+
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo26/imu", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo26/imu", "linear.y", "geometry_msgs/msg/Twist")
+                .valid());
+
+        // Second series of plot 1: renamed, scaled, dashed.
+        ASSERT_TRUE(shell.subplot_mgr_->rename_series(1, 1, "imu.y"));
+        ASSERT_TRUE(shell.subplot_mgr_->set_series_scale_offset(1, 1, 0.1, 2.0));
+        ASSERT_TRUE(shell.subplot_mgr_->set_series_style(1,
+                                                         1,
+                                                         std::nullopt,
+                                                         0.0f,
+                                                         spectra::LineStyle::Dashed));
+        ASSERT_TRUE(shell.save_session(path).ok);
+    }
+
+    RosAppShell shell(make_test_cfg("look_dst"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path).ok);
+
+    ASSERT_EQ(shell.subplot_mgr_->slot_series_count(1), 2);
+
+    // The plain series is untouched.
+    const SeriesEntry* plain = shell.subplot_mgr_->slot_series(1, 0);
+    ASSERT_NE(plain, nullptr);
+    EXPECT_TRUE(plain->transform->identity());
+    EXPECT_EQ(plain->series->line_style(), spectra::LineStyle::Solid);
+    EXPECT_EQ(plain->series->label(), "/wo26/imu/linear.x");
+
+    const SeriesEntry* styled = shell.subplot_mgr_->slot_series(1, 1);
+    ASSERT_NE(styled, nullptr);
+    EXPECT_DOUBLE_EQ(styled->transform->scale(), 0.1);
+    EXPECT_DOUBLE_EQ(styled->transform->offset(), 2.0);
+    EXPECT_EQ(styled->transform->custom_label, "imu.y");
+    EXPECT_EQ(styled->series->label(), "imu.y x 0.1 + 2");
+    EXPECT_EQ(styled->series->line_style(), spectra::LineStyle::Dashed);
+}
+
+TEST_F(RosSessionAutosaveTest, VersionThreeFileWithoutScaleOffsetLoadsAsIdentity)
+{
+    const std::filesystem::path path = dir_ / "v3_plain.spectra-ros-session";
+    write_text_file(path,
+                    R"({
+  "version": 3,
+  "subplot_rows": 1,
+  "subplot_cols": 1,
+  "subscriptions": [
+    {"topic":"/wo26/a","field_path":"linear.x","type_name":"geometry_msgs/msg/Twist",
+     "subplot_slot":1,"style":{"width":4.0,"visible":true,"label":""}}
+  ]
+})");
+
+    RosAppShell shell(make_test_cfg("look_v3"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path.string()).ok);
+
+    const SeriesEntry* series = shell.subplot_mgr_->slot_series(1, 0);
+    ASSERT_NE(series, nullptr);
+    EXPECT_TRUE(series->transform->identity());
+    EXPECT_FLOAT_EQ(series->series->width(), 4.0f);
+    EXPECT_EQ(series->series->line_style(), spectra::LineStyle::Solid);
+}
+
 TEST_F(RosSessionAutosaveTest, PreviousVersionFileLoadsWithDefaults)
 {
     const std::filesystem::path path = dir_ / "old.spectra-ros-session";

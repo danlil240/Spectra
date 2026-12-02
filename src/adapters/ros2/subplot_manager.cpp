@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <span>
 #include <spectra/color.hpp>
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -18,6 +20,16 @@
 namespace
 {
 constexpr size_t CUSTOM_AXES_MAX_POINTS = 100'000;
+
+// Legend label of a series: the custom label (or the default one) plus the
+// scale / offset suffix.
+std::string compose_label(const spectra::adapters::ros2::SeriesTransform& transform,
+                          const std::string&                              default_label)
+{
+    const std::string& base =
+        transform.custom_label.empty() ? default_label : transform.custom_label;
+    return base + transform.label_suffix();
+}
 }   // namespace
 
 // AxisLinkManager lives under src/ui/data/ — included here (not in the public
@@ -27,6 +39,91 @@ constexpr size_t CUSTOM_AXES_MAX_POINTS = 100'000;
 
 namespace spectra::adapters::ros2
 {
+
+// ---------------------------------------------------------------------------
+// SeriesTransform
+// ---------------------------------------------------------------------------
+
+std::string scale_offset_suffix(double scale, double offset)
+{
+    std::string suffix;
+    if (scale != 1.0)
+        suffix += std::format(" x {:g}", scale);
+    if (offset > 0.0)
+        suffix += std::format(" + {:g}", offset);
+    else if (offset < 0.0)
+        suffix += std::format(" - {:g}", -offset);
+    return suffix;
+}
+
+double SeriesTransform::scale() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return scale_;
+}
+
+double SeriesTransform::offset() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return offset_;
+}
+
+bool SeriesTransform::identity() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return scale_ == 1.0 && offset_ == 0.0;
+}
+
+std::string SeriesTransform::label_suffix() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return scale_offset_suffix(scale_, offset_);
+}
+
+void SeriesTransform::append(spectra::LineSeries& series, float x, double raw)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    series.append(x, static_cast<float>(raw * scale_ + offset_));
+}
+
+bool SeriesTransform::rescale(spectra::LineSeries& series, double scale, double offset)
+{
+    if (!std::isfinite(scale) || scale == 0.0 || !std::isfinite(offset))
+        return false;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (scale == scale_ && offset == offset_)
+        return true;
+
+    // Fold in what the executor thread has queued (it cannot queue more while
+    // the mutex is held), then rewrite every buffered sample.  The copy is
+    // needed because set_y() may replace the vector the span points into.
+    series.commit_pending();
+    const std::span<const float> current = series.y_data();
+    if (!current.empty())
+    {
+        std::vector<float> rewritten(current.size());
+        for (size_t i = 0; i < current.size(); ++i)
+        {
+            const double raw = (static_cast<double>(current[i]) - offset_) / scale_;
+            rewritten[i]     = static_cast<float>(raw * scale + offset);
+        }
+        series.set_y(std::span<const float>(rewritten));
+    }
+
+    scale_  = scale;
+    offset_ = offset;
+    return true;
+}
+
+void SeriesTransform::assign(double scale, double offset)
+{
+    if (!std::isfinite(scale) || scale == 0.0 || !std::isfinite(offset))
+        return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    scale_  = scale;
+    offset_ = offset;
+}
 
 // ---------------------------------------------------------------------------
 // Constructor / Destructor
@@ -312,7 +409,9 @@ SubplotHandle SubplotManager::add_plot(int                slot,
             auto*      series  = entry->series;
             auto*      data_cb = &on_data_cb_;
             int        slot_id = slot;
-            const auto cb = [ctx, origin, has_o, series, data_cb, slot_id](double t_sec, double val)
+            const auto xf      = entry->transform;
+            const auto cb      = [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec,
+                                                                               double val)
             {
                 if (!ctx->active.load(std::memory_order_acquire))
                     return;
@@ -322,7 +421,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
                     *has_o  = true;
                 }
                 const double t_rel = t_sec - *origin;
-                series->append(static_cast<float>(t_rel), static_cast<float>(val));
+                xf->append(*series, static_cast<float>(t_rel), val);
                 ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
 
                 if (*data_cb)
@@ -341,6 +440,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
         h.field_path = field_path;
         h.axes       = se.axes;
         h.series     = entry->series;
+        h.transform  = entry->transform;
 
         se.extra_series.push_back(std::move(entry));
 
@@ -363,6 +463,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
     se.field_path   = field_path;
     se.type_name    = resolved_type;
     se.buffer_depth = buffer_depth;
+    se.transform    = std::make_shared<SeriesTransform>();
 
     // Clear any stale series data.
     if (se.series)
@@ -400,6 +501,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
     h.field_path = field_path;
     h.axes       = se.axes;
     h.series     = se.series;
+    h.transform  = se.transform;
     return h;
 }
 
@@ -458,6 +560,7 @@ bool SubplotManager::remove_plot(int slot)
     se.y_drain_buf.clear();
     se.manual_ylim.reset();
     se.direct_ctx.reset();
+    se.transform = std::make_shared<SeriesTransform>();
     reset_slot_axis_config(se);
     apply_slot_presented_buffer(se);
     update_slot_labels(se);
@@ -549,6 +652,7 @@ bool SubplotManager::remove_series_from_slot(int                slot,
         se.samples_received = first->samples_received;
         se.auto_fitted      = first->auto_fitted;
         se.color_index      = first->color_index;
+        se.transform        = first->transform;
         se.drain_buf        = std::move(first->drain_buf);
         se.x_drain_buf.clear();
         se.y_drain_buf.clear();
@@ -613,6 +717,7 @@ const SeriesEntry* SubplotManager::slot_series(int slot, int series_idx) const
         primary.type_name   = se.type_name;
         primary.series      = se.series;
         primary.color_index = se.color_index;
+        primary.transform   = se.transform;
         return &primary;
     }
 
@@ -641,6 +746,7 @@ SubplotHandle SubplotManager::handle(int slot) const
     h.field_path = se.field_path;
     h.axes       = se.axes;
     h.series     = se.series;
+    h.transform  = se.transform;
     return h;
 }
 
@@ -657,6 +763,7 @@ std::vector<SubplotHandle> SubplotManager::handles() const
             h.field_path = se.field_path;
             h.axes       = se.axes;
             h.series     = se.series;
+            h.transform  = se.transform;
             result.push_back(h);
         }
         for (const auto& es : se.extra_series)
@@ -669,6 +776,7 @@ std::vector<SubplotHandle> SubplotManager::handles() const
                 h.field_path = es->field_path;
                 h.axes       = se.axes;
                 h.series     = es->series;
+                h.transform  = es->transform;
                 result.push_back(h);
             }
         }
@@ -855,8 +963,9 @@ void SubplotManager::poll()
                         {
                             const FieldSample& y_s   = se.y_drain_buf[i];
                             const double       t_sec = static_cast<double>(y_s.timestamp_ns) * 1e-9;
-                            se.series->append(static_cast<float>(t_sec),
-                                              static_cast<float>(y_s.value));
+                            se.transform->append(*se.series,
+                                                 static_cast<float>(t_sec),
+                                                 y_s.value);
 
                             if (on_data_cb_)
                                 on_data_cb_(se.slot, t_sec, y_s.value);
@@ -894,8 +1003,9 @@ void SubplotManager::poll()
                             const FieldSample& x_s   = se.x_drain_buf[i];
                             const FieldSample& y_s   = se.y_drain_buf[i];
                             const double       t_sec = static_cast<double>(y_s.timestamp_ns) * 1e-9;
-                            se.series->append(static_cast<float>(x_s.value),
-                                              static_cast<float>(y_s.value));
+                            se.transform->append(*se.series,
+                                                 static_cast<float>(x_s.value),
+                                                 y_s.value);
 
                             if (on_data_cb_)
                                 on_data_cb_(se.slot, t_sec, y_s.value);
@@ -936,7 +1046,7 @@ void SubplotManager::poll()
                     const FieldSample& s     = se.drain_buf[i];
                     const double       t_sec = static_cast<double>(s.timestamp_ns) * 1e-9;
                     const double       t_rel = t_sec - origin;
-                    se.series->append(static_cast<float>(t_rel), static_cast<float>(s.value));
+                    se.transform->append(*se.series, static_cast<float>(t_rel), s.value);
 
                     if (on_data_cb_)
                         on_data_cb_(se.slot, t_sec, s.value);
@@ -983,7 +1093,7 @@ void SubplotManager::poll()
                     const FieldSample& s     = es->drain_buf[i];
                     const double       t_sec = static_cast<double>(s.timestamp_ns) * 1e-9;
                     const double       t_rel = t_sec - origin;
-                    es->series->append(static_cast<float>(t_rel), static_cast<float>(s.value));
+                    es->transform->append(*es->series, static_cast<float>(t_rel), s.value);
 
                     if (on_data_cb_)
                         on_data_cb_(se.slot, t_sec, s.value);
@@ -1504,6 +1614,7 @@ void SubplotManager::compact()
         size_t                                    samples_received{};
         bool                                      auto_fitted{};
         size_t                                    color_index{};
+        std::shared_ptr<SeriesTransform>          transform;
         std::vector<FieldSample>                  drain_buf;
         std::vector<FieldSample>                  x_drain_buf;
         std::vector<FieldSample>                  y_drain_buf;
@@ -1541,6 +1652,7 @@ void SubplotManager::compact()
         a.samples_received       = se.samples_received;
         a.auto_fitted            = se.auto_fitted;
         a.color_index            = se.color_index;
+        a.transform              = std::move(se.transform);
         a.drain_buf              = std::move(se.drain_buf);
         a.x_drain_buf            = std::move(se.x_drain_buf);
         a.y_drain_buf            = std::move(se.y_drain_buf);
@@ -1583,6 +1695,7 @@ void SubplotManager::compact()
         se.manual_ylim.reset();
         se.direct_ctx.reset();
         se.extra_series.clear();
+        se.transform = std::make_shared<SeriesTransform>();
         reset_slot_axis_config(se);
         if (se.axes)
             se.axes->clear_series();
@@ -1626,6 +1739,8 @@ void SubplotManager::compact()
         se.samples_received       = a.samples_received;
         se.auto_fitted            = a.auto_fitted;
         se.color_index            = a.color_index;
+        if (a.transform)
+            se.transform = std::move(a.transform);
         se.drain_buf              = std::move(a.drain_buf);
         se.x_drain_buf            = std::move(a.x_drain_buf);
         se.y_drain_buf            = std::move(a.y_drain_buf);
@@ -1641,7 +1756,7 @@ void SubplotManager::compact()
         // Create new primary LineSeries in the target axes.
         std::string          lbl = se.topic + "/" + se.field_path;
         spectra::LineSeries& ls  = se.axes->line();
-        ls.label(lbl);
+        ls.label(compose_label(*se.transform, lbl));
         ls.set_auto_color_index(static_cast<int>(se.color_index));
         ls.width(3.0f);
 
@@ -1659,7 +1774,7 @@ void SubplotManager::compact()
         {
             auto&                es  = se.extra_series[ei];
             spectra::LineSeries& els = se.axes->line();
-            els.label(es->topic + "/" + es->field_path);
+            els.label(compose_label(*es->transform, es->topic + "/" + es->field_path));
             els.set_auto_color_index(static_cast<int>(es->color_index));
             els.width(3.0f);
             if (ei < a.extra_xy.size() && !a.extra_xy[ei].first.empty())
@@ -1860,9 +1975,10 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
             auto* series  = se.series;
             auto* data_cb = &on_data_cb_;
             int   slot_id = se.slot;
+            auto  xf      = se.transform;
             sub->set_field_callback(
                 new_y_extractor_id,
-                [ctx, origin, has_o, series, data_cb, slot_id](double t_sec, double val)
+                [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
                 {
                     if (!ctx->active.load(std::memory_order_acquire))
                         return;
@@ -1872,7 +1988,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
                         *has_o  = true;
                     }
                     const double t_rel = t_sec - *origin;
-                    series->append(static_cast<float>(t_rel), static_cast<float>(val));
+                    xf->append(*series, static_cast<float>(t_rel), val);
                     ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
 
                     if (*data_cb)
@@ -1987,7 +2103,7 @@ void SubplotManager::update_slot_labels(SlotEntry& se)
             (se.x_field_path == AXIS_SOURCE_TIME) ? "time (s)" : se.x_field_path;
         se.axes->xlabel(x_label);
         se.axes->ylabel(se.y_field_path);
-        se.series->label(se.topic + ": " + se.y_field_path + " vs " + x_label);
+        se.series->label(compose_label(*se.transform, default_primary_label(se)));
         return;
     }
 
@@ -1997,7 +2113,7 @@ void SubplotManager::update_slot_labels(SlotEntry& se)
         std::string lbl = se.topic + "/" + se.field_path;
         se.axes->ylabel(lbl);
         if (se.series)
-            se.series->label(lbl);
+            se.series->label(compose_label(*se.transform, lbl));
         return;
     }
 
@@ -2014,6 +2130,192 @@ void SubplotManager::update_slot_labels(SlotEntry& se)
         lbl += es->field_path;
     }
     se.axes->ylabel(lbl);
+}
+
+// ---------------------------------------------------------------------------
+// Per-series look
+// ---------------------------------------------------------------------------
+
+SubplotManager::SeriesRef SubplotManager::locate_series(int slot, int series_idx)
+{
+    SeriesRef ref;
+    if (slot < 1 || slot > capacity())
+        return ref;
+
+    SlotEntry& se = slots_[static_cast<size_t>(slot - 1)];
+    if (series_idx < 0 || series_idx >= se.series_count())
+        return ref;
+
+    if (series_idx == 0 && !se.topic.empty())
+    {
+        ref.slot      = &se;
+        ref.series    = se.series;
+        ref.transform = se.transform;
+        return ref;
+    }
+
+    const int extra_idx = se.topic.empty() ? series_idx : (series_idx - 1);
+    if (extra_idx < 0 || extra_idx >= static_cast<int>(se.extra_series.size()))
+        return ref;
+
+    SeriesEntry* extra = se.extra_series[static_cast<size_t>(extra_idx)].get();
+    ref.slot           = &se;
+    ref.extra          = extra;
+    ref.series         = extra->series;
+    ref.transform      = extra->transform;
+    return ref;
+}
+
+std::string SubplotManager::default_primary_label(const SlotEntry& se) const
+{
+    if (se.axis_mode == AxisMode::CustomAxes && se.series_count() == 1)
+    {
+        const std::string x_label =
+            (se.x_field_path == AXIS_SOURCE_TIME) ? "time (s)" : se.x_field_path;
+        return se.topic + ": " + se.y_field_path + " vs " + x_label;
+    }
+    return se.topic + "/" + se.field_path;
+}
+
+void SubplotManager::relabel_series(const SeriesRef& ref)
+{
+    if (!ref.valid())
+        return;
+    const std::string default_label = ref.extra ? (ref.extra->topic + "/" + ref.extra->field_path)
+                                                : default_primary_label(*ref.slot);
+    ref.series->label(compose_label(*ref.transform, default_label));
+}
+
+bool SubplotManager::set_series_style(int                           slot,
+                                      int                           series_idx,
+                                      std::optional<spectra::Color> color,
+                                      float                         width,
+                                      spectra::LineStyle            line_style)
+{
+    const SeriesRef ref = locate_series(slot, series_idx);
+    if (!ref.valid())
+        return false;
+
+    if (color.has_value())
+        ref.series->color(*color);
+    if (width > 0.0f)
+        ref.series->width(width);
+    ref.series->line_style(line_style);
+    return true;
+}
+
+bool SubplotManager::set_series_scale_offset(int slot, int series_idx, double scale, double offset)
+{
+    const SeriesRef ref = locate_series(slot, series_idx);
+    if (!ref.valid())
+        return false;
+
+    if (!ref.transform->rescale(*ref.series, scale, offset))
+        return false;
+    relabel_series(ref);
+    return true;
+}
+
+bool SubplotManager::rename_series(int slot, int series_idx, const std::string& label)
+{
+    const SeriesRef ref = locate_series(slot, series_idx);
+    if (!ref.valid())
+        return false;
+
+    const std::string default_label = ref.extra ? (ref.extra->topic + "/" + ref.extra->field_path)
+                                                : default_primary_label(*ref.slot);
+    ref.transform->custom_label     = (label == default_label) ? std::string() : label;
+    relabel_series(ref);
+    return true;
+}
+
+bool SubplotManager::move_series(int from_slot, int series_idx, int to_slot)
+{
+    if (from_slot == to_slot || to_slot < 1 || to_slot > capacity())
+        return false;
+
+    const SeriesRef ref = locate_series(from_slot, series_idx);
+    if (!ref.valid())
+        return false;
+
+    SlotEntry&       src = *ref.slot;
+    const SlotEntry& dst = slots_[static_cast<size_t>(to_slot - 1)];
+
+    // A custom-axis series has no time base to share; a custom-axis plot takes
+    // no second series.
+    if (!ref.extra && src.axis_mode == AxisMode::CustomAxes)
+        return false;
+    if (dst.axis_mode == AxisMode::CustomAxes)
+        return false;
+
+    const std::string topic = ref.extra ? ref.extra->topic : src.topic;
+    const std::string field = ref.extra ? ref.extra->field_path : src.field_path;
+    const std::string type  = ref.extra ? ref.extra->type_name : src.type_name;
+
+    if (dst.topic == topic && dst.field_path == field)
+        return false;
+    for (const auto& es : dst.extra_series)
+    {
+        if (es->topic == topic && es->field_path == field)
+            return false;
+    }
+
+    // Everything the new series must inherit, read before the old one goes.
+    ref.series->commit_pending();
+    const std::span<const float> xs = ref.series->x_data();
+    const std::span<const float> ys = ref.series->y_data();
+    const std::vector<float>     history_x(xs.begin(), xs.end());
+    const std::vector<float>     history_y(ys.begin(), ys.end());
+    const bool                   auto_color  = ref.series->has_auto_color();
+    const size_t                 color_index = ref.extra ? ref.extra->color_index : src.color_index;
+    const spectra::Color         color       = ref.series->color();
+    const float                  width       = ref.series->width();
+    const spectra::LineStyle     line_style  = ref.series->line_style();
+    const bool                   visible     = ref.series->visible();
+    const std::string            custom      = ref.transform->custom_label;
+    const double                 scale       = ref.transform->scale();
+    const double                 offset      = ref.transform->offset();
+    const size_t                 depth       = src.buffer_depth;
+
+    if (!remove_series_from_slot(from_slot, topic, field))
+        return false;
+
+    const SubplotHandle h = add_plot(to_slot, topic, field, type, depth);
+    if (!h.valid())
+    {
+        // Put the subscription back; its history is gone.
+        add_plot(from_slot, topic, field, type, depth);
+        return false;
+    }
+
+    spectra::LineSeries& moved = *h.series;
+    if (!history_x.empty() && history_x.size() == history_y.size())
+    {
+        moved.set_x(std::span<const float>(history_x));
+        moved.set_y(std::span<const float>(history_y));
+    }
+    if (auto_color)
+        moved.set_auto_color_index(static_cast<int>(color_index));
+    else
+        moved.color(color);
+    moved.width(width);
+    moved.line_style(line_style);
+    moved.visible(visible);
+
+    // The history is already presented, so only the setting moves over.
+    h.transform->assign(scale, offset);
+    h.transform->custom_label = custom;
+
+    const SeriesRef landed = locate_series(to_slot, slot_series_count(to_slot) - 1);
+    if (landed.valid())
+    {
+        if (landed.extra)
+            landed.extra->color_index = color_index;
+        else
+            landed.slot->color_index = color_index;
+        relabel_series(landed);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------

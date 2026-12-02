@@ -6,6 +6,7 @@
 // with a customizable optional nav rail. The shell is render-thread driven:
 // poll() once per frame, then draw() from inside an active ImGui frame.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -262,6 +263,13 @@ class RosAppShell
     void draw_topic_stats(bool* p_open = nullptr);
     void draw_plot_area(bool* p_open = nullptr);
     void draw_subplot_legend(int slot);
+    // Right-click menu of one legend row (inside an open popup).  Sets
+    // `restructured` when the series was removed or moved away.
+    void draw_legend_row_menu(int                slot,
+                              int                series_idx,
+                              const SeriesEntry& entry,
+                              const std::string& base_label,
+                              bool&              restructured);
     void draw_expression_editor(bool* p_open = nullptr);
 
 #ifdef SPECTRA_USE_IMGUI
@@ -593,6 +601,9 @@ class RosAppShell
 
     // The selected plot (0-based index, see target_plots()); nullopt = all plots.
     std::optional<int> selected_plot_;
+
+    // Text being typed into a legend row's Rename field.
+    std::array<char, 128> legend_rename_buf_{};
 
     // The current left-button gesture: where it began and whether it has become
     // a drag. A press that never moves is a click and selects.

@@ -373,12 +373,6 @@ RosAppShell::RosAppShell(const RosAppConfig& cfg)
     session_mgr_->set_last_path(session_save_path_buf_);
     for (const auto& topic : session_mgr_->load_favorites())
         favorite_topics_.insert(topic);
-
-#ifdef SPECTRA_USE_IMGUI
-    shortcut_mgr_.set_command_registry(&cmd_registry_);
-    cmd_palette_.set_command_registry(&cmd_registry_);
-    cmd_palette_.set_shortcut_manager(&shortcut_mgr_);
-#endif
 }
 
 RosAppShell::~RosAppShell()
@@ -990,6 +984,8 @@ void RosAppShell::poll()
 void RosAppShell::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
+    plot_area_focused_ = false;   // set again by draw_plot_area()
+
     if (shutdown_requested())
         return;
 
@@ -1073,14 +1069,6 @@ void RosAppShell::draw()
     if (show_record_dialog_ && screenshot_export_)
         screenshot_export_->draw_record_dialog(&show_record_dialog_);
 
-    if ((ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
-        && (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift))
-        && ImGui::IsKeyPressed(ImGuiKey_S, false) && screenshot_export_)
-    {
-        const std::string path = RosScreenshotExport::make_screenshot_path("", "spectra_ros");
-        screenshot_export_->take_screenshot(path);
-    }
-
     draw_session_save_dialog();
     draw_session_load_dialog();
     draw_session_merge_dialog();
@@ -1139,37 +1127,99 @@ void RosAppShell::draw()
         }
         ImGui::End();
     }
-
-    // Command palette (Ctrl+K)
-    if (!ros_commands_registered_)
-    {
-        register_ros_commands();
-        ros_commands_registered_ = true;
-    }
-
-    if ((ImGui::IsKeyPressed(ImGuiKey_K, false)
-         && (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))))
-    {
-        cmd_palette_.toggle();
-    }
-
-    if (cmd_palette_.is_open())
-    {
-        ImGuiIO& io = ImGui::GetIO();
-        cmd_palette_.draw(io.DisplaySize.x, io.DisplaySize.y);
-    }
 #endif
 }
 
-void RosAppShell::register_ros_commands()
+#ifdef SPECTRA_USE_IMGUI
+bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
+                          bool                     text_input_active,
+                          bool                     plot_area_focused)
+{
+    constexpr int KEY_ESCAPE = 256;
+    if (shortcut.mods != spectra::KeyMod::None || shortcut.key == KEY_ESCAPE)
+        return true;
+    return !text_input_active && plot_area_focused;
+}
+
+std::vector<RosShortcutRow> ros_shortcut_rows(const spectra::CommandRegistry& registry,
+                                              const spectra::ShortcutManager& shortcuts)
+{
+    std::vector<RosShortcutRow> rows;
+    for (const auto& binding : shortcuts.all_bindings())
+    {
+        if (!binding.command_id.starts_with("ros.") && binding.command_id != "app.command_palette")
+            continue;
+        const spectra::Command* cmd = registry.find(binding.command_id);
+        if (!cmd)
+            continue;
+        rows.push_back({cmd->category, cmd->label, binding.shortcut.to_string()});
+    }
+    std::sort(rows.begin(),
+              rows.end(),
+              [](const RosShortcutRow& a, const RosShortcutRow& b)
+              { return a.category != b.category ? a.category < b.category : a.label < b.label; });
+    return rows;
+}
+#endif
+
+void RosAppShell::run_command(const char* id)
 {
 #ifdef SPECTRA_USE_IMGUI
+    if (cmd_registry_)
+        cmd_registry_->execute(id);
+#else
+    (void)id;
+#endif
+}
+
+#ifdef SPECTRA_USE_IMGUI
+void RosAppShell::unregister_commands()
+{
+    if (shortcut_mgr_)
+        shortcut_mgr_->set_key_gate(nullptr);
+    if (cmd_registry_)
+    {
+        std::vector<std::string> ids;
+        for (const spectra::Command* cmd : cmd_registry_->all_commands())
+        {
+            if (cmd->id.starts_with("ros."))
+                ids.push_back(cmd->id);
+        }
+        for (const auto& id : ids)
+        {
+            if (shortcut_mgr_)
+                shortcut_mgr_->unbind_command(id);
+            cmd_registry_->unregister_command(id);
+        }
+    }
+    forget_commands();
+}
+
+// Keys the ROS shell handles, and what the core table bound to the same key.
+// Binding a ROS shortcut replaces the core binding for that key.
+//
+//   Key           ROS command            Core binding (replaced)
+//   R             ros.plot.reset         view.reset
+//   A             ros.plot.autofit       view.autofit
+//   G             ros.plot.toggle_grid   view.toggle_grid
+//   Space         ros.live_pause         anim.toggle_play
+//   Home          ros.plot.resume_all    view.home
+//   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
+//   Ctrl+Shift+S  ros.screenshot         file.save_as
+//   Ctrl+Shift+W  ros.session.save       (none)
+//   Ctrl+K        (core command)         app.command_palette (kept)
+void RosAppShell::register_commands(spectra::CommandRegistry& registry,
+                                    spectra::ShortcutManager& shortcuts)
+{
     using spectra::ui::Icon;
+
+    cmd_registry_ = &registry;
+    shortcut_mgr_ = &shortcuts;
 
     // ── Panel toggle commands ──
     auto reg_panel = [this](const char* cmd_id, const char* label, const char* panel_id, Icon icon)
     {
-        cmd_registry_.register_command(
+        registry.register_command(
             cmd_id,
             label,
             [this, panel_id]() { set_panel_visible(panel_id, !panel_visible(panel_id)); },
@@ -1194,7 +1244,7 @@ void RosAppShell::register_ros_commands()
     reg_panel("ros.panel.service_caller", "Service Caller", "ros.service_caller", Icon::Command);
 
     // ── Plot commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.live_pause",
         "Toggle Pause/Live",
         [this]()
@@ -1228,7 +1278,7 @@ void RosAppShell::register_ros_commands()
         },
         "Space",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.resume_all",
         "Resume All Plots",
         [this]()
@@ -1238,19 +1288,19 @@ void RosAppShell::register_ros_commands()
         },
         "Home",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.autofit",
         "Auto-Fit Y (Active Plot)",
         [this]() { restore_plot_autofit(workspace_state_.active_subplot_idx); },
         "A",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.reset",
         "Reset Plot Display",
         [this]() { reset_plot_display(); },
         "R",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.toggle_grid",
         "Toggle Grid (Active Plot)",
         [this]()
@@ -1266,7 +1316,7 @@ void RosAppShell::register_ros_commands()
         },
         "G",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.clear_active",
         "Clear Active Plot",
         [this]()
@@ -1279,7 +1329,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.add_subplot",
         "Add Subplot Row",
         [this]()
@@ -1290,20 +1340,31 @@ void RosAppShell::register_ros_commands()
         "",
         "Plot");
 
+    registry.register_command(
+        "ros.plot.cancel",
+        "Cancel Plot Gesture",
+        [this]()
+        {
+            input_handler_.on_key(256 /* KEY_ESCAPE */, 1 /* ACTION_PRESS */, 0);
+            run_command("app.cancel");   // palette / window state
+        },
+        "Escape",
+        "Plot");
+
     // ── Session commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.save",
         "Save Session",
         [this]() { show_session_save_dialog_ = true; },
         "Ctrl+Shift+W",
         "Session");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.load",
         "Load Session",
         [this]() { show_session_load_dialog_ = true; },
         "",
         "Session");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.merge",
         "Merge Session",
         [this]() { show_session_merge_dialog_ = true; },
@@ -1311,7 +1372,7 @@ void RosAppShell::register_ros_commands()
         "Session");
 
     // ── ROS action commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.echo",
         "Echo Selected Topic",
         [this]()
@@ -1329,7 +1390,7 @@ void RosAppShell::register_ros_commands()
         "",
         "ROS",
         static_cast<uint16_t>(Icon::Command));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.refresh_graph",
         "Refresh Topic Graph",
         [this]()
@@ -1340,7 +1401,7 @@ void RosAppShell::register_ros_commands()
         "",
         "ROS",
         static_cast<uint16_t>(Icon::Refresh));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.time_window",
         "Cycle Time Window",
         [this]()
@@ -1367,7 +1428,7 @@ void RosAppShell::register_ros_commands()
         static_cast<uint16_t>(Icon::Clock));
 
     // ── Screenshot ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.screenshot",
         "Screenshot",
         [this]()
@@ -1381,58 +1442,51 @@ void RosAppShell::register_ros_commands()
         "Tools");
 
     // ── App commands ──
-    cmd_registry_.register_command(
-        "ros.app.command_palette",
-        "Command Palette",
-        [this]() { cmd_palette_.toggle(); },
-        "Ctrl+K",
-        "App",
-        static_cast<uint16_t>(Icon::Search));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.app.about",
         "About Spectra ROS",
-        []() { ImGui::OpenPopup("##ros_about_popup"); },
+        [this]() { open_about_popup_ = true; },
         "",
         "App");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.app.shortcuts",
         "Keyboard Shortcuts",
-        []() { ImGui::OpenPopup("##ros_shortcuts_popup"); },
+        [this]() { open_shortcuts_popup_ = true; },
         "",
         "App");
 
     // ── Layout presets ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.default",
         "Layout: Default",
         [this]() { apply_layout_preset(LayoutPreset::Default); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.debug",
         "Layout: Debug",
         [this]() { apply_layout_preset(LayoutPreset::Debug); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.monitor",
         "Layout: Monitor",
         [this]() { apply_layout_preset(LayoutPreset::Monitor); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.bag_review",
         "Layout: Bag Review",
         [this]() { apply_layout_preset(LayoutPreset::BagReview); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.rviz",
         "Layout: RViz",
         [this]() { apply_layout_preset(LayoutPreset::RViz); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.rviz_plot",
         "Layout: RViz + Plot",
         [this]() { apply_layout_preset(LayoutPreset::RVizPlot); },
@@ -1440,7 +1494,7 @@ void RosAppShell::register_ros_commands()
         "Layout");
 
     // ── Quick-plot templates ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.compare_fields",
         "Template: Compare Fields",
         [this]()
@@ -1472,7 +1526,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.multi_axis",
         "Template: Multi-Axis",
         [this]()
@@ -1507,7 +1561,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.diagnostics",
         "Template: Diagnostics View",
         [this]()
@@ -1518,7 +1572,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.rate_monitor",
         "Template: Topic Rate Monitor",
         [this]()
@@ -1531,8 +1585,23 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-#endif
+
+    // ── Shortcuts: each ros.* command's declared shortcut ──
+    for (const spectra::Command* cmd : registry.all_commands())
+    {
+        if (cmd->id.starts_with("ros.") && !cmd->shortcut.empty())
+            shortcuts.bind(spectra::Shortcut::from_string(cmd->shortcut), cmd->id);
+    }
+    shortcuts.set_key_gate(
+        [this](const spectra::Shortcut& shortcut, const std::string& command_id)
+        {
+            if (!command_id.starts_with("ros."))
+                return true;
+            const bool typing = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+            return ros_shortcut_allowed(shortcut, typing, plot_area_focused_);
+        });
 }
+#endif
 
 void RosAppShell::draw_topic_list(bool* p_open)
 {
@@ -1587,7 +1656,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
         .notify_rejected = [this](int slot) { notify_plot_rejected(slot); },
     };
 
-    if (ImGui::Begin("Plot Area", p_open, flags))
+    const bool plot_area_open = ImGui::Begin("Plot Area", p_open, flags);
+    plot_area_focused_ =
+        plot_area_open && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (plot_area_open)
     {
         float canvas_top    = ImGui::GetCursorScreenPos().y;
         float canvas_bottom = canvas_top;
@@ -2155,7 +2227,6 @@ void RosAppShell::draw_plot_area(bool* p_open)
 
         // Forward mouse/scroll events to the core InputHandler which provides
         // animated zoom, inertial pan, box zoom, undo, axis linking, and more.
-        handle_plot_shortcuts();
         bridge_imgui_to_input_handler();
 
         // Canvas override for Vulkan rendering (same frame + cached for RosCanvasHost).
@@ -2487,85 +2558,6 @@ void RosAppShell::reset_plot_display(int slot)
         plot_mgr_->set_time_window(default_window);
         plot_mgr_->resume_all_scroll();
     }
-}
-
-void RosAppShell::handle_plot_shortcuts()
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!subplot_mgr_)
-        return;
-
-    const ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl || io.KeyAlt || io.KeySuper || io.WantTextInput || ImGui::IsAnyItemActive())
-        return;
-
-    int target_slot = workspace_state_.active_subplot_idx;
-    if (target_slot < 1 || target_slot > subplot_mgr_->capacity())
-        target_slot = -1;
-
-    // R — Reset basic display: resume live, reset time window, clear Y limits.
-    if (ImGui::IsKeyPressed(ImGuiKey_R, false))
-        reset_plot_display();
-
-    // A — Auto-fit Y on active subplot (or all if none active).
-    if (ImGui::IsKeyPressed(ImGuiKey_A, false))
-        restore_plot_autofit(target_slot);
-
-    // Space — Toggle pause/resume on active subplot (or all if none active).
-    if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
-    {
-        if (target_slot > 0)
-        {
-            if (subplot_mgr_->is_scroll_paused(target_slot))
-                subplot_mgr_->resume_scroll(target_slot);
-            else
-                subplot_mgr_->pause_scroll(target_slot);
-        }
-        else
-        {
-            // Toggle all: if any is live, pause all; otherwise resume all.
-            bool any_live = false;
-            for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-            {
-                if (subplot_mgr_->has_plot(s) && !subplot_mgr_->is_scroll_paused(s))
-                {
-                    any_live = true;
-                    break;
-                }
-            }
-            if (any_live)
-                subplot_mgr_->pause_all_scroll();
-            else
-                subplot_mgr_->resume_all_scroll();
-        }
-    }
-
-    // Home — Resume live mode (like pressing "Live All").
-    if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
-    {
-        if (target_slot > 0)
-            subplot_mgr_->resume_scroll(target_slot);
-        else
-            subplot_mgr_->resume_all_scroll();
-    }
-
-    // G — Toggle grid on active subplot.
-    if (ImGui::IsKeyPressed(ImGuiKey_G, false))
-    {
-        if (target_slot > 0)
-        {
-            auto* se = subplot_mgr_->slot_entry_pub(target_slot);
-            if (se && se->axes)
-                se->axes->grid(!se->axes->grid_enabled());
-        }
-    }
-
-    // Escape — Forward to InputHandler for box zoom cancellation.
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        input_handler_.on_key(256 /* KEY_ESCAPE */, 1 /* ACTION_PRESS */, 0);
-    }
-#endif
 }
 
 void RosAppShell::bridge_imgui_to_input_handler()

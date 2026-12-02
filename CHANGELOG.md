@@ -13,6 +13,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: ROS actions are commands in the window's command palette and shortcut table, so one
+  key no longer does two things, and the Keyboard Shortcuts list is built from the live bindings.
+  Single-key shortcuts act only while the Plot Area is focused and no text field is being edited.
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
   topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic

@@ -152,7 +152,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"
         "  --ulog FILE         Open ULog file on launch\n"
-        "  --host HOST         Unused (kept for compatibility); the link listens on all interfaces\n"
+        "  --host HOST         Unused (kept for compatibility); the link listens on all "
+        "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
         "  --connect           Auto-connect to MAVLink on launch\n"
         "  --window-s SEC      Time window for real-time plot (default 30)\n"
@@ -631,7 +632,7 @@ void Px4AppShell::auto_plot_ulog()
     fp.mgr.clear();
     fp.mgr.load_ulog(reader_);
 
-    const auto topics      = fp.mgr.available_topics();
+    const auto topics       = fp.mgr.available_topics();
     auto       topic_exists = [&](const char* t)
     { return std::find(topics.begin(), topics.end(), std::string(t)) != topics.end(); };
 

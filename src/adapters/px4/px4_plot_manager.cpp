@@ -1,9 +1,29 @@
 #include "px4_plot_manager.hpp"
 
+#include "io/logs/ulog_log_reader.hpp"
+
 #include <algorithm>
+#include <charconv>
 
 namespace spectra::adapters::px4
 {
+
+namespace
+{
+
+// The ULogReader / ULogLogReader topic key of one instance: "name" for
+// instance 0, "name[N]" for the others.
+std::string ulog_key(const std::string& topic, uint8_t multi_id)
+{
+    return multi_id == 0 ? topic : topic + "[" + std::to_string(multi_id) + "]";
+}
+
+std::string field_path(const std::string& field, int array_idx)
+{
+    return array_idx >= 0 ? field + "[" + std::to_string(array_idx) + "]" : field;
+}
+
+}   // namespace
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
@@ -18,7 +38,9 @@ Px4PlotManager::~Px4PlotManager() = default;
 
 void Px4PlotManager::load_ulog(const ULogReader& reader)
 {
-    ulog_ = &reader;
+    ulog_  = &reader;
+    index_ = std::make_unique<logs::ULogLogReader>();
+    index_->attach(reader);
     // Refresh all existing fields with new data.
     for (auto& f : fields_)
         refresh_ulog_field(f);
@@ -33,6 +55,7 @@ void Px4PlotManager::clear()
 {
     fields_.clear();
     ulog_   = nullptr;
+    index_.reset();
     bridge_ = nullptr;
     last_seen_ts_.clear();
     bump_revision();
@@ -64,6 +87,14 @@ size_t Px4PlotManager::add_field(const std::string& topic,
                                  int                array_idx,
                                  uint8_t            multi_id)
 {
+    for (size_t i = 0; i < fields_.size(); ++i)
+    {
+        const auto& e = fields_[i];
+        if (e.topic == topic && e.field == field && e.array_idx == array_idx
+            && e.multi_id == multi_id)
+            return i;
+    }
+
     PlotField pf;
     pf.topic     = topic;
     pf.field     = field;
@@ -71,9 +102,7 @@ size_t Px4PlotManager::add_field(const std::string& topic,
     pf.multi_id  = multi_id;
 
     // Generate label.
-    pf.label = topic + "." + field;
-    if (array_idx >= 0)
-        pf.label += "[" + std::to_string(array_idx) + "]";
+    pf.label = topic + "." + field_path(field, array_idx);
     if (multi_id > 0)
         pf.label += " (" + std::to_string(multi_id) + ")";
 
@@ -155,29 +184,33 @@ std::vector<std::string> Px4PlotManager::available_topics() const
 // topic_fields
 // ---------------------------------------------------------------------------
 
-std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic) const
+std::pair<std::string, uint8_t> Px4PlotManager::split_topic_key(const std::string& key)
+{
+    const size_t open = key.rfind('[');
+    if (open != std::string::npos && open > 0 && key.back() == ']')
+    {
+        int         id    = 0;
+        const char* first = key.data() + open + 1;
+        const char* last  = key.data() + key.size() - 1;
+        const auto  res   = std::from_chars(first, last, id);
+        if (res.ec == std::errc() && res.ptr == last && id >= 0 && id <= 255)
+            return {key.substr(0, open), static_cast<uint8_t>(id)};
+    }
+    return {key, 0};
+}
+
+std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic,
+                                                      uint8_t            multi_id) const
 {
     std::vector<std::string> result;
 
-    if (ulog_ && ulog_->is_open())
+    if (ulog_ && ulog_->is_open() && index_)
     {
-        auto* fmt = ulog_->format(topic);
-        if (fmt)
+        const std::string key = ulog_key(topic, multi_id);
+        for (const auto& f : index_->fields())
         {
-            for (auto& f : fmt->fields)
-            {
-                if (f.name.rfind("_padding", 0) == 0)
-                    continue;
-                if (f.array_size > 1)
-                {
-                    for (int i = 0; i < f.array_size; ++i)
-                        result.push_back(f.name + "[" + std::to_string(i) + "]");
-                }
-                else
-                {
-                    result.push_back(f.name);
-                }
-            }
+            if (f.topic == key)
+                result.push_back(f.path);
         }
     }
     else if (bridge_ && bridge_->is_receiving())
@@ -199,25 +232,35 @@ std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic) 
 
 void Px4PlotManager::refresh_ulog_field(PlotField& f)
 {
-    if (!ulog_ || !ulog_->is_open())
-        return;
-
-    auto* ts = ulog_->data_for(f.topic, f.multi_id);
-    if (!ts)
-        return;
-
-    if (f.array_idx >= 0)
+    std::vector<double> times;
+    std::vector<float>  values;
+    if (extract_ulog_field(f.topic, f.field, f.array_idx, f.multi_id, times, values))
     {
-        auto [times, values] = ts->extract_array_element(f.field, f.array_idx);
-        f.times              = std::move(times);
-        f.values             = std::move(values);
+        f.times  = std::move(times);
+        f.values = std::move(values);
     }
-    else
-    {
-        auto [times, values] = ts->extract_field(f.field);
-        f.times              = std::move(times);
-        f.values             = std::move(values);
-    }
+}
+
+bool Px4PlotManager::extract_ulog_field(const std::string&   topic,
+                                        const std::string&   field,
+                                        int                  array_idx,
+                                        uint8_t              multi_id,
+                                        std::vector<double>& times,
+                                        std::vector<float>&  values) const
+{
+    if (!ulog_ || !ulog_->is_open() || !index_)
+        return false;
+
+    const auto idx = index_->find_field(ulog_key(topic, multi_id), field_path(field, array_idx));
+    if (!idx)
+        return false;
+
+    logs::LogSeries series;
+    if (!index_->read(*idx, series))
+        return false;
+    times  = std::move(series.time);
+    values = std::move(series.values);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -244,11 +287,11 @@ bool Px4PlotManager::refresh_live_field(PlotField& f)
 
     for (auto& msg : msgs)
     {
-        float t = static_cast<float>(msg.timestamp_us - t0) * 1e-6f;
+        const double t = static_cast<double>(msg.timestamp_us - t0) * 1e-6;
 
         // Trim to time window.
-        float t_end = static_cast<float>(msgs.back().timestamp_us - t0) * 1e-6f;
-        if (t < t_end - static_cast<float>(time_window_s_))
+        const double t_end = static_cast<double>(msgs.back().timestamp_us - t0) * 1e-6;
+        if (t < t_end - time_window_s_)
             continue;
 
         // Find the matching field.

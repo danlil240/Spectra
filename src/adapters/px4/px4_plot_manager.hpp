@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -29,6 +30,11 @@ namespace spectra
 class LineSeries;
 class Axes;
 }   // namespace spectra
+
+namespace spectra::logs
+{
+class ULogLogReader;
+}
 
 namespace spectra::adapters::px4
 {
@@ -49,8 +55,8 @@ struct PlotField
     bool        visible{true};
 
     // Data (filled by manager).
-    std::vector<float> times;
-    std::vector<float> values;
+    std::vector<double> times;   // seconds; double keeps full precision for boot-time stamps
+    std::vector<float>  values;
 };
 
 // ---------------------------------------------------------------------------
@@ -91,8 +97,10 @@ class Px4PlotManager
     // Field management
     // ------------------------------------------------------------------
 
-    // Add a field to plot.  For array fields, use array_idx >= 0.
-    // Returns the index of the added field.
+    // Add a field to plot.  `field` is a field path as listed by topic_fields()
+    // ("roll", "q[2]", "pos.x"); array_idx >= 0 appends "[array_idx]" to it.
+    // Returns the index of the added field, or of the existing entry when the
+    // same (topic, field, array_idx, multi_id) is already plotted.
     size_t add_field(const std::string& topic,
                      const std::string& field,
                      int                array_idx = -1,
@@ -115,11 +123,28 @@ class Px4PlotManager
     size_t                        field_count() const { return fields_.size(); }
     uint64_t                      revision() const { return revision_; }
 
-    // Get all available topics from the loaded ULog or bridge.
+    // Get all available topics from the loaded ULog or bridge.  Further
+    // instances of a multi-instance ULog topic appear as "name[1]", "name[2]"
+    // (see split_topic_key()).
     std::vector<std::string> available_topics() const;
 
-    // Get all field names for a topic.
-    std::vector<std::string> topic_fields(const std::string& topic) const;
+    // Get all field paths of a topic ("roll", "q[0]", "pos.x"); the ULog
+    // timestamp, padding and char fields are omitted.  `multi_id` selects the
+    // ULog instance and is ignored for live channels.
+    std::vector<std::string> topic_fields(const std::string& topic, uint8_t multi_id = 0) const;
+
+    // Splits an available_topics() entry "name[3]" into {"name", 3}; a plain
+    // name gives {name, 0}.
+    static std::pair<std::string, uint8_t> split_topic_key(const std::string& key);
+
+    // Extract one ULog field's samples (time in seconds as double).  Returns
+    // false when no log is loaded or the field does not exist.
+    bool extract_ulog_field(const std::string&   topic,
+                            const std::string&   field,
+                            int                  array_idx,
+                            uint8_t              multi_id,
+                            std::vector<double>& times,
+                            std::vector<float>&  values) const;
 
     bool is_live_mode() const { return bridge_ != nullptr; }
     bool has_ulog_data() const { return ulog_ != nullptr; }
@@ -129,8 +154,9 @@ class Px4PlotManager
     void refresh_ulog_field(PlotField& f);
     bool refresh_live_field(PlotField& f);
 
-    const ULogReader* ulog_{nullptr};
-    Px4Bridge*        bridge_{nullptr};
+    const ULogReader*                    ulog_{nullptr};
+    std::unique_ptr<logs::ULogLogReader> index_;   // field index over *ulog_
+    Px4Bridge*                           bridge_{nullptr};
 
     std::vector<PlotField> fields_;
     double                 time_window_s_{30.0};

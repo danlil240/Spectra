@@ -74,7 +74,8 @@ struct Px4FieldDragPayload
 Px4FieldDragPayload make_field_drag_payload(std::string_view topic,
                                             std::string_view field,
                                             int              array_idx = -1,
-                                            bool             live      = false);
+                                            bool             live      = false,
+                                            uint8_t          multi_id  = 0);
 
 // Splits a topic_fields() key such as "q[2]" into {"q", 2}; plain keys give -1.
 struct FieldKey

@@ -544,6 +544,77 @@ TEST_F(TopicDiscoveryTest, PeriodicTimerFiresRefresh)
 }
 
 // ---------------------------------------------------------------------------
+// Suite: async refresh, first pass, generation
+// ---------------------------------------------------------------------------
+
+TEST_F(TopicDiscoveryTest, FirstRefreshDoneFlipsAfterFirstPass)
+{
+    EXPECT_FALSE(disc_->first_refresh_done());
+
+    // Long interval: only the immediate first pass can set the flag in time.
+    disc_->set_refresh_interval(60000ms);
+    disc_->start();
+
+    EXPECT_TRUE(wait_for([&]() { return disc_->first_refresh_done(); }, 10000ms));
+    disc_->stop();
+}
+
+TEST_F(TopicDiscoveryTest, RefreshReturnsImmediatelyAndRunsOnDiscoveryThread)
+{
+    std::atomic<int> done_count{0};
+    disc_->set_refresh_done_callback([&]() { ++done_count; });
+    disc_->set_refresh_interval(60000ms);
+    disc_->start();
+    ASSERT_TRUE(wait_for([&]() { return done_count.load() >= 1; }, 10000ms));
+
+    const auto begin = std::chrono::steady_clock::now();
+    disc_->refresh();
+    const auto elapsed = std::chrono::steady_clock::now() - begin;
+
+    EXPECT_LT(elapsed, 50ms);
+    EXPECT_TRUE(wait_for([&]() { return done_count.load() >= 2; }, 10000ms));
+    disc_->stop();
+}
+
+TEST_F(TopicDiscoveryTest, GenerationTracksGraphChanges)
+{
+    const std::string topic = topic_prefix_ + "_generation";
+
+    // Not started, so refresh() runs the pass synchronously.  Wait for the
+    // graph to settle: two passes in a row that report no change.
+    const auto stable = [&]()
+    {
+        disc_->refresh();
+        const auto before = disc_->generation();
+        disc_->refresh();
+        return disc_->generation() == before;
+    };
+    ASSERT_TRUE(wait_for(stable, 10000ms));
+    const auto initial = disc_->generation();
+
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>(topic, 10);
+    ASSERT_TRUE(wait_for(
+        [&]()
+        {
+            disc_->refresh();
+            return disc_->has_topic(topic);
+        },
+        10000ms));
+    const auto added = disc_->generation();
+    EXPECT_GT(added, initial);
+
+    pub.reset();
+    ASSERT_TRUE(wait_for(
+        [&]()
+        {
+            disc_->refresh();
+            return !disc_->has_topic(topic);
+        },
+        10000ms));
+    EXPECT_GT(disc_->generation(), added);
+}
+
+// ---------------------------------------------------------------------------
 // Suite: QoS info
 // ---------------------------------------------------------------------------
 

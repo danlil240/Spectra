@@ -11,13 +11,14 @@
 //   disc.set_topic_callback([](const TopicInfo& t, bool added) { ... });
 //   disc.set_refresh_interval(std::chrono::milliseconds(2000));
 //   disc.start();        // arms the periodic timer
-//   disc.refresh();      // optional immediate first refresh
+//   disc.refresh();      // optional: ask for a full pass now
 //   // ...
 //   disc.stop();
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -88,15 +89,24 @@ class TopicDiscovery
 
     // ---------- lifecycle ------------------------------------------------
 
-    // Arm the periodic refresh timer.  Safe to call multiple times.
+    // Start the discovery thread.  The first graph query runs immediately.
+    // Safe to call multiple times.
     void start();
 
     // Disarm the timer.  Does not clear cached data.
     void stop();
 
-    // Force an immediate synchronous refresh (may be called from any thread).
-    // Fires add/remove callbacks for any changes detected.
+    // Request a full pass now (may be called from any thread).  While started,
+    // this only wakes the discovery thread and returns immediately.  When not
+    // started there is no thread to wake, so the pass runs on the caller.
     void refresh();
+
+    // True once the first graph query has been published to the accessors.
+    bool first_refresh_done() const { return first_refresh_done_.load(std::memory_order_acquire); }
+
+    // Bumped whenever the cached snapshot changes.  Lets callers skip copying
+    // an unchanged table.
+    uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
 
     // ---------- configuration --------------------------------------------
 
@@ -131,7 +141,7 @@ class TopicDiscovery
 
     // ---------- callbacks ------------------------------------------------
 
-    // Called (on the calling thread of refresh()) when a topic is added or
+    // Called (on the thread running the pass) when a topic is added or
     // removed.  `added` == true for new topics, false for removed ones.
     using TopicCallback = std::function<void(const TopicInfo&, bool added)>;
     void set_topic_callback(TopicCallback cb);
@@ -159,7 +169,7 @@ class TopicDiscovery
     // (pub/sub counts, QoS).  Called after do_refresh(), outside the mutex.
     void enrich_batch();
 
-    // Enrich ALL topics at once (used by synchronous refresh()).
+    // Enrich ALL topics at once (used by passes requested with refresh()).
     void enrich_all();
 
     // Diff helpers — compare new snapshot against cache, fire callbacks.
@@ -200,10 +210,14 @@ class TopicDiscovery
     // because it never holds executor wait-set state.
     std::thread             refresh_thread_;
     std::mutex              stop_mutex_;   // protects stop_cv_ wait
-    std::condition_variable stop_cv_;      // wakes thread for early shutdown
+    std::condition_variable stop_cv_;      // wakes thread for shutdown or refresh()
+    bool                    refresh_requested_{false};   // guarded by stop_mutex_
 
     std::atomic<bool> running_{false};
     std::atomic<bool> refresh_in_progress_{false};
+    std::atomic<bool> first_refresh_done_{false};
+
+    std::atomic<uint64_t> generation_{0};
 
     // Rolling index for lazy per-topic enrichment (pub/sub counts, QoS).
     size_t enrich_index_{0};
@@ -220,12 +234,6 @@ class TopicDiscovery
     // enrichment.  Set on topology change to avoid hammering DDS during
     // active discovery bursts (e.g. namespaced node join).
     int query_cooldown_{0};
-
-    // Startup grace period: skip the first N refresh cycles to let DDS
-    // discovery settle after the node joins the domain.  Prevents the
-    // very first graph query from deadlocking with FastDDS when other
-    // participants are already present.
-    int startup_grace_{2};
 };
 
 }   // namespace spectra::adapters::ros2

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -344,6 +345,17 @@ class RosAppShell
    private:
     void sync_layout_chrome();
     void subscribe_initial_topics();
+
+    // A plot request whose message type is not known yet.
+    struct PendingPlotRequest
+    {
+        std::string                      topic;
+        std::string                      field_path;      // may be empty
+        std::optional<SubscriptionEntry> session_entry;   // set for session restores
+    };
+    void queue_pending_plot(PendingPlotRequest request);
+    void retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void draw_pending_plot_notes() const;
     void wire_panel_callbacks();
     void on_bag_opened(const std::string& path);
     void on_bag_closed();
@@ -445,6 +457,9 @@ class RosAppShell
     int                                layout_settle_frames_{0};
 
     std::atomic<bool> shutdown_requested_{false};
+
+    // Plot requests waiting for discovery (app thread only).
+    std::vector<PendingPlotRequest> pending_plot_requests_;
 
     // MRU topics for quick-plot in empty states.
     std::vector<std::string> recent_topics_;

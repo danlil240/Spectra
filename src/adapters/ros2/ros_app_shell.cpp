@@ -795,7 +795,57 @@ void RosAppShell::drain_pending_monitor_subs()
     }
 
     for (const auto& [info, added] : pending)
+    {
         apply_monitor_sub_change(info, added);
+        if (added && !info.types.empty())
+            retry_pending_plots(info.name, info.types.front());
+    }
+}
+
+void RosAppShell::queue_pending_plot(PendingPlotRequest request)
+{
+    const int slot = request.session_entry ? request.session_entry->subplot_slot : -1;
+    for (const auto& p : pending_plot_requests_)
+    {
+        const int other = p.session_entry ? p.session_entry->subplot_slot : -1;
+        if (p.topic == request.topic && p.field_path == request.field_path && other == slot)
+            return;   // already waiting
+    }
+    set_status("Waiting for " + request.topic, 3.0f);
+    pending_plot_requests_.push_back(std::move(request));
+}
+
+void RosAppShell::retry_pending_plots(const std::string& topic, const std::string& type_name)
+{
+    // Move the matches out first: replaying a request may touch the list.
+    std::vector<PendingPlotRequest> ready;
+    std::vector<PendingPlotRequest> waiting;
+    for (auto& p : pending_plot_requests_)
+        (p.topic == topic ? ready : waiting).push_back(std::move(p));
+    pending_plot_requests_ = std::move(waiting);
+
+    // The type is now known, so any further failure is reported, not retried.
+    for (auto& p : ready)
+    {
+        if (p.session_entry)
+        {
+            p.session_entry->type_name = type_name;
+            apply_subscription_entry(*p.session_entry);
+        }
+        else
+        {
+            add_topic_plot(p.field_path.empty() ? p.topic : p.topic + ':' + p.field_path,
+                           type_name);
+        }
+    }
+}
+
+void RosAppShell::draw_pending_plot_notes() const
+{
+#ifdef SPECTRA_USE_IMGUI
+    for (const auto& p : pending_plot_requests_)
+        ImGui::TextDisabled("waiting for %s", p.topic.c_str());
+#endif
 }
 
 void RosAppShell::apply_monitor_sub_change(const TopicInfo& info, bool added)
@@ -2058,6 +2108,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                             "Select a topic, drag a numeric field, or load a saved ROS plotting "
                             "session.",
                             actions);
+                        draw_pending_plot_notes();
                         if (action == 0)
                             set_panel_visible("ros.topic_list", true);
                         else if (action == 1)
@@ -2100,6 +2151,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
             ImGui::Separator();
             const float drop_w = std::max(1.0f, ImGui::GetContentRegionAvail().x);
             draw_global_plot_drop_target(drop_ctx, drop_w, kPlotAreaGlobalDropHeight);
+            draw_pending_plot_notes();
         }
 
         // Forward mouse/scroll events to the core InputHandler which provides
@@ -2861,6 +2913,13 @@ bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::stri
     if (type_name.empty())
         type_name = detect_topic_type(topic);
 
+    if (type_name.empty())
+    {
+        // Discovery has not seen the topic yet; retried on its topic-added event.
+        queue_pending_plot({topic, field_path, std::nullopt});
+        return false;
+    }
+
     if (field_path.empty())
         field_path = default_numeric_field(topic, type_name);
 
@@ -2908,6 +2967,7 @@ bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::stri
 
 void RosAppShell::clear_plots()
 {
+    pending_plot_requests_.clear();
     if (subplot_mgr_)
         subplot_mgr_->clear();
     if (plot_mgr_)
@@ -3319,6 +3379,12 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
     if (e.topic.empty())
         return;
 
+    if (e.type_name.empty() && detect_topic_type(e.topic).empty())
+    {
+        queue_pending_plot({e.topic, e.field_path, e});
+        return;
+    }
+
     if (e.subplot_slot > 0 && subplot_mgr_)
     {
         const auto h = subplot_mgr_->add_plot(e.subplot_slot, e.topic, e.field_path, e.type_name);
@@ -3448,6 +3514,7 @@ void RosAppShell::apply_session(const RosSession& session)
         request_dock_layout_reset();
     }
 
+    pending_plot_requests_.clear();
     if (subplot_mgr_)
         subplot_mgr_->clear();
     if (plot_mgr_)

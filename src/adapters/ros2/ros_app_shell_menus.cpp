@@ -570,7 +570,7 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              if (discovery_)
              {
                  pills.push_back(
-                     {std::format("{} topics", discovery_->topics().size()), colors.accent, false});
+                     {std::format("{} topics", discovery_->topic_count()), colors.accent, false});
              }
              if (bag_player_ && bag_player_->is_open())
                  pills.push_back({"bag", colors.success, false});

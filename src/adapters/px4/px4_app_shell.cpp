@@ -1,5 +1,7 @@
 #include "px4_app_shell.hpp"
 
+#include "px4_session.hpp"
+
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -190,6 +192,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
 {
     Px4AppConfig cfg;
     cfg.recent_files_path = Px4RecentFiles::default_path();
+    cfg.session_path      = Px4Session::default_path();
+    cfg.presets_dir       = Px4Session::default_presets_dir();
 
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"
@@ -231,7 +235,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
         else if (arg == "--window-s" && i + 1 < argc)
         {
-            cfg.time_window_s = std::atof(argv[++i]);
+            cfg.time_window_s   = std::atof(argv[++i]);
+            cfg.window_from_cli = true;
         }
         else if (arg == "--chunked")
         {
@@ -320,6 +325,10 @@ bool Px4AppShell::init()
         recent_.load();
     recent_menu_dirty_ = true;
 
+    // Restore the last session (groups wait for the log; the CLI file, when
+    // given, replaces the session's file and takes the groups).
+    restore_session();
+
     // Open initial ULog file if specified.
     if (!cfg_.ulog_file.empty())
     {
@@ -371,6 +380,12 @@ void Px4AppShell::disconnect_live()
 
 void Px4AppShell::shutdown()
 {
+    // Clean exit: write the session once, before anything is torn down.
+    if (!session_exit_saved_)
+    {
+        session_exit_saved_ = true;
+        save_session();
+    }
     cancel_load();
     bridge_.shutdown();
     reader_.close();
@@ -456,6 +471,7 @@ void Px4AppShell::poll()
     process_pending_file_drop();
     poll_load_job();
     refresh_figure_targets();
+    restore_pending_live();
 
     // Pull new live samples (a no-op without a bridge or new messages).
     for (auto& fp : plots_)
@@ -463,6 +479,7 @@ void Px4AppShell::poll()
 
     sync_canvas_figure();
     refresh_recent_menu();
+    autosave_session();
 }
 
 // ---------------------------------------------------------------------------
@@ -479,8 +496,10 @@ void Px4AppShell::draw()
     // Rebuild File > Open Recent here, outside menu iteration: a menu click that
     // opens a file must not edit the item list it is being drawn from.
     refresh_recent_menu();
+    refresh_presets_menu();
     draw_frame();
     draw_field_drop_target();
+    draw_preset_popup();
 #endif
 }
 
@@ -724,11 +743,26 @@ void Px4AppShell::finish_load(LoadJob& job)
                      + " topics, " + std::to_string(reader_.dropouts().size()) + " dropouts");
     recent_.push(path);
     recent_menu_dirty_ = true;
+    last_file_         = path;
+
+    // A restored session layout goes into the active figure now that the log
+    // is here, and replaces the automatic auto-plot.
+    adopt_manager_fields(active_plots());
+    if (pending_layout_)
+    {
+        const std::vector<SubplotGroup> layout = std::move(*pending_layout_);
+        pending_layout_.reset();
+        report_layout(apply_groups(layout));
+        // Nothing of it exists in this log: show the usual auto-plot instead
+        // of an empty canvas.
+        if (active_plots().groups.empty() && pending_live_.empty())
+            auto_plot_ulog();
+        return;
+    }
 
     // Generate flight-review-style plots on file open, but only into a figure
     // the user has not plotted anything in (other figures keep their groups,
     // now showing the new log's data).
-    adopt_manager_fields(active_plots());
     if (active_plots().groups.empty())
         auto_plot_ulog();
 }
@@ -920,6 +954,357 @@ void Px4AppShell::adopt_manager_fields(FigurePlots& fp)
         group.fields.push_back(std::move(f));
         fp.groups.push_back(std::move(group));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Session and layout presets
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// A field as the session stores it: keys, label, scale; no samples.
+AutoPlotField key_only(const AutoPlotField& f)
+{
+    AutoPlotField out;
+    out.topic     = f.topic;
+    out.field     = f.field;
+    out.array_idx = f.array_idx;
+    out.multi_id  = f.multi_id;
+    out.label     = f.label;
+    out.scale     = f.scale;
+    out.live      = f.live;
+    return out;
+}
+
+// True when some field of `groups` is read from a log (not from MAVLink).
+bool has_log_fields(const std::vector<SubplotGroup>& groups)
+{
+    return std::any_of(groups.begin(),
+                       groups.end(),
+                       [](const SubplotGroup& g)
+                       {
+                           return std::any_of(g.fields.begin(),
+                                              g.fields.end(),
+                                              [](const AutoPlotField& f) { return !f.live; });
+                       });
+}
+
+}   // namespace
+
+Px4Session Px4AppShell::capture_session() const
+{
+    Px4Session s;
+    s.last_file        = last_file_;
+    s.link_x           = link_x_;
+    s.history_window_s = cfg_.time_window_s;
+    for (const auto& g : active_plots().groups)
+    {
+        SubplotGroup out;
+        out.title  = g.title;
+        out.ylabel = g.ylabel;
+        for (const auto& f : g.fields)
+            out.fields.push_back(key_only(f));
+        s.groups.push_back(std::move(out));
+    }
+    // Live fields still waiting for a bridge stay in the session.
+    for (const auto& g : pending_live_)
+        s.groups.push_back(g);
+    return s;
+}
+
+std::string Px4AppShell::session_signature() const
+{
+    std::string sig = std::string(link_x_ ? "x" : "-") + "|" + std::to_string(cfg_.time_window_s)
+                      + "|" + last_file_;
+    for (const auto& g : active_plots().groups)
+    {
+        sig += "\n" + g.title + "\t" + g.ylabel;
+        for (const auto& f : g.fields)
+            sig += "\n" + f.topic + "/" + std::to_string(f.multi_id) + "/" + f.key().path() + "/"
+                   + f.label + "/" + std::to_string(f.scale) + (f.live ? "/L" : "");
+    }
+    return sig;
+}
+
+bool Px4AppShell::save_session()
+{
+    if (cfg_.session_path.empty())
+        return false;
+    if (pending_layout_)
+    {
+        // The restored layout has not been applied yet; the file still holds it.
+        last_session_error_ = "session restore pending";
+        return false;
+    }
+    std::string      err;
+    const bool       ok = capture_session().save(cfg_.session_path, err);
+    last_session_error_ = ok ? std::string() : err;
+    if (!ok)
+        SPECTRA_LOG_WARN("px4", "could not save session: {}", err);
+    session_sig_   = session_signature();
+    last_autosave_ = std::chrono::steady_clock::now();
+    return ok;
+}
+
+void Px4AppShell::autosave_session()
+{
+    if (cfg_.session_path.empty() || pending_layout_)
+        return;
+    if (session_signature() == session_sig_)
+        return;
+    const std::chrono::duration<double> since = std::chrono::steady_clock::now() - last_autosave_;
+    if (since.count() < autosave_interval_s_)
+        return;   // changed again soon after a save: the next poll after the interval writes it
+    save_session();
+}
+
+bool Px4AppShell::restore_session()
+{
+    session_sig_ = session_signature();
+    if (cfg_.session_path.empty())
+        return false;
+    std::error_code ec;
+    if (!std::filesystem::exists(cfg_.session_path, ec))
+        return false;   // first launch
+
+    Px4Session s;
+    std::string err;
+    if (!s.load(cfg_.session_path, err))
+    {
+        last_session_error_ = err;
+        SPECTRA_LOG_WARN("px4", "session ignored: {}", err);
+        toasts_->warning("Session not restored", err);
+        return false;
+    }
+    last_session_error_.clear();
+
+    link_x_ = s.link_x;
+    if (!cfg_.window_from_cli)
+    {
+        cfg_.time_window_s = s.history_window_s;
+        for (auto& fp : plots_)
+            fp->mgr.set_time_window(cfg_.time_window_s);
+    }
+    if (!s.groups.empty())
+    {
+        // A layout of log fields waits for its log; one of live fields only
+        // needs a bridge, which restore_pending_live() waits for.
+        if (has_log_fields(s.groups))
+            pending_layout_ = std::move(s.groups);
+        else
+            apply_groups(s.groups);
+    }
+
+    // The log of the last session comes back only when it is still there; a
+    // file given on the command line replaces it (and gets the groups).
+    if (cfg_.ulog_file.empty() && !s.last_file.empty()
+        && std::filesystem::exists(s.last_file, ec))
+        open_ulog(s.last_file);
+
+    session_sig_ = session_signature();
+    return true;
+}
+
+void Px4AppShell::report_layout(const LayoutResult& r)
+{
+    last_layout_ = r;
+    if (r.missing > 0)
+        toasts_->warning(std::to_string(r.missing) + " of " + std::to_string(r.total)
+                         + " signals not in this log");
+}
+
+Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGroup>& groups)
+{
+    LayoutResult result;
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+
+    // Start from an empty figure, as Close All Plots does.
+    fp.groups.clear();
+    unlink_axes(fp);
+    fp.mgr.clear();
+    if (reader_.is_open())
+        fp.mgr.load_ulog(reader_);
+    pending_live_.clear();
+
+    for (const auto& src : groups)
+    {
+        SubplotGroup group;
+        group.title  = src.title;
+        group.ylabel = src.ylabel;
+        SubplotGroup live_group;
+        live_group.title  = src.title;
+        live_group.ylabel = src.ylabel;
+
+        for (const auto& f : src.fields)
+        {
+            AutoPlotField apf = key_only(f);
+            if (apf.live)
+            {
+                apf.multi_id = 0;   // MAVLink channels have no instances
+                live_group.fields.push_back(std::move(apf));
+                continue;
+            }
+            ++result.total;
+            const SeriesKey key       = apf.key();
+            const bool      duplicate = has_key(fp, key)
+                                   || std::any_of(group.fields.begin(),
+                                                  group.fields.end(),
+                                                  [&](const AutoPlotField& g)
+                                                  { return g.key() == key; });
+            if (duplicate)
+            {
+                --result.total;
+                continue;
+            }
+            std::vector<double> times;
+            std::vector<float>  values;
+            if (!fp.mgr.extract_ulog_field(apf.topic,
+                                           apf.field,
+                                           apf.array_idx,
+                                           apf.multi_id,
+                                           times,
+                                           values)
+                || times.empty())
+            {
+                ++result.missing;
+                continue;
+            }
+            scale_values(values, apf.scale);
+            apf.times  = std::move(times);
+            apf.values = std::move(values);
+            group.fields.push_back(std::move(apf));
+            ++result.applied;
+        }
+        if (!group.fields.empty())
+            fp.groups.push_back(std::move(group));
+        if (!live_group.fields.empty())
+            pending_live_.push_back(std::move(live_group));
+    }
+
+    restore_pending_live();
+    sync_figure(fp, true);
+    return result;
+}
+
+// Live fields of a restored layout are added once there is a bridge to feed
+// them; until then they wait (and stay in the saved session).
+void Px4AppShell::restore_pending_live()
+{
+    if (pending_live_.empty() || !bridge_.is_connected())
+        return;
+    FigurePlots& fp = active_plots();
+    for (auto& src : pending_live_)
+    {
+        SubplotGroup group;
+        group.title  = src.title;
+        group.ylabel = src.ylabel;
+        for (auto& f : src.fields)
+        {
+            if (has_key(fp, f.key()))
+                continue;
+            fp.mgr.add_live_field(f.topic, f.key().path());
+            group.fields.push_back(std::move(f));
+        }
+        if (!group.fields.empty())
+            fp.groups.push_back(std::move(group));
+    }
+    pending_live_.clear();
+    sync_figure(fp, true);
+}
+
+std::string Px4AppShell::sanitize_preset_name(const std::string& name)
+{
+    std::string out;
+    for (const char ch : name)
+    {
+        const auto c = static_cast<unsigned char>(ch);
+        if (std::isalnum(c) || c >= 0x80 || c == ' ' || c == '-' || c == '_' || c == '.')
+            out += ch;
+        else if (c >= 0x20)
+            out += '_';
+    }
+    const auto keep = [](char c) { return c != ' ' && c != '.'; };
+    const auto b    = std::find_if(out.begin(), out.end(), keep);
+    const auto e    = std::find_if(out.rbegin(), out.rend(), keep).base();
+    if (b >= e)
+        return {};
+    out = std::string(b, e);
+    if (out.size() > 64)
+        out.resize(64);
+    return out;
+}
+
+bool Px4AppShell::save_preset(const std::string& name)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(name);
+    if (clean.empty())
+    {
+        toasts_->warning("Enter a name for the preset");
+        return false;
+    }
+    Px4Session s = capture_session();
+    if (s.groups.empty())
+    {
+        toasts_->warning("Nothing to save", "Plot something first.");
+        return false;
+    }
+    s.last_file.clear();   // a preset is a layout, not a log
+
+    std::string err;
+    const auto  path = std::filesystem::path(cfg_.presets_dir) / (clean + ".json");
+    if (!s.save(path.string(), err))
+    {
+        toasts_->error("Could not save preset " + clean, err);
+        return false;
+    }
+    presets_menu_dirty_ = true;
+    toasts_->success("Saved preset " + clean);
+    return true;
+}
+
+bool Px4AppShell::apply_preset(const std::string& name)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(name);
+    const auto        path  = std::filesystem::path(cfg_.presets_dir) / (clean + ".json");
+    Px4Session        s;
+    std::string       err;
+    if (clean.empty() || !s.load(path.string(), err))
+    {
+        toasts_->error("Could not load preset " + name, err);
+        return false;
+    }
+    if (has_log_fields(s.groups) && !reader_.is_open())
+    {
+        toasts_->warning("Open a ULog first", "Preset " + clean + " plots fields of a log.");
+        return false;
+    }
+    pending_layout_.reset();   // a preset the user picked beats a layout still waiting
+    set_link_x(s.link_x);
+    report_layout(apply_groups(s.groups));
+    return true;
+}
+
+std::vector<std::string> Px4AppShell::list_presets() const
+{
+    std::vector<std::string> names;
+    if (cfg_.presets_dir.empty())
+        return names;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(cfg_.presets_dir, ec), end; !ec && it != end;
+         it.increment(ec))
+    {
+        const auto& p = it->path();
+        if (p.extension() == ".json" && it->is_regular_file(ec))
+            names.push_back(p.stem().string());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 // ---------------------------------------------------------------------------

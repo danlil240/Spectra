@@ -87,8 +87,10 @@ struct TopicStats
     // Wall-clock ns of the last time hz_history was sampled.
     int64_t last_hz_sample_ns{0};
 
-    // Push a new arrival.  Called from executor thread (lock held by caller).
-    void push(int64_t now_ns, size_t bytes);
+    // Push a new arrival and drop entries older than window_ns, so the deques
+    // stay bounded even when nothing is drawn.
+    // Called from executor thread (lock held by caller).
+    void push(int64_t now_ns, size_t bytes, int64_t window_ns = 1'000'000'000LL);
 
     // Remove events older than window_ns, recompute hz/bw/active.
     // Called from render thread (lock held by caller).
@@ -211,8 +213,12 @@ class TopicListPanel
     int  stale_threshold_ms() const { return stale_threshold_ms_; }
 
     // Hz/BW rolling window (default 1000 ms).
-    void set_stats_window_ms(int ms) { stats_window_ms_ = ms; }
-    int  stats_window_ms() const { return stats_window_ms_; }
+    void set_stats_window_ms(int ms)
+    {
+        std::lock_guard<std::mutex> lk(stats_mutex_);   // read by notify_message()
+        stats_window_ms_ = ms;
+    }
+    int stats_window_ms() const { return stats_window_ms_; }
 
     // If true, topics are grouped into namespace nodes (default true).
     void set_group_by_namespace(bool v) { group_by_namespace_ = v; }
@@ -243,6 +249,10 @@ class TopicListPanel
     // Number of topics that match the current filter string.
     size_t filtered_topic_count() const;
 
+    // Namespaces and topics the tree view lists under the current filter, as
+    // full names in draw order, with every namespace node expanded.
+    std::vector<std::string> visible_tree_entries();
+
     // Current filter string.
     const std::string& filter() const { return filter_str_; }
 
@@ -261,6 +271,16 @@ class TopicListPanel
     // Split a topic name into its namespace prefix and leaf name.
     // e.g. "/robot/arm/joint_states" → ("/robot/arm", "joint_states")
     static std::pair<std::string, std::string> split_namespace(const std::string& topic_name);
+
+    // Refresh NamespaceNode::visible_in_subtree if it is out of date.
+    // Caller holds topics_mutex_ and must not hold stats_mutex_.
+    void update_tree_visibility();
+
+    bool update_subtree_visibility(
+        const std::string&                                       ns,
+        const std::unordered_map<std::string, const TopicInfo*>& topics_by_name);
+
+    void append_visible_entries(const std::string& ns, std::vector<std::string>& out) const;
 
     // Render one namespace group node (recursive).
     void draw_namespace_node(const std::string& ns, int depth);
@@ -308,6 +328,9 @@ class TopicListPanel
         std::vector<std::string> topic_names;   // leaf topics under this ns
         std::vector<std::string> children;      // child namespace prefixes
         bool                     open{true};    // ImGui tree state
+
+        // True if this node or a descendant has a topic passing the filter.
+        bool visible_in_subtree{false};
     };
 
     // ---------- data ---------------------------------------------------------
@@ -347,6 +370,11 @@ class TopicListPanel
     // Cached filtered list (rebuilt each frame if dirty).
     mutable bool                     filter_dirty_{true};
     mutable std::vector<std::string> filtered_names_;   // filtered topic names
+
+    // Set when NamespaceNode::visible_in_subtree needs recomputing.
+    bool tree_visibility_dirty_{true};
+    // Favorites listed above the tree; they do not count towards node visibility.
+    std::vector<std::string> drawn_favorites_;
 
     // Callbacks.
     SelectCallback         select_cb_;

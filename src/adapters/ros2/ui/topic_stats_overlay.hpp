@@ -87,8 +87,13 @@ struct TopicDetailStats
     // Timestamp of the most recently received message.
     int64_t last_msg_ns{0};
 
-    // Push a new sample (executor thread; caller holds lock).
-    void push(int64_t arrival_ns, size_t bytes, int64_t latency_us = -1);
+    // Push a new sample and drop samples older than window_ns, so the deque
+    // stays bounded even when nothing is drawn.
+    // Executor thread; caller holds lock.
+    void push(int64_t arrival_ns,
+              size_t  bytes,
+              int64_t latency_us = -1,
+              int64_t window_ns  = 1'000'000'000LL);
 
     // Prune entries older than window_ns and recompute all stats.
     // Called from render thread (caller holds lock).

@@ -35,7 +35,10 @@ static int64_t wall_ns()
 // TopicDetailStats
 // ---------------------------------------------------------------------------
 
-void TopicDetailStats::push(int64_t arrival_ns, size_t bytes, int64_t latency_us)
+void TopicDetailStats::push(int64_t arrival_ns,
+                            size_t  bytes,
+                            int64_t latency_us,
+                            int64_t window_ns)
 {
     // Drop detection: compute gap before inserting.
     if (last_msg_ns > 0)
@@ -51,6 +54,12 @@ void TopicDetailStats::push(int64_t arrival_ns, size_t bytes, int64_t latency_us
     last_msg_ns = arrival_ns;
     ++total_messages;
     total_bytes += bytes;
+
+    const int64_t cutoff = arrival_ns - window_ns;
+    while (!samples.empty() && samples.front().arrival_ns < cutoff)
+    {
+        samples.pop_front();
+    }
 }
 
 void TopicDetailStats::compute(int64_t now_ns, int64_t window_ns)
@@ -197,7 +206,7 @@ void TopicStatsOverlay::notify_message(const std::string& topic_name,
     std::lock_guard<std::mutex> lk(mutex_);
     if (topic_name != current_topic_ || current_topic_.empty())
         return;
-    stats_.push(wall_ns(), bytes, latency_us);
+    stats_.push(wall_ns(), bytes, latency_us, static_cast<int64_t>(window_ms_) * 1'000'000LL);
 }
 
 void TopicStatsOverlay::reset_stats()
@@ -210,6 +219,7 @@ void TopicStatsOverlay::reset_stats()
 
 void TopicStatsOverlay::set_window_ms(int ms)
 {
+    std::lock_guard<std::mutex> lk(mutex_);   // read by notify_message()
     window_ms_ = (ms > 0) ? ms : 100;
 }
 

@@ -102,13 +102,20 @@ static void draw_wrapped_filter_chips(
 // TopicStats
 // ---------------------------------------------------------------------------
 
-void TopicStats::push(int64_t now_ns, size_t bytes)
+void TopicStats::push(int64_t now_ns, size_t bytes, int64_t window_ns)
 {
     timestamps.push_back(now_ns);
     sizes.push_back(bytes);
     last_msg_ns = now_ns;
     ++total_messages;
     total_bytes += bytes;
+
+    const int64_t cutoff = now_ns - window_ns;
+    while (!timestamps.empty() && timestamps.front() < cutoff)
+    {
+        timestamps.pop_front();
+        sizes.pop_front();
+    }
 }
 
 void TopicStats::prune_and_compute(int64_t now_ns, int64_t window_ns)
@@ -226,7 +233,9 @@ void TopicListPanel::notify_message(const std::string& topic_name, size_t bytes)
 {
     const int64_t               now = wall_clock_ns();
     std::lock_guard<std::mutex> lk(stats_mutex_);
-    stats_map_[topic_name].push(now, bytes);
+    stats_map_[topic_name].push(now,
+                                bytes,
+                                static_cast<int64_t>(stats_window_ms_) * 1'000'000LL);
 }
 
 // ---------------------------------------------------------------------------
@@ -246,16 +255,18 @@ void TopicListPanel::set_filter(const std::string& f)
     filter_str_           = f;
     const size_t copy_len = std::min(f.size(), sizeof(filter_buf_) - 1);
     std::memcpy(filter_buf_, f.c_str(), copy_len);
-    filter_buf_[copy_len] = '\0';
-    filter_dirty_         = true;
+    filter_buf_[copy_len]  = '\0';
+    filter_dirty_          = true;
+    tree_visibility_dirty_ = true;
 }
 
 void TopicListPanel::set_category_filter(TopicCategoryFilter filter)
 {
     if (category_filter_ == filter)
         return;
-    category_filter_ = filter;
-    filter_dirty_    = true;
+    category_filter_       = filter;
+    filter_dirty_          = true;
+    tree_visibility_dirty_ = true;
 }
 
 TopicListPanel::StatsSnapshot TopicListPanel::stats_for(const std::string& topic_name) const
@@ -325,6 +336,7 @@ void TopicListPanel::rebuild_tree()
     ns_tree_.clear();
     root_namespaces_.clear();
     root_topics_.clear();
+    tree_visibility_dirty_ = true;
 
     for (const auto& t : topics_)
     {
@@ -386,6 +398,130 @@ void TopicListPanel::rebuild_tree()
     root_namespaces_.erase(std::unique(root_namespaces_.begin(), root_namespaces_.end()),
                            root_namespaces_.end());
     std::sort(root_topics_.begin(), root_topics_.end());
+}
+
+// ---------------------------------------------------------------------------
+// Tree visibility
+// ---------------------------------------------------------------------------
+
+void TopicListPanel::update_tree_visibility()
+{
+    // The Active and High Hz chips depend on live statistics, so their result
+    // can change without a filter or topic-set change.
+    const bool live_filter = category_filter_ == TopicCategoryFilter::Active
+                             || category_filter_ == TopicCategoryFilter::HighHz;
+    if (!tree_visibility_dirty_ && !live_filter)
+        return;
+
+    std::unordered_map<std::string, const TopicInfo*> topics_by_name;
+    topics_by_name.reserve(topics_.size());
+    for (const auto& t : topics_)
+        topics_by_name.emplace(t.name, &t);
+
+    std::lock_guard<std::mutex> lk_s(stats_mutex_);
+    for (const auto& ns : root_namespaces_)
+        update_subtree_visibility(ns, topics_by_name);
+    tree_visibility_dirty_ = false;
+}
+
+bool TopicListPanel::update_subtree_visibility(
+    const std::string&                                       ns,
+    const std::unordered_map<std::string, const TopicInfo*>& topics_by_name)
+{
+    // Assumes stats_mutex_ is held by caller.
+    const auto it = ns_tree_.find(ns);
+    if (it == ns_tree_.end())
+        return false;
+
+    NamespaceNode&   node = it->second;
+    const TopicStats empty_stats;
+    bool             visible = false;
+    for (const auto& tname : node.topic_names)
+    {
+        if (is_favorite(tname))
+            continue;
+        const auto tit = topics_by_name.find(tname);
+        if (tit == topics_by_name.end())
+            continue;
+        const auto sit = stats_map_.find(tname);
+        if (passes_topic_filter(*tit->second,
+                                sit != stats_map_.end() ? sit->second : empty_stats))
+        {
+            visible = true;
+            break;
+        }
+    }
+
+    // Visit every child, even once visible, so each node's flag is refreshed.
+    for (const auto& child : node.children)
+    {
+        if (update_subtree_visibility(child, topics_by_name))
+            visible = true;
+    }
+
+    node.visible_in_subtree = visible;
+    return visible;
+}
+
+std::vector<std::string> TopicListPanel::visible_tree_entries()
+{
+    std::lock_guard<std::mutex> lk_t(topics_mutex_);
+    update_tree_visibility();
+
+    std::vector<std::string> out;
+    {
+        std::lock_guard<std::mutex> lk_s(stats_mutex_);
+        const TopicStats            empty_stats;
+        for (const auto& tname : root_topics_)
+        {
+            if (is_favorite(tname))
+                continue;
+            const auto tit = std::find_if(topics_.begin(),
+                                          topics_.end(),
+                                          [&](const TopicInfo& ti) { return ti.name == tname; });
+            if (tit == topics_.end())
+                continue;
+            const auto sit = stats_map_.find(tname);
+            if (passes_topic_filter(*tit, sit != stats_map_.end() ? sit->second : empty_stats))
+                out.push_back(tname);
+        }
+    }
+    for (const auto& ns : root_namespaces_)
+        append_visible_entries(ns, out);
+    return out;
+}
+
+void TopicListPanel::append_visible_entries(const std::string&        ns,
+                                            std::vector<std::string>& out) const
+{
+    const auto it = ns_tree_.find(ns);
+    if (it == ns_tree_.end() || !it->second.visible_in_subtree)
+        return;
+
+    const NamespaceNode& node = it->second;
+    out.push_back(ns);
+    {
+        std::lock_guard<std::mutex> lk_s(stats_mutex_);
+        const TopicStats            empty_stats;
+        for (const auto& tname : node.topic_names)
+        {
+            if (is_favorite(tname))
+                continue;
+            const auto tit = std::find_if(topics_.begin(),
+                                          topics_.end(),
+                                          [&](const TopicInfo& ti) { return ti.name == tname; });
+            if (tit == topics_.end())
+                continue;
+            const auto sit = stats_map_.find(tname);
+            if (passes_topic_filter(*tit, sit != stats_map_.end() ? sit->second : empty_stats))
+                out.push_back(tname);
+        }
+    }
+
+    std::vector<std::string> sorted_children = node.children;
+    std::sort(sorted_children.begin(), sorted_children.end());
+    for (const auto& child : sorted_children)
+        append_visible_entries(child, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -597,16 +733,22 @@ void TopicListPanel::draw(bool* p_open)
         }
     }
 
-    // Prune and compute stats under stats_mutex_ once per frame.
-    // This lock is scoped — released before topics_mutex_ is acquired.
+    // Recompute the displayed stats once per frame, locking per topic so the
+    // executor thread is not blocked across all of them.  Element pointers
+    // survive rehashing, and only this thread erases from stats_map_.
     const int64_t cur_ns = wall_clock_ns();
     const int64_t win_ns = static_cast<int64_t>(stats_window_ms_) * 1'000'000LL;
+    std::vector<TopicStats*> tracked;
     {
         std::lock_guard<std::mutex> lk(stats_mutex_);
+        tracked.reserve(stats_map_.size());
         for (auto& [name, st] : stats_map_)
-        {
-            st.prune_and_compute(cur_ns, win_ns);
-        }
+            tracked.push_back(&st);
+    }
+    for (TopicStats* st : tracked)
+    {
+        std::lock_guard<std::mutex> lk(stats_mutex_);
+        st->prune_and_compute(cur_ns, win_ns);
     }
 
     // Single topics_mutex_ lock: covers discovery update + rendering.
@@ -675,8 +817,9 @@ void TopicListPanel::draw(bool* p_open)
                                          "Search topics, types, fields...",
                                          &filter_changed))
     {
-        filter_str_   = filter_buf_;
-        filter_dirty_ = true;
+        filter_str_            = filter_buf_;
+        filter_dirty_          = true;
+        tree_visibility_dirty_ = true;
     }
 
     TopicCategoryFilter filter_values[] = {
@@ -820,6 +963,15 @@ void TopicListPanel::draw(bool* p_open)
                 favorite_topics.push_back(&t);
         }
     }
+    std::vector<std::string> favorite_names;
+    favorite_names.reserve(favorite_topics.size());
+    for (const TopicInfo* t : favorite_topics)
+        favorite_names.push_back(t->name);
+    if (favorite_names != drawn_favorites_)
+    {
+        drawn_favorites_       = std::move(favorite_names);
+        tree_visibility_dirty_ = true;
+    }
     if (!favorite_topics.empty())
     {
         std::sort(favorite_topics.begin(),
@@ -855,6 +1007,7 @@ void TopicListPanel::draw(bool* p_open)
             draw_topic_row(*it, stats_map_[tname]);
         }
         // Namespace groups.
+        update_tree_visibility();
         for (const auto& ns : root_namespaces_)
         {
             draw_namespace_node(ns, 0);
@@ -912,52 +1065,7 @@ void TopicListPanel::draw_namespace_node(const std::string& ns, int /*depth*/)
 
     NamespaceNode& node = it->second;
 
-    // Check if any topic in this subtree passes the filter.
-    bool any_visible = false;
-    {
-        std::lock_guard<std::mutex> lk_s(stats_mutex_);
-        for (const auto& tname : node.topic_names)
-        {
-            if (is_favorite(tname))
-                continue;
-            auto tit = std::find_if(topics_.begin(),
-                                    topics_.end(),
-                                    [&](const TopicInfo& ti) { return ti.name == tname; });
-            if (tit != topics_.end() && passes_topic_filter(*tit, stats_map_[tname]))
-            {
-                any_visible = true;
-                break;
-            }
-        }
-        if (!any_visible)
-        {
-            for (const auto& child : node.children)
-            {
-                // Recurse to check.
-                auto cit = ns_tree_.find(child);
-                if (cit != ns_tree_.end())
-                {
-                    for (const auto& tname : cit->second.topic_names)
-                    {
-                        if (is_favorite(tname))
-                            continue;
-                        auto tit =
-                            std::find_if(topics_.begin(),
-                                         topics_.end(),
-                                         [&](const TopicInfo& ti) { return ti.name == tname; });
-                        if (tit != topics_.end() && passes_topic_filter(*tit, stats_map_[tname]))
-                        {
-                            any_visible = true;
-                            break;
-                        }
-                    }
-                }
-                if (any_visible)
-                    break;
-            }
-        }
-    }
-    if (!any_visible)
+    if (!node.visible_in_subtree)
         return;
 
     // Namespace header row spans all columns.

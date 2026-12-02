@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <exception>
+#include <memory>
 #include <cstring>
 #include <filesystem>
 #include <span>
@@ -320,9 +322,10 @@ bool Px4AppShell::init()
     // Open initial ULog file if specified.
     if (!cfg_.ulog_file.empty())
     {
-        if (!open_ulog(cfg_.ulog_file))
+        // Blocking: the log must be there before the first frame.
+        if (!open_ulog_blocking(cfg_.ulog_file))
         {
-            SPECTRA_LOG_ERROR("px4", "failed to open ULog: {}", reader_.last_error());
+            SPECTRA_LOG_ERROR("px4", "failed to open ULog: {}", last_load_error_);
         }
     }
 
@@ -367,6 +370,7 @@ void Px4AppShell::disconnect_live()
 
 void Px4AppShell::shutdown()
 {
+    cancel_load();
     bridge_.shutdown();
     reader_.close();
 }
@@ -424,7 +428,7 @@ bool Px4AppShell::process_pending_file_drop()
     pending_drop_path_.clear();
     const bool ok = open_ulog(path);
     if (ok)
-        SPECTRA_LOG_INFO("px4", "opened dropped ULog: {}", path);
+        SPECTRA_LOG_INFO("px4", "loading dropped ULog: {}", path);
     else
         SPECTRA_LOG_WARN("px4", "failed to open dropped ULog {}", path);
     return ok;
@@ -449,6 +453,7 @@ void Px4AppShell::process_pending_panels()
 void Px4AppShell::poll()
 {
     process_pending_file_drop();
+    poll_load_job();
     refresh_figure_targets();
 
     // Update live data if connected.
@@ -590,22 +595,117 @@ bool Px4AppShell::open_ulog(const std::string& path)
         return false;
     }
 
-    refresh_figure_targets();
-    if (!reader_.open(path))
-    {
-        for (auto& fp : plots_)
+    // A newer open replaces the one in flight; the loaded log is untouched
+    // until the new one has parsed.
+    cancel_load();
+
+    auto job  = std::make_unique<LoadJob>();
+    job->path = path;
+    std::error_code ec;
+    const auto      file_size = std::filesystem::file_size(path, ec);
+    job->bytes_total.store(ec ? 0 : static_cast<uint64_t>(file_size), std::memory_order_relaxed);
+    job->reader.set_load_hooks(&job->bytes_parsed, &job->cancel);
+
+    LoadJob* raw = job.get();
+    raw->thread  = std::thread(
+        [raw]()
         {
-            fp->mgr.clear();
-            fp->groups.clear();
-            unlink_axes(*fp);
-        }
-        set_panel_visible("px4.ulog_file", true);
-        sync_canvas_figure(true);
-        const std::string reason = reader_.last_error();
-        toasts_->error("Could not open " + display_name(path) + ": " + reason);
-        last_open_error_.clear();
+            try
+            {
+                raw->ok = raw->reader.open(raw->path);
+                if (!raw->ok)
+                    raw->error = raw->reader.last_error();
+            }
+            catch (const std::exception& e)
+            {
+                raw->ok    = false;
+                raw->error = e.what();
+            }
+            catch (...)
+            {
+                raw->ok    = false;
+                raw->error = "unknown error while parsing";
+            }
+            raw->done.store(true, std::memory_order_release);
+        });
+    load_job_ = std::move(job);
+    return true;
+}
+
+bool Px4AppShell::open_ulog_blocking(const std::string& path)
+{
+    last_load_ok_ = false;
+    if (!open_ulog(path))
         return false;
+    load_job_->thread.join();
+    poll_load_job();
+    return last_load_ok_;
+}
+
+void Px4AppShell::cancel_load()
+{
+    if (!load_job_)
+        return;
+    load_job_->cancel.store(true, std::memory_order_relaxed);
+    if (load_job_->thread.joinable())
+        load_job_->thread.join();
+    load_job_.reset();
+}
+
+double Px4AppShell::load_progress() const
+{
+    if (!load_job_)
+        return 0.0;
+    const uint64_t total = load_job_->bytes_total.load(std::memory_order_relaxed);
+    if (total == 0)
+        return 0.0;
+    const uint64_t parsed = load_job_->bytes_parsed.load(std::memory_order_relaxed);
+    return std::min(1.0, static_cast<double>(parsed) / static_cast<double>(total));
+}
+
+std::string Px4AppShell::load_status_text() const
+{
+    if (!load_job_)
+        return {};
+    return "Loading " + display_name(load_job_->path) + " "
+           + std::to_string(static_cast<int>(load_progress() * 100.0)) + " %";
+}
+
+void Px4AppShell::poll_load_job()
+{
+    if (!load_job_ || !load_job_->done.load(std::memory_order_acquire))
+        return;
+    // Take the job out first: the swap below runs UI code that may start
+    // another open.
+    std::unique_ptr<LoadJob> job = std::move(load_job_);
+    if (job->thread.joinable())
+        job->thread.join();
+    finish_load(*job);
+}
+
+void Px4AppShell::finish_load(LoadJob& job)
+{
+    const std::string& path = job.path;
+    refresh_figure_targets();
+
+    if (!job.ok)
+    {
+        // The log that was open stays loaded.
+        last_load_ok_    = false;
+        last_load_error_ = job.error;
+        set_panel_visible("px4.ulog_file", true);
+        toasts_->error("Could not open " + display_name(path) + ": " + job.error);
+        last_open_error_.clear();
+        return;
     }
+
+    // Swap on the UI thread: the old content is destroyed here, and every
+    // plot manager is re-pointed at the new one before anything reads it.
+    const uint64_t old_generation = reader_.generation();
+    reader_                       = std::move(job.reader);
+    reader_.ensure_generation_above(old_generation);
+    last_load_ok_ = true;
+    last_load_error_.clear();
 
     for (auto& fp : plots_)
     {
@@ -631,22 +731,20 @@ bool Px4AppShell::open_ulog(const std::string& path)
     adopt_manager_fields(active_plots());
     if (active_plots().groups.empty())
         auto_plot_ulog();
-
-    return true;
 }
 
 bool Px4AppShell::open_recent(const std::string& path)
 {
-    if (open_ulog(path))
-        return true;
-
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec))
+    const bool      exists = std::filesystem::exists(path, ec);
+    if (!exists)
     {
         recent_.remove(path);
         recent_menu_dirty_ = true;
     }
-    return false;
+    // A missing file still goes through the load so the user sees the error.
+    const bool started = open_ulog(path);
+    return exists && started;
 }
 
 void Px4AppShell::clear_recent_files()

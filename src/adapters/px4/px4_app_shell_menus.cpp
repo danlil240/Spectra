@@ -469,26 +469,37 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
     bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
                      .draw_fn = [this]()
                      {
+                         bool shown = false;
+                         if (loading())
+                         {
+                             ImGui::TextUnformatted(load_status_text().c_str());
+                             shown = true;
+                         }
+
                          if (reader_.is_open())
                          {
+                             if (shown)
+                                 ImGui::SameLine();
                              ImGui::Text("ULog: %s | Duration: %.1fs | Topics: %zu | Messages: %zu",
                                          file_display_name(reader_.metadata().path).c_str(),
                                          reader_.metadata().duration_sec(),
                                          reader_.topic_count(),
                                          reader_.metadata().message_count);
+                             shown = true;
                          }
 
                          if (bridge_.is_receiving())
                          {
-                             if (reader_.is_open())
+                             if (shown)
                                  ImGui::SameLine();
                              ImGui::Text("Live: %s:%d (%.0f msg/s)",
                                          bridge_.host().c_str(),
                                          bridge_.port(),
                                          bridge_.message_rate());
+                             shown = true;
                          }
 
-                         if (reader_.is_open() || bridge_.is_receiving())
+                         if (shown)
                              ImGui::SameLine();
                          ImGui::Text("Fields: %zu", active_plots().mgr.field_count());
                      }});

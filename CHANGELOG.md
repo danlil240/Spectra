@@ -38,6 +38,7 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
 - spectra-px4: the plot area is one list of subplot groups. Double-clicking a field adds a new subplot instead of joining the first one, Plots > Auto Plot appends its groups without wiping fields you added (and skips fields already plotted), Close All Plots clears the list, and a series you or a transform added to an axes is no longer deleted on the next frame. Subplot titles you change stay changed.
 - spectra-px4: right-clicking a plot now opens the axes context menu, so a series can be removed. A removed series is forgotten (it is not re-created on the next frame, and a subplot left without series is dropped), and a series you rename, recolour or hide keeps those changes. New `ImGuiIntegration::set_axes_context_menu_enabled()` keeps the menu available when an adapter hides the canvas; other apps are unchanged.
+- spectra-px4: opening a ULog parses it on a worker thread, so a large log no longer freezes the window. The status bar shows "Loading name.ulg 42 %", opening another log cancels the one in flight, and a log that fails to open leaves the previous log loaded and plotted (before, it was closed first).
 
 ## [0.4.2] - 2026-11-27
 

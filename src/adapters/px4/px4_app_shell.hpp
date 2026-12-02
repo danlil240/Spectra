@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -213,8 +214,22 @@ class Px4AppShell
     void request_shutdown() { shutdown_requested_.store(true, std::memory_order_relaxed); }
     bool shutdown_requested() const { return shutdown_requested_.load(std::memory_order_relaxed); }
 
-    // Open a ULog file (offline analysis).
+    // Open a ULog file (offline analysis) on a worker thread.  Returns true
+    // when the load was started (false for an empty path).  The log that is
+    // open stays loaded and visible until poll() sees the new one finish; a
+    // failed load keeps it and queues an error toast.  Starting another open
+    // cancels the one in flight.  The worker only touches its own reader.
     bool open_ulog(const std::string& path);
+    // open_ulog() then wait and apply the result (for tests and for the CLI
+    // path that needs the log before the first frame).  Returns true when the
+    // log loaded.
+    bool open_ulog_blocking(const std::string& path);
+    // True while a load is in flight.
+    bool loading() const { return load_job_ != nullptr; }
+    // Fraction (0..1) of the in-flight load's file parsed; 0 when idle.
+    double load_progress() const;
+    // "Loading name.ulg 42 %" while a load is in flight, else empty.
+    std::string load_status_text() const;
 
     // OS drag-and-drop: a dropped .ulg/.ulog file is queued and opened on the
     // next poll() (outside the windowing backend's event callback).  Returns
@@ -346,6 +361,28 @@ class Px4AppShell
     FigurePlots* plots_for(spectra::Figure* fig);
     void         draw_field_drop_target();
 
+    // A ULog being parsed on a worker thread.  The worker touches only
+    // `reader`, `bytes_parsed` (through the reader's hooks), `cancel`, `ok`,
+    // `error` and `done`; `ok` and `error` are read after `done` is observed.
+    struct LoadJob
+    {
+        std::string           path;
+        ULogReader            reader;
+        std::atomic<uint64_t> bytes_parsed{0};
+        std::atomic<uint64_t> bytes_total{0};
+        std::atomic<bool>     cancel{false};
+        std::atomic<bool>     done{false};
+        bool                  ok{false};
+        std::string           error;
+        std::thread           thread;
+    };
+
+    // Cancel and join the in-flight load, discarding its result.
+    void cancel_load();
+    // Apply the finished load, if any (called by poll()).
+    void poll_load_job();
+    void finish_load(LoadJob& job);
+
     bool open_ulog_with_dialog();
     void sync_canvas_figure(bool force = false);
     void sync_figure(FigurePlots& fp, bool force);
@@ -387,6 +424,10 @@ class Px4AppShell
 
     std::string last_open_error_;
     std::string pending_drop_path_;
+
+    std::unique_ptr<LoadJob> load_job_;
+    bool                     last_load_ok_{false};
+    std::string              last_load_error_;
 
     spectra::ui::ToastQueue   own_toasts_;
     spectra::ui::ToastQueue*  toasts_{&own_toasts_};

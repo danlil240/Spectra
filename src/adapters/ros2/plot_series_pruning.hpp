@@ -11,12 +11,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 
 namespace spectra::adapters::ros2
 {
+
+// Hard per-series memory cap (about 32 MB of x+y floats).
+constexpr size_t kMaxPointsPerSeries = 2'000'000;
 
 inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s, bool enabled)
 {
@@ -32,10 +36,6 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
         return;
 
     const float  buffer   = static_cast<float>(std::max(0.0, prune_buffer_s));
-    const double window_s = axes.has_presented_buffer() && axes.presented_buffer_seconds() > 0.0f
-                                ? static_cast<double>(axes.presented_buffer_seconds())
-                                : std::max(30.0, prune_buffer_s);
-
     if (axes.is_presented_buffer_following() && axes.has_presented_buffer()
         && axes.presented_buffer_seconds() > 0.0f)
     {
@@ -56,10 +56,8 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
         ls.erase_after(static_cast<float>(xlim.max + prune_buffer_s));
     }
 
-    // Hard cap: ~150 Hz over (window + 2× buffer), minimum 2k points.
-    const size_t point_cap =
-        static_cast<size_t>(std::max(2000.0, (window_s + 2.0 * prune_buffer_s) * 150.0));
-    ls.trim_to_max_points(point_cap);
+    // Memory cap only; the time-based erase above defines the retained span.
+    ls.trim_to_max_points(kMaxPointsPerSeries);
 
     if (ls.is_thread_safe())
         ls.commit_pending();

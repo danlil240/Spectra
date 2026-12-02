@@ -14,6 +14,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <string>
 #include <thread>
 #include <vector>
@@ -858,6 +860,75 @@ TEST_F(GenericSubscriberTest, StopClearsSubscriptionNotBuffer)
     FieldSample s;
     ASSERT_TRUE(sub.pop(id, s));
     EXPECT_DOUBLE_EQ(s.value, 77.0);
+}
+
+TEST_F(GenericSubscriberTest, ZeroHeaderStampFallsBackToWallClock)
+{
+    const std::string topic = "/gs_test_zero_stamp";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    int               id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    sensor_msgs::msg::Imu msg;   // header.stamp is 0/0
+    msg.angular_velocity.x = 1.5;
+    pub->publish(msg);
+
+    ASSERT_TRUE(spin_until([&] { return sub.pending(id) > 0; }, 2000ms));
+
+    FieldSample s;
+    ASSERT_TRUE(sub.pop(id, s));
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count();
+    EXPECT_LT(std::abs(now_ns - s.timestamp_ns), int64_t(1000000000));
+    sub.stop();
+}
+
+TEST_F(GenericSubscriberTest, ThousandMessagesWithStringFieldKeepValues)
+{
+    const std::string topic = "/gs_test_thousand";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    int               id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    ASSERT_TRUE(sub.start());
+
+    auto qos = rclcpp::QoS(rclcpp::KeepLast(2000)).reliable();
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, qos);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    constexpr int kCount = 1000;
+    for (int i = 0; i < kCount; ++i)
+    {
+        sensor_msgs::msg::Imu msg;
+        // Varying string length exercises init/fini of the reused buffer.
+        msg.header.frame_id    = std::string(static_cast<size_t>(i % 64) + 1, 'a');
+        msg.header.stamp.sec   = 100;
+        msg.header.stamp.nanosec = static_cast<uint32_t>(i + 1);
+        msg.angular_velocity.x = static_cast<double>(i);
+        pub->publish(msg);
+        if (i % 50 == 49)
+        {
+            const size_t want = static_cast<size_t>(i + 1);
+            spin_until([&] { return sub.pending(id) >= want; }, 3000ms);
+        }
+    }
+    ASSERT_TRUE(spin_until([&] { return sub.pending(id) >= size_t(kCount); }, 5000ms));
+
+    for (int i = 0; i < kCount; ++i)
+    {
+        FieldSample s;
+        ASSERT_TRUE(sub.pop(id, s));
+        EXPECT_DOUBLE_EQ(s.value, static_cast<double>(i));
+    }
+    FieldSample extra;
+    EXPECT_FALSE(sub.pop(id, extra));
+    sub.stop();
 }
 
 // ===========================================================================

@@ -44,6 +44,9 @@
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp/serialization.hpp>
+#include <rcpputils/shared_library.hpp>
+#include <rosidl_typesupport_introspection_cpp/message_introspection.hpp>
 
 #include "generic_subscription_compat.hpp"
 #include "message_introspector.hpp"
@@ -277,6 +280,28 @@ class GenericSubscriber
 
     rclcpp::GenericSubscription::SharedPtr subscription_;
     std::atomic<bool>                      running_{false};
+
+    // Per-subscription state resolved once in start() and reused by every
+    // on_message() call.  Guarded by cb_mutex_ (held by on_message and by the
+    // teardown in stop()).
+    std::mutex                                cb_mutex_;
+    std::shared_ptr<rcpputils::SharedLibrary> intro_lib_;
+    std::shared_ptr<rcpputils::SharedLibrary> cpp_lib_;
+    const rosidl_message_type_support_t*      intro_ts_{nullptr};
+    const rosidl_message_type_support_t*      cpp_ts_{nullptr};
+    const rosidl_typesupport_introspection_cpp::MessageMembers* members_{nullptr};
+    std::unique_ptr<rclcpp::SerializationBase>                  serializer_;
+    FieldAccessor                                               stamp_sec_acc_;
+    FieldAccessor                                               stamp_nsec_acc_;
+    std::vector<uint8_t>                                        msg_buf_;
+    bool                                                        msg_buf_inited_{false};
+
+    // Resolve type supports, serializer, stamp accessors and the message buffer.
+    // Returns false on failure (nothing is left allocated).
+    bool resolve_message_resources();
+    // Fini the buffer and drop everything resolve_message_resources() created.
+    // Caller must hold cb_mutex_.
+    void release_message_resources();
 
     // Stats (updated atomically by executor thread, read by any thread).
     std::atomic<uint64_t> stat_received_{0};

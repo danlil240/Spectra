@@ -214,7 +214,8 @@ TopicListPanel::ColumnVisibility TopicListPanel::column_visibility() const
 
 void TopicListPanel::set_topic_discovery(TopicDiscovery* disc)
 {
-    disc_ = disc;
+    disc_            = disc;
+    seen_generation_ = UINT64_MAX;   // force a copy on the next draw
 }
 
 // ---------------------------------------------------------------------------
@@ -584,10 +585,16 @@ void TopicListPanel::draw(bool* p_open)
     // TopicDiscovery::mutex_.
     std::vector<TopicInfo> fresh;
     bool                   have_fresh = false;
+    // Copy the table only when discovery reports a change.
     if (disc_)
     {
-        fresh      = disc_->topics();
-        have_fresh = true;
+        const uint64_t generation = disc_->generation();
+        if (generation != seen_generation_)
+        {
+            seen_generation_ = generation;
+            fresh            = disc_->topics();
+            have_fresh       = true;
+        }
     }
 
     // Prune and compute stats under stats_mutex_ once per frame.
@@ -722,16 +729,13 @@ void TopicListPanel::draw(bool* p_open)
 
     if (topics_.empty())
     {
-        // Show skeleton rows during initial discovery (first ~60 frames ≈ 1s).
-        if (disc_ && refresh_frames_ < 60)
+        // Show skeleton rows until the first discovery pass has completed.
+        if (disc_ && !disc_->first_refresh_done())
         {
-            refreshing_ = true;
-            ++refresh_frames_;
             spectra::ui::widgets::skeleton_rows(6, 24.0f);
             spectra::ui::shell::end_panel();
             return;
         }
-        refreshing_ = false;
 
         ImGui::Dummy(ImVec2(0.0f, std::max(12.0f, ImGui::GetContentRegionAvail().y * 0.20f)));
         const spectra::ui::widgets::EmptyStateAction actions[] = {
@@ -747,14 +751,10 @@ void TopicListPanel::draw(bool* p_open)
         if (action == 0 && disc_)
         {
             disc_->refresh();
-            refresh_frames_ = 0;
         }
         spectra::ui::shell::end_panel();
         return;
     }
-    refreshing_     = false;
-    refresh_frames_ = 60;
-
     const float footer_h =
         ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
     const ImVec2 table_sz = {0.0f, std::max(64.0f, ImGui::GetContentRegionAvail().y - footer_h)};

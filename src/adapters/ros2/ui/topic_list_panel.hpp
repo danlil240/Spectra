@@ -313,6 +313,7 @@ class TopicListPanel
     // ---------- data ---------------------------------------------------------
 
     TopicDiscovery* disc_{nullptr};
+    uint64_t        seen_generation_{UINT64_MAX};   // render-thread only
 
     mutable std::mutex                          stats_mutex_;
     std::unordered_map<std::string, TopicStats> stats_map_;   // topic → stats
@@ -361,10 +362,6 @@ class TopicListPanel
     TopicEchoPanel*                                               echo_panel_{nullptr};
     std::unordered_set<std::string>                               expanded_echo_topics_;
     std::unordered_map<std::string, std::unique_ptr<EchoMessage>> cached_echo_msgs_;
-
-    // Refreshing state: show skeleton rows during initial topic discovery.
-    bool refreshing_{false};
-    int  refresh_frames_{0};
 };
 
 }   // namespace spectra::adapters::ros2

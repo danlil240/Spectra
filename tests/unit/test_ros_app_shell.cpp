@@ -776,3 +776,28 @@ TEST(RosAppShell, TotalMessagesZeroBeforeInit)
     RosAppShell shell(make_cfg());
     EXPECT_EQ(shell.total_messages(), 0u);
 }
+
+// ---------------------------------------------------------------------------
+// Suite: pending plot requests
+// ---------------------------------------------------------------------------
+
+TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
+{
+    RosAppShell shell(make_cfg("spectra_ros_pending_plot"));
+    init_shell_subplot_state(shell);
+
+    EXPECT_FALSE(shell.add_topic_plot("/wo09_pending:data"));
+    EXPECT_FALSE(shell.add_topic_plot("/wo09_pending:data"));   // not queued twice
+    ASSERT_EQ(shell.pending_plot_requests_.size(), 1u);
+    EXPECT_EQ(shell.pending_plot_requests_.front().topic, "/wo09_pending");
+    EXPECT_EQ(shell.active_plot_count(), 0);
+
+    TopicInfo info;
+    info.name  = "/wo09_pending";
+    info.types = {"std_msgs/msg/Float64"};
+    shell.pending_monitor_subs_.emplace_back(info, true);
+    shell.drain_pending_monitor_subs();
+
+    EXPECT_TRUE(shell.pending_plot_requests_.empty());
+    EXPECT_EQ(shell.active_plot_count(), 1);
+}

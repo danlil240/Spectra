@@ -384,6 +384,229 @@ TEST_F(SubplotManagerTest, ConfigureSlotAxesRejectsOverlaySlots)
 }
 
 // ============================================================
+// Suite: per-series look (WO-26)
+// ============================================================
+
+namespace
+{
+std::vector<float> y_values(spectra::LineSeries& series)
+{
+    series.commit_pending();
+    const auto y = series.y_data();
+    return std::vector<float>(y.begin(), y.end());
+}
+
+std::vector<float> x_values(spectra::LineSeries& series)
+{
+    series.commit_pending();
+    const auto x = series.x_data();
+    return std::vector<float>(x.begin(), x.end());
+}
+}   // namespace
+
+TEST_F(SubplotManagerTest, ScaleOffsetRewritesBufferedSamplesAndFollowsNewOnes)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+    h.series->append(1.0f, 2.0f);
+    h.series->append(2.0f, 3.0f);
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 2.0, 1.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{3.0f, 5.0f, 7.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data x 2 + 1");
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 1.0, 0.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{1.0f, 2.0f, 3.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data");
+
+    // A new sample is presented through the current setting.
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 10.0, -1.0));
+    h.transform->append(*h.series, 3.0f, 4.0);
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{9.0f, 19.0f, 29.0f, 39.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data x 10 - 1");
+    EXPECT_DOUBLE_EQ(mgr.slot_series(1, 0)->transform->scale(), 10.0);
+    EXPECT_DOUBLE_EQ(mgr.slot_series(1, 0)->transform->offset(), -1.0);
+}
+
+TEST_F(SubplotManagerTest, ScaleOffsetRejectsZeroScaleAndUnknownSeries)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 5.0f);
+
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 0, 0.0, 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 0, std::nan(""), 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 3, 2.0, 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(2, 0, 2.0, 1.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{5.0f}));
+    EXPECT_TRUE(mgr.slot_series(1, 0)->transform->identity());
+}
+
+TEST_F(SubplotManagerTest, ScaleOffsetOfAnOverlaySeriesLeavesThePrimaryAlone)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           first  = mgr.add_plot(1, "/wo26/o", "linear.x", "geometry_msgs/msg/Twist");
+    auto           second = mgr.add_plot(1, "/wo26/o", "angular.z", "geometry_msgs/msg/Twist");
+    ASSERT_TRUE(first.valid());
+    ASSERT_TRUE(second.valid());
+    first.series->append(0.0f, 1.0f);
+    second.series->append(0.0f, 1.0f);
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 1, 4.0, 0.0));
+    EXPECT_EQ(y_values(*first.series), (std::vector<float>{1.0f}));
+    EXPECT_EQ(y_values(*second.series), (std::vector<float>{4.0f}));
+    EXPECT_EQ(second.series->label(), "/wo26/o/angular.z x 4");
+}
+
+TEST_F(SubplotManagerTest, RenameSeriesSetsTheLabelAndKeepsTheScaleSuffix)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/r", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+
+    ASSERT_TRUE(mgr.rename_series(1, 0, "imu.z"));
+    EXPECT_EQ(h.series->label(), "imu.z");
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 0.1, 2.0));
+    EXPECT_EQ(h.series->label(), "imu.z x 0.1 + 2");
+
+    ASSERT_TRUE(mgr.rename_series(1, 0, "gyro"));
+    EXPECT_EQ(h.series->label(), "gyro x 0.1 + 2");
+
+    // An empty label restores the default one.
+    ASSERT_TRUE(mgr.rename_series(1, 0, ""));
+    EXPECT_EQ(h.series->label(), "/wo26/r/data x 0.1 + 2");
+
+    EXPECT_FALSE(mgr.rename_series(1, 4, "nope"));
+    EXPECT_FALSE(mgr.rename_series(0, 0, "nope"));
+}
+
+TEST_F(SubplotManagerTest, SetSeriesStyleChangesColourWidthAndLineStyle)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/s", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    ASSERT_TRUE(h.series->has_auto_color());
+
+    // No colour given: an auto colour stays an auto colour.
+    ASSERT_TRUE(mgr.set_series_style(1, 0, std::nullopt, 6.0f, spectra::LineStyle::Dotted));
+    EXPECT_TRUE(h.series->has_auto_color());
+    EXPECT_FLOAT_EQ(h.series->width(), 6.0f);
+    EXPECT_EQ(h.series->line_style(), spectra::LineStyle::Dotted);
+
+    // Width 0 keeps the width.
+    ASSERT_TRUE(mgr.set_series_style(1,
+                                     0,
+                                     spectra::Color(0.25f, 0.5f, 0.75f, 1.0f),
+                                     0.0f,
+                                     spectra::LineStyle::Dashed));
+    EXPECT_FALSE(h.series->has_auto_color());
+    EXPECT_FLOAT_EQ(h.series->color().g, 0.5f);
+    EXPECT_FLOAT_EQ(h.series->width(), 6.0f);
+    EXPECT_EQ(h.series->line_style(), spectra::LineStyle::Dashed);
+
+    EXPECT_FALSE(mgr.set_series_style(1, 2, std::nullopt, 1.0f, spectra::LineStyle::Solid));
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesKeepsHistoryAndLookAndLeavesAnEmptyPlot)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           h = mgr.add_plot(1, "/wo26/m", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+    h.series->append(1.0f, 2.0f);
+    ASSERT_TRUE(mgr.set_series_style(1,
+                                     0,
+                                     spectra::Color(0.25f, 0.5f, 0.75f, 1.0f),
+                                     5.0f,
+                                     spectra::LineStyle::Dashed));
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 3.0, 0.0));
+    ASSERT_TRUE(mgr.rename_series(1, 0, "mine"));
+
+    ASSERT_TRUE(mgr.move_series(1, 0, 2));
+
+    // The source plot is empty, not broken.
+    EXPECT_FALSE(mgr.has_plot(1));
+    EXPECT_EQ(mgr.slot_series_count(1), 0);
+    EXPECT_EQ(mgr.active_count(), 1);
+
+    ASSERT_TRUE(mgr.has_plot(2));
+    ASSERT_EQ(mgr.slot_series_count(2), 1);
+    const SeriesEntry* moved = mgr.slot_series(2, 0);
+    ASSERT_NE(moved, nullptr);
+    ASSERT_NE(moved->series, nullptr);
+    EXPECT_EQ(x_values(*moved->series), (std::vector<float>{0.0f, 1.0f}));
+    EXPECT_EQ(y_values(*moved->series), (std::vector<float>{3.0f, 6.0f}));
+    EXPECT_FALSE(moved->series->has_auto_color());
+    EXPECT_FLOAT_EQ(moved->series->color().r, 0.25f);
+    EXPECT_FLOAT_EQ(moved->series->color().b, 0.75f);
+    EXPECT_FLOAT_EQ(moved->series->width(), 5.0f);
+    EXPECT_EQ(moved->series->line_style(), spectra::LineStyle::Dashed);
+    EXPECT_EQ(moved->series->label(), "mine x 3");
+    EXPECT_DOUBLE_EQ(moved->transform->scale(), 3.0);
+
+    // The emptied plot takes a series again.
+    EXPECT_TRUE(mgr.add_plot(1, "/wo26/other", "data", "std_msgs/msg/Float64").valid());
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesOntoAPlotThatHasOneAddsItAsAnOverlay)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           a = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    auto           b = mgr.add_plot(2, "/wo26/b", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    a.series->append(0.0f, 7.0f);
+    b.series->append(0.0f, 8.0f);
+
+    ASSERT_TRUE(mgr.move_series(2, 0, 1));
+    EXPECT_FALSE(mgr.has_plot(2));
+    ASSERT_EQ(mgr.slot_series_count(1), 2);
+    const SeriesEntry* first  = mgr.slot_series(1, 0);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->topic, "/wo26/a");
+    EXPECT_EQ(y_values(*first->series), (std::vector<float>{7.0f}));
+    const SeriesEntry* second = mgr.slot_series(1, 1);
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second->topic, "/wo26/b");
+    EXPECT_EQ(y_values(*second->series), (std::vector<float>{8.0f}));
+
+    // Moving the first of two keeps the other one's data.
+    ASSERT_TRUE(mgr.move_series(1, 0, 2));
+    ASSERT_EQ(mgr.slot_series_count(1), 1);
+    ASSERT_EQ(mgr.slot_series_count(2), 1);
+    const SeriesEntry* left = mgr.slot_series(1, 0);
+    ASSERT_NE(left, nullptr);
+    EXPECT_EQ(left->topic, "/wo26/b");
+    EXPECT_EQ(y_values(*left->series), (std::vector<float>{8.0f}));
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesRejectsBadTargetsWithoutChangingAnything)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           h = mgr.add_plot(1, "/wo26/m", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+
+    EXPECT_FALSE(mgr.move_series(1, 0, 1));   // same plot
+    EXPECT_FALSE(mgr.move_series(1, 0, 3));   // no such plot
+    EXPECT_FALSE(mgr.move_series(1, 0, 0));
+    EXPECT_FALSE(mgr.move_series(1, 1, 2));   // no such series
+    EXPECT_FALSE(mgr.move_series(2, 0, 1));   // empty source plot
+
+    // The same field is already on the target plot.
+    ASSERT_TRUE(mgr.add_plot(2, "/wo26/m", "data", "std_msgs/msg/Float64").valid());
+    EXPECT_FALSE(mgr.move_series(1, 0, 2));
+
+    EXPECT_TRUE(mgr.has_plot(1));
+    EXPECT_TRUE(mgr.has_plot(2));
+    EXPECT_EQ(y_values(*mgr.slot_series(1, 0)->series), (std::vector<float>{1.0f}));
+}
+
+// ============================================================
 // Suite: has_plot / active_count / remove_plot
 // ============================================================
 

@@ -50,6 +50,54 @@ namespace spectra::adapters::ros2
 
 namespace
 {
+const char* line_style_name(spectra::LineStyle style)
+{
+    switch (style)
+    {
+        case spectra::LineStyle::None:
+            return "none";
+        case spectra::LineStyle::Solid:
+            return "solid";
+        case spectra::LineStyle::Dashed:
+            return "dashed";
+        case spectra::LineStyle::Dotted:
+            return "dotted";
+        case spectra::LineStyle::DashDot:
+            return "dashdot";
+        case spectra::LineStyle::DashDotDot:
+            return "dashdotdot";
+    }
+    return "solid";
+}
+
+bool parse_line_style(const std::string& name, spectra::LineStyle& out)
+{
+    static constexpr std::array<spectra::LineStyle, 6> ALL = {spectra::LineStyle::None,
+                                                              spectra::LineStyle::Solid,
+                                                              spectra::LineStyle::Dashed,
+                                                              spectra::LineStyle::Dotted,
+                                                              spectra::LineStyle::DashDot,
+                                                              spectra::LineStyle::DashDotDot};
+    for (const spectra::LineStyle style : ALL)
+    {
+        if (name == line_style_name(style))
+        {
+            out = style;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The label without the " x s + o" suffix the plot manager appends to it.
+std::string strip_label_suffix(const std::string& label, const std::string& suffix)
+{
+    if (!suffix.empty() && label.size() >= suffix.size()
+        && label.compare(label.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return label.substr(0, label.size() - suffix.size());
+    return label;
+}
+
 bool axis_limits_changed(const spectra::AxisLimits& a,
                          const spectra::AxisLimits& b,
                          double                     eps = 1e-6)
@@ -2366,6 +2414,135 @@ void RosAppShell::draw_plot_area(bool* p_open)
 #endif
 }
 
+void RosAppShell::draw_legend_row_menu(int                slot,
+                                       int                series_idx,
+                                       const SeriesEntry& entry,
+                                       const std::string& base_label,
+                                       bool&              restructured)
+{
+#ifdef SPECTRA_USE_IMGUI
+    spectra::LineSeries& line = *entry.series;
+
+    float width = line.width();
+    ImGui::SetNextItemWidth(140.0f);
+    if (ImGui::SliderFloat("Line width", &width, 0.5f, 8.0f, "%.1f"))
+        subplot_mgr_->set_series_style(slot, series_idx, std::nullopt, width, line.line_style());
+
+    if (ImGui::BeginMenu("Line style"))
+    {
+        const std::array<std::pair<const char*, spectra::LineStyle>, 3> styles = {{
+            {"Solid", spectra::LineStyle::Solid},
+            {"Dashed", spectra::LineStyle::Dashed},
+            {"Dotted", spectra::LineStyle::Dotted},
+        }};
+        for (const auto& item : styles)
+        {
+            if (ImGui::MenuItem(item.first, nullptr, line.line_style() == item.second))
+                subplot_mgr_->set_series_style(slot, series_idx, std::nullopt, 0.0f, item.second);
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Scale / offset"))
+    {
+        double scale  = entry.transform ? entry.transform->scale() : 1.0;
+        double offset = entry.transform ? entry.transform->offset() : 0.0;
+        ImGui::SetNextItemWidth(120.0f);
+        const bool scale_edited = ImGui::DragScalar("Scale",
+                                                    ImGuiDataType_Double,
+                                                    &scale,
+                                                    0.01f,
+                                                    nullptr,
+                                                    nullptr,
+                                                    "%.6g");
+        ImGui::SetNextItemWidth(120.0f);
+        const bool offset_edited = ImGui::DragScalar("Offset",
+                                                     ImGuiDataType_Double,
+                                                     &offset,
+                                                     0.1f,
+                                                     nullptr,
+                                                     nullptr,
+                                                     "%.6g");
+        if (scale_edited || offset_edited)
+            subplot_mgr_->set_series_scale_offset(slot, series_idx, scale, offset);
+        if (ImGui::MenuItem("Reset"))
+            subplot_mgr_->set_series_scale_offset(slot, series_idx, 1.0, 0.0);
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Rename"))
+    {
+        if (ImGui::IsWindowAppearing())
+        {
+            const size_t n = std::min(base_label.size(), legend_rename_buf_.size() - 1);
+            std::memcpy(legend_rename_buf_.data(), base_label.data(), n);
+            legend_rename_buf_[n] = '\0';
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (ImGui::InputText("##rename",
+                             legend_rename_buf_.data(),
+                             legend_rename_buf_.size(),
+                             ImGuiInputTextFlags_EnterReturnsTrue))
+        {
+            subplot_mgr_->rename_series(slot, series_idx, legend_rename_buf_.data());
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndMenu();
+    }
+
+    if (subplot_mgr_->capacity() > 1 && ImGui::BeginMenu("Move to plot"))
+    {
+        for (int target = 1; target <= subplot_mgr_->capacity(); ++target)
+        {
+            if (target == slot)
+                continue;
+            if (!ImGui::MenuItem(std::format("Plot {}", target).c_str()))
+                continue;
+            if (subplot_mgr_->move_series(slot, series_idx, target))
+                restructured = true;
+            else
+                set_status(std::format("Cannot move this series to plot {}.", target),
+                           4.0f,
+                           StatusSeverity::Warning);
+        }
+        ImGui::EndMenu();
+    }
+    if (restructured)
+    {
+        ImGui::CloseCurrentPopup();
+        return;
+    }
+
+    const bool vis = line.visible();
+    if (ImGui::MenuItem(vis ? "Hide" : "Show", nullptr, !vis))
+        line.visible(!vis);
+    if (ImGui::MenuItem("Remove"))
+    {
+        subplot_mgr_->remove_series_from_slot(slot, entry.topic, entry.field_path);
+        restructured = true;
+        return;
+    }
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Auto-fit Y"))
+        subplot_mgr_->auto_fit_slot_y(slot);
+    if (ImGui::MenuItem("Copy field path"))
+        ImGui::SetClipboardText(entry.field_path.c_str());
+    if (ImGui::MenuItem("Copy topic name"))
+        ImGui::SetClipboardText(entry.topic.c_str());
+    if (ImGui::MenuItem("Pause scroll"))
+        subplot_mgr_->pause_scroll(slot);
+    if (ImGui::MenuItem("Clear plot"))
+        subplot_mgr_->clear_slot_data(slot);
+#else
+    (void)slot;
+    (void)series_idx;
+    (void)entry;
+    (void)base_label;
+    (void)restructured;
+#endif
+}
+
 void RosAppShell::draw_subplot_legend(int slot)
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -2396,24 +2573,61 @@ void RosAppShell::draw_subplot_legend(int slot)
 
     ImGui::BeginGroup();
 
-    for (int i = 0; i < n_series; ++i)
+    // Set when a row removed or moved its series: the rows below no longer
+    // match their indices, so the walk stops until the next frame.
+    bool restructured = false;
+
+    for (int i = 0; i < n_series && !restructured; ++i)
     {
         const SeriesEntry* entry = subplot_mgr_->slot_series(slot, i);
         if (!entry || !entry->series)
             continue;
 
         ImGui::PushID(i);
+        const ImVec2 row_min = ImGui::GetCursorScreenPos();
 
-        // Color swatch
-        const spectra::Color sc = entry->series->color();
-        spectra::ui::widgets::color_swatch(sc, spectra::ui::tokens::LEGEND_SWATCH_SIZE);
+        // Colour swatch: a click opens the colour picker.
+        const spectra::Color sc     = entry->series->color();
+        const float          swatch = spectra::ui::tokens::LEGEND_SWATCH_SIZE;
+        if (ImGui::ColorButton("##swatch",
+                               ImVec4(sc.r, sc.g, sc.b, sc.a),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_AlphaPreviewHalf,
+                               ImVec2(swatch, swatch)))
+        {
+            ImGui::OpenPopup("##legend_color");
+        }
+        if (ImGui::BeginPopup("##legend_color"))
+        {
+            float rgba[4] = {sc.r, sc.g, sc.b, sc.a};
+            if (ImGui::ColorPicker4("##picker",
+                                    rgba,
+                                    ImGuiColorEditFlags_NoSidePreview
+                                        | ImGuiColorEditFlags_AlphaBar))
+            {
+                subplot_mgr_->set_series_style(slot,
+                                               i,
+                                               spectra::Color(rgba[0], rgba[1], rgba[2], rgba[3]),
+                                               0.0f,
+                                               entry->series->line_style());
+            }
+            ImGui::EndPopup();
+        }
         ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
 
-        // Field label (topic::field_path, abbreviated)
-        const std::string label   = entry->field_path.empty()
-                                        ? entry->topic
-                                        : std::format("{}::{}", entry->topic, entry->field_path);
-        const float       label_w = std::min(180.0f, avail_w * 0.35f);
+        // Field label (topic::field_path, abbreviated), or the user's own label,
+        // followed by the scale / offset when the series has one.
+        const std::string default_label =
+            entry->field_path.empty() ? entry->topic
+                                      : std::format("{}::{}", entry->topic, entry->field_path);
+        std::string base_label = default_label;
+        std::string label      = default_label;
+        if (entry->transform)
+        {
+            if (!entry->transform->custom_label.empty())
+                base_label = entry->transform->custom_label;
+            label = base_label + entry->transform->label_suffix();
+        }
+        const float label_w = std::min(180.0f, avail_w * 0.35f);
         ImGui::PushStyleColor(ImGuiCol_Text,
                               ImVec4(th.text_secondary.r,
                                      th.text_secondary.g,
@@ -2478,28 +2692,26 @@ void RosAppShell::draw_subplot_legend(int slot)
                                                         "Remove series"))
             {
                 subplot_mgr_->remove_series_from_slot(slot, entry->topic, entry->field_path);
+                restructured = true;
             }
         }
 
-        // Right-click context menu on legend row
-        if (ImGui::BeginPopupContextItem("##legend_ctx"))
+        // Right-click menu on the row.  Skipped once the series is gone: the
+        // entry may have been freed by the remove button above.
+        if (!restructured)
         {
-            if (ImGui::MenuItem("Remove"))
-                subplot_mgr_->remove_series_from_slot(slot, entry->topic, entry->field_path);
-            bool vis = entry->series->visible();
-            if (ImGui::MenuItem(vis ? "Hide" : "Show", nullptr, !vis))
-                entry->series->visible(!vis);
-            if (ImGui::MenuItem("Auto-fit Y"))
-                subplot_mgr_->auto_fit_slot_y(slot);
-            if (ImGui::MenuItem("Copy field path"))
-                ImGui::SetClipboardText(entry->field_path.c_str());
-            if (ImGui::MenuItem("Copy topic name"))
-                ImGui::SetClipboardText(entry->topic.c_str());
-            if (ImGui::MenuItem("Pause scroll"))
-                subplot_mgr_->pause_scroll(slot);
-            if (ImGui::MenuItem("Clear plot"))
-                subplot_mgr_->clear_slot_data(slot);
-            ImGui::EndPopup();
+            const ImVec2 row_max(row_min.x + avail_w,
+                                 std::max(ImGui::GetItemRectMax().y, row_min.y + row_h));
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(row_min, row_max)
+                && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            {
+                ImGui::OpenPopup("##legend_ctx");
+            }
+            if (ImGui::BeginPopup("##legend_ctx"))
+            {
+                draw_legend_row_menu(slot, i, *entry, base_label, restructured);
+                ImGui::EndPopup();
+            }
         }
 
         ImGui::PopID();
@@ -3671,9 +3883,19 @@ RosSession RosAppShell::capture_session() const
                     e.style.has_color       = true;
                     e.style.color           = {{c.r, c.g, c.b, c.a}};
                 }
-                e.style.width   = line.width();
-                e.style.visible = line.visible();
-                e.style.label   = line.label();
+                e.style.width      = line.width();
+                e.style.visible    = line.visible();
+                e.style.line_style = line_style_name(line.line_style());
+                if (h.transform)
+                {
+                    e.style.scale  = h.transform->scale();
+                    e.style.offset = h.transform->offset();
+                    e.style.label  = strip_label_suffix(line.label(), h.transform->label_suffix());
+                }
+                else
+                {
+                    e.style.label = line.label();
+                }
             }
             s.subscriptions.push_back(std::move(e));
         }
@@ -3781,8 +4003,22 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
             if (style.width > 0.0)
                 h.series->width(static_cast<float>(style.width));
             h.series->visible(style.visible);
+
+            spectra::LineStyle line_style = h.series->line_style();
+            if (parse_line_style(style.line_style, line_style))
+                h.series->line_style(line_style);
+
+            // The new series is the last one of its plot.
+            const int series_idx = subplot_mgr_->slot_series_count(e.subplot_slot) - 1;
+            if (style.scale != 1.0 || style.offset != 0.0)
+            {
+                subplot_mgr_->set_series_scale_offset(e.subplot_slot,
+                                                      series_idx,
+                                                      style.scale,
+                                                      style.offset);
+            }
             if (!style.label.empty())
-                h.series->label(style.label);
+                subplot_mgr_->rename_series(e.subplot_slot, series_idx, style.label);
         }
     }
     else if (plot_mgr_)

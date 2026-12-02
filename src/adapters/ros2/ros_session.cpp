@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <format>
 #include <cstring>
@@ -108,6 +109,9 @@ json to_json(const SeriesStyleEntry& style)
         {"width", style.width},
         {"visible", style.visible},
         {"label", style.label},
+        {"scale", style.scale},
+        {"offset", style.offset},
+        {"line_style", style.line_style},
     };
     if (style.has_color)
         result["color"] = style.color;
@@ -229,6 +233,25 @@ SeriesStyleEntry series_style_from_json(const json& value)
     style.width   = value.value("width", 0.0);
     style.visible = value.value("visible", true);
     style.label   = value.value("label", std::string{});
+
+    // A hand-edited file may hold a zero or non-numeric scale; keep the identity.
+    const auto scale_it  = value.find("scale");
+    const auto offset_it = value.find("offset");
+    if (scale_it != value.end() && scale_it->is_number())
+    {
+        const double scale = scale_it->get<double>();
+        if (std::isfinite(scale) && scale != 0.0)
+            style.scale = scale;
+    }
+    if (offset_it != value.end() && offset_it->is_number())
+    {
+        const double offset = offset_it->get<double>();
+        if (std::isfinite(offset))
+            style.offset = offset;
+    }
+    const auto line_it = value.find("line_style");
+    if (line_it != value.end() && line_it->is_string())
+        style.line_style = line_it->get<std::string>();
     return style;
 }
 

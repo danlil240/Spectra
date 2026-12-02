@@ -1329,6 +1329,69 @@ TEST(SessionV3, PlotStateRoundTrips)
     EXPECT_EQ(got.style.label, "accel x");
 }
 
+TEST(SessionV3, ScaleOffsetAndLineStyleRoundTrip)
+{
+    RosSession        s;
+    SubscriptionEntry sub;
+    sub.topic            = "/imu";
+    sub.field_path       = "angular_velocity.z";
+    sub.subplot_slot     = 1;
+    sub.style.label      = "imu.z";
+    sub.style.scale      = 0.1;
+    sub.style.offset     = -2.5;
+    sub.style.line_style = "dashed";
+    s.subscriptions.push_back(sub);
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(RosSessionManager::serialize(s), out, err)) << err;
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    const auto& got = out.subscriptions[0];
+    EXPECT_EQ(got.style.label, "imu.z");
+    EXPECT_DOUBLE_EQ(got.style.scale, 0.1);
+    EXPECT_DOUBLE_EQ(got.style.offset, -2.5);
+    EXPECT_EQ(got.style.line_style, "dashed");
+}
+
+TEST(SessionV3, VersionThreeFileWithoutScaleOffsetOrLineStyleLoadsAsIdentity)
+{
+    const std::string json = R"({
+  "version": 3,
+  "subscriptions": [
+    {"topic":"/imu","field_path":"x","subplot_slot":1,
+     "style":{"width":3.0,"visible":true,"label":"x"}}
+  ]
+})";
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    const auto& style = out.subscriptions[0].style;
+    EXPECT_DOUBLE_EQ(style.scale, 1.0);
+    EXPECT_DOUBLE_EQ(style.offset, 0.0);
+    EXPECT_TRUE(style.line_style.empty());
+    EXPECT_EQ(style.label, "x");
+}
+
+TEST(SessionV3, ZeroScaleInAFileIsReplacedByTheIdentity)
+{
+    const std::string json = R"({
+  "version": 3,
+  "subscriptions": [
+    {"topic":"/imu","field_path":"x","subplot_slot":1,
+     "style":{"scale":0.0,"offset":4.0}}
+  ]
+})";
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    EXPECT_DOUBLE_EQ(out.subscriptions[0].style.scale, 1.0);
+    EXPECT_DOUBLE_EQ(out.subscriptions[0].style.offset, 4.0);
+}
+
 TEST(SessionV3, AutoColourIsNotSaved)
 {
     RosSession        s;

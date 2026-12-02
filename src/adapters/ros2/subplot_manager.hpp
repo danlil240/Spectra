@@ -46,12 +46,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <spectra/axes.hpp>
+#include <spectra/color.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/plot_style.hpp>
 #include <spectra/series.hpp>
 
 #include "generic_subscriber.hpp"
@@ -72,6 +75,49 @@ namespace spectra::adapters::ros2
 {
 
 // ---------------------------------------------------------------------------
+// SeriesTransform — Y scale / offset of one series (presented = raw * scale + offset).
+//
+// The executor-thread callbacks append through append(), the UI thread
+// rewrites already-buffered samples through rescale().  Both take the same
+// mutex, so a sample is scaled with exactly one setting and the buffered
+// samples are rewritten by the ratio between the old and the new setting
+// (the raw values are not stored; they are recovered up to float rounding).
+// ---------------------------------------------------------------------------
+
+class SeriesTransform
+{
+   public:
+    double scale() const;
+    double offset() const;
+    bool   identity() const;
+
+    // " x 0.1 + 2" for scale 0.1 and offset 2; empty for the identity.
+    std::string label_suffix() const;
+
+    // Append one sample, presented through the current scale and offset.
+    void append(spectra::LineSeries& series, float x, double raw);
+
+    // Change the setting and rewrite the samples already in `series` so that
+    // they follow it.  Returns false, and changes nothing, for a scale that is
+    // zero or not finite or an offset that is not finite.
+    bool rescale(spectra::LineSeries& series, double scale, double offset);
+
+    // Change the setting only; the data of the series is left as it is.
+    void assign(double scale, double offset);
+
+    // User-chosen label without the scale suffix; empty = default.  UI thread only.
+    std::string custom_label;
+
+   private:
+    mutable std::mutex mutex_;
+    double             scale_{1.0};
+    double             offset_{0.0};
+};
+
+// " x 0.1 + 2" for (0.1, 2), " - 3" for (1, -3); empty for (1, 0).
+std::string scale_offset_suffix(double scale, double offset);
+
+// ---------------------------------------------------------------------------
 // SeriesEntry — one (topic, field) subscription within a subplot slot.
 // ---------------------------------------------------------------------------
 
@@ -80,6 +126,9 @@ struct SeriesEntry
     std::string topic;
     std::string field_path;
     std::string type_name;
+
+    // Shared with the executor-thread callback of this series.
+    std::shared_ptr<SeriesTransform> transform{std::make_shared<SeriesTransform>()};
 
     spectra::LineSeries*               series{nullptr};
     std::unique_ptr<GenericSubscriber> subscriber;
@@ -113,6 +162,10 @@ struct SubplotHandle
     // Non-owning pointers into SubplotManager-owned storage.
     spectra::Axes*       axes{nullptr};
     spectra::LineSeries* series{nullptr};
+
+    // Scale / offset of the series (shared with the manager); null for an
+    // invalid handle.
+    std::shared_ptr<SeriesTransform> transform;
 
     bool valid() const { return slot >= 1 && axes != nullptr && series != nullptr; }
 };
@@ -231,6 +284,37 @@ class SubplotManager
 
     // Access individual series entries in a slot (0-based series index).
     const SeriesEntry* slot_series(int slot, int series_idx) const;
+
+    // -----------------------------------------------------------------
+    // Per-series look (render thread).  `series_idx` is the 0-based index
+    // used by slot_series().  Each returns false for an unknown series.
+    // -----------------------------------------------------------------
+
+    // Change the look of a series.  A nullopt colour keeps the current one
+    // (an auto colour stays an auto colour); width <= 0 keeps the width.
+    bool set_series_style(int                          slot,
+                          int                          series_idx,
+                          std::optional<spectra::Color> color,
+                          float                        width,
+                          spectra::LineStyle           line_style);
+
+    // Present the series as raw * scale + offset (Y only).  New samples use
+    // the setting at once; the samples already buffered are rewritten once by
+    // the ratio between the old and the new setting.  Returns false for a
+    // zero or non-finite scale.  The label gains the suffix " x s + o".
+    bool set_series_scale_offset(int slot, int series_idx, double scale, double offset);
+
+    // Set the legend label; an empty label (or the default one) restores the
+    // default.  The scale / offset suffix is added to it.
+    bool rename_series(int slot, int series_idx, const std::string& label);
+
+    // Move a series to another plot, keeping its history, look, label, scale
+    // and offset.  The subscription is re-created under the target plot, so it
+    // uses the target's time source.  The source plot is left empty when it was
+    // the last series.  Returns false, and changes nothing, when the target is
+    // out of range, is a custom-axis plot, already shows the field, or the
+    // series is the custom-axis series of its own plot.
+    bool move_series(int from_slot, int series_idx, int to_slot);
 
     // Returns whether a slot can be switched into custom-axis mode.
     bool slot_supports_custom_axes(int slot, std::string* reason_out = nullptr) const;
@@ -460,6 +544,9 @@ class SubplotManager
         // Color index in the palette.
         size_t color_index{0};
 
+        // Scale / offset of the primary series (shared with its callback).
+        std::shared_ptr<SeriesTransform> transform{std::make_shared<SeriesTransform>()};
+
         // Per-slot scratch drain buffer.
         std::vector<FieldSample> drain_buf;
         std::vector<FieldSample> x_drain_buf;
@@ -538,6 +625,24 @@ class SubplotManager
 
     // Take the next data-palette slot (auto colour that follows the theme).
     int next_color_slot();
+
+    // One series of a slot, found by its slot_series() index.
+    struct SeriesRef
+    {
+        SlotEntry*                       slot{nullptr};
+        SeriesEntry*                     extra{nullptr};   // null: the primary series
+        spectra::LineSeries*             series{nullptr};
+        std::shared_ptr<SeriesTransform> transform;
+
+        bool valid() const { return slot != nullptr && series != nullptr && transform != nullptr; }
+    };
+    SeriesRef locate_series(int slot, int series_idx);
+
+    // Default legend label of the slot's primary series.
+    std::string default_primary_label(const SlotEntry& se) const;
+
+    // Set the series label from its default, custom label and scale suffix.
+    void relabel_series(const SeriesRef& ref);
 
     // Update slot labels based on its configured axis mode and series layout.
     void update_slot_labels(SlotEntry& se);

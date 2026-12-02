@@ -505,7 +505,7 @@ size_t decode_mavlink_frame(const uint8_t*      data,
                             TelemetryMessage&   out,
                             MavlinkFrameStatus* status)
 {
-    MavlinkFrameStatus dummy;
+    MavlinkFrameStatus  dummy;
     MavlinkFrameStatus& st = status ? *status : dummy;
     st                     = MavlinkFrameStatus::Invalid;
 
@@ -592,8 +592,7 @@ size_t decode_mavlink_frame(const uint8_t*      data,
             out.fields.push_back({"pitch", static_cast<double>(read_f32_le(p + 8))});
             out.fields.push_back({"yaw", static_cast<double>(read_f32_le(p + 12))});
             out.fields.push_back({"rollspeed", static_cast<double>(read_f32_le(p + 16))});
-            out.fields.push_back(
-                {"pitchspeed", static_cast<double>(read_f32_le(p + 20))});
+            out.fields.push_back({"pitchspeed", static_cast<double>(read_f32_le(p + 20))});
             out.fields.push_back({"yawspeed", static_cast<double>(read_f32_le(p + 24))});
             break;
 
@@ -613,25 +612,20 @@ size_t decode_mavlink_frame(const uint8_t*      data,
             out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
             out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 4)) * 1e-7});
             out.fields.push_back({"lon", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
-            out.fields.push_back(
-                {"alt", static_cast<double>(read_i32_le(p + 12)) * 1e-3});
-            out.fields.push_back(
-                {"relative_alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
+            out.fields.push_back({"alt", static_cast<double>(read_i32_le(p + 12)) * 1e-3});
+            out.fields.push_back({"relative_alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
             out.fields.push_back({"vx", static_cast<double>(read_i16_le(p + 20)) * 0.01});
             out.fields.push_back({"vy", static_cast<double>(read_i16_le(p + 22)) * 0.01});
             out.fields.push_back({"vz", static_cast<double>(read_i16_le(p + 24)) * 0.01});
-            out.fields.push_back(
-                {"hdg", static_cast<double>(read_u16_le(p + 26)) * 0.01});
+            out.fields.push_back({"hdg", static_cast<double>(read_u16_le(p + 26)) * 0.01});
             break;
 
         case MAVLINK_MSG_GPS_RAW_INT:
             out.name = "GPS_RAW_INT";
             out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(p))});
             out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
-            out.fields.push_back(
-                {"lon", static_cast<double>(read_i32_le(p + 12)) * 1e-7});
-            out.fields.push_back(
-                {"alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
+            out.fields.push_back({"lon", static_cast<double>(read_i32_le(p + 12)) * 1e-7});
+            out.fields.push_back({"alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
             out.fields.push_back({"eph", static_cast<double>(read_u16_le(p + 20))});
             out.fields.push_back({"epv", static_cast<double>(read_u16_le(p + 22))});
             out.fields.push_back({"vel", static_cast<double>(read_u16_le(p + 24))});
@@ -652,21 +646,16 @@ size_t decode_mavlink_frame(const uint8_t*      data,
             out.fields.push_back({"xmag", static_cast<double>(read_f32_le(p + 32))});
             out.fields.push_back({"ymag", static_cast<double>(read_f32_le(p + 36))});
             out.fields.push_back({"zmag", static_cast<double>(read_f32_le(p + 40))});
-            out.fields.push_back(
-                {"abs_pressure", static_cast<double>(read_f32_le(p + 44))});
-            out.fields.push_back(
-                {"diff_pressure", static_cast<double>(read_f32_le(p + 48))});
-            out.fields.push_back(
-                {"pressure_alt", static_cast<double>(read_f32_le(p + 52))});
-            out.fields.push_back(
-                {"temperature", static_cast<double>(read_f32_le(p + 56))});
+            out.fields.push_back({"abs_pressure", static_cast<double>(read_f32_le(p + 44))});
+            out.fields.push_back({"diff_pressure", static_cast<double>(read_f32_le(p + 48))});
+            out.fields.push_back({"pressure_alt", static_cast<double>(read_f32_le(p + 52))});
+            out.fields.push_back({"temperature", static_cast<double>(read_f32_le(p + 56))});
             break;
 
         case MAVLINK_MSG_VFR_HUD:
             out.name = "VFR_HUD";
             out.fields.push_back({"airspeed", static_cast<double>(read_f32_le(p))});
-            out.fields.push_back(
-                {"groundspeed", static_cast<double>(read_f32_le(p + 4))});
+            out.fields.push_back({"groundspeed", static_cast<double>(read_f32_le(p + 4))});
             out.fields.push_back({"alt", static_cast<double>(read_f32_le(p + 8))});
             out.fields.push_back({"climb", static_cast<double>(read_f32_le(p + 12))});
             out.fields.push_back({"heading", static_cast<double>(read_i16_le(p + 16))});
@@ -689,24 +678,15 @@ size_t decode_mavlink_frame(const uint8_t*      data,
         case MAVLINK_MSG_SCALED_IMU:
             out.name = "SCALED_IMU";
             out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back(
-                {"xacc", static_cast<double>(read_i16_le(p + 4)) * 0.001});
-            out.fields.push_back(
-                {"yacc", static_cast<double>(read_i16_le(p + 6)) * 0.001});
-            out.fields.push_back(
-                {"zacc", static_cast<double>(read_i16_le(p + 8)) * 0.001});
-            out.fields.push_back(
-                {"xgyro", static_cast<double>(read_i16_le(p + 10)) * 0.001});
-            out.fields.push_back(
-                {"ygyro", static_cast<double>(read_i16_le(p + 12)) * 0.001});
-            out.fields.push_back(
-                {"zgyro", static_cast<double>(read_i16_le(p + 14)) * 0.001});
-            out.fields.push_back(
-                {"xmag", static_cast<double>(read_i16_le(p + 16)) * 0.001});
-            out.fields.push_back(
-                {"ymag", static_cast<double>(read_i16_le(p + 18)) * 0.001});
-            out.fields.push_back(
-                {"zmag", static_cast<double>(read_i16_le(p + 20)) * 0.001});
+            out.fields.push_back({"xacc", static_cast<double>(read_i16_le(p + 4)) * 0.001});
+            out.fields.push_back({"yacc", static_cast<double>(read_i16_le(p + 6)) * 0.001});
+            out.fields.push_back({"zacc", static_cast<double>(read_i16_le(p + 8)) * 0.001});
+            out.fields.push_back({"xgyro", static_cast<double>(read_i16_le(p + 10)) * 0.001});
+            out.fields.push_back({"ygyro", static_cast<double>(read_i16_le(p + 12)) * 0.001});
+            out.fields.push_back({"zgyro", static_cast<double>(read_i16_le(p + 14)) * 0.001});
+            out.fields.push_back({"xmag", static_cast<double>(read_i16_le(p + 16)) * 0.001});
+            out.fields.push_back({"ymag", static_cast<double>(read_i16_le(p + 18)) * 0.001});
+            out.fields.push_back({"zmag", static_cast<double>(read_i16_le(p + 20)) * 0.001});
             break;
 
         case MAVLINK_MSG_RC_CHANNELS:

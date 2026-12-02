@@ -181,7 +181,10 @@ uint16_t x25(const uint8_t* d, size_t n, uint8_t extra)
 
 // Build a v1 or v2 frame. For v2 trailing zero payload bytes are stripped,
 // as real senders do (keeping at least one byte).
-std::vector<uint8_t> make_frame(bool v2, uint32_t id, uint8_t crc_extra, std::vector<uint8_t> payload)
+std::vector<uint8_t> make_frame(bool                 v2,
+                                uint32_t             id,
+                                uint8_t              crc_extra,
+                                std::vector<uint8_t> payload)
 {
     if (v2)
         while (payload.size() > 1 && payload.back() == 0)
@@ -232,10 +235,10 @@ double field(const TelemetryMessage& m, const std::string& name)
 TEST(MavlinkDecode, SysStatusOffsets)
 {
     std::vector<uint8_t> p(31, 0);
-    put<uint16_t>(p, 12, 450);      // load
-    put<uint16_t>(p, 14, 12600);    // voltage_battery (mV)
-    put<int16_t>(p, 16, 1550);      // current_battery (cA)
-    put<int8_t>(p, 30, -1);         // battery_remaining unknown
+    put<uint16_t>(p, 12, 450);     // load
+    put<uint16_t>(p, 14, 12600);   // voltage_battery (mV)
+    put<int16_t>(p, 16, 1550);     // current_battery (cA)
+    put<int8_t>(p, 30, -1);        // battery_remaining unknown
     auto f = make_frame(false, 1, 124, p);
 
     TelemetryMessage   m;
@@ -255,8 +258,8 @@ TEST(MavlinkDecode, RcChannelsOffsets)
     put<uint32_t>(p, 0, 777);
     for (int i = 0; i < 18; ++i)
         put<uint16_t>(p, 4 + 2 * i, static_cast<uint16_t>(1000 + i));
-    p[40] = 16;   // chancount
-    p[41] = 200;  // rssi
+    p[40]  = 16;    // chancount
+    p[41]  = 200;   // rssi
     auto f = make_frame(true, 65, 118, p);
 
     TelemetryMessage m;
@@ -275,7 +278,7 @@ TEST(MavlinkDecode, ServoOutputRawOffsets)
     put<uint32_t>(p, 0, 123456);
     for (int i = 0; i < 8; ++i)
         put<uint16_t>(p, 4 + 2 * i, static_cast<uint16_t>(1100 + i));
-    p[20] = 3;   // port
+    p[20]  = 3;   // port
     auto f = make_frame(false, 36, 222, p);
 
     TelemetryMessage m;
@@ -336,7 +339,7 @@ TEST(MavlinkDecode, BackToBackFramesWithStartByteInPayload)
     std::vector<uint8_t> p1(28, 0);
     put<uint32_t>(p1, 0, 0xFDFDFEFEu);
     put<float>(p1, 4, 1.0f);
-    p1[27] = 0xFD;
+    p1[27]  = 0xFD;
     auto f1 = make_frame(false, 30, 39, p1);   // v1 ATTITUDE
     auto f2 = make_frame(true, 30, 39, std::vector<uint8_t>(28, 0x01));
 
@@ -369,10 +372,10 @@ TEST(MavlinkDecode, SignedFrameLengthIncludesSignature)
     std::vector<uint8_t> p(9, 0);
     auto                 f = make_frame(true, 0, 50, p);   // HEARTBEAT, payload trimmed to 1
     // Rebuild with the signed flag: set incompat bit, recompute CRC, append 13 signature bytes.
-    f[2]        = 0x01;
-    uint16_t crc = x25(f.data() + 1, f.size() - 3, 50);
-    f[f.size() - 2] = static_cast<uint8_t>(crc & 0xFF);
-    f[f.size() - 1] = static_cast<uint8_t>(crc >> 8);
+    f[2]                      = 0x01;
+    uint16_t crc              = x25(f.data() + 1, f.size() - 3, 50);
+    f[f.size() - 2]           = static_cast<uint8_t>(crc & 0xFF);
+    f[f.size() - 1]           = static_cast<uint8_t>(crc >> 8);
     const size_t unsigned_len = f.size();
     f.insert(f.end(), 13, 0xAA);
 

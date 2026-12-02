@@ -129,7 +129,10 @@ class ULogBuilder
         uint8_t ts_bytes[8];
         std::memcpy(ts_bytes, &timestamp, 8);
         payload.insert(payload.end(), ts_bytes, ts_bytes + 8);
-        payload.insert(payload.end(), fields, fields + field_len);
+        if (fields != nullptr && field_len > 0)
+        {
+            payload.insert(payload.end(), fields, fields + field_len);
+        }
         add_message('D', payload.data(), static_cast<uint16_t>(payload.size()));
     }
 

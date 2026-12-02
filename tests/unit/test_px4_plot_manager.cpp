@@ -128,9 +128,11 @@ namespace
 template <typename T>
 void put(std::vector<uint8_t>& p, T v)
 {
-    uint8_t b[sizeof(T)];
-    std::memcpy(b, &v, sizeof(T));
-    p.insert(p.end(), b, b + sizeof(T));
+    // resize + memcpy rather than a range insert: GCC 13 reports a false
+    // -Wnonnull on vector::insert here when the vector starts out empty.
+    const size_t n = p.size();
+    p.resize(n + sizeof(T));
+    std::memcpy(p.data() + n, &v, sizeof(T));
 }
 
 void add_row(ULogBuilder& b, uint16_t msg_id, uint64_t ts, const std::vector<uint8_t>& payload)

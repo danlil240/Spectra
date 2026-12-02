@@ -1712,9 +1712,9 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     se->axes->xlim(mid - new_tw * 0.5, mid + new_tw * 0.5);
                 }
             };
-            tb_actions.set_live   = [this](bool live) { set_target_live(live); };
-            tb_actions.autofit    = [this]() { autofit_target(); };
-            tb_actions.clear_plot = [this]() { clear_target_data(); };
+            tb_actions.set_live       = [this](bool live) { set_target_live(live); };
+            tb_actions.autofit        = [this]() { autofit_target(); };
+            tb_actions.clear_plot     = [this]() { clear_target_data(); };
             tb_actions.add_subplot    = [this]() { subplot_mgr_->add_row(); };
             tb_actions.remove_subplot = [this]()
             {
@@ -2676,21 +2676,21 @@ void RosAppShell::draw_plot_selection_overlay()
         const auto* se = subplot_mgr_->slot_entry_pub(s);
         const auto& vp = se->axes->viewport();
 
-        const std::string text    = std::format("PAUSED \xC2\xB7 {:.0f} s behind",
-                                             slot_seconds_behind(s));
-        const ImVec2      text_sz = ImGui::CalcTextSize(text.c_str());
-        const ImVec2      size(text_sz.x + 12.0f, text_sz.y + 6.0f);
-        const ImVec2      pos(std::max(vp.x, vp.x + vp.w - size.x - 8.0f), vp.y + 8.0f);
+        const std::string text =
+            std::format("PAUSED \xC2\xB7 {:.0f} s behind", slot_seconds_behind(s));
+        const ImVec2 text_sz = ImGui::CalcTextSize(text.c_str());
+        const ImVec2 size(text_sz.x + 12.0f, text_sz.y + 6.0f);
+        const ImVec2 pos(std::max(vp.x, vp.x + vp.w - size.x - 8.0f), vp.y + 8.0f);
 
         ImGui::PushID(s);
         ImGui::SetCursorScreenPos(pos);
         const bool clicked = ImGui::InvisibleButton("##resume_chip", size);
         const bool hovered = ImGui::IsItemHovered();
-        dl->AddRectFilled(pos,
-                          ImVec2(pos.x + size.x, pos.y + size.y),
-                          ImGui::ColorConvertFloat4ToU32(
-                              theme_to_imvec4(hovered ? th.accent_hover : th.accent)),
-                          4.0f);
+        dl->AddRectFilled(
+            pos,
+            ImVec2(pos.x + size.x, pos.y + size.y),
+            ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(hovered ? th.accent_hover : th.accent)),
+            4.0f);
         dl->AddText(ImVec2(pos.x + 6.0f, pos.y + 3.0f),
                     ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)),
                     text.c_str());
@@ -2829,7 +2829,7 @@ void RosAppShell::bridge_imgui_to_input_handler()
         // Press — remember where it began and forward it to InputHandler for
         // inertial pan with undo. Nothing pauses yet: the plot pauses when the
         // press turns into a drag, and a press that never moves is a click.
-        const int slot = hovered_slot;
+        const int slot       = hovered_slot;
         press_x_             = mx;
         press_y_             = my;
         press_slot_          = -1;

@@ -346,6 +346,44 @@ TEST(RoundTrip, SingleSubscription)
     EXPECT_TRUE(out.subscriptions[0].scroll_paused);
 }
 
+TEST(RoundTrip, SubscriptionTimeSource)
+{
+    RosSession s;
+    for (const ros2::TimeSource source :
+         {ros2::TimeSource::Receive, ros2::TimeSource::HeaderStamp, ros2::TimeSource::Auto})
+    {
+        SubscriptionEntry sub;
+        sub.topic        = "/imu";
+        sub.field_path   = "angular_velocity.x";
+        sub.subplot_slot = static_cast<int>(s.subscriptions.size()) + 1;
+        sub.time_source  = source;
+        s.subscriptions.push_back(sub);
+    }
+
+    auto        json = RosSessionManager::serialize(s);
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+
+    ASSERT_EQ(out.subscriptions.size(), 3u);
+    EXPECT_EQ(out.subscriptions[0].time_source, ros2::TimeSource::Receive);
+    EXPECT_EQ(out.subscriptions[1].time_source, ros2::TimeSource::HeaderStamp);
+    EXPECT_EQ(out.subscriptions[2].time_source, ros2::TimeSource::Auto);
+}
+
+TEST(RoundTrip, SubscriptionWithoutTimeSourceLoadsAsReceive)
+{
+    const std::string json =
+        R"({"version":2,"subscriptions":[{"topic":"/imu","field_path":"angular_velocity.x"}]})";
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    EXPECT_EQ(out.subscriptions[0].time_source, ros2::TimeSource::Receive);
+}
+
 TEST(RoundTrip, SubscriptionCustomAxisConfig)
 {
     RosSession        s;

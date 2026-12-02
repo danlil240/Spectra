@@ -59,6 +59,7 @@
 
 #include "generic_subscription_compat.hpp"
 #include "message_introspector.hpp"
+#include "ros_time_source.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -69,8 +70,19 @@ namespace spectra::adapters::ros2
 
 struct FieldSample
 {
-    int64_t timestamp_ns{0};   // ROS2 message header stamp, or wall clock if absent
+    // The time the sample is plotted at: picked from stamp_ns / receive_ns by the
+    // extractor's TimeSource (receive time by default).
+    int64_t timestamp_ns{0};
     double  value{0.0};
+    int64_t stamp_ns{0};     // header.stamp, 0 when the message has none (or it is zero)
+    int64_t receive_ns{0};   // node-clock time at which the message arrived
+
+    FieldSample() = default;
+    FieldSample(int64_t timestamp, double v) : timestamp_ns(timestamp), value(v) {}
+    FieldSample(int64_t timestamp, double v, int64_t stamp, int64_t receive)
+        : timestamp_ns(timestamp), value(v), stamp_ns(stamp), receive_ns(receive)
+    {
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -122,6 +134,16 @@ class RingBuffer
 // FieldExtractor — one named field + its ring buffer.
 // ---------------------------------------------------------------------------
 
+// Time-base state of one extractor.  Shared with any replacement of the
+// extractor, so a time-source change or the newest stamp survives set_field_callback().
+// The executor thread writes the last_* values; any thread may read them.
+struct ExtractorTimeState
+{
+    std::atomic<uint8_t> source{static_cast<uint8_t>(TimeSource::Receive)};
+    std::atomic<int64_t> last_stamp_ns{0};     // newest header stamp (0 = none seen)
+    std::atomic<int64_t> last_receive_ns{0};   // node-clock time of that message
+};
+
 struct FieldExtractor
 {
     int           id{-1};
@@ -130,6 +152,8 @@ struct FieldExtractor
     // Shared with any replacement of this extractor, so buffered samples survive
     // and a callback still in flight writes into live memory.
     std::shared_ptr<RingBuffer> ring;
+    // Shared with any replacement of this extractor (see ExtractorTimeState).
+    std::shared_ptr<ExtractorTimeState> time{std::make_shared<ExtractorTimeState>()};
 
     // Optional direct-write callback.  When set, the executor thread invokes
     // this instead of pushing to the ring buffer — enabling thread-safe
@@ -223,6 +247,17 @@ class GenericSubscriber
     // (e.g. Series::append() in thread-safe mode).
     void set_field_callback(int extractor_id, FieldExtractor::DirectWriteCallback cb);
 
+    // Choose which clock stamps the samples of a field (default Receive).  Applies
+    // to samples extracted after the call; samples already buffered keep their
+    // time.  Silently ignored if the id is unknown.  Safe at any time.
+    void       set_field_time_source(int extractor_id, TimeSource source);
+    TimeSource field_time_source(int extractor_id) const;
+
+    // Node-clock time minus the newest header stamp, in seconds (positive when the
+    // stamp is behind the clock).  0 when no stamped message has arrived or the id
+    // is unknown.
+    double stamp_skew_s(int extractor_id) const;
+
     // ---------- lifecycle -------------------------------------------------
 
     // Create the ROS2 subscription and start receiving messages.
@@ -274,8 +309,9 @@ class GenericSubscriber
     // Called by rclcpp on each incoming message.
     void on_message(sub_compat::SerializedMessageCallbackArg msg);
 
-    // Extract a wall-clock timestamp in nanoseconds.
-    static int64_t wall_clock_ns();
+    // Current time of the node clock in nanoseconds (ROS time: follows /clock
+    // when the node runs with use_sim_time).  Wall clock if there is no node.
+    int64_t node_now_ns() const;
 
     // Tracks callbacks of one subscription.  Held by shared_ptr in the rclcpp
     // lambda, so a callback dispatched after stop() returns never touches `this`.

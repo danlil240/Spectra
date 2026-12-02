@@ -16,11 +16,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <rclcpp/generic_publisher.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/int32.hpp>
@@ -95,6 +97,24 @@ class GenericSubscriberTest : public ::testing::Test
                 return true;
         }
         return pred();
+    }
+
+    // Publish one Imu whose header.stamp is `behind_ns` behind the node clock, wait
+    // for it and pop the sample of extractor `id`.
+    template <typename PubPtr>
+    bool publish_stamped_imu(GenericSubscriber& sub,
+                             int                id,
+                             const PubPtr&      pub,
+                             int64_t            behind_ns,
+                             FieldSample&       out)
+    {
+        const int64_t         stamp_ns = bridge_->now_ns() - behind_ns;
+        sensor_msgs::msg::Imu msg;
+        msg.header.stamp.sec     = static_cast<int32_t>(stamp_ns / 1000000000LL);
+        msg.header.stamp.nanosec = static_cast<uint32_t>(stamp_ns % 1000000000LL);
+        msg.angular_velocity.x   = 2.5;
+        pub->publish(msg);
+        return spin_until([&] { return sub.pending(id) > 0; }, 2000ms) && sub.pop(id, out);
     }
 
     std::unique_ptr<Ros2Bridge> bridge_;
@@ -887,6 +907,195 @@ TEST_F(GenericSubscriberTest, ZeroHeaderStampFallsBackToWallClock)
                                .count();
     EXPECT_LT(std::abs(now_ns - s.timestamp_ns), int64_t(1000000000));
     sub.stop();
+}
+
+// ===========================================================================
+// Time base: receive time vs header stamp
+// ===========================================================================
+
+TEST(TimeSourceRule, ReceiveIgnoresTheStamp)
+{
+    const int64_t now = 100'000'000'000LL;
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Receive, now - 1'000'000'000'000LL, now), now);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Receive, 0, now), now);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Receive, now + 1, now), now);
+}
+
+TEST(TimeSourceRule, HeaderStampUsesStampWhenPresent)
+{
+    const int64_t now   = 100'000'000'000LL;
+    const int64_t stamp = now - 1'000'000'000'000LL;
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::HeaderStamp, stamp, now), stamp);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::HeaderStamp, 0, now), now);
+}
+
+TEST(TimeSourceRule, AutoUsesStampOnlyNearTheClock)
+{
+    const int64_t now = 100'000'000'000LL;
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now - 100'000'000LL, now),
+              now - 100'000'000LL);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now + 100'000'000LL, now),
+              now + 100'000'000LL);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now - 5'000'000'000LL, now),
+              now - 5'000'000'000LL);   // the window edge is inclusive
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now - 5'000'000'001LL, now), now);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now + 5'000'000'001LL, now), now);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, now - 1'000'000'000'000LL, now), now);
+    EXPECT_EQ(choose_sample_time_ns(TimeSource::Auto, 0, now), now);
+}
+
+TEST(TimeSourceRule, NamesRoundTripAndUnknownIsReceive)
+{
+    for (const TimeSource source :
+         {TimeSource::Receive, TimeSource::HeaderStamp, TimeSource::Auto})
+    {
+        EXPECT_EQ(time_source_from_name(time_source_name(source)), source);
+    }
+    EXPECT_EQ(time_source_from_name(""), TimeSource::Receive);
+    EXPECT_EQ(time_source_from_name("bogus"), TimeSource::Receive);
+}
+
+TEST_F(GenericSubscriberTest, ReceiveTimeKeepsSamplesNearNowWhenStampsAreFarBehind)
+{
+    const std::string topic = "/gs_test_time_receive";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    const int         id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    EXPECT_EQ(sub.field_time_source(id), TimeSource::Receive);
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    FieldSample s;
+    ASSERT_TRUE(publish_stamped_imu(sub, id, pub, 1000LL * 1000000000LL, s));
+
+    EXPECT_EQ(s.timestamp_ns, s.receive_ns);
+    EXPECT_LT(std::abs(bridge_->now_ns() - s.timestamp_ns), int64_t(5000000000));
+    // Both times are recorded: the stamp is about 1000 s behind the receive time.
+    EXPECT_NE(s.stamp_ns, 0LL);
+    EXPECT_NEAR(static_cast<double>(s.receive_ns - s.stamp_ns) * 1e-9, 1000.0, 5.0);
+    sub.stop();
+}
+
+TEST_F(GenericSubscriberTest, HeaderStampSourceUsesStampAndReportsSkew)
+{
+    const std::string topic = "/gs_test_time_stamp";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    const int         id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    sub.set_field_time_source(id, TimeSource::HeaderStamp);
+    EXPECT_EQ(sub.field_time_source(id), TimeSource::HeaderStamp);
+    EXPECT_DOUBLE_EQ(sub.stamp_skew_s(id), 0.0);   // nothing received yet
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    FieldSample s;
+    ASSERT_TRUE(publish_stamped_imu(sub, id, pub, 1000LL * 1000000000LL, s));
+
+    EXPECT_EQ(s.timestamp_ns, s.stamp_ns);
+    EXPECT_NEAR(sub.stamp_skew_s(id), 1000.0, 5.0);
+    sub.stop();
+}
+
+TEST_F(GenericSubscriberTest, AutoSourcePicksReceiveTimeForFarStampAndStampForNearStamp)
+{
+    const std::string topic = "/gs_test_time_auto";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    const int         id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    sub.set_field_time_source(id, TimeSource::Auto);
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    FieldSample far_sample;
+    ASSERT_TRUE(publish_stamped_imu(sub, id, pub, 1000LL * 1000000000LL, far_sample));
+    EXPECT_EQ(far_sample.timestamp_ns, far_sample.receive_ns);
+
+    FieldSample near_sample;
+    ASSERT_TRUE(publish_stamped_imu(sub, id, pub, 100LL * 1000000LL, near_sample));
+    EXPECT_EQ(near_sample.timestamp_ns, near_sample.stamp_ns);
+    sub.stop();
+}
+
+TEST_F(GenericSubscriberTest, TimeSourceChangeAppliesToNewSamplesOnly)
+{
+    const std::string topic = "/gs_test_time_switch";
+
+    GenericSubscriber sub(bridge_->node(), topic, "sensor_msgs/msg/Imu", intr_);
+    const int         id = sub.add_field("angular_velocity.x");
+    ASSERT_GE(id, 0);
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+    spin_until([&] { return pub->get_subscription_count() >= 1; }, 2000ms);
+
+    // Publish one sample under Receive, switch, publish another, pop both.
+    sensor_msgs::msg::Imu first;
+    first.header.stamp.sec = 123;
+    pub->publish(first);
+    ASSERT_TRUE(spin_until([&] { return sub.pending(id) >= 1; }, 2000ms));
+
+    sub.set_field_time_source(id, TimeSource::HeaderStamp);
+    sensor_msgs::msg::Imu second;
+    second.header.stamp.sec = 456;
+    pub->publish(second);
+    ASSERT_TRUE(spin_until([&] { return sub.pending(id) >= 2; }, 2000ms));
+
+    FieldSample a;
+    FieldSample b;
+    ASSERT_TRUE(sub.pop(id, a));
+    ASSERT_TRUE(sub.pop(id, b));
+    EXPECT_EQ(a.timestamp_ns, a.receive_ns);   // already buffered: keeps receive time
+    EXPECT_EQ(b.timestamp_ns, 456LL * 1000000000LL);
+    sub.stop();
+}
+
+TEST(SimTimeClock, NodeClockFollowsClockTopic)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+
+    Ros2Bridge bridge;
+    bridge.set_use_sim_time(true);
+    ASSERT_TRUE(bridge.init("gs_test_sim_time_node"));
+    EXPECT_TRUE(bridge.use_sim_time());
+    ASSERT_TRUE(bridge.start_spin());
+
+    auto pub_node = rclcpp::Node::make_shared("gs_test_sim_time_pub");
+    auto pub      = pub_node->create_generic_publisher("/clock",
+                                                  "rosgraph_msgs/msg/Clock",
+                                                  rclcpp::ClockQoS());
+
+    // rosgraph_msgs/msg/Clock = builtin_interfaces/Time { int32 sec; uint32 nanosec }:
+    // CDR little-endian header, then t = 5 s.
+    const uint8_t clock_cdr[12] =
+        {0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    rclcpp::SerializedMessage clock_msg;
+    clock_msg.reserve(sizeof(clock_cdr));
+    std::memcpy(clock_msg.get_rcl_serialized_message().buffer, clock_cdr, sizeof(clock_cdr));
+    clock_msg.get_rcl_serialized_message().buffer_length = sizeof(clock_cdr);
+
+    // Before the first /clock message a sim-time node reports 0.  Publish until the
+    // node has seen one (discovery takes a moment) or give up after 2 s.
+    const auto deadline = std::chrono::steady_clock::now() + 2000ms;
+    while (std::chrono::steady_clock::now() < deadline && bridge.now_seconds() < 1.0)
+    {
+        pub->publish(clock_msg);
+        std::this_thread::sleep_for(20ms);
+    }
+
+    if (bridge.now_seconds() < 1.0)
+        GTEST_SKIP() << "/clock did not reach the node within 2 s";
+
+    EXPECT_NEAR(bridge.now_seconds(), 5.0, 0.5);
 }
 
 TEST_F(GenericSubscriberTest, ThousandMessagesWithStringFieldKeepValues)

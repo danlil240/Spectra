@@ -232,6 +232,7 @@ void GenericSubscriber::set_field_callback(int extractor_id, FieldExtractor::Dir
                                                             (*it)->field_path,
                                                             (*it)->accessor,
                                                             (*it)->ring);
+        replacement->time            = (*it)->time;
         replacement->direct_write_cb = std::move(cb);
         *it                          = std::move(replacement);
         extractors_                  = std::move(next);
@@ -239,6 +240,34 @@ void GenericSubscriber::set_field_callback(int extractor_id, FieldExtractor::Dir
 
     if (const auto gate = current_gate())
         gate->wait_for_current();
+}
+
+void GenericSubscriber::set_field_time_source(int extractor_id, TimeSource source)
+{
+    const auto ex = find_extractor(extractor_id);
+    if (!ex)
+        return;
+    ex->time->source.store(static_cast<uint8_t>(source), std::memory_order_relaxed);
+}
+
+TimeSource GenericSubscriber::field_time_source(int extractor_id) const
+{
+    const auto ex = find_extractor(extractor_id);
+    if (!ex)
+        return TimeSource::Receive;
+    return static_cast<TimeSource>(ex->time->source.load(std::memory_order_relaxed));
+}
+
+double GenericSubscriber::stamp_skew_s(int extractor_id) const
+{
+    const auto ex = find_extractor(extractor_id);
+    if (!ex)
+        return 0.0;
+    const int64_t stamp = ex->time->last_stamp_ns.load(std::memory_order_relaxed);
+    if (stamp == 0)
+        return 0.0;
+    const int64_t receive = ex->time->last_receive_ns.load(std::memory_order_relaxed);
+    return static_cast<double>(receive - stamp) * 1e-9;
 }
 
 std::shared_ptr<GenericSubscriber::CallbackGate> GenericSubscriber::current_gate() const
@@ -470,14 +499,17 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
             return;
         }
 
-        // Timestamp: header.stamp when present and non-zero, else wall clock.
-        int64_t ts_ns = wall_clock_ns();
+        // Both times of this message: node-clock receive time, and header.stamp
+        // when the type has one and it is non-zero (0 = none).  Each extractor
+        // picks one by its TimeSource.
+        const int64_t receive_ns = node_now_ns();
+        int64_t       stamp_ns   = 0;
         if (stamp_sec_acc_.valid() && stamp_nsec_acc_.valid())
         {
             const int64_t sec  = stamp_sec_acc_.extract_int64(msg_buf_.data());
             const int64_t nsec = stamp_nsec_acc_.extract_int64(msg_buf_.data());
             if (sec != 0 || nsec != 0)
-                ts_ns = sec * int64_t(1000000000) + nsec;
+                stamp_ns = sec * int64_t(1000000000) + nsec;
         }
 
         // Push extracted values to each ring buffer (or invoke direct-write callback).
@@ -487,6 +519,12 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
                 continue;
 
             const double val = ex->accessor.extract_double(msg_buf_.data());
+
+            ex->time->last_stamp_ns.store(stamp_ns, std::memory_order_relaxed);
+            ex->time->last_receive_ns.store(receive_ns, std::memory_order_relaxed);
+            const auto source =
+                static_cast<TimeSource>(ex->time->source.load(std::memory_order_relaxed));
+            const int64_t ts_ns = choose_sample_time_ns(source, stamp_ns, receive_ns);
 
             if (ex->direct_write_cb)
             {
@@ -499,6 +537,8 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
                 FieldSample sample;
                 sample.timestamp_ns = ts_ns;
                 sample.value        = val;
+                sample.stamp_ns     = stamp_ns;
+                sample.receive_ns   = receive_ns;
 
                 const size_t before = ex->ring->size();
                 ex->ring->push(sample);
@@ -578,8 +618,10 @@ std::shared_ptr<const FieldExtractor> GenericSubscriber::find_extractor(int id) 
     return nullptr;
 }
 
-int64_t GenericSubscriber::wall_clock_ns()
+int64_t GenericSubscriber::node_now_ns() const
 {
+    if (node_)
+        return node_->get_clock()->now().nanoseconds();
     return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                     std::chrono::system_clock::now().time_since_epoch())
                                     .count());

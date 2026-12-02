@@ -106,6 +106,9 @@ struct RosAppConfig
 
     double time_window_s = 30.0;
 
+    // Run the node on simulated time (/clock), as `--ros-args -p use_sim_time:=true`.
+    bool use_sim_time{false};
+
     // Bag playback (used with --bag and bag_replay.launch.py).
     double bag_rate{1.0};
     bool   bag_loop{false};

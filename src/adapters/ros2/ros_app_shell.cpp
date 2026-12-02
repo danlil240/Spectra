@@ -5,6 +5,7 @@
 #include "ros_app_shell_drop_targets.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <chrono>
 #include <cinttypes>
@@ -243,7 +244,7 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
             error_out = "Usage: spectra-ros [--topics TOPIC[:FIELD] ...] [--bag BAG_FILE] "
                         "[--session FILE.spectra-ros-session] "
                         "[--layout default|plot-only|monitor|rviz|rviz-plot] [--window-s SECONDS] "
-                        "[--rate R] [--loop true|false] "
+                        "[--rate R] [--loop true|false] [--sim-time] "
                         "[--node-name NAME] [--rows N] [--cols N]\n";
             return cfg;
         }
@@ -282,6 +283,12 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
         {
             const std::string v = argv[++i];
             cfg.bag_loop        = (v == "1" || v == "true" || v == "TRUE" || v == "yes");
+            continue;
+        }
+
+        if (arg == "--sim-time")
+        {
+            cfg.use_sim_time = true;
             continue;
         }
 
@@ -499,6 +506,7 @@ bool RosAppShell::init(int argc, char** argv)
     bridge_ = std::make_unique<Ros2Bridge>();
     intr_   = std::make_unique<MessageIntrospector>();
 
+    bridge_->set_use_sim_time(cfg_.use_sim_time);
     if (!bridge_->init(cfg_.node_name, cfg_.node_ns, argc, argv))
         return false;
 
@@ -921,10 +929,9 @@ void RosAppShell::poll()
     const double now_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
-    // Wall-clock time for scroll controllers (must be system_clock to match
-    // ROS2 message timestamps which use wall time or header.stamp).
-    const double wall_now_s =
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    // "Now" for the scroll controllers: the node clock, the same clock the
+    // subscribers stamp received samples with.  Follows /clock under use_sim_time.
+    const double wall_now_s = bridge_->now_seconds();
 
     double dt = 1.0 / 60.0;
     if (last_poll_time_s_ > 0.0)
@@ -1844,6 +1851,15 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     if (ImGui::SmallButton("...##slot_tools"))
                         ImGui::OpenPopup(slot_tools_id.c_str());
 
+                    const double stamp_skew_s = subplot_mgr_->slot_stamp_skew_s(s);
+                    if (stamp_skew_s != 0.0)
+                    {
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::TextColored(theme_to_imvec4(th.warning),
+                                           "stamp skew %.1f s",
+                                           stamp_skew_s);
+                    }
+
                     if (ImGui::BeginPopup(slot_tools_id.c_str()))
                     {
                         remember_active_subplot(s);
@@ -1855,6 +1871,35 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         else if (ImGui::MenuItem("Pause Scroll"))
                         {
                             subplot_mgr_->pause_scroll(s);
+                        }
+
+                        // Which clock places this plot's samples on the X axis.
+                        {
+                            static constexpr std::array<TimeSource, 3> kTimeSources = {
+                                TimeSource::Receive,
+                                TimeSource::HeaderStamp,
+                                TimeSource::Auto};
+                            static constexpr std::array<const char*, 3> kTimeSourceLabels = {
+                                "Receive time",
+                                "Header stamp",
+                                "Auto (stamp if near clock)"};
+
+                            const TimeSource current_source = subplot_mgr_->slot_time_source(s);
+                            ImGui::SetNextItemWidth(190.0f);
+                            if (ImGui::BeginCombo(
+                                    "Time source",
+                                    kTimeSourceLabels[static_cast<size_t>(current_source)]))
+                            {
+                                for (size_t ti = 0; ti < kTimeSources.size(); ++ti)
+                                {
+                                    if (ImGui::Selectable(kTimeSourceLabels[ti],
+                                                          kTimeSources[ti] == current_source))
+                                    {
+                                        subplot_mgr_->set_slot_time_source(s, kTimeSources[ti]);
+                                    }
+                                }
+                                ImGui::EndCombo();
+                            }
                         }
                         if (ImGui::MenuItem("Auto-Fit Y"))
                             restore_plot_autofit(s);
@@ -3323,6 +3368,7 @@ RosSession RosAppShell::capture_session() const
             e.subplot_slot  = h.slot;
             e.time_window_s = subplot_mgr_->time_window();
             e.scroll_paused = subplot_mgr_->is_scroll_paused(h.slot);
+            e.time_source   = subplot_mgr_->slot_time_source(h.slot);
             e.axis_mode = is_primary && slot_entry ? slot_entry->axis_mode : AxisMode::TimeSeries;
             if (is_primary && slot_entry)
             {
@@ -3404,6 +3450,8 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
                            StatusSeverity::Warning);
             }
         }
+
+        subplot_mgr_->set_slot_time_source(e.subplot_slot, e.time_source);
 
         if (e.scroll_paused)
             subplot_mgr_->pause_scroll(e.subplot_slot);

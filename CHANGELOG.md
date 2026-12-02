@@ -38,7 +38,7 @@ summarise the main changes rather than listing every commit.
 - File > Replace Active Figure from File no longer leaves the status bar and hover readout pointing at the replaced axes, which read freed memory and could throw "Invalid argument" on the next frame.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.
-- `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
+- `spectra-ros`: plot samples are now placed by the node clock at receive time by default, so data no longer sits off-screen when a publisher's `header.stamp` is on another clock (sim time, replayed bag, unsynchronised sensor). Each plot has a Time source setting (receive time, header stamp, or auto) that is saved in session files, a plot using header stamps shows "stamp skew N s" when the stamps are more than 1 s from the clock, and `--sim-time` runs the node on `/clock`.
 
 ## [0.4.2] - 2026-11-27
 

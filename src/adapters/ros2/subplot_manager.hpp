@@ -59,6 +59,7 @@
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"   // DirectWriteContext
+#include "ros_time_source.hpp"
 
 // AxisLinkManager lives under src/ui/data/ — not a public include header.
 // We forward-declare here and include the .hpp from subplot_manager.cpp.
@@ -312,8 +313,8 @@ class SubplotManager
     void   set_pruning_enabled(bool enabled) { pruning_enabled_ = enabled; }
     bool   pruning_enabled() const { return pruning_enabled_; }
 
-    // Advance "now" for auto-scroll (call once per frame
-    // before poll(), or let poll() call it automatically with wall clock).
+    // Advance "now" for auto-scroll (call once per frame before poll(), or let
+    // poll() use the node clock).  Seconds on the node clock, or the bag playhead.
     void set_now(double wall_time_s);
 
     // Pause / resume auto-scroll for a specific slot.
@@ -366,6 +367,23 @@ class SubplotManager
 
     // Clear any per-slot override, reverting to the global window.
     void clear_slot_time_window(int slot);
+
+    // -----------------------------------------------------------------
+    // Per-slot time source (which clock places a sample on the X axis)
+    // -----------------------------------------------------------------
+
+    // Choose the time source of a slot (default Receive).  Applies to samples
+    // received after the call; points already plotted stay where they are.
+    // Ignored for an invalid slot.
+    void set_slot_time_source(int slot, TimeSource source);
+
+    // The slot's time source; Receive for an invalid slot.
+    TimeSource slot_time_source(int slot) const;
+
+    // Node clock minus the newest header stamp of the slot's primary series, in
+    // seconds.  Non-zero only while the slot uses HeaderStamp and the gap exceeds
+    // STAMP_SKEW_WARN_S; 0 otherwise.
+    double slot_stamp_skew_s(int slot) const;
 
     // -----------------------------------------------------------------
     // Subplot context menu helpers (ImGui, render-thread only)
@@ -432,6 +450,9 @@ class SubplotManager
 
         // Per-slot time-window override (seconds). <= 0 means use global.
         double time_window_override_s{-1.0};
+
+        // Which clock places this slot's samples on the X axis.
+        TimeSource time_source{TimeSource::Receive};
 
         // The slot is the source of truth for axis mode and configured axes.
         AxisMode    axis_mode{AxisMode::TimeSeries};

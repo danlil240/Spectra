@@ -24,6 +24,7 @@
 #include <spectra/series.hpp>
 
 #include <geometry_msgs/msg/twist.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float64.hpp>
 
 #include "ros2_bridge.hpp"
@@ -287,6 +288,25 @@ TEST_F(SubplotManagerTest, AddPlot_RowColOverload_ValidCell)
     // No crash; handle may be invalid (no spinning bridge), but no segfault.
     (void)h;
     SUCCEED();
+}
+
+TEST_F(SubplotManagerTest, SlotTimeSource_DefaultsToReceiveAndIgnoresInvalidSlots)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+    EXPECT_EQ(mgr.slot_time_source(2), TimeSource::Receive);
+
+    mgr.set_slot_time_source(2, TimeSource::Auto);
+    EXPECT_EQ(mgr.slot_time_source(2), TimeSource::Auto);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+
+    mgr.set_slot_time_source(0, TimeSource::HeaderStamp);
+    mgr.set_slot_time_source(3, TimeSource::HeaderStamp);
+    EXPECT_EQ(mgr.slot_time_source(0), TimeSource::Receive);
+    EXPECT_EQ(mgr.slot_time_source(3), TimeSource::Receive);
+
+    // No subscription and not HeaderStamp: no skew to report.
+    EXPECT_DOUBLE_EQ(mgr.slot_stamp_skew_s(2), 0.0);
 }
 
 TEST_F(SubplotManagerTest, AddPlot_RowColOverload_InvalidCell)
@@ -877,6 +897,41 @@ TEST_F(SubplotManagerLiveTest, PollAppendsFloat64Data)
 
     EXPECT_TRUE(got_data);
     EXPECT_GE(h.series->point_count(), 5u);
+}
+
+TEST_F(SubplotManagerLiveTest, StampSkewIsReportedOnlyForTheHeaderStampSource)
+{
+    auto              pub_node = std::make_shared<rclcpp::Node>("test_skew_pub");
+    const std::string topic    = "/subplot_skew_test";
+    auto              pub      = pub_node->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, topic, "angular_velocity.x", "sensor_msgs/msg/Imu");
+    ASSERT_TRUE(h.valid());
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+    mgr.set_slot_time_source(1, TimeSource::HeaderStamp);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::HeaderStamp);
+
+    spin_until(pub_node, [&] { return pub->get_subscription_count() >= 1; });
+
+    // A stamp 1000 s behind the node clock.
+    const int64_t         stamp_ns = bridge_.now_ns() - 1000LL * 1000000000LL;
+    sensor_msgs::msg::Imu msg;
+    msg.header.stamp.sec     = static_cast<int32_t>(stamp_ns / 1000000000LL);
+    msg.header.stamp.nanosec = static_cast<uint32_t>(stamp_ns % 1000000000LL);
+    pub->publish(msg);
+
+    ASSERT_TRUE(spin_until(pub_node,
+                           [&]
+                           {
+                               mgr.poll();
+                               return mgr.slot_stamp_skew_s(1) != 0.0;
+                           }));
+    EXPECT_NEAR(mgr.slot_stamp_skew_s(1), 1000.0, 5.0);
+
+    // The skew is a HeaderStamp-only warning.
+    mgr.set_slot_time_source(1, TimeSource::Receive);
+    EXPECT_DOUBLE_EQ(mgr.slot_stamp_skew_s(1), 0.0);
 }
 
 TEST_F(SubplotManagerLiveTest, PollCallbackFired)

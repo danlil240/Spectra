@@ -280,6 +280,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
                 eid = shared->add_field(field_path);
                 if (eid < 0)
                     return bad;
+                shared->set_field_time_source(eid, se.time_source);
             }
             else
             {
@@ -291,6 +292,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
                 eid      = sub->add_field(field_path);
                 if (eid < 0)
                     return bad;
+                sub->set_field_time_source(eid, se.time_source);
                 if (!sub->start())
                     return bad;
                 entry->subscriber      = std::move(sub);
@@ -812,8 +814,7 @@ bool SubplotManager::configure_slot_axes(int                slot,
 
 void SubplotManager::poll()
 {
-    const double wall_now = explicit_now_s_.value_or(
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
+    const double wall_now = explicit_now_s_.value_or(bridge_.now_seconds());
 
     for (auto& se : slots_)
     {
@@ -1246,6 +1247,51 @@ void SubplotManager::clear_slot_time_window(int slot)
 }
 
 // ---------------------------------------------------------------------------
+// Per-slot time source
+// ---------------------------------------------------------------------------
+
+void SubplotManager::set_slot_time_source(int slot, TimeSource source)
+{
+    SlotEntry* se = slot_entry(slot);
+    if (!se)
+        return;
+
+    se->time_source = source;
+
+    // Samples extracted from now on use the new source; buffered ones keep their
+    // time (they are not re-keyed).
+    if (se->subscriber)
+    {
+        se->subscriber->set_field_time_source(se->extractor_id, source);
+        se->subscriber->set_field_time_source(se->x_extractor_id, source);
+        se->subscriber->set_field_time_source(se->y_extractor_id, source);
+    }
+    for (auto& es : se->extra_series)
+    {
+        // An extra series on the primary topic shares the primary subscriber.
+        GenericSubscriber* sub = es->subscriber ? es->subscriber.get() : se->subscriber.get();
+        if (sub)
+            sub->set_field_time_source(es->extractor_id, source);
+    }
+}
+
+TimeSource SubplotManager::slot_time_source(int slot) const
+{
+    const SlotEntry* se = slot_entry(slot);
+    return se ? se->time_source : TimeSource::Receive;
+}
+
+double SubplotManager::slot_stamp_skew_s(int slot) const
+{
+    const SlotEntry* se = slot_entry(slot);
+    if (!se || se->time_source != TimeSource::HeaderStamp || !se->subscriber)
+        return 0.0;
+
+    const double skew = se->subscriber->stamp_skew_s(se->extractor_id);
+    return std::abs(skew) > STAMP_SKEW_WARN_S ? skew : 0.0;
+}
+
+// ---------------------------------------------------------------------------
 // Subplot context menu
 // ---------------------------------------------------------------------------
 
@@ -1411,6 +1457,7 @@ void SubplotManager::compact()
         std::vector<FieldSample>                  x_drain_buf;
         std::vector<FieldSample>                  y_drain_buf;
         double                                    time_window_override_s{};
+        TimeSource                                time_source{TimeSource::Receive};
         std::optional<spectra::AxisLimits>        manual_ylim;
         std::vector<std::unique_ptr<SeriesEntry>> extra_series;
         std::unique_ptr<DirectWriteContext>       direct_ctx;
@@ -1447,6 +1494,7 @@ void SubplotManager::compact()
         a.x_drain_buf            = std::move(se.x_drain_buf);
         a.y_drain_buf            = std::move(se.y_drain_buf);
         a.time_window_override_s = se.time_window_override_s;
+        a.time_source            = se.time_source;
         a.manual_ylim            = se.manual_ylim;
         a.direct_ctx             = std::move(se.direct_ctx);
         a.axis_mode              = se.axis_mode;
@@ -1531,6 +1579,7 @@ void SubplotManager::compact()
         se.x_drain_buf            = std::move(a.x_drain_buf);
         se.y_drain_buf            = std::move(a.y_drain_buf);
         se.time_window_override_s = a.time_window_override_s;
+        se.time_source            = a.time_source;
         se.manual_ylim            = a.manual_ylim;
         se.direct_ctx             = std::move(a.direct_ctx);
         se.axis_mode              = a.axis_mode;
@@ -1749,6 +1798,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
                     *error_out = "The selected Y field could not be subscribed.";
                 return false;
             }
+            sub->set_field_time_source(new_y_extractor_id, se.time_source);
 
             se.series->set_thread_safe(true);
             new_direct_ctx = std::make_unique<DirectWriteContext>();
@@ -1787,6 +1837,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
                     *error_out = "The selected Y field could not be subscribed.";
                 return false;
             }
+            sub->set_field_time_source(new_y_extractor_id, se.time_source);
             if (se.x_field_path != AXIS_SOURCE_TIME)
             {
                 new_x_extractor_id = sub->add_field(se.x_field_path);
@@ -1796,6 +1847,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
                         *error_out = "The selected X field could not be subscribed.";
                     return false;
                 }
+                sub->set_field_time_source(new_x_extractor_id, se.time_source);
             }
 
             disable_thread_safe = true;
@@ -1863,6 +1915,7 @@ void SubplotManager::reset_slot_axis_config(SlotEntry& se)
     se.x_field_path = AXIS_SOURCE_TIME;
     se.y_field_path.clear();
     se.buffer_depth = 10000;
+    se.time_source  = TimeSource::Receive;
 }
 
 void SubplotManager::update_slot_labels(SlotEntry& se)

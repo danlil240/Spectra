@@ -167,6 +167,26 @@ TEST(ParseArgs, EmptyArgv)
     EXPECT_EQ(cfg.layout, LayoutMode::Default);
 }
 
+TEST(ParseArgs, SimTimeFlag)
+{
+    {
+        std::vector<std::string> args = {"spectra-ros"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        auto cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_FALSE(cfg.use_sim_time);
+    }
+    {
+        std::vector<std::string> args = {"spectra-ros", "--sim-time", "--rows", "2"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        auto cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_TRUE(err.empty());
+        EXPECT_TRUE(cfg.use_sim_time);
+        EXPECT_EQ(cfg.subplot_rows, 2);
+    }
+}
+
 TEST(ParseArgs, HelpFlag)
 {
     std::vector<std::string> args = {"spectra-ros", "--help"};

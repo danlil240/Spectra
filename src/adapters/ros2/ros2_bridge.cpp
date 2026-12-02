@@ -1,5 +1,6 @@
 #include "ros2_bridge.hpp"
 
+#include <chrono>
 #include <cstdlib>
 
 namespace spectra::adapters::ros2
@@ -46,8 +47,16 @@ bool Ros2Bridge::init(const std::string& node_name,
 
     rclcpp::NodeOptions opts;
     opts.automatically_declare_parameters_from_overrides(true);
+    if (use_sim_time_requested_)
+        opts.append_parameter_override("use_sim_time", true);
 
     node_ = std::make_shared<rclcpp::Node>(node_name_, node_namespace_, opts);
+
+    // use_sim_time is declared by the node's time source; make sure it exists and
+    // read the effective value (it may also have come from --ros-args).
+    if (!node_->has_parameter("use_sim_time"))
+        node_->declare_parameter<bool>("use_sim_time", false);
+    use_sim_time_ = node_->get_parameter("use_sim_time").as_bool();
 
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
     executor_->add_node(node_);
@@ -159,6 +168,20 @@ void Ros2Bridge::set_state(BridgeState s)
     state_.store(s, std::memory_order_release);
     if (state_cb_)
         state_cb_(s);
+}
+
+int64_t Ros2Bridge::now_ns() const
+{
+    if (node_)
+        return node_->get_clock()->now().nanoseconds();
+    return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                    std::chrono::system_clock::now().time_since_epoch())
+                                    .count());
+}
+
+double Ros2Bridge::now_seconds() const
+{
+    return static_cast<double>(now_ns()) * 1e-9;
 }
 
 int Ros2Bridge::domain_id() const

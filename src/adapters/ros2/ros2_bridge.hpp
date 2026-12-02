@@ -14,6 +14,7 @@
 //   bridge.shutdown();                         // stops thread, destroys node
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -57,6 +58,11 @@ class Ros2Bridge
               int                argc           = 0,
               char**             argv           = nullptr);
 
+    // Run the node on simulated time (the use_sim_time parameter): its clock then
+    // follows /clock.  Call before init(); has no effect on a node that exists.
+    // The parameter can also come from the command line (--ros-args -p use_sim_time:=true).
+    void set_use_sim_time(bool enabled) { use_sim_time_requested_ = enabled; }
+
     // Launch the background spin thread.  Must call init() first.
     // Returns false if already spinning or not yet initialised.
     bool start_spin();
@@ -85,6 +91,15 @@ class Ros2Bridge
     // Returns the executor.  nullptr if not initialised.
     rclcpp::executors::SingleThreadedExecutor* executor() const { return executor_.get(); }
 
+    // True when the node's use_sim_time parameter is set.  False before init().
+    bool use_sim_time() const { return use_sim_time_; }
+
+    // "Now" on the node clock, in seconds / nanoseconds.  This is the time base of
+    // the plots (ROS time: system time normally, /clock under use_sim_time).  Falls
+    // back to the system clock before init().
+    double  now_seconds() const;
+    int64_t now_ns() const;
+
     const std::string& node_name() const { return node_name_; }
     const std::string& node_namespace() const { return node_namespace_; }
     int                domain_id() const;
@@ -108,6 +123,9 @@ class Ros2Bridge
     std::thread              spin_thread_;
     std::atomic<BridgeState> state_{BridgeState::Uninitialized};
     std::atomic<bool>        stop_requested_{false};
+
+    bool use_sim_time_requested_{false};
+    bool use_sim_time_{false};
 
     StateCallback state_cb_;
 };

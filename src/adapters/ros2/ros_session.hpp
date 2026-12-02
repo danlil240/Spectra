@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "axis_mode.hpp"
+#include "ros_time_source.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -73,6 +74,10 @@ struct SubscriptionEntry
 
     // Whether auto-scroll is paused for this plot.
     bool scroll_paused{false};
+
+    // Which clock places this plot's samples on the X axis.  Sessions written
+    // before this field existed load as Receive.
+    TimeSource time_source{TimeSource::Receive};
 
     // Slot-level axis behavior and optional custom-axis field selections.
     AxisMode    axis_mode{AxisMode::TimeSeries};

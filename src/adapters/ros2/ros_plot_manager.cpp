@@ -263,9 +263,9 @@ void RosPlotManager::poll()
     // hot path lock-free.  entries_ must not be mutated concurrently with
     // poll(); this contract is documented in the header (render thread only).
 
-    // Wall-clock "now" for all plots this frame (seconds since epoch).
-    const double wall_now =
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    // "Now" for all plots this frame: the node clock, the same clock the
+    // subscribers stamp received samples with (seconds since epoch, or sim time).
+    const double wall_now = bridge_.now_seconds();
 
     for (auto& entry : entries_)
     {

@@ -74,7 +74,29 @@ struct Px4AppConfig
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 
 // ---------------------------------------------------------------------------
-// AutoPlotField — one field within an auto-plot group.
+// SeriesKey — identity of a plotted field: topic, instance and field path.
+// "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// ---------------------------------------------------------------------------
+
+struct SeriesKey
+{
+    std::string topic;
+    std::string field;
+    int         array_idx{-1};
+    uint8_t     multi_id{0};
+
+    std::string path() const
+    {
+        return array_idx >= 0 ? field + "[" + std::to_string(array_idx) + "]" : field;
+    }
+    bool operator==(const SeriesKey& o) const
+    {
+        return multi_id == o.multi_id && topic == o.topic && path() == o.path();
+    }
+};
+
+// ---------------------------------------------------------------------------
+// AutoPlotField — one field within a subplot group.
 // ---------------------------------------------------------------------------
 
 struct AutoPlotField
@@ -85,20 +107,31 @@ struct AutoPlotField
     uint8_t     multi_id{0};
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
+    bool        live{false};   // samples come from the plot manager's live feed
 
     std::vector<double> times;
     std::vector<float>  values;
+
+    SeriesKey key() const { return {topic, field, array_idx, multi_id}; }
 };
 
 // ---------------------------------------------------------------------------
-// AutoPlotGroup — a logical group of related fields shown in one subplot.
+// SubplotGroup — the fields shown in one subplot.  Auto Plot presets, fields
+// added by double-click / drop and live fields are all groups; the shell
+// draws exactly the groups it holds.
 // ---------------------------------------------------------------------------
 
-struct AutoPlotGroup
+struct SubplotGroup
 {
     std::string                title;
     std::string                ylabel;
     std::vector<AutoPlotField> fields;
+
+    // Title / labels / grid are applied when the group is created or its field
+    // list changes (style_dirty), not every frame, so edits made to the axes
+    // afterwards survive.
+    bool                 style_dirty{true};
+    const spectra::Axes* styled_axes{nullptr};
 };
 
 // ---------------------------------------------------------------------------
@@ -210,10 +243,14 @@ class Px4AppShell
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
-    // Auto-plot interesting fields from the loaded ULog (flight-review style).
+    // Append the flight-review style preset groups for the loaded ULog to the
+    // active figure, skipping fields that are already plotted.  Existing
+    // groups (including manual ones) are never removed.  Opening a log runs
+    // it only when the figure has no groups yet.
     void auto_plot_ulog();
 
-    // Close all auto-generated and manually added plots.
+    // Remove every group (auto-generated and manually added) from the active
+    // figure.  Series the shell did not create are left alone.
     void close_all_plots();
 
     // Subplot grid {rows, cols} used for `num_groups` auto-plot groups.  Four
@@ -278,15 +315,24 @@ class Px4AppShell
 #endif
 
    private:
-    // The plots shown in one figure: its fields plus the auto-plot groups.
+    // A series the shell created, so only it is updated or removed.
+    struct OwnedSeries
+    {
+        SeriesKey        key;
+        spectra::Series* series{nullptr};
+    };
+
+    // The plots shown in one figure: its subplot groups and the manager that
+    // feeds them.
     struct FigurePlots
     {
         spectra::FigureId                   id{spectra::INVALID_FIGURE_ID};
         spectra::Figure*                    figure{nullptr};
         bool                                primary{false};   // the canvas figure
         Px4PlotManager                      mgr;
-        std::vector<AutoPlotGroup>          auto_groups;
-        bool                                auto_active{false};
+        std::vector<SubplotGroup>           groups;
+        std::vector<OwnedSeries>            owned;
+        bool                                placeholder_styled{false};
         std::optional<spectra::LinkGroupId> link_group;   // X link of the auto-plot axes
         uint64_t                            last_revision{static_cast<uint64_t>(-1)};
     };
@@ -303,9 +349,13 @@ class Px4AppShell
     bool open_ulog_with_dialog();
     void sync_canvas_figure(bool force = false);
     void sync_figure(FigurePlots& fp, bool force);
-    void sync_auto_plot_figure(FigurePlots& fp);
-    void reload_auto_groups(FigurePlots& fp);
-    void sync_manual_plot_figure(FigurePlots& fp, bool force);
+    void sync_groups(FigurePlots& fp, bool force);
+    void reload_groups(FigurePlots& fp);
+    // Fields added straight to the plot manager (live panel, tests) become
+    // groups of their own.
+    void adopt_manager_fields(FigurePlots& fp);
+    bool is_live_field(const PlotField& pf) const;
+    static bool has_key(const FigurePlots& fp, const SeriesKey& key);
     void rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
     void unlink_axes(FigurePlots& fp);
     void apply_axis_links(FigurePlots& fp);

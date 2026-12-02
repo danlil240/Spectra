@@ -239,7 +239,7 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                    [this]()
                {
                    const FigurePlots& fp = active_plots();
-                   return fp.auto_active || fp.mgr.field_count() > 0;
+                   return !fp.groups.empty() || fp.mgr.field_count() > 0;
                }});
 
     auto& view = bar.menu("View");

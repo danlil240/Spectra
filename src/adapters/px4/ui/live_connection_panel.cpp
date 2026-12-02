@@ -176,7 +176,10 @@ void LiveConnectionPanel::draw_status()
 {
 #ifdef SPECTRA_USE_IMGUI
     auto state = bridge_.state();
-    ImGui::Text("State: %s", bridge_state_name(state));
+    if (state == BridgeState::Listening)
+        ImGui::Text("Listening on :%u â no packets", static_cast<unsigned>(bridge_.port()));
+    else
+        ImGui::Text("State: %s", bridge_state_name(state));
     ImGui::Text("Messages: %lu", static_cast<unsigned long>(bridge_.total_messages()));
     ImGui::Text("Rate: %.1f msg/s", bridge_.message_rate());
 

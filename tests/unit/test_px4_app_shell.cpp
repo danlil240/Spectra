@@ -357,7 +357,9 @@ TEST(Px4AppShellTest, AsyncOpenLoadsFieldsAndAutoPlots)
 {
     const std::string path = write_four_group_ulog("async_open");
 
-    Px4AppShell shell(Px4AppConfig{});
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 1000, .height = 640});
+    shell.set_canvas_figure(&fig);
     ASSERT_TRUE(shell.open_ulog(path));
     EXPECT_TRUE(shell.loading());
     EXPECT_NE(shell.load_status_text().find("Loading"), std::string::npos);
@@ -366,7 +368,7 @@ TEST(Px4AppShellTest, AsyncOpenLoadsFieldsAndAutoPlots)
     EXPECT_TRUE(shell.load_status_text().empty());
     EXPECT_TRUE(shell.reader().is_open());
     EXPECT_FALSE(shell.plot_manager().available_topics().empty());
-    EXPECT_GT(shell.plot_manager().field_count(), 0u);   // auto-plot ran
+    EXPECT_EQ(fig.axes().size(), 4u);   // auto-plot ran
 
     std::remove(path.c_str());
 }
@@ -916,6 +918,7 @@ TEST(Px4AppShellTest, OpeningUlogRecordsAndPersistsRecentFile)
 
     // Re-opening from the list promotes it; an entry whose file is gone is dropped.
     ASSERT_TRUE(shell.open_recent(ulog_a));
+    ASSERT_TRUE(pump_until_loaded(shell));
     EXPECT_EQ(shell.recent_files().entries()[0], stored_form(ulog_a));
     std::remove(ulog_b.c_str());
     EXPECT_FALSE(shell.open_recent(ulog_b));
@@ -1116,6 +1119,7 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
 
     EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
     EXPECT_EQ(chooser_calls, 1);
+    ASSERT_TRUE(pump_until_loaded(shell));
     EXPECT_TRUE(shell.reader().is_open());
 
     EXPECT_FALSE(shell.shutdown_requested());

@@ -197,7 +197,7 @@ struct ULogParameterDefault
     bool    is_float{true};
     float   system_float{0.0f};
     int32_t system_int{0};
-    bool    has_system{false};    // bit 0 of default_types
+    bool    has_system{false};   // bit 0 of default_types
     float   airframe_float{0.0f};
     int32_t airframe_int{0};
     bool    has_airframe{false};   // bit 1 of default_types
@@ -386,9 +386,9 @@ class ULogReader
     std::vector<ULogLogMessage>  log_messages_;
 
     std::unordered_map<std::string, ULogParameterDefault> parameter_defaults_;
-    uint64_t last_data_timestamp_us_{0};
+    uint64_t                                              last_data_timestamp_us_{0};
 
-    bool       open_{false};
+    bool        open_{false};
     uint64_t    generation_{0};
     std::string last_error_;
 };

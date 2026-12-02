@@ -247,12 +247,17 @@ void ULogFilePanel::draw_topic_tree()
     auto topics = plot_mgr_->available_topics();
 
     bool any_shown = false;
-    for (auto& topic : topics)
+    for (auto& topic_key : topics)
     {
+        // Instances of multi-instance topics are listed as "name[N]".
+        const auto&       split    = Px4PlotManager::split_topic_key(topic_key);
+        const std::string topic    = split.first;
+        const uint8_t     multi_id = split.second;
+
         // Apply filter.
         if (!filter.empty())
         {
-            std::string lower_topic = topic;
+            std::string lower_topic = topic_key;
             std::transform(lower_topic.begin(), lower_topic.end(), lower_topic.begin(), ::tolower);
             if (lower_topic.find(filter) == std::string::npos)
                 continue;
@@ -260,37 +265,36 @@ void ULogFilePanel::draw_topic_tree()
         any_shown = true;
 
         // Get row count for this topic.
-        auto*  ts    = reader_.data_for(topic);
+        auto*  ts    = reader_.data_for(topic, multi_id);
         size_t count = ts ? ts->rows.size() : 0;
 
-        const std::string label = std::format("{} ({})", topic, count);
+        const std::string label = std::format("{} ({})", topic_key, count);
 
         const bool open = ImGui::TreeNode(label.c_str());
         // Drag a whole topic onto a plot to add all its fields.
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
-            const Px4FieldDragPayload payload = make_field_drag_payload(topic, {});
+            const Px4FieldDragPayload payload =
+                make_field_drag_payload(topic, {}, -1, false, multi_id);
             ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
-            ImGui::Text("%s (all fields)", topic.c_str());
+            ImGui::Text("%s (all fields)", topic_key.c_str());
             ImGui::EndDragDropSource();
         }
         if (open)
         {
-            auto fields = plot_mgr_->topic_fields(topic);
+            auto fields = plot_mgr_->topic_fields(topic, multi_id);
             for (auto& field : fields)
             {
-                const FieldKey     key        = parse_field_key(field);
-                const std::string& field_name = key.name;
-                const int          array_idx  = key.array_idx;
-
+                // `field` is the full path ("q[2]", "pos.x"): the plot manager
+                // resolves paths directly, so no array index is split off.
                 const bool clicked =
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
                     const Px4FieldDragPayload payload =
-                        make_field_drag_payload(topic, field_name, array_idx);
+                        make_field_drag_payload(topic, field, -1, false, multi_id);
                     ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
-                    ImGui::Text("%s.%s", topic.c_str(), field.c_str());
+                    ImGui::Text("%s.%s", topic_key.c_str(), field.c_str());
                     ImGui::EndDragDropSource();
                 }
                 if (clicked)
@@ -298,9 +302,9 @@ void ULogFilePanel::draw_topic_tree()
                     if (ImGui::IsMouseDoubleClicked(0))
                     {
                         if (field_cb_)
-                            field_cb_(topic, field_name, array_idx);
+                            field_cb_(topic, field, -1, multi_id);
                         else
-                            plot_mgr_->add_field(topic, field_name, array_idx);
+                            plot_mgr_->add_field(topic, field, -1, multi_id);
                     }
                 }
             }

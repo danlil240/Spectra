@@ -308,56 +308,6 @@ std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_field(
     return {std::move(times), std::move(values)};
 }
 
-std::pair<std::vector<double>, std::vector<double>> ULogTimeSeries::extract_field_double(
-    const std::string& field_name) const
-{
-    if (!format)
-        return {};
-
-    const ULogField* target = nullptr;
-    for (auto& f : format->fields)
-    {
-        if (f.name == field_name)
-        {
-            target = &f;
-            break;
-        }
-    }
-    if (!target)
-        return {};
-
-    std::vector<double> times;
-    std::vector<double> values;
-    times.reserve(rows.size());
-    values.reserve(rows.size());
-
-    for (auto& row : rows)
-    {
-        times.push_back(static_cast<double>(row.timestamp_us) * 1e-6);
-
-        switch (target->base_type)
-        {
-            case ULogFieldType::Float:
-                values.push_back(row.field_at<float>(target->offset));
-                break;
-            case ULogFieldType::Double:
-                values.push_back(row.field_at<double>(target->offset));
-                break;
-            case ULogFieldType::Int32:
-                values.push_back(row.field_at<int32_t>(target->offset));
-                break;
-            case ULogFieldType::UInt32:
-                values.push_back(row.field_at<uint32_t>(target->offset));
-                break;
-            default:
-                values.push_back(0.0);
-                break;
-        }
-    }
-
-    return {std::move(times), std::move(values)};
-}
-
 std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_array_element(
     const std::string& field_name,
     int                index) const

@@ -237,9 +237,9 @@ TEST_F(Px4UlogSortingTest, TopicTreeOrder)
     EXPECT_EQ(plot_mgr_.available_topics(),
               (std::vector<std::string>{"battery_status", "sensor_combined", "vehicle_attitude"}));
     EXPECT_EQ(plot_mgr_.topic_fields("vehicle_attitude"),
-              (std::vector<std::string>{"timestamp", "q[0]", "q[1]", "q[2]", "q[3]"}));
+              (std::vector<std::string>{"q[0]", "q[1]", "q[2]", "q[3]"}));
     EXPECT_EQ(plot_mgr_.topic_fields("sensor_combined"),
-              (std::vector<std::string>{"timestamp", "gyro_rad[0]", "gyro_rad[1]", "gyro_rad[2]"}));
+              (std::vector<std::string>{"gyro_rad[0]", "gyro_rad[1]", "gyro_rad[2]"}));
 }
 
 // Clicking the Parameters headers re-sorts the rows the panel draws.

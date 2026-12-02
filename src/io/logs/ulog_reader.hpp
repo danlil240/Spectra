@@ -140,10 +140,6 @@ struct ULogTimeSeries
     std::pair<std::vector<float>, std::vector<float>> extract_field(
         const std::string& field_name) const;
 
-    // Extract a named field as doubles for higher precision.
-    std::pair<std::vector<double>, std::vector<double>> extract_field_double(
-        const std::string& field_name) const;
-
     // Extract an array field element (e.g. "q[0]" from float[4] q).
     std::pair<std::vector<float>, std::vector<float>> extract_array_element(
         const std::string& field_name,

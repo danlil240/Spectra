@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <span>
 #include <system_error>
 
 namespace spectra::adapters::px4
@@ -77,6 +78,23 @@ struct GroupDef
 
 // Minimum plot-area height per auto-plot row (see sync_auto_plot_figure).
 constexpr float kAutoPlotMinSubplotHeight = 80.0f;
+
+// Time vectors are double so boot-time stamps keep their precision; the
+// ChunkedLineSeries API is float-only, so that path narrows.
+std::vector<float> to_f32(const std::vector<double>& v)
+{
+    return std::vector<float>(v.begin(), v.end());
+}
+
+spectra::LineSeries& add_line(spectra::Axes&             ax,
+                              const std::vector<double>& times,
+                              const std::vector<float>&  values)
+{
+    auto& ls = ax.line();
+    ls.set_x(std::span<const double>(times));
+    ls.set_y(std::span<const float>(values));
+    return ls;
+}
 
 static const GroupDef k_auto_plot_groups[] = {
     {"Attitude (deg)",
@@ -246,10 +264,10 @@ bool Px4AppShell::init()
 
     // Wire field callback: add to the active figure's plot on double-click.
     file_panel_->set_field_callback(
-        [this](const std::string& topic, const std::string& field, int array_idx)
+        [this](const std::string& topic, const std::string& field, int array_idx, uint8_t multi_id)
         {
             // Same path as a drop: on an auto-plot it joins the first subplot.
-            drop_field(make_field_drag_payload(topic, field, array_idx));
+            drop_field(make_field_drag_payload(topic, field, array_idx, false, multi_id));
         });
 
     // Load the recent-files list before the launch file is pushed onto it.
@@ -619,18 +637,15 @@ void Px4AppShell::auto_plot_ulog()
             if (!topic_exists(fdef.topic))
                 continue;
 
-            // Verify the field exists in this topic.
-            const auto  fields    = fp.mgr.topic_fields(fdef.topic);
-            std::string field_key = fdef.array_idx >= 0 ? std::string(fdef.field) + "["
-                                                              + std::to_string(fdef.array_idx) + "]"
-                                                        : std::string(fdef.field);
-            bool        found = std::find(fields.begin(), fields.end(), field_key) != fields.end();
-            if (!found)
-                continue;
-
-            // Load data directly from reader.
-            auto* ts = reader_.data_for(fdef.topic, fdef.multi_id);
-            if (!ts)
+            // Extract the field; skip it when the log does not have it.
+            std::vector<double> times;
+            std::vector<float>  values;
+            if (!fp.mgr.extract_ulog_field(fdef.topic,
+                                           fdef.field,
+                                           fdef.array_idx,
+                                           fdef.multi_id,
+                                           times,
+                                           values))
                 continue;
 
             AutoPlotField apf;
@@ -645,18 +660,8 @@ void Px4AppShell::auto_plot_ulog()
                                                  + std::to_string(fdef.array_idx) + "]"
                                            : std::string(fdef.topic) + "." + fdef.field);
 
-            if (fdef.array_idx >= 0)
-            {
-                auto [times, values] = ts->extract_array_element(fdef.field, fdef.array_idx);
-                apf.times            = std::move(times);
-                apf.values           = std::move(values);
-            }
-            else
-            {
-                auto [times, values] = ts->extract_field(fdef.field);
-                apf.times            = std::move(times);
-                apf.values           = std::move(values);
-            }
+            apf.times  = std::move(times);
+            apf.values = std::move(values);
 
             if (!apf.times.empty())
                 group.fields.push_back(std::move(apf));
@@ -679,13 +684,15 @@ void Px4AppShell::reload_auto_groups(FigurePlots& fp)
         std::vector<AutoPlotField> kept;
         for (auto& apf : group.fields)
         {
-            const auto* ts = reader_.data_for(apf.topic, apf.multi_id);
-            if (!ts)
-                continue;
-            auto [times, values] = apf.array_idx >= 0
-                                       ? ts->extract_array_element(apf.field, apf.array_idx)
-                                       : ts->extract_field(apf.field);
-            if (times.empty())
+            std::vector<double> times;
+            std::vector<float>  values;
+            if (!fp.mgr.extract_ulog_field(apf.topic,
+                                           apf.field,
+                                           apf.array_idx,
+                                           apf.multi_id,
+                                           times,
+                                           values)
+                || times.empty())
                 continue;
             apf.times  = std::move(times);
             apf.values = std::move(values);
@@ -794,9 +801,9 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
     }
     else
     {
-        for (const auto& k : fp->mgr.topic_fields(topic))
-            if (k != "timestamp")
-                keys.push_back(parse_field_key(k));
+        // topic_fields() lists full paths ("q[2]", "pos.x"); they plot as-is.
+        for (const auto& k : fp->mgr.topic_fields(topic, payload.multi_id))
+            keys.push_back({k, -1});
     }
     if (keys.empty())
         return false;
@@ -810,8 +817,7 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
             axes_index >= 0 && static_cast<size_t>(axes_index) < fp->auto_groups.size()
                 ? static_cast<size_t>(axes_index)
                 : 0;
-        const auto* ts = reader_.data_for(topic, payload.multi_id);
-        if (!ts)
+        if (!reader_.data_for(topic, payload.multi_id))
             return false;
         auto& group = fp->auto_groups[gi];
         bool  added = false;
@@ -824,9 +830,15 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
             apf.multi_id  = payload.multi_id;
             apf.label     = topic + "." + k.name
                         + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : "");
-            auto [times, values] = k.array_idx >= 0 ? ts->extract_array_element(k.name, k.array_idx)
-                                                    : ts->extract_field(k.name);
-            if (times.empty())
+            std::vector<double> times;
+            std::vector<float>  values;
+            if (!fp->mgr.extract_ulog_field(topic,
+                                            k.name,
+                                            k.array_idx,
+                                            payload.multi_id,
+                                            times,
+                                            values)
+                || times.empty())
                 continue;
             apf.times  = std::move(times);
             apf.values = std::move(values);
@@ -1051,7 +1063,7 @@ void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
                 if (cfg_.use_chunked)
                 {
                     auto& cs = ax.chunked_line();
-                    cs.set_data(f.times, f.values);
+                    cs.set_data(to_f32(f.times), f.values);
                     cs.label(f.label);
                     cs.enable_lod(true);
                     if (cfg_.chunked_memory_budget > 0)
@@ -1059,7 +1071,7 @@ void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
                 }
                 else
                 {
-                    auto& ls = ax.line(f.times, f.values);
+                    auto& ls = add_line(ax, f.times, f.values);
                     ls.label(f.label);
                 }
             }
@@ -1075,7 +1087,7 @@ void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
                 auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(sptr);
                 if (chunked)
                 {
-                    chunked->set_data(f.times, f.values);
+                    chunked->set_data(to_f32(f.times), f.values);
                     chunked->label(f.label);
                     continue;
                 }
@@ -1086,12 +1098,12 @@ void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
                     ax.clear_series();
                     for (const auto& rf : group.fields)
                     {
-                        auto& ls = ax.line(rf.times, rf.values);
+                        auto& ls = add_line(ax, rf.times, rf.values);
                         ls.label(rf.label);
                     }
                     break;
                 }
-                line->set_x(f.times);
+                line->set_x(std::span<const double>(f.times));
                 line->set_y(f.values);
                 line->label(f.label);
             }
@@ -1150,7 +1162,7 @@ void Px4AppShell::sync_manual_plot_figure(FigurePlots& fp, bool force)
             if (cfg_.use_chunked)
             {
                 auto& cs = ax.chunked_line();
-                cs.set_data(field.times, field.values);
+                cs.set_data(to_f32(field.times), field.values);
                 cs.label(field.label);
                 cs.enable_lod(true);
                 cs.visible(field.visible);
@@ -1159,7 +1171,7 @@ void Px4AppShell::sync_manual_plot_figure(FigurePlots& fp, bool force)
             }
             else
             {
-                auto& ls = ax.line(field.times, field.values);
+                auto& ls = add_line(ax, field.times, field.values);
                 ls.label(field.label);
                 ls.visible(field.visible);
             }
@@ -1176,7 +1188,7 @@ void Px4AppShell::sync_manual_plot_figure(FigurePlots& fp, bool force)
             auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(sptr);
             if (chunked)
             {
-                chunked->set_data(field.times, field.values);
+                chunked->set_data(to_f32(field.times), field.values);
                 chunked->label(field.label);
                 chunked->visible(field.visible);
                 continue;
@@ -1188,14 +1200,14 @@ void Px4AppShell::sync_manual_plot_figure(FigurePlots& fp, bool force)
                 ax.clear_series();
                 for (const auto& rebuild_field : fp.mgr.fields())
                 {
-                    auto& ls = ax.line(rebuild_field.times, rebuild_field.values);
+                    auto& ls = add_line(ax, rebuild_field.times, rebuild_field.values);
                     ls.label(rebuild_field.label);
                     ls.visible(rebuild_field.visible);
                 }
                 break;
             }
 
-            line->set_x(field.times);
+            line->set_x(std::span<const double>(field.times));
             line->set_y(field.values);
             line->label(field.label);
             line->visible(field.visible);

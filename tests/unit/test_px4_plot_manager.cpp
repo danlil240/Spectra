@@ -6,89 +6,17 @@
 #include <gtest/gtest.h>
 
 #include "px4_plot_manager.hpp"
+#include "ulog_builder.hpp"
 #include "ulog_reader.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
 
 using namespace spectra::adapters::px4;
-
-// ---------------------------------------------------------------------------
-// Reusable ULog builder (same as in test_ulog_reader.cpp).
-// ---------------------------------------------------------------------------
-
-class ULogBuilder
-{
-   public:
-    ULogBuilder()
-    {
-        static constexpr uint8_t magic[] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35};
-        buf_.insert(buf_.end(), magic, magic + sizeof(magic));
-        buf_.push_back(1);
-        write_u64(1000);
-    }
-
-    void add_format(const std::string& content)
-    {
-        add_message('F',
-                    reinterpret_cast<const uint8_t*>(content.data()),
-                    static_cast<uint16_t>(content.size()));
-    }
-
-    void add_subscription(uint8_t multi_id, uint16_t msg_id, const std::string& name)
-    {
-        std::vector<uint8_t> payload;
-        payload.push_back(multi_id);
-        uint8_t id_bytes[2];
-        std::memcpy(id_bytes, &msg_id, 2);
-        payload.insert(payload.end(), id_bytes, id_bytes + 2);
-        payload.insert(payload.end(), name.begin(), name.end());
-        add_message('A', payload.data(), static_cast<uint16_t>(payload.size()));
-    }
-
-    void add_data(uint16_t msg_id, uint64_t timestamp, const uint8_t* fields, size_t field_len)
-    {
-        std::vector<uint8_t> payload;
-        uint8_t              id_bytes[2];
-        std::memcpy(id_bytes, &msg_id, 2);
-        payload.insert(payload.end(), id_bytes, id_bytes + 2);
-        uint8_t ts_bytes[8];
-        std::memcpy(ts_bytes, &timestamp, 8);
-        payload.insert(payload.end(), ts_bytes, ts_bytes + 8);
-        payload.insert(payload.end(), fields, fields + field_len);
-        add_message('D', payload.data(), static_cast<uint16_t>(payload.size()));
-    }
-
-    std::string write_to_file(const std::string& path) const
-    {
-        std::ofstream ofs(path, std::ios::binary);
-        ofs.write(reinterpret_cast<const char*>(buf_.data()),
-                  static_cast<std::streamsize>(buf_.size()));
-        return path;
-    }
-
-   private:
-    void add_message(uint8_t type, const uint8_t* payload, uint16_t len)
-    {
-        uint8_t hdr[3];
-        std::memcpy(hdr, &len, 2);
-        hdr[2] = type;
-        buf_.insert(buf_.end(), hdr, hdr + 3);
-        buf_.insert(buf_.end(), payload, payload + len);
-    }
-
-    void write_u64(uint64_t v)
-    {
-        uint8_t bytes[8];
-        std::memcpy(bytes, &v, 8);
-        buf_.insert(buf_.end(), bytes, bytes + 8);
-    }
-
-    std::vector<uint8_t> buf_;
-};
 
 static std::string temp_path(const std::string& name)
 {
@@ -178,8 +106,10 @@ TEST(Px4PlotManagerTest, LoadULogAndExtractData)
     EXPECT_EQ(topics[0], "test_topic");
 
     // Available fields.
+    // The per-message timestamp is the time axis, not a field.
     auto fields = mgr.topic_fields("test_topic");
-    ASSERT_GE(fields.size(), 2u);   // timestamp + value
+    ASSERT_EQ(fields.size(), 1u);
+    EXPECT_EQ(fields[0], "value");
 
     // Add field and check data.
     size_t idx = mgr.add_field("test_topic", "value");
@@ -190,6 +120,167 @@ TEST(Px4PlotManagerTest, LoadULogAndExtractData)
     EXPECT_FLOAT_EQ(pf.values[1], 84.0f);
 
     std::remove(path.c_str());
+}
+
+namespace
+{
+
+template <typename T>
+void put(std::vector<uint8_t>& p, T v)
+{
+    uint8_t b[sizeof(T)];
+    std::memcpy(b, &v, sizeof(T));
+    p.insert(p.end(), b, b + sizeof(T));
+}
+
+void add_row(ULogBuilder& b, uint16_t msg_id, uint64_t ts, const std::vector<uint8_t>& payload)
+{
+    b.add_data(msg_id, ts, payload.data(), payload.size());
+}
+
+}   // namespace
+
+TEST(Px4PlotManagerTest, MultiInstanceTopicsListAndPlot)
+{
+    ULogBuilder b;
+    b.add_format("multi:uint64_t timestamp;float v");
+    b.add_subscription(0, 1, "multi");
+    b.add_subscription(1, 2, "multi");
+    for (int i = 0; i < 3; ++i)
+    {
+        std::vector<uint8_t> p0, p1;
+        put(p0, static_cast<float>(i));
+        put(p1, static_cast<float>(100 + i));
+        add_row(b, 1, 1000000 + static_cast<uint64_t>(i) * 1000, p0);
+        add_row(b, 2, 1000000 + static_cast<uint64_t>(i) * 1000, p1);
+    }
+    const std::string path = b.write_to_file(temp_path("multi"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    EXPECT_EQ(mgr.available_topics(), (std::vector<std::string>{"multi", "multi[1]"}));
+    EXPECT_EQ(Px4PlotManager::split_topic_key("multi[1]"),
+              (std::pair<std::string, uint8_t>{"multi", 1}));
+    EXPECT_EQ(Px4PlotManager::split_topic_key("multi"),
+              (std::pair<std::string, uint8_t>{"multi", 0}));
+    EXPECT_EQ(mgr.topic_fields("multi", 0), (std::vector<std::string>{"v"}));
+    EXPECT_EQ(mgr.topic_fields("multi", 1), (std::vector<std::string>{"v"}));
+
+    const size_t i0 = mgr.add_field("multi", "v", -1, 0);
+    const size_t i1 = mgr.add_field("multi", "v", -1, 1);
+    ASSERT_NE(i0, i1);
+    ASSERT_EQ(mgr.fields()[i0].values.size(), 3u);
+    ASSERT_EQ(mgr.fields()[i1].values.size(), 3u);
+    EXPECT_FLOAT_EQ(mgr.fields()[i0].values[2], 2.0f);
+    EXPECT_FLOAT_EQ(mgr.fields()[i1].values[2], 102.0f);
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4PlotManagerTest, IntegerArrayElementPlotsRealValues)
+{
+    ULogBuilder b;
+    b.add_format("arr:uint64_t timestamp;uint16_t[4] w");
+    b.add_subscription(0, 1, "arr");
+    for (uint16_t i = 0; i < 3; ++i)
+    {
+        std::vector<uint8_t> p;
+        for (uint16_t k = 0; k < 4; ++k)
+            put<uint16_t>(p, static_cast<uint16_t>(k * 100 + i));
+        add_row(b, 1, 1000000 + static_cast<uint64_t>(i) * 1000, p);
+    }
+    const std::string path = b.write_to_file(temp_path("u16arr"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    EXPECT_EQ(mgr.topic_fields("arr"), (std::vector<std::string>{"w[0]", "w[1]", "w[2]", "w[3]"}));
+    const size_t idx = mgr.add_field("arr", "w", 2);
+    ASSERT_EQ(mgr.fields()[idx].values.size(), 3u);
+    EXPECT_FLOAT_EQ(mgr.fields()[idx].values[0], 200.0f);
+    EXPECT_FLOAT_EQ(mgr.fields()[idx].values[2], 202.0f);
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4PlotManagerTest, NestedFieldReachableByFlattenedPath)
+{
+    ULogBuilder b;
+    b.add_format("inner:float a;float b");
+    b.add_format("outer:uint64_t timestamp;inner pos;float z");
+    b.add_subscription(0, 1, "outer");
+    for (int i = 0; i < 3; ++i)
+    {
+        std::vector<uint8_t> p;
+        put(p, 1.0f + static_cast<float>(i));    // pos.a
+        put(p, 10.0f + static_cast<float>(i));   // pos.b
+        put(p, 0.5f);                            // z
+        add_row(b, 1, 1000000 + static_cast<uint64_t>(i) * 1000, p);
+    }
+    const std::string path = b.write_to_file(temp_path("nested"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    EXPECT_EQ(mgr.topic_fields("outer"), (std::vector<std::string>{"pos.a", "pos.b", "z"}));
+    const size_t idx = mgr.add_field("outer", "pos.b");
+    ASSERT_EQ(mgr.fields()[idx].values.size(), 3u);
+    EXPECT_FLOAT_EQ(mgr.fields()[idx].values[1], 11.0f);
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4PlotManagerTest, BootTimeStampsKeepMillisecondSpacing)
+{
+    // 2 h since boot, 1 ms apart: float seconds cannot resolve this.
+    constexpr uint64_t t0 = 7200ull * 1000000ull;
+    ULogBuilder        b;
+    b.add_format("fast:uint64_t timestamp;float v");
+    b.add_subscription(0, 1, "fast");
+    for (uint64_t i = 0; i < 50; ++i)
+    {
+        std::vector<uint8_t> p;
+        put(p, static_cast<float>(i));
+        add_row(b, 1, t0 + i * 1000, p);
+    }
+    const std::string path = b.write_to_file(temp_path("boot"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    const size_t idx = mgr.add_field("fast", "v");
+    const auto&  t   = mgr.fields()[idx].times;
+    ASSERT_EQ(t.size(), 50u);
+    for (size_t i = 1; i < t.size(); ++i)
+    {
+        ASSERT_GT(t[i], t[i - 1]);
+        EXPECT_NEAR(t[i] - t[i - 1], 1e-3, 1e-6);
+    }
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4PlotManagerTest, AddingSameFieldTwiceKeepsOneEntry)
+{
+    Px4PlotManager mgr;
+    const size_t   a = mgr.add_field("attitude", "roll");
+    const size_t   b = mgr.add_field("attitude", "roll");
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(mgr.field_count(), 1u);
+
+    // A different instance or array element is a different field.
+    EXPECT_NE(mgr.add_field("attitude", "roll", -1, 1), a);
+    EXPECT_NE(mgr.add_field("attitude", "q", 0), a);
+    EXPECT_EQ(mgr.field_count(), 3u);
 }
 
 TEST(Px4PlotManagerTest, Clear)

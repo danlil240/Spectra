@@ -82,8 +82,8 @@ struct AutoPlotField
     uint8_t     multi_id{0};
     std::string label;
 
-    std::vector<float> times;
-    std::vector<float> values;
+    std::vector<double> times;
+    std::vector<float>  values;
 };
 
 // ---------------------------------------------------------------------------

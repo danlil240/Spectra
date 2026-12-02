@@ -1119,7 +1119,35 @@ void SubplotManager::resume_scroll(int slot)
         return;
     auto& se = slots_[static_cast<size_t>(slot - 1)];
     if (se.axes && se.axis_mode == AxisMode::TimeSeries)
+    {
         se.axes->resume_follow();
+        rebuild_x_links();   // pause_scroll_alone() may have taken it out of the group
+    }
+}
+
+void SubplotManager::pause_scroll_alone(int slot)
+{
+    if (slot < 1 || slot > capacity())
+        return;
+    const auto& se = slots_[static_cast<size_t>(slot - 1)];
+    if (!se.axes || se.axis_mode != AxisMode::TimeSeries)
+        return;
+
+    // Leave the X-link group only while another slot is still following;
+    // otherwise the paused plots keep panning together.
+    bool other_following = false;
+    for (const auto& other : slots_)
+    {
+        if (&other != &se && other.axes && other.axis_mode == AxisMode::TimeSeries
+            && other.axes->is_presented_buffer_following())
+        {
+            other_following = true;
+            break;
+        }
+    }
+    if (other_following)
+        link_manager_->unlink(se.axes);
+    pause_scroll(slot);
 }
 
 bool SubplotManager::is_scroll_paused(int slot) const
@@ -1149,6 +1177,7 @@ void SubplotManager::resume_all_scroll()
         if (se.axes && se.axis_mode == AxisMode::TimeSeries)
             se.axes->resume_follow();
     }
+    rebuild_x_links();
 }
 
 size_t SubplotManager::total_memory_bytes() const

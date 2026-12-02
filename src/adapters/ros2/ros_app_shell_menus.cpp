@@ -165,7 +165,7 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         {},
         [this]() { return subplot_mgr_ && subplot_mgr_->rows() > 1; }));
     plots.add_separator();
-    plots.add({.label    = "Clear Active Plot",
+    plots.add({.label    = "Clear Selected Plot",
                .on_click = [this]() { run_command("ros.plot.clear_active"); }});
     plots.add({.label = "Clear All Plots", .on_click = [this]() { clear_plots(); }});
     plots.add_separator();

@@ -173,6 +173,14 @@ struct RosWorkspaceState
     }
 };
 
+// The plots a plot command (Clear, Fit, Live, Pause) acts on: the selected plot
+// when it is valid, otherwise every plot. Plot indices are 0-based (slot - 1).
+std::vector<int> target_plots(std::optional<int> selected, int plot_count);
+
+// How far a paused plot lags the clock: now minus the plot's right edge, both
+// in seconds on the X-axis scale. 0 while the plot is live.
+double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s);
+
 #ifdef SPECTRA_USE_IMGUI
 // Whether a key press may run a ROS command. Shortcuts with a modifier and
 // Escape always may; other single keys only while the Plot Area is focused and
@@ -419,6 +427,29 @@ class RosAppShell
     void reset_plot_display(int slot = -1);
     void restore_plot_autofit(int slot = -1);
     void remember_active_subplot(int slot);
+
+    // Plot selection. A click inside a plot selects it, Esc or a click on the
+    // empty Plot Area clears it; hover never changes it. Slots are 1-based.
+    void             select_plot_slot(int slot);
+    void             clear_plot_selection();
+    void             prune_plot_selection();   // drops a selection whose plot is gone
+    int              selected_slot();          // -1 when nothing is selected
+    std::vector<int> target_slots();           // slots the plot commands act on
+    std::string      target_label();           // "all plots" / "plot 2"
+    bool             slot_scrollable(int slot) const;
+    double           slot_seconds_behind(int slot) const;
+
+    // Pause / live on the target plots. Pausing the selected plot leaves the
+    // others scrolling; with no selection every plot pauses.
+    void begin_plot_drag(int slot);
+    void set_target_live(bool live);
+    void toggle_target_live();
+    void clear_target_data();
+    void autofit_target();
+
+    // Selection ring and a "PAUSED" chip on every paused plot (Plot Area window).
+    void draw_plot_selection_overlay();
+
     void begin_manual_y_tracking(int slot);
     void finish_manual_y_tracking(int slot);
 
@@ -531,6 +562,20 @@ class RosAppShell
     // Tracks previous ImGui mouse button state for edge detection.
     bool prev_mouse_left_  = false;
     bool prev_mouse_right_ = false;
+
+    // The selected plot (0-based index, see target_plots()); nullopt = all plots.
+    std::optional<int> selected_plot_;
+
+    // The current left-button gesture: where it began and whether it has become
+    // a drag. A press that never moves is a click and selects.
+    float press_x_             = 0.0f;
+    float press_y_             = 0.0f;
+    int   press_slot_          = -1;
+    bool  press_on_background_ = false;
+    bool  press_is_drag_       = false;
+    bool  plot_chip_hovered_   = false;   // the mouse is over a "PAUSED" chip
+    float plot_canvas_top_     = 0.0f;
+    float plot_canvas_bottom_  = 0.0f;
 
     // Track drag-start Y limits so manual zoom/pan disables live auto-fit only
     // when the user actually changed Y.

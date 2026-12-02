@@ -1130,6 +1130,25 @@ void RosAppShell::draw()
 #endif
 }
 
+std::vector<int> target_plots(std::optional<int> selected, int plot_count)
+{
+    if (selected.has_value() && *selected >= 0 && *selected < plot_count)
+        return {*selected};
+
+    std::vector<int> all;
+    for (int i = 0; i < plot_count; ++i)
+        all.push_back(i);
+    return all;
+}
+
+double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s)
+{
+    if (!paused)
+        return 0.0;
+    const double behind = now_rel_s - right_edge_s;
+    return (std::isfinite(behind) && behind > 0.0) ? behind : 0.0;
+}
+
 #ifdef SPECTRA_USE_IMGUI
 bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
                           bool                     text_input_active,
@@ -1248,35 +1267,7 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
     registry.register_command(
         "ros.live_pause",
         "Toggle Pause/Live",
-        [this]()
-        {
-            if (!subplot_mgr_)
-                return;
-            int slot = workspace_state_.active_subplot_idx;
-            if (slot >= 1 && slot <= subplot_mgr_->capacity())
-            {
-                if (subplot_mgr_->is_scroll_paused(slot))
-                    subplot_mgr_->resume_scroll(slot);
-                else
-                    subplot_mgr_->pause_scroll(slot);
-            }
-            else
-            {
-                bool any_live = false;
-                for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-                {
-                    if (subplot_mgr_->has_plot(s) && !subplot_mgr_->is_scroll_paused(s))
-                    {
-                        any_live = true;
-                        break;
-                    }
-                }
-                if (any_live)
-                    subplot_mgr_->pause_all_scroll();
-                else
-                    subplot_mgr_->resume_all_scroll();
-            }
-        },
+        [this]() { toggle_target_live(); },
         "Space",
         "Plot");
     registry.register_command(
@@ -1291,8 +1282,8 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Plot");
     registry.register_command(
         "ros.plot.autofit",
-        "Auto-Fit Y (Active Plot)",
-        [this]() { restore_plot_autofit(workspace_state_.active_subplot_idx); },
+        "Auto-Fit Y (Selected Plot or All)",
+        [this]() { autofit_target(); },
         "A",
         "Plot");
     registry.register_command(
@@ -1303,31 +1294,24 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Plot");
     registry.register_command(
         "ros.plot.toggle_grid",
-        "Toggle Grid (Active Plot)",
+        "Toggle Grid (Selected Plot or All)",
         [this]()
         {
             if (!subplot_mgr_)
                 return;
-            int s = workspace_state_.active_subplot_idx;
-            if (s < 1 || s > subplot_mgr_->capacity())
-                return;
-            auto* se = subplot_mgr_->slot_entry_pub(s);
-            if (se && se->axes)
-                se->axes->grid(!se->axes->grid_enabled());
+            for (const int s : target_slots())
+            {
+                auto* se = subplot_mgr_->slot_entry_pub(s);
+                if (se && se->axes)
+                    se->axes->grid(!se->axes->grid_enabled());
+            }
         },
         "G",
         "Plot");
     registry.register_command(
         "ros.plot.clear_active",
-        "Clear Active Plot",
-        [this]()
-        {
-            if (!subplot_mgr_)
-                return;
-            int s = workspace_state_.active_subplot_idx;
-            if (s >= 1 && s <= subplot_mgr_->capacity())
-                subplot_mgr_->clear_slot_data(s);
-        },
+        "Clear Plot (Selected Plot or All)",
+        [this]() { clear_target_data(); },
         "",
         "Plot");
     registry.register_command(
@@ -1346,6 +1330,7 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Cancel Plot Gesture",
         [this]()
         {
+            clear_plot_selection();
             input_handler_.on_key(256 /* KEY_ESCAPE */, 1 /* ACTION_PRESS */, 0);
             run_command("app.cancel");   // palette / window state
         },
@@ -1679,15 +1664,14 @@ void RosAppShell::draw_plot_area(bool* p_open)
             tb_state.pruning_enabled = subplot_mgr_->pruning_enabled();
             tb_state.prune_buffer_s  = static_cast<float>(subplot_mgr_->prune_buffer());
             tb_state.x_links_enabled = subplot_mgr_->x_links_enabled();
-            tb_state.active_slot =
-                (workspace_state_.active_subplot_idx >= 1
-                 && workspace_state_.active_subplot_idx <= subplot_mgr_->capacity())
-                    ? workspace_state_.active_subplot_idx
-                    : -1;
+            // The buttons act on the selected plot, or on all plots when none is.
+            prune_plot_selection();
+            tb_state.active_slot  = selected_slot();
+            tb_state.target_label = target_label();
 
             {
-                int active_slot = tb_state.active_slot;
-                if (active_slot >= 1 && active_slot <= subplot_mgr_->capacity())
+                const int active_slot = tb_state.active_slot;
+                if (active_slot >= 1)
                 {
                     const auto* se = subplot_mgr_->slot_entry_pub(active_slot);
                     if (se && se->axes)
@@ -1697,25 +1681,20 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         if (actual > 0.5f && actual < 86400.0f)
                             tb_state.time_window_s = actual;
                     }
-                    tb_state.live = !subplot_mgr_->is_scroll_paused(active_slot);
                 }
-                else
+                tb_state.live = true;
+                for (const int s : target_slots())
                 {
-                    tb_state.live = true;
-                    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+                    if (slot_scrollable(s) && subplot_mgr_->is_scroll_paused(s))
                     {
-                        if (subplot_mgr_->is_scroll_paused(s))
-                        {
-                            tb_state.live = false;
-                            break;
-                        }
+                        tb_state.live = false;
+                        break;
                     }
                 }
             }
 
-            const int          live_slot = tb_state.active_slot;
             PlotToolbarActions tb_actions;
-            tb_actions.set_time_window = [this, live_slot](float tw)
+            tb_actions.set_time_window = [this](float tw)
             {
                 const auto new_tw = static_cast<double>(tw);
                 subplot_mgr_->set_time_window(new_tw);
@@ -1733,31 +1712,9 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     se->axes->xlim(mid - new_tw * 0.5, mid + new_tw * 0.5);
                 }
             };
-            tb_actions.set_live = [this, live_slot](bool live)
-            {
-                if (live_slot >= 1 && live_slot <= subplot_mgr_->capacity())
-                {
-                    if (live)
-                        subplot_mgr_->resume_scroll(live_slot);
-                    else
-                        subplot_mgr_->pause_scroll(live_slot);
-                }
-                else if (live)
-                    subplot_mgr_->resume_all_scroll();
-                else
-                    subplot_mgr_->pause_all_scroll();
-            };
-            tb_actions.autofit    = [this, live_slot]() { restore_plot_autofit(live_slot); };
-            tb_actions.clear_plot = [this, live_slot]()
-            {
-                if (live_slot >= 1 && live_slot <= subplot_mgr_->capacity())
-                    subplot_mgr_->clear_slot_data(live_slot);
-                else
-                {
-                    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-                        subplot_mgr_->clear_slot_data(s);
-                }
-            };
+            tb_actions.set_live   = [this](bool live) { set_target_live(live); };
+            tb_actions.autofit    = [this]() { autofit_target(); };
+            tb_actions.clear_plot = [this]() { clear_target_data(); };
             tb_actions.add_subplot    = [this]() { subplot_mgr_->add_row(); };
             tb_actions.remove_subplot = [this]()
             {
@@ -1830,7 +1787,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 if (has && show_slot_header)
                 {
                     const auto& th       = spectra::ui::theme();
-                    const bool  selected = (workspace_state_.active_subplot_idx == s);
+                    const bool  selected = (selected_slot() == s);
                     ImGui::TextColored(
                         selected ? theme_to_imvec4(th.success) : theme_to_imvec4(th.accent),
                         "Plot %d",
@@ -2226,6 +2183,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
             draw_pending_plot_notes();
         }
 
+        plot_canvas_top_    = canvas_top;
+        plot_canvas_bottom_ = canvas_bottom;
+        draw_plot_selection_overlay();
+
         // Forward mouse/scroll events to the core InputHandler which provides
         // animated zoom, inertial pan, box zoom, undo, axis linking, and more.
         bridge_imgui_to_input_handler();
@@ -2477,6 +2438,124 @@ void RosAppShell::remember_active_subplot(int slot)
     workspace_state_.active_subplot_idx = slot;
 }
 
+void RosAppShell::select_plot_slot(int slot)
+{
+    if (!subplot_mgr_ || !subplot_mgr_->has_plot(slot))
+        return;
+    selected_plot_ = slot - 1;
+    remember_active_subplot(slot);
+}
+
+void RosAppShell::clear_plot_selection()
+{
+    selected_plot_.reset();
+}
+
+void RosAppShell::prune_plot_selection()
+{
+    if (selected_plot_.has_value()
+        && (!subplot_mgr_ || !subplot_mgr_->has_plot(*selected_plot_ + 1)))
+        selected_plot_.reset();
+}
+
+int RosAppShell::selected_slot()
+{
+    prune_plot_selection();
+    return selected_plot_.has_value() ? *selected_plot_ + 1 : -1;
+}
+
+std::vector<int> RosAppShell::target_slots()
+{
+    std::vector<int> slots;
+    if (!subplot_mgr_)
+        return slots;
+    prune_plot_selection();
+    for (const int index : target_plots(selected_plot_, subplot_mgr_->capacity()))
+        slots.push_back(index + 1);
+    return slots;
+}
+
+std::string RosAppShell::target_label()
+{
+    const int slot = selected_slot();
+    return slot >= 1 ? std::format("plot {}", slot) : std::string("all plots");
+}
+
+bool RosAppShell::slot_scrollable(int slot) const
+{
+    if (!subplot_mgr_ || !subplot_mgr_->has_plot(slot))
+        return false;
+    const auto* se = subplot_mgr_->slot_entry_pub(slot);
+    return se && se->axes && se->axis_mode == AxisMode::TimeSeries;
+}
+
+double RosAppShell::slot_seconds_behind(int slot) const
+{
+    if (!slot_scrollable(slot))
+        return 0.0;
+    const auto* se = subplot_mgr_->slot_entry_pub(slot);
+    return plot_seconds_behind(subplot_mgr_->is_scroll_paused(slot),
+                               subplot_mgr_->now_relative(),
+                               se->axes->x_limits().max);
+}
+
+void RosAppShell::begin_plot_drag(int slot)
+{
+    // Only the dragged plot stops following; the others keep scrolling.
+    if (subplot_mgr_ && slot_scrollable(slot))
+        subplot_mgr_->pause_scroll_alone(slot);
+}
+
+void RosAppShell::set_target_live(bool live)
+{
+    if (!subplot_mgr_)
+        return;
+    const bool one_plot = selected_slot() >= 1;
+    for (const int s : target_slots())
+    {
+        if (!slot_scrollable(s))
+            continue;
+        if (live)
+            subplot_mgr_->resume_scroll(s);
+        else if (one_plot)
+            subplot_mgr_->pause_scroll_alone(s);
+        else
+            subplot_mgr_->pause_scroll(s);
+    }
+}
+
+void RosAppShell::toggle_target_live()
+{
+    if (!subplot_mgr_)
+        return;
+    bool any_live = false;
+    for (const int s : target_slots())
+    {
+        if (slot_scrollable(s) && !subplot_mgr_->is_scroll_paused(s))
+        {
+            any_live = true;
+            break;
+        }
+    }
+    set_target_live(!any_live);
+}
+
+void RosAppShell::clear_target_data()
+{
+    if (!subplot_mgr_)
+        return;
+    for (const int s : target_slots())
+        subplot_mgr_->clear_slot_data(s);
+}
+
+void RosAppShell::autofit_target()
+{
+    if (!subplot_mgr_)
+        return;
+    for (const int s : target_slots())
+        subplot_mgr_->auto_fit_slot_y(s);
+}
+
 void RosAppShell::begin_manual_y_tracking(int slot)
 {
     tracked_manual_y_slot_  = -1;
@@ -2559,6 +2638,75 @@ void RosAppShell::reset_plot_display(int slot)
         plot_mgr_->set_time_window(default_window);
         plot_mgr_->resume_all_scroll();
     }
+}
+
+void RosAppShell::draw_plot_selection_overlay()
+{
+#ifdef SPECTRA_USE_IMGUI
+    plot_chip_hovered_ = false;
+    if (!subplot_mgr_)
+        return;
+
+    const auto&  th           = spectra::ui::theme();
+    ImDrawList*  dl           = ImGui::GetWindowDrawList();
+    const ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
+
+    // 2 px ring in the accent colour around the selected plot.
+    const int selected = selected_slot();
+    if (selected >= 1)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(selected);
+        if (se && se->axes)
+        {
+            const auto& vp = se->axes->viewport();
+            dl->AddRect(ImVec2(vp.x, vp.y),
+                        ImVec2(vp.x + vp.w, vp.y + vp.h),
+                        ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.accent)),
+                        0.0f,
+                        0,
+                        2.0f);
+        }
+    }
+
+    // "PAUSED · N s behind" chip in the top-right corner of every paused plot.
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        if (!slot_scrollable(s) || !subplot_mgr_->is_scroll_paused(s))
+            continue;
+        const auto* se = subplot_mgr_->slot_entry_pub(s);
+        const auto& vp = se->axes->viewport();
+
+        const std::string text    = std::format("PAUSED \xC2\xB7 {:.0f} s behind",
+                                             slot_seconds_behind(s));
+        const ImVec2      text_sz = ImGui::CalcTextSize(text.c_str());
+        const ImVec2      size(text_sz.x + 12.0f, text_sz.y + 6.0f);
+        const ImVec2      pos(std::max(vp.x, vp.x + vp.w - size.x - 8.0f), vp.y + 8.0f);
+
+        ImGui::PushID(s);
+        ImGui::SetCursorScreenPos(pos);
+        const bool clicked = ImGui::InvisibleButton("##resume_chip", size);
+        const bool hovered = ImGui::IsItemHovered();
+        dl->AddRectFilled(pos,
+                          ImVec2(pos.x + size.x, pos.y + size.y),
+                          ImGui::ColorConvertFloat4ToU32(
+                              theme_to_imvec4(hovered ? th.accent_hover : th.accent)),
+                          4.0f);
+        dl->AddText(ImVec2(pos.x + 6.0f, pos.y + 3.0f),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f)),
+                    text.c_str());
+        ImGui::PopID();
+
+        if (hovered)
+        {
+            plot_chip_hovered_ = true;
+            ImGui::SetTooltip("Click to resume live scrolling");
+        }
+        if (clicked)
+            subplot_mgr_->resume_scroll(s);
+    }
+
+    ImGui::SetCursorScreenPos(saved_cursor);
+#endif
 }
 
 void RosAppShell::bridge_imgui_to_input_handler()
@@ -2678,12 +2826,22 @@ void RosAppShell::bridge_imgui_to_input_handler()
     const bool left_down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     if (left_down && !prev_mouse_left_)
     {
-        // Press — pause auto-scroll so the user can inspect previous data,
-        // then forward to InputHandler for inertial pan with undo.
+        // Press — remember where it began and forward it to InputHandler for
+        // inertial pan with undo. Nothing pauses yet: the plot pauses when the
+        // press turns into a drag, and a press that never moves is a click.
         const int slot = hovered_slot;
-        if (slot > 0)
+        press_x_             = mx;
+        press_y_             = my;
+        press_slot_          = -1;
+        press_on_background_ = false;
+        press_is_drag_       = false;
+        if (plot_chip_hovered_)
         {
-            subplot_mgr_->pause_all_scroll();
+            // The "PAUSED" chip owns this press.
+        }
+        else if (slot > 0)
+        {
+            press_slot_ = slot;
             begin_manual_y_tracking(slot);
             sync_input_handler_slot(slot);
             input_handler_.on_mouse_button(BTN_LEFT,
@@ -2691,6 +2849,11 @@ void RosAppShell::bridge_imgui_to_input_handler()
                                            mods,
                                            static_cast<double>(mx),
                                            static_cast<double>(my));
+        }
+        else if (y_drag_slot <= 0 && plot_window_hovered && !ImGui::IsAnyItemHovered()
+                 && my >= plot_canvas_top_ && my <= plot_canvas_bottom_)
+        {
+            press_on_background_ = true;
         }
     }
     else if (!left_down && prev_mouse_left_)
@@ -2702,6 +2865,19 @@ void RosAppShell::bridge_imgui_to_input_handler()
                                        static_cast<double>(mx),
                                        static_cast<double>(my));
         finish_manual_y_tracking(-1);
+
+        // A click (no drag) selects the plot under it, or clears the selection
+        // on the empty Plot Area.
+        if (!press_is_drag_)
+        {
+            if (press_slot_ > 0)
+                select_plot_slot(press_slot_);
+            else if (press_on_background_)
+                clear_plot_selection();
+        }
+        press_slot_          = -1;
+        press_on_background_ = false;
+        press_is_drag_       = false;
     }
     prev_mouse_left_ = left_down;
 
@@ -2741,6 +2917,20 @@ void RosAppShell::bridge_imgui_to_input_handler()
         remember_active_subplot(interaction_slot);
         sync_input_handler_slot(interaction_slot);
     }
+
+    // The press became a drag: pause just that plot, before the pan moves it.
+    constexpr float DRAG_START_PX = 4.0f;
+    if (left_down && press_slot_ > 0 && !press_is_drag_)
+    {
+        const float dx = mx - press_x_;
+        const float dy = my - press_y_;
+        if (dx * dx + dy * dy > DRAG_START_PX * DRAG_START_PX)
+        {
+            press_is_drag_ = true;
+            begin_plot_drag(press_slot_);
+        }
+    }
+
     if (interaction_slot > 0 || prev_mouse_left_ || prev_mouse_right_)
     {
         input_handler_.on_mouse_move(static_cast<double>(mx), static_cast<double>(my));

@@ -526,6 +526,38 @@ TEST_F(SubplotManagerTest, PauseResumeValidSlot)
     EXPECT_FALSE(mgr.is_scroll_paused(1));
 }
 
+TEST_F(SubplotManagerTest, PauseScrollAloneLeavesTheOtherSlotsFollowing)
+{
+    SubplotManager mgr(bridge_, intr_, 3, 1);
+    mgr.pause_scroll_alone(2);
+    EXPECT_FALSE(mgr.is_scroll_paused(1));
+    EXPECT_TRUE(mgr.is_scroll_paused(2));
+    EXPECT_FALSE(mgr.is_scroll_paused(3));
+
+    mgr.resume_scroll(2);
+    EXPECT_FALSE(mgr.is_scroll_paused(2));
+}
+
+TEST_F(SubplotManagerTest, PauseScrollAloneInvalidSlotNoOp)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    EXPECT_NO_THROW(mgr.pause_scroll_alone(0));
+    EXPECT_NO_THROW(mgr.pause_scroll_alone(3));
+    EXPECT_FALSE(mgr.is_scroll_paused(1));
+    EXPECT_FALSE(mgr.is_scroll_paused(2));
+}
+
+TEST_F(SubplotManagerTest, NowRelativeTracksSetNow)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 0.0);   // no clock yet
+
+    mgr.set_now(1000.0);   // the first clock value becomes the shared origin
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 0.0);
+    mgr.set_now(1012.5);
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 12.5);
+}
+
 TEST_F(SubplotManagerTest, PauseAllScrollAllSlotsPaused)
 {
     SubplotManager mgr(bridge_, intr_, 3, 1);

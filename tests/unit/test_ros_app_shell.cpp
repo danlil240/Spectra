@@ -12,6 +12,10 @@
 // RosAppShell::init() / shutdown() / poll() are NOT called here (they need
 // a live ROS2 context). Those are covered by the manual integration checklist.
 
+#include <cmath>
+#include <optional>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #define private public
@@ -800,6 +804,230 @@ TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
 
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     EXPECT_EQ(shell.active_plot_count(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Suite: active-plot model (selection, per-plot pause)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// One Twist plot per slot, each on its own topic, so the slots link on X.
+bool add_test_plots(RosAppShell& shell, int count)
+{
+    static const char* const topics[] = {"/wo24/a", "/wo24/b", "/wo24/c"};
+    for (int slot = 1; slot <= count; ++slot)
+    {
+        auto h = shell.subplot_mgr_->add_plot(slot,
+                                              topics[slot - 1],
+                                              "linear.x",
+                                              "geometry_msgs/msg/Twist");
+        if (!h.valid())
+            return false;
+    }
+    return true;
+}
+
+bool slot_paused(RosAppShell& shell, int slot)
+{
+    return shell.subplot_mgr_->is_scroll_paused(slot);
+}
+
+}   // namespace
+
+TEST(RosPlotTargets, NoSelectionTargetsEveryPlot)
+{
+    EXPECT_EQ(target_plots(std::nullopt, 3), (std::vector<int>{0, 1, 2}));
+    EXPECT_TRUE(target_plots(std::nullopt, 0).empty());
+}
+
+TEST(RosPlotTargets, ValidSelectionTargetsThatPlot)
+{
+    EXPECT_EQ(target_plots(0, 3), (std::vector<int>{0}));
+    EXPECT_EQ(target_plots(2, 3), (std::vector<int>{2}));
+}
+
+TEST(RosPlotTargets, SelectionBeyondTheCountTargetsEveryPlot)
+{
+    EXPECT_EQ(target_plots(3, 3), (std::vector<int>{0, 1, 2}));
+    EXPECT_EQ(target_plots(7, 2), (std::vector<int>{0, 1}));
+    EXPECT_EQ(target_plots(-1, 2), (std::vector<int>{0, 1}));
+}
+
+TEST(RosPlotBehind, ZeroWhileLive)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(false, 100.0, 40.0), 0.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(false, 0.0, 0.0), 0.0);
+}
+
+TEST(RosPlotBehind, GrowsWithTheClockWhilePaused)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 100.0, 90.0), 10.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 105.0, 90.0), 15.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 130.0, 90.0), 40.0);
+}
+
+TEST(RosPlotBehind, NeverNegativeOrNotFinite)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 90.0, 100.0), 0.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, std::nan(""), 100.0), 0.0);
+}
+
+TEST(RosPlotSelection, HoverDoesNotSelect)
+{
+    RosAppShell shell(make_cfg("plot_hover"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.remember_active_subplot(2);   // what hovering a plot does
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{1, 2, 3}));
+    EXPECT_EQ(shell.target_label(), "all plots");
+}
+
+TEST(RosPlotSelection, ClickSelectsAndEscapeClears)
+{
+    RosAppShell shell(make_cfg("plot_select"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(2);
+    EXPECT_EQ(shell.selected_slot(), 2);
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{2}));
+    EXPECT_EQ(shell.target_label(), "plot 2");
+
+    shell.clear_plot_selection();
+    EXPECT_EQ(shell.selected_slot(), -1);
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{1, 2, 3}));
+}
+
+TEST(RosPlotSelection, RemovingTheSelectedPlotClearsTheSelection)
+{
+    RosAppShell shell(make_cfg("plot_remove"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(2);
+    ASSERT_EQ(shell.selected_slot(), 2);
+    ASSERT_TRUE(shell.subplot_mgr_->remove_plot(2));
+
+    EXPECT_EQ(shell.selected_slot(), -1);
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+    EXPECT_EQ(shell.target_label(), "all plots");
+
+    // A slot with no plot cannot be selected.
+    shell.select_plot_slot(2);
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+}
+
+TEST(RosPlotPause, DragStartPausesOnlyThatPlot)
+{
+    RosAppShell shell(make_cfg("plot_drag"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(2);
+    EXPECT_FALSE(slot_paused(shell, 1));
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    // The dragged plot left the X link group, so panning it cannot freeze the
+    // plots that are still scrolling.
+    auto&          links = shell.subplot_mgr_->link_manager();
+    spectra::Axes* a1    = shell.subplot_mgr_->slot_entry_pub(1)->axes;
+    spectra::Axes* a2    = shell.subplot_mgr_->slot_entry_pub(2)->axes;
+    spectra::Axes* a3    = shell.subplot_mgr_->slot_entry_pub(3)->axes;
+    EXPECT_TRUE(links.linked_peers(a2).empty());
+    ASSERT_EQ(links.linked_peers(a1).size(), 1u);
+    EXPECT_EQ(links.linked_peers(a1).front(), a3);
+}
+
+TEST(RosPlotPause, LiveWithNoSelectionResumesEveryPlot)
+{
+    RosAppShell shell(make_cfg("plot_live_all"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(1);
+    shell.begin_plot_drag(2);
+    ASSERT_TRUE(slot_paused(shell, 1));
+    ASSERT_TRUE(slot_paused(shell, 2));
+
+    shell.set_target_live(true);
+    EXPECT_FALSE(slot_paused(shell, 1));
+    EXPECT_FALSE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    // Resuming relinks the plots on X.
+    spectra::Axes* a1 = shell.subplot_mgr_->slot_entry_pub(1)->axes;
+    EXPECT_EQ(shell.subplot_mgr_->link_manager().linked_peers(a1).size(), 2u);
+}
+
+TEST(RosPlotPause, LiveWithASelectionLeavesTheOtherPausedPlotsPaused)
+{
+    RosAppShell shell(make_cfg("plot_live_one"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(2);
+    shell.begin_plot_drag(3);
+    shell.select_plot_slot(3);
+
+    shell.set_target_live(true);
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+}
+
+TEST(RosPlotPause, PauseWithASelectionPausesOnlyThatPlot)
+{
+    RosAppShell shell(make_cfg("plot_pause_one"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(1);
+    shell.set_target_live(false);
+    EXPECT_TRUE(slot_paused(shell, 1));
+    EXPECT_FALSE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    shell.clear_plot_selection();
+    shell.set_target_live(false);
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_TRUE(slot_paused(shell, 3));
+}
+
+TEST(RosPlotPause, ToggleFollowsTheTarget)
+{
+    RosAppShell shell(make_cfg("plot_toggle"));
+    init_shell_subplot_state(shell, 2, 1);
+    ASSERT_TRUE(add_test_plots(shell, 2));
+
+    shell.select_plot_slot(2);
+    shell.toggle_target_live();   // live -> paused
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 1));
+    shell.toggle_target_live();   // paused -> live
+    EXPECT_FALSE(slot_paused(shell, 2));
+}
+
+TEST(RosPlotPause, ClearAndFitActOnTheTarget)
+{
+    RosAppShell shell(make_cfg("plot_clear_fit"));
+    init_shell_subplot_state(shell, 2, 1);
+    ASSERT_TRUE(add_test_plots(shell, 2));
+
+    shell.subplot_mgr_->set_slot_ylim(1, -1.0, 1.0);
+    shell.subplot_mgr_->set_slot_ylim(2, -2.0, 2.0);
+
+    shell.select_plot_slot(2);
+    shell.autofit_target();
+    EXPECT_TRUE(shell.subplot_mgr_->slot_entry_pub(1)->manual_ylim.has_value());
+    EXPECT_FALSE(shell.subplot_mgr_->slot_entry_pub(2)->manual_ylim.has_value());
+
+    shell.clear_plot_selection();
+    shell.autofit_target();
+    EXPECT_FALSE(shell.subplot_mgr_->slot_entry_pub(1)->manual_ylim.has_value());
 }
 
 // ---------------------------------------------------------------------------

@@ -39,6 +39,7 @@ summarise the main changes rather than listing every commit.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.
 - `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
+- `spectra-ros`: Clear, Fit Y, Live and Pause act on the plot you last clicked (marked with an accent ring, named in the toolbar) instead of the last plot the mouse crossed, and on every plot when none is selected (Esc or a click on the empty Plot Area clears the selection). Dragging a plot pauses only that plot, not all of them, and each paused plot shows a "PAUSED · N s behind" chip that resumes it.
 
 ## [0.4.2] - 2026-11-27
 

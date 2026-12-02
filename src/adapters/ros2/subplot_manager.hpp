@@ -321,9 +321,21 @@ class SubplotManager
     void resume_scroll(int slot);
     bool is_scroll_paused(int slot) const;
 
+    // Pause one slot without freezing the others. Another following slot keeps
+    // scrolling: the paused slot leaves the X-link group, so panning or zooming
+    // it no longer moves its peers. Resuming any slot relinks the group.
+    void pause_scroll_alone(int slot);
+
     // Pause / resume all slots.
     void pause_all_scroll();
     void resume_all_scroll();
+
+    // The clock last given to set_now(), in seconds since the shared time
+    // origin (the scale of the X axes). 0 before the first set_now().
+    double now_relative() const
+    {
+        return explicit_now_s_.has_value() ? *explicit_now_s_ - shared_time_origin_ : 0.0;
+    }
 
     // When enabled (default), time-series subplots share X-axis limits.
     void set_x_links_enabled(bool enabled);

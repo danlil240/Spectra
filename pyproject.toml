@@ -70,6 +70,13 @@ cmake.args = [
     "-DSPECTRA_BUILD_TESTS=OFF",
     "-DSPECTRA_PYTHON_WHEEL=ON",
     "-DSPECTRA_RUNTIME_MODE=multiproc",
+    # The wheel ships only spectra-backend and spectra-window, which link
+    # neither adapter. Without these, a machine with ROS 2 sourced (or present
+    # under /opt/ros) pulls ament_cmake into the build, and that fails under
+    # pip's isolated build env, which replaces PYTHONPATH and hides
+    # ament_package.
+    "-DSPECTRA_USE_ROS2=OFF",
+    "-DSPECTRA_USE_PX4=OFF",
 ]
 # Python sources: python/spectra -> <site-packages>/spectra
 wheel.packages = ["python/spectra"]

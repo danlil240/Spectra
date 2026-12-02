@@ -102,6 +102,13 @@ struct RosAppConfig
     // Path to a .spectra-ros-session preset loaded at startup (before dock layout).
     std::string session_file;
 
+    // Start empty instead of restoring the autosave (`--no-restore`).  A
+    // `--session` file or `--topics` list also skips the autosave.
+    bool no_restore{false};
+
+    // Autosave file; empty = ros_autosave.session.json in the config directory.
+    std::string autosave_file;
+
     LayoutMode layout = LayoutMode::Default;
 
     double time_window_s = 30.0;
@@ -331,6 +338,18 @@ class RosAppShell
     void       apply_session(const RosSession& session);
     SaveResult save_session(const std::string& path);
     LoadResult load_session(const std::string& path);
+
+    // Autosave: the file written on clean exit and when the plot layout changes.
+    // It is separate from any session file the user loaded or saved.
+    const std::string& autosave_path() const { return autosave_path_; }
+    // Write the current state to the autosave file.  False when it cannot be written.
+    bool write_autosave();
+    // Frame hook: after AUTOSAVE_INTERVAL_S seconds, writes the autosave if the
+    // state differs from what was last written.
+    void autosave_tick(double dt_s);
+
+    static constexpr double AUTOSAVE_INTERVAL_S = 5.0;
+
     // Import plots/expressions from another session; keeps current layout.
     LoadResult merge_session(const std::string& path);
 
@@ -399,6 +418,8 @@ class RosAppShell
     void on_bag_opened(const std::string& path);
     void on_bag_closed();
     void apply_subscription_entry(const SubscriptionEntry& entry);
+    std::string plot_layout_signature() const;
+    void        restore_startup_session();
     void sync_playhead_to_panels(double playhead_sec);
     void wire_bag_time_clock();
     void handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
@@ -507,6 +528,10 @@ class RosAppShell
     bool                                 show_record_dialog_ = false;
 
     std::unique_ptr<RosSessionManager> session_mgr_;
+    std::string                        autosave_path_;
+    bool                               autosave_enabled_{false};   // set by init()
+    double                             autosave_elapsed_s_{0.0};
+    std::string                        autosave_signature_;
     std::unordered_set<std::string>    favorite_topics_;
     bool                               show_session_save_dialog_  = false;
     bool                               show_session_load_dialog_  = false;

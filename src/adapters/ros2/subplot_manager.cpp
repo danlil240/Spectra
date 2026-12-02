@@ -1436,6 +1436,57 @@ bool SubplotManager::remove_last_row()
     return true;
 }
 
+bool SubplotManager::set_grid_size(int rows, int cols)
+{
+    rows = std::max(rows, 1);
+    cols = std::max(cols, 1);
+    if (rows == rows_ && cols == cols_)
+        return true;
+    if (active_count() > 0)
+        return false;
+
+    if (cols == cols_)
+    {
+        while (rows_ < rows)
+            add_row();
+        while (rows_ > rows && remove_last_row())
+        {
+        }
+        return true;
+    }
+
+    // The column count changed: rebuild every axes of the (empty) grid.
+    for (auto& se : slots_)
+    {
+        if (se.axes)
+            link_manager_->unlink(se.axes);
+    }
+    slots_.clear();
+    figure_->axes_mut().clear();
+    figure_->all_axes_mut().clear();
+
+    rows_ = rows;
+    cols_ = cols;
+    figure_->set_grid(rows_, cols_);
+
+    const int n = rows_ * cols_;
+    for (int i = 1; i <= n; ++i)
+        figure_->subplot(rows_, cols_, i);
+
+    slots_.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i)
+    {
+        slots_.emplace_back();
+        slots_.back().slot = i + 1;
+        slots_.back().axes = figure_->axes()[static_cast<size_t>(i)].get();
+        slots_.back().axes->presented_buffer(static_cast<float>(scroll_window_s_));
+    }
+
+    apply_plot_theme();
+    rebuild_x_links();
+    return true;
+}
+
 void SubplotManager::compact()
 {
     // Collect active slot data in order.

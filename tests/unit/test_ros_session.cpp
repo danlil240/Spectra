@@ -670,12 +670,12 @@ TEST(DeserializeErrors, ValidVersion1)
     EXPECT_EQ(out.version, 1);
 }
 
-TEST(Serialize, WritesVersion2NestedSchema)
+TEST(Serialize, WritesCurrentVersionNestedSchema)
 {
     RosSession        s    = make_session();
     const std::string json = RosSessionManager::serialize(s);
 
-    EXPECT_NE(json.find("\"version\": 2"), std::string::npos);
+    EXPECT_NE(json.find("\"version\": 3"), std::string::npos);
     EXPECT_NE(json.find("\"scene\""), std::string::npos);
     EXPECT_NE(json.find("\"ui\""), std::string::npos);
     EXPECT_NE(json.find("\"fixed_frame\": \"world\""), std::string::npos);
@@ -688,7 +688,7 @@ TEST(Serialize, WritesVersion2NestedSchema)
     EXPECT_EQ(json.find("\"nav_rail_width\""), std::string::npos);
 }
 
-TEST(SessionMigration, Version1LoadSerializesToVersion2)
+TEST(SessionMigration, Version1LoadSerializesToCurrentVersion)
 {
     const std::string v1 = R"({
   "version": 1,
@@ -715,14 +715,14 @@ TEST(SessionMigration, Version1LoadSerializesToVersion2)
     ASSERT_EQ(loaded.displays.size(), 1u);
 
     const std::string v2_json = RosSessionManager::serialize(loaded);
-    EXPECT_NE(v2_json.find("\"version\": 2"), std::string::npos);
+    EXPECT_NE(v2_json.find("\"version\": 3"), std::string::npos);
     EXPECT_NE(v2_json.find("legacy_nav"), std::string::npos);
     EXPECT_NE(v2_json.find("/cmd_vel"), std::string::npos);
 
     RosSession  roundtrip;
     std::string err2;
     ASSERT_TRUE(RosSessionManager::deserialize(v2_json, roundtrip, err2)) << err2;
-    EXPECT_EQ(roundtrip.version, 2);
+    EXPECT_EQ(roundtrip.version, ros2::SESSION_FORMAT_VERSION);
     ASSERT_EQ(roundtrip.subscriptions.size(), 1u);
     ASSERT_EQ(roundtrip.displays.size(), 1u);
     EXPECT_EQ(roundtrip.fixed_frame, "map");
@@ -1231,7 +1231,7 @@ TEST(EdgeCases, MaxRecentConst)
 
 TEST(EdgeCases, FormatVersionConst)
 {
-    EXPECT_EQ(ros2::SESSION_FORMAT_VERSION, 2);
+    EXPECT_EQ(ros2::SESSION_FORMAT_VERSION, 3);
 }
 
 // ===========================================================================
@@ -1276,4 +1276,188 @@ TEST(SessionPresets, BringupPresetHasCmdVelPlots)
     ASSERT_TRUE(lr.ok) << lr.error;
     ASSERT_GE(lr.session.subscriptions.size(), 2u);
     EXPECT_EQ(lr.session.subscriptions[0].topic, "/cmd_vel");
+}
+
+// ===========================================================================
+// Suite: version 3 — grid, link-X, bag path, series style, manual Y limits
+// ===========================================================================
+
+TEST(SessionV3, PlotStateRoundTrips)
+{
+    RosSession s;
+    s.subplot_rows = 2;
+    s.subplot_cols = 2;
+    s.link_x       = false;
+    s.bag_path     = "/data/run_7";
+
+    SubscriptionEntry sub;
+    sub.topic             = "/imu";
+    sub.field_path        = "linear_acceleration.x";
+    sub.subplot_slot      = 3;
+    sub.y_manual          = true;
+    sub.y_min             = -2.5;
+    sub.y_max             = 7.25;
+    sub.style.has_color   = true;
+    sub.style.color       = {{0.25, 0.5, 0.75, 1.0}};
+    sub.style.width       = 4.0;
+    sub.style.visible     = false;
+    sub.style.label       = "accel x";
+    s.subscriptions.push_back(sub);
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(RosSessionManager::serialize(s), out, err)) << err;
+
+    EXPECT_EQ(out.version, ros2::SESSION_FORMAT_VERSION);
+    EXPECT_EQ(out.subplot_rows, 2);
+    EXPECT_EQ(out.subplot_cols, 2);
+    EXPECT_FALSE(out.link_x);
+    EXPECT_EQ(out.bag_path, "/data/run_7");
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    const auto& got = out.subscriptions[0];
+    EXPECT_EQ(got.subplot_slot, 3);
+    EXPECT_TRUE(got.y_manual);
+    EXPECT_DOUBLE_EQ(got.y_min, -2.5);
+    EXPECT_DOUBLE_EQ(got.y_max, 7.25);
+    EXPECT_TRUE(got.style.has_color);
+    EXPECT_DOUBLE_EQ(got.style.color[0], 0.25);
+    EXPECT_DOUBLE_EQ(got.style.color[1], 0.5);
+    EXPECT_DOUBLE_EQ(got.style.color[2], 0.75);
+    EXPECT_DOUBLE_EQ(got.style.color[3], 1.0);
+    EXPECT_DOUBLE_EQ(got.style.width, 4.0);
+    EXPECT_FALSE(got.style.visible);
+    EXPECT_EQ(got.style.label, "accel x");
+}
+
+TEST(SessionV3, AutoColourIsNotSaved)
+{
+    RosSession        s;
+    SubscriptionEntry sub;
+    sub.topic      = "/imu";
+    sub.field_path = "linear_acceleration.x";
+    s.subscriptions.push_back(sub);
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(RosSessionManager::serialize(s), out, err)) << err;
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    EXPECT_FALSE(out.subscriptions[0].style.has_color);
+    EXPECT_FALSE(out.subscriptions[0].y_manual);
+    EXPECT_TRUE(out.subscriptions[0].style.visible);
+}
+
+TEST(SessionV3, VersionTwoFileLoadsWithDefaults)
+{
+    const std::string json = R"({
+  "version": 2,
+  "subplot_rows": 2,
+  "subplot_cols": 1,
+  "subscriptions": [
+    {"topic":"/imu","field_path":"linear_acceleration.x","subplot_slot":2}
+  ]
+})";
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+    EXPECT_EQ(out.version, 2);
+    EXPECT_EQ(out.subplot_rows, 2);
+    EXPECT_TRUE(out.link_x);
+    EXPECT_TRUE(out.bag_path.empty());
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    const auto& sub = out.subscriptions[0];
+    EXPECT_FALSE(sub.y_manual);
+    EXPECT_FALSE(sub.style.has_color);
+    EXPECT_DOUBLE_EQ(sub.style.width, 0.0);
+    EXPECT_TRUE(sub.style.visible);
+    EXPECT_TRUE(sub.style.label.empty());
+}
+
+TEST(SessionV3, VersionOneFileLoadsWithDefaults)
+{
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(
+        R"({"version":1,"subscriptions":[{"topic":"/imu","field_path":"x","subplot_slot":1}]})",
+        out,
+        err))
+        << err;
+    EXPECT_TRUE(out.link_x);
+    EXPECT_TRUE(out.bag_path.empty());
+    ASSERT_EQ(out.subscriptions.size(), 1u);
+    EXPECT_FALSE(out.subscriptions[0].y_manual);
+    EXPECT_TRUE(out.subscriptions[0].style.visible);
+}
+
+// ===========================================================================
+// Suite: launch choice
+// ===========================================================================
+
+TEST(StartupSession, NoFlagsWithoutAutosaveStartsEmpty)
+{
+    EXPECT_FALSE(ros2::choose_startup_session("", false, "/cfg/auto.json", false).has_value());
+}
+
+TEST(StartupSession, NoFlagsWithAutosaveRestoresIt)
+{
+    const auto choice = ros2::choose_startup_session("", false, "/cfg/auto.json", true);
+    ASSERT_TRUE(choice.has_value());
+    EXPECT_EQ(*choice, "/cfg/auto.json");
+}
+
+TEST(StartupSession, SessionFlagWinsOverAutosave)
+{
+    const auto choice = ros2::choose_startup_session("/p/a.session", false, "/cfg/auto.json", true);
+    ASSERT_TRUE(choice.has_value());
+    EXPECT_EQ(*choice, "/p/a.session");
+}
+
+TEST(StartupSession, SessionFlagWinsWithoutAutosave)
+{
+    const auto choice =
+        ros2::choose_startup_session("/p/a.session", false, "/cfg/auto.json", false);
+    ASSERT_TRUE(choice.has_value());
+    EXPECT_EQ(*choice, "/p/a.session");
+}
+
+TEST(StartupSession, NoRestoreStartsEmptyEvenWithAutosave)
+{
+    EXPECT_FALSE(ros2::choose_startup_session("", true, "/cfg/auto.json", true).has_value());
+}
+
+TEST(StartupSession, SessionFlagStillLoadsWithNoRestore)
+{
+    const auto choice = ros2::choose_startup_session("/p/a.session", true, "/cfg/auto.json", true);
+    ASSERT_TRUE(choice.has_value());
+    EXPECT_EQ(*choice, "/p/a.session");
+}
+
+// ===========================================================================
+// Suite: write_session / read_session leave the recent list alone
+// ===========================================================================
+
+TEST_F(RecentFixture, WriteAndReadSessionHaveNoSideEffects)
+{
+    RosSessionManager mgr;
+    RosSession        s;
+    s.node_name = "quiet";
+
+    const std::string path = (std::filesystem::path(fake_home) / "quiet.session.json").string();
+    const SaveResult  sr   = mgr.write_session(s, path);
+    ASSERT_TRUE(sr.ok) << sr.error;
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_TRUE(mgr.last_path().empty());
+
+    const LoadResult lr = mgr.read_session(path);
+    ASSERT_TRUE(lr.ok) << lr.error;
+    EXPECT_EQ(lr.session.node_name, "quiet");
+    EXPECT_TRUE(mgr.last_path().empty());
+    EXPECT_TRUE(mgr.load_recent().empty());
+}
+
+TEST_F(RecentFixture, DefaultAutosavePathIsInTheConfigDirectory)
+{
+    const std::filesystem::path path(RosSessionManager::default_autosave_path());
+    EXPECT_EQ(path.filename().string(), "ros_autosave.session.json");
+    EXPECT_EQ(path.parent_path(), std::filesystem::path(fake_home));
 }

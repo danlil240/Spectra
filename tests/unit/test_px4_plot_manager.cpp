@@ -301,10 +301,204 @@ TEST(Px4PlotManagerTest, Clear)
 TEST(Px4PlotManagerTest, TimeWindow)
 {
     Px4PlotManager mgr;
-    EXPECT_DOUBLE_EQ(mgr.time_window(), 30.0);
+    EXPECT_DOUBLE_EQ(mgr.time_window(), 60.0);
 
     mgr.set_time_window(60.0);
     EXPECT_DOUBLE_EQ(mgr.time_window(), 60.0);
+}
+
+// ---------------------------------------------------------------------------
+// Live mode: a real Px4Bridge fed constructed frames with an injected clock
+// (no socket, no sleeping).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+uint16_t x25_crc(const uint8_t* d, size_t n, uint8_t extra)
+{
+    uint16_t crc = 0xFFFF;
+    auto     acc = [&crc](uint8_t b)
+    {
+        uint8_t t = static_cast<uint8_t>(b ^ (crc & 0xFF));
+        t         = static_cast<uint8_t>(t ^ (t << 4));
+        crc       = static_cast<uint16_t>((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4));
+    };
+    for (size_t i = 0; i < n; ++i)
+        acc(d[i]);
+    acc(extra);
+    return crc;
+}
+
+// MAVLink v1 ATTITUDE (id 30, CRC_EXTRA 39): time_boot_ms and roll.
+std::vector<uint8_t> attitude_frame(uint32_t time_boot_ms, float roll, uint8_t seq)
+{
+    std::vector<uint8_t> f(8 + 28, 0);
+    f[0] = 0xFE;
+    f[1] = 28;
+    f[2] = seq;
+    f[3] = 1;    // sysid
+    f[4] = 1;    // compid
+    f[5] = 30;   // msg id
+    std::memcpy(f.data() + 6, &time_boot_ms, sizeof(time_boot_ms));
+    std::memcpy(f.data() + 10, &roll, sizeof(roll));
+    const uint16_t crc = x25_crc(f.data() + 1, 5 + 28, 39);
+    f[6 + 28]          = static_cast<uint8_t>(crc & 0xFF);
+    f[7 + 28]          = static_cast<uint8_t>(crc >> 8);
+    return f;
+}
+
+struct LiveRig
+{
+    double         now{0.0};
+    Px4Bridge      bridge;
+    Px4PlotManager mgr;
+    uint32_t       next{0};   // index of the next frame
+
+    LiveRig()
+    {
+        bridge.set_clock([this]() { return now; });
+        bridge.begin_listening();
+        mgr.set_bridge(&bridge);
+    }
+
+    // `count` frames at 1 kHz; the vehicle clock started at 100 s.  poll() runs
+    // every 50 frames, like the frames of a UI.
+    void run(uint32_t count)
+    {
+        const uint32_t end = next + count;
+        for (; next < end; ++next)
+        {
+            now = 0.001 * next;
+            auto frame =
+                attitude_frame(100000 + next, static_cast<float>(next), static_cast<uint8_t>(next));
+            bridge.process_datagram(frame.data(), frame.size());
+            if (next % 1000 == 999)
+                bridge.tick();
+            if (next % 50 == 49)
+                mgr.poll();
+        }
+        mgr.poll();
+    }
+};
+
+}   // namespace
+
+TEST(Px4PlotManagerLive, XIsMonotonicOnOneTimeBaseAndDoesNotShift)
+{
+    LiveRig rig;
+    rig.mgr.set_time_window(60.0);
+    const size_t idx = rig.mgr.add_live_field("ATTITUDE", "roll");
+
+    rig.run(5000);
+    const std::vector<double> first = rig.mgr.fields()[idx].times;
+    ASSERT_EQ(first.size(), 5000u);
+    EXPECT_NEAR(first.front(), 0.0, 1e-9);
+    EXPECT_NEAR(first.back() - first.front(), 4.999, 1e-6);
+    for (size_t i = 1; i < first.size(); ++i)
+        ASSERT_GT(first[i], first[i - 1]);
+
+    // Another 5000 messages: nothing that is still held has moved, and the
+    // 1000-message ring wrapped many times meanwhile.
+    rig.run(5000);
+    const auto& f = rig.mgr.fields()[idx];
+    ASSERT_EQ(f.times.size(), 10000u);
+    for (size_t i = 0; i < first.size(); ++i)
+        ASSERT_EQ(f.times[i], first[i]) << "sample " << i;
+    EXPECT_FLOAT_EQ(f.values.back(), 9999.0f);
+}
+
+TEST(Px4PlotManagerLive, HistoryIsTrimmedToTheWindow)
+{
+    LiveRig rig;
+    rig.mgr.set_time_window(3.0);
+    const size_t idx = rig.mgr.add_live_field("ATTITUDE", "roll");
+
+    rig.run(5000);
+    rig.run(5000);
+    const auto& f = rig.mgr.fields()[idx];
+    ASSERT_FALSE(f.times.empty());
+    EXPECT_LE(f.times.size(), 3002u);
+    EXPECT_GE(f.times.size(), 3000u);
+    EXPECT_GE(f.times.front(), f.times.back() - 3.0 - 1e-9);
+    EXPECT_EQ(f.times.size(), f.values.size());
+
+    // A kept sample keeps the X it had when it arrived.
+    for (size_t i = 0; i < f.times.size(); ++i)
+    {
+        const double expected = 0.001 * (f.values[i]);   // roll was set to the frame index
+        ASSERT_NEAR(f.times[i], expected, 1e-6);
+    }
+
+    // The consumer's pending samples never exceed the window either.
+    LiveDelta d;
+    ASSERT_TRUE(rig.mgr.take_live_delta(idx, d));
+    EXPECT_LE(d.times.size(), 3002u);
+    EXPECT_TRUE(d.trim);
+    EXPECT_NEAR(d.keep_from, f.times.back() - 3.0, 1e-9);
+}
+
+TEST(Px4PlotManagerLive, PollWithoutNewMessagesTouchesNothing)
+{
+    LiveRig      rig;
+    const size_t idx = rig.mgr.add_live_field("ATTITUDE", "roll");
+    rig.run(200);
+
+    LiveDelta d;
+    ASSERT_TRUE(rig.mgr.take_live_delta(idx, d));
+    EXPECT_EQ(d.times.size(), 200u);
+
+    const uint64_t revision = rig.mgr.revision();
+    const uint64_t appended = rig.mgr.live_samples_appended();
+    rig.mgr.poll();
+    rig.mgr.poll();
+    EXPECT_EQ(rig.mgr.revision(), revision);
+    EXPECT_EQ(rig.mgr.live_samples_appended(), appended);
+
+    ASSERT_TRUE(rig.mgr.take_live_delta(idx, d));
+    EXPECT_TRUE(d.times.empty());
+    EXPECT_FALSE(d.trim);
+
+    // New messages deliver exactly the new samples.
+    rig.run(10);
+    EXPECT_GT(rig.mgr.revision(), revision);
+    EXPECT_EQ(rig.mgr.live_samples_appended(), appended + 10);
+    ASSERT_TRUE(rig.mgr.take_live_delta(idx, d));
+    EXPECT_EQ(d.times.size(), 10u);
+    EXPECT_EQ(d.values.size(), 10u);
+}
+
+TEST(Px4PlotManagerLive, FieldAddedLaterBackfillsAndFieldsShareOneDrain)
+{
+    LiveRig      rig;
+    const size_t a = rig.mgr.add_live_field("ATTITUDE", "roll");
+    rig.run(300);
+
+    // Added after the data arrived: it starts from the history the ring holds.
+    const size_t b = rig.mgr.add_live_field("ATTITUDE", "time_boot_ms");
+    EXPECT_EQ(rig.mgr.add_live_field("ATTITUDE", "roll"), a);   // no duplicate
+    rig.mgr.poll();
+    EXPECT_EQ(rig.mgr.fields()[a].times.size(), 300u);
+    EXPECT_EQ(rig.mgr.fields()[b].times.size(), 300u);   // the ring holds the last 1000
+
+    rig.run(50);
+    EXPECT_EQ(rig.mgr.fields()[a].times.size(), 350u);
+    EXPECT_EQ(rig.mgr.fields()[b].times.size(), 350u);
+
+    double lo = 0.0;
+    double hi = 0.0;
+    ASSERT_TRUE(rig.mgr.live_x_extent(lo, hi));
+    EXPECT_NEAR(lo, 0.0, 1e-9);
+    EXPECT_NEAR(hi, 0.349, 1e-6);
+}
+
+TEST(Px4PlotManagerLive, PollWithoutABridgeIsANoOp)
+{
+    Px4PlotManager mgr;
+    mgr.add_live_field("ATTITUDE", "roll");
+    const uint64_t revision = mgr.revision();
+    mgr.poll();
+    EXPECT_EQ(mgr.revision(), revision);
 }
 
 // ---------------------------------------------------------------------------

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <memory>
@@ -197,7 +198,7 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
         "  --connect           Auto-connect to MAVLink on launch\n"
-        "  --window-s SEC      Time window for real-time plot (default 30)\n"
+        "  --window-s SEC      History window for real-time plots (default 60)\n"
         "  --chunked           Use chunked series (large logs, long live sessions)\n"
         "  --budget BYTES      Memory budget for chunked series (0 = unlimited)\n"
         "  --help              Show this help\n";
@@ -456,10 +457,9 @@ void Px4AppShell::poll()
     poll_load_job();
     refresh_figure_targets();
 
-    // Update live data if connected.
-    if (bridge_.is_receiving())
-        for (auto& fp : plots_)
-            fp->mgr.poll();
+    // Pull new live samples (a no-op without a bridge or new messages).
+    for (auto& fp : plots_)
+        fp->mgr.poll();
 
     sync_canvas_figure();
     refresh_recent_menu();
@@ -908,8 +908,11 @@ void Px4AppShell::adopt_manager_fields(FigurePlots& fp)
         f.multi_id  = pf.multi_id;
         f.label     = pf.label;
         f.live      = live;
-        f.times     = pf.times;
-        f.values    = pf.values;
+        if (!live)
+        {
+            f.times  = pf.times;
+            f.values = pf.values;
+        }
 
         SubplotGroup group;
         group.title  = pf.label;
@@ -1270,6 +1273,13 @@ void Px4AppShell::set_axis_link_manager(spectra::AxisLinkManager* mgr)
         apply_axis_links(*fp);
 }
 
+void Px4AppShell::set_follow_live(bool on)
+{
+    follow_live_ = on;
+    for (auto& fp : plots_)
+        fp->follow_valid = false;   // re-applied on the next sync
+}
+
 void Px4AppShell::set_link_x(bool on)
 {
     link_x_ = on;
@@ -1413,9 +1423,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         }
     }
 
-    const uint64_t revision         = fp.mgr.revision();
-    const bool     revision_changed = (revision != fp.last_revision);
-    const size_t   n                = fp.groups.size();
+    const uint64_t revision = fp.mgr.revision();
+    const size_t   n        = fp.groups.size();
 
     // Grid: keep existing axes (and any foreign series on them); only add or
     // trim at the end.
@@ -1466,6 +1475,36 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     }
     fp.placeholder_styled = false;
 
+    // Axes that show a live series.  If the user moved one of them since the
+    // follow logic last set its X range, follow-live switches itself off.
+    std::vector<char> axes_live(n, 0);
+    for (size_t i = 0; i < n; ++i)
+        for (const auto& f : fp.groups[i].fields)
+        {
+            if (!f.live)
+                continue;
+            const SeriesKey key = f.key();
+            const auto      it  = std::find_if(fp.owned.begin(),
+                                         fp.owned.end(),
+                                         [&](const OwnedSeries& o) { return o.key == key; });
+            if (it != fp.owned.end() && it->series && axes_hold(*axes_vec[i], it->series))
+                axes_live[i] = 1;
+        }
+    if (follow_live_ && fp.follow_valid)
+    {
+        const auto same = [](double a, double b)
+        { return std::abs(a - b) <= 1e-6 * std::max(1.0, std::abs(b)); };
+        for (size_t i = 0; i < n && follow_live_; ++i)
+        {
+            if (!axes_live[i])
+                continue;
+            const spectra::AxisLimits xl = axes_vec[i]->x_limits();
+            if (!same(xl.min, fp.follow_lo) || !same(xl.max, fp.follow_hi))
+                follow_live_ = false;
+        }
+    }
+    bool live_changed = false;   // a live series got new points or was (re)built
+
     for (size_t i = 0; i < n; ++i)
     {
         auto& group = fp.groups[i];
@@ -1496,26 +1535,32 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 s = nullptr;
             }
 
-            // Live samples come from the plot manager; logged ones are fixed
-            // until the log is reloaded (force).
-            const bool refresh = f.live && (revision_changed || force || !s);
-            if (refresh)
-            {
-                for (const auto& pf : fp.mgr.fields())
-                    if (SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == key)
+            // Live samples come from the plot manager (appended below); logged
+            // ones are fixed until the log is reloaded (force).
+            const PlotField* live_src = nullptr;
+            size_t           live_idx = 0;
+            if (f.live)
+                for (size_t k = 0; k < fp.mgr.field_count(); ++k)
+                {
+                    const PlotField& pf = fp.mgr.fields()[k];
+                    if (pf.live && SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == key)
                     {
-                        f.times  = pf.times;
-                        f.values = pf.values;
+                        live_src = &pf;
+                        live_idx = k;
                         break;
                     }
-            }
+                }
+            const std::vector<double>& src_times  = live_src ? live_src->times : f.times;
+            const std::vector<float>&  src_values = live_src ? live_src->values : f.values;
 
             if (!s)
             {
+                // First plotted: build from the whole history; what is pending
+                // is already in it.
                 if (cfg_.use_chunked)
                 {
                     auto& cs = ax.chunked_line();
-                    cs.set_data(to_f32(f.times), f.values);
+                    cs.set_data(to_f32(src_times), src_values);
                     cs.label(f.label);
                     cs.enable_lod(true);
                     if (cfg_.chunked_memory_budget > 0)
@@ -1524,7 +1569,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 }
                 else
                 {
-                    auto& ls = add_line(ax, f.times, f.values);
+                    auto& ls = add_line(ax, src_times, src_values);
                     ls.label(f.label);
                     s = &ls;
                 }
@@ -1532,9 +1577,43 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                     it->series = s;
                 else
                     fp.owned.push_back({key, s});
+                if (live_src)
+                {
+                    fp.mgr.discard_live_delta(live_idx);
+                    axes_live[i] = 1;
+                    live_changed = true;
+                }
                 changed = true;
             }
-            else if (refresh || force)
+            else if (live_src)
+            {
+                LiveDelta delta;
+                fp.mgr.take_live_delta(live_idx, delta);
+                if (force)
+                {
+                    // Full rebuild requested (the log or the plots changed).
+                    if (auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(s))
+                        chunked->set_data(to_f32(src_times), src_values);
+                    else if (auto* line = dynamic_cast<spectra::LineSeries*>(s))
+                    {
+                        line->set_x(std::span<const double>(src_times));
+                        line->set_y(src_values);
+                    }
+                    changed      = true;
+                    live_changed = true;
+                }
+                else if (!delta.times.empty())
+                {
+                    // Append the new points and trim the old: the view the user
+                    // set is left alone.
+                    for (size_t k = 0; k < delta.times.size(); ++k)
+                        s->append(delta.times[k], delta.values[k]);
+                    if (delta.trim)
+                        s->erase_before(delta.keep_from);
+                    live_changed = true;
+                }
+            }
+            else if (force)
             {
                 if (auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(s))
                     chunked->set_data(to_f32(f.times), f.values);
@@ -1547,9 +1626,31 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             }
         }
 
-        // Only auto-fit when data actually changed, so user zoom is preserved.
+        // Fit when a series was built or replaced, so user zoom is preserved
+        // while live points stream in.  Y stays on autoscale until the user
+        // sets its limits.
         if (changed)
             ax.auto_fit();
+    }
+
+    // Follow the newest sample: the live axes show the last time window (less
+    // while less data exists) with the newest point at the right edge.
+    if (follow_live_ && (live_changed || !fp.follow_valid))
+    {
+        double lo = 0.0;
+        double hi = 0.0;
+        if (fp.mgr.live_x_extent(lo, hi))
+        {
+            lo = std::max(lo, hi - fp.mgr.time_window());
+            if (hi - lo < 1.0)
+                lo = hi - 1.0;
+            for (size_t i = 0; i < n; ++i)
+                if (axes_live[i])
+                    axes_vec[i]->xlim(lo, hi);
+            fp.follow_lo    = lo;
+            fp.follow_hi    = hi;
+            fp.follow_valid = true;
+        }
     }
 
     fig->legend().visible = true;

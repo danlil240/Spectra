@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -57,6 +56,24 @@ struct PlotField
     // Data (filled by manager).
     std::vector<double> times;   // seconds; double keeps full precision for boot-time stamps
     std::vector<float>  values;
+
+    // Live fields only (add_live_field): `times`/`values` hold the history
+    // window; the same samples also wait in `pending_*` until the shell takes
+    // them (take_live_delta), so it appends instead of re-setting whole arrays.
+    bool                live{false};
+    uint64_t            live_cursor{0};   // bridge channel sequence already drained
+    std::vector<double> pending_times;
+    std::vector<float>  pending_values;
+    double              pending_keep_from{0.0};   // trim target for the series
+};
+
+// New live samples of one field since the last take_live_delta().
+struct LiveDelta
+{
+    std::vector<double> times;
+    std::vector<float>  values;
+    bool                trim{false};   // true: drop series points with x < keep_from
+    double              keep_from{0.0};
 };
 
 // ---------------------------------------------------------------------------
@@ -84,14 +101,42 @@ class Px4PlotManager
     // Real-time mode: set a Px4Bridge
     // ------------------------------------------------------------------
 
-    void             set_bridge(Px4Bridge* bridge) { bridge_ = bridge; }
+    void set_bridge(Px4Bridge* bridge)
+    {
+        bridge_ = bridge;
+        if (bridge_)
+            bridge_->set_history_window(time_window_s_);
+    }
     const Px4Bridge* bridge() const { return bridge_; }
 
-    // Poll the bridge for new data (call once per frame).
+    // Drain the messages that arrived since the last poll (a per-field channel
+    // cursor) and append the plotted live fields' new samples; samples older
+    // than the history window are dropped.  Does nothing, and leaves
+    // revision() alone, when nothing new arrived.  Call once per frame.
     void poll();
 
-    // Set the time window for real-time display (seconds).
-    void   set_time_window(double seconds) { time_window_s_ = seconds; }
+    // Hands the new samples of live field `index` to the caller (moved out,
+    // so each sample is delivered once).  False for a non-live field.
+    bool take_live_delta(size_t index, LiveDelta& out);
+
+    // Forgets the pending samples of field `index` (the caller just built its
+    // series from the full history).
+    void discard_live_delta(size_t index);
+
+    // X extent of the history held by the live fields; false when none has data.
+    bool live_x_extent(double& lo, double& hi) const;
+
+    // Samples appended to live fields since construction (tests, diagnostics).
+    uint64_t live_samples_appended() const { return live_samples_appended_; }
+
+    // History window of the live fields in seconds (default 60).  Also sets
+    // how long the bridge keeps messages per channel.
+    void set_time_window(double seconds)
+    {
+        time_window_s_ = seconds;
+        if (bridge_)
+            bridge_->set_history_window(seconds);
+    }
     double time_window() const { return time_window_s_; }
 
     // ------------------------------------------------------------------
@@ -153,18 +198,16 @@ class Px4PlotManager
    private:
     void bump_revision() { ++revision_; }
     void refresh_ulog_field(PlotField& f);
-    bool refresh_live_field(PlotField& f);
+    void append_live_samples(PlotField& f, const std::vector<TelemetryMessage>& msgs);
 
     const ULogReader*                    ulog_{nullptr};
     std::unique_ptr<logs::ULogLogReader> index_;   // field index over *ulog_
     Px4Bridge*                           bridge_{nullptr};
 
     std::vector<PlotField> fields_;
-    double                 time_window_s_{30.0};
+    double                 time_window_s_{60.0};
     uint64_t               revision_{0};
-
-    // Live mode: track last-seen timestamps per channel.
-    std::unordered_map<std::string, uint64_t> last_seen_ts_;
+    uint64_t               live_samples_appended_{0};
 };
 
 }   // namespace spectra::adapters::px4

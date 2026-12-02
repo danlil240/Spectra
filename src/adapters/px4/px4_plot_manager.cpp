@@ -58,7 +58,6 @@ void Px4PlotManager::clear()
     index_.reset();
     // The bridge stays attached: it belongs to the app shell, and dropping it
     // here would silence live plots after an unrelated failed ULog open.
-    last_seen_ts_.clear();
     bump_revision();
 }
 
@@ -68,15 +67,119 @@ void Px4PlotManager::clear()
 
 void Px4PlotManager::poll()
 {
-    if (!bridge_ || !bridge_->is_receiving())
+    if (!bridge_)
         return;
 
-    bool changed = false;
-    for (auto& f : fields_)
-        changed |= refresh_live_field(f);
+    // Fields on the same channel with the same cursor share one drain.
+    std::vector<TelemetryMessage> msgs;
+    std::vector<char>             done(fields_.size(), 0);
+    bool                          changed = false;
+    for (size_t i = 0; i < fields_.size(); ++i)
+    {
+        if (done[i] || !fields_[i].live)
+            continue;
+
+        const std::string topic  = fields_[i].topic;
+        const uint64_t    cursor = fields_[i].live_cursor;
+        uint64_t          next   = cursor;
+        msgs.clear();
+        bridge_->channel_read_since(topic, next, msgs);
+
+        for (size_t j = i; j < fields_.size(); ++j)
+        {
+            PlotField& f = fields_[j];
+            if (done[j] || !f.live || f.topic != topic || f.live_cursor != cursor)
+                continue;
+            done[j] = 1;
+            if (msgs.empty())
+                continue;
+            append_live_samples(f, msgs);
+            f.live_cursor = next;
+            changed       = true;
+        }
+    }
 
     if (changed)
         bump_revision();
+}
+
+void Px4PlotManager::append_live_samples(PlotField& f, const std::vector<TelemetryMessage>& msgs)
+{
+    size_t added = 0;
+    for (const auto& msg : msgs)
+    {
+        for (const auto& tf : msg.fields)
+        {
+            if (tf.name != f.field)
+                continue;
+            const float v = static_cast<float>(tf.value);
+            f.times.push_back(msg.time_s);
+            f.values.push_back(v);
+            f.pending_times.push_back(msg.time_s);
+            f.pending_values.push_back(v);
+            ++added;
+            break;
+        }
+    }
+    if (added == 0)
+        return;
+    live_samples_appended_ += added;
+
+    // Keep one history window: drop the samples older than the newest minus it.
+    const double cutoff = f.times.back() - time_window_s_;
+    const auto   first  = std::lower_bound(f.times.begin(), f.times.end(), cutoff);
+    const auto   drop   = static_cast<ptrdiff_t>(first - f.times.begin());
+    if (drop > 0)
+    {
+        f.times.erase(f.times.begin(), first);
+        f.values.erase(f.values.begin(), f.values.begin() + drop);
+    }
+    f.pending_keep_from = cutoff;
+
+    // Samples nobody took before they left the window are not worth delivering.
+    const auto pfirst = std::lower_bound(f.pending_times.begin(), f.pending_times.end(), cutoff);
+    const auto pdrop  = static_cast<ptrdiff_t>(pfirst - f.pending_times.begin());
+    if (pdrop > 0)
+    {
+        f.pending_times.erase(f.pending_times.begin(), pfirst);
+        f.pending_values.erase(f.pending_values.begin(), f.pending_values.begin() + pdrop);
+    }
+}
+
+bool Px4PlotManager::take_live_delta(size_t index, LiveDelta& out)
+{
+    if (index >= fields_.size() || !fields_[index].live)
+        return false;
+    PlotField& f = fields_[index];
+    out.times.clear();
+    out.values.clear();
+    out.times.swap(f.pending_times);
+    out.values.swap(f.pending_values);
+    out.trim      = !out.times.empty();
+    out.keep_from = f.pending_keep_from;
+    return true;
+}
+
+void Px4PlotManager::discard_live_delta(size_t index)
+{
+    if (index >= fields_.size())
+        return;
+    fields_[index].pending_times.clear();
+    fields_[index].pending_values.clear();
+}
+
+bool Px4PlotManager::live_x_extent(double& lo, double& hi) const
+{
+    bool any = false;
+    for (const auto& f : fields_)
+    {
+        if (!f.live || f.times.empty())
+            continue;
+        lo  = any ? std::min(lo, f.times.front()) : f.times.front();
+        hi  = any ? std::max(hi, f.times.back()) : f.times.back();
+        any = true;
+    }
+    return any;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,10 +225,15 @@ size_t Px4PlotManager::add_field(const std::string& topic,
 
 size_t Px4PlotManager::add_live_field(const std::string& channel, const std::string& field)
 {
+    for (size_t i = 0; i < fields_.size(); ++i)
+        if (fields_[i].live && fields_[i].topic == channel && fields_[i].field == field)
+            return i;
+
     PlotField pf;
     pf.topic = channel;
     pf.field = field;
     pf.label = channel + "." + field;
+    pf.live  = true;
 
     fields_.push_back(std::move(pf));
     bump_revision();
@@ -172,7 +280,7 @@ std::vector<std::string> Px4PlotManager::available_topics() const
     {
         result = ulog_->topic_names();
     }
-    else if (bridge_ && bridge_->is_receiving())
+    else if (bridge_ && bridge_->is_connected())
     {
         result = bridge_->channel_names();
     }
@@ -214,7 +322,7 @@ std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic,
                 result.push_back(f.path);
         }
     }
-    else if (bridge_ && bridge_->is_receiving())
+    else if (bridge_ && bridge_->is_connected())
     {
         auto latest = bridge_->channel_latest(topic);
         if (latest)
@@ -261,52 +369,6 @@ bool Px4PlotManager::extract_ulog_field(const std::string&   topic,
         return false;
     times  = std::move(series.time);
     values = std::move(series.values);
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// refresh_live_field
-// ---------------------------------------------------------------------------
-
-bool Px4PlotManager::refresh_live_field(PlotField& f)
-{
-    if (!bridge_)
-        return false;
-
-    auto msgs = bridge_->channel_snapshot(f.topic);
-    if (msgs.empty())
-        return false;
-
-    // Rebuild time series from channel buffer.
-    f.times.clear();
-    f.values.clear();
-    f.times.reserve(msgs.size());
-    f.values.reserve(msgs.size());
-
-    // Reference time: first message timestamp.
-    uint64_t t0 = msgs.front().timestamp_us;
-
-    for (auto& msg : msgs)
-    {
-        const double t = static_cast<double>(msg.timestamp_us - t0) * 1e-6;
-
-        // Trim to time window.
-        const double t_end = static_cast<double>(msgs.back().timestamp_us - t0) * 1e-6;
-        if (t < t_end - time_window_s_)
-            continue;
-
-        // Find the matching field.
-        for (auto& tf : msg.fields)
-        {
-            if (tf.name == f.field)
-            {
-                f.times.push_back(t);
-                f.values.push_back(static_cast<float>(tf.value));
-                break;
-            }
-        }
-    }
-
     return true;
 }
 

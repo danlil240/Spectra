@@ -232,6 +232,9 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add({.label    = "Link X Axes",
                .on_click = [this]() { set_link_x(!link_x_); },
                .checked  = [this]() { return link_x_; }});
+    plots.add({.label    = "Follow Live Data",
+               .on_click = [this]() { set_follow_live(!follow_live_); },
+               .checked  = [this]() { return follow_live_; }});
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },

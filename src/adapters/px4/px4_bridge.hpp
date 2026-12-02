@@ -41,8 +41,9 @@ enum class BridgeState
     Disconnected,
     Connecting,
     Connected,
-    Listening,   // socket open, no valid frame yet (or none for 3 s)
+    Listening,   // socket open, no valid frame yet
     Receiving,   // at least one valid frame in the last 3 s
+    LinkLost,    // frames were flowing, then none for 3 s (resumes on the next frame)
     ShuttingDown,
     Stopped,
 };
@@ -69,6 +70,16 @@ struct TelemetryMessage
     std::string                 name;   // e.g. "ATTITUDE", "GPS_RAW_INT"
     uint64_t                    timestamp_us{0};
     std::vector<TelemetryField> fields;
+
+    // Header of the frame (filled by decode_mavlink_frame).
+    uint8_t sysid{0};
+    uint8_t compid{0};
+    uint8_t seq{0};
+
+    // Plot X in seconds on the bridge's session time base (filled by the
+    // bridge): the message's own boot time mapped by a fixed per-source offset,
+    // or receive time since the bridge started when the message has none.
+    double time_s{0.0};
 };
 
 // ---------------------------------------------------------------------------
@@ -87,6 +98,21 @@ struct TelemetryChannel
     void                          push(TelemetryMessage msg);
     std::vector<TelemetryMessage> snapshot() const;
     TelemetryMessage              latest() const;
+
+    // Appends the messages pushed since `cursor` to `out` (oldest first) and
+    // advances `cursor` to the current sequence; a cursor of 0 returns the
+    // whole ring.  Messages the ring already overwrote are skipped.  Returns
+    // the number appended.
+    size_t read_since(uint64_t& cursor, std::vector<TelemetryMessage>& out) const;
+
+    // Total messages ever pushed (the sequence a cursor refers to).
+    uint64_t sequence() const;
+
+    // Resizes the ring, keeping the newest messages.
+    void set_capacity(size_t new_capacity);
+
+    // Rate bookkeeping owned by Px4Bridge::tick().
+    uint64_t rate_prev_count{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -134,7 +160,8 @@ class Px4Bridge
     // Default port 14540 = PX4 SITL; 14550 = QGroundControl.
     bool init(const std::string& host = "127.0.0.1", uint16_t port = 14540);
 
-    // Start the background receive thread.
+    // Start the background receive thread.  The session time origin is taken
+    // here.
     bool start();
 
     // Stop the receive thread and close the socket.
@@ -150,8 +177,9 @@ class Px4Bridge
     {
         auto s = state();
         return s == BridgeState::Connected || s == BridgeState::Listening
-               || s == BridgeState::Receiving;
+               || s == BridgeState::Receiving || s == BridgeState::LinkLost;
     }
+    bool is_link_lost() const { return state() == BridgeState::LinkLost; }
 
     const std::string& host() const { return host_; }
     uint16_t           port() const { return port_; }
@@ -172,8 +200,28 @@ class Px4Bridge
     // Total messages received since start.
     uint64_t total_messages() const { return total_msg_count_.load(std::memory_order_relaxed); }
 
-    // Messages per second (computed from last 1-second window).
+    // Messages per second (computed from last 1-second window); 0 once no
+    // frame has arrived for a full window.
     double message_rate() const { return msg_rate_.load(std::memory_order_relaxed); }
+
+    // Appends the messages of a channel that arrived after `cursor` and
+    // advances it (see TelemetryChannel::read_since).  0 for an unknown channel.
+    size_t channel_read_since(const std::string&             name,
+                              uint64_t&                      cursor,
+                              std::vector<TelemetryMessage>& out) const;
+
+    // Packet loss from the MAVLink sequence numbers, summed over all
+    // (sysid, compid) sources.  Sequences wrap at 255.
+    uint64_t packets_lost() const { return packets_lost_.load(std::memory_order_relaxed); }
+    uint64_t frames_received() const { return frames_received_.load(std::memory_order_relaxed); }
+    double   loss_percent() const;
+
+    // How much history each channel keeps, in seconds (default 60).  A channel
+    // holds max(1000, rate x window) messages, at most kMaxChannelCapacity.
+    void   set_history_window(double seconds);
+    double history_window() const { return history_window_s_.load(std::memory_order_relaxed); }
+    static constexpr size_t kMinChannelCapacity = 1000;
+    static constexpr size_t kMaxChannelCapacity = 100000;
 
     // Frames dropped because the checksum did not match.
     uint64_t crc_failures() const { return crc_failures_.load(std::memory_order_relaxed); }
@@ -185,6 +233,25 @@ class Px4Bridge
     // Returns the number of valid frames found (decoded or unknown id).
     // Public so tests can feed constructed frames without a socket.
     size_t process_datagram(const uint8_t* data, size_t n);
+
+    // ------------------------------------------------------------------
+    // Time (injectable so tests need no sleeping)
+    // ------------------------------------------------------------------
+
+    // Seconds on a monotonic clock.  Default: std::chrono::steady_clock.  Set
+    // before start(); resets the session origin to the new clock's "now".
+    using ClockFn = std::function<double()>;
+    void set_clock(ClockFn clock);
+
+    // Per-iteration housekeeping of the receive thread: message rate, channel
+    // capacity and the 3 s link-lost check.  Public so tests can drive it.
+    void tick();
+
+    // Marks the socket as open and waiting for frames.  Called by the receive
+    // thread; public so tests can exercise the link logic without a socket.
+    void begin_listening();
+
+    static constexpr double kLinkTimeoutS = 3.0;
 
     // ------------------------------------------------------------------
     // Callbacks
@@ -200,8 +267,12 @@ class Px4Bridge
     const std::string& last_error() const noexcept { return last_error_; }
 
    private:
-    void receive_thread_func();
-    void set_state(BridgeState s);
+    void   receive_thread_func();
+    void   set_state(BridgeState s);
+    double now_s() const;
+    void   reset_session();
+    void   track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq);
+    double map_time(const TelemetryMessage& msg, double now_rel);
 
     // Get or create a channel for a message name.
     TelemetryChannel& get_channel(const std::string& name);
@@ -221,6 +292,33 @@ class Px4Bridge
     std::atomic<double>   msg_rate_{0.0};
     std::atomic<uint64_t> crc_failures_{0};
     std::atomic<uint64_t> unknown_messages_{0};
+    std::atomic<uint64_t> packets_lost_{0};
+    std::atomic<uint64_t> frames_received_{0};
+    std::atomic<double>   history_window_s_{60.0};
+
+    // Time base.  clock_ is set before start(); origin_s_ is written by
+    // start()/set_clock() before the receive thread exists.
+    ClockFn clock_;
+    double  origin_s_{0.0};
+
+    // Written by the receive thread (process_datagram / tick) only.
+    std::atomic<double> last_frame_s_{0.0};
+    double              last_rate_s_{0.0};
+    uint64_t            rate_prev_total_{0};
+
+    struct SourceSeq
+    {
+        bool    seen{false};
+        uint8_t last{0};
+    };
+    std::unordered_map<uint16_t, SourceSeq> sources_;
+
+    struct TimeAnchor
+    {
+        double offset{0.0};
+        double last_src{0.0};
+    };
+    std::unordered_map<uint32_t, TimeAnchor> anchors_;
 
     StateCallback state_cb_;
     std::string   last_error_;

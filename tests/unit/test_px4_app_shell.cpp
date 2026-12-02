@@ -1774,6 +1774,107 @@ TEST(Px4AppShellTest, RemovingAMiddleGroupKeepsTheOthersSeriesAndStyling)
     std::remove(path.c_str());
 }
 
+namespace
+{
+
+uint16_t live_x25(const uint8_t* d, size_t n, uint8_t extra)
+{
+    uint16_t crc = 0xFFFF;
+    auto     acc = [&crc](uint8_t b)
+    {
+        uint8_t t = static_cast<uint8_t>(b ^ (crc & 0xFF));
+        t         = static_cast<uint8_t>(t ^ (t << 4));
+        crc       = static_cast<uint16_t>((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4));
+    };
+    for (size_t i = 0; i < n; ++i)
+        acc(d[i]);
+    acc(extra);
+    return crc;
+}
+
+// MAVLink v1 ATTITUDE (id 30, CRC_EXTRA 39) with time_boot_ms and roll.
+std::vector<uint8_t> live_attitude_frame(uint32_t time_boot_ms, float roll, uint8_t seq)
+{
+    std::vector<uint8_t> f(8 + 28, 0);
+    f[0] = 0xFE;
+    f[1] = 28;
+    f[2] = seq;
+    f[3] = 1;
+    f[4] = 1;
+    f[5] = 30;
+    std::memcpy(f.data() + 6, &time_boot_ms, sizeof(time_boot_ms));
+    std::memcpy(f.data() + 10, &roll, sizeof(roll));
+    const uint16_t crc = live_x25(f.data() + 1, 5 + 28, 39);
+    f[6 + 28]          = static_cast<uint8_t>(crc & 0xFF);
+    f[7 + 28]          = static_cast<uint8_t>(crc >> 8);
+    return f;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, LiveSeriesGrowsByAppendKeepsTheWindowAndTheUsersView)
+{
+    double      now = 0.0;
+    Px4AppShell shell(Px4AppConfig{});
+    shell.bridge().set_clock([&now]() { return now; });
+    shell.bridge().begin_listening();
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    shell.plot_manager().set_bridge(&shell.bridge());
+    shell.plot_manager().set_time_window(2.0);
+
+    uint32_t next = 0;
+    auto     run  = [&](uint32_t count)
+    {
+        const uint32_t end = next + count;
+        for (; next < end; ++next)
+        {
+            now        = 0.01 * next;   // 100 Hz
+            auto frame = live_attitude_frame(5000 + 10 * next,
+                                             static_cast<float>(next),
+                                             static_cast<uint8_t>(next));
+            shell.bridge().process_datagram(frame.data(), frame.size());
+            if (next % 5 == 4)
+                shell.poll();
+        }
+        shell.poll();
+    };
+
+    run(50);   // 0.5 s of data before anything is plotted
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("ATTITUDE", "roll", -1, true)));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    auto* line = dynamic_cast<spectra::LineSeries*>(fig.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 50u);   // backfilled from the bridge's ring
+    EXPECT_TRUE(shell.follow_live());
+
+    // New samples are appended to the same series; only the window is kept.
+    run(500);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), line);
+    EXPECT_GE(line->point_count(), 200u);
+    EXPECT_LE(line->point_count(), 202u);
+    const double newest = 0.01 * 549;
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, newest, 1e-6);
+    EXPECT_NEAR(fig.axes()[0]->x_limits().min, newest - 2.0, 0.011);   // first kept sample
+    EXPECT_TRUE(shell.follow_live());
+
+    // The user zooms: the view stays put while data keeps coming.
+    fig.axes()[0]->xlim(1.0, 1.5);
+    run(100);
+    EXPECT_FALSE(shell.follow_live());
+    EXPECT_DOUBLE_EQ(fig.axes()[0]->x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(fig.axes()[0]->x_limits().max, 1.5);
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), line);   // and the series is the same one
+
+    // Following again snaps back to the newest sample.
+    shell.set_follow_live(true);
+    shell.poll();
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, 0.01 * 649, 1e-6);
+}
+
 TEST(Px4AppShellTest, RenamedHiddenAndRecolouredSeriesSurviveSyncFrames)
 {
     const std::string path = write_groups_ulog("restyle_survives");

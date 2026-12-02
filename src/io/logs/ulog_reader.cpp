@@ -471,7 +471,9 @@ void ULogReader::close()
     changed_params_.clear();
     dropouts_.clear();
     log_messages_.clear();
-    open_ = false;
+    parameter_defaults_.clear();
+    last_data_timestamp_us_ = 0;
+    open_                   = false;
     last_error_.clear();
     ++generation_;
 }
@@ -547,6 +549,12 @@ const std::vector<ULogParameter>& ULogReader::parameters() const noexcept
 const std::vector<ULogParameter>& ULogReader::changed_parameters() const noexcept
 {
     return changed_params_;
+}
+
+const ULogParameterDefault* ULogReader::parameter_default(const std::string& name) const
+{
+    auto it = parameter_defaults_.find(name);
+    return it == parameter_defaults_.end() ? nullptr : &it->second;
 }
 
 const std::vector<ULogDropout>& ULogReader::dropouts() const noexcept
@@ -653,9 +661,12 @@ bool ULogReader::parse_definitions(const uint8_t* data, size_t size, size_t& off
                 break;
 
             case MSG_PARAMETER:
-            case MSG_PARAMETER_DEF:
                 if (!parse_parameter_message(payload, msg_size, true))
                     return false;
+                break;
+
+            case MSG_PARAMETER_DEF:
+                parse_parameter_default_message(payload, msg_size);
                 break;
 
             default:
@@ -700,8 +711,15 @@ bool ULogReader::parse_data_section(const uint8_t* data, size_t size, size_t off
                 break;
 
             case MSG_LOGGING:
-            case MSG_LOGGING_TAGGED:
                 parse_logging_message(payload, msg_size);
+                break;
+
+            case MSG_LOGGING_TAGGED:
+                parse_logging_tagged_message(payload, msg_size);
+                break;
+
+            case MSG_PARAMETER_DEF:
+                parse_parameter_default_message(payload, msg_size);
                 break;
 
             case MSG_DROPOUT:
@@ -878,10 +896,8 @@ bool ULogReader::parse_multi_info_message(const uint8_t* payload, uint16_t len)
         return true;
 
     // Format: is_continued (1 byte) + key_len (1 byte) + key + value
-    // The is_continued flag signals multi-part values; for read-only parsing
-    // we store each part as a separate info entry, so the flag is not needed.
-    // uint8_t is_continued = payload[0];
-    uint8_t key_len = payload[1];
+    uint8_t is_continued = payload[0];
+    uint8_t key_len      = payload[1];
 
     if (static_cast<uint16_t>(2 + key_len) > len)
         return true;
@@ -898,16 +914,90 @@ bool ULogReader::parse_multi_info_message(const uint8_t* payload, uint16_t len)
     const uint8_t* val_ptr = payload + 2 + key_len;
     uint16_t       val_len = len - 2 - key_len;
 
+    std::string part(reinterpret_cast<const char*>(val_ptr), val_len);
+
+    // A continued part extends the previous part with the same key.
+    if (is_continued != 0)
+    {
+        for (auto it = info_messages_.rbegin(); it != info_messages_.rend(); ++it)
+        {
+            if (it->key != key_name)
+                continue;
+            if (auto* s = std::get_if<std::string>(&it->value))
+            {
+                *s += part;
+                return true;
+            }
+            break;
+        }
+    }
+
     ULogInfoMessage info;
     info.key      = key_name;
     info.type_str = type_str;
-
-    if (type_str.find("char[") == 0 || type_str == "char")
-        info.value = std::string(reinterpret_cast<const char*>(val_ptr), val_len);
-    else
-        info.value = std::string(reinterpret_cast<const char*>(val_ptr), val_len);
+    info.value    = std::move(part);
 
     info_messages_.push_back(std::move(info));
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// parse_parameter_default_message ('Q')
+// ---------------------------------------------------------------------------
+
+bool ULogReader::parse_parameter_default_message(const uint8_t* payload, uint16_t len)
+{
+    // Format: default_types (1) + key_len (1) + key ("type name") + value
+    if (len < 3)
+        return true;
+
+    uint8_t default_types = payload[0];
+    uint8_t key_len       = payload[1];
+    if (static_cast<uint16_t>(2 + key_len) > len)
+        return true;
+
+    std::string key_with_type(reinterpret_cast<const char*>(payload + 2), key_len);
+    auto        space = key_with_type.find(' ');
+    if (space == std::string::npos)
+        return true;
+
+    std::string    type_str = key_with_type.substr(0, space);
+    std::string    key_name = key_with_type.substr(space + 1);
+    const uint8_t* val_ptr  = payload + 2 + key_len;
+    uint16_t       val_len  = len - 2 - key_len;
+
+    if (val_len < 4)
+        return true;
+
+    auto& def = parameter_defaults_[key_name];
+    if (type_str == "float")
+    {
+        def.is_float = true;
+        if (default_types & 0x01)
+        {
+            def.has_system   = true;
+            def.system_float = read_f32(val_ptr);
+        }
+        if (default_types & 0x02)
+        {
+            def.has_airframe   = true;
+            def.airframe_float = read_f32(val_ptr);
+        }
+    }
+    else if (type_str == "int32_t")
+    {
+        def.is_float = false;
+        if (default_types & 0x01)
+        {
+            def.has_system = true;
+            def.system_int = read_i32(val_ptr);
+        }
+        if (default_types & 0x02)
+        {
+            def.has_airframe = true;
+            def.airframe_int = read_i32(val_ptr);
+        }
+    }
     return true;
 }
 
@@ -951,9 +1041,14 @@ bool ULogReader::parse_parameter_message(const uint8_t* payload, uint16_t len, b
     }
 
     if (is_initial)
+    {
         initial_params_.push_back(std::move(param));
+    }
     else
+    {
+        param.timestamp_us = last_data_timestamp_us_;
         changed_params_.push_back(std::move(param));
+    }
 
     return true;
 }
@@ -1024,6 +1119,8 @@ bool ULogReader::parse_data_message(const uint8_t* payload, uint16_t len)
     uint16_t msg_id    = read_u16(payload);
     uint64_t timestamp = read_u64(payload + 2);
 
+    last_data_timestamp_us_ = timestamp;
+
     auto sub_it = sub_index_.find(msg_id);
     if (sub_it == sub_index_.end())
         return true;   // unknown subscription, skip
@@ -1086,8 +1183,34 @@ bool ULogReader::parse_dropout_message(const uint8_t* payload, uint16_t len)
         return true;
 
     ULogDropout dropout;
-    dropout.duration_ms = read_u16(payload);
+    dropout.duration_ms  = read_u16(payload);
+    dropout.timestamp_us = last_data_timestamp_us_;
     dropouts_.push_back(dropout);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// parse_logging_tagged_message ('C')
+// ---------------------------------------------------------------------------
+
+bool ULogReader::parse_logging_tagged_message(const uint8_t* payload, uint16_t len)
+{
+    // log_level (1) + tag (2) + timestamp (8) + message
+    if (len < 11)
+        return true;
+
+    ULogLogMessage msg;
+    msg.log_level    = payload[0];
+    msg.tag          = read_u16(payload + 1);
+    msg.timestamp_us = read_u64(payload + 3);
+
+    size_t text_len = len - 11;
+    if (text_len > 0)
+        msg.message = std::string(reinterpret_cast<const char*>(payload + 11), text_len);
+    while (!msg.message.empty() && msg.message.back() == '\0')
+        msg.message.pop_back();
+
+    log_messages_.push_back(std::move(msg));
     return true;
 }
 

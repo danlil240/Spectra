@@ -946,8 +946,7 @@ TEST(TimeSourceRule, AutoUsesStampOnlyNearTheClock)
 
 TEST(TimeSourceRule, NamesRoundTripAndUnknownIsReceive)
 {
-    for (const TimeSource source :
-         {TimeSource::Receive, TimeSource::HeaderStamp, TimeSource::Auto})
+    for (const TimeSource source : {TimeSource::Receive, TimeSource::HeaderStamp, TimeSource::Auto})
     {
         EXPECT_EQ(time_source_from_name(time_source_name(source)), source);
     }
@@ -1070,9 +1069,8 @@ TEST(SimTimeClock, NodeClockFollowsClockTopic)
     ASSERT_TRUE(bridge.start_spin());
 
     auto pub_node = rclcpp::Node::make_shared("gs_test_sim_time_pub");
-    auto pub      = pub_node->create_generic_publisher("/clock",
-                                                  "rosgraph_msgs/msg/Clock",
-                                                  rclcpp::ClockQoS());
+    auto pub =
+        pub_node->create_generic_publisher("/clock", "rosgraph_msgs/msg/Clock", rclcpp::ClockQoS());
 
     // rosgraph_msgs/msg/Clock = builtin_interfaces/Time { int32 sec; uint32 nanosec }:
     // CDR little-endian header, then t = 5 s.

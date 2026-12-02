@@ -132,6 +132,17 @@ void SubplotManager::detach_external_figure()
     if (owned_figure_)
         return;
 
+    // Deactivate every context first: extra series can share the primary
+    // subscriber, which is stopped before they are visited.
+    for (auto& se : slots_)
+    {
+        for (auto& es : se.extra_series)
+        {
+            if (es->direct_ctx)
+                es->direct_ctx->active.store(false, std::memory_order_release);
+        }
+    }
+
     for (auto& se : slots_)
     {
         if (se.direct_ctx)
@@ -409,7 +420,13 @@ bool SubplotManager::remove_plot(int slot)
     if (!se.active() || (se.topic.empty() && se.extra_series.empty()))
         return false;
 
-    // Stop extra series subscribers.
+    // Stop every producer before releasing contexts or series.  The primary
+    // subscriber also feeds the extra series that share its topic.
+    if (se.subscriber)
+    {
+        se.subscriber->stop();
+        se.subscriber.reset();
+    }
     for (auto& es : se.extra_series)
     {
         if (es->subscriber)
@@ -419,12 +436,6 @@ bool SubplotManager::remove_plot(int slot)
         }
     }
     se.extra_series.clear();
-
-    if (se.subscriber)
-    {
-        se.subscriber->stop();
-        se.subscriber.reset();
-    }
 
     if (se.series)
     {
@@ -505,7 +516,10 @@ bool SubplotManager::remove_series_from_slot(int                slot,
             return remove_plot(slot);
         }
 
-        // Promote first extra to primary.
+        // Promote first extra to primary.  remove_field() waits for an in-flight
+        // callback, so the series can be released afterwards.
+        if (se.direct_ctx)
+            se.direct_ctx->active.store(false, std::memory_order_release);
         if (se.subscriber && se.extractor_id >= 0)
             se.subscriber->remove_field(se.extractor_id);
 

@@ -27,20 +27,29 @@
 //   while (sub.pop(id_x, s)) { /* use s.timestamp_ns, s.value */ }
 //
 // Thread-safety:
-//   - add_field() / remove_field() must be called before start() or after
-//     stop().  Calling them while running is not safe.
+//   - add_field() / remove_field() / set_field_callback() may be called while
+//     running, from one control thread.  The callback works on an immutable
+//     snapshot of the extractor set.  remove_field() and set_field_callback()
+//     return only after callbacks that may still use the old set have finished,
+//     so whatever the old direct-write callback referenced may then be freed.
 //   - start() / stop() are thread-safe with respect to each other.
+//   - stop() returns only after any in-flight callback has finished.
+//   - Called from inside this subscriber's own callback, stop(), remove_field()
+//     and set_field_callback() do not wait.  Destroying the subscriber from its
+//     own callback is not supported.
 //   - pop() is safe to call from any thread concurrently with the ROS2
 //     executor callback (SPSC ring buffer: one producer, one consumer per
 //     extractor).
 //   - stats() is atomic and safe to call from any thread.
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -118,7 +127,9 @@ struct FieldExtractor
     int           id{-1};
     std::string   field_path;
     FieldAccessor accessor;
-    RingBuffer    ring;
+    // Shared with any replacement of this extractor, so buffered samples survive
+    // and a callback still in flight writes into live memory.
+    std::shared_ptr<RingBuffer> ring;
 
     // Optional direct-write callback.  When set, the executor thread invokes
     // this instead of pushing to the ring buffer — enabling thread-safe
@@ -126,16 +137,29 @@ struct FieldExtractor
     using DirectWriteCallback = std::function<void(double timestamp_s, double value)>;
     DirectWriteCallback direct_write_cb;
 
-    FieldExtractor(int id_, std::string path, FieldAccessor acc, size_t depth)
-        : id(id_), field_path(std::move(path)), accessor(std::move(acc)), ring(depth)
+    FieldExtractor(int                         id_,
+                   std::string                 path,
+                   FieldAccessor               acc,
+                   std::shared_ptr<RingBuffer> ring_)
+        : id(id_), field_path(std::move(path)), accessor(std::move(acc)), ring(std::move(ring_))
     {
     }
 
-    // Non-copyable (owns ring buffer storage).
+    // Non-copyable.  Immutable once published in an ExtractorSet.
     FieldExtractor(const FieldExtractor&)            = delete;
     FieldExtractor& operator=(const FieldExtractor&) = delete;
     FieldExtractor(FieldExtractor&&)                 = delete;
     FieldExtractor& operator=(FieldExtractor&&)      = delete;
+};
+
+// ---------------------------------------------------------------------------
+// ExtractorSet — the extractors seen by one message callback.  Never modified
+// after publication; changes build a new set.
+// ---------------------------------------------------------------------------
+
+struct ExtractorSet
+{
+    std::vector<std::shared_ptr<const FieldExtractor>> items;
 };
 
 // ---------------------------------------------------------------------------
@@ -178,12 +202,11 @@ class GenericSubscriber
     GenericSubscriber(GenericSubscriber&&)                 = delete;
     GenericSubscriber& operator=(GenericSubscriber&&)      = delete;
 
-    // ---------- field management (call before start()) -------------------
+    // ---------- field management ------------------------------------------
 
     // Add a field extractor.  The accessor must have been created from the
     // same message type.  Returns an extractor ID (>= 0) on success, or -1
     // if the accessor is invalid.
-    // Must be called before start() (or after stop()).
     int add_field(const std::string& field_path, const FieldAccessor& accessor);
 
     // Add a field by path only — introspects the schema automatically.
@@ -191,17 +214,16 @@ class GenericSubscriber
     int add_field(const std::string& field_path);
 
     // Remove an extractor by ID.  Silently ignored if not found.
-    // Must be called before start() (or after stop()).
+    // Waits for in-flight callbacks that may still use it.
     void remove_field(int extractor_id);
 
     // Number of registered field extractors.
-    size_t field_count() const { return extractors_.size(); }
+    size_t field_count() const { return extractor_set()->items.size(); }
 
     // Set a direct-write callback for a field extractor.  When set, the
     // executor thread invokes this callback (with timestamp_s, value) instead
     // of pushing to the ring buffer.  The callback must be thread-safe
     // (e.g. Series::append() in thread-safe mode).
-    // Must be called before start() (or after stop()).
     void set_field_callback(int extractor_id, FieldExtractor::DirectWriteCallback cb);
 
     // ---------- lifecycle -------------------------------------------------
@@ -211,7 +233,8 @@ class GenericSubscriber
     // Returns false if the schema could not be introspected.
     bool start();
 
-    // Destroy the ROS2 subscription.  Ring buffers are NOT cleared;
+    // Destroy the ROS2 subscription and wait for any in-flight callback (unless
+    // called from inside it).  Ring buffers are NOT cleared;
     // existing samples can still be popped after stop().
     // Idempotent (does nothing if not started).
     void stop();
@@ -257,9 +280,33 @@ class GenericSubscriber
     // Extract a wall-clock timestamp in nanoseconds.
     static int64_t wall_clock_ns();
 
+    // Tracks callbacks of one subscription.  Held by shared_ptr in the rclcpp
+    // lambda, so a callback dispatched after stop() returns never touches `this`.
+    struct CallbackGate
+    {
+        std::mutex              mutex;
+        std::condition_variable cv;
+        bool                    open{true};
+        uint64_t                started{0};
+        uint64_t                finished{0};
+        std::thread::id         thread;
+
+        bool enter();
+        void leave();
+        // True when the calling thread is inside a callback of this gate.
+        bool inside_callback();
+        // Wait for the callbacks already started.  Returns false without waiting
+        // when called from inside one of them.
+        bool wait_for_current();
+    };
+
+    std::shared_ptr<CallbackGate> current_gate() const;
+
+    // Current extractor set (never null).
+    std::shared_ptr<const ExtractorSet> extractor_set() const;
+
     // Find extractor by id; returns nullptr if not found.
-    FieldExtractor*       find_extractor(int id);
-    const FieldExtractor* find_extractor(int id) const;
+    std::shared_ptr<const FieldExtractor> find_extractor(int id) const;
 
     // Round up to next power-of-two (minimum 16).
     static size_t next_pow2(size_t n);
@@ -274,17 +321,21 @@ class GenericSubscriber
 
     std::shared_ptr<const MessageSchema> schema_;
 
-    // Extractor list — built before start(), read-only during running.
-    std::vector<std::unique_ptr<FieldExtractor>> extractors_;
-    int                                          next_id_{0};
+    // Published extractor set.  set_mutex_ guards the pointer and next_id_.
+    mutable std::mutex                  set_mutex_;
+    std::shared_ptr<const ExtractorSet> extractors_{std::make_shared<ExtractorSet>()};
+    int                                 next_id_{0};
 
     rclcpp::GenericSubscription::SharedPtr subscription_;
     std::atomic<bool>                      running_{false};
 
+    // Guards subscription_, gate_ and the start/stop transitions.  Never held
+    // while waiting for a callback.
+    mutable std::mutex            lifecycle_mutex_;
+    std::shared_ptr<CallbackGate> gate_;
+
     // Per-subscription state resolved once in start() and reused by every
-    // on_message() call.  Guarded by cb_mutex_ (held by on_message and by the
-    // teardown in stop()).
-    std::mutex                                                  cb_mutex_;
+    // on_message() call.  Released only when no callback can be using it.
     std::shared_ptr<rcpputils::SharedLibrary>                   intro_lib_;
     std::shared_ptr<rcpputils::SharedLibrary>                   cpp_lib_;
     const rosidl_message_type_support_t*                        intro_ts_{nullptr};
@@ -300,7 +351,7 @@ class GenericSubscriber
     // Returns false on failure (nothing is left allocated).
     bool resolve_message_resources();
     // Fini the buffer and drop everything resolve_message_resources() created.
-    // Caller must hold cb_mutex_.
+    // No callback may be in flight.
     void release_message_resources();
 
     // Stats (updated atomically by executor thread, read by any thread).

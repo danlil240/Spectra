@@ -932,6 +932,116 @@ TEST_F(GenericSubscriberTest, ThousandMessagesWithStringFieldKeepValues)
 }
 
 // ===========================================================================
+// Thread safety
+// ===========================================================================
+
+namespace
+{
+
+// Publishes Float64 messages from its own thread until destroyed.
+class BackgroundPublisher
+{
+   public:
+    explicit BackgroundPublisher(rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr pub)
+        : thread_(
+              [this, pub]
+              {
+                  std_msgs::msg::Float64 msg;
+                  while (!done_.load())
+                  {
+                      msg.data += 1.0;
+                      pub->publish(msg);
+                      std::this_thread::sleep_for(200us);
+                  }
+              })
+    {
+    }
+    ~BackgroundPublisher()
+    {
+        done_.store(true);
+        thread_.join();
+    }
+
+   private:
+    std::atomic<bool> done_{false};
+    std::thread       thread_;
+};
+
+template <typename Pred>
+bool wait_for(Pred pred, std::chrono::milliseconds timeout = 1500ms)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!pred() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(1ms);
+    return pred();
+}
+
+}   // namespace
+
+TEST_F(GenericSubscriberTest, FieldChangesAndStopWhilePublishing)
+{
+    const std::string     topic = "/gs_test_churn";
+    std::atomic<uint64_t> delivered{0};
+
+    GenericSubscriber sub(bridge_->node(), topic, "std_msgs/msg/Float64", intr_, 64);
+    const int         base = sub.add_field("data");
+    ASSERT_GE(base, 0);
+    sub.set_field_callback(base, [&delivered](double, double) { delivered.fetch_add(1); });
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+    BackgroundPublisher publisher(pub);
+    ASSERT_TRUE(wait_for([&] { return delivered.load() > 0; }));
+
+    for (int i = 0; i < 1000; ++i)
+    {
+        const int id = sub.add_field("data");
+        ASSERT_GE(id, 0);
+        if (i % 2 == 0)
+        {
+            // Freed right after remove_field(): a late call would use freed memory.
+            auto sink = std::make_unique<std::atomic<double>>(0.0);
+            sub.set_field_callback(id,
+                                   [p = sink.get()](double, double value) { p->store(value); });
+            sub.remove_field(id);
+        }
+        else
+        {
+            sub.remove_field(id);
+        }
+    }
+    EXPECT_EQ(sub.field_count(), 1u);
+
+    sub.stop();
+    const uint64_t after_stop = delivered.load();
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(delivered.load(), after_stop);
+}
+
+TEST_F(GenericSubscriberTest, StopFromInsideCallbackDoesNotDeadlock)
+{
+    const std::string topic = "/gs_test_self_stop";
+    std::atomic<bool> stopped{false};
+
+    GenericSubscriber sub(bridge_->node(), topic, "std_msgs/msg/Float64", intr_);
+    const int         id = sub.add_field("data");
+    ASSERT_GE(id, 0);
+    sub.set_field_callback(id,
+                           [&](double, double)
+                           {
+                               sub.stop();
+                               stopped.store(true);
+                           });
+    ASSERT_TRUE(sub.start());
+
+    auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 10);
+    BackgroundPublisher publisher(pub);
+    EXPECT_TRUE(wait_for([&] { return stopped.load(); }));
+    EXPECT_FALSE(sub.is_running());
+    sub.stop();
+}
+
+// ===========================================================================
 // main — register shared RclcppEnvironment
 // ===========================================================================
 

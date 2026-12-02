@@ -13,6 +13,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
+  removing a plot are now safe while messages are arriving (they could write into freed memory).
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
   topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic

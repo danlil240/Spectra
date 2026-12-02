@@ -2,11 +2,12 @@
 // into SPSC lock-free ring buffers.
 //
 // The ROS2 executor thread is the sole producer for all ring buffers.
-// The render / polling thread is the sole consumer.  No mutex is held during
-// message delivery; atomic head/tail indices guarantee correct ordering.
+// The render / polling thread is the sole consumer.  No mutex is held while a
+// message is processed; atomic head/tail indices guarantee correct ordering.
 
 #include "generic_subscriber.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -120,6 +121,46 @@ GenericSubscriber::~GenericSubscriber()
     stop();
 }
 
+// ===========================================================================
+// CallbackGate
+// ===========================================================================
+
+bool GenericSubscriber::CallbackGate::enter()
+{
+    std::lock_guard<std::mutex> lk(mutex);
+    if (!open)
+        return false;
+    ++started;
+    thread = std::this_thread::get_id();
+    return true;
+}
+
+void GenericSubscriber::CallbackGate::leave()
+{
+    {
+        std::lock_guard<std::mutex> lk(mutex);
+        ++finished;
+    }
+    cv.notify_all();
+}
+
+bool GenericSubscriber::CallbackGate::inside_callback()
+{
+    std::lock_guard<std::mutex> lk(mutex);
+    return started != finished && thread == std::this_thread::get_id();
+}
+
+bool GenericSubscriber::CallbackGate::wait_for_current()
+{
+    std::unique_lock<std::mutex> lk(mutex);
+    if (started != finished && thread == std::this_thread::get_id())
+        return false;
+    // Wait on a snapshot so a steady message stream cannot starve the caller.
+    const uint64_t target = started;
+    cv.wait(lk, [this, target] { return finished >= target; });
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Field management
 // ---------------------------------------------------------------------------
@@ -129,9 +170,15 @@ int GenericSubscriber::add_field(const std::string& field_path, const FieldAcces
     if (!accessor.valid())
         return -1;
 
-    const int id = next_id_++;
-    extractors_.push_back(
-        std::make_unique<FieldExtractor>(id, field_path, accessor, buffer_depth_));
+    std::lock_guard<std::mutex> lk(set_mutex_);
+    const int                   id   = next_id_++;
+    auto                        next = std::make_shared<ExtractorSet>(*extractors_);
+    next->items.push_back(std::make_shared<FieldExtractor>(
+        id,
+        field_path,
+        accessor,
+        std::make_shared<RingBuffer>(buffer_depth_)));
+    extractors_ = std::move(next);
     return id;
 }
 
@@ -153,18 +200,57 @@ int GenericSubscriber::add_field(const std::string& field_path)
 
 void GenericSubscriber::remove_field(int extractor_id)
 {
-    auto it = std::find_if(extractors_.begin(),
-                           extractors_.end(),
-                           [extractor_id](const auto& e) { return e->id == extractor_id; });
-    if (it != extractors_.end())
-        extractors_.erase(it);
+    {
+        std::lock_guard<std::mutex> lk(set_mutex_);
+        auto                        next = std::make_shared<ExtractorSet>(*extractors_);
+        const auto                  it =
+            std::find_if(next->items.begin(),
+                         next->items.end(),
+                         [extractor_id](const auto& e) { return e->id == extractor_id; });
+        if (it == next->items.end())
+            return;
+        next->items.erase(it);
+        extractors_ = std::move(next);
+    }
+
+    if (const auto gate = current_gate())
+        gate->wait_for_current();
 }
 
 void GenericSubscriber::set_field_callback(int extractor_id, FieldExtractor::DirectWriteCallback cb)
 {
-    FieldExtractor* ex = find_extractor(extractor_id);
-    if (ex)
-        ex->direct_write_cb = std::move(cb);
+    {
+        std::lock_guard<std::mutex> lk(set_mutex_);
+        auto                        next = std::make_shared<ExtractorSet>(*extractors_);
+        const auto                  it =
+            std::find_if(next->items.begin(),
+                         next->items.end(),
+                         [extractor_id](const auto& e) { return e->id == extractor_id; });
+        if (it == next->items.end())
+            return;
+        auto replacement = std::make_shared<FieldExtractor>((*it)->id,
+                                                            (*it)->field_path,
+                                                            (*it)->accessor,
+                                                            (*it)->ring);
+        replacement->direct_write_cb = std::move(cb);
+        *it                          = std::move(replacement);
+        extractors_                  = std::move(next);
+    }
+
+    if (const auto gate = current_gate())
+        gate->wait_for_current();
+}
+
+std::shared_ptr<GenericSubscriber::CallbackGate> GenericSubscriber::current_gate() const
+{
+    std::lock_guard<std::mutex> lk(lifecycle_mutex_);
+    return gate_;
+}
+
+std::shared_ptr<const ExtractorSet> GenericSubscriber::extractor_set() const
+{
+    std::lock_guard<std::mutex> lk(set_mutex_);
+    return extractors_;
 }
 
 // ---------------------------------------------------------------------------
@@ -176,25 +262,32 @@ bool GenericSubscriber::start()
     if (running_.load(std::memory_order_acquire))
         return true;
 
-    // Introspect schema (needed for field extraction during message delivery).
-    if (!schema_)
-        schema_ = intr_.introspect(type_name_);
-
-    if (!schema_ && !extractors_.empty())
+    // A callback of a previous subscription may still be running if stop() was
+    // called from inside it.  Restarting from that callback is not possible.
+    if (const auto old_gate = current_gate())
     {
-        // Cannot extract fields without schema; still allow zero-extractor
-        // subscriptions used only for statistics.
-    }
-
-    // Resolve type supports, serializer, stamp accessors and the message
-    // buffer once; on_message() reuses them.
-    {
-        std::lock_guard<std::mutex> lk(cb_mutex_);
-        if (!resolve_message_resources())
+        if (!old_gate->wait_for_current())
             return false;
     }
 
+    std::lock_guard<std::mutex> lk(lifecycle_mutex_);
+    if (running_.load(std::memory_order_acquire))
+        return true;
+
+    // Introspect schema (needed for field extraction during message delivery).
+    // Without one, zero-extractor subscriptions still work for statistics.
+    if (!schema_)
+        schema_ = intr_.introspect(type_name_);
+
+    // Resolve type supports, serializer, stamp accessors and the message
+    // buffer once; on_message() reuses them.
+    release_message_resources();
+    if (!resolve_message_resources())
+        return false;
+
     running_.store(true, std::memory_order_release);
+    auto gate = std::make_shared<CallbackGate>();
+    gate_     = gate;
 
     // Create the generic subscription.
     // Use an explicit keep-last depth tied to the ring buffer so short
@@ -205,12 +298,21 @@ bool GenericSubscriber::start()
         topic_,
         type_name_,
         qos,
-        [this](sub_compat::SerializedMessageCallbackArg msg) { on_message(msg); });
+        [this, gate](sub_compat::SerializedMessageCallbackArg msg)
+        {
+            if (!gate->enter())
+                return;
+            struct Leave
+            {
+                CallbackGate& g;
+                ~Leave() { g.leave(); }
+            } leave{*gate};
+            on_message(msg);
+        });
 
     if (!subscription_)
     {
         running_.store(false, std::memory_order_release);
-        std::lock_guard<std::mutex> lk(cb_mutex_);
         release_message_resources();
         return false;
     }
@@ -220,15 +322,32 @@ bool GenericSubscriber::start()
 
 void GenericSubscriber::stop()
 {
-    if (!running_.load(std::memory_order_acquire))
+    rclcpp::GenericSubscription::SharedPtr subscription;
+    std::shared_ptr<CallbackGate>          gate;
+    {
+        std::lock_guard<std::mutex> lk(lifecycle_mutex_);
+        running_.store(false, std::memory_order_release);
+        subscription = std::move(subscription_);
+        gate = gate_;
+    }
+    subscription.reset();
+
+    if (!gate)
         return;
 
-    subscription_.reset();
-    running_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(gate->mutex);
+        gate->open = false;
+    }
 
-    // Wait for any in-flight callback, then free the reused buffer.
-    std::lock_guard<std::mutex> lk(cb_mutex_);
-    release_message_resources();
+    // Inside our own callback the message buffer is still in use; it is released
+    // by the next stop(), start() or the destructor.
+    if (!gate->wait_for_current())
+        return;
+
+    std::lock_guard<std::mutex> lk(lifecycle_mutex_);
+    if (!running_.load(std::memory_order_acquire) && gate_ == gate)
+        release_message_resources();
 }
 
 bool GenericSubscriber::resolve_message_resources()
@@ -313,25 +432,21 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
 
     stat_received_.fetch_add(1, std::memory_order_relaxed);
 
-    if (extractors_.empty())
+    // One snapshot for the whole message.
+    const auto set = extractor_set();
+
+    if (set->items.empty())
     {
         if (msg_cb_)
             msg_cb_(stats());
         return;
     }
 
-    if (!schema_)
-    {
-        stat_dropped_.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-
     // Resources (type supports, serializer, accessors, buffer) were resolved
-    // once in start().  cb_mutex_ keeps stop() from tearing them down while a
-    // callback is running.
+    // once in start().  The callback gate keeps stop() from tearing them down
+    // while a callback is running.
     {
-        std::lock_guard<std::mutex> lk(cb_mutex_);
-        if (!running_.load(std::memory_order_acquire) || !members_ || !serializer_)
+        if (!members_ || !serializer_)
         {
             stat_dropped_.fetch_add(1, std::memory_order_relaxed);
             return;
@@ -366,7 +481,7 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
         }
 
         // Push extracted values to each ring buffer (or invoke direct-write callback).
-        for (const auto& ex : extractors_)
+        for (const auto& ex : set->items)
         {
             if (!ex->accessor.valid())
                 continue;
@@ -385,9 +500,9 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
                 sample.timestamp_ns = ts_ns;
                 sample.value        = val;
 
-                const size_t before = ex->ring.size();
-                ex->ring.push(sample);
-                const size_t after = ex->ring.size();
+                const size_t before = ex->ring->size();
+                ex->ring->push(sample);
+                const size_t after = ex->ring->size();
 
                 stat_written_.fetch_add(1, std::memory_order_relaxed);
                 // If size did not grow the ring was full and a sample was silently
@@ -408,36 +523,36 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
 
 bool GenericSubscriber::pop(int extractor_id, FieldSample& out)
 {
-    FieldExtractor* ex = find_extractor(extractor_id);
+    const auto ex = find_extractor(extractor_id);
     if (!ex)
         return false;
-    return ex->ring.pop(out);
+    return ex->ring->pop(out);
 }
 
 size_t GenericSubscriber::pop_bulk(int extractor_id, FieldSample* out, size_t max_count)
 {
-    FieldExtractor* ex = find_extractor(extractor_id);
+    const auto ex = find_extractor(extractor_id);
     if (!ex)
         return 0;
 
     size_t count = 0;
-    while (count < max_count && ex->ring.pop(out[count]))
+    while (count < max_count && ex->ring->pop(out[count]))
         ++count;
     return count;
 }
 
 size_t GenericSubscriber::peek(int extractor_id, FieldSample* out, size_t max_count) const
 {
-    const FieldExtractor* ex = find_extractor(extractor_id);
+    const auto ex = find_extractor(extractor_id);
     if (!ex)
         return 0;
-    return ex->ring.peek(out, max_count);
+    return ex->ring->peek(out, max_count);
 }
 
 size_t GenericSubscriber::pending(int extractor_id) const
 {
-    const FieldExtractor* ex = find_extractor(extractor_id);
-    return ex ? ex->ring.size() : 0;
+    const auto ex = find_extractor(extractor_id);
+    return ex ? ex->ring->size() : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -454,19 +569,12 @@ SubscriberStats GenericSubscriber::stats() const
     return s;
 }
 
-FieldExtractor* GenericSubscriber::find_extractor(int id)
+std::shared_ptr<const FieldExtractor> GenericSubscriber::find_extractor(int id) const
 {
-    for (auto& e : extractors_)
+    const auto set = extractor_set();
+    for (const auto& e : set->items)
         if (e->id == id)
-            return e.get();
-    return nullptr;
-}
-
-const FieldExtractor* GenericSubscriber::find_extractor(int id) const
-{
-    for (const auto& e : extractors_)
-        if (e->id == id)
-            return e.get();
+            return e;
     return nullptr;
 }
 

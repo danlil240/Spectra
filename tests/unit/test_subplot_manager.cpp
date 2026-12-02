@@ -10,6 +10,7 @@
 // Initialized (but not Spinning) state — add_plot() will skip subscription
 // creation gracefully.
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -22,6 +23,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <geometry_msgs/msg/twist.hpp>
 #include <std_msgs/msg/float64.hpp>
 
 #include "ros2_bridge.hpp"
@@ -1133,6 +1135,52 @@ TEST_F(SubplotManagerTest, LargeGrid_4x4_NoOp)
     EXPECT_EQ(mgr.capacity(), 16);
     EXPECT_EQ(mgr.active_count(), 0);
     EXPECT_EQ(mgr.figure().axes().size(), 16u);
+}
+
+// ============================================================
+// Suite: Teardown while data is arriving
+// ============================================================
+
+TEST_F(SubplotManagerLiveTest, RemovePlotWhilePublishing)
+{
+    const std::string topic = "/subplot_remove_live";
+    auto              node  = rclcpp::Node::make_shared("subplot_remove_pub");
+    auto              pub   = node->create_publisher<geometry_msgs::msg::Twist>(topic, 100);
+
+    std::atomic<int> first_samples{0};
+    SubplotManager   mgr(bridge_, intr_, 1, 1);
+    mgr.set_on_data([&first_samples](int, double, double) { first_samples.fetch_add(1); });
+    ASSERT_TRUE(mgr.add_plot(1, topic, "linear.x", "geometry_msgs/msg/Twist").valid());
+    // Shares the primary subscription.
+    ASSERT_TRUE(mgr.add_plot(1, topic, "linear.y", "geometry_msgs/msg/Twist").valid());
+
+    std::atomic<bool> done{false};
+    std::thread       publisher(
+        [&]
+        {
+            geometry_msgs::msg::Twist msg;
+            while (!done.load())
+            {
+                msg.linear.x += 1.0;
+                msg.linear.y += 1.0;
+                pub->publish(msg);
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+        });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (first_samples.load() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const int received = first_samples.load();
+
+    const bool removed = mgr.remove_plot(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    done.store(true);
+    publisher.join();
+
+    EXPECT_GT(received, 0);
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(mgr.has_plot(1));
 }
 
 // ============================================================

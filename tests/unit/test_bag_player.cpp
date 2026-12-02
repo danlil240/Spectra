@@ -9,8 +9,10 @@
 //   - Activity band scan, inject_until, TimelineEditor integration tests are
 //     in the SPECTRA_ROS2_BAG=ON section.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -1016,6 +1018,80 @@ TEST_F(BagPlayerBagTest, MessageCallbackFiredDuringAdvance)
     // can't resolve the CDR stub field — depends on ROS2 environment).
     // Just check no crash.
     (void)topics;
+}
+
+// ---------------------------------------------------------------------------
+// Callbacks run outside the player's mutex (WO-06): they may re-enter the player.
+// ---------------------------------------------------------------------------
+
+TEST_F(BagPlayerBagTest, CallbacksMayReenterPlayerWithoutDeadlock)
+{
+    bag_dir_ = write_float64_bag("reentrant_cb", 20, 1000.0, 0.05);
+    ASSERT_TRUE(player_->open(bag_dir_));
+
+    BagPlayer* p = player_.get();
+    auto       reenter = [p]()
+    {
+        (void)p->is_open();
+        (void)p->is_playing();
+        (void)p->rate();
+        (void)p->playhead_sec();
+    };
+
+    int n_state = 0, n_ph = 0, n_raw = 0;
+    player_->set_on_state_change(
+        [&](PlayerState)
+        {
+            reenter();
+            ++n_state;
+        });
+    player_->set_on_playhead(
+        [&](double)
+        {
+            reenter();
+            ++n_ph;
+        });
+    player_->set_on_raw_message(
+        [&](const BagMessage&)
+        {
+            reenter();
+            ++n_raw;
+        });
+
+    auto fut = std::async(std::launch::async,
+                          [&]()
+                          {
+                              player_->play();
+                              player_->advance(0.1);
+                              player_->seek(0.5);
+                              player_->stop();
+                          });
+    ASSERT_EQ(fut.wait_for(std::chrono::seconds(2)), std::future_status::ready)
+        << "BagPlayer callbacks deadlocked re-entering the player";
+    fut.get();
+
+    EXPECT_GE(n_state, 2);   // Playing, Stopped
+    EXPECT_GE(n_ph, 2);      // advance + seek
+    EXPECT_GT(n_raw, 0);
+}
+
+TEST_F(BagPlayerBagTest, AdvanceFiresRawMessagesBeforePlayhead)
+{
+    bag_dir_ = write_float64_bag("cb_order", 20, 1000.0, 0.05);
+    ASSERT_TRUE(player_->open(bag_dir_));
+
+    std::vector<char> events;   // 'r' = raw message, 'p' = playhead
+    player_->set_on_raw_message([&](const BagMessage&) { events.push_back('r'); });
+    player_->set_on_playhead([&](double) { events.push_back('p'); });
+
+    player_->play();
+    events.clear();
+    player_->advance(0.3);
+
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back(), 'p');
+    EXPECT_EQ(events.front(), 'r');
+    EXPECT_EQ(std::count(events.begin(), events.end(), 'p'), 1);
 }
 
 #endif   // SPECTRA_ROS2_BAG

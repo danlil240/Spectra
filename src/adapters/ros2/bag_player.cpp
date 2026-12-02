@@ -152,7 +152,7 @@ double BagPlayer::start_time_sec() const noexcept
 
 void BagPlayer::play()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
     if (!open_)
         return;
 
@@ -172,18 +172,20 @@ void BagPlayer::play()
     {
         set_state(PlayerState::Playing);
     }
+    dispatch_events(lk);
 }
 
 void BagPlayer::pause()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
     if (state_ == PlayerState::Playing)
         set_state(PlayerState::Paused);
+    dispatch_events(lk);
 }
 
 void BagPlayer::stop()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
     if (state_ != PlayerState::Stopped)
     {
         set_state(PlayerState::Stopped);
@@ -197,11 +199,12 @@ void BagPlayer::stop()
         }
         sync_timeline_playhead();
     }
+    dispatch_events(lk);
 }
 
 void BagPlayer::toggle_play()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
     if (!open_)
         return;
 
@@ -209,6 +212,7 @@ void BagPlayer::toggle_play()
         set_state(PlayerState::Paused);
     else
         set_state(PlayerState::Playing);   // also covers Stopped → Playing
+    dispatch_events(lk);
 }
 
 PlayerState BagPlayer::state() const noexcept
@@ -241,7 +245,7 @@ bool BagPlayer::is_stopped() const noexcept
 
 bool BagPlayer::seek(double offset_sec)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
     if (!open_)
         return false;
 
@@ -257,7 +261,8 @@ bool BagPlayer::seek(double offset_sec)
     sync_timeline_playhead();
 
     if (on_playhead_)
-        on_playhead_(playhead_sec_);
+        pending_events_.push_back([cb = on_playhead_, ph = playhead_sec_] { cb(ph); });
+    dispatch_events(lk);
 
     return ok;
 }
@@ -386,7 +391,7 @@ spectra::TimelineEditor* BagPlayer::timeline_editor() const
 
 bool BagPlayer::advance(double dt)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_lock<std::mutex> lk(mutex_);
 
     if (!open_ || state_ != PlayerState::Playing)
         return state_ != PlayerState::Stopped;
@@ -433,9 +438,11 @@ bool BagPlayer::advance(double dt)
     sync_timeline_playhead();
 
     if (on_playhead_)
-        on_playhead_(playhead_sec_);
+        pending_events_.push_back([cb = on_playhead_, ph = playhead_sec_] { cb(ph); });
 
-    return state_ != PlayerState::Stopped;
+    const bool still_active = state_ != PlayerState::Stopped;
+    dispatch_events(lk);
+    return still_active;
 }
 
 // ---------------------------------------------------------------------------
@@ -535,13 +542,13 @@ uint32_t BagPlayer::inject_until(int64_t end_ns)
 
 void BagPlayer::inject_message(const BagMessage& msg)
 {
-    // Called with mutex_ already held.
+    // Called with mutex_ already held. Callbacks are queued, not invoked.
 
     if (!msg.valid())
         return;
 
     if (on_raw_message_)
-        on_raw_message_(msg);
+        pending_events_.push_back([cb = on_raw_message_, m = msg] { cb(m); });
 
     // Lazy-build cached accessors for this topic's numeric fields.
     auto& tf = topic_fields_[msg.topic];
@@ -628,7 +635,8 @@ void BagPlayer::inject_message(const BagMessage& msg)
         }
 
         if (on_message_)
-            on_message_(msg.topic, bag_time_sec, value);
+            pending_events_.push_back([cb = on_message_, topic = msg.topic, bag_time_sec, value]
+                                      { cb(topic, bag_time_sec, value); });
     }
 #endif   // SPECTRA_ROS2_BAG
 }
@@ -814,12 +822,21 @@ void BagPlayer::sync_timeline_playhead()
 
 void BagPlayer::set_state(PlayerState s)
 {
-    // Called with mutex_ held.
+    // Called with mutex_ held. The callback is queued, not invoked.
     if (state_ == s)
         return;
     state_ = s;
     if (on_state_change_)
-        on_state_change_(s);
+        pending_events_.push_back([cb = on_state_change_, s] { cb(s); });
+}
+
+void BagPlayer::dispatch_events(std::unique_lock<std::mutex>& lk)
+{
+    std::vector<std::function<void()>> events;
+    events.swap(pending_events_);
+    lk.unlock();
+    for (auto& ev : events)
+        ev();
 }
 
 // ---------------------------------------------------------------------------

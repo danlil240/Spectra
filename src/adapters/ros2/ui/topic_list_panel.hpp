@@ -153,6 +153,9 @@ class TopicListPanel
     // `p_open` — if non-null, a close button is shown; set to false to close.
     void draw(bool* p_open = nullptr);
 
+    // Bring the panel to the front and focus the search box on the next draw().
+    void focus_search() { focus_search_ = true; }
+
     // ---------- accessors (render-thread only) --------------------------------
 
     // Currently selected topic name ("" if none).
@@ -352,6 +355,7 @@ class TopicListPanel
     // UI state (render-thread only).
     std::string         selected_topic_;
     char                filter_buf_[256]{};
+    bool                focus_search_{false};
     std::string         filter_str_;
     TopicCategoryFilter category_filter_{TopicCategoryFilter::All};
     bool                group_by_namespace_{true};

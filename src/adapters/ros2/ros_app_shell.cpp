@@ -1192,10 +1192,6 @@ void RosAppShell::register_ros_commands()
     reg_panel("ros.panel.tf_tree", "TF Tree", "ros.tf_tree", Icon::Layout);
     reg_panel("ros.panel.param_editor", "Parameter Editor", "ros.param_editor", Icon::Axes);
     reg_panel("ros.panel.service_caller", "Service Caller", "ros.service_caller", Icon::Command);
-    reg_panel("ros.panel.expression_editor",
-              "Expression Editor",
-              "ros.expression_editor",
-              Icon::Function);
 
     // ── Plot commands ──
     cmd_registry_.register_command(
@@ -2099,7 +2095,6 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, remaining * 0.18f)));
                         const spectra::ui::widgets::EmptyStateAction actions[] = {
                             {.label = "Browse topics", .id = "browse", .primary = true},
-                            {.label = "Add plot", .id = "add", .primary = false},
                             {.label = "Load session", .id = "load", .primary = false},
                         };
                         const int action = spectra::ui::widgets::empty_state(
@@ -2110,11 +2105,15 @@ void RosAppShell::draw_plot_area(bool* p_open)
                             actions);
                         draw_pending_plot_notes();
                         if (action == 0)
+                        {
                             set_panel_visible("ros.topic_list", true);
+                            if (topic_list_)
+                                topic_list_->focus_search();
+                        }
                         else if (action == 1)
-                            set_panel_visible("ros.topic_list", true);
-                        else if (action == 2)
+                        {
                             show_session_load_dialog_ = true;
+                        }
 
                         // Recent topics quick-plot row.
                         if (!recent_topics_.empty())
@@ -2999,11 +2998,9 @@ void RosAppShell::on_topic_selected(const std::string& topic, const std::string&
 
     workspace_state_.select_topic(topic, type);
 
-    if (topic_echo_)
-    {
-        topic_echo_->set_manually_pinned(false);
+    // A pinned Echo panel keeps its topic.
+    if (topic_echo_ && !topic_echo_->manually_pinned())
         topic_echo_->set_topic(topic, type);
-    }
     if (topic_stats_)
         topic_stats_->set_topic(topic);
 }

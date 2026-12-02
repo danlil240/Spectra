@@ -238,14 +238,6 @@ void RosAppShell::on_register_panels()
               true,
               [this](bool* p_open) { draw_plot_area(p_open); });
 
-    add_panel("ros.expression_editor",
-              "Expression Editor",
-              "Plots",
-              Icon::Axes,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_expression_editor(p_open); });
-
     add_panel("ros.bag_info",
               "Bag Info",
               "Bag",

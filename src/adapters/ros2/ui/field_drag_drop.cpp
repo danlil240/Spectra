@@ -171,13 +171,6 @@ void FieldDragDrop::show_context_menu(const FieldDragPayload& payload, const cha
     ImGui::TextDisabled("Plot: %s", lbl.c_str());
     ImGui::Separator();
 
-    if (ImGui::MenuItem("Plot in new window"))
-    {
-        pending_         = true;
-        pending_payload_ = payload;
-        pending_target_  = PlotTarget::NewWindow;
-    }
-
     if (ImGui::MenuItem("Plot in current axes"))
     {
         pending_         = true;

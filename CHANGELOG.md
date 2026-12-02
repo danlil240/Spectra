@@ -13,6 +13,11 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
+  Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
+  topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic
+  Echo keeps its topic, and the empty plot's "Browse topics" focuses the topic search box. The ROS 2
+  docs no longer describe features that are not there.
 - `spectra-ros` 3D: a display enabled before its topic exists now subscribes once the topic
   appears (retried once per second).
 - `spectra-ros` TF: frame rate, age and STALE use the steady receive time instead of the header

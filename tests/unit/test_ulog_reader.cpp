@@ -9,6 +9,7 @@
 #include "io/logs/ulog_reader.hpp"
 #include "ulog_builder.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -541,4 +542,66 @@ TEST(ULogFieldTypeTest, FieldSizes)
     EXPECT_EQ(ulog_field_size(ULogFieldType::Bool), 1u);
     EXPECT_EQ(ulog_field_size(ULogFieldType::Char), 1u);
     EXPECT_EQ(ulog_field_size(ULogFieldType::Nested), 0u);
+}
+
+TEST(ULogReaderTest, LoadHooksReportProgressUpToFileSize)
+{
+    ULogBuilder builder;
+    builder.add_format("test_msg:uint64_t timestamp;float v");
+    builder.add_subscription(0, 1, "test_msg");
+    for (uint64_t t = 1; t <= 20; ++t)
+    {
+        const float v = static_cast<float>(t);
+        builder.add_data(1, t * 1000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    }
+    const std::string path = builder.write_to_file(temp_ulog_path("progress"));
+
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    ASSERT_TRUE(ifs.is_open());
+    const auto file_size = static_cast<uint64_t>(ifs.tellg());
+    ifs.close();
+
+    std::atomic<uint64_t> parsed{0};
+    std::atomic<bool>     cancel{false};
+    ULogReader            reader;
+    reader.set_load_hooks(&parsed, &cancel);
+    ASSERT_TRUE(reader.open(path));
+    EXPECT_EQ(parsed.load(), file_size);
+    EXPECT_EQ(reader.metadata().message_count, 20u);
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, LoadHooksCancelStopsOpen)
+{
+    ULogBuilder builder;
+    builder.add_format("test_msg:uint64_t timestamp;float v");
+    builder.add_subscription(0, 1, "test_msg");
+    const float v = 1.0f;
+    builder.add_data(1, 1000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    const std::string path = builder.write_to_file(temp_ulog_path("cancel"));
+
+    std::atomic<uint64_t> parsed{0};
+    std::atomic<bool>     cancel{true};
+    ULogReader            reader;
+    reader.set_load_hooks(&parsed, &cancel);
+    EXPECT_FALSE(reader.open(path));
+    EXPECT_FALSE(reader.is_open());
+    EXPECT_NE(reader.last_error().find("cancelled"), std::string::npos);
+
+    // The hooks are one-shot: a later open on the same reader is not cancelled.
+    EXPECT_TRUE(reader.open(path));
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, EnsureGenerationAboveOrdersAfterReplacedReader)
+{
+    ULogReader reader;
+    const uint64_t g = reader.generation();
+    reader.ensure_generation_above(g + 5);
+    EXPECT_GT(reader.generation(), g + 5);
+    const uint64_t cur = reader.generation();
+    reader.ensure_generation_above(0);
+    EXPECT_EQ(reader.generation(), cur);
 }

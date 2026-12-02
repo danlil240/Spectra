@@ -19,9 +19,11 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/window/window_manager.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef SPECTRA_SOURCE_DIR
@@ -76,6 +78,18 @@ class Px4FileDropTest : public ::testing::Test
         fs::remove_all(tmp_, ec);
     }
 
+    // poll() until the dropped file's worker thread has been applied.
+    void pump_load()
+    {
+        shell_.poll();
+        for (int i = 0; i < 5000 && shell_.loading(); ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            shell_.poll();
+        }
+        ASSERT_FALSE(shell_.loading());
+    }
+
     // The WindowManager is declared first so it outlives the shell's handler.
     spectra::WindowManager wm_;
     Px4AppShell            shell_{Px4AppConfig{}};
@@ -94,7 +108,7 @@ TEST_F(Px4FileDropTest, DroppedUlogOpensAsPlottedData)
     EXPECT_TRUE(wm_.dispatch_file_drop(1, fixture_path().c_str()));
     EXPECT_FALSE(shell_.reader().is_open()) << "opened inside the event callback";
 
-    shell_.poll();
+    pump_load();
 
     ASSERT_TRUE(shell_.reader().is_open()) << shell_.last_open_error();
     EXPECT_TRUE(shell_.last_open_error().empty());
@@ -130,14 +144,14 @@ TEST_F(Px4FileDropTest, ExtensionIsCaseInsensitive)
     EXPECT_FALSE(Px4AppShell::is_ulog_path("/logs/ulg"));
 
     ASSERT_TRUE(wm_.dispatch_file_drop(1, upper.string().c_str()));
-    shell_.poll();
+    pump_load();
     ASSERT_TRUE(shell_.reader().is_open()) << shell_.last_open_error();
     EXPECT_EQ(shell_.reader().metadata().path, upper.string());
 }
 
 TEST_F(Px4FileDropTest, NonUlogDropIsRejectedAndKeepsOpenLog)
 {
-    ASSERT_TRUE(shell_.open_ulog(fixture_path()));
+    ASSERT_TRUE(shell_.open_ulog_blocking(fixture_path()));
     const fs::path csv = tmp_ / "data.csv";
     std::ofstream(csv) << "t,v\n0,1\n1,2\n";
 
@@ -159,7 +173,7 @@ TEST_F(Px4FileDropTest, CorruptUlogDropReportsError)
     std::ofstream(bad, std::ios::binary) << "not a ulog file at all";
 
     ASSERT_TRUE(wm_.dispatch_file_drop(1, bad.string().c_str()));
-    shell_.poll();
+    pump_load();
     EXPECT_FALSE(shell_.reader().is_open());
     EXPECT_TRUE(shell_.last_open_error().empty());
     ASSERT_FALSE(shell_.toasts().empty());
@@ -175,7 +189,7 @@ TEST_F(Px4FileDropTest, LastOfSeveralDroppedLogsWins)
     // One OS drop of two files arrives as two dispatches before the next poll.
     ASSERT_TRUE(wm_.dispatch_file_drop(1, first.string().c_str()));
     ASSERT_TRUE(wm_.dispatch_file_drop(1, fixture_path().c_str()));
-    shell_.poll();
+    pump_load();
     ASSERT_TRUE(shell_.reader().is_open());
     EXPECT_EQ(shell_.reader().metadata().path, fixture_path());
 }

@@ -1217,7 +1217,8 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
     shortcut_mgr_ = &shortcuts;
 
     // ── Panel toggle commands ──
-    auto reg_panel = [this](const char* cmd_id, const char* label, const char* panel_id, Icon icon)
+    auto reg_panel =
+        [this, &registry](const char* cmd_id, const char* label, const char* panel_id, Icon icon)
     {
         registry.register_command(
             cmd_id,

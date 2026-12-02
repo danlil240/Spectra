@@ -410,8 +410,8 @@ SubplotHandle SubplotManager::add_plot(int                slot,
             auto*      data_cb = &on_data_cb_;
             int        slot_id = slot;
             const auto xf      = entry->transform;
-            const auto cb      = [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec,
-                                                                               double val)
+            const auto cb =
+                [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
             {
                 if (!ctx->active.load(std::memory_order_acquire))
                     return;
@@ -963,9 +963,7 @@ void SubplotManager::poll()
                         {
                             const FieldSample& y_s   = se.y_drain_buf[i];
                             const double       t_sec = static_cast<double>(y_s.timestamp_ns) * 1e-9;
-                            se.transform->append(*se.series,
-                                                 static_cast<float>(t_sec),
-                                                 y_s.value);
+                            se.transform->append(*se.series, static_cast<float>(t_sec), y_s.value);
 
                             if (on_data_cb_)
                                 on_data_cb_(se.slot, t_sec, y_s.value);
@@ -1729,16 +1727,16 @@ void SubplotManager::compact()
         auto& a  = actives[i];
 
         // Move series data from old axes to new axes (re-add to the axes).
-        se.topic                  = std::move(a.topic);
-        se.field_path             = std::move(a.field_path);
-        se.type_name              = std::move(a.type_name);
-        se.subscriber             = std::move(a.subscriber);
-        se.extractor_id           = a.extractor_id;
-        se.x_extractor_id         = a.x_extractor_id;
-        se.y_extractor_id         = a.y_extractor_id;
-        se.samples_received       = a.samples_received;
-        se.auto_fitted            = a.auto_fitted;
-        se.color_index            = a.color_index;
+        se.topic            = std::move(a.topic);
+        se.field_path       = std::move(a.field_path);
+        se.type_name        = std::move(a.type_name);
+        se.subscriber       = std::move(a.subscriber);
+        se.extractor_id     = a.extractor_id;
+        se.x_extractor_id   = a.x_extractor_id;
+        se.y_extractor_id   = a.y_extractor_id;
+        se.samples_received = a.samples_received;
+        se.auto_fitted      = a.auto_fitted;
+        se.color_index      = a.color_index;
         if (a.transform)
             se.transform = std::move(a.transform);
         se.drain_buf              = std::move(a.drain_buf);

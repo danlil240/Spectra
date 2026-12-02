@@ -292,11 +292,11 @@ class SubplotManager
 
     // Change the look of a series.  A nullopt colour keeps the current one
     // (an auto colour stays an auto colour); width <= 0 keeps the width.
-    bool set_series_style(int                          slot,
-                          int                          series_idx,
+    bool set_series_style(int                           slot,
+                          int                           series_idx,
                           std::optional<spectra::Color> color,
-                          float                        width,
-                          spectra::LineStyle           line_style);
+                          float                         width,
+                          spectra::LineStyle            line_style);
 
     // Present the series as raw * scale + offset (Y only).  New samples use
     // the setting at once; the samples already buffered are rewritten once by

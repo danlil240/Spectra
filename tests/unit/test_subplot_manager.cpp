@@ -565,7 +565,7 @@ TEST_F(SubplotManagerTest, MoveSeriesOntoAPlotThatHasOneAddsItAsAnOverlay)
     ASSERT_TRUE(mgr.move_series(2, 0, 1));
     EXPECT_FALSE(mgr.has_plot(2));
     ASSERT_EQ(mgr.slot_series_count(1), 2);
-    const SeriesEntry* first  = mgr.slot_series(1, 0);
+    const SeriesEntry* first = mgr.slot_series(1, 0);
     ASSERT_NE(first, nullptr);
     EXPECT_EQ(first->topic, "/wo26/a");
     EXPECT_EQ(y_values(*first->series), (std::vector<float>{7.0f}));

@@ -1218,11 +1218,8 @@ TEST_F(RosSessionAutosaveTest, LabelScaleOffsetAndLineStyleSurviveSaveThenLoad)
         // Second series of plot 1: renamed, scaled, dashed.
         ASSERT_TRUE(shell.subplot_mgr_->rename_series(1, 1, "imu.y"));
         ASSERT_TRUE(shell.subplot_mgr_->set_series_scale_offset(1, 1, 0.1, 2.0));
-        ASSERT_TRUE(shell.subplot_mgr_->set_series_style(1,
-                                                         1,
-                                                         std::nullopt,
-                                                         0.0f,
-                                                         spectra::LineStyle::Dashed));
+        ASSERT_TRUE(shell.subplot_mgr_
+                        ->set_series_style(1, 1, std::nullopt, 0.0f, spectra::LineStyle::Dashed));
         ASSERT_TRUE(shell.save_session(path).ok);
     }
 

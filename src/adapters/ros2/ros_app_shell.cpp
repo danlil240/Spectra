@@ -2599,10 +2599,10 @@ void RosAppShell::draw_subplot_legend(int slot)
         if (ImGui::BeginPopup("##legend_color"))
         {
             float rgba[4] = {sc.r, sc.g, sc.b, sc.a};
-            if (ImGui::ColorPicker4("##picker",
-                                    rgba,
-                                    ImGuiColorEditFlags_NoSidePreview
-                                        | ImGuiColorEditFlags_AlphaBar))
+            if (ImGui::ColorPicker4(
+                    "##picker",
+                    rgba,
+                    ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_AlphaBar))
             {
                 subplot_mgr_->set_series_style(slot,
                                                i,

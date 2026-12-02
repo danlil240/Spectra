@@ -178,14 +178,14 @@ size_t TelemetryChannel::read_since(uint64_t& cursor, std::vector<TelemetryMessa
     const size_t    held = buffer.size();
     if (held == 0 || cursor >= count)
     {
-        cursor = std::max<uint64_t>(cursor, count);
+        cursor = (std::max<uint64_t>)(cursor, count);
         return 0;
     }
 
     // Sequence number of the oldest message still in the ring; anything older
     // was overwritten.
     const uint64_t oldest_seq = count - held;
-    const uint64_t first      = std::max(cursor, oldest_seq);
+    const uint64_t first      = (std::max)(cursor, oldest_seq);
     const size_t   skip       = static_cast<size_t>(first - oldest_seq);
     const size_t   start      = held < capacity ? 0 : write_pos % capacity;
     const size_t   n          = held - skip;
@@ -200,7 +200,7 @@ size_t TelemetryChannel::read_since(uint64_t& cursor, std::vector<TelemetryMessa
 void TelemetryChannel::set_capacity(size_t new_capacity)
 {
     std::lock_guard lock(mutex);
-    new_capacity = std::max<size_t>(new_capacity, 1);
+    new_capacity = (std::max<size_t>)(new_capacity, 1);
     if (new_capacity == capacity)
         return;
 
@@ -208,7 +208,7 @@ void TelemetryChannel::set_capacity(size_t new_capacity)
     std::vector<TelemetryMessage> ordered;
     const size_t                  held  = buffer.size();
     const size_t                  start = held < capacity ? 0 : write_pos % capacity;
-    const size_t                  keep  = std::min(held, new_capacity);
+    const size_t                  keep  = (std::min)(held, new_capacity);
     ordered.reserve(keep);
     for (size_t i = held - keep; i < held; ++i)
         ordered.push_back(std::move(buffer[(start + i) % held]));
@@ -507,7 +507,7 @@ void Px4Bridge::begin_listening()
 
 void Px4Bridge::set_history_window(double seconds)
 {
-    history_window_s_.store(std::max(seconds, 1.0), std::memory_order_relaxed);
+    history_window_s_.store((std::max)(seconds, 1.0), std::memory_order_relaxed);
 }
 
 double Px4Bridge::loss_percent() const

@@ -26,6 +26,8 @@ namespace spectra::adapters::px4
 static constexpr uint8_t MAVLINK_STX_V1 = 0xFE;
 static constexpr uint8_t MAVLINK_STX_V2 = 0xFD;
 
+static constexpr uint8_t MAVLINK_IFLAG_SIGNED = 0x01;
+
 // Minimal MAVLink message IDs for common PX4 telemetry.
 // Full MAVLink parsing would require the full dialect; we extract a subset.
 static constexpr uint32_t MAVLINK_MSG_HEARTBEAT           = 0;
@@ -100,6 +102,8 @@ const char* bridge_state_name(BridgeState s)
             return "Connecting";
         case BridgeState::Connected:
             return "Connected";
+        case BridgeState::Listening:
+            return "Listening";
         case BridgeState::Receiving:
             return "Receiving";
         case BridgeState::ShuttingDown:
@@ -349,11 +353,16 @@ std::optional<TelemetryMessage> Px4Bridge::channel_latest(const std::string& nam
 
 void Px4Bridge::receive_thread_func()
 {
-    set_state(BridgeState::Receiving);
+    using clock = std::chrono::steady_clock;
+
+    // Socket is open and bound: listening, but no valid frame seen yet.
+    if (!stop_requested_.load(std::memory_order_relaxed))
+        set_state(BridgeState::Listening);
 
     uint8_t  recv_buf[2048];
-    auto     last_rate_time = std::chrono::steady_clock::now();
-    uint64_t rate_counter   = 0;
+    auto     last_rate_time  = clock::now();
+    auto     last_frame_time = clock::now();
+    uint64_t rate_counter    = 0;
 
     while (!stop_requested_.load(std::memory_order_relaxed))
     {
@@ -363,83 +372,200 @@ void Px4Bridge::receive_thread_func()
                                             0,
                                             nullptr,
                                             nullptr));
-        if (n <= 0)
-            continue;   // timeout or error, retry
 
-        // Scan buffer for MAVLink frames.
-        size_t offset = 0;
-        while (offset < static_cast<size_t>(n))
+        auto now = clock::now();
+
+        if (n > 0)
         {
-            // Find start of MAVLink frame.
-            if (recv_buf[offset] != MAVLINK_STX_V1 && recv_buf[offset] != MAVLINK_STX_V2)
+            const uint64_t before = total_msg_count_.load(std::memory_order_relaxed);
+            if (process_datagram(recv_buf, static_cast<size_t>(n)) > 0)
             {
-                offset++;
-                continue;
+                last_frame_time = now;
+                if (state() == BridgeState::Listening)
+                    set_state(BridgeState::Receiving);
             }
-
-            TelemetryMessage msg;
-            if (decode_mavlink_message(recv_buf + offset, static_cast<size_t>(n) - offset, msg))
-            {
-                auto& ch = get_channel(msg.name);
-                ch.push(std::move(msg));
-                total_msg_count_.fetch_add(1, std::memory_order_relaxed);
-                rate_counter++;
-            }
-
-            // Advance past this frame (min header size).
-            offset += (recv_buf[offset] == MAVLINK_STX_V1) ? 8 : 12;
+            rate_counter += total_msg_count_.load(std::memory_order_relaxed) - before;
         }
 
-        // Update message rate every second.
-        auto now = std::chrono::steady_clock::now();
-        auto dt  = std::chrono::duration<double>(now - last_rate_time).count();
+        // Update message rate every second (also when no packets arrive,
+        // so the rate decays to 0).
+        auto dt = std::chrono::duration<double>(now - last_rate_time).count();
         if (dt >= 1.0)
         {
             msg_rate_.store(static_cast<double>(rate_counter) / dt, std::memory_order_relaxed);
             rate_counter   = 0;
             last_rate_time = now;
         }
+
+        // No valid frame for a while: back to Listening.
+        if (state() == BridgeState::Receiving
+            && std::chrono::duration<double>(now - last_frame_time).count() >= 3.0)
+        {
+            set_state(BridgeState::Listening);
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
-// decode_mavlink_message
+// process_datagram
 // ---------------------------------------------------------------------------
 
-bool Px4Bridge::decode_mavlink_message(const uint8_t* data, size_t len, TelemetryMessage& out)
+size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
 {
-    if (len < 8)
-        return false;
+    size_t frames = 0;
+    size_t offset = 0;
+    while (offset < n)
+    {
+        if (data[offset] != MAVLINK_STX_V1 && data[offset] != MAVLINK_STX_V2)
+        {
+            offset++;
+            continue;
+        }
 
-    bool           v2          = (data[0] == MAVLINK_STX_V2);
-    uint8_t        payload_len = 0;
+        TelemetryMessage   msg;
+        MavlinkFrameStatus status   = MavlinkFrameStatus::Invalid;
+        const size_t       consumed = decode_mavlink_frame(data + offset, n - offset, msg, &status);
+
+        if (consumed == 0)
+        {
+            if (status == MavlinkFrameStatus::BadCrc)
+                crc_failures_.fetch_add(1, std::memory_order_relaxed);
+            offset++;   // not a frame here: resync on the next byte
+            continue;
+        }
+
+        offset += consumed;
+        frames++;
+
+        if (status == MavlinkFrameStatus::UnknownId)
+        {
+            unknown_messages_.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+
+        auto& ch = get_channel(msg.name);
+        ch.push(std::move(msg));
+        total_msg_count_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return frames;
+}
+
+// ---------------------------------------------------------------------------
+// MAVLink CRC (X.25) and CRC_EXTRA
+// ---------------------------------------------------------------------------
+
+static uint16_t x25_accumulate(uint8_t b, uint16_t crc)
+{
+    uint8_t tmp = static_cast<uint8_t>(b ^ static_cast<uint8_t>(crc & 0xFF));
+    tmp         = static_cast<uint8_t>(tmp ^ (tmp << 4));
+    return static_cast<uint16_t>((crc >> 8) ^ (static_cast<uint16_t>(tmp) << 8)
+                                 ^ (static_cast<uint16_t>(tmp) << 3) ^ (tmp >> 4));
+}
+
+// CRC_EXTRA per message id, computed from MAVLink message_definitions/v1.0
+// (minimal.xml, standard.xml, common.xml) using the mavgen algorithm.
+// Returns -1 for ids we do not decode.
+static int crc_extra_for(uint32_t msg_id)
+{
+    switch (msg_id)
+    {
+        case MAVLINK_MSG_HEARTBEAT:
+            return 50;
+        case MAVLINK_MSG_SYS_STATUS:
+            return 124;
+        case MAVLINK_MSG_GPS_RAW_INT:
+            return 24;
+        case MAVLINK_MSG_SCALED_IMU:
+            return 170;
+        case MAVLINK_MSG_ATTITUDE:
+            return 39;
+        case MAVLINK_MSG_LOCAL_POSITION_NED:
+            return 185;
+        case MAVLINK_MSG_GLOBAL_POSITION_INT:
+            return 104;
+        case MAVLINK_MSG_SERVO_OUTPUT_RAW:
+            return 222;
+        case MAVLINK_MSG_RC_CHANNELS:
+            return 118;
+        case MAVLINK_MSG_VFR_HUD:
+            return 20;
+        case MAVLINK_MSG_HIGHRES_IMU:
+            return 93;
+        default:
+            return -1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// decode_mavlink_frame
+// ---------------------------------------------------------------------------
+
+size_t decode_mavlink_frame(const uint8_t*      data,
+                            size_t              len,
+                            TelemetryMessage&   out,
+                            MavlinkFrameStatus* status)
+{
+    MavlinkFrameStatus dummy;
+    MavlinkFrameStatus& st = status ? *status : dummy;
+    st                     = MavlinkFrameStatus::Invalid;
+
+    if (len < 8 || (data[0] != MAVLINK_STX_V1 && data[0] != MAVLINK_STX_V2))
+        return 0;
+
+    const bool     v2          = (data[0] == MAVLINK_STX_V2);
+    const uint8_t  payload_len = data[1];
     uint32_t       msg_id      = 0;
     const uint8_t* payload     = nullptr;
+    size_t         header_len  = 0;   // STX .. last header byte
+    size_t         frame_len   = 0;
 
     if (v2)
     {
-        if (len < 12)
-            return false;
-        payload_len = data[1];
-        // data[2] = incompat_flags, data[3] = compat_flags, data[4] = seq
-        // data[5] = sysid, data[6] = compid
-        msg_id = static_cast<uint32_t>(data[7]) | (static_cast<uint32_t>(data[8]) << 8)
+        const uint8_t incompat = data[2];
+        if (incompat & ~MAVLINK_IFLAG_SIGNED)
+            return 0;
+        header_len = 10;
+        msg_id     = static_cast<uint32_t>(data[7]) | (static_cast<uint32_t>(data[8]) << 8)
                  | (static_cast<uint32_t>(data[9]) << 16);
-        payload = data + 10;
-
-        if (static_cast<size_t>(10) + payload_len + 2u > len)   // payload + CRC
-            return false;
+        frame_len = 12u + payload_len + ((incompat & MAVLINK_IFLAG_SIGNED) ? 13u : 0u);
     }
     else
     {
-        payload_len = data[1];
-        // data[2] = seq, data[3] = sysid, data[4] = compid
-        msg_id  = data[5];
-        payload = data + 6;
-
-        if (static_cast<size_t>(6) + payload_len + 2u > len)   // payload + CRC
-            return false;
+        header_len = 6;
+        msg_id     = data[5];
+        frame_len  = 8u + payload_len;
     }
+    payload = data + header_len;
+
+    if (frame_len > len)
+        return 0;
+
+    const int crc_extra = crc_extra_for(msg_id);
+    if (crc_extra < 0)
+    {
+        // Structurally complete frame of an id we do not decode: its CRC
+        // cannot be verified. Consume it so its payload is not rescanned.
+        st = MavlinkFrameStatus::UnknownId;
+        return frame_len;
+    }
+
+    // X.25 over everything after STX up to the end of the payload, then CRC_EXTRA.
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 1; i < header_len + payload_len; ++i)
+        crc = x25_accumulate(data[i], crc);
+    crc = x25_accumulate(static_cast<uint8_t>(crc_extra), crc);
+
+    const uint8_t* crc_bytes = data + header_len + payload_len;
+    if (crc != (static_cast<uint16_t>(crc_bytes[0]) | (static_cast<uint16_t>(crc_bytes[1]) << 8)))
+    {
+        st = MavlinkFrameStatus::BadCrc;
+        return 0;
+    }
+
+    // MAVLink 2 senders strip trailing zero bytes: decode from a zero-extended copy.
+    uint8_t buf[255] = {};
+    std::memcpy(buf, payload, payload_len);
+    const uint8_t* p = buf;
 
     out.msg_id = msg_id;
     out.timestamp_us =
@@ -447,202 +573,172 @@ bool Px4Bridge::decode_mavlink_message(const uint8_t* data, size_t len, Telemetr
                                   std::chrono::steady_clock::now().time_since_epoch())
                                   .count());
 
-    // Decode known message types into named fields.
     switch (msg_id)
     {
         case MAVLINK_MSG_HEARTBEAT:
             out.name = "HEARTBEAT";
-            if (payload_len >= 9)
-            {
-                out.fields.push_back({"custom_mode", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"type", static_cast<double>(payload[4])});
-                out.fields.push_back({"autopilot", static_cast<double>(payload[5])});
-                out.fields.push_back({"base_mode", static_cast<double>(payload[6])});
-                out.fields.push_back({"system_status", static_cast<double>(payload[7])});
-                out.fields.push_back({"mavlink_version", static_cast<double>(payload[8])});
-            }
+            out.fields.push_back({"custom_mode", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"type", static_cast<double>(p[4])});
+            out.fields.push_back({"autopilot", static_cast<double>(p[5])});
+            out.fields.push_back({"base_mode", static_cast<double>(p[6])});
+            out.fields.push_back({"system_status", static_cast<double>(p[7])});
+            out.fields.push_back({"mavlink_version", static_cast<double>(p[8])});
             break;
 
         case MAVLINK_MSG_ATTITUDE:
             out.name = "ATTITUDE";
-            if (payload_len >= 28)
-            {
-                out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"roll", static_cast<double>(read_f32_le(payload + 4))});
-                out.fields.push_back({"pitch", static_cast<double>(read_f32_le(payload + 8))});
-                out.fields.push_back({"yaw", static_cast<double>(read_f32_le(payload + 12))});
-                out.fields.push_back({"rollspeed", static_cast<double>(read_f32_le(payload + 16))});
-                out.fields.push_back(
-                    {"pitchspeed", static_cast<double>(read_f32_le(payload + 20))});
-                out.fields.push_back({"yawspeed", static_cast<double>(read_f32_le(payload + 24))});
-            }
+            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"roll", static_cast<double>(read_f32_le(p + 4))});
+            out.fields.push_back({"pitch", static_cast<double>(read_f32_le(p + 8))});
+            out.fields.push_back({"yaw", static_cast<double>(read_f32_le(p + 12))});
+            out.fields.push_back({"rollspeed", static_cast<double>(read_f32_le(p + 16))});
+            out.fields.push_back(
+                {"pitchspeed", static_cast<double>(read_f32_le(p + 20))});
+            out.fields.push_back({"yawspeed", static_cast<double>(read_f32_le(p + 24))});
             break;
 
         case MAVLINK_MSG_LOCAL_POSITION_NED:
             out.name = "LOCAL_POSITION_NED";
-            if (payload_len >= 28)
-            {
-                out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"x", static_cast<double>(read_f32_le(payload + 4))});
-                out.fields.push_back({"y", static_cast<double>(read_f32_le(payload + 8))});
-                out.fields.push_back({"z", static_cast<double>(read_f32_le(payload + 12))});
-                out.fields.push_back({"vx", static_cast<double>(read_f32_le(payload + 16))});
-                out.fields.push_back({"vy", static_cast<double>(read_f32_le(payload + 20))});
-                out.fields.push_back({"vz", static_cast<double>(read_f32_le(payload + 24))});
-            }
+            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"x", static_cast<double>(read_f32_le(p + 4))});
+            out.fields.push_back({"y", static_cast<double>(read_f32_le(p + 8))});
+            out.fields.push_back({"z", static_cast<double>(read_f32_le(p + 12))});
+            out.fields.push_back({"vx", static_cast<double>(read_f32_le(p + 16))});
+            out.fields.push_back({"vy", static_cast<double>(read_f32_le(p + 20))});
+            out.fields.push_back({"vz", static_cast<double>(read_f32_le(p + 24))});
             break;
 
         case MAVLINK_MSG_GLOBAL_POSITION_INT:
             out.name = "GLOBAL_POSITION_INT";
-            if (payload_len >= 28)
-            {
-                out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"lat", static_cast<double>(read_i32_le(payload + 4)) * 1e-7});
-                out.fields.push_back({"lon", static_cast<double>(read_i32_le(payload + 8)) * 1e-7});
-                out.fields.push_back(
-                    {"alt", static_cast<double>(read_i32_le(payload + 12)) * 1e-3});
-                out.fields.push_back(
-                    {"relative_alt", static_cast<double>(read_i32_le(payload + 16)) * 1e-3});
-                out.fields.push_back({"vx", static_cast<double>(read_i16_le(payload + 20)) * 0.01});
-                out.fields.push_back({"vy", static_cast<double>(read_i16_le(payload + 22)) * 0.01});
-                out.fields.push_back({"vz", static_cast<double>(read_i16_le(payload + 24)) * 0.01});
-                out.fields.push_back(
-                    {"hdg", static_cast<double>(read_u16_le(payload + 26)) * 0.01});
-            }
+            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 4)) * 1e-7});
+            out.fields.push_back({"lon", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
+            out.fields.push_back(
+                {"alt", static_cast<double>(read_i32_le(p + 12)) * 1e-3});
+            out.fields.push_back(
+                {"relative_alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
+            out.fields.push_back({"vx", static_cast<double>(read_i16_le(p + 20)) * 0.01});
+            out.fields.push_back({"vy", static_cast<double>(read_i16_le(p + 22)) * 0.01});
+            out.fields.push_back({"vz", static_cast<double>(read_i16_le(p + 24)) * 0.01});
+            out.fields.push_back(
+                {"hdg", static_cast<double>(read_u16_le(p + 26)) * 0.01});
             break;
 
         case MAVLINK_MSG_GPS_RAW_INT:
             out.name = "GPS_RAW_INT";
-            if (payload_len >= 30)
-            {
-                out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(payload))});
-                out.fields.push_back({"lat", static_cast<double>(read_i32_le(payload + 8)) * 1e-7});
-                out.fields.push_back(
-                    {"lon", static_cast<double>(read_i32_le(payload + 12)) * 1e-7});
-                out.fields.push_back(
-                    {"alt", static_cast<double>(read_i32_le(payload + 16)) * 1e-3});
-                out.fields.push_back({"eph", static_cast<double>(read_u16_le(payload + 20))});
-                out.fields.push_back({"epv", static_cast<double>(read_u16_le(payload + 22))});
-                out.fields.push_back({"vel", static_cast<double>(read_u16_le(payload + 24))});
-                out.fields.push_back({"cog", static_cast<double>(read_u16_le(payload + 26))});
-                out.fields.push_back({"fix_type", static_cast<double>(payload[28])});
-                out.fields.push_back({"satellites_visible", static_cast<double>(payload[29])});
-            }
+            out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(p))});
+            out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
+            out.fields.push_back(
+                {"lon", static_cast<double>(read_i32_le(p + 12)) * 1e-7});
+            out.fields.push_back(
+                {"alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
+            out.fields.push_back({"eph", static_cast<double>(read_u16_le(p + 20))});
+            out.fields.push_back({"epv", static_cast<double>(read_u16_le(p + 22))});
+            out.fields.push_back({"vel", static_cast<double>(read_u16_le(p + 24))});
+            out.fields.push_back({"cog", static_cast<double>(read_u16_le(p + 26))});
+            out.fields.push_back({"fix_type", static_cast<double>(p[28])});
+            out.fields.push_back({"satellites_visible", static_cast<double>(p[29])});
             break;
 
         case MAVLINK_MSG_HIGHRES_IMU:
             out.name = "HIGHRES_IMU";
-            if (payload_len >= 62)
-            {
-                out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(payload))});
-                out.fields.push_back({"xacc", static_cast<double>(read_f32_le(payload + 8))});
-                out.fields.push_back({"yacc", static_cast<double>(read_f32_le(payload + 12))});
-                out.fields.push_back({"zacc", static_cast<double>(read_f32_le(payload + 16))});
-                out.fields.push_back({"xgyro", static_cast<double>(read_f32_le(payload + 20))});
-                out.fields.push_back({"ygyro", static_cast<double>(read_f32_le(payload + 24))});
-                out.fields.push_back({"zgyro", static_cast<double>(read_f32_le(payload + 28))});
-                out.fields.push_back({"xmag", static_cast<double>(read_f32_le(payload + 32))});
-                out.fields.push_back({"ymag", static_cast<double>(read_f32_le(payload + 36))});
-                out.fields.push_back({"zmag", static_cast<double>(read_f32_le(payload + 40))});
-                out.fields.push_back(
-                    {"abs_pressure", static_cast<double>(read_f32_le(payload + 44))});
-                out.fields.push_back(
-                    {"diff_pressure", static_cast<double>(read_f32_le(payload + 48))});
-                out.fields.push_back(
-                    {"pressure_alt", static_cast<double>(read_f32_le(payload + 52))});
-                out.fields.push_back(
-                    {"temperature", static_cast<double>(read_f32_le(payload + 56))});
-            }
+            out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(p))});
+            out.fields.push_back({"xacc", static_cast<double>(read_f32_le(p + 8))});
+            out.fields.push_back({"yacc", static_cast<double>(read_f32_le(p + 12))});
+            out.fields.push_back({"zacc", static_cast<double>(read_f32_le(p + 16))});
+            out.fields.push_back({"xgyro", static_cast<double>(read_f32_le(p + 20))});
+            out.fields.push_back({"ygyro", static_cast<double>(read_f32_le(p + 24))});
+            out.fields.push_back({"zgyro", static_cast<double>(read_f32_le(p + 28))});
+            out.fields.push_back({"xmag", static_cast<double>(read_f32_le(p + 32))});
+            out.fields.push_back({"ymag", static_cast<double>(read_f32_le(p + 36))});
+            out.fields.push_back({"zmag", static_cast<double>(read_f32_le(p + 40))});
+            out.fields.push_back(
+                {"abs_pressure", static_cast<double>(read_f32_le(p + 44))});
+            out.fields.push_back(
+                {"diff_pressure", static_cast<double>(read_f32_le(p + 48))});
+            out.fields.push_back(
+                {"pressure_alt", static_cast<double>(read_f32_le(p + 52))});
+            out.fields.push_back(
+                {"temperature", static_cast<double>(read_f32_le(p + 56))});
             break;
 
         case MAVLINK_MSG_VFR_HUD:
             out.name = "VFR_HUD";
-            if (payload_len >= 20)
-            {
-                out.fields.push_back({"airspeed", static_cast<double>(read_f32_le(payload))});
-                out.fields.push_back(
-                    {"groundspeed", static_cast<double>(read_f32_le(payload + 4))});
-                out.fields.push_back({"alt", static_cast<double>(read_f32_le(payload + 8))});
-                out.fields.push_back({"climb", static_cast<double>(read_f32_le(payload + 12))});
-                out.fields.push_back({"heading", static_cast<double>(read_i16_le(payload + 16))});
-                out.fields.push_back({"throttle", static_cast<double>(read_u16_le(payload + 18))});
-            }
+            out.fields.push_back({"airspeed", static_cast<double>(read_f32_le(p))});
+            out.fields.push_back(
+                {"groundspeed", static_cast<double>(read_f32_le(p + 4))});
+            out.fields.push_back({"alt", static_cast<double>(read_f32_le(p + 8))});
+            out.fields.push_back({"climb", static_cast<double>(read_f32_le(p + 12))});
+            out.fields.push_back({"heading", static_cast<double>(read_i16_le(p + 16))});
+            out.fields.push_back({"throttle", static_cast<double>(read_u16_le(p + 18))});
             break;
 
         case MAVLINK_MSG_SYS_STATUS:
             out.name = "SYS_STATUS";
-            if (payload_len >= 31)
-            {
-                out.fields.push_back(
-                    {"voltage_battery", static_cast<double>(read_u16_le(payload + 12)) * 0.001});
-                out.fields.push_back(
-                    {"current_battery", static_cast<double>(read_i16_le(payload + 14)) * 0.01});
-                out.fields.push_back({"battery_remaining", static_cast<double>(payload[30])});
-                out.fields.push_back({"load", static_cast<double>(read_u16_le(payload + 10))});
-            }
+            // Wire order is by descending field size: load @12, voltage @14,
+            // current @16, battery_remaining (int8) @30.
+            out.fields.push_back({"load", static_cast<double>(read_u16_le(p + 12))});
+            out.fields.push_back(
+                {"voltage_battery", static_cast<double>(read_u16_le(p + 14)) * 0.001});
+            out.fields.push_back(
+                {"current_battery", static_cast<double>(read_i16_le(p + 16)) * 0.01});
+            out.fields.push_back(
+                {"battery_remaining", static_cast<double>(static_cast<int8_t>(p[30]))});
             break;
 
         case MAVLINK_MSG_SCALED_IMU:
             out.name = "SCALED_IMU";
-            if (payload_len >= 22)
-            {
-                out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back(
-                    {"xacc", static_cast<double>(read_i16_le(payload + 4)) * 0.001});
-                out.fields.push_back(
-                    {"yacc", static_cast<double>(read_i16_le(payload + 6)) * 0.001});
-                out.fields.push_back(
-                    {"zacc", static_cast<double>(read_i16_le(payload + 8)) * 0.001});
-                out.fields.push_back(
-                    {"xgyro", static_cast<double>(read_i16_le(payload + 10)) * 0.001});
-                out.fields.push_back(
-                    {"ygyro", static_cast<double>(read_i16_le(payload + 12)) * 0.001});
-                out.fields.push_back(
-                    {"zgyro", static_cast<double>(read_i16_le(payload + 14)) * 0.001});
-                out.fields.push_back(
-                    {"xmag", static_cast<double>(read_i16_le(payload + 16)) * 0.001});
-                out.fields.push_back(
-                    {"ymag", static_cast<double>(read_i16_le(payload + 18)) * 0.001});
-                out.fields.push_back(
-                    {"zmag", static_cast<double>(read_i16_le(payload + 20)) * 0.001});
-            }
+            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back(
+                {"xacc", static_cast<double>(read_i16_le(p + 4)) * 0.001});
+            out.fields.push_back(
+                {"yacc", static_cast<double>(read_i16_le(p + 6)) * 0.001});
+            out.fields.push_back(
+                {"zacc", static_cast<double>(read_i16_le(p + 8)) * 0.001});
+            out.fields.push_back(
+                {"xgyro", static_cast<double>(read_i16_le(p + 10)) * 0.001});
+            out.fields.push_back(
+                {"ygyro", static_cast<double>(read_i16_le(p + 12)) * 0.001});
+            out.fields.push_back(
+                {"zgyro", static_cast<double>(read_i16_le(p + 14)) * 0.001});
+            out.fields.push_back(
+                {"xmag", static_cast<double>(read_i16_le(p + 16)) * 0.001});
+            out.fields.push_back(
+                {"ymag", static_cast<double>(read_i16_le(p + 18)) * 0.001});
+            out.fields.push_back(
+                {"zmag", static_cast<double>(read_i16_le(p + 20)) * 0.001});
             break;
 
         case MAVLINK_MSG_RC_CHANNELS:
             out.name = "RC_CHANNELS";
-            if (payload_len >= 42)
+            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"chancount", static_cast<double>(p[40])});
+            out.fields.push_back({"rssi", static_cast<double>(p[41])});
+            for (int i = 0; i < 18; ++i)
             {
-                out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"chancount", static_cast<double>(payload[4])});
-                for (int i = 0; i < 18 && (5 + i * 2 + 2) <= payload_len; ++i)
-                {
-                    out.fields.push_back({"chan" + std::to_string(i + 1) + "_raw",
-                                          static_cast<double>(read_u16_le(payload + 5 + i * 2))});
-                }
+                out.fields.push_back({"chan" + std::to_string(i + 1) + "_raw",
+                                      static_cast<double>(read_u16_le(p + 4 + i * 2))});
             }
             break;
 
         case MAVLINK_MSG_SERVO_OUTPUT_RAW:
             out.name = "SERVO_OUTPUT_RAW";
-            if (payload_len >= 21)
+            out.fields.push_back({"time_usec", static_cast<double>(read_u32_le(p))});
+            out.fields.push_back({"port", static_cast<double>(p[20])});
+            for (int i = 0; i < 8; ++i)
             {
-                out.fields.push_back({"time_usec", static_cast<double>(read_u32_le(payload))});
-                out.fields.push_back({"port", static_cast<double>(payload[4])});
-                for (int i = 0; i < 8 && (5 + i * 2 + 2) <= payload_len; ++i)
-                {
-                    out.fields.push_back({"servo" + std::to_string(i + 1) + "_raw",
-                                          static_cast<double>(read_u16_le(payload + 5 + i * 2))});
-                }
+                out.fields.push_back({"servo" + std::to_string(i + 1) + "_raw",
+                                      static_cast<double>(read_u16_le(p + 4 + i * 2))});
             }
             break;
 
         default:
-            // Unknown message — record as raw with ID.
-            out.name = "MSG_" + std::to_string(msg_id);
+            // Unreachable: ids without a CRC_EXTRA are rejected above.
             break;
     }
 
-    return true;
+    st = MavlinkFrameStatus::Ok;
+    return frame_len;
 }
 
 // ---------------------------------------------------------------------------

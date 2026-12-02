@@ -315,8 +315,13 @@ class BagPlayer
     // Update TimelineEditor playhead from current bag position.
     void sync_timeline_playhead();
 
-    // State transition helper: sets state_, fires callback.
+    // State transition helper: sets state_ and queues the state callback.
+    // Called with mutex_ held; the callback fires later via dispatch_events().
     void set_state(PlayerState s);
+
+    // Release `lk` and run every queued callback, in order, without mutex_
+    // held. User callbacks may therefore call back into the player.
+    void dispatch_events(std::unique_lock<std::mutex>& lk);
 
     // Clamp offset_sec to bag range; return clamped value.
     double clamp_offset(double sec) const noexcept;
@@ -332,6 +337,10 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     mutable std::mutex mutex_;
+
+    // Callbacks recorded while mutex_ is held (with copies of the callback
+    // functions and their arguments); run by dispatch_events() after unlock.
+    std::vector<std::function<void()>> pending_events_;
 
     RosPlotManager&      plot_mgr_;
     MessageIntrospector& intr_;

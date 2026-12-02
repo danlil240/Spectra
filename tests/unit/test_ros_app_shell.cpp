@@ -801,3 +801,139 @@ TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     EXPECT_EQ(shell.active_plot_count(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Suite: commands and shortcuts
+// ---------------------------------------------------------------------------
+
+#ifdef SPECTRA_USE_IMGUI
+
+namespace
+{
+
+constexpr int kKeyA      = 65;
+constexpr int kKeyS      = 83;
+constexpr int kKeyEscape = 256;
+
+const std::vector<std::string> kRosCommandIds = {
+    "ros.panel.topic_list",      "ros.panel.topic_echo",     "ros.panel.topic_stats",
+    "ros.panel.plot_area",       "ros.panel.bag_info",       "ros.panel.bag_playback",
+    "ros.panel.log_viewer",      "ros.panel.diagnostics",    "ros.panel.displays",
+    "ros.panel.node_graph",      "ros.panel.scene_viewport", "ros.panel.tf_tree",
+    "ros.panel.param_editor",    "ros.panel.service_caller", "ros.live_pause",
+    "ros.plot.resume_all",       "ros.plot.autofit",         "ros.plot.reset",
+    "ros.plot.toggle_grid",      "ros.plot.clear_active",    "ros.plot.add_subplot",
+    "ros.plot.cancel",           "ros.session.save",         "ros.session.load",
+    "ros.session.merge",         "ros.echo",                 "ros.refresh_graph",
+    "ros.time_window",           "ros.screenshot",           "ros.app.about",
+    "ros.app.shortcuts",         "ros.layout.default",       "ros.layout.debug",
+    "ros.layout.monitor",        "ros.layout.bag_review",    "ros.layout.rviz",
+    "ros.layout.rviz_plot",      "ros.template.compare_fields",
+    "ros.template.multi_axis",   "ros.template.diagnostics", "ros.template.rate_monitor",
+};
+
+}   // namespace
+
+TEST(RosShortcuts, EveryCommandRegisteredOnceWithUniqueShortcut)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+    shortcuts.register_defaults();
+
+    RosAppShell shell(make_cfg("shortcut_table"));
+    shell.register_commands(registry, shortcuts);
+
+    EXPECT_EQ(registry.count(), kRosCommandIds.size());
+    for (const auto& id : kRosCommandIds)
+        EXPECT_NE(registry.find(id), nullptr) << id;
+
+    std::unordered_set<std::string> keys;
+    for (const auto& binding : shortcuts.all_bindings())
+        EXPECT_TRUE(keys.insert(binding.shortcut.to_string()).second)
+            << binding.shortcut.to_string();
+
+    // A command that declares a shortcut owns it: no later command took it over.
+    for (const spectra::Command* cmd : registry.all_commands())
+    {
+        if (!cmd->shortcut.empty())
+        {
+            EXPECT_EQ(shortcuts.command_for_shortcut(
+                          spectra::Shortcut::from_string(cmd->shortcut)),
+                      cmd->id);
+        }
+    }
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+K")),
+              "app.command_palette");
+
+    shell.unregister_commands();
+    EXPECT_EQ(registry.count(), 0u);
+    EXPECT_TRUE(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("R")).empty());
+}
+
+TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)
+{
+    const spectra::Shortcut plain{kKeyA, spectra::KeyMod::None};
+    const spectra::Shortcut modified{kKeyS, spectra::KeyMod::Control};
+    const spectra::Shortcut escape{kKeyEscape, spectra::KeyMod::None};
+
+    EXPECT_TRUE(ros_shortcut_allowed(plain, false, true));
+    EXPECT_FALSE(ros_shortcut_allowed(plain, true, true));
+    EXPECT_FALSE(ros_shortcut_allowed(plain, false, false));
+    EXPECT_TRUE(ros_shortcut_allowed(modified, true, false));
+    EXPECT_TRUE(ros_shortcut_allowed(escape, true, false));
+}
+
+TEST(RosShortcuts, GatedKeyIsSwallowedWithoutRunningTheCommand)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    RosAppShell shell(make_cfg("shortcut_gate"));
+    shell.register_commands(registry, shortcuts);
+    int runs = 0;
+    registry.register_command("ros.plot.autofit", "Auto-Fit", [&runs]() { ++runs; }, "A");
+
+    shell.plot_area_focused_ = false;
+    EXPECT_TRUE(shortcuts.on_key(kKeyA, 1, 0));
+    EXPECT_EQ(runs, 0);
+
+    shell.plot_area_focused_ = true;
+    EXPECT_TRUE(shortcuts.on_key(kKeyA, 1, 0));
+    EXPECT_EQ(runs, 1);
+
+    shell.unregister_commands();
+}
+
+TEST(RosShortcuts, ListContainsEveryBoundRosCommand)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    RosAppShell shell(make_cfg("shortcut_list"));
+    shell.register_commands(registry, shortcuts);
+
+    const auto rows  = ros_shortcut_rows(registry, shortcuts);
+    size_t     bound = 0;
+    for (const auto& binding : shortcuts.all_bindings())
+    {
+        if (!binding.command_id.starts_with("ros."))
+            continue;
+        ++bound;
+        const spectra::Command* cmd = registry.find(binding.command_id);
+        ASSERT_NE(cmd, nullptr);
+        bool listed = false;
+        for (const auto& row : rows)
+            listed = listed
+                     || (row.label == cmd->label && row.shortcut == binding.shortcut.to_string());
+        EXPECT_TRUE(listed) << binding.command_id;
+    }
+    EXPECT_GT(bound, 0u);
+    EXPECT_EQ(rows.size(), bound);
+
+    shell.unregister_commands();
+}
+
+#endif   // SPECTRA_USE_IMGUI

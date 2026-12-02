@@ -364,8 +364,12 @@ int main(int argc, char** argv)
     // Hide Spectra's default chrome — the ROS2 shell provides its own menu bar,
     // status bar, and panel layout.  Keep only the bare canvas.
     auto* ui_ctx = app.ui_context();
+    // Context whose command registry holds the ROS commands.
+    const auto* commands_ctx = ui_ctx;
     if (ui_ctx && ui_ctx->imgui_ui)
     {
+        // ROS actions share the window's command palette and shortcut table.
+        shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
         // Enable ImGui docking BEFORE the first NewFrame() call.
         ui_ctx->imgui_ui->enable_docking();
         auto& lm = ui_ctx->imgui_ui->get_layout_manager();
@@ -468,6 +472,11 @@ int main(int argc, char** argv)
     // by process_pending_closes() if the user closed the OS window.
     {
         auto* ctx = app.ui_context();
+        // A closed window took its registry and shortcut manager with it.
+        if (ctx && ctx == commands_ctx)
+            shell.unregister_commands();
+        else
+            shell.forget_commands();
         if (ctx && ctx->imgui_ui)
         {
             ctx->imgui_ui->set_extra_draw_callback(nullptr);

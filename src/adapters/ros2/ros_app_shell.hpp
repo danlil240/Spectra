@@ -53,7 +53,6 @@
     #include "ui/shell/app_shell.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
-    #include "ui/commands/command_palette.hpp"
 #endif
 
 namespace spectra
@@ -175,6 +174,28 @@ struct RosWorkspaceState
 };
 
 #ifdef SPECTRA_USE_IMGUI
+// Whether a key press may run a ROS command. Shortcuts with a modifier and
+// Escape always may; other single keys only while the Plot Area is focused and
+// no text input is active.
+bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
+                          bool                     text_input_active,
+                          bool                     plot_area_focused);
+
+// One line of the in-app shortcut list.
+struct RosShortcutRow
+{
+    std::string category;
+    std::string label;
+    std::string shortcut;
+};
+
+// Rows for every bound ROS command plus the command palette, sorted by
+// category, then label.
+std::vector<RosShortcutRow> ros_shortcut_rows(const spectra::CommandRegistry& registry,
+                                              const spectra::ShortcutManager& shortcuts);
+#endif
+
+#ifdef SPECTRA_USE_IMGUI
 class RosAppShell : public spectra::ui::shell::AppShell
 #else
 class RosAppShell
@@ -226,10 +247,17 @@ class RosAppShell
     void draw_expression_editor(bool* p_open = nullptr);
 
 #ifdef SPECTRA_USE_IMGUI
-    void                      register_ros_commands();
-    spectra::CommandRegistry& command_registry() { return cmd_registry_; }
-    spectra::CommandPalette&  command_palette() { return cmd_palette_; }
-    spectra::ShortcutManager& shortcut_manager() { return shortcut_mgr_; }
+    // Register the ROS commands in the window's registry and bind their
+    // shortcuts. Both objects must outlive the shell, or call
+    // unregister_commands() / forget_commands() before they go away.
+    void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
+    void unregister_commands();
+    // Drop the pointers without touching objects that are already destroyed.
+    void forget_commands()
+    {
+        cmd_registry_ = nullptr;
+        shortcut_mgr_ = nullptr;
+    }
 #endif
     void draw_bag_info(bool* p_open = nullptr);
     void draw_bag_playback(bool* p_open = nullptr);
@@ -386,7 +414,8 @@ class RosAppShell
     void draw_session_merge_dialog();
     void draw_recent_sessions_menu();   // inline submenu items for "Recent"
     void draw_layout_preset_menu();     // inline submenu items for "Layout"
-    void handle_plot_shortcuts();
+    // Run a command from the window's registry (no-op before register_commands()).
+    void run_command(const char* id);
     void reset_plot_display(int slot = -1);
     void restore_plot_autofit(int slot = -1);
     void remember_active_subplot(int slot);
@@ -523,10 +552,11 @@ class RosAppShell
 #ifdef SPECTRA_USE_IMGUI
     spectra::ui::shell::CanvasHost* ros_canvas_host_ = nullptr;
 
-    spectra::CommandRegistry cmd_registry_;
-    spectra::ShortcutManager shortcut_mgr_;
-    spectra::CommandPalette  cmd_palette_;
-    bool                     ros_commands_registered_ = false;
+    spectra::CommandRegistry* cmd_registry_         = nullptr;   // window-owned
+    spectra::ShortcutManager* shortcut_mgr_         = nullptr;   // window-owned
+    bool                      plot_area_focused_    = false;
+    bool                      open_about_popup_     = false;
+    bool                      open_shortcuts_popup_ = false;
 #endif
 };
 

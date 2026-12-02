@@ -50,7 +50,7 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-const char* line_style_name(spectra::LineStyle style)
+const char* session_line_style_name(spectra::LineStyle style)
 {
     switch (style)
     {
@@ -80,7 +80,7 @@ bool parse_line_style(const std::string& name, spectra::LineStyle& out)
                                                               spectra::LineStyle::DashDotDot};
     for (const spectra::LineStyle style : ALL)
     {
-        if (name == line_style_name(style))
+        if (name == session_line_style_name(style))
         {
             out = style;
             return true;
@@ -3885,7 +3885,7 @@ RosSession RosAppShell::capture_session() const
                 }
                 e.style.width      = line.width();
                 e.style.visible    = line.visible();
-                e.style.line_style = line_style_name(line.line_style());
+                e.style.line_style = session_line_style_name(line.line_style());
                 if (h.transform)
                 {
                     e.style.scale  = h.transform->scale();

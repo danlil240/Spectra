@@ -6,6 +6,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/theme/theme_imgui.hpp"
 #endif
 
 namespace spectra::adapters::ros2
@@ -234,7 +235,11 @@ void DisplaysPanel::draw(bool*                                        p_open,
         if (display->status() != DisplayStatus::Disabled)
         {
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", display->status_text().c_str());
+            const auto& theme = spectra::ui::theme();
+            const auto& color = display->status() == DisplayStatus::Error  ? theme.error
+                                : display->status() == DisplayStatus::Warn ? theme.warning
+                                                                           : theme.success;
+            ImGui::TextColored(spectra::ui::to_imvec4(color), "%s", display->status_text().c_str());
         }
 
         ImGui::PopID();

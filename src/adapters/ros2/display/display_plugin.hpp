@@ -67,6 +67,25 @@ class DisplayPlugin
     const std::string& status_text() const { return status_text_; }
 
    protected:
+    // A failed TF lookup is recorded while submitting renderables and must stay
+    // visible across the next on_update(), which otherwise reports Ok.
+    void set_transform_error(const std::string& source_frame,
+                             const std::string& fixed_frame,
+                             const std::string& error)
+    {
+        tf_error_ = "No transform from " + source_frame + " to " + fixed_frame + ": " + error;
+        apply_transform_error();
+    }
+    void clear_transform_error() { tf_error_.clear(); }
+    void apply_transform_error()
+    {
+        if (tf_error_.empty())
+            return;
+        status_      = DisplayStatus::Warn;
+        status_text_ = tf_error_;
+    }
+
+    std::string   tf_error_;
     bool          enabled_{true};
     DisplayStatus status_{DisplayStatus::Disabled};
     std::string   status_text_{"Disabled"};

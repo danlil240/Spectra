@@ -6,6 +6,7 @@
 #include <string>
 
 #include "display_plugin.hpp"
+#include "subscribe_retry.hpp"
 #include "messages/image_adapter.hpp"
 
 #ifdef SPECTRA_USE_ROS2
@@ -72,7 +73,7 @@ class ImageDisplay : public DisplayPlugin
     const TfBuffer*           tf_buffer_{nullptr};
     TopicDiscovery*           topic_discovery_{nullptr};
     std::string               fixed_frame_;
-    bool                      resubscribe_requested_{false};
+    SubscribeRetry            subscribe_retry_;
     std::string               subscribed_topic_;
     bool                      use_message_stamp_{true};
     Mode                      mode_{Mode::Panel2D};

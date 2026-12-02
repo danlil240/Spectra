@@ -13,6 +13,12 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros` 3D: a display enabled before its topic exists now subscribes once the topic
+  appears (retried once per second).
+- `spectra-ros` TF: frame rate, age and STALE use the steady receive time instead of the header
+  stamp, and the receive-time history no longer grows for the whole session.
+- `spectra-ros` 3D: a failed TF lookup is shown as a display warning with both frame names, and
+  the Displays panel colours status by level.
 - File > Replace Active Figure from File no longer leaves the status bar and hover readout pointing at the replaced axes, which read freed memory and could throw "Invalid argument" on the next frame.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.

@@ -142,8 +142,8 @@ void LiveConnectionPanel::draw_connection_controls()
 #ifdef SPECTRA_USE_IMGUI
     ImGui::Text("MAVLink UDP Connection");
 
-    ImGui::InputText("Host", host_buf_, sizeof(host_buf_));
-    ImGui::InputInt("Port", &port_);
+    ImGui::InputInt("Listen port", &port_);
+    ImGui::TextDisabled("14550 = GCS link, 14540 = SITL offboard");
 
     if (port_ < 1)
         port_ = 1;
@@ -153,17 +153,12 @@ void LiveConnectionPanel::draw_connection_controls()
     if (!bridge_.is_connected())
     {
         if (ImGui::Button("Connect"))
-        {
-            bridge_.init(host_buf_, static_cast<uint16_t>(port_));
-            bridge_.start();
-        }
+            request_connect();
     }
     else
     {
         if (ImGui::Button("Disconnect"))
-        {
-            bridge_.shutdown();
-        }
+            request_disconnect();
     }
 #endif
 }
@@ -176,7 +171,10 @@ void LiveConnectionPanel::draw_status()
 {
 #ifdef SPECTRA_USE_IMGUI
     auto state = bridge_.state();
-    ImGui::Text("State: %s", bridge_state_name(state));
+    if (state == BridgeState::Listening)
+        ImGui::Text("Listening on :%u - no packets", static_cast<unsigned>(bridge_.port()));
+    else
+        ImGui::Text("State: %s", bridge_state_name(state));
     ImGui::Text("Messages: %lu", static_cast<unsigned long>(bridge_.total_messages()));
     ImGui::Text("Rate: %.1f msg/s", bridge_.message_rate());
 

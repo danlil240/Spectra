@@ -41,8 +41,9 @@ class ULogFilePanel
     ULogFilePanel& operator=(const ULogFilePanel&) = delete;
 
     // Set callback for when a field is double-clicked (add to plot).
-    using FieldCallback =
-        std::function<void(const std::string& topic, const std::string& field, int array_idx)>;
+    // `field` is the full field path ("q[2]", "pos.x"); array_idx is -1.
+    using FieldCallback = std::function<
+        void(const std::string& topic, const std::string& field, int array_idx, uint8_t multi_id)>;
     void set_field_callback(FieldCallback cb) { field_cb_ = std::move(cb); }
 
     // Set callback for file open requests.

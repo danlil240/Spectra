@@ -98,17 +98,35 @@ bool ULogLogReader::open(const std::string& path)
     error_.clear();
     path_ = path;
 
+    source_ = &reader_;
     if (!reader_.open(path))
         return fail(reader_.last_error());
 
+    index_source();
+    return true;
+}
+
+void ULogLogReader::attach(const ULogReader& source)
+{
+    fields_.clear();
+    slots_.clear();
+    warnings_.clear();
+    error_.clear();
+    path_.clear();
+
+    source_ = &source;
+    index_source();
+}
+
+void ULogLogReader::index_source()
+{
     // all_data() is a std::map, so topics come out sorted by name.
-    for (const auto& [key, series] : reader_.all_data())
+    for (const auto& [key, series] : source_->all_data())
     {
         if (!series.format || series.rows.empty())
             continue;
         add_fields(key, series, *series.format, "", 0, 0);
     }
-    return true;
 }
 
 void ULogLogReader::add_fields(const std::string&       topic,
@@ -131,7 +149,7 @@ void ULogLogReader::add_fields(const std::string&       topic,
 
         if (f.base_type == ULogFieldType::Nested)
         {
-            const ULogMessageFormat* nested = reader_.format(f.nested_type);
+            const ULogMessageFormat* nested = source_->format(f.nested_type);
             if (!nested || depth >= MAX_NESTING)
                 continue;
             for (int i = 0; i < count; ++i)

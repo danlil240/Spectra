@@ -24,6 +24,8 @@ summarise the main changes rather than listing every commit.
   stamp, and the receive-time history no longer grows for the whole session.
 - `spectra-ros` 3D: a failed TF lookup is shown as a display warning with both frame names, and
   the Displays panel colours status by level.
+- spectra-px4: Connect and Disconnect in the Live panel now go through the same path as the Connection menu and `--connect`, so live fields plotted after a panel connect receive data, and a failed ULog open no longer detaches the live link. The panel's port field starts from `--port`, and the unused Host field is replaced by a "Listen port" hint (`--host` is still accepted but unused).
+- spectra-px4: `--chunked` and `--budget BYTES` are now parsed, unknown options print the usage text instead of being ignored, and a positional `.ulg` / `.ulog` path is accepted in any letter case.
 - File > Replace Active Figure from File no longer leaves the status bar and hover readout pointing at the replaced axes, which read freed memory and could throw "Invalid argument" on the next frame.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.

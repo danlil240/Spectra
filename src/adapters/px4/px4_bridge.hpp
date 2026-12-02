@@ -18,8 +18,10 @@
 //   Protected by a shared mutex for each topic channel.
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -39,7 +41,8 @@ enum class BridgeState
     Disconnected,
     Connecting,
     Connected,
-    Receiving,   // actively receiving data
+    Listening,   // socket open, no valid frame yet (or none for 3 s)
+    Receiving,   // at least one valid frame in the last 3 s
     ShuttingDown,
     Stopped,
 };
@@ -87,6 +90,27 @@ struct TelemetryChannel
 };
 
 // ---------------------------------------------------------------------------
+// decode_mavlink_frame — decode one MAVLink v1/v2 frame starting at data[0].
+// ---------------------------------------------------------------------------
+
+enum class MavlinkFrameStatus
+{
+    Ok,          // frame decoded into `out`
+    UnknownId,   // complete frame, id not decoded (CRC not verifiable); `out` untouched
+    BadCrc,      // checksum mismatch (returns 0)
+    Invalid,     // not a (complete) frame (returns 0)
+};
+
+// Returns the number of bytes the frame occupies (header + payload + CRC +
+// signature if present), or 0 if data does not start with a valid frame.
+// For UnknownId the frame length is returned so the caller can skip it.
+// Verifies the X.25 checksum with CRC_EXTRA for the decoded message ids.
+size_t decode_mavlink_frame(const uint8_t*      data,
+                            size_t              len,
+                            TelemetryMessage&   out,
+                            MavlinkFrameStatus* status = nullptr);
+
+// ---------------------------------------------------------------------------
 // Px4Bridge
 // ---------------------------------------------------------------------------
 
@@ -125,7 +149,8 @@ class Px4Bridge
     bool        is_connected() const
     {
         auto s = state();
-        return s == BridgeState::Connected || s == BridgeState::Receiving;
+        return s == BridgeState::Connected || s == BridgeState::Listening
+               || s == BridgeState::Receiving;
     }
 
     const std::string& host() const { return host_; }
@@ -150,6 +175,17 @@ class Px4Bridge
     // Messages per second (computed from last 1-second window).
     double message_rate() const { return msg_rate_.load(std::memory_order_relaxed); }
 
+    // Frames dropped because the checksum did not match.
+    uint64_t crc_failures() const { return crc_failures_.load(std::memory_order_relaxed); }
+
+    // Complete frames with an id we do not decode (no channel is created).
+    uint64_t unknown_messages() const { return unknown_messages_.load(std::memory_order_relaxed); }
+
+    // Scan one received datagram for MAVLink frames and store decoded messages.
+    // Returns the number of valid frames found (decoded or unknown id).
+    // Public so tests can feed constructed frames without a socket.
+    size_t process_datagram(const uint8_t* data, size_t n);
+
     // ------------------------------------------------------------------
     // Callbacks
     // ------------------------------------------------------------------
@@ -167,9 +203,6 @@ class Px4Bridge
     void receive_thread_func();
     void set_state(BridgeState s);
 
-    // Decode a raw MAVLink v1/v2 frame into a TelemetryMessage.
-    bool decode_mavlink_message(const uint8_t* data, size_t len, TelemetryMessage& out);
-
     // Get or create a channel for a message name.
     TelemetryChannel& get_channel(const std::string& name);
 
@@ -186,6 +219,8 @@ class Px4Bridge
 
     std::atomic<uint64_t> total_msg_count_{0};
     std::atomic<double>   msg_rate_{0.0};
+    std::atomic<uint64_t> crc_failures_{0};
+    std::atomic<uint64_t> unknown_messages_{0};
 
     StateCallback state_cb_;
     std::string   last_error_;

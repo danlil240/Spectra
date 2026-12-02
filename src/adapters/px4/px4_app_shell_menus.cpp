@@ -120,7 +120,7 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
         if (clicked == 0)
             open_ulog_with_dialog();
         else if (clicked == 1)
-            connect_live();
+            connect_live(cfg_.port);
 
         const std::string hint =
             "Live link: MAVLink UDP " + cfg_.host + ":" + std::to_string(cfg_.port);
@@ -206,6 +206,9 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add({.label    = "Auto Plot",
                .on_click = [this]() { auto_plot_ulog(); },
                .enabled  = [this]() { return reader_.is_open(); }});
+    plots.add({.label    = "Link X Axes",
+               .on_click = [this]() { set_link_x(!link_x_); },
+               .checked  = [this]() { return link_x_; }});
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },
@@ -290,17 +293,11 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 
     auto& connection = bar.menu("Connection");
     connection.add({.label    = "Connect",
-                    .on_click = [this]() { connect_live(); },
+                    .on_click = [this]() { connect_live(cfg_.port); },
                     .enabled  = [this]() { return !bridge_.is_connected(); }});
-    connection.add({.label = "Disconnect",
-                    .on_click =
-                        [this]()
-                    {
-                        bridge_.shutdown();
-                        for (auto& fp : plots_)
-                            fp->mgr.set_bridge(nullptr);
-                    },
-                    .enabled = [this]() { return bridge_.is_connected(); }});
+    connection.add({.label    = "Disconnect",
+                    .on_click = [this]() { disconnect_live(); },
+                    .enabled  = [this]() { return bridge_.is_connected(); }});
 }
 
 void Px4AppShell::refresh_recent_menu()
@@ -454,12 +451,6 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
     bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
                      .draw_fn = [this]()
                      {
-                         if (!last_open_error_.empty())
-                         {
-                             ImGui::Text("ULog open failed: %s", last_open_error_.c_str());
-                             ImGui::SameLine();
-                         }
-
                          if (reader_.is_open())
                          {
                              ImGui::Text("ULog: %s | Duration: %.1fs | Topics: %zu | Messages: %zu",

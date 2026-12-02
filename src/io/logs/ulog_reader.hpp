@@ -140,10 +140,6 @@ struct ULogTimeSeries
     std::pair<std::vector<float>, std::vector<float>> extract_field(
         const std::string& field_name) const;
 
-    // Extract a named field as doubles for higher precision.
-    std::pair<std::vector<double>, std::vector<double>> extract_field_double(
-        const std::string& field_name) const;
-
     // Extract an array field element (e.g. "q[0]" from float[4] q).
     std::pair<std::vector<float>, std::vector<float>> extract_array_element(
         const std::string& field_name,
@@ -189,6 +185,22 @@ struct ULogParameter
 struct ULogDropout
 {
     uint16_t duration_ms{0};
+    uint64_t timestamp_us{0};   // last data timestamp seen before the dropout
+};
+
+// ---------------------------------------------------------------------------
+// ULogParameterDefault — default values from a parameter-default ('Q') record.
+// ---------------------------------------------------------------------------
+
+struct ULogParameterDefault
+{
+    bool    is_float{true};
+    float   system_float{0.0f};
+    int32_t system_int{0};
+    bool    has_system{false};   // bit 0 of default_types
+    float   airframe_float{0.0f};
+    int32_t airframe_int{0};
+    bool    has_airframe{false};   // bit 1 of default_types
 };
 
 // ---------------------------------------------------------------------------
@@ -199,6 +211,7 @@ struct ULogLogMessage
 {
     uint64_t    timestamp_us{0};
     uint8_t     log_level{0};   // '0'=EMERG .. '7'=DEBUG
+    uint16_t    tag{0};         // 0 for untagged records
     std::string message;
 
     // Severity name.
@@ -316,6 +329,9 @@ class ULogReader
     const std::vector<ULogDropout>&     dropouts() const noexcept;
     const std::vector<ULogLogMessage>&  log_messages() const noexcept;
 
+    // Default value recorded for a parameter ('Q' record); nullptr if none.
+    const ULogParameterDefault* parameter_default(const std::string& name) const;
+
     // Lookup a specific info key (e.g. "sys_name", "ver_hw").
     std::optional<ULogInfoMessage> info(const std::string& key) const;
 
@@ -339,6 +355,8 @@ class ULogReader
     bool parse_info_message(const uint8_t* payload, uint16_t len);
     bool parse_multi_info_message(const uint8_t* payload, uint16_t len);
     bool parse_parameter_message(const uint8_t* payload, uint16_t len, bool is_initial);
+    bool parse_parameter_default_message(const uint8_t* payload, uint16_t len);
+    bool parse_logging_tagged_message(const uint8_t* payload, uint16_t len);
     bool parse_subscription_message(const uint8_t* payload, uint16_t len);
     bool parse_unsubscription_message(const uint8_t* payload, uint16_t len);
     bool parse_data_message(const uint8_t* payload, uint16_t len);
@@ -366,6 +384,9 @@ class ULogReader
     std::vector<ULogParameter>   changed_params_;
     std::vector<ULogDropout>     dropouts_;
     std::vector<ULogLogMessage>  log_messages_;
+
+    std::unordered_map<std::string, ULogParameterDefault> parameter_defaults_;
+    uint64_t                                              last_data_timestamp_us_{0};
 
     bool        open_{false};
     uint64_t    generation_{0};

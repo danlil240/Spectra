@@ -135,6 +135,66 @@ TEST(Px4AppShellTest, ParseArgsAcceptsUlogAndConnectOptions)
     EXPECT_DOUBLE_EQ(cfg.time_window_s, 45.5);
 }
 
+TEST(Px4AppShellTest, ParseArgsAcceptsChunkedAndBudget)
+{
+    std::string err;
+    const char* argv[] = {"spectra-px4", "--chunked", "--budget", "1024", "a.ulg"};
+
+    Px4AppConfig cfg =
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+
+    EXPECT_TRUE(err.empty());
+    EXPECT_TRUE(cfg.use_chunked);
+    EXPECT_EQ(cfg.chunked_memory_budget, 1024u);
+    EXPECT_EQ(cfg.ulog_file, "a.ulg");
+}
+
+TEST(Px4AppShellTest, ParseArgsRejectsUnknownFlagWithUsage)
+{
+    std::string err;
+    const char* argv[] = {"spectra-px4", "--bogus"};
+
+    parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+
+    EXPECT_FALSE(err.empty());
+    EXPECT_NE(err.find("Usage"), std::string::npos);
+    EXPECT_NE(err.find("--bogus"), std::string::npos);
+}
+
+TEST(Px4AppShellTest, ParseArgsAcceptsPositionalUlogInAnyCase)
+{
+    std::string err;
+    const char* upper[] = {"spectra-px4", "FLIGHT.ULG"};
+    const char* ulog[]  = {"spectra-px4", "x.ulog"};
+
+    EXPECT_EQ(parse_px4_args(2, const_cast<char**>(upper), err).ulog_file, "FLIGHT.ULG");
+    EXPECT_EQ(parse_px4_args(2, const_cast<char**>(ulog), err).ulog_file, "x.ulog");
+    EXPECT_TRUE(err.empty());
+}
+
+TEST(Px4AppShellTest, PanelConnectAttachesBridgeToEveryPlotManagerAndSurvivesFailedOpen)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    ASSERT_NE(shell.live_panel(), nullptr);
+
+    // Port 0: the OS picks a free port, so the test never collides with a
+    // real MAVLink listener.
+    shell.live_panel()->set_port(0);
+    shell.live_panel()->request_connect();
+
+    EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
+    EXPECT_EQ(shell.config().port, 0);
+
+    // A failed ULog open clears the plots but must keep the live link.
+    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
+
+    shell.live_panel()->request_disconnect();
+    EXPECT_FALSE(shell.bridge().is_connected());
+    shell.shutdown();
+}
+
 TEST(Px4AppShellTest, OpenUlogLoadsReaderAndPlotManager)
 {
     ULogBuilder builder;
@@ -514,7 +574,7 @@ namespace
 std::string write_four_group_ulog(const std::string& name)
 {
     ULogBuilder builder;
-    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v");
     builder.add_format(
         "vehicle_local_position:uint64_t timestamp;float z;float vx;float vy;float vz");
     builder.add_format(
@@ -525,7 +585,7 @@ std::string write_four_group_ulog(const std::string& name)
 
     for (uint64_t t = 1; t <= 3; ++t)
     {
-        const float bat[2] = {12.0f - 0.1f * static_cast<float>(t), 5.0f};
+        const float bat[1] = {12.0f - 0.1f * static_cast<float>(t)};
         const float pos[4] = {-1.0f * static_cast<float>(t), 0.5f, 0.25f, -0.1f};
         const float air[2] = {10.0f + static_cast<float>(t), 11.0f + static_cast<float>(t)};
         builder.add_data(1, t * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
@@ -979,14 +1039,14 @@ TEST(Px4AppShellTest, DroppedFieldsAndTopicsArePlottedWhereTheyLand)
     shell.set_figure_source(&registry, [id1]() { return id1; });
     ASSERT_TRUE(shell.open_ulog(path));   // auto-plots the Battery group into fig1
     shell.poll();
-    ASSERT_EQ(fig1->axes().size(), 1u);
-    ASSERT_EQ(fig1->axes()[0]->series().size(), 2u);   // voltage, current
+    ASSERT_EQ(fig1->axes().size(), 2u);   // battery voltage, battery current
+    ASSERT_EQ(fig1->axes()[0]->series().size(), 1u);
 
     // A field dropped on the auto-plot subplot joins it.
     EXPECT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll"), fig1, 0));
     shell.poll();
-    ASSERT_EQ(fig1->axes()[0]->series().size(), 3u);
-    EXPECT_EQ(fig1->axes()[0]->series()[2]->label(), "vehicle_attitude.roll");
+    ASSERT_EQ(fig1->axes()[0]->series().size(), 2u);
+    EXPECT_EQ(fig1->axes()[0]->series()[1]->label(), "vehicle_attitude.roll");
 
     // A whole topic dropped on the second (non-active) figure adds every
     // field but the timestamp, without touching the first figure.
@@ -996,10 +1056,12 @@ TEST(Px4AppShellTest, DroppedFieldsAndTopicsArePlottedWhereTheyLand)
     ASSERT_EQ(fig2->axes()[0]->series().size(), 2u);
     EXPECT_EQ(fig2->axes()[0]->series()[0]->label(), "vehicle_attitude.roll");
     EXPECT_EQ(fig2->axes()[0]->series()[1]->label(), "vehicle_attitude.pitch");
-    EXPECT_EQ(fig1->axes()[0]->series().size(), 3u);
+    EXPECT_EQ(fig1->axes()[0]->series().size(), 2u);
 
-    // Unknown topics plot nothing.
+    // Unknown topics plot nothing, and say why.
+    shell.toasts().clear();
     EXPECT_FALSE(shell.drop_field(make_field_drag_payload("no_such_topic", ""), fig2, 0));
+    EXPECT_EQ(shell.toasts().size(), 1u);
 
     std::remove(path.c_str());
 }
@@ -1036,7 +1098,7 @@ TEST(Px4AppShellTest, OpeningAnotherLogRefreshesAutoPlotsInOtherFigures)
 
     ASSERT_TRUE(shell.open_ulog(first));   // auto-plots the Battery group into fig1
     shell.poll();
-    ASSERT_EQ(fig1->axes().size(), 1u);
+    ASSERT_EQ(fig1->axes().size(), 2u);   // battery voltage and current
     ASSERT_FALSE(fig1->axes()[0]->series().empty());
     auto* voltage = dynamic_cast<spectra::LineSeries*>(fig1->axes()[0]->series()[0].get());
     ASSERT_NE(voltage, nullptr);
@@ -1048,7 +1110,7 @@ TEST(Px4AppShellTest, OpeningAnotherLogRefreshesAutoPlotsInOtherFigures)
     ASSERT_TRUE(shell.open_ulog(second));
     shell.poll();
 
-    ASSERT_EQ(fig1->axes().size(), 1u);
+    ASSERT_EQ(fig1->axes().size(), 2u);
     ASSERT_FALSE(fig1->axes()[0]->series().empty());
     voltage = dynamic_cast<spectra::LineSeries*>(fig1->axes()[0]->series()[0].get());
     ASSERT_NE(voltage, nullptr);
@@ -1057,4 +1119,155 @@ TEST(Px4AppShellTest, OpeningAnotherLogRefreshesAutoPlotsInOtherFigures)
 
     std::remove(first.c_str());
     std::remove(second.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Auto-plot units, X linking and toasts (WO-04).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::string write_units_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format(
+        "vehicle_attitude_setpoint:uint64_t timestamp;float roll_body;float pitch_body;float "
+        "yaw_body");
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float z");
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_subscription(0, 1, "vehicle_attitude_setpoint");
+    builder.add_subscription(0, 2, "vehicle_local_position");
+    builder.add_subscription(0, 3, "battery_status");
+    for (uint64_t i = 0; i < 3; ++i)
+    {
+        const float att[3] = {0.5f, 0.0f, 0.0f};
+        builder.add_data(1,
+                         1000000 + i * 1000000,
+                         reinterpret_cast<const uint8_t*>(att),
+                         sizeof(att));
+        const float z = -10.0f - static_cast<float>(i);
+        builder.add_data(2, 1000000 + i * 1000000, reinterpret_cast<const uint8_t*>(&z), sizeof(z));
+        const float bat[2] = {12.0f, 5.0f};
+        builder.add_data(3,
+                         1000000 + i * 1000000,
+                         reinterpret_cast<const uint8_t*>(bat),
+                         sizeof(bat));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+const spectra::LineSeries* find_line(const spectra::Figure& fig, const std::string& label)
+{
+    for (const auto& ax : fig.axes())
+        if (ax)
+            for (const auto& s : ax->series())
+                if (auto* l = dynamic_cast<const spectra::LineSeries*>(s.get());
+                    l && l->label() == label)
+                    return l;
+    return nullptr;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, AutoPlotConvertsAttitudeSetpointToDegrees)
+{
+    const std::string path = write_units_ulog("units_att");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+
+    const auto* roll = find_line(fig, "roll sp");
+    ASSERT_NE(roll, nullptr);
+    ASSERT_FALSE(roll->y_data().empty());
+    EXPECT_NEAR(roll->y_offset() + roll->y_data()[0], 28.65, 0.01);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AutoPlotAltitudeIsNegatedNedZ)
+{
+    const std::string path = write_units_ulog("units_alt");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+
+    const auto* alt = find_line(fig, "altitude (−z)");
+    ASSERT_NE(alt, nullptr);
+    ASSERT_EQ(alt->y_data().size(), 3u);
+    EXPECT_NEAR(alt->y_offset() + alt->y_data()[0], 10.0, 1e-4);
+    EXPECT_NEAR(alt->y_offset() + alt->y_data()[2], 12.0, 1e-4);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AutoPlotSplitsBatteryVoltageAndCurrent)
+{
+    const std::string path = write_units_ulog("units_bat");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+
+    const auto* v = find_line(fig, "voltage (V)");
+    const auto* a = find_line(fig, "current (A)");
+    ASSERT_NE(v, nullptr);
+    ASSERT_NE(a, nullptr);
+    bool same_axes = false;
+    for (const auto& ax : fig.axes())
+    {
+        bool has_v = false, has_a = false;
+        for (const auto& s : ax->series())
+        {
+            has_v = has_v || s.get() == v;
+            has_a = has_a || s.get() == a;
+        }
+        same_axes = same_axes || (has_v && has_a);
+    }
+    EXPECT_FALSE(same_axes);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AutoPlotAxesAreXLinkedUntilToggledOff)
+{
+    const std::string path = write_units_ulog("link_x");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+    shell.poll();
+
+    ASSERT_GE(fig.axes().size(), 2u);
+    EXPECT_TRUE(shell.link_x());
+    for (const auto& ax : fig.axes())
+        EXPECT_TRUE(shell.axis_link_manager().is_linked(ax.get()));
+
+    shell.set_link_x(false);
+    for (const auto& ax : fig.axes())
+        EXPECT_FALSE(shell.axis_link_manager().is_linked(ax.get()));
+
+    shell.set_link_x(true);
+    for (const auto& ax : fig.axes())
+        EXPECT_TRUE(shell.axis_link_manager().is_linked(ax.get()));
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, FailedOpenQueuesOneErrorToastAndLeavesNoStatusError)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_TRUE(shell.last_open_error().empty());
+    ASSERT_EQ(shell.toasts().size(), 1u);
+    EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Error);
+}
+
+TEST(Px4AppShellTest, SuccessfulOpenQueuesOpenedToast)
+{
+    const std::string path = write_units_ulog("toast_ok");
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_EQ(shell.toasts().size(), 1u);
+    EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Success);
+    EXPECT_NE(shell.toasts().toasts().front().title.find("Opened"), std::string::npos);
+    std::remove(path.c_str());
 }

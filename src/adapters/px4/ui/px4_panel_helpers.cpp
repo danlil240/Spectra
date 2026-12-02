@@ -91,7 +91,8 @@ std::string live_field_label(std::string_view field, double value)
 Px4FieldDragPayload make_field_drag_payload(std::string_view topic,
                                             std::string_view field,
                                             int              array_idx,
-                                            bool             live)
+                                            bool             live,
+                                            uint8_t          multi_id)
 {
     Px4FieldDragPayload p;
     const size_t        tn = std::min(topic.size(), sizeof(p.topic) - 1);
@@ -100,6 +101,7 @@ Px4FieldDragPayload make_field_drag_payload(std::string_view topic,
     std::copy_n(field.data(), fn, p.field);
     p.array_idx = array_idx;
     p.live      = live;
+    p.multi_id  = multi_id;
     return p;
 }
 

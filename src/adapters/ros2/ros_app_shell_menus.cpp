@@ -152,11 +152,6 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { workspace_state_.request_plot(); },
         {},
         [this]() { return !workspace_state_.selected_field.empty(); }));
-    plots.add(make_menu_action(
-        "Add Selected Topic to Plot",
-        [this]() { workspace_state_.request_plot(); },
-        {},
-        [this]() { return !workspace_state_.selected_topic.empty(); }));
     plots.add_separator();
     plots.add({.label    = "Add Subplot Row",
                .on_click = [this]() { cmd_registry_.execute("ros.plot.add_subplot"); }});
@@ -231,23 +226,22 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             const std::string& path  = recents[i].path;
             const auto         slash = path.rfind('/');
             const std::string  label = (slash != std::string::npos) ? path.substr(slash + 1) : path;
-            recent_parent.submenu.push_back({.label    = label,
-                                             .shortcut = recents[i].node,
-                                             .on_click = [this, path, label]()
-                                             {
-                                                 const auto result = load_session(path);
-                                                 if (result.ok)
-                                                 {
-                                                     session_status_msg_   = "Loaded: " + label;
-                                                     session_status_timer_ = 3.0f;
-                                                 }
-                                                 else
-                                                 {
-                                                     session_status_msg_ =
-                                                         "Load failed: " + result.error;
-                                                     session_status_timer_ = 4.0f;
-                                                 }
-                                             }});
+            recent_parent.submenu.push_back(
+                {.label    = label,
+                 .shortcut = recents[i].node,
+                 .on_click = [this, path, label]()
+                 {
+                     const auto result = load_session(path);
+                     if (result.ok)
+                     {
+                         session_status_msg_   = "Loaded: " + label;
+                         session_status_timer_ = 3.0f;
+                     }
+                     else
+                     {
+                         set_status("Load failed: " + result.error, 4.0f, StatusSeverity::Error);
+                     }
+                 }});
         }
         if (!recents.empty())
         {
@@ -571,7 +565,7 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              if (discovery_)
              {
                  pills.push_back(
-                     {std::format("{} topics", discovery_->topics().size()), colors.accent, false});
+                     {std::format("{} topics", discovery_->topic_count()), colors.accent, false});
              }
              if (bag_player_ && bag_player_->is_open())
                  pills.push_back({"bag", colors.success, false});
@@ -731,8 +725,7 @@ void RosAppShell::draw_recent_sessions_menu()
             }
             else
             {
-                session_status_msg_   = "Load failed: " + result.error;
-                session_status_timer_ = 4.0f;
+                set_status("Load failed: " + result.error, 4.0f, StatusSeverity::Error);
             }
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))

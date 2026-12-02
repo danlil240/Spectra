@@ -20,6 +20,9 @@ struct RosPlotDropTargetContext
 
     std::function<std::string(const std::string& topic, const std::string& type)>
         default_numeric_field;
+
+    // Called with the slot when add_plot() refuses a drop (optional).
+    std::function<void(int slot)> notify_rejected;
 };
 
 // Invisible drop region for one subplot slot (expands to fill remaining slot height).

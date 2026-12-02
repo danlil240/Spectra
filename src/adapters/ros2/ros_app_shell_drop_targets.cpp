@@ -41,7 +41,12 @@ void add_plot_from_payload(const RosPlotDropTargetContext& ctx,
     if (field.empty() && ctx.default_numeric_field)
         field = ctx.default_numeric_field(payload.topic_name, payload.type_name);
     if (!field.empty())
-        ctx.subplot_mgr->add_plot(target_slot, payload.topic_name, field, payload.type_name);
+    {
+        const SubplotHandle h =
+            ctx.subplot_mgr->add_plot(target_slot, payload.topic_name, field, payload.type_name);
+        if (!h.valid() && ctx.notify_rejected)
+            ctx.notify_rejected(target_slot);
+    }
 }
 
 #endif   // SPECTRA_USE_IMGUI

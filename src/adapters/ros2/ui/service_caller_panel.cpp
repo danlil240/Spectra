@@ -302,23 +302,12 @@ void ServiceCallerPanel::draw_request_form(float /*pane_width*/)
     ImGui::SliderFloat("##timeout", &timeout_s_, 0.1f, 60.0f, "%.1f s");
     ImGui::SameLine();
 
-    // Call button.
-    bool can_call = caller_ != nullptr && !selected_service_.empty();
-    if (!can_call)
-        ImGui::BeginDisabled();
-
-    if (ImGui::Button("Call Service", ImVec2(-1.0f, 0.0f)))
-    {
-        form_error_.clear();
-        std::string req_json = ServiceCaller::fields_to_json(request_fields_);
-        last_call_handle_ =
-            caller_->call(selected_service_, req_json, static_cast<double>(timeout_s_));
-        if (last_call_handle_ == INVALID_CALL_HANDLE)
-            form_error_ = "Failed to dispatch call.";
-    }
-
-    if (!can_call)
-        ImGui::EndDisabled();
+    // Call button.  Disabled until ServiceCaller::dispatch_call can send requests.
+    ImGui::BeginDisabled();
+    ImGui::Button("Call Service", ImVec2(-1.0f, 0.0f));
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Service calls are not implemented yet");
 
     if (!form_error_.empty())
     {

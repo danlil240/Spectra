@@ -316,12 +316,12 @@ void BagInfoPanel::draw_metadata_section()
 
     // Close button.
     ImGui::Spacing();
-    if (ImGui::SmallButton("Close Bag"))
-    {
-        close_bag();
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Close the currently open bag");
+    // close_bag() only blanks this panel; it does not return the app to live mode.
+    ImGui::BeginDisabled();
+    ImGui::SmallButton("Close Bag");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Restart to return to live mode");
 #endif
 }
 

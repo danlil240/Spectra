@@ -1077,3 +1077,58 @@ node:
     EXPECT_EQ(out["rate"].type, ParamType::Double);
     EXPECT_DOUBLE_EQ(out["rate"].double_val, 0.0);
 }
+
+// ===========================================================================
+// Drag speed and numeric precision
+// ===========================================================================
+
+TEST(DragSpeedFor, DescriptorStepWins)
+{
+    ParamDescriptor f;
+    f.float_range_min  = 0.0;
+    f.float_range_max  = 100.0;
+    f.float_range_step = 0.25;
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(f, 50.0), 0.25);
+
+    ParamDescriptor i;
+    i.integer_range_min  = 0;
+    i.integer_range_max  = 1000;
+    i.integer_range_step = 5;
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(i, 50.0), 5.0);
+}
+
+TEST(DragSpeedFor, RangeWithoutStepIsOnePercent)
+{
+    ParamDescriptor f;
+    f.float_range_min = -1.0;
+    f.float_range_max = 1.0;
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(f, 0.5), 0.02);
+
+    ParamDescriptor i;
+    i.integer_range_min = 0;
+    i.integer_range_max = 1000;
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(i, 3.0), 10.0);
+}
+
+TEST(DragSpeedFor, NoDescriptorScalesWithMagnitude)
+{
+    const ParamDescriptor d;
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, 500.0), 5.0);
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, -500.0), 5.0);
+    EXPECT_DOUBLE_EQ(ros2::drag_speed_for(d, 0.0), 1e-6);
+}
+
+// The panel has no public setter for staged values, so this covers the value
+// conversion that stage -> apply goes through.
+TEST(ParamValueRoundTrip, KeepsDoubleAndInt64Precision)
+{
+    ParamValue d;
+    d.type       = ParamType::Double;
+    d.double_val = 0.1234567890123;
+    EXPECT_EQ(ParamValue::from_msg(d.to_msg()).double_val, 0.1234567890123);
+
+    ParamValue i;
+    i.type    = ParamType::Integer;
+    i.int_val = 5'000'000'000LL;
+    EXPECT_EQ(ParamValue::from_msg(i.to_msg()).int_val, 5'000'000'000LL);
+}

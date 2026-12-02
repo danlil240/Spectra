@@ -7,8 +7,8 @@
 // SetParameters).  Renders an ImGui panel with per-type widgets:
 //
 //   bool        → checkbox
-//   int64       → drag_int / input_int with range hints
-//   double      → drag_float / input_float with range hints
+//   int64       → drag (S64) bounded by range hints
+//   double      → drag (double) bounded by range hints
 //   string      → input_text
 //   byte_array  → hex display (read-only)
 //   int_array / double_array / string_array / bool_array → compact lists
@@ -152,6 +152,10 @@ struct ParamDescriptor
     // Construct from rcl_interfaces ParameterDescriptor
     static ParamDescriptor from_msg(const rcl_interfaces::msg::ParameterDescriptor& msg);
 };
+
+// Drag speed (value units per pixel) for a numeric parameter widget: the
+// descriptor step if > 0, else 1 % of the range, else 1 % of |value| (at least 1e-6).
+double drag_speed_for(const ParamDescriptor& desc, double value);
 
 // ---------------------------------------------------------------------------
 // ParamEntry — one parameter as known to the editor

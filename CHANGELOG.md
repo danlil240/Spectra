@@ -13,10 +13,23 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
+  Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
+  topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic
+  Echo keeps its topic, and the empty plot's "Browse topics" focuses the topic search box. The ROS 2
+  docs no longer describe features that are not there.
+- `spectra-ros` 3D: a display enabled before its topic exists now subscribes once the topic
+  appears (retried once per second).
+- `spectra-ros` TF: frame rate, age and STALE use the steady receive time instead of the header
+  stamp, and the receive-time history no longer grows for the whole session.
+- `spectra-ros` 3D: a failed TF lookup is shown as a display warning with both frame names, and
+  the Displays panel colours status by level.
 - spectra-px4: Connect and Disconnect in the Live panel now go through the same path as the Connection menu and `--connect`, so live fields plotted after a panel connect receive data, and a failed ULog open no longer detaches the live link. The panel's port field starts from `--port`, and the unused Host field is replaced by a "Listen port" hint (`--host` is still accepted but unused).
 - spectra-px4: `--chunked` and `--budget BYTES` are now parsed, unknown options print the usage text instead of being ignored, and a positional `.ulg` / `.ulog` path is accepted in any letter case.
 - File > Replace Active Figure from File no longer leaves the status bar and hover readout pointing at the replaced axes, which read freed memory and could throw "Invalid argument" on the next frame.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
+- `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.
+- `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
 
 ## [0.4.2] - 2026-11-27
 

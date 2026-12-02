@@ -2,14 +2,19 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstring>
+#include <memory>
+#include <thread>
 
+#include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
 
 #include "display/pointcloud_display.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
+#include "topic_discovery.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -112,6 +117,7 @@ TransformStamp make_tf(const std::string& parent,
     stamp.tx           = tx;
     stamp.qw           = 1.0;
     stamp.recv_ns      = recv_ns;
+    stamp.stamp_ns     = recv_ns;
     return stamp;
 }
 }   // namespace
@@ -644,4 +650,76 @@ TEST(PointCloudDisplay, TopicSetViaConfig)
         "topic=/"
         "velodyne_points;color_mode=1;point_size=4.00;max_points=200000;use_message_stamp=1");
     EXPECT_EQ(display.topic(), "/velodyne_points");
+}
+
+TEST(PointCloudDisplay, MissingTransformReportsWarnWithBothFrames)
+{
+    TfBuffer buffer;
+
+    PointCloudDisplay display;
+    DisplayContext    context;
+    context.fixed_frame = "world";
+    context.tf_buffer   = &buffer;
+    display.on_enable(context);
+
+    auto frame = adapt_pointcloud_message(make_cloud_xyz32(), "/points", 8);
+    ASSERT_TRUE(frame.has_value());
+    display.ingest_pointcloud_frame(*frame);
+    display.on_update(0.016f);
+
+    SceneManager scene;
+    display.submit_renderables(scene);
+
+    EXPECT_EQ(scene.entity_count(), 0u);
+    EXPECT_EQ(display.status(), DisplayStatus::Warn);
+    EXPECT_NE(display.status_text().find("lidar"), std::string::npos);
+    EXPECT_NE(display.status_text().find("world"), std::string::npos);
+
+    // The warning survives the next update instead of flipping back to Ok.
+    display.on_update(0.016f);
+    EXPECT_EQ(display.status(), DisplayStatus::Warn);
+
+    buffer.inject_transform(make_tf("world", "lidar", 1.0, 100));
+    display.submit_renderables(scene);
+    display.on_update(0.016f);
+    EXPECT_EQ(display.status(), DisplayStatus::Ok);
+}
+
+TEST(PointCloudDisplay, SubscribesWhenTopicAppearsAfterEnable)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+
+    {
+        auto           node = std::make_shared<rclcpp::Node>("wo11_display_retry_test");
+        TopicDiscovery discovery(node);
+
+        PointCloudDisplay display;
+        display.set_topic("/wo11_late_points");
+        DisplayContext context;
+        context.node            = node;
+        context.topic_discovery = &discovery;
+        display.on_enable(context);
+
+        discovery.refresh();
+        display.on_update(0.016f);
+        EXPECT_EQ(node->count_subscribers("/wo11_late_points"), 0u);
+
+        auto publisher =
+            node->create_publisher<sensor_msgs::msg::PointCloud2>("/wo11_late_points", 1);
+
+        const auto deadline = std::chrono::steady_clock::now() + 2 * SubscribeRetry::kPeriod;
+        while (std::chrono::steady_clock::now() < deadline
+               && display.status_text() != "Subscribed, no point cloud received")
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            discovery.refresh();
+            display.on_update(0.016f);
+        }
+        EXPECT_EQ(display.status_text(), "Subscribed, no point cloud received");
+
+        display.on_disable();
+    }
+
+    rclcpp::shutdown();
 }

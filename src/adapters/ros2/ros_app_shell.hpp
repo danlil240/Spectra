@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -64,6 +65,15 @@ class ImGuiIntegration;
 
 namespace spectra::adapters::ros2
 {
+
+/// Severity of the transient toast in the bottom-right corner.
+enum class StatusSeverity
+{
+    Info,
+    Success,
+    Warning,
+    Error
+};
 
 enum class LayoutMode
 {
@@ -335,6 +345,17 @@ class RosAppShell
    private:
     void sync_layout_chrome();
     void subscribe_initial_topics();
+
+    // A plot request whose message type is not known yet.
+    struct PendingPlotRequest
+    {
+        std::string                      topic;
+        std::string                      field_path;      // may be empty
+        std::optional<SubscriptionEntry> session_entry;   // set for session restores
+    };
+    void queue_pending_plot(PendingPlotRequest request);
+    void retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void draw_pending_plot_notes() const;
     void wire_panel_callbacks();
     void on_bag_opened(const std::string& path);
     void on_bag_closed();
@@ -342,6 +363,17 @@ class RosAppShell
     void sync_playhead_to_panels(double playhead_sec);
     void wire_bag_time_clock();
     void handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
+
+    /// Toast explaining why add_plot() refused a drop into `slot`.
+    void notify_plot_rejected(int slot);
+
+    /// Show a transient toast; colour follows the severity.
+    void set_status(std::string msg, float seconds, StatusSeverity severity = StatusSeverity::Info)
+    {
+        session_status_msg_      = std::move(msg);
+        session_status_timer_    = seconds;
+        session_status_severity_ = severity;
+    }
     void setup_layout_visibility();
     void register_builtin_displays();
     void seed_default_rviz_displays_if_needed();
@@ -419,11 +451,15 @@ class RosAppShell
     std::string                        session_save_path_buf_;
     std::string                        session_status_msg_;
     float                              session_status_timer_{0.0f};
+    StatusSeverity                     session_status_severity_{StatusSeverity::Info};
     bool                               layout_unsaved_{false};
     bool                               layout_change_tracking_enabled_{false};
     int                                layout_settle_frames_{0};
 
     std::atomic<bool> shutdown_requested_{false};
+
+    // Plot requests waiting for discovery (app thread only).
+    std::vector<PendingPlotRequest> pending_plot_requests_;
 
     // MRU topics for quick-plot in empty states.
     std::vector<std::string> recent_topics_;

@@ -144,6 +144,15 @@ void RosAppShell::wire_panel_callbacks()
     }
 }
 
+void RosAppShell::notify_plot_rejected(int slot)
+{
+    const auto* entry = subplot_mgr_ ? subplot_mgr_->slot_entry_pub(slot) : nullptr;
+    if (entry && entry->axis_mode == AxisMode::CustomAxes)
+        set_status("XY plot holds one series", 3.0f, StatusSeverity::Warning);
+    else
+        set_status("Already plotted in this subplot", 3.0f, StatusSeverity::Warning);
+}
+
 void RosAppShell::handle_plot_request(const FieldDragPayload& payload, PlotTarget target)
 {
     if (!payload.valid())
@@ -163,8 +172,12 @@ void RosAppShell::handle_plot_request(const FieldDragPayload& payload, PlotTarge
             field = default_numeric_field(payload.topic_name, payload.type_name);
         if (!field.empty())
         {
-            subplot_mgr_->add_plot(slot, payload.topic_name, field, payload.type_name);
-            set_panel_visible("ros.plot_area", true);
+            const SubplotHandle h =
+                subplot_mgr_->add_plot(slot, payload.topic_name, field, payload.type_name);
+            if (h.valid())
+                set_panel_visible("ros.plot_area", true);
+            else
+                notify_plot_rejected(slot);
             return;
         }
     }
@@ -224,14 +237,6 @@ void RosAppShell::on_register_panels()
               DockSlot::Center,
               true,
               [this](bool* p_open) { draw_plot_area(p_open); });
-
-    add_panel("ros.expression_editor",
-              "Expression Editor",
-              "Plots",
-              Icon::Axes,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_expression_editor(p_open); });
 
     add_panel("ros.bag_info",
               "Bag Info",

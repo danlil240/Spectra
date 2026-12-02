@@ -331,6 +331,26 @@ ParamDescriptor ParamDescriptor::from_msg(const rcl_interfaces::msg::ParameterDe
     return d;
 }
 
+double drag_speed_for(const ParamDescriptor& desc, double value)
+{
+    if (desc.float_range_step > 0.0)
+        return desc.float_range_step;
+    if (desc.integer_range_step > 0)
+        return static_cast<double>(desc.integer_range_step);
+
+    // Width is computed in double so a full int64 range cannot overflow.
+    double width = 0.0;
+    if (desc.has_float_range())
+        width = desc.float_range_max - desc.float_range_min;
+    else if (desc.has_integer_range())
+        width = static_cast<double>(desc.integer_range_max)
+                - static_cast<double>(desc.integer_range_min);
+    if (width > 0.0)
+        return width * 0.01;
+
+    return std::max(1e-6, std::abs(value) * 0.01);
+}
+
 // ---------------------------------------------------------------------------
 // ParamEditorPanel — constructor / destructor
 // ---------------------------------------------------------------------------
@@ -1700,22 +1720,22 @@ void ParamEditorPanel::draw_bool_widget(ParamEntry& entry)
 
 void ParamEditorPanel::draw_int_widget(ParamEntry& entry)
 {
-    int v = static_cast<int>(entry.staged.int_val);
+    int64_t       v         = entry.staged.int_val;
+    const bool    has_range = entry.descriptor.has_integer_range();
+    const int64_t lo        = entry.descriptor.integer_range_min;
+    const int64_t hi        = entry.descriptor.integer_range_max;
+    const double  speed = std::max(1.0, drag_speed_for(entry.descriptor, static_cast<double>(v)));
     ImGui::SetNextItemWidth(-1);
-    bool changed = false;
-    if (entry.descriptor.has_integer_range())
-    {
-        int lo  = static_cast<int>(entry.descriptor.integer_range_min);
-        int hi  = static_cast<int>(entry.descriptor.integer_range_max);
-        changed = ImGui::SliderInt("##v", &v, lo, hi);
-    }
-    else
-    {
-        changed = ImGui::DragInt("##v", &v, 1.0f);
-    }
+    // DragScalar rather than SliderScalar: it honours the step and accepts any int64 range.
+    const bool changed = ImGui::DragScalar("##v",
+                                           ImGuiDataType_S64,
+                                           &v,
+                                           static_cast<float>(speed),
+                                           has_range ? &lo : nullptr,
+                                           has_range ? &hi : nullptr);
     if (changed)
     {
-        entry.staged.int_val = static_cast<int64_t>(v);
+        entry.staged.int_val = v;
         entry.staged.type    = ParamType::Integer;
         entry.staged_dirty   = (entry.staged != entry.current);
         if (live_edit_)
@@ -1727,22 +1747,24 @@ void ParamEditorPanel::draw_int_widget(ParamEntry& entry)
 
 void ParamEditorPanel::draw_double_widget(ParamEntry& entry)
 {
-    auto v = static_cast<float>(entry.staged.double_val);
+    double       v         = entry.staged.double_val;
+    const bool   has_range = entry.descriptor.has_float_range();
+    const double lo        = entry.descriptor.float_range_min;
+    const double hi        = entry.descriptor.float_range_max;
+    const double speed     = drag_speed_for(entry.descriptor, v);
     ImGui::SetNextItemWidth(-1);
-    bool changed = false;
-    if (entry.descriptor.has_float_range())
-    {
-        auto lo = static_cast<float>(entry.descriptor.float_range_min);
-        auto hi = static_cast<float>(entry.descriptor.float_range_max);
-        changed = ImGui::SliderFloat("##v", &v, lo, hi, "%.6g");
-    }
-    else
-    {
-        changed = ImGui::DragFloat("##v", &v, 0.01f, 0.0f, 0.0f, "%.6g");
-    }
+    // NoRoundToFormat: the display format must not round the stored value.
+    const bool changed = ImGui::DragScalar("##v",
+                                           ImGuiDataType_Double,
+                                           &v,
+                                           static_cast<float>(speed),
+                                           has_range ? &lo : nullptr,
+                                           has_range ? &hi : nullptr,
+                                           "%.9g",
+                                           ImGuiSliderFlags_NoRoundToFormat);
     if (changed)
     {
-        entry.staged.double_val = static_cast<double>(v);
+        entry.staged.double_val = v;
         entry.staged.type       = ParamType::Double;
         entry.staged_dirty      = (entry.staged != entry.current);
         if (live_edit_)

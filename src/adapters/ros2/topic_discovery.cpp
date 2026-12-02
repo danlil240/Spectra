@@ -82,6 +82,8 @@ std::vector<std::string> collect_endpoint_nodes(const std::vector<EndpointInfo>&
         if (std::find(result.begin(), result.end(), full_name) == result.end())
             result.push_back(full_name);
     }
+    // Stable order, so an unchanged graph compares equal between passes.
+    std::sort(result.begin(), result.end());
     return result;
 }
 
@@ -97,6 +99,17 @@ int count_local_endpoints(const std::vector<EndpointInfo>& infos, const std::str
             ++count;
     }
     return count;
+}
+
+// True if the per-topic data filled in by enrichment is identical.
+bool same_enrichment(const TopicInfo& a, const TopicInfo& b)
+{
+    return a.publisher_count == b.publisher_count && a.subscriber_count == b.subscriber_count
+           && a.local_publisher_count == b.local_publisher_count
+           && a.local_subscriber_count == b.local_subscriber_count
+           && a.qos.reliability == b.qos.reliability && a.qos.durability == b.qos.durability
+           && a.qos.history == b.qos.history && a.qos.depth == b.qos.depth
+           && a.publisher_nodes == b.publisher_nodes && a.subscriber_nodes == b.subscriber_nodes;
 }
 
 }   // namespace
@@ -140,13 +153,13 @@ void TopicDiscovery::start()
     refresh_thread_ = std::thread(
         [this]()
         {
+            bool requested = false;
             while (running_.load(std::memory_order_acquire))
             {
-                // Startup grace period: skip the first N cycles to let DDS
-                // discovery settle after the node joins the domain.
-                if (startup_grace_ > 0)
+                if (requested)
                 {
-                    --startup_grace_;
+                    // Explicit refresh(): full pass now, ignoring any cooldown.
+                    do_refresh(/*full_enrich=*/true);
                 }
                 // Full-query cooldown: skip ALL DDS graph queries when the
                 // topology recently changed, letting rmw_fastrtps finish
@@ -160,11 +173,15 @@ void TopicDiscovery::start()
                     do_refresh(/*full_enrich=*/false);
                 }
 
-                // Sleep for interval_, but wake early on stop.
+                // Sleep for interval_, but wake early on stop or refresh().
                 std::unique_lock<std::mutex> lk(stop_mutex_);
-                stop_cv_.wait_for(lk,
-                                  interval_,
-                                  [this]() { return !running_.load(std::memory_order_acquire); });
+                stop_cv_.wait_for(
+                    lk,
+                    interval_,
+                    [this]()
+                    { return refresh_requested_ || !running_.load(std::memory_order_acquire); });
+                requested          = refresh_requested_;
+                refresh_requested_ = false;
             }
         });
 }
@@ -174,7 +191,11 @@ void TopicDiscovery::stop()
     if (!running_.load(std::memory_order_acquire))
         return;
 
-    running_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(stop_mutex_);
+        running_.store(false, std::memory_order_release);
+        refresh_requested_ = false;
+    }
 
     // Wake the background thread so it exits promptly.
     stop_cv_.notify_one();
@@ -185,7 +206,17 @@ void TopicDiscovery::stop()
 
 void TopicDiscovery::refresh()
 {
-    do_refresh(/*full_enrich=*/true);
+    if (!running_.load(std::memory_order_acquire))
+    {
+        do_refresh(/*full_enrich=*/true);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(stop_mutex_);
+        refresh_requested_ = true;
+    }
+    stop_cv_.notify_one();
 }
 
 // ---------------------------------------------------------------------------
@@ -385,9 +416,10 @@ void TopicDiscovery::do_refresh(bool full_enrich)
                     topic_map_[t.name] = t;
                     topic_events.emplace_back(t, true);
                 }
-                else
+                else if (it->second.types != t.types)
                 {
                     it->second.types = t.types;
+                    generation_.fetch_add(1, std::memory_order_acq_rel);
                 }
             }
         }
@@ -459,6 +491,10 @@ void TopicDiscovery::do_refresh(bool full_enrich)
                 }
             }
         }
+
+        if (!topic_events.empty() || !service_events.empty() || !node_events.empty())
+            generation_.fetch_add(1, std::memory_order_acq_rel);
+        first_refresh_done_.store(true, std::memory_order_release);
     }
     // Lock released — now fire callbacks safely
 
@@ -574,11 +610,13 @@ void TopicDiscovery::enrich_batch()
             auto                        it = topic_map_.find(name);
             if (it != topic_map_.end())
             {
-                it->second.publisher_count        = pub_count;
-                it->second.subscriber_count       = sub_count;
-                it->second.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
-                it->second.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
-                it->second.qos                    = qos;
+                TopicInfo updated = it->second;
+
+                updated.publisher_count        = pub_count;
+                updated.subscriber_count       = sub_count;
+                updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
+                updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
+                updated.qos                    = qos;
 
                 auto pub_nodes = collect_endpoint_nodes(pub_infos);
                 auto sub_nodes = collect_endpoint_nodes(sub_infos);
@@ -590,8 +628,14 @@ void TopicDiscovery::enrich_batch()
                                                sub_nodes.end(),
                                                [this](const std::string& n) { return is_self(n); }),
                                 sub_nodes.end());
-                it->second.publisher_nodes  = std::move(pub_nodes);
-                it->second.subscriber_nodes = std::move(sub_nodes);
+                updated.publisher_nodes  = std::move(pub_nodes);
+                updated.subscriber_nodes = std::move(sub_nodes);
+
+                if (!same_enrichment(updated, it->second))
+                {
+                    it->second = std::move(updated);
+                    generation_.fetch_add(1, std::memory_order_acq_rel);
+                }
             }
         }
     }
@@ -634,11 +678,13 @@ void TopicDiscovery::enrich_all()
             auto                        it = topic_map_.find(name);
             if (it != topic_map_.end())
             {
-                it->second.publisher_count        = pub_count;
-                it->second.subscriber_count       = sub_count;
-                it->second.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
-                it->second.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
-                it->second.qos                    = qos;
+                TopicInfo updated = it->second;
+
+                updated.publisher_count        = pub_count;
+                updated.subscriber_count       = sub_count;
+                updated.local_publisher_count  = count_local_endpoints(pub_infos, local_node);
+                updated.local_subscriber_count = count_local_endpoints(sub_infos, local_node);
+                updated.qos                    = qos;
 
                 auto pub_nodes = collect_endpoint_nodes(pub_infos);
                 auto sub_nodes = collect_endpoint_nodes(sub_infos);
@@ -650,8 +696,14 @@ void TopicDiscovery::enrich_all()
                                                sub_nodes.end(),
                                                [this](const std::string& n) { return is_self(n); }),
                                 sub_nodes.end());
-                it->second.publisher_nodes  = std::move(pub_nodes);
-                it->second.subscriber_nodes = std::move(sub_nodes);
+                updated.publisher_nodes  = std::move(pub_nodes);
+                updated.subscriber_nodes = std::move(sub_nodes);
+
+                if (!same_enrichment(updated, it->second))
+                {
+                    it->second = std::move(updated);
+                    generation_.fetch_add(1, std::memory_order_acq_rel);
+                }
             }
         }
     }

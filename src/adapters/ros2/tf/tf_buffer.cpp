@@ -27,9 +27,12 @@ spectra::quat make_quat(double x, double y, double z, double w)
 }
 }   // namespace
 
-void TfFrameStats::push(uint64_t now_ns, uint64_t stale_threshold_ms)
+void TfFrameStats::push(uint64_t now_ns, uint64_t stale_threshold_ms, uint64_t hz_window_ns)
 {
     recv_timestamps_ns.push_back(now_ns);
+    const uint64_t window_start = now_ns > hz_window_ns ? now_ns - hz_window_ns : 0;
+    while (!recv_timestamps_ns.empty() && recv_timestamps_ns.front() < window_start)
+        recv_timestamps_ns.pop_front();
     ever_received = true;
     stale         = false;
     (void)stale_threshold_ms;
@@ -64,17 +67,18 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     if (parent_frame.empty() || child_frame.empty() || parent_frame == child_frame)
         return;
 
-    const uint64_t stamp_ns = ts.recv_ns != 0 ? ts.recv_ns : steady_now_ns();
+    const uint64_t recv_ns = ts.recv_ns != 0 ? ts.recv_ns : steady_now_ns();
 
     std::lock_guard<std::mutex> lock(mutex_);
 
     TimedTransform timed;
-    timed.stamp_ns  = stamp_ns;
+    timed.stamp_ns  = ts.stamp_ns;
     timed.transform = stamp_to_transform(ts);
     timed.is_static = ts.is_static;
 
     auto& history = history_by_child_[child_frame];
-    if (timed.is_static)
+    // An unstamped sample cannot be ordered in time: keep only the latest.
+    if (timed.is_static || timed.stamp_ns == 0)
     {
         history.clear();
         history.push_back(timed);
@@ -93,21 +97,37 @@ void TfBuffer::inject_transform(const TransformStamp& ts)
     TransformStamp raw_stamp = ts;
     raw_stamp.parent_frame   = parent_frame;
     raw_stamp.child_frame    = child_frame;
-    raw_stamp.recv_ns        = stamp_ns;
+    raw_stamp.recv_ns        = recv_ns;
 
     auto& stats           = frames_[child_frame];
     stats.frame_id        = child_frame;
     stats.parent_frame_id = parent_frame;
     stats.is_static       = timed.is_static;
     stats.last_transform  = raw_stamp;
-    stats.push(stamp_ns, stale_threshold_ms_);
-
-    parent_of_[child_frame] = parent_frame;
+    stats.push(recv_ns, stale_threshold_ms_, hz_window_ms_ * 1'000'000ULL);
 
     auto& parent_stats    = frames_[parent_frame];
     parent_stats.frame_id = parent_frame;
 
-    rebuild_tree_unlocked();
+    const auto parent_it = parent_of_.find(child_frame);
+    if (parent_it == parent_of_.end() || parent_it->second != parent_frame)
+    {
+        parent_of_[child_frame] = parent_frame;
+        rebuild_tree_unlocked();
+    }
+}
+
+size_t TfBuffer::recv_timestamp_count(const std::string& frame_id) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto                  it = frames_.find(normalize_frame_id(frame_id));
+    return it != frames_.end() ? it->second.recv_timestamps_ns.size() : 0;
+}
+
+uint64_t TfBuffer::tree_rebuild_count() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return tree_rebuild_count_;
 }
 
 void TfBuffer::clear()
@@ -325,6 +345,7 @@ std::vector<std::string> TfBuffer::all_frames() const
 
 void TfBuffer::rebuild_tree_unlocked()
 {
+    ++tree_rebuild_count_;
     children_of_.clear();
     for (const auto& [child_frame, parent_frame] : parent_of_)
         children_of_[parent_frame].push_back(child_frame);
@@ -422,7 +443,7 @@ TransformStamp TfBuffer::timed_to_stamp(const std::string&    parent_frame,
     stamp.qy           = timed.transform.rotation.y;
     stamp.qz           = timed.transform.rotation.z;
     stamp.qw           = timed.transform.rotation.w;
-    stamp.recv_ns      = timed.stamp_ns;
+    stamp.stamp_ns     = timed.stamp_ns;
     stamp.is_static    = timed.is_static;
     return stamp;
 }

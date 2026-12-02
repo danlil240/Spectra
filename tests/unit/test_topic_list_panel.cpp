@@ -511,6 +511,53 @@ TEST(TopicListPanel, StatsWindowMs)
 }
 
 // ---------------------------------------------------------------------------
+// Suite: Tree visibility
+// ---------------------------------------------------------------------------
+
+TEST(TopicListPanel, TreeListsDeepNamespaces)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/a/b/c/d/data"), make_topic("/x")});
+
+    const std::vector<std::string> expected =
+        {"/x", "/a", "/a/b", "/a/b/c", "/a/b/c/d", "/a/b/c/d/data"};
+    EXPECT_EQ(panel.visible_tree_entries(), expected);
+}
+
+TEST(TopicListPanel, TreeFilterKeepsAncestorChain)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/a/b/c/d/data"), make_topic("/x")});
+
+    panel.set_filter("data");
+    const std::vector<std::string> expected = {"/a", "/a/b", "/a/b/c", "/a/b/c/d", "/a/b/c/d/data"};
+    EXPECT_EQ(panel.visible_tree_entries(), expected);
+
+    panel.set_filter("zzz");
+    EXPECT_TRUE(panel.visible_tree_entries().empty());
+}
+
+// ---------------------------------------------------------------------------
+// Suite: Bounded stats memory
+// ---------------------------------------------------------------------------
+
+TEST(TopicStats, PushAloneKeepsSamplesBounded)
+{
+    // 100,000 messages over 60 s with the default 1 s window.
+    constexpr int     kMessages = 100'000;
+    constexpr int64_t kStepNs   = 60'000'000'000LL / kMessages;
+    constexpr size_t  kBound    = kMessages / 60 + 5;
+
+    TopicStats st;
+    for (int i = 0; i < kMessages; ++i)
+        st.push(static_cast<int64_t>(i) * kStepNs, 8);
+
+    EXPECT_LT(st.timestamps.size(), kBound);
+    EXPECT_EQ(st.sizes.size(), st.timestamps.size());
+    EXPECT_EQ(st.total_messages, static_cast<uint64_t>(kMessages));
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 

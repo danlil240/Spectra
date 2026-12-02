@@ -568,6 +568,68 @@ void TopicListPanel::append_visible_entries(const std::string&        ns,
 // ImGui rendering
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Field tree schema (no ImGui dependency)
+// ---------------------------------------------------------------------------
+
+static void collect_leaf_paths(const std::vector<FieldDescriptor>& fields,
+                               std::vector<std::string>&           out)
+{
+    for (const auto& field : fields)
+    {
+        // An array is one row: the plotting path takes no indexed paths.
+        if (field.is_array || field.children.empty())
+            out.push_back(field.full_path);
+        else
+            collect_leaf_paths(field.children, out);
+    }
+}
+
+const MessageSchema* TopicListPanel::schema_for_type(const std::string& type_name)
+{
+    auto it = type_schemas_.find(type_name);
+    if (it == type_schemas_.end())
+        it = type_schemas_.emplace(type_name, introspector_.introspect(type_name)).first;
+    return it->second.get();
+}
+
+std::string TopicListPanel::topic_type(const std::string& topic_name) const
+{
+    std::lock_guard<std::mutex> lk(topics_mutex_);
+    for (const auto& info : topics_)
+    {
+        if (info.name == topic_name && !info.types.empty())
+            return info.types.front();
+    }
+    return {};
+}
+
+std::string TopicListPanel::schema_error_text(const std::string& type_name)
+{
+    if (type_name.empty())
+        return "Cannot list fields: the topic has no message type";
+    return std::format("Cannot introspect message type '{}'", type_name);
+}
+
+std::vector<std::string> TopicListPanel::field_leaves(const std::string& topic_name)
+{
+    std::vector<std::string> leaves;
+    const std::string        type_name = topic_type(topic_name);
+    if (type_name.empty())
+        return leaves;
+    if (const MessageSchema* schema = schema_for_type(type_name))
+        collect_leaf_paths(schema->fields, leaves);
+    return leaves;
+}
+
+std::string TopicListPanel::field_tree_error(const std::string& topic_name)
+{
+    const std::string type_name = topic_type(topic_name);
+    if (!type_name.empty() && schema_for_type(type_name))
+        return {};
+    return schema_error_text(type_name);
+}
+
 #ifdef SPECTRA_USE_IMGUI
 
 // Color constants.
@@ -1307,6 +1369,27 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
         ImGui::EndTooltip();
     }
 
+    // Field tree expander, below the card so the card button does not cover it.
+    ImGui::SetCursorScreenPos(ImVec2(min.x, max.y + 2.0f));
+    const bool was_expanded = is_topic_expanded(info.name);
+    ImGui::SetNextItemOpen(was_expanded, ImGuiCond_Always);
+    const bool open = ImGui::TreeNodeEx("##card_fields", ImGuiTreeNodeFlags_None, "Fields");
+    if (open != was_expanded)
+    {
+        set_topic_expanded(info.name, open);
+        if (open)
+        {
+            selected_topic_ = info.name;
+            if (select_cb_)
+                select_cb_(info.name);
+        }
+    }
+    if (open)
+    {
+        draw_field_tree(info.name, info.types.empty() ? std::string{} : info.types.front());
+        ImGui::TreePop();
+    }
+
     ImGui::Dummy(ImVec2(width, 5.0f));
     ImGui::PopID();
 }
@@ -1335,8 +1418,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
                                       + static_cast<float>(button_count - 1) * kActionBtnGap
                                          : 0.0f;
 
-    // Expand/collapse toggle for inline echo (small triangle arrow).
-    if (echo_panel_)
+    // Expand/collapse toggle for the field tree (small triangle arrow).
     {
         ImGui::PushID((info.name + "#chevron").c_str());
         const char* arrow = is_expanded ? ui::icon_str(ui::Icon::ChevronDown)
@@ -1541,10 +1623,15 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
             ImGui::TextDisabled("%s", age_str.c_str());
     }
 
-    // --- Inline echo expansion (rqt-style) ---
-    if (is_expanded && echo_panel_)
+    // --- Field tree expansion (rqt-style) ---
+    if (is_expanded)
     {
-        draw_inline_echo(info.name);
+        // Full-width row for the tree.
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Indent(24.0f);
+        draw_field_tree(info.name, info.types.empty() ? std::string{} : info.types.front());
+        ImGui::Unindent(24.0f);
     }
 }
 
@@ -1567,109 +1654,97 @@ void TopicListPanel::set_topic_expanded(const std::string& topic_name, bool expa
 }
 
 // ---------------------------------------------------------------------------
-// draw_inline_echo — render latest echo message fields inside the topic table
+// draw_field_tree — render the schema's fields, with last values if known
 // ---------------------------------------------------------------------------
 
-void TopicListPanel::draw_inline_echo(const std::string& topic_name)
+void TopicListPanel::draw_field_tree(const std::string& topic_name, const std::string& type_name)
 {
+    const MessageSchema* schema = type_name.empty() ? nullptr : schema_for_type(type_name);
+    if (!schema)
+    {
+        ImGui::TextDisabled("%s", schema_error_text(type_name).c_str());
+        return;
+    }
+
     // Refresh the cached message from the echo panel.
-    if (echo_panel_->topic_name() == topic_name)
+    if (echo_panel_ && echo_panel_->topic_name() == topic_name)
     {
         cached_echo_msgs_[topic_name] = echo_panel_->latest_message();
     }
 
-    auto  it              = cached_echo_msgs_.find(topic_name);
-    auto* cached_echo_msg = (it != cached_echo_msgs_.end()) ? it->second.get() : nullptr;
-
-    // Insert a full-width row for the echo content.
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-
-    if (!cached_echo_msg || cached_echo_msg->fields.empty())
+    std::unordered_map<std::string, const EchoFieldValue*> values;
+    const auto                                             it = cached_echo_msgs_.find(topic_name);
+    if (it != cached_echo_msgs_.end() && it->second)
     {
-        ImGui::Indent(24.0f);
-        ImGui::TextDisabled("(waiting for data...)");
-        ImGui::Unindent(24.0f);
-        return;
+        for (const auto& fv : it->second->fields)
+            values.emplace(fv.path, &fv);
     }
 
-    ImGui::Indent(24.0f);
-
-    size_t idx = 0;
-    while (idx < cached_echo_msg->fields.size())
-    {
-        draw_echo_field(topic_name, cached_echo_msg->fields[idx], idx, cached_echo_msg->fields);
-    }
-
-    ImGui::Unindent(24.0f);
+    ImGui::PushID(topic_name.c_str());
+    for (const auto& field : schema->fields)
+        draw_schema_field(topic_name, type_name, field, values);
+    ImGui::PopID();
 }
 
 // ---------------------------------------------------------------------------
-// draw_echo_field — render one field node in the inline echo tree
+// draw_schema_field — render one field node of the field tree
 // ---------------------------------------------------------------------------
 
-void TopicListPanel::draw_echo_field(const std::string&                 topic_name,
-                                     EchoFieldValue&                    fv,
-                                     size_t&                            idx,
-                                     const std::vector<EchoFieldValue>& all_fields)
+void TopicListPanel::draw_schema_field(
+    const std::string&                                            topic_name,
+    const std::string&                                            type_name,
+    const FieldDescriptor&                                        field,
+    const std::unordered_map<std::string, const EchoFieldValue*>& values)
 {
-    const float indent = static_cast<float>(fv.depth) * ImGui::GetStyle().IndentSpacing;
-    if (indent > 0.0f)
-        ImGui::Indent(indent);
+    const auto            found = values.find(field.full_path);
+    const EchoFieldValue* value = found != values.end() ? found->second : nullptr;
 
-    switch (fv.kind)
+    ImGui::PushID(field.full_path.c_str());
+
+    if (field.is_array)
     {
-        case EchoFieldValue::Kind::NestedHead:
+        // Fixed arrays know their length; dynamic ones only once a message arrived.
+        std::string length;
+        if (!field.is_dynamic_array)
+            length = std::to_string(field.array_size);
+        else if (value && value->kind == EchoFieldValue::Kind::ArrayHead)
+            length = std::to_string(value->array_len);
+        ImGui::BeginDisabled();
+        ImGui::TextColored(kEchoArray,
+                           "%s  [%s] not plottable yet",
+                           field.name.c_str(),
+                           length.c_str());
+        ImGui::EndDisabled();
+    }
+    else if (!field.children.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, kEchoNested);
+        const bool open = ImGui::TreeNodeEx("##nested",
+                                            ImGuiTreeNodeFlags_SpanFullWidth
+                                                | ImGuiTreeNodeFlags_DefaultOpen,
+                                            "%s",
+                                            field.name.c_str());
+        ImGui::PopStyleColor();
+        if (open)
         {
-            ImGui::TextColored(kEchoNested, "%s:", fv.display_name.c_str());
-            ++idx;
-            const int parent_depth = fv.depth;
-            while (idx < all_fields.size() && all_fields[idx].depth > parent_depth)
-            {
-                auto& child = const_cast<EchoFieldValue&>(all_fields[idx]);
-                draw_echo_field(topic_name, child, idx, all_fields);
-            }
-            break;
+            for (const auto& child : field.children)
+                draw_schema_field(topic_name, type_name, child, values);
+            ImGui::TreePop();
         }
-        case EchoFieldValue::Kind::ArrayHead:
+    }
+    else
+    {
+        if (field.is_numeric_leaf())
         {
-            const std::string label = std::format("{}  [{} items]", fv.display_name, fv.array_len);
-            const std::string tree_id = std::string("##ie_") + topic_name + "_" + fv.path;
-            const bool        open    = ImGui::TreeNodeEx(tree_id.c_str(),
-                                                ImGuiTreeNodeFlags_SpanFullWidth,
-                                                "%s",
-                                                label.c_str());
-            fv.is_open                = open;
-            ++idx;
-            const int parent_depth = fv.depth;
-            if (open)
-            {
-                while (idx < all_fields.size() && all_fields[idx].depth > parent_depth)
-                {
-                    auto& child = const_cast<EchoFieldValue&>(all_fields[idx]);
-                    draw_echo_field(topic_name, child, idx, all_fields);
-                }
-                ImGui::TreePop();
-            }
-            else
-            {
-                while (idx < all_fields.size() && all_fields[idx].depth > parent_depth)
-                    ++idx;
-            }
-            break;
-        }
-        case EchoFieldValue::Kind::ArrayElement:
-        {
-            const std::string sel_id = std::format("##topic_monitor_sel_{}", fv.path);
             ImGui::Selectable(
-                sel_id.c_str(),
+                "##field",
                 false,
                 ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
                 ImVec2(0, ImGui::GetTextLineHeight()));
             if (ImGui::BeginPopupContextItem("##field_context"))
             {
                 if (ImGui::MenuItem("Copy field path"))
-                    ImGui::SetClipboardText(fv.path.c_str());
+                    ImGui::SetClipboardText(field.full_path.c_str());
                 if (ImGui::MenuItem("Copy topic name"))
                     ImGui::SetClipboardText(topic_name.c_str());
                 ImGui::EndPopup();
@@ -1679,93 +1754,40 @@ void TopicListPanel::draw_echo_field(const std::string&                 topic_na
             {
                 FieldDragPayload payload;
                 payload.topic_name = topic_name;
-                payload.field_path = fv.path;
-                payload.type_name  = selected_topic_ == topic_name && echo_panel_
-                                         ? echo_panel_->type_name()
-                                         : std::string();
-                payload.label      = FieldDragPayload::make_label(topic_name, fv.path);
+                payload.field_path = field.full_path;
+                payload.type_name  = type_name;
+                payload.label      = FieldDragPayload::make_label(topic_name, field.full_path);
                 drag_drop_->begin_drag_source(payload);
-                const std::string ctx_id = std::format("##topic_monitor_ctx_{}", fv.path);
+                const std::string ctx_id =
+                    std::format("##topic_monitor_ctx_{}", field.full_path);
                 drag_drop_->show_context_menu(payload, ctx_id.c_str());
             }
 
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && field_plot_cb_)
-            {
-                const std::string type = selected_topic_ == topic_name && echo_panel_
-                                             ? echo_panel_->type_name()
-                                             : std::string();
-                field_plot_cb_(topic_name, fv.path, type);
-            }
+                field_plot_cb_(topic_name, field.full_path, type_name);
 
             ImGui::SameLine();
-            ImGui::TextColored(kEchoArray, "%-8s", fv.display_name.c_str());
+        }
+
+        ImGui::TextUnformatted(field.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", field_type_name(field.type));
+
+        if (value && value->kind == EchoFieldValue::Kind::Numeric)
+        {
             ImGui::SameLine();
             ImGui::TextColored(kEchoNumeric,
                                "%s",
-                               TopicEchoPanel::format_numeric(fv.numeric).c_str());
-            ++idx;
-            break;
+                               TopicEchoPanel::format_numeric(value->numeric).c_str());
         }
-        case EchoFieldValue::Kind::Numeric:
+        else if (value && value->kind == EchoFieldValue::Kind::Text)
         {
-            const std::string sel_id = std::format("##topic_monitor_sel_{}", fv.path);
-            ImGui::Selectable(
-                sel_id.c_str(),
-                false,
-                ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
-                ImVec2(0, ImGui::GetTextLineHeight()));
-            if (ImGui::BeginPopupContextItem("##field_context"))
-            {
-                if (ImGui::MenuItem("Copy field path"))
-                    ImGui::SetClipboardText(fv.path.c_str());
-                if (ImGui::MenuItem("Copy topic name"))
-                    ImGui::SetClipboardText(topic_name.c_str());
-                ImGui::EndPopup();
-            }
-
-            if (drag_drop_)
-            {
-                FieldDragPayload payload;
-                payload.topic_name = topic_name;
-                payload.field_path = fv.path;
-                payload.type_name  = selected_topic_ == topic_name && echo_panel_
-                                         ? echo_panel_->type_name()
-                                         : std::string();
-                payload.label      = FieldDragPayload::make_label(topic_name, fv.path);
-                drag_drop_->begin_drag_source(payload);
-                const std::string ctx_id = std::format("##topic_monitor_ctx_{}", fv.path);
-                drag_drop_->show_context_menu(payload, ctx_id.c_str());
-            }
-
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && field_plot_cb_)
-            {
-                const std::string type = selected_topic_ == topic_name && echo_panel_
-                                             ? echo_panel_->type_name()
-                                             : std::string();
-                field_plot_cb_(topic_name, fv.path, type);
-            }
-
             ImGui::SameLine();
-            ImGui::TextUnformatted(fv.display_name.c_str());
-            ImGui::SameLine();
-            ImGui::TextColored(kEchoNumeric,
-                               "%s",
-                               TopicEchoPanel::format_numeric(fv.numeric).c_str());
-            ++idx;
-            break;
-        }
-        case EchoFieldValue::Kind::Text:
-        {
-            ImGui::TextUnformatted(fv.display_name.c_str());
-            ImGui::SameLine();
-            ImGui::TextColored(kEchoText, "\"%s\"", fv.text.c_str());
-            ++idx;
-            break;
+            ImGui::TextColored(kEchoText, "\"%s\"", value->text.c_str());
         }
     }
 
-    if (indent > 0.0f)
-        ImGui::Unindent(indent);
+    ImGui::PopID();
 }
 
 #else   // !SPECTRA_USE_IMGUI
@@ -1773,11 +1795,15 @@ void TopicListPanel::draw_echo_field(const std::string&                 topic_na
 void TopicListPanel::draw(bool* /*p_open*/) {}
 void TopicListPanel::draw_namespace_node(const std::string& /*ns*/, int /*depth*/) {}
 void TopicListPanel::draw_topic_row(const TopicInfo& /*info*/, TopicStats& /*stats*/) {}
-void TopicListPanel::draw_inline_echo(const std::string& /*topic_name*/) {}
-void TopicListPanel::draw_echo_field(const std::string& /*topic_name*/,
-                                     EchoFieldValue& /*fv*/,
-                                     size_t& /*idx*/,
-                                     const std::vector<EchoFieldValue>& /*all*/)
+void TopicListPanel::draw_field_tree(const std::string& /*topic_name*/,
+                                     const std::string& /*type_name*/)
+{
+}
+void TopicListPanel::draw_schema_field(
+    const std::string& /*topic_name*/,
+    const std::string& /*type_name*/,
+    const FieldDescriptor& /*field*/,
+    const std::unordered_map<std::string, const EchoFieldValue*>& /*values*/)
 {
 }
 

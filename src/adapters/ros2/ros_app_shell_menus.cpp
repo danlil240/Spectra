@@ -376,7 +376,8 @@ void build_default_ros_dock(unsigned int dockspace_id)
     ImGuiID dock_right        = 0;
     ImGuiID dock_bottom       = 0;
     ImGuiID dock_right_bottom = 0;
-    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.18f, &dock_left, &dock_main);
+    // At least 380 px at the default 1600 px window, so the Topic Monitor opens as a table.
+    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.26f, &dock_left, &dock_main);
     ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.24f, &dock_right, &dock_main);
     ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.30f, &dock_bottom, &dock_main);
     ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Down, 0.42f, &dock_right_bottom, &dock_right);

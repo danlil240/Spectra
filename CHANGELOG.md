@@ -15,6 +15,10 @@ summarise the main changes rather than listing every commit.
 
 - `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
   removing a plot are now safe while messages are arriving (they could write into freed memory).
+- `spectra-ros`: the Topic Monitor's field tree comes from the message type's schema, so idle and
+  latched topics list their fields without waiting for a message; the compact card layout has the
+  same tree, and the default left dock is wide enough to open as a table. Array fields show as one
+  disabled "not plottable yet" row.
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
   topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic

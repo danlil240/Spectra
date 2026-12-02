@@ -4,6 +4,7 @@
 // building, filter logic, Hz/BW formatting, and callbacks.  No ImGui context
 // is needed because draw() is a no-op when SPECTRA_USE_IMGUI is not defined.
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -535,6 +536,57 @@ TEST(TopicListPanel, TreeFilterKeepsAncestorChain)
 
     panel.set_filter("zzz");
     EXPECT_TRUE(panel.visible_tree_entries().empty());
+}
+
+// ---------------------------------------------------------------------------
+// Suite: Schema field tree
+// ---------------------------------------------------------------------------
+
+static bool contains_leaf(const std::vector<std::string>& leaves, const std::string& path)
+{
+    return std::find(leaves.begin(), leaves.end(), path) != leaves.end();
+}
+
+TEST(TopicListPanelFieldTree, ImuLeavesListedWithoutAnyMessage)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/imu", "sensor_msgs/msg/Imu")});
+
+    const auto leaves = panel.field_leaves("/imu");
+    EXPECT_TRUE(contains_leaf(leaves, "linear_acceleration.x"));
+    // Arrays are a single row, not indexed leaves.
+    EXPECT_TRUE(contains_leaf(leaves, "orientation_covariance"));
+    EXPECT_EQ(panel.field_tree_error("/imu"), "");
+    EXPECT_EQ(panel.stats_for("/imu").total_messages, 0u);
+}
+
+TEST(TopicListPanelFieldTree, Float64ListsData)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/value")});
+
+    const std::vector<std::string> expected = {"data"};
+    EXPECT_EQ(panel.field_leaves("/value"), expected);
+}
+
+TEST(TopicListPanelFieldTree, UnknownTypeGivesErrorRow)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/bad", "no_such_pkg/msg/Nothing")});
+
+    EXPECT_TRUE(panel.field_leaves("/bad").empty());
+    EXPECT_NE(panel.field_tree_error("/bad").find("no_such_pkg/msg/Nothing"), std::string::npos);
+}
+
+TEST(TopicListPanelFieldTree, SchemaBuiltOncePerType)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/a"), make_topic("/b")});
+    EXPECT_EQ(panel.schema_build_count(), 0u);
+
+    EXPECT_FALSE(panel.field_leaves("/a").empty());
+    EXPECT_FALSE(panel.field_leaves("/b").empty());
+    EXPECT_EQ(panel.schema_build_count(), 1u);
 }
 
 // ---------------------------------------------------------------------------

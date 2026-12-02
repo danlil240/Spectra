@@ -559,6 +559,14 @@ class ImGuiIntegration
     // canvas (e.g. spectra-px4) turns them back on to keep figures and splits.
     bool is_pane_chrome_visible() const { return canvas_visible_ || pane_chrome_visible_; }
     void set_pane_chrome_visible(bool v) { pane_chrome_visible_ = v; }
+    // Right-click menu of a plot (remove series, link axes, export...).  It
+    // follows the canvas unless an adapter that hides the canvas (e.g.
+    // spectra-px4) turns it on.  Independent of the pane chrome flag.
+    bool is_axes_context_menu_enabled() const
+    {
+        return canvas_visible_ || axes_context_menu_enabled_;
+    }
+    void set_axes_context_menu_enabled(bool v) { axes_context_menu_enabled_ = v; }
 
     // When true, Vulkan figure rendering (axes, series, gridlines) proceeds
     // even if the ImGui canvas overlay is hidden.  This lets adapter shells
@@ -811,6 +819,7 @@ class ImGuiIntegration
     bool canvas_visible_      = true;    // Plot canvas, overlays, splitters, tab headers
     bool render_figure_       = true;    // Vulkan figure rendering (independent of canvas UI)
     bool pane_chrome_visible_ = false;   // Tab headers + splitters even with the canvas hidden
+    bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
 
     enum class Section
     {

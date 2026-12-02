@@ -1549,3 +1549,139 @@ TEST(Px4AppShellTest, SuccessfulOpenQueuesOpenedToast)
     EXPECT_NE(shell.toasts().toasts().front().title.find("Opened"), std::string::npos);
     std::remove(path.c_str());
 }
+
+// ---------------------------------------------------------------------------
+// Removing / restyling a series the shell created (WO-16).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// One topic Auto Plot has no preset for, so every plotted field is manual.
+std::string write_custom_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("my_topic:uint64_t timestamp;float a;float b;float c");
+    builder.add_subscription(0, 1, "my_topic");
+    for (uint64_t i = 1; i <= 3; ++i)
+    {
+        const float v[3] = {1.0f * static_cast<float>(i), 2.0f, 3.0f};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+size_t total_series(const spectra::Figure& fig)
+{
+    size_t n = 0;
+    for (const auto& ax : fig.axes())
+        if (ax)
+            n += ax->series().size();
+    return n;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, RemovedSeriesIsForgottenAndNotRecreated)
+{
+    const std::string path = write_custom_ulog("remove_writeback");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+
+    // Groups: [a] (through the plot manager) and [b, c] (c dropped on b's subplot).
+    shell.plot_manager().add_field("my_topic", "a");
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "b")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "c"), nullptr, 1));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 2u);
+    ASSERT_EQ(shell.plot_manager().field_count(), 1u);
+
+    // Remove b (the way the axes menu does): the field goes, c stays, the
+    // subplot stays, and later frames do not bring b back.
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[1]->series()[0]->label(), "my_topic.c");
+
+    // Removing the only field of a group drops the subplot count by one.
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(shell.plot_manager().field_count(), 1u);
+
+    // A field that lives in the plot manager leaves it as well.
+    ASSERT_TRUE(fig.axes()[0]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(shell.plot_manager().field_count(), 0u);
+    EXPECT_EQ(total_series(fig), 0u);
+    EXPECT_EQ(fig.axes().size(), 1u);   // the empty placeholder subplot
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, RemovingAMiddleGroupKeepsTheOthersSeriesAndStyling)
+{
+    const std::string path = write_custom_ulog("remove_middle");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "a")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "b")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "c")));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 3u);
+
+    spectra::Series* c_series = fig.axes()[2]->series()[0].get();
+    c_series->label("my c");
+
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[1]->series()[0].get(), c_series);   // not re-created
+    EXPECT_EQ(c_series->label(), "my c");
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, RenamedHiddenAndRecolouredSeriesSurviveSyncFrames)
+{
+    const std::string path = write_groups_ulog("restyle_survives");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    ASSERT_FALSE(fig.axes()[0]->series().empty());
+
+    spectra::Series* s = fig.axes()[0]->series()[0].get();
+    s->label("my name");
+    s->color(spectra::Color(0.9f, 0.1f, 0.2f, 1.0f));
+    s->visible(false);
+
+    shell.poll();
+    shell.poll();
+
+    ASSERT_FALSE(fig.axes()[0]->series().empty());
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), s);
+    EXPECT_EQ(s->label(), "my name");
+    EXPECT_FLOAT_EQ(s->color().r, 0.9f);
+    EXPECT_FLOAT_EQ(s->color().g, 0.1f);
+    EXPECT_FLOAT_EQ(s->color().b, 0.2f);
+    EXPECT_FALSE(s->visible());
+
+    std::remove(path.c_str());
+}

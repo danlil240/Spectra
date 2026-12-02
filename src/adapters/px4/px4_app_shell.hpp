@@ -353,14 +353,14 @@ class Px4AppShell
     void reload_groups(FigurePlots& fp);
     // Fields added straight to the plot manager (live panel, tests) become
     // groups of their own.
-    void adopt_manager_fields(FigurePlots& fp);
-    bool is_live_field(const PlotField& pf) const;
+    void        adopt_manager_fields(FigurePlots& fp);
+    bool        is_live_field(const PlotField& pf) const;
     static bool has_key(const FigurePlots& fp, const SeriesKey& key);
-    void rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
-    void unlink_axes(FigurePlots& fp);
-    void apply_axis_links(FigurePlots& fp);
-    void refresh_recent_menu();
-    void sync_layout_chrome();
+    void        rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
+    void        unlink_axes(FigurePlots& fp);
+    void        apply_axis_links(FigurePlots& fp);
+    void        refresh_recent_menu();
+    void        sync_layout_chrome();
 
     void draw_ulog_file(bool* p_open = nullptr);
     void draw_live_connection(bool* p_open = nullptr);

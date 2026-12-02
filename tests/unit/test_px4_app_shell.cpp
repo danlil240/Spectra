@@ -1443,9 +1443,9 @@ TEST(Px4AppShellTest, ForeignSeriesSurvivesSyncFrames)
     ASSERT_TRUE(shell.open_ulog(path));
     shell.poll();
 
-    spectra::Axes& ax    = *fig.axes()[0];
-    const size_t   owned = ax.series().size();
-    auto&          mine  = ax.line();
+    spectra::Axes&            ax    = *fig.axes()[0];
+    const size_t              owned = ax.series().size();
+    auto&                     mine  = ax.line();
     const std::vector<double> x{0.0, 1.0};
     const std::vector<float>  y{1.0f, 2.0f};
     mine.set_x(std::span<const double>(x));
@@ -1481,8 +1481,8 @@ TEST(Px4AppShellTest, CloseAllThenAutoPlotMatchesAFreshOpenAndKeepsManualGroups)
     shell.set_canvas_figure(&fig);
     ASSERT_TRUE(shell.open_ulog(path));
     shell.poll();
-    const auto fresh        = series_labels(fig);
-    const auto fresh_axes   = fig.axes().size();
+    const auto fresh      = series_labels(fig);
+    const auto fresh_axes = fig.axes().size();
     ASSERT_FALSE(fresh.empty());
 
     shell.close_all_plots();

@@ -956,13 +956,12 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         if (payload.live)
         {
             // Live samples arrive through the plot manager.
-            const auto& mf = fp->mgr.fields();
-            const bool  known =
-                std::any_of(mf.begin(),
-                            mf.end(),
-                            [&](const PlotField& pf)
-                            { return SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id}
-                                     == apf.key(); });
+            const auto& mf    = fp->mgr.fields();
+            const bool  known = std::any_of(
+                mf.begin(),
+                mf.end(),
+                [&](const PlotField& pf)
+                { return SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == apf.key(); });
             if (!known)
                 fp->mgr.add_live_field(topic, k.name);
         }
@@ -1333,11 +1332,11 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         bool changed = false;
         for (auto& f : group.fields)
         {
-            const SeriesKey key = f.key();
-            auto            it  = std::find_if(fp.owned.begin(),
-                                    fp.owned.end(),
-                                    [&](const OwnedSeries& o) { return o.key == key; });
-            spectra::Series* s  = it != fp.owned.end() ? it->series : nullptr;
+            const SeriesKey  key = f.key();
+            auto             it  = std::find_if(fp.owned.begin(),
+                                   fp.owned.end(),
+                                   [&](const OwnedSeries& o) { return o.key == key; });
+            spectra::Series* s   = it != fp.owned.end() ? it->series : nullptr;
             if (s && !axes_hold(ax, s))
             {
                 remove_series_anywhere(*fig, s);   // moved to another subplot, or gone

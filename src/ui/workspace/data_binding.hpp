@@ -9,8 +9,9 @@
 //   csv://<file name>[?x=<column>]#<column>
 //                                         y column of a CSV file (x column optional;
 //                                         without it x is the row index)
-//   ulog://<topic>.<field>                PX4 ULog field (reserved: parsed and saved,
-//                                         not resolved yet)
+//   ulog://<topic>[/<multi_id>].<field>   PX4 ULog field of the open log, e.g.
+//                                         ulog://vehicle_attitude.q[0] or
+//                                         ulog://sensor_gps/1.lat (instance 1)
 //
 // Components are percent-encoded where needed ('%', '#', '?', '&', '=' and
 // control characters), so file and column names may contain any character.

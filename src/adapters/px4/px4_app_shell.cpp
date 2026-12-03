@@ -1,6 +1,8 @@
 #include "px4_app_shell.hpp"
 
+#include "px4_presets.hpp"
 #include "px4_session.hpp"
+#include "px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
@@ -29,6 +31,7 @@
 #include <exception>
 #include <memory>
 #include <cstring>
+#include <map>
 #include <filesystem>
 #include <span>
 #include <system_error>
@@ -60,29 +63,6 @@ std::string choose_ulog_file_path()
 }
 #endif
 
-// ---------------------------------------------------------------------------
-// Predefined auto-plot groups — flight-review style.
-// Each entry: { group_title, ylabel, [ {topic, field, array_idx}, ... ] }
-// Fields are tried in order; only those present in the ULog are added.
-// ---------------------------------------------------------------------------
-
-struct FieldDef
-{
-    const char* topic;
-    const char* field;
-    int         array_idx{-1};
-    uint8_t     multi_id{0};
-    const char* label_override{nullptr};
-    float       scale{1.0f};
-};
-
-struct GroupDef
-{
-    const char*           title;
-    const char*           ylabel;
-    std::vector<FieldDef> fields;
-};
-
 // Minimum plot-area height per auto-plot row (see sync_groups).
 constexpr float kAutoPlotMinSubplotHeight = 80.0f;
 
@@ -103,8 +83,6 @@ spectra::LineSeries& add_line(spectra::Axes&             ax,
     return ls;
 }
 
-constexpr float kRadToDeg = 57.29577951308232f;
-
 std::string display_name(const std::string& path)
 {
     const std::string name = std::filesystem::path(path).filename().string();
@@ -118,70 +96,6 @@ void scale_values(std::vector<float>& v, float scale)
     for (float& x : v)
         x *= scale;
 }
-
-static const GroupDef k_auto_plot_groups[] = {
-    {"Attitude setpoint (deg)",
-     "deg",
-     {
-         {"vehicle_attitude_setpoint", "roll_body", -1, 0, "roll sp", kRadToDeg},
-         {"vehicle_attitude_setpoint", "pitch_body", -1, 0, "pitch sp", kRadToDeg},
-         {"vehicle_attitude_setpoint", "yaw_body", -1, 0, "yaw sp", kRadToDeg},
-     }},
-    {"Angular Velocity (rad/s)",
-     "rad/s",
-     {
-         {"vehicle_angular_velocity", "xyz", 0, 0, "roll rate"},
-         {"vehicle_angular_velocity", "xyz", 1, 0, "pitch rate"},
-         {"vehicle_angular_velocity", "xyz", 2, 0, "yaw rate"},
-         {"vehicle_rates_setpoint", "roll", -1, 0, "roll rate sp"},
-         {"vehicle_rates_setpoint", "pitch", -1, 0, "pitch rate sp"},
-         {"vehicle_rates_setpoint", "yaw", -1, 0, "yaw rate sp"},
-     }},
-    {"Altitude (m)",
-     "m",
-     {
-         {"vehicle_local_position", "z", -1, 0, "altitude (−z)", -1.0f},
-         {"vehicle_local_position_setpoint", "z", -1, 0, "altitude sp (−z)", -1.0f},
-     }},
-    {"Velocity (m/s)",
-     "m/s",
-     {
-         {"vehicle_local_position", "vx", -1, 0, "vx"},
-         {"vehicle_local_position", "vy", -1, 0, "vy"},
-         {"vehicle_local_position", "vz", -1, 0, "vz"},
-     }},
-    {"Acceleration (m/s²)",
-     "m/s²",
-     {
-         {"sensor_combined", "accelerometer_m_s2", 0, 0, "ax"},
-         {"sensor_combined", "accelerometer_m_s2", 1, 0, "ay"},
-         {"sensor_combined", "accelerometer_m_s2", 2, 0, "az"},
-     }},
-    {"Battery voltage (V)",
-     "V",
-     {
-         {"battery_status", "voltage_v", -1, 0, "voltage (V)"},
-     }},
-    {"Battery current (A)",
-     "A",
-     {
-         {"battery_status", "current_a", -1, 0, "current (A)"},
-     }},
-    {"Actuator Outputs",
-     "output",
-     {
-         {"actuator_outputs", "output", 0, 0, "motor 1"},
-         {"actuator_outputs", "output", 1, 0, "motor 2"},
-         {"actuator_outputs", "output", 2, 0, "motor 3"},
-         {"actuator_outputs", "output", 3, 0, "motor 4"},
-     }},
-    {"Airspeed (m/s)",
-     "m/s",
-     {
-         {"airspeed", "indicated_airspeed_m_s", -1, 0, "IAS"},
-         {"airspeed", "true_airspeed_m_s", -1, 0, "TAS"},
-     }},
-};
 
 }   // namespace
 
@@ -988,6 +902,44 @@ void Px4AppShell::set_file_chooser(std::function<std::string()> chooser)
 // auto_plot_ulog
 // ---------------------------------------------------------------------------
 
+// Answers "does the open log hold this field?" for resolve_preset_fields().
+// topic_fields() lists every field of a topic, so it is asked once per topic.
+std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell::
+    log_field_lookup(FigurePlots& fp) const
+{
+    using Cache = std::map<std::pair<std::string, uint8_t>, std::vector<std::string>>;
+    auto cache  = std::make_shared<Cache>();
+    return [&fp, cache](const std::string& topic, uint8_t multi_id, const std::string& path)
+    {
+        auto it = cache->find({topic, multi_id});
+        if (it == cache->end())
+            it = cache->emplace(std::make_pair(topic, multi_id), fp.mgr.topic_fields(topic, multi_id))
+                     .first;
+        return std::find(it->second.begin(), it->second.end(), path) != it->second.end();
+    };
+}
+
+// Parses a built-in preset and settles its alternatives against the open log;
+// fields the log lacks are dropped.  False when the name is not built in.
+bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
+                                  const std::string&         name,
+                                  std::vector<SubplotGroup>& groups) const
+{
+    const BuiltinPreset* preset = find_builtin_preset(name);
+    if (!preset)
+        return false;
+    Px4Session  session;
+    std::string err;
+    if (!session.from_json_text(preset->json, err))
+    {
+        SPECTRA_LOG_ERROR("px4", "built-in preset {} is damaged: {}", name, err);
+        return false;
+    }
+    groups = std::move(session.groups);
+    resolve_preset_fields(groups, log_field_lookup(fp), /*drop_missing=*/true);
+    return true;
+}
+
 void Px4AppShell::auto_plot_ulog()
 {
     if (!reader_.is_open())
@@ -1000,48 +952,28 @@ void Px4AppShell::auto_plot_ulog()
         fp.mgr.load_ulog(reader_);
     adopt_manager_fields(fp);   // fields added by hand count as plotted
 
-    const auto topics       = fp.mgr.available_topics();
-    auto       topic_exists = [&](const char* t)
-    { return std::find(topics.begin(), topics.end(), std::string(t)) != topics.end(); };
+    std::vector<SubplotGroup> groups;
+    if (!resolve_builtin(fp, default_preset_name(), groups))
+        return;
 
-    for (const auto& gdef : k_auto_plot_groups)
+    for (auto& src : groups)
     {
         SubplotGroup group;
-        group.title  = gdef.title;
-        group.ylabel = gdef.ylabel;
+        group.title        = src.title;
+        group.ylabel       = src.ylabel;
+        group.ylabel_right = src.ylabel_right;
 
-        for (const auto& fdef : gdef.fields)
+        for (auto& apf : src.fields)
         {
-            if (!topic_exists(fdef.topic))
-                continue;
-
-            AutoPlotField apf;
-            apf.topic     = fdef.topic;
-            apf.field     = fdef.field;
-            apf.array_idx = fdef.array_idx;
-            apf.multi_id  = fdef.multi_id;
             if (has_key(fp, apf.key()))
                 continue;   // already plotted, by hand or by an earlier Auto Plot
 
             // Extract the field; skip it when the log does not have it.
             std::vector<double> times;
             std::vector<float>  values;
-            if (!fp.mgr.extract_ulog_field(fdef.topic,
-                                           fdef.field,
-                                           fdef.array_idx,
-                                           fdef.multi_id,
-                                           times,
-                                           values))
+            if (!fp.mgr.extract_ulog_field(
+                    apf.topic, apf.field, apf.array_idx, apf.multi_id, times, values))
                 continue;
-
-            apf.label =
-                fdef.label_override
-                    ? fdef.label_override
-                    : (fdef.array_idx >= 0 ? std::string(fdef.topic) + "." + fdef.field + "["
-                                                 + std::to_string(fdef.array_idx) + "]"
-                                           : std::string(fdef.topic) + "." + fdef.field);
-
-            apf.scale = fdef.scale;
             scale_values(values, apf.scale);
             apf.times  = std::move(times);
             apf.values = std::move(values);
@@ -1185,7 +1117,8 @@ AutoPlotField key_only(const AutoPlotField& f)
     out.log_id    = f.log_id;
     out.label     = f.label;
     out.scale     = f.scale;
-    out.live      = f.live;
+    out.live       = f.live;
+    out.right_axis = f.right_axis;
     return out;
 }
 
@@ -1221,8 +1154,9 @@ Px4Session Px4AppShell::capture_session() const
     for (const auto& g : active_plots().groups)
     {
         SubplotGroup out;
-        out.title  = g.title;
-        out.ylabel = g.ylabel;
+        out.title        = g.title;
+        out.ylabel       = g.ylabel;
+        out.ylabel_right = g.ylabel_right;
         for (const auto& f : g.fields)
             out.fields.push_back(key_only(f));
         // Live fields still waiting for a bridge rejoin the subplot they came from.
@@ -1256,7 +1190,7 @@ std::string Px4AppShell::session_signature() const
         for (const auto& f : g.fields)
             sig += "\n" + f.topic + "/" + std::to_string(f.multi_id) + "/" + f.key().path() + "/"
                    + f.label + "/" + std::to_string(f.scale) + (f.live ? "/L" : "")
-                   + (f.log_id != 0 ? "/B" : "");
+                   + (f.log_id != 0 ? "/B" : "") + (f.right_axis ? "/R" : "");
     }
     return sig;
 }
@@ -1372,11 +1306,13 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
     for (const auto& src : groups)
     {
         SubplotGroup group;
-        group.title  = src.title;
-        group.ylabel = src.ylabel;
+        group.title        = src.title;
+        group.ylabel       = src.ylabel;
+        group.ylabel_right = src.ylabel_right;
         SubplotGroup live_group;
-        live_group.title   = src.title;
-        live_group.ylabel  = src.ylabel;
+        live_group.title        = src.title;
+        live_group.ylabel       = src.ylabel;
+        live_group.ylabel_right = src.ylabel_right;
         const uint64_t gid = next_group_id_++;
 
         for (const auto& f : src.fields)
@@ -1457,8 +1393,9 @@ void Px4AppShell::restore_pending_live()
     for (auto& src : pending_live_)
     {
         SubplotGroup group;
-        group.title  = src.title;
-        group.ylabel = src.ylabel;
+        group.title        = src.title;
+        group.ylabel       = src.ylabel;
+        group.ylabel_right = src.ylabel_right;
         for (auto& f : src.fields)
         {
             if (has_key(fp, f.key()))
@@ -1542,6 +1479,22 @@ bool Px4AppShell::save_preset(const std::string& name)
     return true;
 }
 
+Px4UlogBindingProvider& Px4AppShell::ulog_binding_provider()
+{
+    if (!ulog_binding_)
+        ulog_binding_ = std::make_unique<Px4UlogBindingProvider>(
+            [this]() -> const Px4PlotManager*
+            {
+                if (!reader_.is_open() || plots_.empty())
+                    return nullptr;
+                Px4PlotManager& mgr = plots_.front()->mgr;
+                if (!mgr.has_ulog_data())
+                    mgr.load_ulog(reader_);
+                return &mgr;
+            });
+    return *ulog_binding_;
+}
+
 bool Px4AppShell::apply_preset(const std::string& name)
 {
     if (cfg_.presets_dir.empty())
@@ -1560,9 +1513,56 @@ bool Px4AppShell::apply_preset(const std::string& name)
         toasts_->warning("Open a ULog first", "Preset " + clean + " plots fields of a log.");
         return false;
     }
+    if (reader_.is_open() && has_log_fields(s.groups))
+    {
+        // Settle "any_of" alternatives; fields the log lacks stay and are counted.
+        refresh_figure_targets();
+        FigurePlots& fp = active_plots();
+        if (!fp.mgr.has_ulog_data())
+            fp.mgr.load_ulog(reader_);
+        if (resolve_preset_fields(s.groups, log_field_lookup(fp), /*drop_missing=*/false) == 0)
+        {
+            toasts_->warning("Preset " + clean + ": no signals in this log",
+                             "None of its signals are in the open log; the plots are unchanged.");
+            return false;
+        }
+    }
     pending_layout_.reset();   // a preset the user picked beats a layout still waiting
     set_link_x(s.link_x);
     report_layout(apply_groups(s.groups));
+    return true;
+}
+
+bool Px4AppShell::apply_builtin_preset(const std::string& name)
+{
+    if (!find_builtin_preset(name))
+    {
+        toasts_->error("Unknown preset " + name);
+        return false;
+    }
+    if (!reader_.is_open())
+    {
+        toasts_->warning("Open a ULog first", "Preset " + name + " plots fields of a log.");
+        return false;
+    }
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+    if (!fp.mgr.has_ulog_data())
+        fp.mgr.load_ulog(reader_);
+
+    std::vector<SubplotGroup> groups;
+    if (!resolve_builtin(fp, name, groups))
+        return false;
+    if (groups.empty())
+    {
+        toasts_->warning("Preset " + name + ": no signals in this log",
+                         "None of its signals are in the open log; the plots are unchanged.");
+        return false;
+    }
+    pending_layout_.reset();   // the Link X choice is the user's, not the preset's
+    // Fields the log lacks were dropped above, so a partly matching preset is
+    // not reported as missing signals.
+    last_layout_ = apply_groups(groups);
     return true;
 }
 
@@ -2000,12 +2000,13 @@ std::pair<int, int> Px4AppShell::auto_plot_grid(int num_groups)
 namespace
 {
 
+// True when `ax` or its twin (the right Y axis) holds `s`.
 bool axes_hold(const spectra::Axes& ax, const spectra::Series* s)
 {
     for (const auto& sp : ax.series())
         if (sp.get() == s)
             return true;
-    return false;
+    return ax.twin() && axes_hold(*ax.twin(), s);
 }
 
 bool figure_holds(const spectra::Figure& fig, const spectra::Series* s)
@@ -2023,13 +2024,18 @@ void remove_series_anywhere(spectra::Figure& fig, const spectra::Series* s)
     {
         if (!axp)
             continue;
-        const auto& sv = axp->series();
-        for (size_t j = 0; j < sv.size(); ++j)
-            if (sv[j].get() == s)
-            {
-                axp->remove_series(j);
-                return;
-            }
+        for (spectra::Axes* ax : {axp.get(), axp->twin()})
+        {
+            if (!ax)
+                continue;
+            const auto& sv = ax->series();
+            for (size_t j = 0; j < sv.size(); ++j)
+                if (sv[j].get() == s)
+                {
+                    ax->remove_series(j);
+                    return;
+                }
+        }
     }
 }
 
@@ -2242,11 +2248,13 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 
             if (!s)
             {
+                // The right-axis series of a subplot live on its twin.
+                spectra::Axes& target = f.right_axis ? ax.twinx() : ax;
                 // First plotted: build from the whole history; what is pending
                 // is already in it.
                 if (cfg_.use_chunked)
                 {
-                    auto& cs = ax.chunked_line();
+                    auto& cs = target.chunked_line();
                     cs.set_data(to_f32(src_times), src_values);
                     cs.label(f.label);
                     cs.enable_lod(true);
@@ -2256,7 +2264,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 }
                 else
                 {
-                    auto& ls = add_line(ax, src_times, src_values);
+                    auto& ls = add_line(target, src_times, src_values);
                     ls.label(f.label);
                     s = &ls;
                 }
@@ -2321,6 +2329,9 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 changed = true;
             }
         }
+
+        if (spectra::Axes* twin = ax.twin(); twin && twin->get_ylabel() != group.ylabel_right)
+            twin->ylabel(group.ylabel_right);
 
         // Fit when a series was built or replaced, so user zoom is preserved
         // while live points stream in.  Y stays on autoscale until the user

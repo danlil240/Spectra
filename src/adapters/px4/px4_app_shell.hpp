@@ -92,6 +92,7 @@ struct Px4AppConfig
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 
 struct Px4Session;
+class Px4UlogBindingProvider;
 
 // ---------------------------------------------------------------------------
 // SeriesKey — identity of a plotted field: log, topic, instance and field
@@ -123,6 +124,15 @@ struct SeriesKey
 // AutoPlotField — one field within a subplot group.
 // ---------------------------------------------------------------------------
 
+// Another place a field may be read from: topics are renamed between PX4
+// versions (vehicle_gps_position / sensor_gps).  See resolve_preset_fields().
+struct FieldAlternative
+{
+    std::string topic;
+    std::string field;
+    uint8_t     multi_id{0};
+};
+
 struct AutoPlotField
 {
     std::string topic;
@@ -133,6 +143,11 @@ struct AutoPlotField
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
     bool        live{false};   // samples come from the plot manager's live feed
+    // Drawn against the subplot's right (twin) Y axis.
+    bool right_axis{false};
+    // Only in a preset that has not met a log yet: the other sources of this
+    // field; the first one the log holds is used and the list is then emptied.
+    std::vector<FieldAlternative> alternatives;
 
     std::vector<double> times;
     std::vector<float>  values;
@@ -154,6 +169,7 @@ struct SubplotGroup
     uint64_t                   id{0};
     std::string                title;
     std::string                ylabel;
+    std::string                ylabel_right;   // label of the twin Y axis (right_axis fields)
     std::vector<AutoPlotField> fields;
 
     // Title / labels / grid are applied when the group is created or its field
@@ -403,6 +419,10 @@ class Px4AppShell
     bool                     save_preset(const std::string& name);
     bool                     apply_preset(const std::string& name);
     std::vector<std::string> list_presets() const;
+    // Built-in presets (px4_presets.hpp) are applied by name; a name that is
+    // not built in, or a log with none of the preset's signals, plots nothing
+    // and says so with one toast.
+    bool apply_builtin_preset(const std::string& name);
 
     // Subplot grid {rows, cols} used for `num_groups` auto-plot groups.  Four
     // or more groups are tiled into columns so every plot fits the canvas.
@@ -454,6 +474,10 @@ class Px4AppShell
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }
+    // Resolves `ulog://` layout bindings against the primary log.  Register it
+    // with the window's LayoutSession (main.cpp) and clear it before the shell
+    // goes away.
+    Px4UlogBindingProvider& ulog_binding_provider();
 
 #ifdef SPECTRA_USE_IMGUI
    protected:
@@ -589,6 +613,13 @@ class Px4AppShell
     void        restore_pending_live();
     void        autosave_session();
     void        report_layout(const LayoutResult& r);
+    // "Does the open log hold topic / multi_id / field path?" over `fp`'s manager.
+    std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
+        FigurePlots& fp) const;
+    // The groups of built-in preset `name`, settled against the open log.
+    bool resolve_builtin(FigurePlots&               fp,
+                         const std::string&         name,
+                         std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
@@ -621,6 +652,7 @@ class Px4AppShell
 
     // One plot set per figure; [0] is the canvas figure's and always exists.
     std::vector<std::unique_ptr<FigurePlots>>      plots_;
+    std::unique_ptr<Px4UlogBindingProvider>        ulog_binding_;
     size_t                                         active_plots_{0};
     spectra::FigureRegistry*                       figure_registry_{nullptr};
     std::function<spectra::FigureId()>             active_figure_fn_;

@@ -220,7 +220,9 @@ BindingResult BindingResolver::resolve(const std::string&                   uri,
         }
 
         case BindingScheme::Ulog:
-            return unresolved("ULog bindings are not supported yet");
+            if (!ulog_)
+                return unresolved("no ULog is open in this window");
+            return ulog_->bind_ulog(binding->source, binding->field, series);
     }
     return unresolved("unknown binding");
 }

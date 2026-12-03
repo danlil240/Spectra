@@ -919,6 +919,8 @@ if(SPECTRA_USE_PX4)
         src/adapters/px4/px4_adapter.cpp
         src/adapters/px4/px4_bridge.cpp
         src/adapters/px4/px4_plot_manager.cpp
+        src/adapters/px4/px4_presets.cpp
+        src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
         src/adapters/px4/px4_recent_files.cpp

@@ -16,7 +16,7 @@ bool Px4UlogBindingProvider::split_topic(const std::string& text,
                                          uint8_t&           multi_id)
 {
     topic.clear();
-    multi_id = 0;
+    multi_id         = 0;
     const auto slash = text.rfind('/');
     if (slash == std::string::npos)
     {

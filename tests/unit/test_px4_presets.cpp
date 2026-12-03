@@ -299,12 +299,16 @@ TEST(Px4PresetsTest, AnyOfPicksTheSecondAlternativeWhenTheFirstTopicIsAbsent)
     // Nothing there: dropped fields leave no group; kept fields stay as the first source.
     groups = base.groups;
     EXPECT_EQ(resolve_preset_fields(
-                  groups, [](const std::string&, uint8_t, const std::string&) { return false; }, true),
+                  groups,
+                  [](const std::string&, uint8_t, const std::string&) { return false; },
+                  true),
               0u);
     EXPECT_TRUE(groups.empty());
     groups = base.groups;
     resolve_preset_fields(
-        groups, [](const std::string&, uint8_t, const std::string&) { return false; }, false);
+        groups,
+        [](const std::string&, uint8_t, const std::string&) { return false; },
+        false);
     ASSERT_EQ(groups.size(), 1u);
     EXPECT_EQ(groups[0].fields.size(), 2u);
     EXPECT_EQ(groups[0].fields[0].topic, "sensor_gps");
@@ -338,8 +342,8 @@ TEST(Px4PresetsTest, PowerPresetPutsCurrentOnATwinAxisAndDropsWhatTheLogLacks)
 
     ASSERT_EQ(fig.axes().size(), 1u);
     const spectra::Axes* ax = fig.axes()[0].get();
-    ASSERT_EQ(ax->series().size(), 1u);          // voltage on the left
-    ASSERT_NE(ax->twin(), nullptr);              // current on the right
+    ASSERT_EQ(ax->series().size(), 1u);   // voltage on the left
+    ASSERT_NE(ax->twin(), nullptr);       // current on the right
     EXPECT_EQ(ax->twin()->series().size(), 1u);
     EXPECT_EQ(ax->twin()->get_ylabel(), "A");
 
@@ -401,9 +405,9 @@ TEST(Px4PresetsTest, ABuiltinPresetNeedsAnOpenLog)
 
 TEST(Px4PresetsTest, AUserPresetFileMayUseAnyOfAndAnEmptyMatchChangesNothing)
 {
-    TempDir     dir("user");
-    const auto  log = write_acceleration_log(dir.path("flight.ulg"));
-    auto        cfg = Px4AppConfig{};
+    TempDir    dir("user");
+    const auto log  = write_acceleration_log(dir.path("flight.ulg"));
+    auto       cfg  = Px4AppConfig{};
     cfg.presets_dir = dir.path("presets");
     fs::create_directories(cfg.presets_dir);
     {
@@ -471,8 +475,8 @@ TEST(Px4UlogBindingTest, AUriReturnsTheSamplesOfTheDirectFieldAccessor)
     ASSERT_EQ(res.status, spectra::BindingStatus::Bound) << res.message;
     std::vector<double> times;
     std::vector<float>  values;
-    ASSERT_TRUE(shell.plot_manager().extract_ulog_field(
-        "vehicle_local_position", "vz", -1, 0, times, values));
+    ASSERT_TRUE(shell.plot_manager()
+                    .extract_ulog_field("vehicle_local_position", "vz", -1, 0, times, values));
     ASSERT_EQ(line.point_count(), values.size());
     ASSERT_EQ(values.size(), 4u);
     for (size_t i = 0; i < values.size(); ++i)
@@ -502,7 +506,7 @@ TEST(Px4UlogBindingTest, BadUrisFailCleanlyAndLeaveTheSeriesEmpty)
     spectra::Figure fig({.width = 800, .height = 800});
     shell.set_canvas_figure(&fig);
 
-    auto&                    ax = fig.subplot(1, 1, 1);
+    auto&                    ax   = fig.subplot(1, 1, 1);
     auto&                    line = ax.line();
     spectra::BindingResolver resolver(nullptr, nullptr, &shell.ulog_binding_provider());
 

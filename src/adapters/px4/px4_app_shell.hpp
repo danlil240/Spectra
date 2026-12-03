@@ -609,17 +609,17 @@ class Px4AppShell
     void   sync_layout_chrome();
 
     // Session / presets.
-    bool        restore_session();
-    void        restore_pending_live();
-    void        autosave_session();
-    void        report_layout(const LayoutResult& r);
+    bool restore_session();
+    void restore_pending_live();
+    void autosave_session();
+    void report_layout(const LayoutResult& r);
     // "Does the open log hold topic / multi_id / field path?" over `fp`'s manager.
     std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
         FigurePlots& fp) const;
     // The groups of built-in preset `name`, settled against the open log.
-    bool resolve_builtin(FigurePlots&               fp,
-                         const std::string&         name,
-                         std::vector<SubplotGroup>& groups) const;
+    bool        resolve_builtin(FigurePlots&               fp,
+                                const std::string&         name,
+                                std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();

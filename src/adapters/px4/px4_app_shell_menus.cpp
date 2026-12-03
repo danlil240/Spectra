@@ -434,8 +434,8 @@ void Px4AppShell::refresh_presets_menu()
     presets_menu_dirty_ = false;
 
     std::vector<spectra::ui::shell::MenuAction> items;
-    const auto needs_log = [this]() { return reader_.is_open(); };
-    const auto log_hint  = [this]() -> std::string
+    const auto                                  needs_log = [this]() { return reader_.is_open(); };
+    const auto                                  log_hint  = [this]() -> std::string
     { return reader_.is_open() ? std::string() : std::string("Open a ULog first"); };
 
     // Built-in presets first, then the ones the user saved.
@@ -446,7 +446,8 @@ void Px4AppShell::refresh_presets_menu()
         items.push_back({.label    = name,
                          .on_click = [this, name]() { apply_builtin_preset(name); },
                          .enabled  = needs_log,
-                         .tooltip  = [tip, log_hint]()
+                         .tooltip =
+                             [tip, log_hint]()
                          {
                              const std::string why = log_hint();
                              return why.empty() ? tip : why;
@@ -461,8 +462,7 @@ void Px4AppShell::refresh_presets_menu()
         for (const std::string& name : names)
         {
             // A saved preset named like a built-in one gets its own menu label.
-            const std::string label =
-                find_builtin_preset(name) ? name + " (saved)" : name;
+            const std::string label = find_builtin_preset(name) ? name + " (saved)" : name;
             items.push_back({.label = label, .on_click = [this, name]() { apply_preset(name); }});
         }
     }

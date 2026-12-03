@@ -904,8 +904,8 @@ void Px4AppShell::set_file_chooser(std::function<std::string()> chooser)
 
 // Answers "does the open log hold this field?" for resolve_preset_fields().
 // topic_fields() lists every field of a topic, so it is asked once per topic.
-std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell::
-    log_field_lookup(FigurePlots& fp) const
+std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell::log_field_lookup(
+    FigurePlots& fp) const
 {
     using Cache = std::map<std::pair<std::string, uint8_t>, std::vector<std::string>>;
     auto cache  = std::make_shared<Cache>();
@@ -913,8 +913,10 @@ std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell
     {
         auto it = cache->find({topic, multi_id});
         if (it == cache->end())
-            it = cache->emplace(std::make_pair(topic, multi_id), fp.mgr.topic_fields(topic, multi_id))
-                     .first;
+            it =
+                cache
+                    ->emplace(std::make_pair(topic, multi_id), fp.mgr.topic_fields(topic, multi_id))
+                    .first;
         return std::find(it->second.begin(), it->second.end(), path) != it->second.end();
     };
 }
@@ -971,8 +973,12 @@ void Px4AppShell::auto_plot_ulog()
             // Extract the field; skip it when the log does not have it.
             std::vector<double> times;
             std::vector<float>  values;
-            if (!fp.mgr.extract_ulog_field(
-                    apf.topic, apf.field, apf.array_idx, apf.multi_id, times, values))
+            if (!fp.mgr.extract_ulog_field(apf.topic,
+                                           apf.field,
+                                           apf.array_idx,
+                                           apf.multi_id,
+                                           times,
+                                           values))
                 continue;
             scale_values(values, apf.scale);
             apf.times  = std::move(times);
@@ -1110,13 +1116,13 @@ namespace
 AutoPlotField key_only(const AutoPlotField& f)
 {
     AutoPlotField out;
-    out.topic     = f.topic;
-    out.field     = f.field;
-    out.array_idx = f.array_idx;
-    out.multi_id  = f.multi_id;
-    out.log_id    = f.log_id;
-    out.label     = f.label;
-    out.scale     = f.scale;
+    out.topic      = f.topic;
+    out.field      = f.field;
+    out.array_idx  = f.array_idx;
+    out.multi_id   = f.multi_id;
+    out.log_id     = f.log_id;
+    out.label      = f.label;
+    out.scale      = f.scale;
     out.live       = f.live;
     out.right_axis = f.right_axis;
     return out;
@@ -1313,7 +1319,7 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
         live_group.title        = src.title;
         live_group.ylabel       = src.ylabel;
         live_group.ylabel_right = src.ylabel_right;
-        const uint64_t gid = next_group_id_++;
+        const uint64_t gid      = next_group_id_++;
 
         for (const auto& f : src.fields)
         {

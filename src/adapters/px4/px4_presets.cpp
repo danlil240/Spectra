@@ -744,20 +744,16 @@ constexpr const char* kPreset6 = R"json({
 
 const BuiltinPreset kBuiltins[] = {
     {"Flight Overview",
-     "The default Auto Plot: attitude, rates, altitude, velocity, acceleration, battery, motors, airspeed.",
+     "The default Auto Plot: attitude, rates, altitude, velocity, acceleration, battery, motors, "
+     "airspeed.",
      kPreset0},
     {"Attitude Tracking",
-     "Roll, pitch and yaw setpoints against the measured attitude, and the attitude quaternion against its setpoint.",
+     "Roll, pitch and yaw setpoints against the measured attitude, and the attitude quaternion "
+     "against its setpoint.",
      kPreset1},
-    {"Rate Tracking",
-     "Angular rate against its setpoint, one subplot per axis.",
-     kPreset2},
-    {"Position Tracking",
-     "Local position and velocity against their setpoints.",
-     kPreset3},
-    {"Vibration",
-     "Accelerometer and gyro signals, and the IMU vibration metrics.",
-     kPreset4},
+    {"Rate Tracking", "Angular rate against its setpoint, one subplot per axis.", kPreset2},
+    {"Position Tracking", "Local position and velocity against their setpoints.", kPreset3},
+    {"Vibration", "Accelerometer and gyro signals, and the IMU vibration metrics.", kPreset4},
     {"Power",
      "Battery voltage and current on one plot with a second Y axis, and the charge used.",
      kPreset5},

@@ -41,9 +41,8 @@ const BuiltinPreset*           find_builtin_preset(std::string_view name);
 const char* default_preset_name();
 
 // Does the log hold this field?  `path` is a field path ("roll", "q[2]").
-using HasFieldFn = std::function<bool(const std::string& topic,
-                                      uint8_t            multi_id,
-                                      const std::string& path)>;
+using HasFieldFn =
+    std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;
 
 // Settles every log field of `groups`: the first of its topic and alternatives
 // that `has_field` accepts becomes its topic / field / multi_id (a label that

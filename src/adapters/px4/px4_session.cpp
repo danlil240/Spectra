@@ -88,8 +88,8 @@ bool field_from_json(const json& j, AutoPlotField& out)
     // The sources of the field: the top-level topic (when there is one), then
     // each entry of "any_of" (which inherits the top-level field and multi_id
     // when it gives none).  The first is the field, the rest its alternatives.
-    const std::string parent_field = get_string(j, "field");
-    const uint8_t     parent_multi = to_multi_id(get_number(j, "multi_id", 0.0));
+    const std::string             parent_field = get_string(j, "field");
+    const uint8_t                 parent_multi = to_multi_id(get_number(j, "multi_id", 0.0));
     std::vector<FieldAlternative> sources;
     if (const std::string t = get_string(j, "topic"); !t.empty() && !parent_field.empty())
         sources.push_back({t, parent_field, parent_multi});
@@ -115,11 +115,11 @@ bool field_from_json(const json& j, AutoPlotField& out)
     out.multi_id = sources.front().multi_id;
     out.alternatives.assign(sources.begin() + 1, sources.end());
     out.array_idx = -1;
-    out.label          = get_string(j, "label");
+    out.label     = get_string(j, "label");
     if (out.label.empty())
         out.label = out.topic + "." + out.field;
-    out.scale  = static_cast<float>(get_number(j, "scale", 1.0));
-    out.live   = get_bool(j, "live", false);
+    out.scale      = static_cast<float>(get_number(j, "scale", 1.0));
+    out.live       = get_bool(j, "live", false);
     out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
     out.right_axis = get_bool(j, "right_axis", false);
     return true;
@@ -161,7 +161,7 @@ std::string Px4Session::to_json_text() const
         gj["ylabel"] = g.ylabel;
         if (!g.ylabel_right.empty())
             gj["ylabel_right"] = g.ylabel_right;
-        json fields  = json::array();
+        json fields = json::array();
         for (const auto& f : g.fields)
             fields.push_back(field_to_json(f));
         gj["fields"] = std::move(fields);

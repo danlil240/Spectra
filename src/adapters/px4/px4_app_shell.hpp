@@ -8,6 +8,7 @@
 #include "px4_bridge.hpp"
 #include "px4_plot_manager.hpp"
 #include "px4_recent_files.hpp"
+#include "px4_timeline.hpp"
 #include "ulog_reader.hpp"
 
 #include <spectra/figure_registry.hpp>
@@ -275,6 +276,22 @@ class Px4AppShell
     bool follow_live() const { return follow_live_; }
     void set_follow_live(bool on);
 
+    // Plots > Show Flight Modes / Show Events: the open log's mode spans are
+    // drawn as bands and its events (arming, failsafe, parameter changes,
+    // dropouts, warnings) as vertical lines on every subplot the shell owns.
+    // Both default on.  Toggling re-applies them at once.
+    bool show_flight_modes() const { return show_modes_; }
+    void set_show_flight_modes(bool on);
+    bool show_events() const { return show_events_; }
+    void set_show_events(bool on);
+    // The timeline of the open log (empty without a log), built when it loaded.
+    const Px4Timeline& timeline() const { return timeline_; }
+
+    // Centre every subplot on time `t` (log seconds), keeping its X span.
+    // Returns false when there is no subplot to move.  A click on a row of the
+    // Log tab calls it.
+    bool center_plots_on(double t);
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
@@ -412,6 +429,18 @@ class Px4AppShell
         bool   follow_valid{false};
         double follow_lo{0.0};
         double follow_hi{0.0};
+
+        // Timeline bands / lines the shell added to one subplot: they are
+        // stripped and re-added when the timeline or a toggle changes
+        // (generation) or the subplot's series list changed.
+        struct Decor
+        {
+            spectra::Axes*                axes{nullptr};
+            std::vector<spectra::Series*> series;
+            uint64_t                      generation{0};
+            size_t                        series_count{0};   // axes series incl. these
+        };
+        std::vector<Decor> decor;
     };
 
     FigurePlots&                 active_plots() { return *plots_[active_plots_]; }
@@ -456,10 +485,13 @@ class Px4AppShell
     bool        is_live_field(const PlotField& pf) const;
     static bool has_key(const FigurePlots& fp, const SeriesKey& key);
     void        rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
-    void        unlink_axes(FigurePlots& fp);
-    void        apply_axis_links(FigurePlots& fp);
-    void        refresh_recent_menu();
-    void        sync_layout_chrome();
+    // Draw (or remove) the timeline on the subplots of `fp`'s groups.
+    void   apply_timeline(FigurePlots& fp);
+    size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
+    void   unlink_axes(FigurePlots& fp);
+    void   apply_axis_links(FigurePlots& fp);
+    void   refresh_recent_menu();
+    void   sync_layout_chrome();
 
     // Session / presets.
     bool        restore_session();
@@ -506,6 +538,10 @@ class Px4AppShell
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
     bool                      follow_live_{true};
+    bool                      show_modes_{true};
+    bool                      show_events_{true};
+    Px4Timeline               timeline_;
+    uint64_t decor_generation_{1};   // bumped when the timeline or a toggle changes
 
     // Session state.  A restored layout waits in pending_layout_ for the log
     // (applied by finish_load, which then skips the automatic auto-plot);

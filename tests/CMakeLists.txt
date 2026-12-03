@@ -2268,6 +2268,24 @@ if(SPECTRA_USE_PX4)
         set_tests_properties(unit_test_px4_session PROPERTIES LABELS "px4")
     endif()
 
+    # Px4Timeline - flight-mode spans and events of a loaded ULog.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp)
+        add_executable(unit_test_px4_timeline
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp
+        )
+        target_link_libraries(unit_test_px4_timeline PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_px4_timeline PRIVATE cxx_std_20)
+        target_include_directories(unit_test_px4_timeline PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+        )
+        add_test(NAME unit_test_px4_timeline COMMAND unit_test_px4_timeline)
+        set_tests_properties(unit_test_px4_timeline PROPERTIES LABELS "px4")
+    endif()
+
     # PX4 viewer on the committed ULog fixture (tests/data/ulog): click-to-sort
     # of the Parameters table through Dear ImGui (no display) and ULog file
     # drops routed through the WindowManager's shared drop dispatch.

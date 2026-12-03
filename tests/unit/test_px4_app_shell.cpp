@@ -5,9 +5,11 @@
 
 #include "px4_app_shell.hpp"
 
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
 
 #include "core/layout.hpp"
 #include "px4_recent_files.hpp"
@@ -1902,5 +1904,183 @@ TEST(Px4AppShellTest, RenamedHiddenAndRecolouredSeriesSurviveSyncFrames)
     EXPECT_FLOAT_EQ(s->color().b, 0.2f);
     EXPECT_FALSE(s->visible());
 
+    std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Flight-mode bands and event lines
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// battery_status (an Auto Plot preset) plus vehicle_status: three modes
+// (Manual, Position, Hold) and an arm / disarm pair.
+std::string write_modes_ulog(const std::string& name, uint8_t last_nav = 4)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_status");
+    const uint8_t nav[4] = {0, 2, 2, last_nav};
+    const uint8_t arm[4] = {1, 1, 2, 1};   // armed at 3 s, disarmed at 4 s
+    const float   bat[2] = {12.0f, 5.0f};
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const uint8_t st[3] = {nav[i - 1], arm[i - 1], 0};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, i * 1000000, st, sizeof(st));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+struct DecorCount
+{
+    size_t bands{0};
+    size_t lines{0};   // reference lines (event markers)
+    size_t other{0};   // field series
+};
+
+DecorCount count_decor(const spectra::Axes& ax)
+{
+    DecorCount c;
+    for (const auto& s : ax.series())
+    {
+        if (dynamic_cast<const spectra::BandSeries*>(s.get()))
+            ++c.bands;
+        else if (s->is_reference_line())
+            ++c.lines;
+        else
+            ++c.other;
+    }
+    return c;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, OwnedAxesHoldOneBandPerModeSpanAndOneLinePerEvent)
+{
+    const std::string path = write_modes_ulog("modes_bands");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    ASSERT_EQ(shell.timeline().spans.size(), 3u);
+    ASSERT_EQ(shell.timeline().events.size(), 2u);   // armed, disarmed
+    ASSERT_FALSE(fig.axes().empty());
+    EXPECT_TRUE(shell.show_flight_modes());
+    EXPECT_TRUE(shell.show_events());
+    for (const auto& ax : fig.axes())
+    {
+        ASSERT_NE(ax, nullptr);
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 3u);
+        EXPECT_EQ(c.lines, 2u);
+        EXPECT_GE(c.other, 1u);
+    }
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, TurningTheTogglesOffRemovesBandsAndLinesAndKeepsTheFields)
+{
+    const std::string path = write_modes_ulog("modes_toggle");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const size_t fields = count_decor(*fig.axes()[0]).other;
+
+    shell.set_show_flight_modes(false);
+    for (const auto& ax : fig.axes())
+    {
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 0u);
+        EXPECT_EQ(c.lines, 2u);
+    }
+    shell.set_show_events(false);
+    for (const auto& ax : fig.axes())
+    {
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 0u);
+        EXPECT_EQ(c.lines, 0u);
+        EXPECT_EQ(c.other, fields);
+    }
+
+    shell.set_show_flight_modes(true);
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 3u);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, SecondLoadReplacesTheBandsInsteadOfDoublingThem)
+{
+    const std::string first = write_modes_ulog("modes_first");
+    const std::string second =
+        write_modes_ulog("modes_second", 2);   // last mode equals the one before
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(first));
+    shell.poll();
+    ASSERT_TRUE(shell.open_ulog_blocking(first));
+    shell.poll();
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 3u);
+
+    // A different log: the new timeline (two modes) replaces the old one.
+    ASSERT_TRUE(shell.open_ulog_blocking(second));
+    shell.poll();
+    ASSERT_EQ(shell.timeline().spans.size(), 2u);
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 2u);
+
+    shell.close_all_plots();
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 0u);
+    std::remove(first.c_str());
+    std::remove(second.c_str());
+}
+
+TEST(Px4AppShellTest, FieldColoursDoNotShiftWhenBandsAreDrawn)
+{
+    const std::string path = write_modes_ulog("modes_colours");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const auto& series = fig.axes()[0]->series();
+    ASSERT_FALSE(series.empty());
+    // The first field line keeps palette slot 0, as without a timeline.
+    EXPECT_EQ(series[0]->auto_color_index(), 0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, CenterPlotsOnKeepsTheXSpan)
+{
+    const std::string path = write_modes_ulog("modes_center");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    fig.axes()[0]->xlim(1.0, 3.0);
+
+    EXPECT_TRUE(shell.center_plots_on(10.0));
+
+    const spectra::AxisLimits xl = fig.axes()[0]->x_limits();
+    EXPECT_NEAR(xl.min, 9.0, 1e-9);
+    EXPECT_NEAR(xl.max, 11.0, 1e-9);
     std::remove(path.c_str());
 }

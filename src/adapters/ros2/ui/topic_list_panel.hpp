@@ -11,6 +11,8 @@
 //   - Columns: Name, Type, Hz, Pubs, Subs, BW
 //   - Live Hz / BW computed over a rolling 1-second window
 //   - Search / filter bar (filters by topic name substring)
+//   - Expandable field tree built from the message type's schema (table rows
+//     and compact cards); no message has to arrive first
 //   - Status dot: green (active, seen msg in last 2 s), gray (stale/no msg)
 //   - notify_message() must be called by the subscriber layer each time a
 //     message arrives on a topic so that Hz/BW statistics are maintained
@@ -42,6 +44,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "message_introspector.hpp"
 #include "topic_discovery.hpp"
 #include "ui/field_drag_drop.hpp"
 
@@ -191,15 +194,15 @@ class TopicListPanel
     void           set_drag_drop(FieldDragDrop* dd) { drag_drop_ = dd; }
     FieldDragDrop* drag_drop() const { return drag_drop_; }
 
-    // ---------- inline echo (rqt-style expand) -------------------------------
+    // ---------- field tree (rqt-style expand) --------------------------------
 
-    // Wire to an echo panel.  When a topic row is expanded, the latest
-    // message from that topic is shown inline.  The pointer must outlive
-    // this panel.  Pass nullptr to disable inline echo.
+    // Wire to an echo panel.  An expanded topic shows its field tree, and the
+    // echo panel supplies the last value of each field once a message arrived.
+    // The pointer must outlive this panel.  Pass nullptr to show types only.
     void            set_echo_panel(TopicEchoPanel* ep) { echo_panel_ = ep; }
     TopicEchoPanel* echo_panel() const { return echo_panel_; }
 
-    // Expanded inline-echo state for render-thread use and tests.
+    // Expanded field-tree state for render-thread use and tests.
     bool   is_topic_expanded(const std::string& topic_name) const;
     size_t expanded_topic_count() const { return expanded_echo_topics_.size(); }
     void   set_topic_expanded(const std::string& topic_name, bool expanded);
@@ -256,6 +259,16 @@ class TopicListPanel
     // full names in draw order, with every namespace node expanded.
     std::vector<std::string> visible_tree_entries();
 
+    // Leaf field paths of the topic's message type, in schema order.  Empty if
+    // the topic is unknown or its type cannot be introspected.
+    std::vector<std::string> field_leaves(const std::string& topic_name);
+
+    // Text of the error row shown instead of the field tree ("" if none).
+    std::string field_tree_error(const std::string& topic_name);
+
+    // Number of message types whose schema has been requested so far.
+    size_t schema_build_count() const { return type_schemas_.size(); }
+
     // Current filter string.
     const std::string& filter() const { return filter_str_; }
 
@@ -301,14 +314,24 @@ class TopicListPanel
     bool matches_text_filter(const TopicInfo& info) const;
     bool is_favorite(const std::string& topic_name) const;
 
-    // Render inline echo fields for the expanded row.
-    void draw_inline_echo(const std::string& topic_name);
+    // Schema of a message type, built on first use and cached (render thread).
+    // Returns nullptr if the type cannot be introspected.
+    const MessageSchema* schema_for_type(const std::string& type_name);
 
-    // Render one echo field node (reuses echo panel's flat-tree logic).
-    void draw_echo_field(const std::string&                 topic_name,
-                         EchoFieldValue&                    fv,
-                         size_t&                            idx,
-                         const std::vector<EchoFieldValue>& all_fields);
+    // First type of a listed topic ("" if the topic is unknown or untyped).
+    std::string topic_type(const std::string& topic_name) const;
+
+    static std::string schema_error_text(const std::string& type_name);
+
+    // Render the field tree of an expanded topic.
+    void draw_field_tree(const std::string& topic_name, const std::string& type_name);
+
+    // Render one schema field and, for nested messages, its children.
+    // `values` maps field paths to the last received values.
+    void draw_schema_field(const std::string&                                            topic_name,
+                           const std::string&                                            type_name,
+                           const FieldDescriptor&                                        field,
+                           const std::unordered_map<std::string, const EchoFieldValue*>& values);
 
     // Format Hz as a compact string ("12.3", "—" if 0).
     static std::string format_hz(double hz);
@@ -389,6 +412,11 @@ class TopicListPanel
 
     // Drag-and-drop controller (optional, not owned).
     FieldDragDrop* drag_drop_{nullptr};
+
+    // Field tree schemas by type name (render-thread only).  A null entry marks
+    // a type that cannot be introspected, so it is not retried every frame.
+    MessageIntrospector                                                   introspector_;
+    std::unordered_map<std::string, std::shared_ptr<const MessageSchema>> type_schemas_;
 
     // Inline echo state (render-thread only).
     TopicEchoPanel*                                               echo_panel_{nullptr};

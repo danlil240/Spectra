@@ -6,6 +6,7 @@
 // with a customizable optional nav rail. The shell is render-thread driven:
 // poll() once per frame, then draw() from inside an active ImGui frame.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -53,7 +54,6 @@
     #include "ui/shell/app_shell.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
-    #include "ui/commands/command_palette.hpp"
 #endif
 
 namespace spectra
@@ -103,9 +103,19 @@ struct RosAppConfig
     // Path to a .spectra-ros-session preset loaded at startup (before dock layout).
     std::string session_file;
 
+    // Start empty instead of restoring the autosave (`--no-restore`).  A
+    // `--session` file or `--topics` list also skips the autosave.
+    bool no_restore{false};
+
+    // Autosave file; empty = ros_autosave.session.json in the config directory.
+    std::string autosave_file;
+
     LayoutMode layout = LayoutMode::Default;
 
     double time_window_s = 30.0;
+
+    // Run the node on simulated time (/clock), as `--ros-args -p use_sim_time:=true`.
+    bool use_sim_time{false};
 
     // Bag playback (used with --bag and bag_replay.launch.py).
     double bag_rate{1.0};
@@ -174,6 +184,36 @@ struct RosWorkspaceState
     }
 };
 
+// The plots a plot command (Clear, Fit, Live, Pause) acts on: the selected plot
+// when it is valid, otherwise every plot. Plot indices are 0-based (slot - 1).
+std::vector<int> target_plots(std::optional<int> selected, int plot_count);
+
+// How far a paused plot lags the clock: now minus the plot's right edge, both
+// in seconds on the X-axis scale. 0 while the plot is live.
+double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s);
+
+#ifdef SPECTRA_USE_IMGUI
+// Whether a key press may run a ROS command. Shortcuts with a modifier and
+// Escape always may; other single keys only while the Plot Area is focused and
+// no text input is active.
+bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
+                          bool                     text_input_active,
+                          bool                     plot_area_focused);
+
+// One line of the in-app shortcut list.
+struct RosShortcutRow
+{
+    std::string category;
+    std::string label;
+    std::string shortcut;
+};
+
+// Rows for every bound ROS command plus the command palette, sorted by
+// category, then label.
+std::vector<RosShortcutRow> ros_shortcut_rows(const spectra::CommandRegistry& registry,
+                                              const spectra::ShortcutManager& shortcuts);
+#endif
+
 #ifdef SPECTRA_USE_IMGUI
 class RosAppShell : public spectra::ui::shell::AppShell
 #else
@@ -223,13 +263,27 @@ class RosAppShell
     void draw_topic_stats(bool* p_open = nullptr);
     void draw_plot_area(bool* p_open = nullptr);
     void draw_subplot_legend(int slot);
+    // Right-click menu of one legend row (inside an open popup).  Sets
+    // `restructured` when the series was removed or moved away.
+    void draw_legend_row_menu(int                slot,
+                              int                series_idx,
+                              const SeriesEntry& entry,
+                              const std::string& base_label,
+                              bool&              restructured);
     void draw_expression_editor(bool* p_open = nullptr);
 
 #ifdef SPECTRA_USE_IMGUI
-    void                      register_ros_commands();
-    spectra::CommandRegistry& command_registry() { return cmd_registry_; }
-    spectra::CommandPalette&  command_palette() { return cmd_palette_; }
-    spectra::ShortcutManager& shortcut_manager() { return shortcut_mgr_; }
+    // Register the ROS commands in the window's registry and bind their
+    // shortcuts. Both objects must outlive the shell, or call
+    // unregister_commands() / forget_commands() before they go away.
+    void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
+    void unregister_commands();
+    // Drop the pointers without touching objects that are already destroyed.
+    void forget_commands()
+    {
+        cmd_registry_ = nullptr;
+        shortcut_mgr_ = nullptr;
+    }
 #endif
     void draw_bag_info(bool* p_open = nullptr);
     void draw_bag_playback(bool* p_open = nullptr);
@@ -292,6 +346,18 @@ class RosAppShell
     void       apply_session(const RosSession& session);
     SaveResult save_session(const std::string& path);
     LoadResult load_session(const std::string& path);
+
+    // Autosave: the file written on clean exit and when the plot layout changes.
+    // It is separate from any session file the user loaded or saved.
+    const std::string& autosave_path() const { return autosave_path_; }
+    // Write the current state to the autosave file.  False when it cannot be written.
+    bool write_autosave();
+    // Frame hook: after AUTOSAVE_INTERVAL_S seconds, writes the autosave if the
+    // state differs from what was last written.
+    void autosave_tick(double dt_s);
+
+    static constexpr double AUTOSAVE_INTERVAL_S = 5.0;
+
     // Import plots/expressions from another session; keeps current layout.
     LoadResult merge_session(const std::string& path);
 
@@ -353,16 +419,18 @@ class RosAppShell
         std::string                      field_path;      // may be empty
         std::optional<SubscriptionEntry> session_entry;   // set for session restores
     };
-    void queue_pending_plot(PendingPlotRequest request);
-    void retry_pending_plots(const std::string& topic, const std::string& type_name);
-    void draw_pending_plot_notes() const;
-    void wire_panel_callbacks();
-    void on_bag_opened(const std::string& path);
-    void on_bag_closed();
-    void apply_subscription_entry(const SubscriptionEntry& entry);
-    void sync_playhead_to_panels(double playhead_sec);
-    void wire_bag_time_clock();
-    void handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
+    void        queue_pending_plot(PendingPlotRequest request);
+    void        retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void        draw_pending_plot_notes() const;
+    void        wire_panel_callbacks();
+    void        on_bag_opened(const std::string& path);
+    void        on_bag_closed();
+    void        apply_subscription_entry(const SubscriptionEntry& entry);
+    std::string plot_layout_signature() const;
+    void        restore_startup_session();
+    void        sync_playhead_to_panels(double playhead_sec);
+    void        wire_bag_time_clock();
+    void        handle_plot_request(const FieldDragPayload& payload, PlotTarget target);
 
     /// Toast explaining why add_plot() refused a drop into `slot`.
     void notify_plot_rejected(int slot);
@@ -386,10 +454,34 @@ class RosAppShell
     void draw_session_merge_dialog();
     void draw_recent_sessions_menu();   // inline submenu items for "Recent"
     void draw_layout_preset_menu();     // inline submenu items for "Layout"
-    void handle_plot_shortcuts();
+    // Run a command from the window's registry (no-op before register_commands()).
+    void run_command(const char* id);
     void reset_plot_display(int slot = -1);
     void restore_plot_autofit(int slot = -1);
     void remember_active_subplot(int slot);
+
+    // Plot selection. A click inside a plot selects it, Esc or a click on the
+    // empty Plot Area clears it; hover never changes it. Slots are 1-based.
+    void             select_plot_slot(int slot);
+    void             clear_plot_selection();
+    void             prune_plot_selection();   // drops a selection whose plot is gone
+    int              selected_slot();          // -1 when nothing is selected
+    std::vector<int> target_slots();           // slots the plot commands act on
+    std::string      target_label();           // "all plots" / "plot 2"
+    bool             slot_scrollable(int slot) const;
+    double           slot_seconds_behind(int slot) const;
+
+    // Pause / live on the target plots. Pausing the selected plot leaves the
+    // others scrolling; with no selection every plot pauses.
+    void begin_plot_drag(int slot);
+    void set_target_live(bool live);
+    void toggle_target_live();
+    void clear_target_data();
+    void autofit_target();
+
+    // Selection ring and a "PAUSED" chip on every paused plot (Plot Area window).
+    void draw_plot_selection_overlay();
+
     void begin_manual_y_tracking(int slot);
     void finish_manual_y_tracking(int slot);
 
@@ -444,6 +536,10 @@ class RosAppShell
     bool                                 show_record_dialog_ = false;
 
     std::unique_ptr<RosSessionManager> session_mgr_;
+    std::string                        autosave_path_;
+    bool                               autosave_enabled_{false};   // set by init()
+    double                             autosave_elapsed_s_{0.0};
+    std::string                        autosave_signature_;
     std::unordered_set<std::string>    favorite_topics_;
     bool                               show_session_save_dialog_  = false;
     bool                               show_session_load_dialog_  = false;
@@ -503,6 +599,23 @@ class RosAppShell
     bool prev_mouse_left_  = false;
     bool prev_mouse_right_ = false;
 
+    // The selected plot (0-based index, see target_plots()); nullopt = all plots.
+    std::optional<int> selected_plot_;
+
+    // Text being typed into a legend row's Rename field.
+    std::array<char, 128> legend_rename_buf_{};
+
+    // The current left-button gesture: where it began and whether it has become
+    // a drag. A press that never moves is a click and selects.
+    float press_x_             = 0.0f;
+    float press_y_             = 0.0f;
+    int   press_slot_          = -1;
+    bool  press_on_background_ = false;
+    bool  press_is_drag_       = false;
+    bool  plot_chip_hovered_   = false;   // the mouse is over a "PAUSED" chip
+    float plot_canvas_top_     = 0.0f;
+    float plot_canvas_bottom_  = 0.0f;
+
     // Track drag-start Y limits so manual zoom/pan disables live auto-fit only
     // when the user actually changed Y.
     int                 tracked_manual_y_slot_ = -1;
@@ -523,10 +636,11 @@ class RosAppShell
 #ifdef SPECTRA_USE_IMGUI
     spectra::ui::shell::CanvasHost* ros_canvas_host_ = nullptr;
 
-    spectra::CommandRegistry cmd_registry_;
-    spectra::ShortcutManager shortcut_mgr_;
-    spectra::CommandPalette  cmd_palette_;
-    bool                     ros_commands_registered_ = false;
+    spectra::CommandRegistry* cmd_registry_         = nullptr;   // window-owned
+    spectra::ShortcutManager* shortcut_mgr_         = nullptr;   // window-owned
+    bool                      plot_area_focused_    = false;
+    bool                      open_about_popup_     = false;
+    bool                      open_shortcuts_popup_ = false;
 #endif
 };
 

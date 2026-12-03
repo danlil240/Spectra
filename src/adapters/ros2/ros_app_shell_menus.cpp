@@ -154,7 +154,7 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { return !workspace_state_.selected_field.empty(); }));
     plots.add_separator();
     plots.add({.label    = "Add Subplot Row",
-               .on_click = [this]() { cmd_registry_.execute("ros.plot.add_subplot"); }});
+               .on_click = [this]() { run_command("ros.plot.add_subplot"); }});
     plots.add(make_menu_action(
         "Remove Last Row",
         [this]()
@@ -165,26 +165,26 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         {},
         [this]() { return subplot_mgr_ && subplot_mgr_->rows() > 1; }));
     plots.add_separator();
-    plots.add({.label    = "Clear Active Plot",
-               .on_click = [this]() { cmd_registry_.execute("ros.plot.clear_active"); }});
+    plots.add({.label    = "Clear Selected Plot",
+               .on_click = [this]() { run_command("ros.plot.clear_active"); }});
     plots.add({.label = "Clear All Plots", .on_click = [this]() { clear_plots(); }});
     plots.add_separator();
     plots.add({.label = "Reset Basic Display", .shortcut = "R", .on_click = [this]() {
-                   cmd_registry_.execute("ros.plot.reset");
+                   run_command("ros.plot.reset");
                }});
     plots.add(make_menu_action(
         "Auto-Fit Y",
-        [this]() { cmd_registry_.execute("ros.plot.autofit"); },
+        [this]() { run_command("ros.plot.autofit"); },
         "A",
         [this]() { return subplot_mgr_ != nullptr; }));
     plots.add_separator();
     plots.add(make_menu_action(
         "Toggle Pause/Live",
-        [this]() { cmd_registry_.execute("ros.live_pause"); },
+        [this]() { run_command("ros.live_pause"); },
         "Space",
         [this]() { return subplot_mgr_ != nullptr; }));
     plots.add({.label = "Resume All Scroll", .shortcut = "Home", .on_click = [this]() {
-                   cmd_registry_.execute("ros.plot.resume_all");
+                   run_command("ros.plot.resume_all");
                }});
     plots.add({.label    = "Pause All Scroll",
                .on_click = [this]()
@@ -195,25 +195,25 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add_separator();
     plots.add(make_menu_action(
         "Toggle Grid",
-        [this]() { cmd_registry_.execute("ros.plot.toggle_grid"); },
+        [this]() { run_command("ros.plot.toggle_grid"); },
         "G",
         [this]() { return subplot_mgr_ != nullptr; }));
 
     auto& session = bar.menu("Session");
     session.add({.label = "Save Session", .shortcut = "Ctrl+Shift+W", .on_click = [this]() {
-                     cmd_registry_.execute("ros.session.save");
+                     run_command("ros.session.save");
                  }});
     session.add({.label    = "Save Session As...",
                  .on_click = [this]()
                  {
                      session_save_path_buf_ =
                          RosSessionManager::default_session_path(cfg_.node_name);
-                     cmd_registry_.execute("ros.session.save");
+                     run_command("ros.session.save");
                  }});
-    session.add({.label    = "Load Session...",
-                 .on_click = [this]() { cmd_registry_.execute("ros.session.load"); }});
+    session.add(
+        {.label = "Load Session...", .on_click = [this]() { run_command("ros.session.load"); }});
     session.add({.label    = "Import Session (merge)...",
-                 .on_click = [this]() { cmd_registry_.execute("ros.session.merge"); }});
+                 .on_click = [this]() { run_command("ros.session.merge"); }});
     session.add_separator();
 
     spectra::ui::shell::MenuAction recent_parent;
@@ -255,7 +255,7 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     auto& tools = bar.menu("Tools");
     tools.add(make_menu_action(
         "Screenshot",
-        [this]() { cmd_registry_.execute("ros.screenshot"); },
+        [this]() { run_command("ros.screenshot"); },
         "Ctrl+Shift+S",
         [this]() { return screenshot_export_ != nullptr; }));
     tools.add(make_menu_action(
@@ -266,12 +266,11 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { return show_record_dialog_; }));
 
     auto& help = bar.menu("Help");
-    help.add({.label    = "About Spectra-ROS",
-              .on_click = []() { ImGui::OpenPopup("##ros_about_popup"); }});
-    help.add({.label    = "Keyboard Shortcuts",
-              .on_click = []() { ImGui::OpenPopup("##ros_shortcuts_popup"); }});
+    help.add({.label = "About Spectra-ROS", .on_click = [this]() { open_about_popup_ = true; }});
+    help.add(
+        {.label = "Keyboard Shortcuts", .on_click = [this]() { open_shortcuts_popup_ = true; }});
     help.add({.label    = "Command Palette (Ctrl+K)",
-              .on_click = [this]() { cmd_registry_.execute("ros.app.command_palette"); }});
+              .on_click = [this]() { run_command("app.command_palette"); }});
 }
 
 void RosAppShell::on_populate_nav_rail(spectra::ui::shell::NavRail& rail)
@@ -376,7 +375,8 @@ void build_default_ros_dock(unsigned int dockspace_id)
     ImGuiID dock_right        = 0;
     ImGuiID dock_bottom       = 0;
     ImGuiID dock_right_bottom = 0;
-    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.18f, &dock_left, &dock_main);
+    // At least 380 px at the default 1600 px window, so the Topic Monitor opens as a table.
+    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.26f, &dock_left, &dock_main);
     ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.24f, &dock_right, &dock_main);
     ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.30f, &dock_bottom, &dock_main);
     ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Down, 0.42f, &dock_right_bottom, &dock_right);
@@ -639,6 +639,14 @@ void RosAppShell::draw_ros_shell_popups()
         ImGui::EndPopup();
     }
 
+    // Opened here so the popup ids match, whoever asked (menu or palette).
+    if (open_about_popup_)
+        ImGui::OpenPopup("##ros_about_popup");
+    if (open_shortcuts_popup_)
+        ImGui::OpenPopup("##ros_shortcuts_popup");
+    open_about_popup_     = false;
+    open_shortcuts_popup_ = false;
+
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
     if (ImGui::BeginPopupModal("##ros_about_popup", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
@@ -652,23 +660,24 @@ void RosAppShell::draw_ros_shell_popups()
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
     if (ImGui::BeginPopupModal("##ros_shortcuts_popup", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::TextDisabled("Global");
-        ImGui::TextUnformatted("Ctrl+K          Command Palette");
-        ImGui::TextUnformatted("Ctrl+Shift+S    Screenshot");
-        ImGui::TextUnformatted("Ctrl+Shift+W    Save session");
+        if (cmd_registry_ && shortcut_mgr_)
+        {
+            std::string category;
+            for (const auto& row : ros_shortcut_rows(*cmd_registry_, *shortcut_mgr_))
+            {
+                if (row.category != category)
+                {
+                    category = row.category;
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("%s", category.c_str());
+                }
+                ImGui::TextUnformatted(row.shortcut.c_str());
+                ImGui::SameLine(140.0f);
+                ImGui::TextUnformatted(row.label.c_str());
+            }
+        }
         ImGui::Spacing();
-        ImGui::TextDisabled("Plot");
-        ImGui::TextUnformatted("Space           Toggle pause/live (active plot)");
-        ImGui::TextUnformatted("Home            Resume all scroll");
-        ImGui::TextUnformatted("G               Toggle grid (active plot)");
-        ImGui::TextUnformatted("R               Reset plot display");
-        ImGui::TextUnformatted("A               Auto-fit Y (active plot)");
-        ImGui::Spacing();
-        ImGui::TextDisabled("ROS");
-        ImGui::TextUnformatted("Ctrl+K          Search commands (echo, refresh, time window...)");
-        ImGui::Spacing();
-        ImGui::TextDisabled("Tip");
-        ImGui::TextDisabled("Press Ctrl+K to search and run any command.");
+        ImGui::TextDisabled("Single keys act while the Plot Area is focused.");
         if (ImGui::Button("Close##shortcuts"))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();

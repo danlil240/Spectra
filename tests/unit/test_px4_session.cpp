@@ -266,6 +266,51 @@ TEST(Px4SessionTest, TimeOriginRoundTripsAndAnUnknownOrDefaultValueIsBoot)
     EXPECT_EQ(back.time_origin, TimeOrigin::Boot);
 }
 
+TEST(Px4SessionTest, ComparisonLogAndPerFieldLogIdRoundTripAndOldFilesMeanTheFirstLog)
+{
+    Px4Session s;
+    s.comparison_file        = "/logs/second.ulg";
+    s.comparison_time_origin = TimeOrigin::Arming;
+    SubplotGroup g;
+    g.title = "Voltage";
+    AutoPlotField a;
+    a.topic         = "battery_status";
+    a.field         = "voltage_v";
+    a.label         = "voltage";
+    AutoPlotField b = a;
+    b.log_id        = 1;
+    b.label         = "B: voltage";
+    g.fields        = {a, b};
+    s.groups.push_back(g);
+
+    const std::string text = s.to_json_text();
+    Px4Session        back;
+    std::string       err;
+    ASSERT_TRUE(back.from_json_text(text, err)) << err;
+    EXPECT_EQ(back.comparison_file, "/logs/second.ulg");
+    EXPECT_EQ(back.comparison_time_origin, TimeOrigin::Arming);
+    ASSERT_EQ(back.groups.size(), 1u);
+    ASSERT_EQ(back.groups[0].fields.size(), 2u);
+    EXPECT_EQ(back.groups[0].fields[0].log_id, 0);
+    EXPECT_EQ(back.groups[0].fields[1].log_id, 1);
+    EXPECT_FALSE(back.groups[0].fields[0].key() == back.groups[0].fields[1].key());
+
+    // The first log's fields carry no "log" key, so a file from before the
+    // comparison log existed reads the same way.
+    const std::string old_text =
+        R"({"version":1,"groups":[{"title":"T","ylabel":"","fields":[)"
+        R"({"topic":"battery_status","multi_id":0,"field":"voltage_v","label":"v","scale":1,"live":false}]}]})";
+    Px4Session old_session;
+    ASSERT_TRUE(old_session.from_json_text(old_text, err)) << err;
+    EXPECT_TRUE(old_session.comparison_file.empty());
+    ASSERT_EQ(old_session.groups.size(), 1u);
+    EXPECT_EQ(old_session.groups[0].fields[0].log_id, 0);
+
+    // No comparison log: nothing about it is written.
+    Px4Session plain;
+    EXPECT_EQ(plain.to_json_text().find("comparison"), std::string::npos);
+}
+
 TEST(Px4SessionTest, SaveAndLoadThroughAFile)
 {
     TempDir    dir("file");
@@ -822,4 +867,111 @@ TEST(Px4SessionShellTest, PresetsAreOffWithoutAFolder)
     EXPECT_FALSE(shell.save_preset("x"));
     EXPECT_FALSE(shell.apply_preset("x"));
     EXPECT_TRUE(shell.list_presets().empty());
+}
+
+// ---------------------------------------------------------------------------
+// Comparison log
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// Opens `a` and `b` (as the comparison log), plots the battery voltage of each
+// on one subplot, gives `b` its own time origin and saves the session to
+// cfg.session_path.
+void save_two_log_session(const Px4AppConfig& cfg, const std::string& a, const std::string& b)
+{
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.close_all_plots();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("battery_status", "voltage_v")));
+    ASSERT_TRUE(
+        shell.drop_field(make_field_drag_payload("battery_status", "voltage_v", -1, false, 0, 1),
+                         nullptr,
+                         0));
+    ASSERT_TRUE(shell.set_comparison_time_origin(TimeOrigin::LogStart));
+    ASSERT_TRUE(shell.save_session());
+}
+
+size_t count_log_fields(const Px4Session& s, uint8_t log_id)
+{
+    size_t n = 0;
+    for (const auto& g : s.groups)
+        for (const auto& f : g.fields)
+            if (!f.live && f.log_id == log_id)
+                ++n;
+    return n;
+}
+
+}   // namespace
+
+TEST(Px4SessionShellTest, ComparisonLogAndItsSeriesComeBackInAFreshShell)
+{
+    TempDir    dir("comparison_restore");
+    const auto a   = write_log(dir.path("a.ulg"), true);
+    const auto b   = write_log(dir.path("b.ulg"), false);
+    const auto cfg = make_config(dir);
+    save_two_log_session(cfg, a, b);
+
+    Px4Session  saved;
+    std::string err;
+    ASSERT_TRUE(saved.load(cfg.session_path, err)) << err;
+    EXPECT_EQ(saved.comparison_file, b);
+    EXPECT_EQ(saved.comparison_time_origin, TimeOrigin::LogStart);
+    EXPECT_EQ(count_log_fields(saved, 0), 1u);
+    EXPECT_EQ(count_log_fields(saved, 1), 1u);
+    EXPECT_NE(read_file(cfg.session_path).find("\"log\": 1"), std::string::npos);
+
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.init());
+    EXPECT_TRUE(shell.session_restore_pending());
+    ASSERT_TRUE(pump_until_loaded(shell));   // the primary log, then the comparison log
+    EXPECT_FALSE(shell.session_restore_pending());
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_TRUE(shell.comparison_open());
+    EXPECT_EQ(shell.comparison_file(), b);
+    EXPECT_EQ(shell.comparison_time_origin(), TimeOrigin::LogStart);
+    EXPECT_EQ(shell.last_layout_result().missing, 0u);
+    EXPECT_EQ(shell.last_layout_result().total, 2u);
+
+    const Px4Session again = shell.capture_session();
+    EXPECT_EQ(describe(again.groups), describe(saved.groups));
+    EXPECT_EQ(count_log_fields(again, 0), 1u);
+    EXPECT_EQ(count_log_fields(again, 1), 1u);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 2u);
+}
+
+TEST(Px4SessionShellTest, MissingComparisonFileSkipsItsSeriesWithOneToast)
+{
+    TempDir    dir("comparison_missing");
+    const auto a   = write_log(dir.path("a.ulg"), true);
+    const auto b   = write_log(dir.path("b.ulg"), false);
+    const auto cfg = make_config(dir);
+    save_two_log_session(cfg, a, b);
+    ASSERT_TRUE(fs::remove(b));
+
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(pump_until_loaded(shell));
+
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_FALSE(shell.comparison_open());
+    size_t toasts = 0;
+    for (const auto& t : shell.toasts().toasts())
+        if (t.title == "Comparison log not available")
+            ++toasts;
+    EXPECT_EQ(toasts, 1u);
+    EXPECT_FALSE(has_toast(shell, "1 of 2 signals not in this log"));
+    const Px4Session again = shell.capture_session();
+    EXPECT_EQ(count_log_fields(again, 0), 1u);
+    EXPECT_EQ(count_log_fields(again, 1), 0u);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
 }

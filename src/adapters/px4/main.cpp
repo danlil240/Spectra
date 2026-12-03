@@ -115,6 +115,11 @@ int main(int argc, char** argv)
     auto* ui_ctx = app.ui_context();
     // The shell's commands live in this window's context; see shutdown below.
     auto* const commands_ctx = ui_ctx;
+    // The window is not a .spectra document: the shell keeps its own session
+    // file, so closing must not ask to save "Untitled" and no crash-recovery
+    // copy of the figure is written.
+    if (ui_ctx)
+        ui_ctx->document.set_document_enabled(false);
     if (ui_ctx && ui_ctx->imgui_ui)
     {
         ui_ctx->imgui_ui->enable_docking();

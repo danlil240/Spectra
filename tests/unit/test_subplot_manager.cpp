@@ -781,6 +781,31 @@ TEST_F(SubplotManagerTest, PauseScrollAloneLeavesTheOtherSlotsFollowing)
     EXPECT_FALSE(mgr.is_scroll_paused(2));
 }
 
+TEST_F(SubplotManagerTest, ResumingOnePlotKeepsAnotherPausedPlotOutOfTheLinkGroup)
+{
+    SubplotManager mgr(bridge_, intr_, 3, 1);
+    auto           a = mgr.add_plot(1, "/a", "data", "std_msgs/msg/Float64");
+    auto           b = mgr.add_plot(2, "/b", "data", "std_msgs/msg/Float64");
+    auto           c = mgr.add_plot(3, "/c", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    ASSERT_TRUE(c.valid());
+
+    mgr.pause_scroll_alone(1);
+    mgr.pause_scroll_alone(2);
+    mgr.resume_scroll(1);
+
+    // Plot 2 is still paused on its own; a zoom on it must not reach 1 or 3.
+    EXPECT_TRUE(mgr.is_scroll_paused(2));
+    EXPECT_FALSE(mgr.link_manager().is_linked(b.axes));
+    EXPECT_TRUE(mgr.link_manager().is_linked(a.axes));
+    EXPECT_TRUE(mgr.link_manager().is_linked(c.axes));
+
+    // Once it resumes it joins the group again.
+    mgr.resume_scroll(2);
+    EXPECT_TRUE(mgr.link_manager().is_linked(b.axes));
+}
+
 TEST_F(SubplotManagerTest, PauseScrollAloneInvalidSlotNoOp)
 {
     SubplotManager mgr(bridge_, intr_, 2, 1);

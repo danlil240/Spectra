@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -676,7 +677,9 @@ class SubplotManager
     bool                    pruning_enabled_        = true;
     bool                    x_links_enabled_        = true;
     bool                    plot_theme_applied_     = false;   // apply_plot_theme() has run
-    size_t                  auto_fit_samples_       = AUTO_FIT_SAMPLES;
+    // Scale and offset the next add_plot() gives its new series (move_series()).
+    std::optional<std::pair<double, double>> initial_transform_;
+    size_t                                   auto_fit_samples_ = AUTO_FIT_SAMPLES;
 
     // Shared time origin across all slots.
     double                shared_time_origin_{0.0};

@@ -350,6 +350,8 @@ SubplotHandle SubplotManager::add_plot(int                slot,
         entry->topic      = topic;
         entry->field_path = field_path;
         entry->type_name  = resolved_type;
+        if (initial_transform_)
+            entry->transform->assign(initial_transform_->first, initial_transform_->second);
 
         std::string lbl        = topic + "/" + field_path;
         const int   color_slot = next_color_slot();
@@ -465,6 +467,8 @@ SubplotHandle SubplotManager::add_plot(int                slot,
     se.type_name    = resolved_type;
     se.buffer_depth = buffer_depth;
     se.transform    = std::make_shared<SeriesTransform>();
+    if (initial_transform_)
+        se.transform->assign(initial_transform_->first, initial_transform_->second);
 
     // Clear any stale series data.
     if (se.series)
@@ -2281,13 +2285,18 @@ bool SubplotManager::move_series(int from_slot, int series_idx, int to_slot)
     if (!remove_series_from_slot(from_slot, topic, field))
         return false;
 
+    // The new series gets its scale and offset before its subscription starts,
+    // so no sample is queued through the identity transform.
+    initial_transform_    = std::make_pair(scale, offset);
     const SubplotHandle h = add_plot(to_slot, topic, field, type, depth);
     if (!h.valid())
     {
         // Put the subscription back; its history is gone.
         add_plot(from_slot, topic, field, type, depth);
+        initial_transform_.reset();
         return false;
     }
+    initial_transform_.reset();
 
     spectra::LineSeries& moved = *h.series;
     if (!history_x.empty() && history_x.size() == history_y.size())
@@ -2369,6 +2378,8 @@ void SubplotManager::rebuild_x_links()
 {
     // Collect all active axes pointers.
     std::vector<spectra::Axes*> active_axes;
+    // The active axes that still follow the clock.
+    std::vector<spectra::Axes*> following_axes;
     // Also collect inactive (but non-null) axes to ensure stale groups are cleaned.
     std::vector<spectra::Axes*> all_axes;
     for (const auto& se : slots_)
@@ -2377,9 +2388,19 @@ void SubplotManager::rebuild_x_links()
         {
             all_axes.push_back(se.axes);
             if (se.series_count() > 0 && se.axis_mode == AxisMode::TimeSeries)
+            {
                 active_axes.push_back(se.axes);
+                if (se.axes->is_presented_buffer_following())
+                    following_axes.push_back(se.axes);
+            }
         }
     }
+
+    // While any plot follows, a paused plot stays on its own (see
+    // pause_scroll_alone()): linking it back would let a zoom on it pause the
+    // followers.  With every plot paused they pan together again.
+    if (!following_axes.empty())
+        active_axes = std::move(following_axes);
 
     // Always unlink ALL axes first to remove stale groups.
     for (auto* ax : all_axes)

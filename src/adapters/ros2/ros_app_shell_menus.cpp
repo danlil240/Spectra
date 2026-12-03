@@ -1,6 +1,9 @@
 #include "ros_app_shell.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <unordered_set>
 #include <vector>
 
@@ -13,6 +16,9 @@
     #ifdef IMGUI_HAS_DOCK
         #include <imgui_internal.h>
     #endif
+    #include "../../../third_party/tinyfiledialogs.h"
+    #include "../../ui/dialog_env_guard.hpp"
+    #include "../../ui/native_dialog_policy.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/nav_rail.hpp"
@@ -84,8 +90,111 @@ std::vector<std::string> collect_known_fixed_frames(const TfTreePanel*  tf_tree_
 }   // namespace
 
 #ifdef SPECTRA_USE_IMGUI
+void RosAppShell::open_bag_with_dialog(bool folder)
+{
+    if (!spectra::native_dialogs_enabled())
+    {
+        set_status("Native file dialogs are disabled; pass a bag path instead",
+                   3.0f,
+                   StatusSeverity::Warning);
+        return;
+    }
+
+    spectra::DialogEnvGuard env_guard;
+    const char*             home         = std::getenv("HOME");
+    const std::string       default_path = home ? std::string(home) + "/" : "/";
+    const char*             chosen       = nullptr;
+    if (folder)
+    {
+        chosen = tinyfd_selectFolderDialog("Open ROS 2 bag folder", default_path.c_str());
+    }
+    else
+    {
+        const char* patterns[] = {"*.mcap", "*.db3"};
+        chosen                 = tinyfd_openFileDialog("Open ROS 2 bag",
+                                       default_path.c_str(),
+                                       2,
+                                       patterns,
+                                       "ROS 2 bag (*.mcap, *.db3)",
+                                       0);
+    }
+    if (chosen && *chosen)
+        open_bag(chosen);
+}
+
+void RosAppShell::sync_recent_bags_menu()
+{
+    if (!menu_bar_.has_menu("File"))
+        return;
+
+    std::vector<spectra::ui::shell::MenuAction> items;
+    const std::vector<std::string>              bags =
+        session_mgr_ ? session_mgr_->load_recent_bags() : std::vector<std::string>{};
+    if (bags.empty())
+    {
+        items.push_back({.label = "No Recent Bags", .enabled = []() { return false; }});
+    }
+    else
+    {
+        for (const std::string& path : bags)
+        {
+            const std::filesystem::path p(path);
+            std::string                 label = p.filename().string();
+            if (label.empty())
+                label = path;
+            items.push_back({.label    = label,
+                             .shortcut = p.parent_path().filename().string(),
+                             .on_click = [this, path]() { open_bag(path); },
+                             // A bag that was moved or deleted stays listed but greyed out.
+                             .enabled =
+                                 [path]()
+                             {
+                                 std::error_code ec;
+                                 return std::filesystem::exists(path, ec);
+                             }});
+        }
+        items.push_back({.separator = true});
+        items.push_back({.label    = "Clear Recent Bags",
+                         .on_click = [this]()
+                         {
+                             if (session_mgr_)
+                                 session_mgr_->clear_recent_bags();
+                             sync_recent_bags_menu();
+                         }});
+    }
+
+    for (auto& action : menu_bar_.menu("File").items_mut())
+    {
+        if (action.label == "Recent Bags")
+        {
+            action.submenu = std::move(items);
+            break;
+        }
+    }
+}
+
 void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 {
+    auto& file = bar.menu("File");
+    file.add({.label      = "Open Bag...",
+              .command_id = "ros.bag.open",
+              .icon       = static_cast<uint16_t>(spectra::ui::Icon::Database),
+              .on_click   = [this]() { run_command("ros.bag.open"); }});
+    file.add({.label = "Open Bag Folder...", .on_click = [this]() { open_bag_with_dialog(true); }});
+    {
+        spectra::ui::shell::MenuAction recent;
+        recent.label   = "Recent Bags";
+        recent.cascade = true;
+        file.add(std::move(recent));
+    }
+    file.add_separator();
+    file.add(make_menu_action(
+        "Close Bag",
+        [this]() { close_bag(); },
+        {},
+        [this]() { return bag_player_ && bag_player_->is_open(); }));
+    sync_recent_bags_menu();
+
     auto& view = bar.menu("View");
     view.add(make_menu_action(
         "Navigation Rail",
@@ -742,5 +851,10 @@ void RosAppShell::draw_recent_sessions_menu()
     }
 #endif
 }
+
+#ifndef SPECTRA_USE_IMGUI
+void RosAppShell::open_bag_with_dialog(bool) {}
+void RosAppShell::sync_recent_bags_menu() {}
+#endif
 
 }   // namespace spectra::adapters::ros2

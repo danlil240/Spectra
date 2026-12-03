@@ -287,7 +287,6 @@ class RosAppShell
 #endif
     void draw_bag_info(bool* p_open = nullptr);
     void draw_bag_playback(bool* p_open = nullptr);
-    void draw_unified_transport_bar();
     void draw_log_viewer(bool* p_open = nullptr);
     void draw_diagnostics(bool* p_open = nullptr);
     void draw_displays_panel(bool* p_open = nullptr);
@@ -338,6 +337,30 @@ class RosAppShell
     uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
 
     int active_plot_count() const;
+
+    // ------------------------------------------------------------------
+    // Bags: every entry point (File menu, recent list, --bag / positional path,
+    // drag-drop, session restore) goes through open_bag() and close_bag().
+    // ------------------------------------------------------------------
+
+    // Open `path` (bag directory, .mcap or .db3), replacing any open bag.
+    // Existing plots are kept and nothing is auto-plotted.  With `switch_layout`
+    // and no plots on screen, the Bag Review layout preset is applied.
+    // Returns false (and shows an error toast) when the bag cannot be opened.
+    bool open_bag(const std::string& path, bool switch_layout = true);
+
+    // Leave bag mode: stops playback, closes the player and the info panel,
+    // clears the plotted data, puts the clock, the time origin and the displays
+    // back to live, and runs on_bag_closed().  The plots themselves stay.
+    // No-op when no bag is open.
+    void close_bag();
+
+    // True while a bag is open and no plot is on screen (the "Pick fields to
+    // plot" state).
+    bool bag_needs_fields() const;
+
+    // Rebuild File > Recent Bags from the stored list.
+    void sync_recent_bags_menu();
 
     bool add_topic_plot(const std::string& topic_field, const std::string& type_hint = "");
     void clear_plots();
@@ -419,12 +442,15 @@ class RosAppShell
         std::string                      field_path;      // may be empty
         std::optional<SubscriptionEntry> session_entry;   // set for session restores
     };
-    void        queue_pending_plot(PendingPlotRequest request);
-    void        retry_pending_plots(const std::string& topic, const std::string& type_name);
-    void        draw_pending_plot_notes() const;
-    void        wire_panel_callbacks();
-    void        on_bag_opened(const std::string& path);
-    void        on_bag_closed();
+    void queue_pending_plot(PendingPlotRequest request);
+    void retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void draw_pending_plot_notes() const;
+    void wire_panel_callbacks();
+    void on_bag_opened(const std::string& path);
+    void on_bag_closed();
+    // Ask for a bag with the native dialog (a file, or a bag folder) and open it.
+    // Does nothing but toast when native dialogs are disabled.
+    void        open_bag_with_dialog(bool folder = false);
     void        apply_subscription_entry(const SubscriptionEntry& entry);
     std::string plot_layout_signature() const;
     void        restore_startup_session();

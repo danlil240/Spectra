@@ -150,8 +150,18 @@ std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
     for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
     {
         const auto* se = subplot_mgr_->slot_entry_pub(s);
-        if (!se || !se->active() || se->axis_mode != AxisMode::TimeSeries)
+        if (!se || !se->active())
             continue;
+        if (se->axis_mode == AxisMode::CustomAxes)
+        {
+            // An XY plot needs both of its fields; they are paired when they arrive.
+            if (!se->series || se->topic.empty() || se->y_field_path.empty())
+                continue;
+            requests.push_back(BagSeriesRequest{se->topic, se->y_field_path, se->time_source});
+            if (se->x_field_path != AXIS_SOURCE_TIME && se->x_field_path != se->y_field_path)
+                requests.push_back(BagSeriesRequest{se->topic, se->x_field_path, se->time_source});
+            continue;
+        }
         if (se->series && !se->topic.empty())
             requests.push_back(BagSeriesRequest{se->topic, se->field_path, se->time_source});
         for (const auto& extra : se->extra_series)

@@ -605,6 +605,13 @@ class SubplotManager
         std::string y_field_path;
         size_t      buffer_depth{10000};
 
+        // Bag mode, custom axes: the X and Y fields arrive as two loaded series
+        // and are paired here once both are in.
+        std::vector<double> bag_custom_x;
+        std::vector<double> bag_custom_y;
+        bool                bag_custom_has_x{false};
+        bool                bag_custom_has_y{false};
+
         // Multi-series support: additional series in this slot.
         std::vector<std::unique_ptr<SeriesEntry>> extra_series;
 

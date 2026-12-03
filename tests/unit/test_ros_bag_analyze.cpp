@@ -212,6 +212,36 @@ TEST(RosBagAnalyze, StampedMessageFieldsMatchForEveryFrameIdLength)
     }
 }
 
+TEST(RosBagAnalyze, BooleanSequenceFieldIsRefused)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_bag_analyze_bool_seq";
+    std::filesystem::remove_all(dir);
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir.string();
+        opts.storage_id = "sqlite3";
+
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.name                 = "/qa/param";
+        meta.type                 = "rcl_interfaces/msg/ParameterValue";
+        meta.serialization_format = "cdr";
+        writer.create_topic(meta);
+    }
+
+    BagAnalyzeConfig cfg;
+    cfg.bag_path = dir.string();
+    cfg.fields   = {"/qa/param:bool_array_value"};
+    cfg.csv_path =
+        (std::filesystem::temp_directory_path() / "spectra_analyze_bool_seq.csv").string();
+
+    const auto result = analyze_bag_to_csv(cfg);
+    EXPECT_FALSE(result);
+    EXPECT_NE(result.error.find("boolean sequence"), std::string::npos) << result.error;
+}
+
 TEST(RosBagAnalyze, MissingBagFails)
 {
     BagAnalyzeConfig cfg;

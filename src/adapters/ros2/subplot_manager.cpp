@@ -642,6 +642,11 @@ void SubplotManager::set_bag_mode(bool enabled)
 
         // The data was in the other time domain; the loader or the live
         // subscription refills the plot.
+        se.bag_custom_x.clear();
+        se.bag_custom_y.clear();
+        se.bag_custom_has_x = false;
+        se.bag_custom_has_y = false;
+
         if (enabled)
         {
             stop_live_subscriptions(se);
@@ -670,8 +675,46 @@ int SubplotManager::apply_bag_series(const std::string&      topic,
     int          updated = 0;
     for (auto& se : slots_)
     {
-        if (!se.axes || se.axis_mode != AxisMode::TimeSeries || se.time_source != time_source)
+        if (!se.axes || se.time_source != time_source)
             continue;
+
+        if (se.axis_mode == AxisMode::CustomAxes)
+        {
+            // Both fields come from the same messages, so the two loaded series
+            // have one value per message and pair up by index.
+            if (!se.series || se.topic != topic)
+                continue;
+            bool matched = false;
+            if (field_path == se.y_field_path)
+            {
+                se.bag_custom_y.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(count));
+                se.bag_custom_has_y = true;
+                matched             = true;
+                if (se.x_field_path == AXIS_SOURCE_TIME)
+                {
+                    se.bag_custom_x.assign(x.begin(),
+                                           x.begin() + static_cast<std::ptrdiff_t>(count));
+                    se.bag_custom_has_x = true;
+                }
+            }
+            if (field_path == se.x_field_path)
+            {
+                se.bag_custom_x.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(count));
+                se.bag_custom_has_x = true;
+                matched             = true;
+            }
+            if (matched && se.bag_custom_has_x && se.bag_custom_has_y)
+            {
+                const size_t n = std::min(se.bag_custom_x.size(), se.bag_custom_y.size());
+                se.transform->assign_data(*se.series,
+                                          std::span<const double>(se.bag_custom_x.data(), n),
+                                          std::span<const double>(se.bag_custom_y.data(), n));
+                se.samples_received = n;
+                se.auto_fitted      = n > 0;
+                ++updated;
+            }
+            continue;
+        }
 
         if (se.series && se.topic == topic && se.field_path == field_path)
         {

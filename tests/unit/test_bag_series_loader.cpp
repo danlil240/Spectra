@@ -403,6 +403,37 @@ TEST_F(BagModeTest, PlotIsFilledOnceAndNothingPrunesOrScrollsIt)
     EXPECT_EQ(mgr.apply_bag_series("/a", "data", TimeSource::HeaderStamp, x, y), 0);
 }
 
+TEST_F(BagModeTest, CustomAxesPlotIsFilledFromItsTwoFields)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/cmd_vel", "linear.x", "geometry_msgs/msg/Twist");
+    ASSERT_TRUE(h.valid());
+    std::string error;
+    ASSERT_TRUE(mgr.configure_slot_axes(1, AxisMode::CustomAxes, "linear.x", "angular.z", &error))
+        << error;
+
+    mgr.set_bag_mode(true);
+    const auto* se = mgr.slot_entry_pub(1);
+    ASSERT_NE(se, nullptr);
+    ASSERT_NE(se->series, nullptr);
+
+    const std::vector<double> t      = {0.0, 0.1, 0.2};
+    const std::vector<double> x_vals = {1.0, 2.0, 3.0};
+    const std::vector<double> y_vals = {10.0, 20.0, 30.0};
+
+    // One field alone is not a plot yet.
+    EXPECT_EQ(mgr.apply_bag_series("/cmd_vel", "angular.z", TimeSource::Receive, t, y_vals), 0);
+    EXPECT_EQ(se->series->point_count(), 0u);
+
+    EXPECT_EQ(mgr.apply_bag_series("/cmd_vel", "linear.x", TimeSource::Receive, t, x_vals), 1);
+    ASSERT_EQ(se->series->point_count(), 3u);
+    EXPECT_FLOAT_EQ(se->series->x_data()[2], 3.0f);
+    EXPECT_FLOAT_EQ(se->series->y_data()[2], 30.0f);
+
+    // A field of another topic does not touch it.
+    EXPECT_EQ(mgr.apply_bag_series("/other", "linear.x", TimeSource::Receive, t, x_vals), 0);
+}
+
 TEST_F(BagModeTest, ScaleAndOffsetStillApplyToTheLoadedSeries)
 {
     SubplotManager mgr(bridge_, intr_, 1, 1);

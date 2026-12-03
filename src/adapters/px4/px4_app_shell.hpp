@@ -506,6 +506,10 @@ class Px4AppShell
     {
         SeriesKey        key;
         spectra::Series* series{nullptr};
+        // Label the field and the series last agreed on.  A series label that
+        // differs from it was renamed by the user; a field label that differs
+        // came from a newly applied layout.
+        std::string label;
     };
 
     // The plots shown in one figure: its subplot groups and the manager that

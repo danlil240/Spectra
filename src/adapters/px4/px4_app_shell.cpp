@@ -2096,15 +2096,24 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     auto& axes_vec = fig->axes_mut();
 
     // A series the user renamed (series context menu) keeps the new name in its field, so the
-    // session and presets carry it.
-    for (const auto& o : fp.owned)
+    // session and presets carry it.  A label that came with a newly applied layout (a preset,
+    // a restored session) wins over the name the series had before.
+    for (auto& o : fp.owned)
     {
-        if (!o.series || !figure_holds(*fig, o.series) || o.series->label().empty())
+        if (!o.series || !figure_holds(*fig, o.series))
             continue;
+        const bool renamed = !o.series->label().empty() && o.series->label() != o.label;
         for (auto& group : fp.groups)
             for (auto& f : group.fields)
-                if (f.key() == o.key && f.label != o.series->label())
+            {
+                if (!(f.key() == o.key))
+                    continue;
+                if (renamed)
                     f.label = o.series->label();
+                else if (!f.label.empty() && f.label != o.label)
+                    o.series->label(f.label);
+            }
+        o.label = o.series->label();
     }
 
     // Drop the series of fields that are no longer in any group.
@@ -2369,9 +2378,12 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                     s->visible(kept->visible);
                 }
                 if (it != fp.owned.end())
+                {
                     it->series = s;
+                    it->label  = s->label();
+                }
                 else
-                    fp.owned.push_back({key, s});
+                    fp.owned.push_back({key, s, s->label()});
                 if (live_src)
                 {
                     fp.mgr.discard_live_delta(live_idx);

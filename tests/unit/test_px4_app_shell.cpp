@@ -2183,6 +2183,48 @@ TEST(Px4AppShellTest, ARenamedSeriesKeepsItsNameInTheSession)
     std::remove(path.c_str());
 }
 
+TEST(Px4AppShellTest, AnAppliedLayoutLabelWinsOverTheNameTheSeriesHad)
+{
+    const std::string path = write_modes_ulog("modes_rename_preset");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    // The layout as a preset would hold it, saved before the rename.
+    auto saved = shell.capture_session().groups;
+    ASSERT_FALSE(saved.empty());
+    ASSERT_FALSE(saved[0].fields.empty());
+    const std::string preset_label = saved[0].fields[0].label;
+    ASSERT_FALSE(preset_label.empty());
+
+    spectra::Series* renamed = nullptr;
+    for (const auto& s : fig.axes()[0]->series())
+        if (shell.is_field_series(s.get()))
+        {
+            renamed = s.get();
+            break;
+        }
+    ASSERT_NE(renamed, nullptr);
+    renamed->label("my voltage");
+    shell.poll();
+    ASSERT_EQ(shell.capture_session().groups[0].fields[0].label, "my voltage");
+
+    // Applying the saved layout brings its label back; the old series name
+    // must not overwrite it.
+    shell.apply_groups(saved);
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(shell.capture_session().groups[0].fields[0].label, preset_label);
+    bool found = false;
+    for (const auto& s : fig.axes()[0]->series())
+        if (shell.is_field_series(s.get()) && s->label() == preset_label)
+            found = true;
+    EXPECT_TRUE(found);
+    std::remove(path.c_str());
+}
+
 namespace
 {
 

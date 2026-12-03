@@ -1987,6 +1987,45 @@ TEST(Px4AppShellTest, OwnedAxesHoldOneBandPerModeSpanAndOneLinePerEvent)
     std::remove(path.c_str());
 }
 
+TEST(Px4AppShellTest, BandsStayFullHeightRectanglesWhenTheYRangeChanges)
+{
+    const std::string path = write_modes_ulog("modes_band_rect");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+
+    // A far Y range, then a tight one: the bands follow.
+    fig.axes()[0]->ylim(1000.0, 2000.0);
+    shell.poll();
+    {
+        const auto& ax = *fig.axes()[0];
+        for (const auto& s : ax.series())
+            if (const auto* b = dynamic_cast<const spectra::BandSeries*>(s.get()))
+            {
+                EXPECT_LE(b->lower_values()[0], 1000.0f);
+                EXPECT_GE(b->upper_values()[0], 2000.0f);
+                EXPECT_FLOAT_EQ(b->lower_values()[0], b->lower_values()[1]);
+                EXPECT_FLOAT_EQ(b->upper_values()[0], b->upper_values()[1]);
+            }
+    }
+    fig.axes()[0]->ylim(1500.0, 1501.0);
+    shell.poll();
+    {
+        const auto& ax = *fig.axes()[0];
+        for (const auto& s : ax.series())
+            if (const auto* b = dynamic_cast<const spectra::BandSeries*>(s.get()))
+            {
+                EXPECT_LE(b->lower_values()[0], 1500.0f);
+                EXPECT_GE(b->upper_values()[0], 1501.0f);
+                EXPECT_LT(b->upper_values()[0] - b->lower_values()[0], 100.0f);
+            }
+    }
+    std::remove(path.c_str());
+}
+
 TEST(Px4AppShellTest, TurningTheTogglesOffRemovesBandsAndLinesAndKeepsTheFields)
 {
     const std::string path = write_modes_ulog("modes_toggle");

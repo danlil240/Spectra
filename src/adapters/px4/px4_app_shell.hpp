@@ -603,10 +603,12 @@ class Px4AppShell
     // Re-evaluates the origin against the log that just loaded.
     void   refresh_time_origin();
     size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
-    void   unlink_axes(FigurePlots& fp);
-    void   apply_axis_links(FigurePlots& fp);
-    void   refresh_recent_menu();
-    void   sync_layout_chrome();
+    // Re-fits the flight-mode bands to the visible Y range of their axes (every poll).
+    void update_timeline_bands();
+    void unlink_axes(FigurePlots& fp);
+    void apply_axis_links(FigurePlots& fp);
+    void refresh_recent_menu();
+    void sync_layout_chrome();
 
     // Session / presets.
     bool restore_session();

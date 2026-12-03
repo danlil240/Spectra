@@ -401,6 +401,7 @@ void Px4AppShell::poll()
         fp->mgr.poll();
 
     sync_canvas_figure();
+    update_timeline_bands();
     refresh_recent_menu();
     autosave_session();
 }
@@ -2415,9 +2416,11 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 namespace
 {
 
-// Bands and lines span "all of Y": far beyond any data, and excluded from
-// autoscale so they never move the view.
-constexpr float kTimelineSpanY    = 1.0e9f;
+// Bands and lines are excluded from autoscale so they never move the view.
+// A band is a plain rectangle sized from the axes' visible Y range (see
+// px4_band_rect) and re-fitted by update_timeline_bands() when that range
+// changes; an enormous fixed extent loses precision on the GPU and skews the
+// rectangle into a triangle.
 constexpr float kModeBandOpacity  = 0.14f;
 constexpr float kEventLineOpacity = 0.75f;
 
@@ -2437,10 +2440,9 @@ spectra::Series* add_band(spectra::Axes&     ax,
                           const std::string& label,
                           float              opacity)
 {
-    const float xs[]    = {static_cast<float>(t0), static_cast<float>(t1)};
-    const float lower[] = {-kTimelineSpanY, -kTimelineSpanY};
-    const float upper[] = {kTimelineSpanY, kTimelineSpanY};
-    auto&       band    = ax.band(xs, lower, upper);
+    const spectra::AxisLimits yl   = ax.y_limits();
+    const Px4BandRect         r    = px4_band_rect(t0, t1, yl.min, yl.max);
+    auto&                     band = ax.band(r.x, r.lower, r.upper);
     band.fill_opacity(opacity);
     band.show_edges(false);
     style_decor(band, slot, label);
@@ -2555,6 +2557,41 @@ void Px4AppShell::apply_timeline(FigurePlots& fp)
         it->series_count = ax->series().size();
         if (it->series.empty())
             fp.decor.erase(it);
+    }
+}
+
+void Px4AppShell::update_timeline_bands()
+{
+    for (auto& fp : plots_)
+    {
+        spectra::Figure* fig = fp->figure;
+        if (!fig || fp->decor.empty())
+            continue;
+        for (const auto& d : fp->decor)
+        {
+            bool alive = false;
+            for (const auto& axp : fig->axes())
+                alive = alive || axp.get() == d.axes;
+            if (!alive)
+                continue;
+            const spectra::AxisLimits yl = d.axes->y_limits();
+            for (spectra::Series* s : d.series)
+            {
+                auto* band = dynamic_cast<spectra::BandSeries*>(s);
+                if (!band || band->sample_count() != 2 || !axes_hold(*d.axes, s))
+                    continue;
+                if (!px4_band_needs_update(static_cast<double>(band->lower_values()[0]),
+                                           static_cast<double>(band->upper_values()[0]),
+                                           yl.min,
+                                           yl.max))
+                    continue;
+                const Px4BandRect r = px4_band_rect(static_cast<double>(band->x_values()[0]),
+                                                    static_cast<double>(band->x_values()[1]),
+                                                    yl.min,
+                                                    yl.max);
+                band->set_data(r.x, r.lower, r.upper);
+            }
+        }
     }
 }
 

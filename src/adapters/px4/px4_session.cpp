@@ -1,5 +1,6 @@
 #include "px4_session.hpp"
 
+#include "px4_plot_manager.hpp"
 #include "px4_recent_files.hpp"
 
 #include <nlohmann/json.hpp>
@@ -91,8 +92,9 @@ bool field_from_json(const json& j, AutoPlotField& out)
     const std::string             parent_field = get_string(j, "field");
     const uint8_t                 parent_multi = to_multi_id(get_number(j, "multi_id", 0.0));
     std::vector<FieldAlternative> sources;
+    const bool                    parent_auto = !j.contains("multi_id");
     if (const std::string t = get_string(j, "topic"); !t.empty() && !parent_field.empty())
-        sources.push_back({t, parent_field, parent_multi});
+        sources.push_back({t, parent_field, parent_multi, parent_auto});
     if (const auto any = j.find("any_of"); any != j.end() && any->is_array())
     {
         for (const auto& aj : *any)
@@ -100,24 +102,26 @@ bool field_from_json(const json& j, AutoPlotField& out)
             if (!aj.is_object())
                 continue;
             FieldAlternative a;
-            a.topic    = get_string(aj, "topic");
-            a.field    = aj.contains("field") ? get_string(aj, "field") : parent_field;
-            a.multi_id = aj.contains("multi_id") ? to_multi_id(get_number(aj, "multi_id", 0.0))
-                                                 : parent_multi;
+            a.topic         = get_string(aj, "topic");
+            a.field         = aj.contains("field") ? get_string(aj, "field") : parent_field;
+            a.multi_id      = aj.contains("multi_id") ? to_multi_id(get_number(aj, "multi_id", 0.0))
+                                                      : parent_multi;
+            a.auto_instance = !aj.contains("multi_id") && parent_auto;
             if (!a.topic.empty() && !a.field.empty())
                 sources.push_back(std::move(a));
         }
     }
     if (sources.empty())
         return false;
-    out.topic    = sources.front().topic;
-    out.field    = sources.front().field;
-    out.multi_id = sources.front().multi_id;
+    out.topic         = sources.front().topic;
+    out.field         = sources.front().field;
+    out.multi_id      = sources.front().multi_id;
+    out.auto_instance = sources.front().auto_instance;
     out.alternatives.assign(sources.begin() + 1, sources.end());
     out.array_idx = -1;
     out.label     = get_string(j, "label");
     if (out.label.empty())
-        out.label = out.topic + "." + out.field;
+        out.label = px4_default_field_label(out.topic, out.field, out.multi_id);
     out.scale      = static_cast<float>(get_number(j, "scale", 1.0));
     out.live       = get_bool(j, "live", false);
     out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;

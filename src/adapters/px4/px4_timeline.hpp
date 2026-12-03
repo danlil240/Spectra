@@ -30,16 +30,16 @@ enum class Px4EventKind
     FailsafeOn,
     FailsafeOff,
     ParameterChange,
-    Dropout,   // a span: [t, t1]
-    Message    // a logged message of level warning or worse
+    Message   // a logged message of level warning or worse
 };
 
 struct Px4Event
 {
     double       t{0.0};
-    double       t1{0.0};   // end of a Dropout span; equals t for every other kind
+    double       t1{0.0};   // equals t: events are instants
     Px4EventKind kind{Px4EventKind::Message};
     std::string  text;
+    int          level{-1};   // syslog level of a Message (0 EMERG .. 7 DEBUG); -1 otherwise
 };
 
 struct Px4Timeline
@@ -50,9 +50,57 @@ struct Px4Timeline
     bool empty() const { return spans.empty() && events.empty(); }
 };
 
-// Parameter changes and logged messages are capped (earliest kept) so a noisy
-// log cannot put thousands of lines on every plot.
+// Parameter changes are capped (earliest kept) so a noisy log cannot put
+// thousands of lines on every plot.
 constexpr size_t kPx4TimelineMaxEventsPerKind = 200;
+
+// Logged messages are drawn as one line each on every plot, so far fewer are
+// kept: see px4_select_message_events().
+constexpr size_t kPx4TimelineMaxMessages = 30;
+
+// Syslog level of the least severe message that still becomes an event
+// (4 = WARNING).
+constexpr int kPx4MessageMaxLevel = 4;
+
+// Picks the message events worth drawing from `messages` (kind Message,
+// ordered by t, `level` set): drops every level above kPx4MessageMaxLevel,
+// merges runs of consecutive identical messages into the first one (its text
+// gets " (xN)"), then keeps at most `max_count`, the most severe first and the
+// earliest among equals.  The result is ordered by t.
+std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& messages,
+                                                size_t max_count = kPx4TimelineMaxMessages);
+
+// ---------------------------------------------------------------------------
+// Flight-mode band geometry
+// ---------------------------------------------------------------------------
+
+// Four-corner rectangle of a band: the samples at x = t0 and x = t1 both carry
+// the same [lower, upper] Y extent.
+struct Px4BandRect
+{
+    float x[2];
+    float lower[2];
+    float upper[2];
+};
+
+// Y extent a band gets for the visible Y range [y_lo, y_hi]: the range plus one
+// full span of margin on each side (a pan or zoom between two updates never
+// shows a gap), finite and non-degenerate for any input.
+struct Px4BandExtent
+{
+    float lower;
+    float upper;
+};
+Px4BandExtent px4_band_extent(double y_lo, double y_hi);
+
+// The rectangle of a band over [t0, t1] (swapped when t1 < t0) covering the
+// visible Y range [y_lo, y_hi].
+Px4BandRect px4_band_rect(double t0, double t1, double y_lo, double y_hi);
+
+// True when a band currently spanning [cur_lo, cur_hi] no longer covers the
+// visible range [y_lo, y_hi], or is so much taller than it that float precision
+// suffers; the shell then rebuilds it.
+bool px4_band_needs_update(double cur_lo, double cur_hi, double y_lo, double y_hi);
 
 // Name of a PX4 vehicle_status.nav_state; "mode N" for an unknown value.
 std::string px4_nav_state_name(int nav_state);
@@ -63,9 +111,10 @@ int px4_mode_color_slot(int nav_state);
 int px4_event_color_slot(Px4EventKind kind);
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
-// arming and failsafe changes from vehicle_status, parameter changes, dropouts
-// and logged warnings.  A log without vehicle_status has no spans and no
-// arming / failsafe events.  Never fails: a missing piece is just absent.
+// arming and failsafe changes from vehicle_status, parameter changes and a
+// few logged warnings (no per-dropout events: a log can hold thousands).  A log without
+// vehicle_status has no spans and no arming / failsafe events.  Never fails: a missing piece is
+// just absent.
 Px4Timeline build_px4_timeline(const ULogReader& reader);
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@
 #include "px4_timeline.hpp"
 #include "ulog_reader.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -197,7 +198,7 @@ TEST(Px4TimelineTest, UnknownNavStateGetsTheFallbackName)
     EXPECT_EQ(px4_nav_state_name(-1), "mode -1");
 }
 
-TEST(Px4TimelineTest, ArmingFailsafeParameterDropoutAndWarningEvents)
+TEST(Px4TimelineTest, ArmingFailsafeParameterAndWarningEvents)
 {
     TimelineLog log;
     define_topics(log);
@@ -234,10 +235,9 @@ TEST(Px4TimelineTest, ArmingFailsafeParameterDropoutAndWarningEvents)
     EXPECT_NEAR(param->t, 3.0, 1e-9);
     EXPECT_EQ(param->text, "Parameter MC_ROLL_P = 1.5");
 
-    const Px4Event* drop = find_event(tl, Px4EventKind::Dropout);
-    ASSERT_NE(drop, nullptr);
-    EXPECT_NEAR(drop->t, 5.0, 1e-9);
-    EXPECT_NEAR(drop->t1, 5.25, 1e-9);
+    // A dropout is not an event.
+    for (const Px4Event& e : tl.events)
+        EXPECT_EQ(e.text.find("Dropout"), std::string::npos);
 
     // Warnings and errors only: the info line is not an event.
     size_t messages = 0;
@@ -322,4 +322,135 @@ TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
     EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Utc).has_value());
     EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming [s]");
     EXPECT_EQ(time_origin_from_key(time_origin_key(TimeOrigin::Utc)), TimeOrigin::Utc);
+}
+
+TEST(Px4TimelineTest, ManyDropoutsMakeNoEvents)
+{
+    TimelineLog log;
+    define_topics(log);
+    log.status(1000000, 2, 2, false);
+    for (int i = 0; i < 800; ++i)
+        log.dropout(static_cast<uint16_t>(i % 50));
+    log.status(2000000, 2, 2, false);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("many_dropouts"), reader, tl);
+
+    for (const Px4Event& e : tl.events)
+        EXPECT_EQ(e.text.find("Dropout"), std::string::npos);
+    EXPECT_LE(tl.events.size(), 2u);   // at most the arming marker
+}
+
+namespace
+{
+
+Px4Event msg(double t, int level, const std::string& text)
+{
+    Px4Event e;
+    e.t     = t;
+    e.t1    = t;
+    e.kind  = Px4EventKind::Message;
+    e.text  = text;
+    e.level = level;
+    return e;
+}
+
+}   // namespace
+
+TEST(Px4TimelineTest, SelectMessagesKeepsWarningsAndWorseOnly)
+{
+    const auto out = px4_select_message_events(
+        {msg(1, 6, "info"), msg(2, 4, "warn"), msg(3, 7, "debug"), msg(4, 3, "err")});
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].text, "warn");
+    EXPECT_EQ(out[1].text, "err");
+}
+
+TEST(Px4TimelineTest, SelectMessagesMergesConsecutiveIdenticalOnes)
+{
+    const auto out = px4_select_message_events(
+        {msg(1, 4, "a"), msg(2, 4, "a"), msg(3, 4, "a"), msg(4, 4, "b"), msg(5, 4, "a")});
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(out[0].text, "a (x3)");
+    EXPECT_DOUBLE_EQ(out[0].t, 1.0);
+    EXPECT_EQ(out[1].text, "b");
+    EXPECT_EQ(out[2].text, "a");
+}
+
+TEST(Px4TimelineTest, SelectMessagesCapsBySeverityThenTime)
+{
+    std::vector<Px4Event> in;
+    for (int i = 0; i < 10; ++i)
+        in.push_back(msg(i, 4, "warn " + std::to_string(i)));
+    in.push_back(msg(20, 3, "err late"));
+    in.push_back(msg(21, 2, "crit later"));
+
+    const auto out = px4_select_message_events(in, 4);
+    ASSERT_EQ(out.size(), 4u);
+    // The two severe ones plus the two earliest warnings, ordered by time.
+    EXPECT_EQ(out[0].text, "warn 0");
+    EXPECT_EQ(out[1].text, "warn 1");
+    EXPECT_EQ(out[2].text, "err late");
+    EXPECT_EQ(out[3].text, "crit later");
+}
+
+TEST(Px4TimelineTest, ManyLoggedWarningsStayUnderTheCap)
+{
+    TimelineLog log;
+    define_topics(log);
+    log.status(1000000, 2, 2, false);
+    for (int i = 0; i < 150; ++i)
+        log.message('4', 1100000 + static_cast<uint64_t>(i) * 1000, "warn " + std::to_string(i));
+    log.status(3000000, 2, 2, false);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("many_warnings"), reader, tl);
+
+    size_t messages = 0;
+    for (const Px4Event& e : tl.events)
+        if (e.kind == Px4EventKind::Message)
+            ++messages;
+    EXPECT_EQ(messages, kPx4TimelineMaxMessages);
+}
+
+TEST(Px4TimelineTest, BandRectIsAnAxisAlignedRectangleCoveringTheView)
+{
+    const Px4BandRect r = px4_band_rect(10.0, 20.0, -5.0, 15.0);
+    EXPECT_FLOAT_EQ(r.x[0], 10.0f);
+    EXPECT_FLOAT_EQ(r.x[1], 20.0f);
+    EXPECT_FLOAT_EQ(r.lower[0], r.lower[1]);
+    EXPECT_FLOAT_EQ(r.upper[0], r.upper[1]);
+    EXPECT_LE(r.lower[0], -5.0f);
+    EXPECT_GE(r.upper[0], 15.0f);
+    EXPECT_LT(r.upper[0] - r.lower[0], 1e6f);   // no 1e9-style extents
+
+    const Px4BandRect swapped = px4_band_rect(20.0, 10.0, -5.0, 15.0);
+    EXPECT_FLOAT_EQ(swapped.x[0], 10.0f);
+    EXPECT_FLOAT_EQ(swapped.x[1], 20.0f);
+}
+
+TEST(Px4TimelineTest, BandExtentSurvivesDegenerateRanges)
+{
+    const Px4BandExtent flat = px4_band_extent(3.0, 3.0);
+    EXPECT_LT(flat.lower, 3.0f);
+    EXPECT_GT(flat.upper, 3.0f);
+    const Px4BandExtent bad = px4_band_extent(std::nan(""), 1.0);
+    EXPECT_TRUE(std::isfinite(bad.lower) && std::isfinite(bad.upper));
+    EXPECT_LT(bad.lower, bad.upper);
+    const Px4BandExtent inverted = px4_band_extent(5.0, 1.0);
+    EXPECT_LE(inverted.lower, 1.0f);
+    EXPECT_GE(inverted.upper, 5.0f);
+}
+
+TEST(Px4TimelineTest, BandUpdateTriggers)
+{
+    const Px4BandExtent e = px4_band_extent(0.0, 10.0);   // [-10, 20]
+    EXPECT_FALSE(px4_band_needs_update(e.lower, e.upper, 0.0, 10.0));
+    EXPECT_FALSE(px4_band_needs_update(e.lower, e.upper, 2.0, 8.0));     // small pan / zoom in
+    EXPECT_TRUE(px4_band_needs_update(e.lower, e.upper, 15.0, 30.0));    // panned away
+    EXPECT_TRUE(px4_band_needs_update(e.lower, e.upper, -50.0, 50.0));   // zoomed out
+    EXPECT_TRUE(px4_band_needs_update(e.lower, e.upper, 4.0, 4.5));      // zoomed way in
+    EXPECT_FALSE(px4_band_needs_update(e.lower, e.upper, std::nan(""), 1.0));
 }

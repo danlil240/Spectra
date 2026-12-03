@@ -131,6 +131,8 @@ struct FieldAlternative
     std::string topic;
     std::string field;
     uint8_t     multi_id{0};
+    // The source named no instance: resolve_preset_fields() picks the best one.
+    bool auto_instance{false};
 };
 
 struct AutoPlotField
@@ -139,6 +141,10 @@ struct AutoPlotField
     std::string field;
     int         array_idx{-1};
     uint8_t     multi_id{0};
+    // `multi_id` was not given (a preset naming no instance): the first
+    // resolve_preset_fields() replaces it with the best instance of the topic.
+    // A session or saved preset always gives one, which is then honoured.
+    bool        auto_instance{false};
     uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
@@ -603,10 +609,12 @@ class Px4AppShell
     // Re-evaluates the origin against the log that just loaded.
     void   refresh_time_origin();
     size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
-    void   unlink_axes(FigurePlots& fp);
-    void   apply_axis_links(FigurePlots& fp);
-    void   refresh_recent_menu();
-    void   sync_layout_chrome();
+    // Re-fits the flight-mode bands to the visible Y range of their axes (every poll).
+    void update_timeline_bands();
+    void unlink_axes(FigurePlots& fp);
+    void apply_axis_links(FigurePlots& fp);
+    void refresh_recent_menu();
+    void sync_layout_chrome();
 
     // Session / presets.
     bool restore_session();

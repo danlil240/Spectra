@@ -401,6 +401,7 @@ void Px4AppShell::poll()
         fp->mgr.poll();
 
     sync_canvas_figure();
+    update_timeline_bands();
     refresh_recent_menu();
     autosave_session();
 }
@@ -936,7 +937,12 @@ bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
         return false;
     }
     groups = std::move(session.groups);
-    resolve_preset_fields(groups, log_field_lookup(fp.mgr), /*drop_missing=*/true);
+    resolve_preset_fields(groups,
+                          log_field_lookup(fp.mgr),
+                          /*drop_missing=*/true,
+                          {},
+                          [&mgr = fp.mgr](const std::string& topic)
+                          { return mgr.best_instance(topic); });
     return true;
 }
 
@@ -1532,7 +1538,10 @@ bool Px4AppShell::apply_preset(const std::string& name)
                 /*drop_missing=*/false,
                 has_comparison ? log_field_lookup(comparison_mgr_)
                                : HasFieldFn([](const std::string&, uint8_t, const std::string&)
-                                            { return false; }))
+                                            { return false; }),
+                [&mgr = fp.mgr](const std::string& topic) { return mgr.best_instance(topic); },
+                [this](const std::string& topic)
+                { return comparison_open() ? comparison_mgr_.best_instance(topic) : uint8_t{0}; })
             == 0)
         {
             toasts_->warning("Preset " + clean + ": no signals in this log",
@@ -1734,8 +1743,11 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         apf.multi_id  = payload.multi_id;
         apf.live      = payload.live;
         apf.log_id    = log_id;
-        apf.label     = label_prefix + topic + "." + k.name
-                    + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : "");
+        apf.label     = label_prefix
+                    + px4_default_field_label(
+                        topic,
+                        k.name + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : ""),
+                        payload.live ? uint8_t{0} : payload.multi_id);
         if (has_key(*fp, apf.key()))
         {
             already_plotted = true;
@@ -2415,12 +2427,13 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 namespace
 {
 
-// Bands and lines span "all of Y": far beyond any data, and excluded from
-// autoscale so they never move the view.
-constexpr float kTimelineSpanY      = 1.0e9f;
-constexpr float kModeBandOpacity    = 0.14f;
-constexpr float kDropoutBandOpacity = 0.30f;
-constexpr float kEventLineOpacity   = 0.75f;
+// Bands and lines are excluded from autoscale so they never move the view.
+// A band is a plain rectangle sized from the axes' visible Y range (see
+// px4_band_rect) and re-fitted by update_timeline_bands() when that range
+// changes; an enormous fixed extent loses precision on the GPU and skews the
+// rectangle into a triangle.
+constexpr float kModeBandOpacity  = 0.14f;
+constexpr float kEventLineOpacity = 0.75f;
 
 void style_decor(spectra::Series& s, int color_slot, const std::string& label)
 {
@@ -2438,10 +2451,9 @@ spectra::Series* add_band(spectra::Axes&     ax,
                           const std::string& label,
                           float              opacity)
 {
-    const float xs[]    = {static_cast<float>(t0), static_cast<float>(t1)};
-    const float lower[] = {-kTimelineSpanY, -kTimelineSpanY};
-    const float upper[] = {kTimelineSpanY, kTimelineSpanY};
-    auto&       band    = ax.band(xs, lower, upper);
+    const spectra::AxisLimits yl   = ax.y_limits();
+    const Px4BandRect         r    = px4_band_rect(t0, t1, yl.min, yl.max);
+    auto&                     band = ax.band(r.x, r.lower, r.upper);
     band.fill_opacity(opacity);
     band.show_edges(false);
     style_decor(band, slot, label);
@@ -2550,20 +2562,47 @@ void Px4AppShell::apply_timeline(FigurePlots& fp)
             for (const Px4Event& ev : timeline_.events)
             {
                 const int slot = px4_event_color_slot(ev.kind);
-                if (ev.kind == Px4EventKind::Dropout)
-                    it->series.push_back(add_band(*ax,
-                                                  ev.t - origin_offset_,
-                                                  ev.t1 - origin_offset_,
-                                                  slot,
-                                                  ev.text,
-                                                  kDropoutBandOpacity));
-                else
-                    it->series.push_back(add_event_line(*ax, ev.t - origin_offset_, slot, ev.text));
+                it->series.push_back(add_event_line(*ax, ev.t - origin_offset_, slot, ev.text));
             }
         it->generation   = decor_generation_;
         it->series_count = ax->series().size();
         if (it->series.empty())
             fp.decor.erase(it);
+    }
+}
+
+void Px4AppShell::update_timeline_bands()
+{
+    for (auto& fp : plots_)
+    {
+        spectra::Figure* fig = fp->figure;
+        if (!fig || fp->decor.empty())
+            continue;
+        for (const auto& d : fp->decor)
+        {
+            bool alive = false;
+            for (const auto& axp : fig->axes())
+                alive = alive || axp.get() == d.axes;
+            if (!alive)
+                continue;
+            const spectra::AxisLimits yl = d.axes->y_limits();
+            for (spectra::Series* s : d.series)
+            {
+                auto* band = dynamic_cast<spectra::BandSeries*>(s);
+                if (!band || band->sample_count() != 2 || !axes_hold(*d.axes, s))
+                    continue;
+                if (!px4_band_needs_update(static_cast<double>(band->lower_values()[0]),
+                                           static_cast<double>(band->upper_values()[0]),
+                                           yl.min,
+                                           yl.max))
+                    continue;
+                const Px4BandRect r = px4_band_rect(static_cast<double>(band->x_values()[0]),
+                                                    static_cast<double>(band->x_values()[1]),
+                                                    yl.min,
+                                                    yl.max);
+                band->set_data(r.x, r.lower, r.upper);
+            }
+        }
     }
 }
 

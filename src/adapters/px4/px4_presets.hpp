@@ -44,9 +44,16 @@ const char* default_preset_name();
 using HasFieldFn =
     std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;
 
+// The ULog instance an unqualified reference to `topic` should read; see
+// px4_choose_instance().
+using BestInstanceFn = std::function<uint8_t(const std::string& topic)>;
+
 // Settles every log field of `groups`: the first of its topic and alternatives
 // that `has_field` accepts becomes its topic / field / multi_id (a label that
-// was the default "topic.field" follows), and its alternatives are cleared.  A
+// was the default "topic.field" follows), and its alternatives are cleared.
+// A source with `auto_instance` (it named no instance) reads the instance
+// `best_instance` returns for its topic when that instance holds the field,
+// else instance 0; a source that named one is looked up there only.  A
 // field none of them satisfies is removed when `drop_missing`, else left as
 // the first source.  Groups left empty are removed.  Live fields are not
 // touched.  A field of the comparison log (log_id 1) is looked up with
@@ -55,6 +62,8 @@ using HasFieldFn =
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const HasFieldFn&          has_field,
                              bool                       drop_missing,
-                             const HasFieldFn&          has_field_comparison = {});
+                             const HasFieldFn&          has_field_comparison     = {},
+                             const BestInstanceFn&      best_instance            = {},
+                             const BestInstanceFn&      best_instance_comparison = {});
 
 }   // namespace spectra::adapters::px4

@@ -69,7 +69,7 @@ TEST(Px4PlotManagerTest, AddMultiInstanceField)
 {
     Px4PlotManager mgr;
     size_t         idx = mgr.add_field("sensor", "temp", -1, 1);
-    EXPECT_EQ(mgr.fields()[idx].label, "sensor.temp (1)");
+    EXPECT_EQ(mgr.fields()[idx].label, "sensor[1].temp");
 }
 
 TEST(Px4PlotManagerTest, AddLiveField)
@@ -509,4 +509,106 @@ int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+// ---------------------------------------------------------------------------
+// Instances of multi-instance topics
+// ---------------------------------------------------------------------------
+
+TEST(Px4PlotManagerTest, DefaultLabelNamesTheInstance)
+{
+    EXPECT_EQ(px4_default_field_label("battery_status", "voltage_v", 0),
+              "battery_status.voltage_v");
+    EXPECT_EQ(px4_default_field_label("battery_status", "voltage_v", 1),
+              "battery_status[1].voltage_v");
+    EXPECT_EQ(px4_default_field_label("q_msg", "q[2]", 3), "q_msg[3].q[2]");
+}
+
+TEST(Px4PlotManagerTest, ChooseInstancePrefersTheMostMessagesAndTheLowestIdOnATie)
+{
+    const std::vector<Px4TopicInstance> inst = {{0, 1, -1.0}, {2, 17953, -1.0}, {3, 17953, -1.0}};
+    EXPECT_EQ(px4_choose_instance("actuator_outputs", inst), 2);
+
+    const std::vector<Px4TopicInstance> tie = {{0, 5, -1.0}, {1, 5, -1.0}};
+    EXPECT_EQ(px4_choose_instance("sensor_gps", tie), 0);
+
+    const std::vector<Px4TopicInstance> one = {{4, 3, -1.0}};
+    EXPECT_EQ(px4_choose_instance("x", one), 4);
+    EXPECT_EQ(px4_choose_instance("x", {}), 0);
+}
+
+TEST(Px4PlotManagerTest, ChooseInstancePrefersAConnectedBattery)
+{
+    // Instance 0 has more samples but is unconnected (~0 V); instance 1 is real.
+    const std::vector<Px4TopicInstance> inst = {{0, 124, 0.0}, {1, 60, 1.0}};
+    EXPECT_EQ(px4_choose_instance("battery_status", inst), 1);
+    // The connected rule is for battery_status only.
+    EXPECT_EQ(px4_choose_instance("other_topic", inst), 0);
+
+    // Both connected: the one with more messages; none connected or no field: most messages.
+    const std::vector<Px4TopicInstance> both = {{0, 10, 1.0}, {1, 20, 0.9}};
+    EXPECT_EQ(px4_choose_instance("battery_status", both), 1);
+    const std::vector<Px4TopicInstance> none = {{0, 10, 0.0}, {1, 20, 0.1}};
+    EXPECT_EQ(px4_choose_instance("battery_status", none), 1);
+    const std::vector<Px4TopicInstance> nofield = {{0, 10, -1.0}, {1, 20, -1.0}};
+    EXPECT_EQ(px4_choose_instance("battery_status", nofield), 1);
+}
+
+TEST(Px4PlotManagerTest, BestInstanceCountsMessagesOfTheLoadedLog)
+{
+    ULogBuilder builder;
+    builder.add_format("actuator_outputs:uint64_t timestamp;float output");
+    builder.add_subscription(0, 1, "actuator_outputs");
+    builder.add_subscription(2, 2, "actuator_outputs");
+    const float v = 1.0f;
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    for (uint64_t t = 1; t <= 5; ++t)
+        builder.add_data(2, t * 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    const std::string path = builder.write_to_file(temp_path("instances"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    const auto inst = mgr.topic_instances("actuator_outputs");
+    ASSERT_EQ(inst.size(), 2u);
+    EXPECT_EQ(inst[0].multi_id, 0);
+    EXPECT_EQ(inst[0].messages, 1u);
+    EXPECT_EQ(inst[1].multi_id, 2);
+    EXPECT_EQ(inst[1].messages, 5u);
+    EXPECT_EQ(mgr.best_instance("actuator_outputs"), 2);
+    EXPECT_EQ(mgr.best_instance("no_such_topic"), 0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4PlotManagerTest, BestInstanceOfBatteryFollowsTheConnectedField)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float connected");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(1, 2, "battery_status");
+    for (uint64_t t = 1; t <= 6; ++t)   // instance 0: unconnected, ~0 V, more samples
+    {
+        const float f[2] = {-0.003f, 0.0f};
+        builder.add_data(1, t * 1000000, reinterpret_cast<const uint8_t*>(f), sizeof(f));
+    }
+    for (uint64_t t = 1; t <= 3; ++t)   // instance 1: the real pack
+    {
+        const float f[2] = {46.0f, 1.0f};
+        builder.add_data(2, t * 1000000, reinterpret_cast<const uint8_t*>(f), sizeof(f));
+    }
+    const std::string path = builder.write_to_file(temp_path("battery_instances"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    Px4PlotManager mgr;
+    mgr.load_ulog(reader);
+
+    const auto inst = mgr.topic_instances("battery_status");
+    ASSERT_EQ(inst.size(), 2u);
+    EXPECT_NEAR(inst[0].connected_fraction, 0.0, 1e-9);
+    EXPECT_NEAR(inst[1].connected_fraction, 1.0, 1e-9);
+    EXPECT_EQ(mgr.best_instance("battery_status"), 1);
+    std::remove(path.c_str());
 }

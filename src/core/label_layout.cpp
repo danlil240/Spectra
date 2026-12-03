@@ -148,6 +148,63 @@ FittedLabel fit_label_to_width(const std::string&  text,
     return result;
 }
 
+FittedLabel fit_label_middle(const std::string&  text,
+                             float               max_width,
+                             LabelFont           font,
+                             const LabelWidthFn& measure,
+                             std::string_view    ellipsis)
+{
+    FittedLabel result;
+    result.text = text;
+    result.font = font;
+    if (text.empty() || !measure || measure(text, font) <= max_width)
+        return result;
+    result.truncated = true;
+
+    // Byte offsets of codepoint boundaries: ends[k] = byte length of the first k codepoints.
+    std::vector<size_t> ends;
+    ends.push_back(0);
+    for (size_t i = 0; i < text.size();)
+    {
+        i += utf8_step(text, i);
+        ends.push_back(i);
+    }
+    const size_t n = ends.size() - 1;
+
+    auto candidate = [&](size_t kept)
+    {
+        const size_t head = kept * 2 / 5;
+        const size_t tail = kept - head;
+        size_t       hlen = ends[head];
+        while (hlen > 0 && text[hlen - 1] == ' ')
+            --hlen;
+        std::string s = text.substr(0, hlen);
+        s.append(ellipsis);
+        s.append(text, ends[n - tail], std::string::npos);
+        return s;
+    };
+
+    // Width grows with the number of codepoints kept: binary search the largest that fits.
+    // Keeping all n codepoints is the text itself, which is known not to fit.
+    if (n < 2 || measure(candidate(0), font) > max_width)
+    {
+        result.text.clear();
+        return result;
+    }
+    size_t lo_k = 0;
+    size_t hi_k = n - 1;
+    while (lo_k < hi_k)
+    {
+        const size_t mid = (lo_k + hi_k + 1) / 2;
+        if (measure(candidate(mid), font) <= max_width)
+            lo_k = mid;
+        else
+            hi_k = mid - 1;
+    }
+    result.text = candidate(lo_k);
+    return result;
+}
+
 FittedLabel fit_axes_title(const std::string&  title,
                            float               span_w,
                            float               reserve_left,

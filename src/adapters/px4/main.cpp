@@ -133,6 +133,13 @@ int main(int argc, char** argv)
         ui_ctx->imgui_ui->set_pane_chrome_visible(true);
         // Right-click on a plot: remove series, link axes, export.
         ui_ctx->imgui_ui->set_axes_context_menu_enabled(true);
+        // Right-click on a line or a legend entry: Hide/Show, Rename, Remove for that series.
+        // Only the series of plotted fields qualify, never the flight-mode bands or event lines.
+        ui_ctx->imgui_ui->set_series_context_menu([&shell](const spectra::Series* s)
+                                                  { return shell.is_field_series(s); });
+        // Long legend labels keep both the start and the end of the field name.
+        if (ui_ctx->data_interaction)
+            ui_ctx->data_interaction->legend().set_elide_middle(true);
         ui_ctx->imgui_ui->set_render_figure_enabled(true);
         ui_ctx->imgui_ui->set_command_bar_visible(false);
         ui_ctx->imgui_ui->set_status_bar_visible(false);

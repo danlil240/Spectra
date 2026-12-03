@@ -2066,6 +2066,27 @@ void remove_series_anywhere(spectra::Figure& fig, const spectra::Series* s)
 
 }   // namespace
 
+bool Px4AppShell::is_field_series(const spectra::Series* s) const
+{
+    if (!s)
+        return false;
+    for (const auto& fp : plots_)
+    {
+        if (!fp->figure)
+            continue;
+        const auto it = std::find_if(fp->owned.begin(),
+                                     fp->owned.end(),
+                                     [s](const OwnedSeries& o) { return o.series == s; });
+        if (it == fp->owned.end() || !figure_holds(*fp->figure, s))
+            continue;
+        for (const auto& d : fp->decor)
+            if (std::find(d.series.begin(), d.series.end(), s) != d.series.end())
+                return false;
+        return true;
+    }
+    return false;
+}
+
 void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 {
     spectra::Figure* fig = fp.figure;
@@ -2073,6 +2094,27 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         return;
 
     auto& axes_vec = fig->axes_mut();
+
+    // A series the user renamed (series context menu) keeps the new name in its field, so the
+    // session and presets carry it.  A label that came with a newly applied layout (a preset,
+    // a restored session) wins over the name the series had before.
+    for (auto& o : fp.owned)
+    {
+        if (!o.series || !figure_holds(*fig, o.series))
+            continue;
+        const bool renamed = !o.series->label().empty() && o.series->label() != o.label;
+        for (auto& group : fp.groups)
+            for (auto& f : group.fields)
+            {
+                if (!(f.key() == o.key))
+                    continue;
+                if (renamed)
+                    f.label = o.series->label();
+                else if (!f.label.empty() && f.label != o.label)
+                    o.series->label(f.label);
+            }
+        o.label = o.series->label();
+    }
 
     // Drop the series of fields that are no longer in any group.
     for (size_t i = fp.owned.size(); i-- > 0;)
@@ -2212,6 +2254,11 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     }
     bool live_changed = false;   // a live series got new points or was (re)built
 
+    // Logged subplots as the shared X range logic sees them (see px4_shared_x_ranges).
+    std::vector<Px4SubplotX> x_views;
+    std::vector<size_t>      x_view_axes;
+    bool                     any_fitted = false;
+
     for (size_t i = 0; i < n; ++i)
     {
         auto& group = fp.groups[i];
@@ -2331,9 +2378,12 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                     s->visible(kept->visible);
                 }
                 if (it != fp.owned.end())
+                {
                     it->series = s;
+                    it->label  = s->label();
+                }
                 else
-                    fp.owned.push_back({key, s});
+                    fp.owned.push_back({key, s, s->label()});
                 if (live_src)
                 {
                     fp.mgr.discard_live_delta(live_idx);
@@ -2391,6 +2441,36 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         // sets its limits.
         if (changed)
             ax.auto_fit();
+
+        // Subplots with live fields follow the newest samples instead.
+        const bool group_live = std::any_of(group.fields.begin(),
+                                            group.fields.end(),
+                                            [](const AutoPlotField& f) { return f.live; });
+        if (link_x_ && !group_live)
+        {
+            Px4SubplotX view;
+            view.has_data                = std::any_of(group.fields.begin(),
+                                        group.fields.end(),
+                                        [](const AutoPlotField& f) { return !f.times.empty(); });
+            view.fitted                  = changed;
+            const spectra::AxisLimits xl = ax.x_limits();
+            view.lo                      = xl.min;
+            view.hi                      = xl.max;
+            x_views.push_back(view);
+            x_view_axes.push_back(i);
+            any_fitted = any_fitted || changed;
+        }
+    }
+
+    // Linked subplots show one X range: each was fitted to its own data (and an empty one
+    // keeps 0 to 1), so they are brought to a common range.  A view the user set on subplots
+    // that were not rebuilt is the one the others take.
+    if (any_fitted)
+    {
+        const auto shared = px4_shared_x_ranges(x_views);
+        for (size_t k = 0; k < shared.size(); ++k)
+            if (shared[k])
+                axes_vec[x_view_axes[k]]->xlim(shared[k]->lo, shared[k]->hi);
     }
 
     // Follow the newest sample: the live axes show the last time window (less

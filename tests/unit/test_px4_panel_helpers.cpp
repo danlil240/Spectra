@@ -201,3 +201,47 @@ TEST(Px4PanelHelpers, DragPayloadTruncatesLongNames)
     EXPECT_STREQ(topic_only.field, "");
     EXPECT_FALSE(topic_only.live);
 }
+
+namespace
+{
+// Every character is 10 px wide.
+float ten_px_per_char(const std::string& s)
+{
+    return static_cast<float>(s.size()) * 10.0f;
+}
+}   // namespace
+
+TEST(Px4PanelHelpers, StatusLineShowsEverythingWhenItFits)
+{
+    const std::vector<StatusItem> items = {{"ULog: a.ulg", 0}, {"Topics: 3", 1}};
+    EXPECT_EQ(fit_status_line(items, 1000.0f, ten_px_per_char, " | "), "ULog: a.ulg | Topics: 3");
+}
+
+TEST(Px4PanelHelpers, StatusLineDropsWholeLeastImportantItemsInsteadOfCuttingWords)
+{
+    const std::vector<StatusItem> items = {{"ULog: a.ulg", 0},
+                                           {"Duration: 40.2 s", 1},
+                                           {"Topics: 161", 2},
+                                           {"Messages: 20491", 3}};
+    // ULog + Duration + Topics = 11 + 16 + 11 chars plus two 3-char separators = 44 chars.
+    EXPECT_EQ(fit_status_line(items, 440.0f, ten_px_per_char, " | "),
+              "ULog: a.ulg | Duration: 40.2 s | Topics: 161");
+    // One character less than that: Topics goes, nothing is cut.
+    EXPECT_EQ(fit_status_line(items, 439.0f, ten_px_per_char, " | "),
+              "ULog: a.ulg | Duration: 40.2 s");
+    // Display order is kept even when a later item is the more important one.
+    const std::vector<StatusItem> swapped = {{"Fields: 4", 1}, {"Live: host", 0}};
+    EXPECT_EQ(fit_status_line(swapped, 100.0f, ten_px_per_char, " | "), "Live: host");
+}
+
+TEST(Px4PanelHelpers, StatusLineKeepsTheStartAndEndOfAnItemThatAloneIsTooWide)
+{
+    const std::vector<StatusItem> items = {{"ULog: a_very_long_flight_log_name.ulg", 0},
+                                           {"Topics: 3", 1}};
+    const std::string             line  = fit_status_line(items, 200.0f, ten_px_per_char);
+    EXPECT_LE(ten_px_per_char(line), 200.0f);
+    EXPECT_EQ(line.substr(0, 3), "ULo");
+    EXPECT_EQ(line.substr(line.size() - 4), ".ulg");
+    EXPECT_NE(line.find("..."), std::string::npos);
+    EXPECT_TRUE(fit_status_line({}, 200.0f, ten_px_per_char).empty());
+}

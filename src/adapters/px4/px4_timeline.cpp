@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -277,6 +278,74 @@ bool px4_band_needs_update(double cur_lo, double cur_hi, double y_lo, double y_h
         return true;   // the view left the band
     const double span = y_hi - y_lo;
     return span > 0.0 && (cur_hi - cur_lo) > 8.0 * span;   // zoomed in a lot
+}
+
+std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4SubplotX>& subplots)
+{
+    std::vector<std::optional<Px4XRange>> out(subplots.size());
+
+    std::optional<Px4XRange> anchor;
+    for (const Px4SubplotX& sp : subplots)
+        if (sp.has_data && !sp.fitted)
+        {
+            anchor = Px4XRange{sp.lo, sp.hi};
+            break;
+        }
+    if (!anchor)
+    {
+        for (const Px4SubplotX& sp : subplots)
+        {
+            if (!sp.has_data || !sp.fitted)
+                continue;
+            if (!anchor)
+                anchor = Px4XRange{sp.lo, sp.hi};
+            else
+            {
+                anchor->lo = std::min(anchor->lo, sp.lo);
+                anchor->hi = std::max(anchor->hi, sp.hi);
+            }
+        }
+    }
+    if (!anchor)
+        return out;
+
+    for (size_t i = 0; i < subplots.size(); ++i)
+    {
+        const Px4SubplotX& sp = subplots[i];
+        if (sp.has_data && !sp.fitted)
+            continue;
+        if (sp.lo != anchor->lo || sp.hi != anchor->hi)
+            out[i] = *anchor;
+    }
+    return out;
+}
+
+std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader)
+{
+    if (!reader.is_open())
+        return std::nullopt;
+    bool     any   = false;
+    uint64_t first = UINT64_MAX;
+    uint64_t last  = 0;
+    for (const auto& [name, series] : reader.all_data())
+    {
+        const size_t n = series.rows.size();
+        if (n == 0)
+            continue;
+        size_t i = 0;
+        while (i + 1 < n && series.rows[i].timestamp_us == 0)
+            ++i;
+        const uint64_t t0 = series.rows[i].timestamp_us;
+        const uint64_t t1 = series.rows[n - 1].timestamp_us;
+        if (t1 == 0)
+            continue;
+        any   = true;
+        first = std::min(first, t0);
+        last  = std::max(last, t1);
+    }
+    if (!any)
+        return std::nullopt;
+    return Px4TimeSpan{static_cast<double>(first) * 1e-6, static_cast<double>(last) * 1e-6};
 }
 
 Px4Timeline build_px4_timeline(const ULogReader& reader)

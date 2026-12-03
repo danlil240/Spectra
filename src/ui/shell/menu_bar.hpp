@@ -31,6 +31,8 @@ struct MenuAction
     // Command bar: draw `submenu` as a cascading menu that opens on hover
     // ("Export ▸").  Without it the submenu is flattened into a section.
     bool cascade = false;
+    // Command bar, flattened submenu only: put `label` above the section as a caption.
+    bool section_heading = false;
 };
 
 class Menu

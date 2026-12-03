@@ -1,6 +1,7 @@
 #include "ulog_file_panel.hpp"
 
 #include "px4_panel_helpers.hpp"
+#include "px4_timeline.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -207,12 +208,14 @@ void ULogFilePanel::draw_metadata()
     auto& meta = reader_.metadata();
 
     ImGui::Text("ULog Version: %d", meta.version);
-    ImGui::Text("Duration: %.1f sec", meta.duration_sec());
+    // The span of the logged data (last minus first timestamp), not the last timestamp.
+    const auto span = px4_log_time_span(reader_);
+    ImGui::Text("Duration: %.1f sec", span ? span->duration_s() : meta.duration_sec());
     ImGui::Text("Messages: %zu", meta.message_count);
     ImGui::Text("Topics: %zu", reader_.topic_count());
     ImGui::Text("Dropouts: %zu (total %u ms)", meta.dropout_count, meta.total_dropout_ms);
-    ImGui::Text("Start: %.3f s", meta.start_time_sec());
-    ImGui::Text("End: %.3f s", meta.end_time_sec());
+    ImGui::Text("Start: %.3f s", span ? span->first_s : meta.start_time_sec());
+    ImGui::Text("End: %.3f s", span ? span->last_s : meta.end_time_sec());
 
     // Vehicle info from info messages.
     auto sys_name = reader_.info_string("sys_name");

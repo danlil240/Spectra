@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -52,6 +53,28 @@ std::string live_channel_label(std::string_view channel, size_t field_count);
 
 // Selectable label for a live telemetry field, e.g. "roll = 0.1234".
 std::string live_field_label(std::string_view field, double value);
+
+// ---------------------------------------------------------------------------
+// Status bar line
+// ---------------------------------------------------------------------------
+
+// One piece of a status bar line ("Duration: 40.2 s").  Lower `priority` is kept first when the
+// line is too wide.
+struct StatusItem
+{
+    std::string text;
+    int         priority{0};
+};
+
+// Joins `items` (in the order given, with `separator` between them) into the longest line that
+// fits `max_width`, dropping whole items, lowest priority (highest number, then the later one)
+// first, so no item is ever cut mid-word.  `measure` returns the drawn width of a string.  When
+// even the most important item does not fit alone, its middle is replaced by "..." instead.
+// Empty `items` give an empty line.
+std::string fit_status_line(const std::vector<StatusItem>&                  items,
+                            float                                           max_width,
+                            const std::function<float(const std::string&)>& measure,
+                            const std::string&                              separator = "  |  ");
 
 // ---------------------------------------------------------------------------
 // Drag and drop of topics / fields from the ULog and Live panels onto a plot.

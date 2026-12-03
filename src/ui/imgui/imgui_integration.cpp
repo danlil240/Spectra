@@ -725,7 +725,10 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_axis_link_indicators(figure);
     }
     if (is_axes_context_menu_enabled())
+    {
         draw_axes_context_menu(figure);
+        draw_series_rename_popup(figure);
+    }
     if (canvas_visible_)
     {
         draw_topic_drop_target(figure);

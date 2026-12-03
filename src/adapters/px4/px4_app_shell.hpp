@@ -229,6 +229,11 @@ class Px4AppShell
                     spectra::Figure*           figure     = nullptr,
                     int                        axes_index = -1);
 
+    // True for a series the shell created for a plotted field (any figure); false for
+    // timeline bands and event lines and for series it did not create.  The series
+    // context menu (Hide, Rename, Remove) is offered for these only.
+    bool is_field_series(const spectra::Series* s) const;
+
     // Figures with their own px4 plot set (for tests / status display).
     size_t plotted_figure_count() const { return plots_.size(); }
 

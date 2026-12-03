@@ -1,5 +1,7 @@
 #include "px4_panel_helpers.hpp"
 
+#include "core/label_layout.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -117,6 +119,59 @@ FieldKey parse_field_key(std::string_view key)
     if (close != std::string_view::npos)
         std::from_chars(key.data() + open + 1, key.data() + close, idx);
     return {std::string(key.substr(0, open)), idx};
+}
+
+std::string fit_status_line(const std::vector<StatusItem>&                  items,
+                            float                                           max_width,
+                            const std::function<float(const std::string&)>& measure,
+                            const std::string&                              separator)
+{
+    if (items.empty())
+        return {};
+
+    // Most important first; the display order breaks ties.
+    std::vector<size_t> by_priority(items.size());
+    std::iota(by_priority.begin(), by_priority.end(), size_t{0});
+    std::stable_sort(by_priority.begin(),
+                     by_priority.end(),
+                     [&](size_t a, size_t b) { return items[a].priority < items[b].priority; });
+
+    auto join = [&](const std::vector<char>& keep)
+    {
+        std::string line;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            if (!keep[i])
+                continue;
+            if (!line.empty())
+                line += separator;
+            line += items[i].text;
+        }
+        return line;
+    };
+
+    std::vector<char> keep(items.size(), 0);
+    keep[by_priority[0]] = 1;
+    std::string line     = join(keep);
+    if (measure(line) > max_width)
+    {
+        // Not even the first item fits: keep its start and end.
+        return spectra::fit_label_middle(line,
+                                         max_width,
+                                         spectra::LabelFont::Label,
+                                         [&](const std::string& t, spectra::LabelFont)
+                                         { return measure(t); })
+            .text;
+    }
+    for (size_t k = 1; k < by_priority.size(); ++k)
+    {
+        keep[by_priority[k]]  = 1;
+        std::string candidate = join(keep);
+        if (measure(candidate) > max_width)
+            break;   // strict priority: nothing less important is shown instead
+        line = std::move(candidate);
+    }
+    return line;
 }
 
 }   // namespace spectra::adapters::px4

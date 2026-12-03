@@ -102,6 +102,51 @@ Px4BandRect px4_band_rect(double t0, double t1, double y_lo, double y_hi);
 // suffers; the shell then rebuilds it.
 bool px4_band_needs_update(double cur_lo, double cur_hi, double y_lo, double y_hi);
 
+// ---------------------------------------------------------------------------
+// Shared X range of linked subplots
+// ---------------------------------------------------------------------------
+
+// One logged subplot as seen by px4_shared_x_ranges().
+struct Px4SubplotX
+{
+    bool   has_data{false};   // holds at least one sample
+    bool   fitted{false};     // was auto-fitted in this pass (a series was just built)
+    double lo{0.0};           // its X range now
+    double hi{1.0};
+};
+
+struct Px4XRange
+{
+    double lo{0.0};
+    double hi{1.0};
+};
+
+// The X range every linked subplot must show after a pass that auto-fitted some of them.
+// Result [i] is the range to set on subplot i, or nothing when it keeps its own.
+//  - Subplots with data that were not fitted keep the view the user has (first one is the
+//    anchor); fitted subplots and subplots without data take it.
+//  - With no such subplot, the fitted subplots with data share the union of their ranges, and
+//    the subplots without data take it as well.
+//  - Without any subplot holding data nothing changes (an empty plot keeps its range).
+std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4SubplotX>& subplots);
+
+// ---------------------------------------------------------------------------
+// Time span of the logged data
+// ---------------------------------------------------------------------------
+
+struct Px4TimeSpan
+{
+    double first_s{0.0};   // first data timestamp, seconds since boot
+    double last_s{0.0};    // last data timestamp
+    // Length of the logged data (last minus first), never negative.
+    double duration_s() const { return last_s > first_s ? last_s - first_s : 0.0; }
+};
+
+// First and last data timestamp over every topic of `reader`.  A row stamped 0 (not yet timed)
+// is not the first sample of a log, so it is skipped when looking for the first timestamp.
+// Nothing when the reader is closed or holds no data.
+std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader);
+
 // Name of a PX4 vehicle_status.nav_state; "mode N" for an unknown value.
 std::string px4_nav_state_name(int nav_state);
 

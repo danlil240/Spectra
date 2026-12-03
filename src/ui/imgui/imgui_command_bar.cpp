@@ -502,6 +502,20 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
             continue;
         }
 
+        if (item.heading)
+        {
+            ImGui::Indent(pad_x);
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImVec4(colors.text_tertiary.r,
+                                         colors.text_tertiary.g,
+                                         colors.text_tertiary.b,
+                                         1.0f));
+            ImGui::TextUnformatted(item.label.c_str());
+            ImGui::PopStyleColor();
+            ImGui::Unindent(pad_x);
+            continue;
+        }
+
         // Null callback + non-empty label → disabled / grayed-out item.
         // text_tertiary is the theme field for placeholders / disabled text.
         const bool    is_submenu = !item.children.empty();

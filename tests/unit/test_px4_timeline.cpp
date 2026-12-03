@@ -454,3 +454,100 @@ TEST(Px4TimelineTest, BandUpdateTriggers)
     EXPECT_TRUE(px4_band_needs_update(e.lower, e.upper, 4.0, 4.5));      // zoomed way in
     EXPECT_FALSE(px4_band_needs_update(e.lower, e.upper, std::nan(""), 1.0));
 }
+
+// ---------------------------------------------------------------------------
+// Shared X range of linked subplots
+// ---------------------------------------------------------------------------
+
+TEST(Px4TimelineTest, SharedXRangeOfFittedSubplotsIsTheirUnionAndEmptyOnesTakeIt)
+{
+    const std::vector<Px4SubplotX> sp = {
+        {true, true, -26.0, 41.0},   // Altitude, fitted to a wider range
+        {true, true, -1.7, 40.0},    // another logged plot
+        {false, true, 0.0, 1.0},     // an empty plot keeps 0 to 1
+    };
+    const auto out = px4_shared_x_ranges(sp);
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_FALSE(out[0].has_value());   // already on the union
+    for (size_t i = 1; i < out.size(); ++i)
+    {
+        ASSERT_TRUE(out[i].has_value());
+        EXPECT_DOUBLE_EQ(out[i]->lo, -26.0);
+        EXPECT_DOUBLE_EQ(out[i]->hi, 41.0);
+    }
+}
+
+TEST(Px4TimelineTest, SharedXRangeLeavesAlikeSubplotsAlone)
+{
+    const std::vector<Px4SubplotX> sp  = {{true, true, 0.0, 10.0}, {true, true, 0.0, 10.0}};
+    const auto                     out = px4_shared_x_ranges(sp);
+    EXPECT_FALSE(out[0].has_value());
+    EXPECT_FALSE(out[1].has_value());
+}
+
+TEST(Px4TimelineTest, ANewSubplotTakesTheViewOfTheOnesTheUserHasAlready)
+{
+    const std::vector<Px4SubplotX> sp = {
+        {true, false, 2.0, 3.0},    // zoomed by the user, not rebuilt
+        {true, true, 0.0, 40.0},    // just built
+        {false, false, 0.0, 1.0},   // empty
+    };
+    const auto out = px4_shared_x_ranges(sp);
+    EXPECT_FALSE(out[0].has_value());
+    ASSERT_TRUE(out[1].has_value());
+    EXPECT_DOUBLE_EQ(out[1]->lo, 2.0);
+    EXPECT_DOUBLE_EQ(out[1]->hi, 3.0);
+    ASSERT_TRUE(out[2].has_value());
+    EXPECT_DOUBLE_EQ(out[2]->hi, 3.0);
+}
+
+TEST(Px4TimelineTest, SharedXRangeChangesNothingWithoutData)
+{
+    EXPECT_TRUE(px4_shared_x_ranges({}).empty());
+    const std::vector<Px4SubplotX> sp  = {{false, true, 0.0, 1.0}, {false, false, 5.0, 6.0}};
+    const auto                     out = px4_shared_x_ranges(sp);
+    EXPECT_FALSE(out[0].has_value());
+    EXPECT_FALSE(out[1].has_value());
+}
+
+// ---------------------------------------------------------------------------
+// Time span of the logged data
+// ---------------------------------------------------------------------------
+
+TEST(Px4TimelineTest, LogTimeSpanIsLastMinusFirstTimestampNotTheLastTimestamp)
+{
+    TimelineLog log;
+    define_topics(log);
+    log.status(143000000, 2, 1, false);
+    log.other(150000000);
+    log.status(183000000, 2, 1, false);
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(log.write("span")));
+    const auto span = px4_log_time_span(reader);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_NEAR(span->first_s, 143.0, 1e-9);
+    EXPECT_NEAR(span->last_s, 183.0, 1e-9);
+    EXPECT_NEAR(span->duration_s(), 40.0, 1e-9);
+}
+
+TEST(Px4TimelineTest, LogTimeSpanSkipsRowsStampedZero)
+{
+    TimelineLog log;
+    define_topics(log);
+    log.other(0);   // not yet timed
+    log.other(143000000);
+    log.status(183000000, 2, 1, false);
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(log.write("span_zero")));
+    const auto span = px4_log_time_span(reader);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_NEAR(span->duration_s(), 40.0, 1e-9);
+}
+
+TEST(Px4TimelineTest, LogTimeSpanOfAClosedReaderIsEmpty)
+{
+    ULogReader reader;
+    EXPECT_FALSE(px4_log_time_span(reader).has_value());
+}

@@ -194,6 +194,35 @@ TEST(ShellMenuBar, ToImguiMenuItemsFlattensSubmenusAndDisabled)
     EXPECT_TRUE(sub_clicked);
 }
 
+TEST(ShellMenuBar, FlattenedSubmenuWithSectionHeadingStartsWithACaption)
+{
+    MenuAction top;
+    top.label = "Top";
+    MenuAction group;
+    group.label           = "Group";
+    group.section_heading = true;
+    group.submenu.push_back({.label = "One"});
+    group.submenu.push_back({.label = "Two"});
+    MenuAction plain;   // without the flag the label never shows
+    plain.label = "Plain";
+    plain.submenu.push_back({.label = "Three"});
+
+    const auto items = to_imgui_menu_items({top, group, plain});
+    ASSERT_EQ(items.size(), 7u);
+    EXPECT_EQ(items[0].label, "Top");
+    EXPECT_FALSE(items[0].heading);
+    EXPECT_TRUE(items[1].label.empty());
+    EXPECT_EQ(items[2].label, "Group");
+    EXPECT_TRUE(items[2].heading);
+    EXPECT_FALSE(items[2].callback);
+    EXPECT_EQ(items[3].label, "One");
+    EXPECT_FALSE(items[3].heading);
+    EXPECT_EQ(items[4].label, "Two");
+    EXPECT_TRUE(items[5].label.empty());
+    EXPECT_EQ(items[6].label, "Three");
+    EXPECT_FALSE(items[6].heading);
+}
+
 TEST(ShellMenuBar, ToImguiMenuItemsDropsRedundantSeparators)
 {
     MenuAction sep;

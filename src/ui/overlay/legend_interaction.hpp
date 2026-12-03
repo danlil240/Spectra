@@ -98,6 +98,29 @@ class LegendInteraction
     LegendSolo&       solo() { return solo_; }
     const LegendSolo& solo() const { return solo_; }
 
+    // ─── Right-click on a row ───────────────────────────────────────────
+
+    // The legend row right-clicked since the last call (series == nullptr when
+    // none).  Reading it clears it.  The legend never acts on the click itself:
+    // the owner decides what a right-click on an entry opens.
+    struct ContextRequest
+    {
+        Series*   series = nullptr;
+        AxesBase* axes   = nullptr;   // axes whose legend holds the row
+    };
+    ContextRequest take_context_request()
+    {
+        const ContextRequest r = context_request_;
+        context_request_       = {};
+        return r;
+    }
+
+    // Draw long labels cut in the middle ("battery_st...voltage_v") so both the
+    // start and the end of a name stay readable, instead of cutting the end.
+    // Off by default (labels are cut at the end).
+    void set_elide_middle(bool on) { elide_middle_ = on; }
+    bool elide_middle() const { return elide_middle_; }
+
     // ─── Configuration ──────────────────────────────────────────────────
 
     // Enable/disable legend dragging
@@ -223,12 +246,14 @@ class LegendInteraction
     size_t window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh);
 
     // Hover emphasis and double-click solo
-    const Series* hovered_this_frame_ = nullptr;   // set while drawing rows
-    const Series* hovered_series_     = nullptr;   // last complete frame
-    const Series* last_toggled_       = nullptr;   // first click of a possible double-click
-    const Series* suppress_click_     = nullptr;   // second release of a double-click
-    AxesBase*     drawing_axes_       = nullptr;   // axes of the legend being drawn
-    LegendSolo    solo_;
+    const Series*  hovered_this_frame_ = nullptr;   // set while drawing rows
+    const Series*  hovered_series_     = nullptr;   // last complete frame
+    const Series*  last_toggled_       = nullptr;   // first click of a possible double-click
+    const Series*  suppress_click_     = nullptr;   // second release of a double-click
+    AxesBase*      drawing_axes_       = nullptr;   // axes of the legend being drawn
+    LegendSolo     solo_;
+    ContextRequest context_request_;
+    bool           elide_middle_ = false;
 
     // Drag state
     bool   dragging_        = false;

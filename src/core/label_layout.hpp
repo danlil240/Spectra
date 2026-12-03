@@ -87,6 +87,17 @@ FittedLabel fit_label_to_width(const std::string&  text,
                                const LabelWidthFn& measure,
                                std::string_view    ellipsis = "...");
 
+// Fit text into max_width pixels at one font tier by cutting out its middle: the result is
+// a head, `ellipsis` and a tail (UTF-8 codepoint boundaries), with the tail the longer part,
+// because the end of a name ("voltage_v") usually tells series apart better than its start.
+// The longest result that fits is used.  Text that fits is returned unchanged; when not even
+// the ellipsis fits the text is empty.  `measure` is only called with `font`.
+FittedLabel fit_label_middle(const std::string&  text,
+                             float               max_width,
+                             LabelFont           font,
+                             const LabelWidthFn& measure,
+                             std::string_view    ellipsis = "...");
+
 // Axes title over a span of `span_w` pixels, with `reserve_left` kept free for the Y
 // offset annotation: Title size, shrinking smoothly to Label size, then ellipsized.
 FittedLabel fit_axes_title(const std::string&  title,

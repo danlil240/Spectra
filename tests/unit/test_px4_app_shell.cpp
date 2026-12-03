@@ -2126,6 +2126,112 @@ TEST(Px4AppShellTest, CenterPlotsOnKeepsTheXSpan)
     std::remove(path.c_str());
 }
 
+TEST(Px4AppShellTest, OnlyPlottedFieldSeriesAreFieldSeriesNotBandsOrEventLines)
+{
+    const std::string path = write_modes_ulog("modes_field_series");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    EXPECT_FALSE(shell.is_field_series(nullptr));
+    size_t fields = 0;
+    size_t decor  = 0;
+    for (const auto& ax : fig.axes())
+    {
+        ASSERT_NE(ax, nullptr);
+        for (const auto& s : ax->series())
+        {
+            const bool is_decor =
+                dynamic_cast<const spectra::BandSeries*>(s.get()) || s->is_reference_line();
+            EXPECT_EQ(shell.is_field_series(s.get()), !is_decor) << s->label();
+            (is_decor ? decor : fields)++;
+        }
+    }
+    EXPECT_GE(fields, 1u);
+    EXPECT_GE(decor, 5u);   // three bands, two event lines per subplot
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, ARenamedSeriesKeepsItsNameInTheSession)
+{
+    const std::string path = write_modes_ulog("modes_rename_session");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    spectra::Series* renamed = nullptr;
+    for (const auto& s : fig.axes()[0]->series())
+        if (shell.is_field_series(s.get()))
+        {
+            renamed = s.get();
+            break;
+        }
+    ASSERT_NE(renamed, nullptr);
+    renamed->label("my voltage");
+    shell.poll();
+    shell.poll();
+
+    EXPECT_EQ(renamed->label(), "my voltage");
+    const Px4Session session = shell.capture_session();
+    ASSERT_FALSE(session.groups.empty());
+    ASSERT_FALSE(session.groups[0].fields.empty());
+    EXPECT_EQ(session.groups[0].fields[0].label, "my voltage");
+    std::remove(path.c_str());
+}
+
+namespace
+{
+
+// battery_status 1..3 s and vehicle_local_position 1..10 s: the two Auto Plot subplots are
+// fitted to different X ranges unless the shell brings them together.
+std::string write_uneven_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float z");
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_subscription(0, 1, "vehicle_local_position");
+    builder.add_subscription(0, 2, "battery_status");
+    for (uint64_t i = 1; i <= 10; ++i)
+    {
+        const float z = -static_cast<float>(i);
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(&z), sizeof(z));
+        if (i <= 3)
+        {
+            const float bat[2] = {12.0f, 5.0f};
+            builder.add_data(2, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        }
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, LinkedSubplotsShareOneXRangeCoveringAllTheData)
+{
+    const std::string path = write_uneven_ulog("uneven_x");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    ASSERT_GE(fig.axes().size(), 2u);
+    ASSERT_TRUE(shell.link_x());
+    const spectra::AxisLimits first = fig.axes()[0]->x_limits();
+    EXPECT_LE(first.min, 1.0);
+    EXPECT_GE(first.max, 10.0);
+    for (const auto& ax : fig.axes())
+    {
+        EXPECT_DOUBLE_EQ(ax->x_limits().min, first.min);
+        EXPECT_DOUBLE_EQ(ax->x_limits().max, first.max);
+    }
+    std::remove(path.c_str());
+}
+
 // ---------------------------------------------------------------------------
 // Time origin
 // ---------------------------------------------------------------------------

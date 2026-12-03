@@ -168,6 +168,7 @@ add_library(spectra_ros2_adapter
     ros2_bridge.cpp
     topic_discovery.cpp
     message_introspector.cpp
+    cdr_field_decoder.cpp
     generic_subscriber.cpp
     ros_plot_manager.cpp
     ui/topic_list_panel.cpp

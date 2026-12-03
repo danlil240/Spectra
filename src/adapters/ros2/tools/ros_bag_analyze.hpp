@@ -22,6 +22,7 @@ struct BagAnalyzeResult
     std::string error;
     size_t      row_count{0};
     size_t      column_count{0};
+    size_t      skipped_messages{0};   // messages that could not be decoded
 
     explicit operator bool() const { return ok; }
 };

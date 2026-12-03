@@ -10,6 +10,9 @@
 #include <cstring>
 #include <stdexcept>
 
+#include <spectra/logger.hpp>
+
+#include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 #include "ros_plot_manager.hpp"
 #include "subplot_manager.hpp"
@@ -53,11 +56,12 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
         // (Internal close without locking again.)
         reader_.close();
         lookahead_msg_.reset();
-        open_           = false;
-        state_          = PlayerState::Stopped;
-        playhead_sec_   = 0.0;
-        bag_time_ns_    = 0;
-        total_injected_ = 0;
+        open_                  = false;
+        state_                 = PlayerState::Stopped;
+        playhead_sec_          = 0.0;
+        bag_time_ns_           = 0;
+        total_injected_        = 0;
+        total_decode_failures_ = 0;
         activity_bands_.clear();
         band_index_.clear();
         topic_fields_.clear();
@@ -74,9 +78,10 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
     bag_time_ns_ = metadata_.start_time_ns;
     open_        = true;
     last_error_.clear();
-    playhead_sec_   = 0.0;
-    total_injected_ = 0;
-    topic_filter_   = topics;
+    playhead_sec_          = 0.0;
+    total_injected_        = 0;
+    total_decode_failures_ = 0;
+    topic_filter_          = topics;
 
     // Apply topic filter to reader.
     if (!topics.empty())
@@ -102,11 +107,12 @@ void BagPlayer::close()
 
     reader_.close();
     lookahead_msg_.reset();
-    open_           = false;
-    state_          = PlayerState::Stopped;
-    playhead_sec_   = 0.0;
-    bag_time_ns_    = 0;
-    total_injected_ = 0;
+    open_                  = false;
+    state_                 = PlayerState::Stopped;
+    playhead_sec_          = 0.0;
+    bag_time_ns_           = 0;
+    total_injected_        = 0;
+    total_decode_failures_ = 0;
     activity_bands_.clear();
     band_index_.clear();
     topic_fields_.clear();
@@ -485,6 +491,12 @@ uint64_t BagPlayer::total_injected() const noexcept
     return total_injected_;
 }
 
+uint64_t BagPlayer::total_decode_failures() const noexcept
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    return total_decode_failures_;
+}
+
 void BagPlayer::set_subplot_manager(SubplotManager* mgr)
 {
     std::lock_guard<std::mutex> lk(mutex_);
@@ -550,59 +562,59 @@ void BagPlayer::inject_message(const BagMessage& msg)
     if (on_raw_message_)
         pending_events_.push_back([cb = on_raw_message_, m = msg] { cb(m); });
 
-    // Lazy-build cached accessors for this topic's numeric fields.
+    // Nothing consumes decoded values: skip the deserialization.
+    if (!subplot_mgr_ && !on_message_)
+        return;
+
+    // Lazy-build the decoder and the accessors for this topic's numeric fields.
     auto& tf = topic_fields_[msg.topic];
     if (!tf.scanned)
     {
         tf.scanned = true;
 
         auto schema = intr_.introspect(msg.type);
-        if (!schema)
-            return;
-
-        const auto paths = schema->numeric_paths();
-        for (const auto& field_path : paths)
+        if (schema)
         {
-            FieldAccessor acc = intr_.make_accessor(*schema, field_path);
-            if (!acc.valid())
-                continue;
-            // Skip fields that require pointer indirection (dynamic arrays,
-            // strings, etc.) — the accessor would dereference random CDR bytes
-            // as memory addresses, causing a crash.
-            if (acc.requires_deserialized_struct())
-                continue;
-
-            TopicFields::FieldEntry fe;
-            fe.accessor                  = std::move(acc);
-            tf.field_entries[field_path] = std::move(fe);
+            tf.decoder = CdrMessageDecoder::create(msg.type);
+            if (tf.decoder)
+            {
+                for (const auto& field_path : cdr_decodable_paths(*schema))
+                {
+                    FieldAccessor acc = intr_.make_accessor(*schema, field_path);
+                    if (!acc.valid())
+                        continue;
+                    tf.paths.push_back(field_path);
+                    tf.accessors.push_back(std::move(acc));
+                }
+                tf.values.assign(tf.accessors.size(), 0.0);
+            }
         }
     }
 
-    if (tf.field_entries.empty())
-        return;
-
 #ifdef SPECTRA_ROS2_BAG
-    // CDR format: 4-byte header followed by the serialized struct.
-    if (msg.serialized_data.size() < 4)
+    if (!tf.decoder)
+    {
+        note_decode_failure(tf, msg.topic, "no type support for '" + msg.type + "'");
+        return;
+    }
+    if (tf.accessors.empty())
         return;
 
-    const uint8_t* cdr_body      = msg.serialized_data.data() + 4;
-    const size_t   cdr_body_size = msg.serialized_data.size() - 4;
+    // The serialized bytes (CDR header included) go through the type support
+    // into a real message object; values are read from that object.
+    if (!decode_cdr_fields(*tf.decoder, msg.serialized_data, tf.accessors, tf.values))
+    {
+        note_decode_failure(tf, msg.topic, "truncated or malformed message");
+        return;
+    }
 
     const double bag_time_sec = static_cast<double>(msg.timestamp_ns) * 1e-9
                                 - static_cast<double>(metadata_.start_time_ns) * 1e-9;
 
-    for (auto& [field_path, fe] : tf.field_entries)
+    for (size_t fi = 0; fi < tf.paths.size(); ++fi)
     {
-        const auto& acc = fe.accessor;
-
-        // Bounds-check: ensure the CDR body is large enough for the leaf.
-        const size_t total_offset = acc.flat_byte_offset();
-        const size_t leaf_sz      = acc.leaf_size();
-        if (leaf_sz == 0 || total_offset + leaf_sz > cdr_body_size)
-            continue;
-
-        const double value = acc.extract_double(static_cast<const void*>(cdr_body));
+        const std::string& field_path = tf.paths[fi];
+        const double       value      = tf.values[fi];
         if (std::isnan(value))
             continue;
 
@@ -648,6 +660,23 @@ void BagPlayer::inject_message(const BagMessage& msg)
                                       { cb(topic, bag_time_sec, value); });
     }
 #endif   // SPECTRA_ROS2_BAG
+}
+
+void BagPlayer::note_decode_failure(TopicFields&       tf,
+                                    const std::string& topic,
+                                    const std::string& reason)
+{
+    // Called with mutex_ already held.
+    ++tf.decode_failures;
+    ++total_decode_failures_;
+    if (!tf.failure_reported)
+    {
+        tf.failure_reported = true;
+        SPECTRA_LOG_WARN("ros",
+                         "bag topic '{}': skipping messages that cannot be decoded ({})",
+                         topic,
+                         reason);
+    }
 }
 
 // ---------------------------------------------------------------------------

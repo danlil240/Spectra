@@ -40,6 +40,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -47,6 +48,7 @@
 #include <vector>
 
 #include "bag_reader.hpp"
+#include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 
 // Forward declarations — avoids pulling ROS2 / Spectra render headers here.
@@ -289,6 +291,11 @@ class BagPlayer
     // Total messages injected since the last open() or seek_begin().
     uint64_t total_injected() const noexcept;
 
+    // Messages skipped because their bytes could not be decoded (truncated,
+    // malformed, or a type without type support) since the last open().
+    // Each topic logs the first failure once.
+    uint64_t total_decode_failures() const noexcept;
+
     // Optional: attach a SubplotManager so bag data is injected into
     // the rendered subplots rather than into standalone PlotManager figures.
     void set_subplot_manager(SubplotManager* mgr);
@@ -304,6 +311,10 @@ class BagPlayer
 
     // Inject a single BagMessage via MessageIntrospector → RosPlotManager.
     void inject_message(const BagMessage& msg);
+
+    struct TopicFields;
+    // Count a skipped message; the first one per topic is logged.
+    void note_decode_failure(TopicFields& tf, const std::string& topic, const std::string& reason);
 
     // Build activity bands from a quick metadata scan (or a full sequential
     // pass when the bag stores no per-topic timing metadata).
@@ -373,6 +384,7 @@ class BagPlayer
 
     // Statistics.
     uint64_t total_injected_{0};
+    uint64_t total_decode_failures_{0};
 
     // Lookahead: cached message read past the time window.
     // Avoids expensive seek-back (rosbag2 reopens the DB on seek).
@@ -390,18 +402,19 @@ class BagPlayer
     // Topic filter applied to the reader.
     std::vector<std::string> topic_filter_;
 
-    // Cached field extractor IDs per topic (built on first message of each topic).
-    // topic → vector of (field_path, extractor_id_placeholder)
-    // We call intr_ to get numeric fields and inject all of them.
+    // Per-topic decode state, built on the first message of each topic.  The
+    // decoder owns one message object that is reused for every message.
     struct TopicFields
     {
         bool scanned{false};
-        // field_path → accessor (cached per topic)
-        struct FieldEntry
-        {
-            FieldAccessor accessor;
-        };
-        std::unordered_map<std::string, FieldEntry> field_entries;
+
+        std::unique_ptr<CdrMessageDecoder> decoder;
+        std::vector<std::string>           paths;       // numeric field paths
+        std::vector<FieldAccessor>         accessors;   // same order as paths
+        std::vector<double>                values;      // scratch, same order
+
+        uint64_t decode_failures{0};   // messages skipped (truncated, bad type)
+        bool     failure_reported{false};
     };
     std::unordered_map<std::string, TopicFields> topic_fields_;
 };

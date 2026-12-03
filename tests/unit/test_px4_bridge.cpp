@@ -527,6 +527,32 @@ TEST(Px4BridgeLink, TimeBaseStartsNearZeroAndDoesNotShift)
     }
 }
 
+TEST(Px4BridgeLink, ReconnectKeepsTimeContinuous)
+{
+    double    now = 100.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_session();   // first connection takes the origin (100)
+    bridge.begin_listening();
+
+    now = 110.0;
+    feed(bridge, attitude_frame(5000, 0.0f, 1));
+    const auto before = bridge.channel_latest("ATTITUDE");
+    ASSERT_TRUE(before.has_value());
+    EXPECT_NEAR(before->time_s, 10.0, 1e-9);
+
+    // Disconnect, reconnect later; the vehicle rebooted (its clock restarted).
+    now = 130.0;
+    bridge.begin_session();
+    bridge.begin_listening();
+    now = 131.0;
+    feed(bridge, attitude_frame(200, 1.0f, 1));
+    const auto after = bridge.channel_latest("ATTITUDE");
+    ASSERT_TRUE(after.has_value());
+    EXPECT_NEAR(after->time_s, 31.0, 1e-9);   // continues, does not restart near 0
+    EXPECT_GT(after->time_s, before->time_s);
+}
+
 TEST(Px4BridgeLink, MessagesWithoutTimeUseReceiveTimeSinceOrigin)
 {
     double    now = 10.0;

@@ -1013,11 +1013,24 @@ Px4Session Px4AppShell::capture_session() const
         out.ylabel = g.ylabel;
         for (const auto& f : g.fields)
             out.fields.push_back(key_only(f));
+        // Live fields still waiting for a bridge rejoin the subplot they came from.
+        for (const auto& p : pending_live_)
+            if (g.id != 0 && p.id == g.id)
+                for (const auto& f : p.fields)
+                    out.fields.push_back(key_only(f));
         s.groups.push_back(std::move(out));
     }
-    // Live fields still waiting for a bridge stay in the session.
-    for (const auto& g : pending_live_)
-        s.groups.push_back(g);
+    // Deferred live fields of a subplot that has no log part stay in the session.
+    for (const auto& p : pending_live_)
+    {
+        const bool joined =
+            p.id != 0
+            && std::any_of(active_plots().groups.begin(),
+                           active_plots().groups.end(),
+                           [&](const SubplotGroup& g) { return g.id == p.id; });
+        if (!joined)
+            s.groups.push_back(p);
+    }
     return s;
 }
 
@@ -1143,6 +1156,7 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
         SubplotGroup live_group;
         live_group.title  = src.title;
         live_group.ylabel = src.ylabel;
+        const uint64_t gid = next_group_id_++;
 
         for (const auto& f : src.fields)
         {
@@ -1184,6 +1198,11 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
             group.fields.push_back(std::move(apf));
             ++result.applied;
         }
+        if (!live_group.fields.empty() && !group.fields.empty())
+        {
+            group.id      = gid;
+            live_group.id = gid;
+        }
         if (!group.fields.empty())
             fp.groups.push_back(std::move(group));
         if (!live_group.fields.empty())
@@ -1214,8 +1233,24 @@ void Px4AppShell::restore_pending_live()
             fp.mgr.add_live_field(f.topic, f.key().path());
             group.fields.push_back(std::move(f));
         }
-        if (!group.fields.empty())
+        if (group.fields.empty())
+            continue;
+        // Back into the subplot this group was split from, when it is still there.
+        auto home = src.id == 0 ? fp.groups.end()
+                                : std::find_if(fp.groups.begin(),
+                                               fp.groups.end(),
+                                               [&](const SubplotGroup& g) { return g.id == src.id; });
+        if (home != fp.groups.end())
+        {
+            for (auto& f : group.fields)
+                home->fields.push_back(std::move(f));
+            home->style_dirty = true;
+        }
+        else
+        {
+            group.id = 0;
             fp.groups.push_back(std::move(group));
+        }
     }
     pending_live_.clear();
     sync_figure(fp, true);

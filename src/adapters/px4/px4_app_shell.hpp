@@ -139,6 +139,10 @@ struct AutoPlotField
 
 struct SubplotGroup
 {
+    // Identity of a group that was split while its live fields wait for a
+    // bridge: the log part and the deferred live part share it, so the live
+    // fields rejoin the same subplot.  0 = none.
+    uint64_t                   id{0};
     std::string                title;
     std::string                ylabel;
     std::vector<AutoPlotField> fields;
@@ -548,6 +552,7 @@ class Px4AppShell
     // live fields wait in pending_live_ for a connected bridge.
     std::optional<std::vector<SubplotGroup>> pending_layout_;
     std::vector<SubplotGroup>                pending_live_;
+    uint64_t                                 next_group_id_{1};
     LayoutResult                             last_layout_;
     std::string                              last_session_error_;
     std::string                              last_file_;     // the log open now, for the session

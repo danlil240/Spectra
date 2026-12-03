@@ -35,6 +35,7 @@ bool BagReader::open(const std::string& bag_path)
     // Close any previously open bag.
     close();
     last_error_.clear();
+    ++open_count_;
 
     if (bag_path.empty())
     {
@@ -205,6 +206,7 @@ bool BagReader::read_next(BagMessage& msg)
         }
 
         current_ts_ns_ = msg.timestamp_ns;
+        ++messages_read_;
         return true;
     }
     catch (const std::exception& ex)

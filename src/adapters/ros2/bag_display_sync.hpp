@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,22 +22,62 @@ class BagDisplaySync
    public:
     BagDisplaySync() = default;
 
+    // Opens the bag and reads its metadata only; no message is read until the
+    // first sync_to_playhead() that needs one.
     bool        open(const std::string& bag_path);
     void        close();
     bool        is_open() const noexcept { return open_; }
     std::string bag_path() const { return bag_path_; }
 
-    // Replay messages with bag_time <= playhead_sec into tf_buffer and displays.
+    // Feed messages with bag_time <= playhead_sec into tf_buffer and the
+    // enabled displays.
+    //   - Playhead moved forward: only (previous playhead, playhead] is read.
+    //   - Playhead moved backward, or the set of enabled displays changed:
+    //     the TF buffer and the displays are reset and the bag is read from
+    //     the start up to the playhead.
+    //   - Playhead unchanged: nothing happens.
+    //   - No enabled display and tf_consumer == false: nothing happens and the
+    //     sync state is left as it was.
+    // The reader only reads /tf and the topics of enabled displays. /tf_static
+    // is read once per open() and re-applied after every reset.
     void sync_to_playhead(double                      playhead_sec,
                           int64_t                     bag_start_time_ns,
                           TfBuffer&                   tf_buffer,
-                          std::vector<DisplayPlugin*> displays);
+                          std::vector<DisplayPlugin*> displays,
+                          bool                        tf_consumer = true);
+
+    // Clear the TF buffer and the displays and make the next sync start from
+    // the beginning of the bag. Does not touch the reader.
+    void reset_playback_state(TfBuffer& tf_buffer, std::vector<DisplayPlugin*>& displays);
+
+    // Counters (tests and diagnostics).
+    // Messages read from the bag by sync_to_playhead() (the /tf_static read is
+    // counted separately).
+    uint64_t sync_messages_read() const noexcept { return sync_messages_read_; }
+    // Messages read by the one-time filtered /tf_static read.
+    uint64_t static_messages_read() const noexcept { return static_messages_read_; }
+    // Times the bag file was opened by this object since construction.
+    uint64_t reader_open_count() const noexcept { return reader_.open_count(); }
+    // Resets from the start of the bag (backward seek or changed display set).
+    uint64_t resync_count() const noexcept { return resync_count_; }
+    // Static transforms currently cached.
+    size_t static_transform_count() const noexcept { return static_tf_cache_.size(); }
 
    private:
-    void reset_playback_state(TfBuffer& tf_buffer, std::vector<DisplayPlugin*>& displays);
+    struct SyncKey
+    {
+        std::vector<const DisplayPlugin*> displays;   // enabled displays, sorted
+        std::vector<std::string>          topics;     // reader filter, sorted
+
+        bool operator==(const SyncKey& other) const
+        {
+            return displays == other.displays && topics == other.topics;
+        }
+    };
+
+    void load_static_transforms();
+    void restart_from_beginning(TfBuffer& tf_buffer, std::vector<DisplayPlugin*>& displays);
     void process_message(const BagMessage&            msg,
-                         double                       bag_start_ns,
-                         double                       playhead_sec,
                          TfBuffer&                    tf_buffer,
                          std::vector<DisplayPlugin*>& displays);
 
@@ -44,7 +85,18 @@ class BagDisplaySync
     bool                        open_{false};
     std::string                 bag_path_;
     std::vector<TransformStamp> static_tf_cache_;
-    double                      last_playhead_sec_{-1.0};
+    bool                        static_loaded_{false};
+
+    // Where the feed stands. synced_ is false until the first read after open()
+    // or reset; last_playhead_sec_ is the playhead the displays reflect.
+    bool                      synced_{false};
+    SyncKey                   key_;
+    double                    last_playhead_sec_{0.0};
+    std::optional<BagMessage> lookahead_;
+
+    uint64_t sync_messages_read_{0};
+    uint64_t static_messages_read_{0};
+    uint64_t resync_count_{0};
 };
 
 }   // namespace spectra::adapters::ros2

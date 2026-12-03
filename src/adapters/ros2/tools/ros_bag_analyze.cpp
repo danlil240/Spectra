@@ -2,14 +2,18 @@
 
 #include "bag_field_spec.hpp"
 #include "bag_reader.hpp"
+#include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <unordered_map>
+
+#include <spectra/logger.hpp>
 
 namespace spectra::adapters::ros2
 {
@@ -25,36 +29,22 @@ struct SeriesColumn
     std::vector<std::pair<double, double>> samples;   // bag_time_sec, value
 };
 
+// All columns that read the same topic share one decoder, so each message is
+// deserialized once.
+struct TopicDecode
+{
+    std::unique_ptr<CdrMessageDecoder> decoder;
+    std::vector<size_t>                column_index;   // into the columns vector
+    std::vector<FieldAccessor>         accessors;      // same order as column_index
+    std::vector<double>                values;
+    size_t                             skipped{0};
+};
+
 BagAnalyzeResult fail(const std::string& msg)
 {
     BagAnalyzeResult r;
     r.error = msg;
     return r;
-}
-
-bool extract_bag_value(const BagMessage&   msg,
-                       const SeriesColumn& col,
-                       double              bag_start_ns,
-                       double&             bag_time_sec,
-                       double&             value)
-{
-    if (msg.serialized_data.size() < 4 || !col.accessor.valid())
-        return false;
-
-    const uint8_t* cdr_body      = msg.serialized_data.data() + 4;
-    const size_t   cdr_body_size = msg.serialized_data.size() - 4;
-    const size_t   total_offset  = col.accessor.flat_byte_offset();
-    const size_t   leaf_sz       = col.accessor.leaf_size();
-    if (leaf_sz == 0 || total_offset + leaf_sz > cdr_body_size)
-        return false;
-
-    value = col.accessor.extract_double(static_cast<const void*>(cdr_body));
-    if (std::isnan(value))
-        return false;
-
-    bag_time_sec =
-        static_cast<double>(msg.timestamp_ns - static_cast<int64_t>(bag_start_ns)) * 1e-9;
-    return true;
 }
 
 }   // namespace
@@ -80,8 +70,9 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
     for (const auto& t : reader.topics())
         bag_topics.push_back(t.name);
 
-    MessageIntrospector       intr;
-    std::vector<SeriesColumn> columns;
+    MessageIntrospector                          intr;
+    std::vector<SeriesColumn>                    columns;
+    std::unordered_map<std::string, TopicDecode> groups;
     columns.reserve(config.fields.size());
 
     for (const auto& token : config.fields)
@@ -102,8 +93,21 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
         if (!acc.valid())
             return fail("field not found: " + spec.column_name);
 
-        if (acc.requires_deserialized_struct())
-            return fail("field requires full deserialization: " + spec.column_name);
+        // Boolean sequences are stored as std::vector<bool>, which the accessor
+        // cannot read; the player and the series loader leave them out as well.
+        const auto decodable = cdr_decodable_paths(*schema);
+        if (std::find(decodable.begin(), decodable.end(), spec.field_path) == decodable.end())
+            return fail("field cannot be exported (boolean sequence): " + spec.column_name);
+
+        auto& group = groups[spec.topic];
+        if (!group.decoder)
+        {
+            group.decoder = CdrMessageDecoder::create(topic_info->type);
+            if (!group.decoder)
+                return fail("no type support for " + spec.topic + ": " + topic_info->type);
+        }
+        group.column_index.push_back(columns.size());
+        group.accessors.push_back(acc);
 
         SeriesColumn col;
         col.spec     = spec;
@@ -111,23 +115,38 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
         col.accessor = std::move(acc);
         columns.push_back(std::move(col));
     }
+    for (auto& entry : groups)
+        entry.second.values.assign(entry.second.accessors.size(), 0.0);
 
-    const double bag_start_ns = static_cast<double>(reader.metadata().start_time_ns);
+    const double bag_start_ns     = static_cast<double>(reader.metadata().start_time_ns);
+    size_t       skipped_messages = 0;
 
     BagMessage msg;
     while (reader.read_next(msg))
     {
-        for (auto& col : columns)
+        auto it = groups.find(msg.topic);
+        if (it == groups.end())
+            continue;
+        TopicDecode& group = it->second;
+
+        // One deserialization per message; every column of the topic reads it.
+        if (!decode_cdr_fields(*group.decoder, msg.serialized_data, group.accessors, group.values))
         {
-            if (msg.topic != col.spec.topic)
-                continue;
+            if (group.skipped++ == 0)
+                SPECTRA_LOG_WARN("ros",
+                                 "bag topic '{}': skipping messages that cannot be decoded",
+                                 msg.topic);
+            ++skipped_messages;
+            continue;
+        }
 
-            double bag_time_sec = 0.0;
-            double value        = 0.0;
-            if (!extract_bag_value(msg, col, bag_start_ns, bag_time_sec, value))
+        const double bag_time_sec =
+            static_cast<double>(msg.timestamp_ns - static_cast<int64_t>(bag_start_ns)) * 1e-9;
+        for (size_t i = 0; i < group.column_index.size(); ++i)
+        {
+            if (std::isnan(group.values[i]))
                 continue;
-
-            col.samples.emplace_back(bag_time_sec, value);
+            columns[group.column_index[i]].samples.emplace_back(bag_time_sec, group.values[i]);
         }
     }
 
@@ -190,9 +209,10 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
     }
 
     BagAnalyzeResult result;
-    result.ok           = true;
-    result.row_count    = rows_written;
-    result.column_count = columns.size();
+    result.ok               = true;
+    result.row_count        = rows_written;
+    result.column_count     = columns.size();
+    result.skipped_messages = skipped_messages;
     return result;
 #endif
 }

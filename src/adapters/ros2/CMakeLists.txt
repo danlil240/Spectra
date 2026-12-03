@@ -168,6 +168,7 @@ add_library(spectra_ros2_adapter
     ros2_bridge.cpp
     topic_discovery.cpp
     message_introspector.cpp
+    cdr_field_decoder.cpp
     generic_subscriber.cpp
     ros_plot_manager.cpp
     ui/topic_list_panel.cpp
@@ -217,6 +218,7 @@ add_library(spectra_ros2_adapter
     bag_player.cpp
     bag_field_spec.cpp
     bag_display_sync.cpp
+    bag_series_loader.cpp
     tools/ros_bag_analyze.cpp
     ui/bag_playback_panel.cpp
     ui/param_editor_panel.cpp

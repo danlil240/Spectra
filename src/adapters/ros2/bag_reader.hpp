@@ -219,6 +219,16 @@ class BagReader
     // Clear the last error.
     void clear_error() noexcept;
 
+    // ------------------------------------------------------------------
+    // Counters (cheap, for tests and diagnostics)
+    // ------------------------------------------------------------------
+
+    // Number of open() calls on this reader, successful or not.
+    uint64_t open_count() const noexcept { return open_count_; }
+
+    // Number of messages returned by read_next() since construction.
+    uint64_t messages_read() const noexcept { return messages_read_; }
+
    private:
     // Build BagMetadata from the reader's bag metadata after open.
     void build_metadata();
@@ -236,6 +246,8 @@ class BagReader
     bool                                 open_{false};
     bool                                 filter_applied_{false};
     std::string                          last_error_;
+    uint64_t                             open_count_{0};
+    uint64_t                             messages_read_{0};
 
     // Type lookup: topic_name → type string (populated in build_metadata).
     std::unordered_map<std::string, std::string> topic_type_map_;
@@ -311,6 +323,8 @@ class BagReader
     double                           progress() const noexcept { return 0.0; }
     const std::string&               last_error() const noexcept { return err_; }
     void                             clear_error() noexcept { err_.clear(); }
+    uint64_t                         open_count() const noexcept { return 0; }
+    uint64_t                         messages_read() const noexcept { return 0; }
 
    private:
     BagMetadata              meta_;

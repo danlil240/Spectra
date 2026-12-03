@@ -536,13 +536,14 @@ void MessageIntrospector::build_fields(const rosidl_message_type_support_t* ts,
         const auto& m = members->members_[i];
 
         FieldDescriptor fd;
-        fd.name             = m.name_;
-        fd.full_path        = path_prefix.empty() ? m.name_ : (path_prefix + "." + m.name_);
-        fd.type             = from_rosidl_type(m.type_id_);
-        fd.type_id          = m.type_id_;
-        fd.offset           = m.offset_;
-        fd.is_array         = m.is_array_;
-        fd.is_dynamic_array = m.is_array_ && m.array_size_ == 0;
+        fd.name      = m.name_;
+        fd.full_path = path_prefix.empty() ? m.name_ : (path_prefix + "." + m.name_);
+        fd.type      = from_rosidl_type(m.type_id_);
+        fd.type_id   = m.type_id_;
+        fd.offset    = m.offset_;
+        fd.is_array  = m.is_array_;
+        // Unbounded and bounded sequences are both stored as std::vector.
+        fd.is_dynamic_array = m.is_array_ && (m.array_size_ == 0 || m.is_upper_bound_);
         fd.array_size       = m.is_array_ ? m.array_size_ : 0u;
 
         if (m.type_id_ == ROS_TYPE_MESSAGE && m.members_ != nullptr)

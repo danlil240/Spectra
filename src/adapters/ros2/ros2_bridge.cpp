@@ -75,6 +75,9 @@ bool Ros2Bridge::start_spin()
         return false;
 
     stop_requested_.store(false, std::memory_order_release);
+    // Spinning before the thread exists, so a caller that subscribes right after
+    // start_spin() returns never sees a bridge that is not ready yet.
+    set_state(BridgeState::Spinning);
     spin_thread_ = std::thread(&Ros2Bridge::spin_thread_func, this);
     return true;
 }
@@ -149,8 +152,6 @@ void Ros2Bridge::shutdown()
 
 void Ros2Bridge::spin_thread_func()
 {
-    set_state(BridgeState::Spinning);
-
     while (rclcpp::ok() && !stop_requested_.load(std::memory_order_acquire))
     {
         executor_->spin_once(std::chrono::milliseconds(10));

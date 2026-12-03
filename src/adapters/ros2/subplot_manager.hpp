@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <utility>
 #include <string>
 #include <vector>
@@ -97,6 +98,12 @@ class SeriesTransform
 
     // Append one sample, presented through the current scale and offset.
     void append(spectra::LineSeries& series, float x, double raw);
+
+    // Replace the whole series with `x` and `raw_y` (their common length),
+    // presenting y through the current scale and offset.
+    void assign_data(spectra::LineSeries&    series,
+                     std::span<const double> x,
+                     std::span<const double> raw_y);
 
     // Change the setting and rewrite the samples already in `series` so that
     // they follow it.  Returns false, and changes nothing, for a scale that is
@@ -488,6 +495,39 @@ class SubplotManager
     double slot_stamp_skew_s(int slot) const;
 
     // -----------------------------------------------------------------
+    // Bag mode (render thread)
+    //
+    // A bag is complete data, so while one is open the plots show whole series
+    // that are filled once (apply_bag_series()) instead of growing with the
+    // clock: no live subscription is created or kept, pruning and the scrolling
+    // window are off, and X is bag time in seconds from the bag start.
+    // Entering or leaving the mode empties every plot, because its data was in
+    // the other time domain; leaving it re-creates the live subscriptions.
+    // -----------------------------------------------------------------
+
+    // Called (render thread) when a series is added to a plot while bag mode is
+    // on, and when such a plot changes its time source.  The listener loads the
+    // series from the bag and hands it to apply_bag_series().
+    using BagSeriesCallback = std::function<void(int                slot,
+                                                 const std::string& topic,
+                                                 const std::string& field_path,
+                                                 TimeSource         time_source)>;
+    void set_on_bag_series(BagSeriesCallback cb) { on_bag_series_ = std::move(cb); }
+
+    void set_bag_mode(bool enabled);
+    bool bag_mode() const { return bag_mode_; }
+
+    // Fill every time-series series showing (topic, field_path) on a plot whose
+    // time source is `time_source` with the full bag series: `x` in seconds from
+    // the bag start and raw `y` (the series' scale and offset are applied).
+    // Returns how many series were filled; 0 outside bag mode.
+    int apply_bag_series(const std::string&      topic,
+                         const std::string&      field_path,
+                         TimeSource              time_source,
+                         std::span<const double> x,
+                         std::span<const double> y);
+
+    // -----------------------------------------------------------------
     // Subplot context menu helpers (ImGui, render-thread only)
     // -----------------------------------------------------------------
 
@@ -565,6 +605,13 @@ class SubplotManager
         std::string y_field_path;
         size_t      buffer_depth{10000};
 
+        // Bag mode, custom axes: the X and Y fields arrive as two loaded series
+        // and are paired here once both are in.
+        std::vector<double> bag_custom_x;
+        std::vector<double> bag_custom_y;
+        bool                bag_custom_has_x{false};
+        bool                bag_custom_has_y{false};
+
         // Multi-series support: additional series in this slot.
         std::vector<std::unique_ptr<SeriesEntry>> extra_series;
 
@@ -622,6 +669,22 @@ class SubplotManager
 
     void apply_slot_presented_buffer(SlotEntry& se);
 
+    // Live subscriptions are created only outside bag mode, with a working node.
+    bool live_enabled() const;
+
+    // Start the live subscription of an extra series (shared with the primary
+    // one when topic and type match).  Returns false when it could not start.
+    bool start_live_extra(SlotEntry& se, SeriesEntry& entry, size_t buffer_depth);
+
+    // Stop and drop every live subscription of a slot (primary and extra).
+    void stop_live_subscriptions(SlotEntry& se);
+
+    // Create the live subscriptions of a slot again (leaving bag mode).
+    void restart_live_subscriptions(SlotEntry& se);
+
+    // Tell the bag listener a series was added to / changed on a slot.
+    void notify_bag_series(const SlotEntry& se, const std::string& topic, const std::string& field);
+
     void reset_slot_axis_config(SlotEntry& se);
 
     // Take the next data-palette slot (auto colour that follows the theme).
@@ -676,6 +739,7 @@ class SubplotManager
     double                  prune_buffer_s_         = DEFAULT_PRUNE_BUFFER_S;
     bool                    pruning_enabled_        = true;
     bool                    x_links_enabled_        = true;
+    bool                    bag_mode_               = false;   // see set_bag_mode()
     bool                    plot_theme_applied_     = false;   // apply_plot_theme() has run
     // Scale and offset the next add_plot() gives its new series (move_series()).
     std::optional<std::pair<double, double>> initial_transform_;
@@ -686,7 +750,8 @@ class SubplotManager
     bool                  has_shared_origin_{false};
     std::optional<double> explicit_now_s_;
 
-    OnDataCallback on_data_cb_;
+    OnDataCallback    on_data_cb_;
+    BagSeriesCallback on_bag_series_;
 
     TopicDiscovery* discovery_{nullptr};
 };

@@ -4,8 +4,9 @@
 //
 // Uses rosidl_typesupport_introspection_cpp to build a MessageSchema tree from
 // any ROS2 message type at runtime (no codegen required).  A FieldAccessor then
-// extracts numeric values from the raw serialized CDR bytes using the offsets
-// recorded in the schema.
+// extracts numeric values from a deserialized (in-memory) message using the
+// offsets recorded in the schema.  Serialized CDR bytes are never read at
+// those offsets; see cdr_field_decoder.hpp for decoding bag messages.
 //
 // Typical usage:
 //   MessageIntrospector intr;
@@ -143,32 +144,8 @@ class FieldAccessor
     bool     is_dynamic_array() const { return is_dynamic_array_; }
     uint32_t array_size() const { return array_size_; }
 
-    // Returns true if the accessor path passes through a dynamic indirection
-    // (std::vector or std::string).  Such accessors cannot safely operate on
-    // raw CDR bytes — they require a fully deserialized in-memory struct.
-    bool requires_deserialized_struct() const
-    {
-        for (const auto& s : steps_)
-        {
-            if (s.is_dynamic)
-                return true;
-        }
-        return is_dynamic_array_;
-    }
-
     // Byte offset of the leaf field within its parent struct.
     size_t leaf_offset() const { return leaf_offset_; }
-
-    // Total byte offset from the beginning of the message struct to the
-    // leaf field, assuming no dynamic indirections.  Only meaningful when
-    // requires_deserialized_struct() is false.
-    size_t flat_byte_offset() const
-    {
-        size_t total = 0;
-        for (const auto& s : steps_)
-            total += s.offset;
-        return total + leaf_offset_;
-    }
 
     // Size in bytes of the leaf scalar type (0 if unknown).
     size_t leaf_size() const

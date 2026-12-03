@@ -1,8 +1,15 @@
 #include "ros_app_shell.hpp"
 
-#ifdef SPECTRA_USE_IMGUI
-    #include <imgui.h>
-#endif
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "ui/bag_info_panel.hpp"
+#include "ui/bag_playback_panel.hpp"
+#include "ui/tf_tree_panel.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -49,6 +56,8 @@ void RosAppShell::on_bag_opened(const std::string& path)
     if (subplot_mgr_)
     {
         subplot_mgr_->set_shared_time_origin(0.0);
+        // Whole series from the bag: no live subscriptions, no scrolling window.
+        begin_bag_plots();
         subplot_mgr_->resume_all_scroll();
         subplot_mgr_->set_now(0.0);
     }
@@ -79,7 +88,256 @@ void RosAppShell::on_bag_closed()
         topic_echo_->set_bag_echo_mode(false);
 
     if (bag_display_sync_)
+    {
         bag_display_sync_->close();
+
+        // Drop what the bag put into the TF buffer and the displays.
+        if (tf_tree_panel_)
+        {
+            std::vector<DisplayPlugin*> display_ptrs;
+            display_ptrs.reserve(displays_.size());
+            for (auto& display : displays_)
+            {
+                if (display)
+                    display_ptrs.push_back(display.get());
+            }
+            bag_display_sync_->reset_playback_state(tf_tree_panel_->buffer(), display_ptrs);
+        }
+    }
+
+    // Plot X values are seconds from the shared origin: bag-relative while a
+    // bag is open, so the plotted data goes and live time starts a new origin.
+    if (subplot_mgr_)
+    {
+        for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+            subplot_mgr_->clear_slot_data(s);
+        const double now_s = bridge_ ? bridge_->now_seconds() : 0.0;
+        subplot_mgr_->set_shared_time_origin(now_s);
+        // Live subscriptions come back, under the new origin, with the scrolling window.
+        subplot_mgr_->set_bag_mode(false);
+        subplot_mgr_->set_now(now_s);
+        subplot_mgr_->resume_all_scroll();
+    }
+}
+
+void RosAppShell::begin_bag_plots()
+{
+    if (!subplot_mgr_ || !intr_)
+        return;
+
+    if (!bag_loader_)
+        bag_loader_ = std::make_unique<BagSeriesLoader>(*intr_);
+    bag_loader_->cancel();
+
+    // A field added while the bag is open loads just that field.
+    subplot_mgr_->set_on_bag_series(
+        [this](int /*slot*/, const std::string& topic, const std::string& field, TimeSource source)
+        {
+            std::vector<BagSeriesRequest> one;
+            one.push_back(BagSeriesRequest{topic, field, source});
+            queue_bag_series(std::move(one));
+        });
+    subplot_mgr_->set_bag_mode(true);
+    queue_bag_series(plotted_bag_series());
+}
+
+std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
+{
+    std::vector<BagSeriesRequest> requests;
+    if (!subplot_mgr_)
+        return requests;
+
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(s);
+        if (!se || !se->active())
+            continue;
+        if (se->axis_mode == AxisMode::CustomAxes)
+        {
+            // An XY plot needs both of its fields; they are paired when they arrive.
+            if (!se->series || se->topic.empty() || se->y_field_path.empty())
+                continue;
+            requests.push_back(BagSeriesRequest{se->topic, se->y_field_path, se->time_source});
+            if (se->x_field_path != AXIS_SOURCE_TIME && se->x_field_path != se->y_field_path)
+                requests.push_back(BagSeriesRequest{se->topic, se->x_field_path, se->time_source});
+            continue;
+        }
+        if (se->series && !se->topic.empty())
+            requests.push_back(BagSeriesRequest{se->topic, se->field_path, se->time_source});
+        for (const auto& extra : se->extra_series)
+        {
+            if (!extra->series)
+                continue;
+            requests.push_back(BagSeriesRequest{extra->topic, extra->field_path, se->time_source});
+        }
+    }
+    return requests;
+}
+
+void RosAppShell::queue_bag_series(std::vector<BagSeriesRequest> requests)
+{
+    if (!bag_loader_ || !bag_player_ || !bag_player_->is_open())
+        return;
+    bag_loader_->request(bag_player_->bag_path(), std::move(requests));
+}
+
+void RosAppShell::poll_bag_series()
+{
+    if (!bag_loader_ || !subplot_mgr_)
+        return;
+
+    for (const auto& result : bag_loader_->take_results())
+    {
+        if (!result.ok())
+        {
+            set_status("Bag load failed for " + result.request.topic + ": " + result.error,
+                       4.0f,
+                       StatusSeverity::Error);
+            continue;
+        }
+        subplot_mgr_->apply_bag_series(result.request.topic,
+                                       result.request.field_path,
+                                       result.request.time_source,
+                                       result.x,
+                                       result.y);
+    }
+}
+
+void RosAppShell::seek_bag(double sec)
+{
+    if (!bag_player_ || !bag_player_->is_open() || !std::isfinite(sec))
+        return;
+    bag_player_->seek(sec);
+}
+
+void RosAppShell::step_bag(int steps)
+{
+    if (!bag_player_ || !bag_player_->is_open() || steps == 0)
+        return;
+
+    const int       slot = bag_reference_slot();
+    const PlotXAxis axis = slot >= 1 ? plot_x_axis(slot) : PlotXAxis{};
+    const double    step = playhead_key_step(axis, bag_player_->duration_sec());
+    seek_bag(bag_player_->playhead_sec() + static_cast<double>(steps) * step);
+}
+
+PlotXAxis RosAppShell::plot_x_axis(int slot) const
+{
+    PlotXAxis   axis;
+    const auto* se = subplot_mgr_ ? subplot_mgr_->slot_entry_pub(slot) : nullptr;
+    if (!se || !se->axes)
+        return axis;
+
+    const auto& vp = se->axes->viewport();
+    const auto  xl = se->axes->x_limits();
+    axis.left_px   = static_cast<double>(vp.x);
+    axis.width_px  = static_cast<double>(vp.w);
+    axis.x_min     = xl.min;
+    axis.x_max     = xl.max;
+    return axis;
+}
+
+int RosAppShell::bag_reference_slot()
+{
+    if (!subplot_mgr_)
+        return -1;
+
+    const auto is_time_series = [this](int slot)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(slot);
+        return se && se->active() && se->axis_mode == AxisMode::TimeSeries
+               && se->series_count() > 0;
+    };
+
+    const int selected = selected_slot();
+    if (selected >= 1 && is_time_series(selected))
+        return selected;
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        if (is_time_series(s))
+            return s;
+    }
+    return -1;
+}
+
+void RosAppShell::seek_bag_to_pixel(int slot, float px)
+{
+    if (!bag_player_ || !bag_player_->is_open())
+        return;
+    const double t =
+        pixel_to_bag_time(plot_x_axis(slot), static_cast<double>(px), bag_player_->duration_sec());
+    if (std::isfinite(t))
+        seek_bag(t);
+}
+
+bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
+{
+    if (!bag_player_ || !bag_info_)
+        return false;
+
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(path, ec))
+    {
+        set_status("Bag open failed: no such file: " + path, 4.0f, StatusSeverity::Error);
+        return false;
+    }
+
+    // One bag at a time; the old one is closed (and its plots cleared) first.
+    close_bag();
+
+    if (!bag_info_->open_bag(path))
+    {
+        set_status("Bag open failed: " + bag_info_->summary().last_error,
+                   4.0f,
+                   StatusSeverity::Error);
+        return false;
+    }
+    if (!bag_player_->open(path))
+    {
+        set_status("Bag open failed: " + bag_player_->last_error(), 4.0f, StatusSeverity::Error);
+        bag_info_->close_bag();
+        return false;
+    }
+
+    // An empty layout gets the review layout; plots the user already has stay.
+    if (switch_layout && active_plot_count() == 0)
+        apply_layout_preset(LayoutPreset::BagReview);
+
+    on_bag_opened(path);
+    set_panel_visible("ros.bag_info", true);
+
+    if (session_mgr_)
+        session_mgr_->push_recent_bag(path);
+    sync_recent_bags_menu();
+    return true;
+}
+
+void RosAppShell::close_bag()
+{
+    const bool player_open = bag_player_ && bag_player_->is_open();
+    const bool info_open   = bag_info_ && bag_info_->is_open();
+    if (!player_open && !info_open && !workspace_state_.clock.is_bag_mode())
+        return;
+
+    // The loader reads the file the player is about to close.
+    if (bag_loader_)
+        bag_loader_->cancel();
+
+    if (bag_player_)
+    {
+        bag_player_->stop();
+        bag_player_->close();
+    }
+    if (bag_info_)
+        bag_info_->close_bag();
+
+    on_bag_closed();
+    set_panel_visible("ros.bag_playback", false);
+}
+
+bool RosAppShell::bag_needs_fields() const
+{
+    return bag_player_ && bag_player_->is_open() && active_plot_count() == 0;
 }
 
 void RosAppShell::sync_playhead_to_panels(double playhead_sec)
@@ -89,31 +347,6 @@ void RosAppShell::sync_playhead_to_panels(double playhead_sec)
 
     if (topic_echo_ && workspace_state_.clock.is_bag_mode())
         topic_echo_->set_bag_playhead(playhead_sec);
-}
-
-void RosAppShell::draw_unified_transport_bar()
-{
-#ifdef SPECTRA_USE_IMGUI
-    if (!bag_playback_panel_ || !bag_player_ || !bag_player_->is_open())
-        return;
-
-    const ImGuiViewport* vp    = ImGui::GetMainViewport();
-    const float          bar_h = 64.0f;
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - bar_h));
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, bar_h));
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
-                                   | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus
-                                   | ImGuiWindowFlags_NoDocking;
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    if (ImGui::Begin("##spectra_ros_transport_bar", nullptr, flags))
-        bag_playback_panel_->draw_inline();
-    ImGui::End();
-    ImGui::PopStyleVar(2);
-#else
-    (void)0;
-#endif
 }
 
 }   // namespace spectra::adapters::ros2

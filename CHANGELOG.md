@@ -13,6 +13,7 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- `spectra-ros`: bag plots have a playhead line. Click a plot to seek there, drag the line to scrub (a drag elsewhere still pans and zooms). With a bag open, Space plays and pauses, Left / Right step by 1 % of the visible span, and Home / End go to the start and end of the bag.
 - spectra-px4: the plots of a log show the flight mode as coloured bands and mark arming and disarming, failsafe, parameter changes, dropouts and warnings with vertical lines (Plots > Show Flight Modes / Show Events, both on by default). Clicking a row of the Log tab centres the plots on that time.
 - spectra-px4: Plots > Time Origin chooses what X = 0 means on the log plots: boot (as logged), log start, first arming, or UTC time of day from the GPS. The X axis label names the origin, the bands, event lines and Log tab times follow it, the current view stays on the same data, and the choice is saved in the session. An origin the log cannot provide is disabled with the reason in its tooltip (menu items can now carry a tooltip).
 - spectra-px4: a second flight can be opened beside the first (File > Open Comparison Log / Close Comparison Log). Its fields are listed as a second root of the topic tree, plot with a `B: ` label prefix and a dashed line, and keep their own time origin; Plots > Align Logs at Arming puts both flights' arming at X = 0 (a toast says so when either has no arming event). Flight-mode bands and events stay the first log's. The session saves the comparison log and which log each series comes from.
@@ -21,12 +22,25 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
+- `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
+- `spectra-ros`: File > Open Bag..., Open Bag Folder..., Recent Bags (last 10; moved or deleted bags are greyed out) and Close Bag (commands `ros.bag.open`, `ros.bag.close`). `spectra-ros my.mcap` opens a bag given as a plain argument (`--bag` still works and wins if both are given).
+
+### Changed
+
+- `spectra-ros`: Close Bag really closes: it stops playback, clears the plotted bag data and puts the clock back to live, so live plotting works again without a restart. Opening a bag no longer auto-plots the first four topics: your plots stay, and an empty layout shows "Pick fields to plot" with the Bag Review layout. The bag transport bar at the bottom of the window is gone; the Bag Playback panel is the only transport control.
 - spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
 
 ### Fixed
 
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
+- `spectra-ros`: a plot added in the first moments after start-up could stay empty, because the
+  ROS bridge reported itself ready only once its spin thread was running.
+- `spectra-ros`: bag plots and `spectra-ros-analyze` read field values from the wrong bytes in any
+  message that has a string or sequence before the field (every stamped message, for example
+  `sensor_msgs/Imu` angular velocity). Messages are now deserialized through the type support, as live
+  subscriptions do; messages that cannot be decoded are skipped, counted and logged once per topic.
 - `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
   removing a plot are now safe while messages are arriving (they could write into freed memory).
 - `spectra-ros`: the Topic Monitor's field tree comes from the message type's schema, so idle and

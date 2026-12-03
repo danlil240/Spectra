@@ -2,14 +2,16 @@
 
 // BagPlayer — rosbag2 playback engine for Spectra ROS2 adapter.
 //
-// Plays back a bag through the same RosPlotManager pipeline as live data,
-// with full transport control and TimelineEditor integration for scrubbing.
+// Plays back a bag with full transport control and TimelineEditor integration
+// for scrubbing.
 //
 // Architecture overview:
 //   - BagReader handles raw bag I/O (sequential + seek)
 //   - BagPlayer wraps BagReader with a clock, rate control, and state machine
-//   - Messages are fed into RosPlotManager via inject_sample() — bypasses live
-//     subscriptions so bag and live data can coexist in the same manager
+//   - Plots do not grow during playback: their whole series is loaded from the
+//     bag up front (BagSeriesLoader) and the playhead only moves over them.
+//     Playback still reads the messages in the window it advances through and
+//     hands them to the raw-message and message callbacks (topic echo, logs).
 //   - TimelineEditor (optional) is used as the scrub bar; BagPlayer drives the
 //     playhead and registers topic-activity track bands
 //
@@ -24,11 +26,10 @@
 //   r=0.5  → half speed
 //   r=2.0  → double speed
 //
-// Feed mechanism:
-//   BagPlayer calls RosPlotManager::inject_sample(topic, field_path, t, value)
-//   for every message it reads.  The injected timestamp is the bag message
-//   time (converted from ns to seconds) so the X axis shows bag time, not
-//   wall-clock time.
+// Message callbacks:
+//   set_on_raw_message() receives every bag message as it is read;
+//   set_on_message() receives (topic, bag_time_sec, value) for each numeric
+//   field, with the time in seconds from the bag start.
 //
 // Thread-safety:
 //   All public API is thread-safe (internal mutex).
@@ -38,22 +39,26 @@
 // Gated behind SPECTRA_ROS2_BAG for the full implementation; stubs are
 // provided for the no-bag build so callers can include unconditionally.
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "bag_reader.hpp"
+#include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 
 // Forward declarations — avoids pulling ROS2 / Spectra render headers here.
 namespace spectra::adapters::ros2
 {
 class RosPlotManager;
-class SubplotManager;
 }   // namespace spectra::adapters::ros2
 
 namespace spectra
@@ -82,7 +87,7 @@ struct TopicActivityBand
 {
     std::string topic;
     // List of [start_sec, end_sec] intervals (merged, sorted).
-    // Populated by scan_activity() after the bag is opened.
+    // Filled by the activity scan worker some time after the bag is opened.
     struct Interval
     {
         double start_sec;
@@ -236,6 +241,23 @@ class BagPlayer
     // Returns the activity band for a specific topic, or nullptr if not found.
     const TopicActivityBand* activity_band(const std::string& topic) const;
 
+    // The bands are built by a worker thread started by open(): they are empty
+    // until it finishes. close(), a new open() and the destructor cancel and
+    // join it.
+    bool activity_scan_running() const;
+
+    // Block until the activity scan has finished (or was cancelled).
+    void wait_for_activity_scan();
+
+    // Counters (tests and diagnostics).
+    // Times the bag file was opened since construction: the playback reader
+    // plus the scan worker's reader.
+    uint64_t bag_open_count() const;
+    // Messages read by the playback reader (the one used by advance()).
+    uint64_t reader_messages_read() const;
+    // Messages read by the activity scan worker.
+    uint64_t scan_messages_read() const noexcept { return scan_messages_read_.load(); }
+
     // ------------------------------------------------------------------
     // TimelineEditor integration
     // ------------------------------------------------------------------
@@ -289,9 +311,10 @@ class BagPlayer
     // Total messages injected since the last open() or seek_begin().
     uint64_t total_injected() const noexcept;
 
-    // Optional: attach a SubplotManager so bag data is injected into
-    // the rendered subplots rather than into standalone PlotManager figures.
-    void set_subplot_manager(SubplotManager* mgr);
+    // Messages skipped because their bytes could not be decoded (truncated,
+    // malformed, or a type without type support) since the last open().
+    // Each topic logs the first failure once.
+    uint64_t total_decode_failures() const noexcept;
 
    private:
     // ------------------------------------------------------------------
@@ -305,9 +328,21 @@ class BagPlayer
     // Inject a single BagMessage via MessageIntrospector → RosPlotManager.
     void inject_message(const BagMessage& msg);
 
-    // Build activity bands from a quick metadata scan (or a full sequential
-    // pass when the bag stores no per-topic timing metadata).
-    void scan_activity();
+    struct TopicFields;
+    // Count a skipped message; the first one per topic is logged.
+    void note_decode_failure(TopicFields& tf, const std::string& topic, const std::string& reason);
+
+    // Start the activity scan worker (mutex_ held, no worker running).
+    void start_activity_scan();
+
+    // Cancel and join the activity scan worker. Must be called WITHOUT mutex_.
+    void stop_activity_scan();
+
+    // Worker body: reads the bag with its own reader (topic + timestamp only)
+    // and publishes the bands under mutex_ unless it was cancelled.
+    void run_activity_scan(std::string              bag_path,
+                           std::vector<std::string> topic_filter,
+                           BagMetadata              metadata);
 
     // Register topic bands as tracks in the attached TimelineEditor.
     void register_timeline_tracks();
@@ -367,19 +402,26 @@ class BagPlayer
     // Fast lookup: topic → index in activity_bands_
     std::unordered_map<std::string, size_t> band_index_;
 
+    // Activity scan worker. scan_thread_ and scan_running_ are guarded by
+    // mutex_; the worker never holds mutex_ while reading the bag.
+    std::thread             scan_thread_;
+    bool                    scan_running_{false};
+    std::condition_variable scan_cv_;
+    std::atomic<bool>       scan_cancel_{false};
+    std::atomic<uint64_t>   scan_open_count_{0};
+    std::atomic<uint64_t>   scan_messages_read_{0};
+
     // TimelineEditor (optional, not owned).
     spectra::TimelineEditor* timeline_editor_{nullptr};
     bool                     timeline_scrub_in_progress_{false};
 
     // Statistics.
     uint64_t total_injected_{0};
+    uint64_t total_decode_failures_{0};
 
     // Lookahead: cached message read past the time window.
     // Avoids expensive seek-back (rosbag2 reopens the DB on seek).
     std::optional<BagMessage> lookahead_msg_;
-
-    // Optional SubplotManager for rendering integration.
-    SubplotManager* subplot_mgr_{nullptr};
 
     // Callbacks.
     StateCallback      on_state_change_;
@@ -390,18 +432,19 @@ class BagPlayer
     // Topic filter applied to the reader.
     std::vector<std::string> topic_filter_;
 
-    // Cached field extractor IDs per topic (built on first message of each topic).
-    // topic → vector of (field_path, extractor_id_placeholder)
-    // We call intr_ to get numeric fields and inject all of them.
+    // Per-topic decode state, built on the first message of each topic.  The
+    // decoder owns one message object that is reused for every message.
     struct TopicFields
     {
         bool scanned{false};
-        // field_path → accessor (cached per topic)
-        struct FieldEntry
-        {
-            FieldAccessor accessor;
-        };
-        std::unordered_map<std::string, FieldEntry> field_entries;
+
+        std::unique_ptr<CdrMessageDecoder> decoder;
+        std::vector<std::string>           paths;       // numeric field paths
+        std::vector<FieldAccessor>         accessors;   // same order as paths
+        std::vector<double>                values;      // scratch, same order
+
+        uint64_t decode_failures{0};   // messages skipped (truncated, bad type)
+        bool     failure_reported{false};
     };
     std::unordered_map<std::string, TopicFields> topic_fields_;
 };

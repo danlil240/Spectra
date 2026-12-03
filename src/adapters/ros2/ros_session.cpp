@@ -727,6 +727,58 @@ void RosSessionManager::clear_recent()
     save_recent({});
 }
 
+std::vector<std::string> RosSessionManager::load_recent_bags()
+{
+    std::string content;
+    if (!read_file(default_recent_bags_path(), content))
+        return {};
+
+    try
+    {
+        const json parsed = json::parse(content);
+        if (!parsed.is_array())
+            return {};
+        std::vector<std::string> bags;
+        for (const auto& item : parsed)
+        {
+            if (item.is_string() && !item.get<std::string>().empty())
+                bags.push_back(item.get<std::string>());
+        }
+        if (static_cast<int>(bags.size()) > MAX_RECENT_BAGS)
+            bags.resize(MAX_RECENT_BAGS);
+        return bags;
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
+
+void RosSessionManager::push_recent_bag(const std::string& path)
+{
+    if (path.empty())
+        return;
+    auto bags = load_recent_bags();
+    bags.erase(std::remove(bags.begin(), bags.end(), path), bags.end());
+    bags.insert(bags.begin(), path);
+    if (static_cast<int>(bags.size()) > MAX_RECENT_BAGS)
+        bags.resize(MAX_RECENT_BAGS);
+
+    if (!ensure_directory(default_recent_bags_path()))
+        return;
+    json out = json::array();
+    for (const auto& b : bags)
+        out.push_back(b);
+    write_file(default_recent_bags_path(), out.dump(2));
+}
+
+void RosSessionManager::clear_recent_bags()
+{
+    if (!ensure_directory(default_recent_bags_path()))
+        return;
+    write_file(default_recent_bags_path(), json::array().dump());
+}
+
 std::vector<std::string> RosSessionManager::load_favorites()
 {
     std::string content;
@@ -818,6 +870,11 @@ std::string ros_config_dir()
 std::string RosSessionManager::default_recent_path()
 {
     return ros_config_dir() + "/ros_recent.json";
+}
+
+std::string RosSessionManager::default_recent_bags_path()
+{
+    return ros_config_dir() + "/ros_recent_bags.json";
 }
 
 std::string RosSessionManager::default_favorites_path()

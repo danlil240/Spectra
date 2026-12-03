@@ -1198,6 +1198,22 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_message_introspector PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_cdr_field_decoder.cpp)
+        add_executable(unit_test_cdr_field_decoder
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_cdr_field_decoder.cpp
+        )
+        target_link_libraries(unit_test_cdr_field_decoder PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_cdr_field_decoder PRIVATE cxx_std_20)
+        target_include_directories(unit_test_cdr_field_decoder PRIVATE
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_cdr_field_decoder COMMAND unit_test_cdr_field_decoder)
+        set_tests_properties(unit_test_cdr_field_decoder PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp)
         add_executable(unit_test_generic_subscriber
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp
@@ -1930,6 +1946,48 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_bag_player PROPERTIES LABELS "ros2")
     endif()
 
+    # BagDisplaySync: incremental sync, topic filter, one read on open.
+    if(SPECTRA_ROS2_BAG AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_display_sync.cpp)
+        add_executable(unit_test_bag_display_sync
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_display_sync.cpp
+        )
+        target_link_libraries(unit_test_bag_display_sync PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_bag_display_sync PRIVATE cxx_std_20)
+        target_include_directories(unit_test_bag_display_sync PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        target_compile_definitions(unit_test_bag_display_sync PRIVATE
+            SPECTRA_ROS2_BAG
+        )
+        add_test(NAME unit_test_bag_display_sync COMMAND unit_test_bag_display_sync)
+        set_tests_properties(unit_test_bag_display_sync PROPERTIES LABELS "ros2")
+    endif()
+
+    # BagSeriesLoader, SubplotManager bag mode and the playhead mapping.
+    if(SPECTRA_ROS2_BAG AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_series_loader.cpp)
+        add_executable(unit_test_bag_series_loader
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_series_loader.cpp
+        )
+        target_link_libraries(unit_test_bag_series_loader PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_bag_series_loader PRIVATE cxx_std_20)
+        target_include_directories(unit_test_bag_series_loader PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        target_compile_definitions(unit_test_bag_series_loader PRIVATE
+            SPECTRA_ROS2_BAG
+        )
+        add_test(NAME unit_test_bag_series_loader COMMAND unit_test_bag_series_loader)
+        set_tests_properties(unit_test_bag_series_loader PROPERTIES LABELS "ros2")
+    endif()
+
     # G2: Tools → ROS2 Adapter menu integration tests.
     # Tests ros2_adapter_state flag lifecycle and command registry metadata.
     # Pure C++ logic — no ROS2 runtime, no ImGui context, no GLFW window needed.
@@ -2152,6 +2210,8 @@ if(SPECTRA_USE_ROS2)
         unit_test_phase_c_integration
         unit_test_ros_clipboard_export
         unit_test_bag_player
+        unit_test_bag_display_sync
+        unit_test_bag_series_loader
         unit_test_discovery_introspection
         unit_test_log_viewer
     )

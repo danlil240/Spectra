@@ -19,6 +19,8 @@
 
 #include "bag_display_sync.hpp"
 #include "bag_player.hpp"
+#include "bag_playhead.hpp"
+#include "bag_series_loader.hpp"
 #include "display/display_registry.hpp"
 #include "message_introspector.hpp"
 #include "expression_plot.hpp"
@@ -287,7 +289,6 @@ class RosAppShell
 #endif
     void draw_bag_info(bool* p_open = nullptr);
     void draw_bag_playback(bool* p_open = nullptr);
-    void draw_unified_transport_bar();
     void draw_log_viewer(bool* p_open = nullptr);
     void draw_diagnostics(bool* p_open = nullptr);
     void draw_displays_panel(bool* p_open = nullptr);
@@ -338,6 +339,47 @@ class RosAppShell
     uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
 
     int active_plot_count() const;
+
+    // ------------------------------------------------------------------
+    // Bags: every entry point (File menu, recent list, --bag / positional path,
+    // drag-drop, session restore) goes through open_bag() and close_bag().
+    // ------------------------------------------------------------------
+
+    // Open `path` (bag directory, .mcap or .db3), replacing any open bag.
+    // Existing plots are kept and nothing is auto-plotted.  With `switch_layout`
+    // and no plots on screen, the Bag Review layout preset is applied.
+    // Returns false (and shows an error toast) when the bag cannot be opened.
+    bool open_bag(const std::string& path, bool switch_layout = true);
+
+    // Leave bag mode: stops playback, closes the player and the info panel,
+    // clears the plotted data, puts the clock, the time origin and the displays
+    // back to live, and runs on_bag_closed().  The plots themselves stay.
+    // No-op when no bag is open.
+    void close_bag();
+
+    // True while a bag is open and no plot is on screen (the "Pick fields to
+    // plot" state).
+    bool bag_needs_fields() const;
+
+    // Bag plots show whole series.  open_bag() puts the plots into bag mode and
+    // loads every plotted field from the bag on a worker thread; a field added
+    // while the bag is open loads just that one.  poll() calls poll_bag_series()
+    // once per frame; it applies the series the worker has finished.
+    void poll_bag_series();
+
+    // The series loader; null until the first bag is opened.
+    BagSeriesLoader* bag_series_loader() const { return bag_loader_.get(); }
+
+    // Move the bag playhead (seconds from the bag start, clamped to the bag).
+    // No-op when no bag is open.
+    void seek_bag(double sec);
+
+    // Move the playhead by `steps` keyboard steps (negative = back); one step is
+    // 1 % of the visible span of the reference plot.  No-op when no bag is open.
+    void step_bag(int steps);
+
+    // Rebuild File > Recent Bags from the stored list.
+    void sync_recent_bags_menu();
 
     bool add_topic_plot(const std::string& topic_field, const std::string& type_hint = "");
     void clear_plots();
@@ -419,12 +461,31 @@ class RosAppShell
         std::string                      field_path;      // may be empty
         std::optional<SubscriptionEntry> session_entry;   // set for session restores
     };
-    void        queue_pending_plot(PendingPlotRequest request);
-    void        retry_pending_plots(const std::string& topic, const std::string& type_name);
-    void        draw_pending_plot_notes() const;
-    void        wire_panel_callbacks();
-    void        on_bag_opened(const std::string& path);
-    void        on_bag_closed();
+    void queue_pending_plot(PendingPlotRequest request);
+    void retry_pending_plots(const std::string& topic, const std::string& type_name);
+    void draw_pending_plot_notes() const;
+    void wire_panel_callbacks();
+    void on_bag_opened(const std::string& path);
+    void on_bag_closed();
+
+    // Bag mode of the plots (see SubplotManager::set_bag_mode()): live
+    // subscriptions off, every plotted field queued on the loader.
+    void begin_bag_plots();
+    // Every (topic, field, time source) the time-series plots show.
+    std::vector<BagSeriesRequest> plotted_bag_series() const;
+    void                          queue_bag_series(std::vector<BagSeriesRequest> requests);
+
+    // The X mapping of a plot's axes (invalid when the slot has no axes).
+    PlotXAxis plot_x_axis(int slot) const;
+    // The plot the keyboard steps measure the visible span on.
+    int bag_reference_slot();
+    // Move the playhead to the bag time under pixel column `px` of `slot`.
+    void seek_bag_to_pixel(int slot, float px);
+    // The playhead line on every bag time-series plot (Plot Area window).
+    void draw_bag_playhead();
+    // Ask for a bag with the native dialog (a file, or a bag folder) and open it.
+    // Does nothing but toast when native dialogs are disabled.
+    void        open_bag_with_dialog(bool folder = false);
     void        apply_subscription_entry(const SubscriptionEntry& entry);
     std::string plot_layout_signature() const;
     void        restore_startup_session();
@@ -514,6 +575,7 @@ class RosAppShell
     std::unique_ptr<TopicStatsOverlay>  topic_stats_;
     std::unique_ptr<BagInfoPanel>       bag_info_;
     std::unique_ptr<BagPlayer>          bag_player_;
+    std::unique_ptr<BagSeriesLoader>    bag_loader_;
     std::unique_ptr<BagDisplaySync>     bag_display_sync_;
     std::unique_ptr<BagPlaybackPanel>   bag_playback_panel_;
     std::unique_ptr<RosLogViewer>       log_viewer_;
@@ -612,6 +674,7 @@ class RosAppShell
     int   press_slot_          = -1;
     bool  press_on_background_ = false;
     bool  press_is_drag_       = false;
+    int   playhead_scrub_slot_ = -1;      // the press grabbed this plot's playhead line
     bool  plot_chip_hovered_   = false;   // the mouse is over a "PAUSED" chip
     float plot_canvas_top_     = 0.0f;
     float plot_canvas_bottom_  = 0.0f;

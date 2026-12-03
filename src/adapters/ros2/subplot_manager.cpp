@@ -86,6 +86,25 @@ void SeriesTransform::append(spectra::LineSeries& series, float x, double raw)
     series.append(x, static_cast<float>(raw * scale_ + offset_));
 }
 
+void SeriesTransform::assign_data(spectra::LineSeries&    series,
+                                  std::span<const double> x,
+                                  std::span<const double> raw_y)
+{
+    const size_t       count = std::min(x.size(), raw_y.size());
+    std::vector<float> xs(count);
+    std::vector<float> ys(count);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (size_t i = 0; i < count; ++i)
+        {
+            xs[i] = static_cast<float>(x[i]);
+            ys[i] = static_cast<float>(raw_y[i] * scale_ + offset_);
+        }
+    }
+    series.set_x(std::span<const float>(xs));
+    series.set_y(std::span<const float>(ys));
+}
+
 bool SeriesTransform::rescale(spectra::LineSeries& series, double scale, double offset)
 {
     if (!std::isfinite(scale) || scale == 0.0 || !std::isfinite(offset))
@@ -363,79 +382,9 @@ SubplotHandle SubplotManager::add_plot(int                slot,
         ls.width(3.0f);
         entry->series = &ls;
 
-        // Configure subscriber — reuse the primary subscription when the topic
-        // and type match so we deserialize each message only once.
-        if (bridge_.is_ok())
-        {
-            GenericSubscriber* shared = nullptr;
-            if (se.subscriber && se.subscriber->is_running() && se.topic == topic
-                && se.type_name == resolved_type)
-            {
-                shared = se.subscriber.get();
-            }
-
-            int eid = -1;
-            if (shared)
-            {
-                eid = shared->add_field(field_path);
-                if (eid < 0)
-                    return bad;
-                shared->set_field_time_source(eid, se.time_source);
-            }
-            else
-            {
-                auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
-                                                               topic,
-                                                               resolved_type,
-                                                               intr_,
-                                                               buffer_depth);
-                eid      = sub->add_field(field_path);
-                if (eid < 0)
-                    return bad;
-                sub->set_field_time_source(eid, se.time_source);
-                if (!sub->start())
-                    return bad;
-                entry->subscriber      = std::move(sub);
-                entry->owns_subscriber = true;
-                entry->drain_buf.reserve(std::min(buffer_depth, MAX_DRAIN_PER_POLL));
-            }
-
-            // Enable thread-safe series + direct-write callback.
-            entry->series->set_thread_safe(true);
-            entry->direct_ctx      = std::make_unique<DirectWriteContext>();
-            entry->extractor_id    = eid;
-            entry->owns_subscriber = (shared == nullptr);
-
-            auto*      ctx     = entry->direct_ctx.get();
-            auto*      origin  = &shared_time_origin_;
-            auto*      has_o   = &has_shared_origin_;
-            auto*      series  = entry->series;
-            auto*      data_cb = &on_data_cb_;
-            int        slot_id = slot;
-            const auto xf      = entry->transform;
-            const auto cb =
-                [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
-            {
-                if (!ctx->active.load(std::memory_order_acquire))
-                    return;
-                if (!*has_o)
-                {
-                    *origin = t_sec;
-                    *has_o  = true;
-                }
-                const double t_rel = t_sec - *origin;
-                xf->append(*series, static_cast<float>(t_rel), val);
-                ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
-
-                if (*data_cb)
-                    (*data_cb)(slot_id, t_sec, val);
-            };
-
-            if (shared)
-                shared->set_field_callback(eid, cb);
-            else
-                entry->subscriber->set_field_callback(eid, cb);
-        }
+        // Configure the live subscription (none in bag mode).
+        if (!start_live_extra(se, *entry, buffer_depth))
+            return bad;
 
         SubplotHandle h;
         h.slot       = slot;
@@ -451,6 +400,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
         update_slot_labels(se);
 
         rebuild_x_links();
+        notify_bag_series(se, topic, field_path);
         return h;
     }
 
@@ -499,6 +449,7 @@ SubplotHandle SubplotManager::add_plot(int                slot,
 
     // Re-link X axes across all active slots.
     rebuild_x_links();
+    notify_bag_series(se, topic, field_path);
 
     SubplotHandle h;
     h.slot       = slot;
@@ -518,6 +469,272 @@ SubplotHandle SubplotManager::add_plot(int                row,
                                        size_t             buffer_depth)
 {
     return add_plot(index_of(row, col), topic, field_path, type_name, buffer_depth);
+}
+
+// ---------------------------------------------------------------------------
+// Live subscriptions and bag mode
+// ---------------------------------------------------------------------------
+
+bool SubplotManager::live_enabled() const
+{
+    return !bag_mode_ && bridge_.is_ok();
+}
+
+bool SubplotManager::start_live_extra(SlotEntry& se, SeriesEntry& entry, size_t buffer_depth)
+{
+    if (!live_enabled())
+        return true;
+
+    // Reuse the primary subscription when the topic and type match so we
+    // deserialize each message only once.
+    GenericSubscriber* shared = nullptr;
+    if (se.subscriber && se.subscriber->is_running() && se.topic == entry.topic
+        && se.type_name == entry.type_name)
+    {
+        shared = se.subscriber.get();
+    }
+
+    int eid = -1;
+    if (shared)
+    {
+        eid = shared->add_field(entry.field_path);
+        if (eid < 0)
+            return false;
+        shared->set_field_time_source(eid, se.time_source);
+    }
+    else
+    {
+        auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
+                                                       entry.topic,
+                                                       entry.type_name,
+                                                       intr_,
+                                                       buffer_depth);
+        eid      = sub->add_field(entry.field_path);
+        if (eid < 0)
+            return false;
+        sub->set_field_time_source(eid, se.time_source);
+        if (!sub->start())
+            return false;
+        entry.subscriber      = std::move(sub);
+        entry.owns_subscriber = true;
+        entry.drain_buf.reserve(std::min(buffer_depth, MAX_DRAIN_PER_POLL));
+    }
+
+    // Enable thread-safe series + direct-write callback.
+    entry.series->set_thread_safe(true);
+    entry.direct_ctx      = std::make_unique<DirectWriteContext>();
+    entry.extractor_id    = eid;
+    entry.owns_subscriber = (shared == nullptr);
+
+    auto*      ctx     = entry.direct_ctx.get();
+    auto*      origin  = &shared_time_origin_;
+    auto*      has_o   = &has_shared_origin_;
+    auto*      series  = entry.series;
+    auto*      data_cb = &on_data_cb_;
+    const int  slot_id = se.slot;
+    const auto xf      = entry.transform;
+    const auto cb = [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
+    {
+        if (!ctx->active.load(std::memory_order_acquire))
+            return;
+        if (!*has_o)
+        {
+            *origin = t_sec;
+            *has_o  = true;
+        }
+        const double t_rel = t_sec - *origin;
+        xf->append(*series, static_cast<float>(t_rel), val);
+        ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
+
+        if (*data_cb)
+            (*data_cb)(slot_id, t_sec, val);
+    };
+
+    if (shared)
+        shared->set_field_callback(eid, cb);
+    else
+        entry.subscriber->set_field_callback(eid, cb);
+    return true;
+}
+
+void SubplotManager::stop_live_subscriptions(SlotEntry& se)
+{
+    // Silence every executor-thread callback first: extra series can share the
+    // primary subscriber, which is stopped before they are visited.
+    for (auto& es : se.extra_series)
+    {
+        if (es->direct_ctx)
+            es->direct_ctx->active.store(false, std::memory_order_release);
+    }
+    if (se.direct_ctx)
+        se.direct_ctx->active.store(false, std::memory_order_release);
+
+    if (se.subscriber)
+    {
+        se.subscriber->stop();
+        se.subscriber.reset();
+    }
+    for (auto& es : se.extra_series)
+    {
+        if (es->subscriber)
+        {
+            es->subscriber->stop();
+            es->subscriber.reset();
+        }
+    }
+
+    // No callback can run any more: the contexts and the series' thread-safe
+    // mode can go.
+    se.direct_ctx.reset();
+    se.extractor_id   = -1;
+    se.x_extractor_id = -1;
+    se.y_extractor_id = -1;
+    if (se.series)
+        se.series->set_thread_safe(false);
+    for (auto& es : se.extra_series)
+    {
+        es->direct_ctx.reset();
+        es->extractor_id    = -1;
+        es->owns_subscriber = true;
+        if (es->series)
+            es->series->set_thread_safe(false);
+    }
+}
+
+void SubplotManager::restart_live_subscriptions(SlotEntry& se)
+{
+    if (!se.series || se.topic.empty())
+        return;
+
+    // A plot made by add_plot() names its field only in field_path.
+    if (se.axis_mode == AxisMode::TimeSeries && se.y_field_path.empty())
+        se.y_field_path = se.field_path;
+
+    // The primary series first: extra series on the same topic share it.
+    std::string error;
+    rebuild_primary_slot_subscription(se, se.buffer_depth, &error);
+
+    for (auto& es : se.extra_series)
+    {
+        if (es->series)
+            start_live_extra(se, *es, se.buffer_depth);
+    }
+}
+
+void SubplotManager::notify_bag_series(const SlotEntry&   se,
+                                       const std::string& topic,
+                                       const std::string& field)
+{
+    if (bag_mode_ && on_bag_series_)
+        on_bag_series_(se.slot, topic, field, se.time_source);
+}
+
+void SubplotManager::set_bag_mode(bool enabled)
+{
+    if (bag_mode_ == enabled)
+        return;
+    bag_mode_ = enabled;
+
+    for (auto& se : slots_)
+    {
+        if (!se.axes)
+            continue;
+
+        // The data was in the other time domain; the loader or the live
+        // subscription refills the plot.
+        se.bag_custom_x.clear();
+        se.bag_custom_y.clear();
+        se.bag_custom_has_x = false;
+        se.bag_custom_has_y = false;
+
+        if (enabled)
+        {
+            stop_live_subscriptions(se);
+            clear_slot_data(se.slot);
+        }
+        else
+        {
+            clear_slot_data(se.slot);
+            restart_live_subscriptions(se);
+        }
+        apply_slot_presented_buffer(se);
+    }
+    rebuild_x_links();
+}
+
+int SubplotManager::apply_bag_series(const std::string&      topic,
+                                     const std::string&      field_path,
+                                     TimeSource              time_source,
+                                     std::span<const double> x,
+                                     std::span<const double> y)
+{
+    if (!bag_mode_)
+        return 0;
+
+    const size_t count   = std::min(x.size(), y.size());
+    int          updated = 0;
+    for (auto& se : slots_)
+    {
+        if (!se.axes || se.time_source != time_source)
+            continue;
+
+        if (se.axis_mode == AxisMode::CustomAxes)
+        {
+            // Both fields come from the same messages, so the two loaded series
+            // have one value per message and pair up by index.
+            if (!se.series || se.topic != topic)
+                continue;
+            bool matched = false;
+            if (field_path == se.y_field_path)
+            {
+                se.bag_custom_y.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(count));
+                se.bag_custom_has_y = true;
+                matched             = true;
+                if (se.x_field_path == AXIS_SOURCE_TIME)
+                {
+                    se.bag_custom_x.assign(x.begin(),
+                                           x.begin() + static_cast<std::ptrdiff_t>(count));
+                    se.bag_custom_has_x = true;
+                }
+            }
+            if (field_path == se.x_field_path)
+            {
+                se.bag_custom_x.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(count));
+                se.bag_custom_has_x = true;
+                matched             = true;
+            }
+            if (matched && se.bag_custom_has_x && se.bag_custom_has_y)
+            {
+                const size_t n = std::min(se.bag_custom_x.size(), se.bag_custom_y.size());
+                se.transform->assign_data(*se.series,
+                                          std::span<const double>(se.bag_custom_x.data(), n),
+                                          std::span<const double>(se.bag_custom_y.data(), n));
+                se.samples_received = n;
+                se.auto_fitted      = n > 0;
+                ++updated;
+            }
+            continue;
+        }
+
+        if (se.series && se.topic == topic && se.field_path == field_path)
+        {
+            se.transform->assign_data(*se.series, x, y);
+            se.samples_received = count;
+            se.auto_fitted      = count > 0;
+            ++updated;
+        }
+        for (auto& es : se.extra_series)
+        {
+            if (es->series && es->topic == topic && es->field_path == field_path)
+            {
+                es->transform->assign_data(*es->series, x, y);
+                es->samples_received = count;
+                es->auto_fitted      = count > 0;
+                ++updated;
+            }
+        }
+    }
+    return updated;
 }
 
 bool SubplotManager::remove_plot(int slot)
@@ -859,7 +1076,7 @@ bool SubplotManager::configure_slot_axes(int                slot,
     const std::string desired_y = y_field_path.empty() ? se->field_path : y_field_path;
 
     const bool live_path_ready =
-        !bridge_.is_ok() || (se->subscriber != nullptr)
+        !live_enabled() || (se->subscriber != nullptr)
         || (se->axis_mode == AxisMode::TimeSeries && se->direct_ctx != nullptr)
         || (se->axis_mode == AxisMode::TimeSeries && se->extractor_id >= 0)
         || (se->axis_mode == AxisMode::CustomAxes && se->y_extractor_id >= 0);
@@ -1140,7 +1357,7 @@ void SubplotManager::poll()
                     es->series->trim_to_max_points(CUSTOM_AXES_MAX_POINTS);
             }
         }
-        else if (pruning_enabled_ && se.axis_mode == AxisMode::TimeSeries && se.axes)
+        else if (pruning_enabled_ && !bag_mode_ && se.axis_mode == AxisMode::TimeSeries && se.axes)
         {
             if (se.series)
                 prune_time_series(*se.series, *se.axes, prune_buffer_s_, true);
@@ -1206,6 +1423,10 @@ void SubplotManager::set_now(double wall_time_s)
 
     if (!has_shared_origin_)
         set_shared_time_origin(wall_time_s);
+
+    // The plots of a bag are not scrolled by the clock; the playhead moves over them.
+    if (bag_mode_)
+        return;
 
     const double now_rel = wall_time_s - shared_time_origin_;
     for (auto& se : slots_)
@@ -1369,7 +1590,8 @@ void SubplotManager::set_slot_time_source(int slot, TimeSource source)
     if (!se)
         return;
 
-    se->time_source = source;
+    const bool changed = se->time_source != source;
+    se->time_source    = source;
 
     // Samples extracted from now on use the new source; buffered ones keep their
     // time (they are not re-keyed).
@@ -1385,6 +1607,18 @@ void SubplotManager::set_slot_time_source(int slot, TimeSource source)
         GenericSubscriber* sub = es->subscriber ? es->subscriber.get() : se->subscriber.get();
         if (sub)
             sub->set_field_time_source(es->extractor_id, source);
+    }
+
+    // A bag plot is reloaded: its X values were placed by the old source.
+    if (bag_mode_ && changed && se->axis_mode == AxisMode::TimeSeries)
+    {
+        if (se->series && !se->topic.empty())
+            notify_bag_series(*se, se->topic, se->field_path);
+        for (const auto& es : se->extra_series)
+        {
+            if (es->series)
+                notify_bag_series(*se, es->topic, es->field_path);
+        }
     }
 }
 
@@ -1952,7 +2186,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
     // old callback can never append straight into the live x_/y_ vectors.
     bool disable_thread_safe = false;
 
-    if (bridge_.is_ok())
+    if (live_enabled())
     {
         auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
                                                        se.topic,
@@ -2070,7 +2304,8 @@ void SubplotManager::apply_slot_presented_buffer(SlotEntry& se)
     if (!se.axes)
         return;
 
-    if (se.axis_mode == AxisMode::CustomAxes)
+    // A bag plot shows the whole recording: nothing scrolls.
+    if (se.axis_mode == AxisMode::CustomAxes || bag_mode_)
     {
         se.axes->presented_buffer(0.0f);
         return;

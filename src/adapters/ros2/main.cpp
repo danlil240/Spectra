@@ -7,6 +7,7 @@
 // CLI:
 //   --topics TOPIC[:FIELD] ...   subscribe and plot on launch
 //   --bag    FILE                open a bag file on launch
+//   PATH                         a bag directory, .mcap or .db3 (same as --bag; --bag wins)
 //   --session FILE               load a .spectra-ros-session preset at startup
 //   --no-restore                 start empty instead of restoring the last autosave
 //   --layout default|plot-only|monitor
@@ -430,17 +431,14 @@ int main(int argc, char** argv)
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-    // Forward OS file drops to the bag info panel.
+    // Forward OS file drops to the shell; a bag path opens as a bag.
     if (auto* wm = app.window_manager())
     {
         wm->set_file_drop_handler(
             [&shell](uint32_t /*window_id*/, const std::string& path)
             {
-                if (auto* panel = shell.bag_info_panel())
-                {
-                    if (panel->try_open_file(path))
-                        shell.set_panel_visible("ros.bag_info", true);
-                }
+                if (BagInfoPanel::is_bag_path(path))
+                    shell.open_bag(path);
             });
     }
 #endif

@@ -453,6 +453,22 @@ class RosSessionManager
     void clear_recent();
 
     // ------------------------------------------------------------------
+    // Recent bags (own file next to the recent-sessions list)
+    // ------------------------------------------------------------------
+
+    // Maximum number of bags kept in the recent-bags list.
+    static constexpr int MAX_RECENT_BAGS = 10;
+
+    // Paths, most recent first.  Empty on a missing or unreadable file.
+    std::vector<std::string> load_recent_bags();
+
+    // Move `path` to the front (no duplicates) and cap the list at MAX_RECENT_BAGS.
+    void push_recent_bag(const std::string& path);
+
+    // Empty the recent-bags list.
+    void clear_recent_bags();
+
+    // ------------------------------------------------------------------
     // Favorite topics
     // ------------------------------------------------------------------
 
@@ -470,6 +486,9 @@ class RosSessionManager
 
     // Default recent-sessions list path: ~/.config/spectra/ros_recent.json
     static std::string default_recent_path();
+
+    // Default recent-bags list path: <config dir>/ros_recent_bags.json
+    static std::string default_recent_bags_path();
 
     // Default favorite topics path: ~/.config/spectra/ros_favorites.json
     static std::string default_favorites_path();

@@ -43,6 +43,16 @@ summarise the main changes rather than listing every commit.
 - spectra-px4: event markers no longer cover the plots. Logging dropouts are not drawn as markers (a 40 s flight had hundreds per plot), and logged messages show only warnings and worse, with identical consecutive ones merged and at most 30 per plot (the most severe first, then the earliest).
 - `spectra-ros`: the Plot Area no longer makes ImGui show a red error box and window outline every frame (the cursor was moved past the content at the end of the window).
 - `spectra-ros`: axis labels, tick labels and legends of the plots are no longer drawn over the Scene Viewport (or any other tab) when the Plot Area is a dock tab behind it.
+- `spectra-ros`: a bag dropped on the Bag Info panel opens like one from File > Open Bag (player, clock, Bag Review layout). The panel used to load only the metadata, so the bag never played.
+- `spectra-ros`: saving the session or the recent lists no longer aborts on a path, topic name or layout text that is not valid UTF-8; such bytes are replaced.
+- `spectra-ros`: each plot's header (name and series rows) sits above its axes instead of on top of them, the in-plot legend that duplicated it is gone, and all plots in the column have the same left and right edges. When the panel is too short the plots keep a minimum height and the panel scrolls.
+- `spectra-ros`: the docked Topic Monitor keeps the topic name readable: the name column gets the space first, and the other columns and the row icons drop out as the panel narrows.
+- `spectra-ros`: dragging the playhead scrubs the bag instead of panning the plot (the grab is tested where the button went down, with a wider grab zone).
+- `spectra-ros`: with a bag open the toolbar shows "Bag" instead of Live and the time-window buttons, the status bar shows the bag name, topic count and position, the value next to a series name is the value at the playhead, the live `/tf` subscription is stopped, and Bag Info shows the size on disk. Playback times are rounded, not cut (59.995 s reads 1:00.0).
+- `spectra-ros`: double-clicking a topic plots a useful default field (for an IMU `linear_acceleration.x`, for odometry `twist.twist.linear.x`) instead of the first numeric one.
+- `spectra-ros`: Close Bag returns to the layout that was active before the bag was opened and re-fits Y to the live data. In live mode a horizontal pan no longer switches Y auto-fit off.
+- `spectra-ros`: fields that are still loading from a bag show "Loading ..." with progress in the plot instead of the pick-fields hint.
+- `spectra-ros`: Topic Statistics shows the latency of topics whose message starts with a stamped header (it always said "no header").
 - `spectra-ros`: pausing a live plot no longer deletes the samples that arrive while it is paused; resuming shows every sample still inside the history buffer, with no straight line across the paused interval.
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
 - `spectra-ros`: a plot added in the first moments after start-up could stay empty, because the

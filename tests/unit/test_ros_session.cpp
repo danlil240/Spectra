@@ -270,6 +270,40 @@ TEST(RoundTrip, EmptySession)
     EXPECT_EQ(out.version, ros2::SESSION_FORMAT_VERSION);
 }
 
+TEST(RoundTrip, InvalidUtf8InStringsDoesNotThrow)
+{
+    // Paths, topic names and layout text come from outside and are not always
+    // valid UTF-8; saving must not abort on them.
+    RosSession s;
+    s.version        = ros2::SESSION_FORMAT_VERSION;
+    s.description    = std::string("bad\xA5") + "byte";
+    s.bag_path       = std::string("/tmp/\xA5\xFF.db3");
+    s.imgui_ini_data = std::string("[Window][\xA5]\n");
+
+    std::string json;
+    ASSERT_NO_THROW(json = RosSessionManager::serialize(s));
+
+    RosSession  out;
+    std::string err;
+    ASSERT_TRUE(RosSessionManager::deserialize(json, out, err)) << err;
+    EXPECT_NE(out.description.find("byte"), std::string::npos);
+}
+
+TEST(RoundTrip, InvalidUtf8SessionWriteReportsNoException)
+{
+    RosSession s;
+    s.version     = ros2::SESSION_FORMAT_VERSION;
+    s.description = std::string("\xA5\xA5");
+    const auto path =
+        (std::filesystem::temp_directory_path() / "spectra_ros_bad_utf8.json").string();
+    RosSessionManager mgr;
+    SaveResult        r;
+    ASSERT_NO_THROW(r = mgr.write_session(s, path));
+    EXPECT_TRUE(r.ok) << r.error;
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 TEST(RoundTrip, NodeName)
 {
     RosSession s;

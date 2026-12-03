@@ -101,6 +101,12 @@ using BagOpenedCallback = std::function<void(const std::string&)>;
 // bag everywhere (player, plots, clock); the panel only reports the request.
 using BagCloseRequestCallback = std::function<void()>;
 
+// Called when something asks the panel to open a bag file (a drop on the panel,
+// try_open_file()).  The owner opens the bag everywhere (metadata, player,
+// plots, clock) and returns whether it worked.  Without it the panel only
+// loads its own metadata.
+using BagOpenRequestCallback = std::function<bool(const std::string&)>;
+
 // ---------------------------------------------------------------------------
 // BagInfoPanel
 // ---------------------------------------------------------------------------
@@ -131,8 +137,10 @@ class BagInfoPanel
     // True if bag metadata is loaded (playback may be owned by BagPlayer).
     bool is_open() const noexcept { return summary_.is_open; }
 
-    // Try to open `path` if it ends with ".db3" or ".mcap".
-    // Returns true if the path looks like a bag and open succeeded.
+    // Try to open `path` if it looks like a bag (.db3, .mcap or a bag folder).
+    // Returns true if the path looks like a bag and open succeeded.  With an
+    // open-request callback set the request goes to the owner, which opens the
+    // bag everywhere; open_bag() is the metadata-only step the owner calls.
     // Use this to forward OS file-drop events.
     bool try_open_file(const std::string& path);
 
@@ -160,6 +168,7 @@ class BagInfoPanel
     void set_topic_plot_callback(BagTopicPlotCallback cb) { plot_cb_ = std::move(cb); }
     void set_bag_opened_callback(BagOpenedCallback cb) { opened_cb_ = std::move(cb); }
     void set_bag_close_callback(BagCloseRequestCallback cb) { close_cb_ = std::move(cb); }
+    void set_bag_open_request_callback(BagOpenRequestCallback cb) { open_req_cb_ = std::move(cb); }
 
     const BagTopicSelectCallback& topic_select_callback() const { return select_cb_; }
     const BagTopicPlotCallback&   topic_plot_callback() const { return plot_cb_; }
@@ -222,6 +231,8 @@ class BagInfoPanel
     BagTopicPlotCallback    plot_cb_;
     BagOpenedCallback       opened_cb_;
     BagCloseRequestCallback close_cb_;
+    BagOpenRequestCallback  open_req_cb_;
+    std::string             open_path_;   // path given to open_bag()
 };
 
 }   // namespace spectra::adapters::ros2

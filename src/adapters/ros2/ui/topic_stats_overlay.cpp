@@ -462,7 +462,7 @@ void TopicStatsOverlay::draw_inline()
         spectra::ui::widgets::stat_card(
             "Latency",
             snap.latency_avg_us >= 0.0 ? format_latency(snap.latency_avg_us).c_str() : "-",
-            snap.latency_avg_us >= 0.0 ? "avg" : "no header");
+            snap.latency_avg_us >= 0.0 ? "avg" : "no usable stamp");
         ImGui::TableNextColumn();
         spectra::ui::widgets::stat_card("Last message", age_text().c_str(), age_unit());
         ImGui::EndTable();

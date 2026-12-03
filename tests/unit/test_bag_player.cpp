@@ -514,6 +514,14 @@ TEST(BagPlaybackPanelFormatTest, FormatTimeNegativeIsZero)
     EXPECT_EQ(s, "0:00.0");
 }
 
+TEST(BagPlaybackPanelFormatTest, FormatTimeRoundsInsteadOfTruncating)
+{
+    EXPECT_EQ(BagPlaybackPanel::format_time(59.995), "1:00.0");
+    EXPECT_EQ(BagPlaybackPanel::format_time(899.995), "15:00.0");
+    EXPECT_EQ(BagPlaybackPanel::format_time(59.94), "0:59.9");
+    EXPECT_EQ(BagPlaybackPanel::format_time(3599.7), "1:00:00");
+}
+
 TEST(BagPlaybackPanelFormatTest, FormatTimeComplexValue)
 {
     // 125.7 s = 2m 5.7s → "2:05.7"

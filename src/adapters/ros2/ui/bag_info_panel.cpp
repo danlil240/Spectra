@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <format>
 
+#include "bag_disk_size.hpp"
+
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
     #include "ui/theme/theme_imgui.hpp"
@@ -79,6 +81,7 @@ bool BagInfoPanel::open_bag(const std::string& path)
     reader_.close();
     selected_index_ = -1;
     summary_        = BagSummary{};
+    open_path_      = path;
 
     if (!reader_.open(path))
     {
@@ -103,12 +106,15 @@ void BagInfoPanel::close_bag()
     reader_.close();
     selected_index_ = -1;
     summary_        = BagSummary{};
+    open_path_.clear();
 }
 
 bool BagInfoPanel::try_open_file(const std::string& path)
 {
     if (!is_bag_path(path))
         return false;
+    if (open_req_cb_)
+        return open_req_cb_(path);
     return open_bag(path);
 }
 
@@ -167,6 +173,8 @@ void BagInfoPanel::refresh_summary()
     summary_.end_time_sec    = m.end_time_sec();
     summary_.message_count   = m.message_count;
     summary_.compressed_size = m.compressed_size;
+    if (summary_.compressed_size == 0 && !open_path_.empty())
+        summary_.compressed_size = bag_size_on_disk(open_path_);
 
     summary_.topics.reserve(m.topics.size());
     for (const auto& t : m.topics)

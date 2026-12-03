@@ -47,6 +47,7 @@
 #include "message_introspector.hpp"
 #include "topic_discovery.hpp"
 #include "ui/field_drag_drop.hpp"
+#include "ui/topic_table_columns.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -393,6 +394,9 @@ class TopicListPanel
     bool col_show_subs_{false};
     bool col_show_bw_{false};
     bool col_show_age_{true};
+
+    // The columns actually drawn this frame: the ones switched on that fit the panel width.
+    TopicColumnPlan col_plan_{};
 
     // Cached filtered list (rebuilt each frame if dirty).
     mutable bool                     filter_dirty_{true};

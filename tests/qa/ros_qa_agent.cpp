@@ -1465,20 +1465,29 @@ class RosQAAgent
             return fail("bag", "Failed to synthesize a rosbag for playback");
 
         // --- 1. try_open_file (drag-drop API) --------------------------
+        // The panel forwards the request to the shell, the same path as the
+        // File menu, so the player and the clock must follow.
         shell_->apply_layout_preset(RosAppShell::LayoutPreset::BagReview);
         if (!shell_->bag_info_panel()->try_open_file(bag_path))
             return fail("bag", "try_open_file rejected a valid .db3 bag path");
 
-        const bool bag_opened =
-            wait_until([this]() { return shell_->bag_player() && shell_->bag_player()->is_open(); },
-                       2s);
+        const bool bag_opened = wait_until(
+            [this]()
+            {
+                return shell_->bag_player() && shell_->bag_player()->is_open()
+                       && shell_->workspace().clock.is_bag_mode();
+            },
+            2s);
         if (!bag_opened)
             return fail("bag", "Shell did not propagate the opened bag into BagPlayer");
 
-        // --- 2. Auto-subplot creation -----------------------------------
+        // --- 2. Plot a bag topic ----------------------------------------
+        // Opening a bag plots nothing by itself; the topic is plotted like any other.
+        if (!shell_->add_topic_plot("/qa/bag_float", "std_msgs/msg/Float64"))
+            return fail("bag", "Could not plot a topic of the open bag");
         const int subplots_after_open = shell_->subplot_manager().active_count();
         if (subplots_after_open == 0)
-            return fail("bag", "No subplots were auto-created when the bag was opened");
+            return fail("bag", "Plotting a bag topic created no subplot");
 
         // --- 3. Bag metadata -------------------------------------------
         if (shell_->bag_info_panel()->summary().topic_count() == 0)
@@ -1518,16 +1527,20 @@ class RosQAAgent
                             + std::to_string(BAG_MSG_COUNT) + "-message bag — seek spam detected");
 
         // --- 6. Verify series data actually arrived ---------------------
-        bool any_series_has_data = false;
-        for (int slot = 1; slot <= shell_->subplot_manager().capacity(); ++slot)
-        {
-            const auto* entry = shell_->subplot_manager().slot_entry_pub(slot);
-            if (entry && entry->active() && entry->series && entry->series->point_count() > 0)
+        // A bag plot gets the whole series from the loader thread.
+        const bool any_series_has_data = wait_until(
+            [this]()
             {
-                any_series_has_data = true;
-                break;
-            }
-        }
+                for (int slot = 1; slot <= shell_->subplot_manager().capacity(); ++slot)
+                {
+                    const auto* entry = shell_->subplot_manager().slot_entry_pub(slot);
+                    if (entry && entry->active() && entry->series
+                        && entry->series->point_count() > 0)
+                        return true;
+                }
+                return false;
+            },
+            4s);
         if (!any_series_has_data)
             return fail("bag",
                         "SubplotManager has active slots but no series received data points");
@@ -1536,7 +1549,7 @@ class RosQAAgent
         shell_->bag_player()->seek_fraction(0.5);
         shell_->bag_player()->step_forward();
 
-        return pass("Bag review: try_open_file, auto-subplots, data injection, "
+        return pass("Bag review: try_open_file, plotting, data injection, "
                     "and seek controls all verified (injected "
                     + std::to_string(total) + "/" + std::to_string(BAG_MSG_COUNT) + " msgs)");
 #else
@@ -1575,9 +1588,13 @@ class RosQAAgent
         if (!shell_->bag_info_panel()->try_open_file(bag_path))
             return fail("nav", "try_open_file rejected nav2_debug bag path");
 
-        const bool bag_opened =
-            wait_until([this]() { return shell_->bag_player() && shell_->bag_player()->is_open(); },
-                       3s);
+        const bool bag_opened = wait_until(
+            [this]()
+            {
+                return shell_->bag_player() && shell_->bag_player()->is_open()
+                       && shell_->workspace().clock.is_bag_mode();
+            },
+            3s);
         if (!bag_opened)
             return fail("nav", "BagPlayer did not open nav2_debug reference bag");
 
@@ -1612,16 +1629,19 @@ class RosQAAgent
         if (!injected)
             return fail("nav", "nav2_debug bag playback did not inject plot samples");
 
-        bool any_series_has_data = false;
-        for (int slot = 1; slot <= shell_->subplot_manager().capacity(); ++slot)
-        {
-            const auto* entry = shell_->subplot_manager().slot_entry_pub(slot);
-            if (entry && entry->active() && entry->series && entry->series->point_count() > 0)
+        const bool any_series_has_data = wait_until(
+            [this]()
             {
-                any_series_has_data = true;
-                break;
-            }
-        }
+                for (int slot = 1; slot <= shell_->subplot_manager().capacity(); ++slot)
+                {
+                    const auto* entry = shell_->subplot_manager().slot_entry_pub(slot);
+                    if (entry && entry->active() && entry->series
+                        && entry->series->point_count() > 0)
+                        return true;
+                }
+                return false;
+            },
+            4s);
         if (!any_series_has_data)
             return fail("nav", "Nav subplots have no data after nav2_debug playback");
 

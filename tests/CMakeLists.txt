@@ -2268,6 +2268,25 @@ if(SPECTRA_USE_PX4)
         set_tests_properties(unit_test_px4_session PROPERTIES LABELS "px4")
     endif()
 
+    # Built-in presets (JSON data, any_of alternatives, twin axes) and the
+    # ulog:// binding resolver.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_presets.cpp)
+        add_executable(unit_test_px4_presets
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_presets.cpp
+        )
+        target_link_libraries(unit_test_px4_presets PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_px4_presets PRIVATE cxx_std_20)
+        target_include_directories(unit_test_px4_presets PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+        )
+        add_test(NAME unit_test_px4_presets COMMAND unit_test_px4_presets)
+        set_tests_properties(unit_test_px4_presets PROPERTIES LABELS "px4")
+    endif()
+
     # Px4Timeline - flight-mode spans and events of a loaded ULog.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp)
         add_executable(unit_test_px4_timeline

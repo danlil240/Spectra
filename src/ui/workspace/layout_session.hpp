@@ -35,7 +35,11 @@ class LayoutSession
     void                  set_topic_provider(TopicBindingProvider* provider) { topics_ = provider; }
     TopicBindingProvider* topic_provider() const { return topics_; }
     FileCsvBindingProvider& csv_provider() { return csv_; }
-    BindingResolver         resolver() { return BindingResolver(topics_, &csv_); }
+    // Resolves ulog:// bindings (the PX4 viewer registers its open log).  Not
+    // owned; clear it before the provider goes away.
+    void                 set_ulog_provider(UlogBindingProvider* provider) { ulog_ = provider; }
+    UlogBindingProvider* ulog_provider() const { return ulog_; }
+    BindingResolver      resolver() { return BindingResolver(topics_, &csv_, ulog_); }
 
     void set_open_handler(OpenFn fn) { open_fn_ = std::move(fn); }
     bool open(const std::string& path) { return open_fn_ ? open_fn_(path) : false; }
@@ -82,6 +86,7 @@ class LayoutSession
 
     FigureRegistry*                registry_ = nullptr;
     TopicBindingProvider*          topics_   = nullptr;
+    UlogBindingProvider*           ulog_     = nullptr;
     FileCsvBindingProvider         csv_;
     RecentLayouts                  recent_;
     OpenFn                         open_fn_;

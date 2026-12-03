@@ -18,6 +18,7 @@
 
 #include "px4_adapter.hpp"
 #include "px4_app_shell.hpp"
+#include "px4_ulog_binding.hpp"
 
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
@@ -162,6 +163,8 @@ int main(int argc, char** argv)
         // Open results and rejected drops show as the window's toasts; the
         // auto-plot subplots link X through the window's axis link manager.
         shell.set_toast_queue(&ui_ctx->toasts);
+        // Layouts opened here resolve ulog:// bindings against the open log.
+        ui_ctx->layout_session.set_ulog_provider(&shell.ulog_binding_provider());
         shell.set_axis_link_manager(&ui_ctx->axis_link_mgr);
         ui_ctx->imgui_ui->set_extra_draw_callback(
             [&shell, ui_ctx]()
@@ -201,6 +204,7 @@ int main(int argc, char** argv)
         auto* ctx = app.ui_context();
         if (ctx && ctx == commands_ctx)
         {
+            ctx->layout_session.set_ulog_provider(nullptr);
             if (ctx->imgui_ui)
                 ctx->imgui_ui->set_extra_draw_callback(nullptr);
             shell.unregister_commands();

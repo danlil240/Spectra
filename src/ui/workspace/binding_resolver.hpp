@@ -9,7 +9,8 @@
 //             promoted when the publisher declares the topic;
 //   csv://    through a CsvBindingProvider, which finds the file by name and
 //             parses it; the saved per-axes transform steps are applied;
-//   ulog://   reserved, reported as unresolved for now.
+//   ulog://   through a UlogBindingProvider (the PX4 viewer's open log); a
+//             window without one reports the binding as unresolved.
 // The providers are interfaces so tests can use fakes.
 
 #include <span>
@@ -100,12 +101,30 @@ struct BindingResult
     std::string   message;   // reason when unresolved, details otherwise
 };
 
+// Fills a series from a field of the log a window has open.  Implemented by
+// the PX4 viewer (ulog://<topic>[/<multi_id>].<field path>).
+class UlogBindingProvider
+{
+   public:
+    virtual ~UlogBindingProvider() = default;
+
+    // Load the field @p field of ULog topic @p topic into @p series.  @p topic
+    // is the binding's topic part, an optional "/<multi_id>" included.  Reports
+    // Bound, or Unresolved with the reason (no log open, no such topic or
+    // field, unsupported series).  Main thread only.
+    virtual BindingResult bind_ulog(const std::string& topic,
+                                    const std::string& field,
+                                    Series&            series) = 0;
+};
+
 class BindingResolver
 {
    public:
-    // Either provider may be null: bindings of that kind are then unresolved.
-    BindingResolver(TopicBindingProvider* topics, CsvBindingProvider* csv)
-        : topics_(topics), csv_(csv)
+    // Any provider may be null: bindings of that kind are then unresolved.
+    BindingResolver(TopicBindingProvider* topics,
+                    CsvBindingProvider*   csv,
+                    UlogBindingProvider*  ulog = nullptr)
+        : topics_(topics), csv_(csv), ulog_(ulog)
     {
     }
 
@@ -121,6 +140,7 @@ class BindingResolver
    private:
     TopicBindingProvider* topics_ = nullptr;
     CsvBindingProvider*   csv_    = nullptr;
+    UlogBindingProvider*  ulog_   = nullptr;
 };
 
 // Applies saved transform steps (DataTransform types; disabled steps and

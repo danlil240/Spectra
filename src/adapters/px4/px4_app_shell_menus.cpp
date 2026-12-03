@@ -1,4 +1,5 @@
 #include "px4_app_shell.hpp"
+#include "px4_presets.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -42,7 +43,7 @@ constexpr const char* kCmdAlignLogs       = "px4.plots.align_logs_at_arming";
 constexpr const char* kCmdShowModes       = "px4.plots.show_flight_modes";
 constexpr const char* kCmdShowEvents      = "px4.plots.show_events";
 constexpr const char* kOpenRecentMenu     = "Open Recent";
-constexpr const char* kApplyPresetMenu    = "Apply Preset";
+constexpr const char* kApplyPresetMenu    = "Presets";
 constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
 
 std::string file_display_name(const std::string& path)
@@ -433,15 +434,37 @@ void Px4AppShell::refresh_presets_menu()
     presets_menu_dirty_ = false;
 
     std::vector<spectra::ui::shell::MenuAction> items;
-    const std::vector<std::string>              names = list_presets();
-    if (names.empty())
+    const auto                                  needs_log = [this]() { return reader_.is_open(); };
+    const auto                                  log_hint  = [this]() -> std::string
+    { return reader_.is_open() ? std::string() : std::string("Open a ULog first"); };
+
+    // Built-in presets first, then the ones the user saved.
+    for (const BuiltinPreset& preset : builtin_presets())
     {
-        items.push_back({.label = "No Presets", .enabled = []() { return false; }});
+        const std::string name = preset.name;
+        const std::string tip  = preset.description;
+        items.push_back({.label    = name,
+                         .on_click = [this, name]() { apply_builtin_preset(name); },
+                         .enabled  = needs_log,
+                         .tooltip =
+                             [tip, log_hint]()
+                         {
+                             const std::string why = log_hint();
+                             return why.empty() ? tip : why;
+                         }});
     }
-    else
+    const std::vector<std::string> names = list_presets();
+    if (!names.empty())
     {
+        spectra::ui::shell::MenuAction sep;
+        sep.separator = true;
+        items.push_back(std::move(sep));
         for (const std::string& name : names)
-            items.push_back({.label = name, .on_click = [this, name]() { apply_preset(name); }});
+        {
+            // A saved preset named like a built-in one gets its own menu label.
+            const std::string label = find_builtin_preset(name) ? name + " (saved)" : name;
+            items.push_back({.label = label, .on_click = [this, name]() { apply_preset(name); }});
+        }
     }
     for (auto& action : menu_bar().menu("Plots").items_mut())
     {

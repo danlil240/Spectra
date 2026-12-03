@@ -341,7 +341,7 @@ bool Px4Bridge::start()
     }
 #endif
 
-    reset_session();
+    begin_session();
     set_state(BridgeState::Connected);
     stop_requested_.store(false, std::memory_order_relaxed);
     recv_thread_ = std::thread(&Px4Bridge::receive_thread_func, this);
@@ -478,16 +478,29 @@ double Px4Bridge::now_s() const
 
 void Px4Bridge::set_clock(ClockFn clock)
 {
-    clock_ = std::move(clock);
-    reset_session();
+    clock_           = std::move(clock);
+    session_started_ = false;
+    reset_session(false);
 }
 
-// A new session: X starts near 0 again and loss counting starts afresh.
-void Px4Bridge::reset_session()
+// A new connection.  The time origin is kept after the first one, so X keeps
+// growing across a disconnect / reconnect and the channel histories, plot
+// manager cursors and rendered series stay sorted; only loss counting and the
+// per-source time anchors start afresh (a restarted vehicle re-anchors on the
+// receive clock, which is continuous).
+void Px4Bridge::begin_session()
 {
-    origin_s_ = now_s();
-    last_frame_s_.store(origin_s_, std::memory_order_relaxed);
-    last_rate_s_     = origin_s_;
+    reset_session(session_started_);
+    session_started_ = true;
+}
+
+// X starts near 0 (unless `keep_origin`) and loss counting starts afresh.
+void Px4Bridge::reset_session(bool keep_origin)
+{
+    if (!keep_origin)
+        origin_s_ = now_s();
+    last_frame_s_.store(now_s(), std::memory_order_relaxed);
+    last_rate_s_     = now_s();
     rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
     sources_.clear();
     anchors_.clear();

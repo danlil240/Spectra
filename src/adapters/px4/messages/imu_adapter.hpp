@@ -60,7 +60,7 @@ inline std::vector<ImuFrame> extract_imu(const ULogTimeSeries& ts)
     auto* f_ay = find_field("y");
     auto* f_az = find_field("z");
 
-    for (auto& row : ts.rows)
+    for (const auto row : ts.rows)
     {
         ImuFrame frame;
         frame.timestamp_sec = static_cast<double>(row.timestamp_us) * 1e-6;

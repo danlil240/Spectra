@@ -8,6 +8,7 @@
 #include "px4_bridge.hpp"
 #include "px4_plot_manager.hpp"
 #include "px4_recent_files.hpp"
+#include "px4_timeline.hpp"
 #include "ulog_reader.hpp"
 
 #include <spectra/figure_registry.hpp>
@@ -82,15 +83,22 @@ struct Px4AppConfig
     // True when --window-s was given: the session's history window then does
     // not override it.
     bool window_from_cli{false};
+
+    // Prefix of the labels of comparison-log series, so two flights can be
+    // told apart on one axes.
+    std::string comparison_label_prefix{"B: "};
 };
 
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 
 struct Px4Session;
+class Px4UlogBindingProvider;
 
 // ---------------------------------------------------------------------------
-// SeriesKey — identity of a plotted field: topic, instance and field path.
-// "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// SeriesKey — identity of a plotted field: log, topic, instance and field
+// path.  "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// `log_id` is 0 for the primary log (and for live fields), 1 for the comparison
+// log; the same field of the two logs has two keys.
 // ---------------------------------------------------------------------------
 
 struct SeriesKey
@@ -99,6 +107,7 @@ struct SeriesKey
     std::string field;
     int         array_idx{-1};
     uint8_t     multi_id{0};
+    uint8_t     log_id{0};
 
     std::string path() const
     {
@@ -106,7 +115,8 @@ struct SeriesKey
     }
     bool operator==(const SeriesKey& o) const
     {
-        return multi_id == o.multi_id && topic == o.topic && path() == o.path();
+        return log_id == o.log_id && multi_id == o.multi_id && topic == o.topic
+               && path() == o.path();
     }
 };
 
@@ -114,20 +124,35 @@ struct SeriesKey
 // AutoPlotField — one field within a subplot group.
 // ---------------------------------------------------------------------------
 
+// Another place a field may be read from: topics are renamed between PX4
+// versions (vehicle_gps_position / sensor_gps).  See resolve_preset_fields().
+struct FieldAlternative
+{
+    std::string topic;
+    std::string field;
+    uint8_t     multi_id{0};
+};
+
 struct AutoPlotField
 {
     std::string topic;
     std::string field;
     int         array_idx{-1};
     uint8_t     multi_id{0};
+    uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
     bool        live{false};   // samples come from the plot manager's live feed
+    // Drawn against the subplot's right (twin) Y axis.
+    bool right_axis{false};
+    // Only in a preset that has not met a log yet: the other sources of this
+    // field; the first one the log holds is used and the list is then emptied.
+    std::vector<FieldAlternative> alternatives;
 
     std::vector<double> times;
     std::vector<float>  values;
 
-    SeriesKey key() const { return {topic, field, array_idx, multi_id}; }
+    SeriesKey key() const { return {topic, field, array_idx, multi_id, log_id}; }
 };
 
 // ---------------------------------------------------------------------------
@@ -138,8 +163,13 @@ struct AutoPlotField
 
 struct SubplotGroup
 {
+    // Identity of a group that was split while its live fields wait for a
+    // bridge: the log part and the deferred live part share it, so the live
+    // fields rejoin the same subplot.  0 = none.
+    uint64_t                   id{0};
     std::string                title;
     std::string                ylabel;
+    std::string                ylabel_right;   // label of the twin Y axis (right_axis fields)
     std::vector<AutoPlotField> fields;
 
     // Title / labels / grid are applied when the group is created or its field
@@ -275,6 +305,72 @@ class Px4AppShell
     bool follow_live() const { return follow_live_; }
     void set_follow_live(bool on);
 
+    // Plots > Show Flight Modes / Show Events: the open log's mode spans are
+    // drawn as bands and its events (arming, failsafe, parameter changes,
+    // dropouts, warnings) as vertical lines on every subplot the shell owns.
+    // Both default on.  Toggling re-applies them at once.
+    bool show_flight_modes() const { return show_modes_; }
+    void set_show_flight_modes(bool on);
+    bool show_events() const { return show_events_; }
+    void set_show_events(bool on);
+    // The timeline of the open log (empty without a log), built when it loaded.
+    const Px4Timeline& timeline() const { return timeline_; }
+
+    // Centre every subplot on time `t` (log seconds since boot, whatever the
+    // time origin), keeping its X span.  Returns false when there is no subplot
+    // to move.  A click on a row of the Log tab calls it.
+    bool center_plots_on(double t);
+
+    // Plots > Time Origin: what X = 0 means on the plots of the open log.  The
+    // log series, the flight-mode bands, the event lines and the Log tab times
+    // are all shifted by origin_offset(); live series are not.  Plotted X is
+    // boot seconds minus origin_offset().
+    TimeOrigin time_origin() const { return time_origin_; }
+    double     origin_offset() const { return origin_offset_; }
+    // The offset `origin` would have for the open log; nothing when the log
+    // cannot provide it.
+    std::optional<double> origin_offset_for(TimeOrigin origin) const;
+    // Why `origin` is not available ("" when it is); the menu tooltip.
+    std::string time_origin_unavailable_reason(TimeOrigin origin) const;
+    // Switches the origin, keeping the data in view: every log subplot's X
+    // range moves by the same amount as the data.  False (with a warning toast)
+    // when the open log cannot provide it; nothing changes then.
+    bool set_time_origin(TimeOrigin origin);
+
+    // ---- Comparison log -------------------------------------------------
+    // A second flight shown beside the primary log (File > Open Comparison
+    // Log).  Fields of it are identified by SeriesKey::log_id == 1, labelled
+    // with config().comparison_label_prefix and drawn dashed.  It keeps its
+    // own time origin; flight-mode bands and events are the primary log's only.
+    //
+    // Loads on the worker thread like open_ulog() (and, like it, cancels an
+    // open in flight).  Opening a new primary log keeps the comparison log;
+    // close_ulog() closes both.
+    bool open_comparison_ulog(const std::string& path);
+    bool open_comparison_ulog_blocking(const std::string& path);
+    // Closes the comparison log and removes its series; the primary log and
+    // its series stay.
+    void close_comparison_ulog();
+    // Closes the primary log and the comparison log, and removes every logged
+    // series (live series stay).
+    void               close_ulog();
+    bool               comparison_open() const { return comparison_reader_.is_open(); }
+    const std::string& comparison_file() const { return comparison_file_; }
+    // Reader of log `log_id` (0 primary, 1 comparison); null when not open.
+    // This is the handle a `ulog://` resolver reads signals through.
+    const ULogReader* log_reader(uint8_t log_id) const;
+    // X = 0 of the comparison log's series (see time_origin()).
+    TimeOrigin comparison_time_origin() const { return comparison_origin_; }
+    double     comparison_origin_offset() const { return comparison_offset_; }
+    // Sets the comparison log's own origin; false (warning toast, nothing
+    // changed) when it cannot provide it.
+    bool set_comparison_time_origin(TimeOrigin origin);
+    // Plots > Align Logs at Arming: both logs get the Arming origin.  When
+    // either log has no arming event a toast says so and nothing changes.
+    bool align_logs_at_arming();
+    // Why align_logs_at_arming() would refuse ("" when it can run).
+    std::string align_logs_unavailable_reason() const;
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
@@ -323,6 +419,10 @@ class Px4AppShell
     bool                     save_preset(const std::string& name);
     bool                     apply_preset(const std::string& name);
     std::vector<std::string> list_presets() const;
+    // Built-in presets (px4_presets.hpp) are applied by name; a name that is
+    // not built in, or a log with none of the preset's signals, plots nothing
+    // and says so with one toast.
+    bool apply_builtin_preset(const std::string& name);
 
     // Subplot grid {rows, cols} used for `num_groups` auto-plot groups.  Four
     // or more groups are tiled into columns so every plot fits the canvas.
@@ -374,6 +474,10 @@ class Px4AppShell
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }
+    // Resolves `ulog://` layout bindings against the primary log.  Register it
+    // with the window's LayoutSession (main.cpp) and clear it before the shell
+    // goes away.
+    Px4UlogBindingProvider& ulog_binding_provider();
 
 #ifdef SPECTRA_USE_IMGUI
    protected:
@@ -412,6 +516,18 @@ class Px4AppShell
         bool   follow_valid{false};
         double follow_lo{0.0};
         double follow_hi{0.0};
+
+        // Timeline bands / lines the shell added to one subplot: they are
+        // stripped and re-added when the timeline or a toggle changes
+        // (generation) or the subplot's series list changed.
+        struct Decor
+        {
+            spectra::Axes*                axes{nullptr};
+            std::vector<spectra::Series*> series;
+            uint64_t                      generation{0};
+            size_t                        series_count{0};   // axes series incl. these
+        };
+        std::vector<Decor> decor;
     };
 
     FigurePlots&                 active_plots() { return *plots_[active_plots_]; }
@@ -429,6 +545,7 @@ class Px4AppShell
     struct LoadJob
     {
         std::string           path;
+        uint8_t               log_id{0};   // 0 primary, 1 comparison
         ULogReader            reader;
         std::atomic<uint64_t> bytes_parsed{0};
         std::atomic<uint64_t> bytes_total{0};
@@ -446,26 +563,63 @@ class Px4AppShell
     void finish_load(LoadJob& job);
 
     bool open_ulog_with_dialog();
+    bool open_comparison_with_dialog();
     void sync_canvas_figure(bool force = false);
     void sync_figure(FigurePlots& fp, bool force);
     void sync_groups(FigurePlots& fp, bool force);
-    void reload_groups(FigurePlots& fp);
+    // Re-extracts the fields read from log `log_id`; fields of the other log
+    // are left as they are.
+    void reload_groups(FigurePlots& fp, uint8_t log_id = 0);
+    // Samples of a logged field from its log.
+    bool extract_group_field(const FigurePlots&   fp,
+                             const AutoPlotField& f,
+                             std::vector<double>& times,
+                             std::vector<float>&  values) const;
+    // Plotted X is boot seconds minus this (the origin of the field's log).
+    double offset_for_log(uint8_t log_id) const;
+    // The origin offset the X view of a subplot with these fields follows.
+    double view_offset_for(const std::vector<AutoPlotField>& fields) const;
+    // Applies new origins to both logs, moving the data and the views.
+    void apply_origins(TimeOrigin primary,
+                       double     primary_offset,
+                       TimeOrigin comparison,
+                       double     comparison_offset);
+    void finish_comparison_load(LoadJob& job);
+    // The restored layout (or the automatic auto-plot) once the logs it needs are in.
+    void apply_pending_layout();
+    // Removes the fields of `log_id` from every figure's groups.
+    void remove_log_fields(uint8_t log_id);
+    bool start_load(const std::string& path, uint8_t log_id);
     // Fields added straight to the plot manager (live panel, tests) become
     // groups of their own.
     void        adopt_manager_fields(FigurePlots& fp);
     bool        is_live_field(const PlotField& pf) const;
     static bool has_key(const FigurePlots& fp, const SeriesKey& key);
     void        rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
-    void        unlink_axes(FigurePlots& fp);
-    void        apply_axis_links(FigurePlots& fp);
-    void        refresh_recent_menu();
-    void        sync_layout_chrome();
+    // Draw (or remove) the timeline on the subplots of `fp`'s groups.
+    void apply_timeline(FigurePlots& fp);
+    // The X axis label of a subplot group under the current time origin.
+    std::string x_label_for(const SubplotGroup& group) const;
+    // Re-evaluates the origin against the log that just loaded.
+    void   refresh_time_origin();
+    size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
+    void   unlink_axes(FigurePlots& fp);
+    void   apply_axis_links(FigurePlots& fp);
+    void   refresh_recent_menu();
+    void   sync_layout_chrome();
 
     // Session / presets.
-    bool        restore_session();
-    void        restore_pending_live();
-    void        autosave_session();
-    void        report_layout(const LayoutResult& r);
+    bool restore_session();
+    void restore_pending_live();
+    void autosave_session();
+    void report_layout(const LayoutResult& r);
+    // "Does the open log hold topic / multi_id / field path?" over `fp`'s manager.
+    std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
+        const Px4PlotManager& mgr) const;
+    // The groups of built-in preset `name`, settled against the open log.
+    bool        resolve_builtin(FigurePlots&               fp,
+                                const std::string&         name,
+                                std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
@@ -481,8 +635,24 @@ class Px4AppShell
     ULogReader reader_;
     Px4Bridge  bridge_;
 
+    // The comparison log.  `comparison_mgr_` only extracts samples and lists
+    // topics for it (it holds no plotted fields).
+    ULogReader     comparison_reader_;
+    Px4PlotManager comparison_mgr_;
+    Px4Timeline    comparison_timeline_;
+    TimeOrigin     comparison_origin_{TimeOrigin::Boot};
+    double         comparison_offset_{0.0};
+    std::string    comparison_file_;
+    // From a restored session: opened once the primary log is in.
+    std::string pending_comparison_path_;
+    TimeOrigin  pending_comparison_origin_{TimeOrigin::Boot};
+    // A restored comparison file that was not there; reported once when its
+    // series are skipped.
+    std::string missing_comparison_path_;
+
     // One plot set per figure; [0] is the canvas figure's and always exists.
     std::vector<std::unique_ptr<FigurePlots>>      plots_;
+    std::unique_ptr<Px4UlogBindingProvider>        ulog_binding_;
     size_t                                         active_plots_{0};
     spectra::FigureRegistry*                       figure_registry_{nullptr};
     std::function<spectra::FigureId()>             active_figure_fn_;
@@ -506,12 +676,19 @@ class Px4AppShell
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
     bool                      follow_live_{true};
+    bool                      show_modes_{true};
+    bool                      show_events_{true};
+    Px4Timeline               timeline_;
+    TimeOrigin                time_origin_{TimeOrigin::Boot};
+    double                    origin_offset_{0.0};   // boot seconds at the origin
+    uint64_t decor_generation_{1};                   // bumped when the timeline or a toggle changes
 
     // Session state.  A restored layout waits in pending_layout_ for the log
     // (applied by finish_load, which then skips the automatic auto-plot);
     // live fields wait in pending_live_ for a connected bridge.
     std::optional<std::vector<SubplotGroup>> pending_layout_;
     std::vector<SubplotGroup>                pending_live_;
+    uint64_t                                 next_group_id_{1};
     LayoutResult                             last_layout_;
     std::string                              last_session_error_;
     std::string                              last_file_;     // the log open now, for the session

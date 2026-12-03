@@ -42,13 +42,39 @@ class ULogFilePanel
 
     // Set callback for when a field is double-clicked (add to plot).
     // `field` is the full field path ("q[2]", "pos.x"); array_idx is -1.
-    using FieldCallback = std::function<
-        void(const std::string& topic, const std::string& field, int array_idx, uint8_t multi_id)>;
+    // `log_id` is 0 for the primary log, 1 for the comparison log.
+    using FieldCallback = std::function<void(const std::string& topic,
+                                             const std::string& field,
+                                             int                array_idx,
+                                             uint8_t            multi_id,
+                                             uint8_t            log_id)>;
     void set_field_callback(FieldCallback cb) { field_cb_ = std::move(cb); }
 
     // Set callback for file open requests.
     using FileCallback = std::function<void(const std::string& path)>;
     void set_file_callback(FileCallback cb) { file_cb_ = std::move(cb); }
+
+    // The comparison log shown as a second root of the topic tree (a null
+    // reader removes it).  `plot_mgr` only lists its topics and fields; both
+    // must outlive the panel or be cleared first.  `name` is the file name.
+    void set_comparison(const ULogReader* reader, const Px4PlotManager* plot_mgr, std::string name)
+    {
+        comparison_reader_ = reader;
+        comparison_mgr_    = reader ? plot_mgr : nullptr;
+        comparison_name_   = std::move(name);
+    }
+    // File name of the primary log, shown as the first root while a
+    // comparison log is open.
+    void set_primary_name(std::string name) { primary_name_ = std::move(name); }
+
+    // Called with the log time (seconds) of a clicked Log-tab row that has a
+    // timestamp; the shell centres its plots on it.
+    using SeekCallback = std::function<void(double)>;
+    void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
+    // Seconds subtracted from the times in the Log tab (the plots' time
+    // origin).  The seek callback still receives the logged boot time.
+    void   set_time_offset(double seconds) { time_offset_s_ = seconds; }
+    double time_offset() const { return time_offset_s_; }
 
     // Last opened file path.
     const std::string& current_file() const { return current_file_; }
@@ -83,6 +109,11 @@ class ULogFilePanel
     void draw_file_header();
     void draw_metadata();
     void draw_topic_tree();
+    // Topics of one log; returns true when at least one passed the filter.
+    bool draw_log_topics(const ULogReader&     reader,
+                         const Px4PlotManager& mgr,
+                         uint8_t               log_id,
+                         const std::string&    filter);
     void draw_info_table();
     void draw_params_table();
     void draw_log_messages();
@@ -97,6 +128,11 @@ class ULogFilePanel
 
     std::string current_file_;
 
+    const ULogReader*     comparison_reader_{nullptr};
+    const Px4PlotManager* comparison_mgr_{nullptr};
+    std::string           comparison_name_;
+    std::string           primary_name_;
+
     // Topic tree filter.
     char topic_filter_buf_[128]{};
 
@@ -109,6 +145,8 @@ class ULogFilePanel
 
     FieldCallback field_cb_;
     FileCallback  file_cb_;
+    SeekCallback  seek_cb_;
+    double        time_offset_s_{0.0};
 };
 
 }   // namespace spectra::adapters::px4

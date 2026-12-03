@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 #include <format>
 #include <cstring>
 
@@ -231,22 +232,15 @@ void ULogFilePanel::draw_metadata()
 // draw_topic_tree
 // ---------------------------------------------------------------------------
 
-void ULogFilePanel::draw_topic_tree()
+bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
+                                    const Px4PlotManager& mgr,
+                                    uint8_t               log_id,
+                                    const std::string&    filter)
 {
-#ifdef SPECTRA_USE_IMGUI
-    ImGui::InputTextWithHint("##TopicFilter",
-                             "Filter topics...",
-                             topic_filter_buf_,
-                             sizeof(topic_filter_buf_));
-
-    std::string filter(topic_filter_buf_);
-    std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
-
-    ImGui::BeginChild("TopicTree", ImVec2(0, 0), 1);
-
-    auto topics = plot_mgr_->available_topics();
-
     bool any_shown = false;
+#ifdef SPECTRA_USE_IMGUI
+    auto topics = mgr.available_topics();
+
     for (auto& topic_key : topics)
     {
         // Instances of multi-instance topics are listed as "name[N]".
@@ -265,7 +259,7 @@ void ULogFilePanel::draw_topic_tree()
         any_shown = true;
 
         // Get row count for this topic.
-        auto*  ts    = reader_.data_for(topic, multi_id);
+        auto*  ts    = reader.data_for(topic, multi_id);
         size_t count = ts ? ts->rows.size() : 0;
 
         const std::string label = std::format("{} ({})", topic_key, count);
@@ -275,14 +269,14 @@ void ULogFilePanel::draw_topic_tree()
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
             const Px4FieldDragPayload payload =
-                make_field_drag_payload(topic, {}, -1, false, multi_id);
+                make_field_drag_payload(topic, {}, -1, false, multi_id, log_id);
             ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
             ImGui::Text("%s (all fields)", topic_key.c_str());
             ImGui::EndDragDropSource();
         }
         if (open)
         {
-            auto fields = plot_mgr_->topic_fields(topic, multi_id);
+            auto fields = mgr.topic_fields(topic, multi_id);
             for (auto& field : fields)
             {
                 // `field` is the full path ("q[2]", "pos.x"): the plot manager
@@ -292,7 +286,7 @@ void ULogFilePanel::draw_topic_tree()
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
                     const Px4FieldDragPayload payload =
-                        make_field_drag_payload(topic, field, -1, false, multi_id);
+                        make_field_drag_payload(topic, field, -1, false, multi_id, log_id);
                     ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
                     ImGui::Text("%s.%s", topic_key.c_str(), field.c_str());
                     ImGui::EndDragDropSource();
@@ -302,8 +296,8 @@ void ULogFilePanel::draw_topic_tree()
                     if (ImGui::IsMouseDoubleClicked(0))
                     {
                         if (field_cb_)
-                            field_cb_(topic, field, -1, multi_id);
-                        else
+                            field_cb_(topic, field, -1, multi_id, log_id);
+                        else if (log_id == 0)
                             plot_mgr_->add_field(topic, field, -1, multi_id);
                     }
                 }
@@ -311,11 +305,61 @@ void ULogFilePanel::draw_topic_tree()
             ImGui::TreePop();
         }
     }
+#else
+    (void)reader;
+    (void)mgr;
+    (void)log_id;
+    (void)filter;
+#endif
+    return any_shown;
+}
+
+void ULogFilePanel::draw_topic_tree()
+{
+#ifdef SPECTRA_USE_IMGUI
+    ImGui::InputTextWithHint("##TopicFilter",
+                             "Filter topics...",
+                             topic_filter_buf_,
+                             sizeof(topic_filter_buf_));
+
+    std::string filter(topic_filter_buf_);
+    std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
+
+    ImGui::BeginChild("TopicTree", ImVec2(0, 0), 1);
+
+    bool any_shown = false;
+    if (comparison_reader_ && comparison_mgr_)
+    {
+        // Two logs: one root per file, named by file name.
+        const std::string primary_label =
+            primary_name_.empty() ? std::string("Log A") : primary_name_;
+        ImGui::PushID(0);
+        if (ImGui::TreeNodeEx(primary_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            any_shown = draw_log_topics(reader_, *plot_mgr_, 0, filter) || any_shown;
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+        const std::string comparison_label =
+            comparison_name_.empty() ? std::string("Comparison") : comparison_name_;
+        ImGui::PushID(1);
+        if (ImGui::TreeNodeEx(comparison_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            any_shown =
+                draw_log_topics(*comparison_reader_, *comparison_mgr_, 1, filter) || any_shown;
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    else
+    {
+        any_shown = draw_log_topics(reader_, *plot_mgr_, 0, filter);
+    }
 
     if (!any_shown)
     {
         const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
-        if (topics.empty())
+        if (plot_mgr_->available_topics().empty())
             ImGui::TextColored(muted, "This log contains no topics.");
         else
         {
@@ -454,7 +498,17 @@ void ULogFilePanel::draw_log_messages()
         {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", static_cast<double>(log.timestamp_us) * 1e-6);
+            const double t = static_cast<double>(log.timestamp_us) * 1e-6;
+            char         label[48];
+            std::snprintf(label,
+                          sizeof(label),
+                          "%.3f##log%p",
+                          t - time_offset_s_,
+                          static_cast<const void*>(&log));
+            // A row with a timestamp seeks the plots when clicked.
+            if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
+                && log.timestamp_us > 0 && seek_cb_)
+                seek_cb_(t);
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(log.level_name());
             ImGui::TableNextColumn();

@@ -5,12 +5,15 @@
 
 #include "px4_app_shell.hpp"
 
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
 
 #include "core/layout.hpp"
 #include "px4_recent_files.hpp"
+#include "px4_session.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
@@ -18,6 +21,7 @@
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/native_dialog_policy.hpp"
 #endif
 
 #include <algorithm>
@@ -46,7 +50,7 @@ class ULogBuilder
     ULogBuilder()
     {
         static constexpr uint8_t magic[] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35};
-        buf_.insert(buf_.end(), magic, magic + sizeof(magic));
+        buf_.insert(buf_.end(), std::begin(magic), std::end(magic));
         buf_.push_back(1);
         write_u64(1000);
     }
@@ -1904,3 +1908,715 @@ TEST(Px4AppShellTest, RenamedHiddenAndRecolouredSeriesSurviveSyncFrames)
 
     std::remove(path.c_str());
 }
+
+// ---------------------------------------------------------------------------
+// Flight-mode bands and event lines
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// battery_status (an Auto Plot preset) plus vehicle_status: three modes
+// (Manual, Position, Hold) and an arm / disarm pair.
+std::string write_modes_ulog(const std::string& name, uint8_t last_nav = 4)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_status");
+    const uint8_t nav[4] = {0, 2, 2, last_nav};
+    const uint8_t arm[4] = {1, 1, 2, 1};   // armed at 3 s, disarmed at 4 s
+    const float   bat[2] = {12.0f, 5.0f};
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const uint8_t st[3] = {nav[i - 1], arm[i - 1], 0};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, i * 1000000, st, sizeof(st));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+struct DecorCount
+{
+    size_t bands{0};
+    size_t lines{0};   // reference lines (event markers)
+    size_t other{0};   // field series
+};
+
+DecorCount count_decor(const spectra::Axes& ax)
+{
+    DecorCount c;
+    for (const auto& s : ax.series())
+    {
+        if (dynamic_cast<const spectra::BandSeries*>(s.get()))
+            ++c.bands;
+        else if (s->is_reference_line())
+            ++c.lines;
+        else
+            ++c.other;
+    }
+    return c;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, OwnedAxesHoldOneBandPerModeSpanAndOneLinePerEvent)
+{
+    const std::string path = write_modes_ulog("modes_bands");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    ASSERT_EQ(shell.timeline().spans.size(), 3u);
+    ASSERT_EQ(shell.timeline().events.size(), 2u);   // armed, disarmed
+    ASSERT_FALSE(fig.axes().empty());
+    EXPECT_TRUE(shell.show_flight_modes());
+    EXPECT_TRUE(shell.show_events());
+    for (const auto& ax : fig.axes())
+    {
+        ASSERT_NE(ax, nullptr);
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 3u);
+        EXPECT_EQ(c.lines, 2u);
+        EXPECT_GE(c.other, 1u);
+    }
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, TurningTheTogglesOffRemovesBandsAndLinesAndKeepsTheFields)
+{
+    const std::string path = write_modes_ulog("modes_toggle");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const size_t fields = count_decor(*fig.axes()[0]).other;
+
+    shell.set_show_flight_modes(false);
+    for (const auto& ax : fig.axes())
+    {
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 0u);
+        EXPECT_EQ(c.lines, 2u);
+    }
+    shell.set_show_events(false);
+    for (const auto& ax : fig.axes())
+    {
+        const DecorCount c = count_decor(*ax);
+        EXPECT_EQ(c.bands, 0u);
+        EXPECT_EQ(c.lines, 0u);
+        EXPECT_EQ(c.other, fields);
+    }
+
+    shell.set_show_flight_modes(true);
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 3u);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, SecondLoadReplacesTheBandsInsteadOfDoublingThem)
+{
+    const std::string first = write_modes_ulog("modes_first");
+    const std::string second =
+        write_modes_ulog("modes_second", 2);   // last mode equals the one before
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(first));
+    shell.poll();
+    ASSERT_TRUE(shell.open_ulog_blocking(first));
+    shell.poll();
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 3u);
+
+    // A different log: the new timeline (two modes) replaces the old one.
+    ASSERT_TRUE(shell.open_ulog_blocking(second));
+    shell.poll();
+    ASSERT_EQ(shell.timeline().spans.size(), 2u);
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 2u);
+
+    shell.close_all_plots();
+    shell.poll();
+    for (const auto& ax : fig.axes())
+        EXPECT_EQ(count_decor(*ax).bands, 0u);
+    std::remove(first.c_str());
+    std::remove(second.c_str());
+}
+
+TEST(Px4AppShellTest, FieldColoursDoNotShiftWhenBandsAreDrawn)
+{
+    const std::string path = write_modes_ulog("modes_colours");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const auto& series = fig.axes()[0]->series();
+    ASSERT_FALSE(series.empty());
+    // The first field line keeps palette slot 0, as without a timeline.
+    EXPECT_EQ(series[0]->auto_color_index(), 0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, CenterPlotsOnKeepsTheXSpan)
+{
+    const std::string path = write_modes_ulog("modes_center");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    fig.axes()[0]->xlim(1.0, 3.0);
+
+    EXPECT_TRUE(shell.center_plots_on(10.0));
+
+    const spectra::AxisLimits xl = fig.axes()[0]->x_limits();
+    EXPECT_NEAR(xl.min, 9.0, 1e-9);
+    EXPECT_NEAR(xl.max, 11.0, 1e-9);
+    std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Time origin
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// First X of the first field line of `ax`, in logical (offset included) terms.
+double first_field_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* line = dynamic_cast<const spectra::LineSeries*>(s.get());
+            line && !line->is_reference_line() && !line->x_data().empty())
+            return line->x_offset() + static_cast<double>(line->x_data()[0]);
+    return -1.0e30;
+}
+
+double first_band_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* band = dynamic_cast<const spectra::BandSeries*>(s.get());
+            band && !band->x_values().empty())
+            return band->x_offset() + static_cast<double>(band->x_values()[0]);
+    return -1.0e30;
+}
+
+double first_event_line_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* line = dynamic_cast<const spectra::LineSeries*>(s.get());
+            line && line->is_reference_line() && !line->x_data().empty())
+            return line->x_offset() + static_cast<double>(line->x_data()[0]);
+    return -1.0e30;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, SwitchingTheTimeOriginShiftsSeriesBandsAndViewAndBackIsExact)
+{
+    const std::string path = write_modes_ulog("origin_switch");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    spectra::Axes& ax = *fig.axes()[0];
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+
+    const double x0     = first_field_x(ax);
+    const double band0  = first_band_x(ax);
+    const double event0 = first_event_line_x(ax);
+    EXPECT_NEAR(x0, 1.0, 1e-9);
+    EXPECT_NEAR(event0, 3.0, 1e-9);   // armed
+    ax.xlim(1.0, 3.0);
+
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::LogStart));
+    shell.poll();
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::LogStart);
+    EXPECT_NEAR(shell.origin_offset(), 1.0, 1e-9);
+    EXPECT_NEAR(first_field_x(ax), 0.0, 1e-9);
+    EXPECT_NEAR(first_band_x(ax), band0 - 1.0, 1e-9);
+    EXPECT_NEAR(first_event_line_x(ax), event0 - 1.0, 1e-9);
+    // The user keeps looking at the same data.
+    EXPECT_NEAR(ax.x_limits().min, 0.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 2.0, 1e-9);
+    EXPECT_EQ(ax.xlabel(), "Time since log start [s]");
+
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Arming));
+    shell.poll();
+    EXPECT_NEAR(first_field_x(ax), -2.0, 1e-9);
+    EXPECT_NEAR(first_event_line_x(ax), 0.0, 1e-9);
+    EXPECT_EQ(ax.xlabel(), "Time since arming [s]");
+
+    // Back to Boot after several shifts: the original values, exactly.
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Boot));
+    shell.poll();
+    EXPECT_EQ(first_field_x(ax), x0);
+    EXPECT_EQ(first_band_x(ax), band0);
+    EXPECT_EQ(first_event_line_x(ax), event0);
+    EXPECT_EQ(ax.x_limits().min, 1.0);
+    EXPECT_EQ(ax.x_limits().max, 3.0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AnUnavailableTimeOriginIsRefusedAndChangesNothing)
+{
+    const std::string path = write_modes_ulog("origin_refused");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const double x0 = first_field_x(*fig.axes()[0]);
+
+    EXPECT_FALSE(shell.origin_offset_for(TimeOrigin::Utc).has_value());
+    EXPECT_FALSE(shell.time_origin_unavailable_reason(TimeOrigin::Utc).empty());
+    EXPECT_TRUE(shell.time_origin_unavailable_reason(TimeOrigin::Arming).empty());
+    EXPECT_FALSE(shell.set_time_origin(TimeOrigin::Utc));
+    shell.poll();
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+    EXPECT_EQ(first_field_x(*fig.axes()[0]), x0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, CenterPlotsOnTakesLogBootSecondsUnderAnotherOrigin)
+{
+    const std::string path = write_modes_ulog("origin_center");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Arming));   // offset 3 s
+    shell.poll();
+    fig.axes()[0]->xlim(-1.0, 1.0);
+
+    EXPECT_TRUE(shell.center_plots_on(4.0));   // boot 4 s = 1 s after arming
+
+    EXPECT_NEAR(fig.axes()[0]->x_limits().min, 0.0, 1e-9);
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, 2.0, 1e-9);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, SessionKeepsTheOriginAndFallsBackToBootWhenTheLogLacksIt)
+{
+    const std::string log = write_modes_ulog("origin_session");
+    const std::string session =
+        std::filesystem::temp_directory_path().string() + "/spectra_px4_origin_session.json";
+    Px4AppConfig cfg;
+    cfg.session_path      = session;
+    cfg.recent_files_path = session + ".recent";
+
+    {
+        Px4Session s;
+        s.time_origin = TimeOrigin::Arming;
+        std::string err;
+        ASSERT_TRUE(s.save(session, err)) << err;
+        Px4AppShell     shell(cfg);
+        spectra::Figure fig({.width = 800, .height = 1200});
+        shell.set_canvas_figure(&fig);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        shell.poll();
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Arming);
+        EXPECT_NEAR(shell.origin_offset(), 3.0, 1e-9);
+        EXPECT_EQ(shell.capture_session().time_origin, TimeOrigin::Arming);
+    }
+    {
+        // A log without a GPS UTC time: a saved UTC origin falls back to Boot.
+        Px4Session s;
+        s.time_origin = TimeOrigin::Utc;
+        std::string err;
+        ASSERT_TRUE(s.save(session, err)) << err;
+        Px4AppShell     shell(cfg);
+        spectra::Figure fig({.width = 800, .height = 1200});
+        shell.set_canvas_figure(&fig);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        shell.poll();
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+        EXPECT_EQ(shell.origin_offset(), 0.0);
+    }
+    std::remove(log.c_str());
+    std::remove(session.c_str());
+    std::remove((session + ".recent").c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Second log side by side
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// battery_status + sensor_test (+ vehicle_status when `with_arming`) sampled at
+// t0, t0+1, t0+2 and t0+3 seconds; the vehicle arms at t0+2.
+std::string write_flight_ulog(const std::string& name, uint32_t t0_s, bool with_arming)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format("sensor_test:uint64_t timestamp;float a;float b");
+    builder.add_format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "sensor_test");
+    if (with_arming)
+        builder.add_subscription(0, 3, "vehicle_status");
+    const uint8_t nav[4] = {0, 2, 2, 4};
+    const uint8_t arm[4] = {1, 1, 2, 1};
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        const uint64_t t         = static_cast<uint64_t>(t0_s + i) * 1000000u;
+        const float    bat[2]    = {12.0f, 5.0f};
+        const float    sensor[2] = {static_cast<float>(i), 1.0f};
+        const uint8_t  st[3]     = {nav[i], arm[i], 0};
+        builder.add_data(1, t, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, t, reinterpret_cast<const uint8_t*>(sensor), sizeof(sensor));
+        if (with_arming)
+            builder.add_data(3, t, st, sizeof(st));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+spectra::Series* find_series(const spectra::Axes& ax, const std::string& label)
+{
+    for (const auto& s : ax.series())
+        if (s->label() == label)
+            return s.get();
+    return nullptr;
+}
+
+double series_first_x(const spectra::Series* s)
+{
+    const auto* line = dynamic_cast<const spectra::LineSeries*>(s);
+    if (!line || line->x_data().empty())
+        return -1.0e30;
+    return line->x_offset() + static_cast<double>(line->x_data()[0]);
+}
+
+size_t count_field_series(const spectra::Axes& ax)
+{
+    size_t n = 0;
+    for (const auto& s : ax.series())
+        if (!dynamic_cast<const spectra::BandSeries*>(s.get()) && !s->is_reference_line())
+            ++n;
+    return n;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, SecondLogPlotsBesideTheFirstWithItsOwnKeyLabelAndDashes)
+{
+    const std::string a = write_flight_ulog("cmp_a", 1, true);
+    const std::string b = write_flight_ulog("cmp_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    EXPECT_FALSE(shell.comparison_open());
+    EXPECT_EQ(shell.log_reader(1), nullptr);
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    EXPECT_TRUE(shell.comparison_open());
+    EXPECT_EQ(shell.comparison_file(), b);
+    ASSERT_NE(shell.log_reader(0), nullptr);
+    ASSERT_NE(shell.log_reader(1), nullptr);
+    EXPECT_NE(shell.log_reader(0), shell.log_reader(1));
+
+    // The same field from each log, dropped on one subplot.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    shell.poll();
+    const size_t last = fig.axes().size() - 1;
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
+                                 nullptr,
+                                 static_cast<int>(last)));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), last + 1);
+
+    const spectra::Axes& ax = *fig.axes()[last];
+    EXPECT_EQ(count_field_series(ax), 2u);
+    spectra::Series* sa = find_series(ax, "sensor_test.a");
+    spectra::Series* sb = find_series(ax, "B: sensor_test.a");
+    ASSERT_NE(sa, nullptr);
+    ASSERT_NE(sb, nullptr);
+    EXPECT_NE(sa->line_style(), spectra::LineStyle::Dashed);
+    EXPECT_EQ(sb->line_style(), spectra::LineStyle::Dashed);
+    EXPECT_NEAR(series_first_x(sa), 1.0, 1e-9);
+    EXPECT_NEAR(series_first_x(sb), 11.0, 1e-9);
+
+    // Two fields with the same path, told apart by their log.
+    std::vector<SeriesKey> keys;
+    for (const auto& g : shell.capture_session().groups)
+        for (const auto& f : g.fields)
+            if (f.topic == "sensor_test")
+                keys.push_back(f.key());
+    ASSERT_EQ(keys.size(), 2u);
+    EXPECT_FALSE(keys[0] == keys[1]);
+    EXPECT_EQ(keys[0].path(), keys[1].path());
+    EXPECT_EQ(keys[0].log_id, 0);
+    EXPECT_EQ(keys[1].log_id, 1);
+
+    // Bands and events are the primary log's only.
+    const DecorCount decor = count_decor(ax);
+    EXPECT_EQ(decor.bands, shell.timeline().spans.size());
+    EXPECT_EQ(decor.lines, shell.timeline().events.size());
+
+    // Closing the comparison log removes only its series.
+    shell.close_comparison_ulog();
+    shell.poll();
+    EXPECT_FALSE(shell.comparison_open());
+    EXPECT_EQ(shell.log_reader(1), nullptr);
+    ASSERT_EQ(fig.axes().size(), last + 1);
+    EXPECT_EQ(count_field_series(*fig.axes()[last]), 1u);
+    EXPECT_EQ(find_series(*fig.axes()[last], "sensor_test.a"), sa);
+    EXPECT_EQ(find_series(*fig.axes()[last], "B: sensor_test.a"), nullptr);
+    EXPECT_TRUE(shell.reader().is_open());
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+TEST(Px4AppShellTest, AnOldPayloadWithoutALogIdMeansThePrimaryLog)
+{
+    const std::string a = write_flight_ulog("cmp_old_a", 1, true);
+    const std::string b = write_flight_ulog("cmp_old_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+
+    // The payload layout of before logs had ids: the new byte is zero.
+    Px4FieldDragPayload old{};
+    std::memcpy(old.topic, "sensor_test", sizeof("sensor_test"));
+    std::memcpy(old.field, "b", sizeof("b"));
+    old.multi_id = 0;
+    EXPECT_EQ(old.log_id, 0);
+    EXPECT_EQ(make_field_drag_payload("sensor_test", "b").log_id, 0);
+    EXPECT_EQ(make_field_drag_payload("sensor_test", "b", -1, false, 0, 1).log_id, 1);
+
+    ASSERT_TRUE(shell.drop_field(old));
+    shell.poll();
+    const spectra::Axes& ax = *fig.axes().back();
+    EXPECT_NE(find_series(ax, "sensor_test.b"), nullptr);
+    EXPECT_EQ(find_series(ax, "B: sensor_test.b"), nullptr);
+    EXPECT_NEAR(series_first_x(find_series(ax, "sensor_test.b")), 1.0, 1e-9);
+
+    // A comparison payload with no comparison log open plots nothing.
+    shell.close_comparison_ulog();
+    shell.toasts().clear();
+    EXPECT_FALSE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1)));
+    EXPECT_EQ(shell.toasts().size(), 1u);
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+TEST(Px4AppShellTest, AligningAtArmingPutsBothLogsArmingAtZero)
+{
+    const std::string a = write_flight_ulog("cmp_align_a", 1, true);    // arms at 3 s
+    const std::string b = write_flight_ulog("cmp_align_b", 11, true);   // arms at 13 s
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    const size_t last = fig.axes().size() - 1;
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
+                                 nullptr,
+                                 static_cast<int>(last)));
+    shell.poll();
+    spectra::Axes&   ax = *fig.axes()[last];
+    spectra::Series* sa = find_series(ax, "sensor_test.a");
+    spectra::Series* sb = find_series(ax, "B: sensor_test.a");
+    ASSERT_NE(sa, nullptr);
+    ASSERT_NE(sb, nullptr);
+    EXPECT_TRUE(shell.align_logs_unavailable_reason().empty());
+
+    // Each log has its own origin: moving B alone leaves A where it was.
+    ASSERT_TRUE(shell.set_comparison_time_origin(TimeOrigin::LogStart));
+    shell.poll();
+    EXPECT_NEAR(series_first_x(find_series(ax, "sensor_test.a")), 1.0, 1e-9);
+    EXPECT_NEAR(series_first_x(find_series(ax, "B: sensor_test.a")), 0.0, 1e-9);
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+    EXPECT_EQ(shell.comparison_time_origin(), TimeOrigin::LogStart);
+
+    ASSERT_TRUE(shell.align_logs_at_arming());
+    shell.poll();
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Arming);
+    EXPECT_EQ(shell.comparison_time_origin(), TimeOrigin::Arming);
+    EXPECT_NEAR(shell.origin_offset(), 3.0, 1e-9);
+    EXPECT_NEAR(shell.comparison_origin_offset(), 13.0, 1e-9);
+    // Samples are 1 and 11 s after the log's first one; arming is the third.
+    EXPECT_NEAR(series_first_x(find_series(ax, "sensor_test.a")), -2.0, 1e-9);
+    EXPECT_NEAR(series_first_x(find_series(ax, "B: sensor_test.a")), -2.0, 1e-9);
+    // The primary log's arming event line sits at 0 too.
+    EXPECT_NEAR(first_event_line_x(ax), 0.0, 1e-9);
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+TEST(Px4AppShellTest, AligningWithoutAnArmingEventSaysSoAndChangesNothing)
+{
+    const std::string armed   = write_flight_ulog("cmp_noarm_a", 1, true);
+    const std::string unarmed = write_flight_ulog("cmp_noarm_b", 11, false);
+    {
+        // The comparison log never arms.
+        Px4AppShell     shell(Px4AppConfig{});
+        spectra::Figure fig({.width = 800, .height = 1200});
+        shell.set_canvas_figure(&fig);
+        ASSERT_TRUE(shell.open_ulog_blocking(armed));
+        EXPECT_FALSE(shell.align_logs_at_arming());   // no comparison log yet
+        ASSERT_TRUE(shell.open_comparison_ulog_blocking(unarmed));
+        shell.poll();
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+        const size_t last = fig.axes().size() - 1;
+        ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
+                                     nullptr,
+                                     static_cast<int>(last)));
+        shell.poll();
+        const spectra::Axes& ax = *fig.axes()[last];
+
+        shell.toasts().clear();
+        EXPECT_FALSE(shell.align_logs_unavailable_reason().empty());
+        EXPECT_FALSE(shell.align_logs_at_arming());
+        EXPECT_EQ(shell.toasts().size(), 1u);
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+        EXPECT_EQ(shell.comparison_time_origin(), TimeOrigin::Boot);
+        EXPECT_EQ(shell.origin_offset(), 0.0);
+        EXPECT_EQ(shell.comparison_origin_offset(), 0.0);
+        EXPECT_NEAR(series_first_x(find_series(ax, "sensor_test.a")), 1.0, 1e-9);
+        EXPECT_NEAR(series_first_x(find_series(ax, "B: sensor_test.a")), 11.0, 1e-9);
+    }
+    {
+        // The primary log never arms.
+        Px4AppShell shell(Px4AppConfig{});
+        ASSERT_TRUE(shell.open_ulog_blocking(unarmed));
+        ASSERT_TRUE(shell.open_comparison_ulog_blocking(armed));
+        shell.toasts().clear();
+        EXPECT_FALSE(shell.align_logs_at_arming());
+        EXPECT_EQ(shell.toasts().size(), 1u);
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+        EXPECT_EQ(shell.comparison_time_origin(), TimeOrigin::Boot);
+    }
+    std::remove(armed.c_str());
+    std::remove(unarmed.c_str());
+}
+
+TEST(Px4AppShellTest, OpeningANewPrimaryLogKeepsTheComparisonAndClosingThePrimaryClosesBoth)
+{
+    const std::string a  = write_flight_ulog("cmp_keep_a", 1, true);
+    const std::string a2 = write_flight_ulog("cmp_keep_a2", 21, true);
+    const std::string b  = write_flight_ulog("cmp_keep_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    const size_t last = fig.axes().size() - 1;
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
+                                 nullptr,
+                                 static_cast<int>(last)));
+    shell.poll();
+
+    ASSERT_TRUE(shell.open_ulog_blocking(a2));
+    shell.poll();
+    EXPECT_TRUE(shell.comparison_open());
+    EXPECT_EQ(shell.comparison_file(), b);
+    ASSERT_EQ(fig.axes().size(), last + 1);
+    EXPECT_EQ(count_field_series(*fig.axes()[last]), 2u);
+    EXPECT_NEAR(series_first_x(find_series(*fig.axes()[last], "sensor_test.a")), 21.0, 1e-9);
+    EXPECT_NEAR(series_first_x(find_series(*fig.axes()[last], "B: sensor_test.a")), 11.0, 1e-9);
+
+    shell.close_ulog();
+    shell.poll();
+    EXPECT_FALSE(shell.comparison_open());
+    EXPECT_FALSE(shell.reader().is_open());
+    for (const auto& g : shell.capture_session().groups)
+        EXPECT_TRUE(g.fields.empty());
+    std::remove(a.c_str());
+    std::remove(a2.c_str());
+    std::remove(b.c_str());
+}
+
+#ifdef SPECTRA_USE_IMGUI
+TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
+{
+    const std::string a = write_flight_ulog("cmp_menu_a", 1, true);
+    const std::string b = write_flight_ulog("cmp_menu_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+
+    const auto find =
+        [](const std::vector<spectra::ui::shell::MenuAction>& items, const std::string& label)
+    {
+        for (const auto& item : items)
+            if (item.label == label)
+                return &item;
+        return static_cast<const spectra::ui::shell::MenuAction*>(nullptr);
+    };
+    const auto* open_cmp  = find(shell.menu_bar().menu("File").items(), "Open Comparison Log...");
+    const auto* close_cmp = find(shell.menu_bar().menu("File").items(), "Close Comparison Log");
+    const auto* align     = find(shell.menu_bar().menu("Plots").items(), "Align Logs at Arming");
+    ASSERT_NE(open_cmp, nullptr);
+    ASSERT_NE(close_cmp, nullptr);
+    ASSERT_NE(align, nullptr);
+    EXPECT_FALSE(open_cmp->enabled());
+    EXPECT_FALSE(close_cmp->enabled());
+    EXPECT_FALSE(align->enabled());
+
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    EXPECT_TRUE(open_cmp->enabled());
+    EXPECT_FALSE(close_cmp->enabled());
+
+    // The command goes through the same chooser as Open ULog.
+    int chooser_calls = 0;
+    shell.set_file_chooser(
+        [&]()
+        {
+            ++chooser_calls;
+            return b;
+        });
+    open_cmp->on_click();
+    EXPECT_EQ(chooser_calls, 1);
+    ASSERT_TRUE(pump_until_loaded(shell));
+    EXPECT_TRUE(shell.comparison_open());
+    EXPECT_TRUE(close_cmp->enabled());
+    EXPECT_TRUE(align->enabled());
+    EXPECT_TRUE(align->tooltip().empty());
+    close_cmp->on_click();
+    EXPECT_FALSE(shell.comparison_open());
+
+    // With native dialogs off the built-in chooser returns nothing at once.
+    Px4AppShell quiet(Px4AppConfig{});
+    ASSERT_TRUE(quiet.init());
+    ASSERT_TRUE(quiet.open_ulog_blocking(a));
+    const bool dialogs_were_on = spectra::native_dialogs_enabled();
+    spectra::set_native_dialogs_enabled(false);
+    const auto* quiet_open = find(quiet.menu_bar().menu("File").items(), "Open Comparison Log...");
+    ASSERT_NE(quiet_open, nullptr);
+    quiet_open->on_click();
+    spectra::set_native_dialogs_enabled(dialogs_were_on);
+    EXPECT_FALSE(quiet.loading());
+    EXPECT_FALSE(quiet.comparison_open());
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+#endif

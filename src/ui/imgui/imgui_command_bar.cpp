@@ -535,14 +535,22 @@ bool ImGuiIntegration::draw_menu_rows(const std::vector<MenuItem>& items, int de
         // moving to another row switches or closes it.
         const bool row_hovered = ImGui::IsItemHovered(
             depth == 0 ? ImGuiHoveredFlags_AllowWhenBlockedByPopup : ImGuiHoveredFlags_None);
+        const bool tip_hovered =
+            item.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
         ImGui::PopStyleColor(3);
+        const ImVec2 rmin = ImGui::GetItemRectMin();
+        const ImVec2 rmax = ImGui::GetItemRectMax();
 
-        const ImVec2 rmin     = ImGui::GetItemRectMin();
-        const ImVec2 rmax     = ImGui::GetItemRectMax();
-        const float  text_y   = rmin.y + (item_h - line_h) * 0.5f;
-        ImDrawList*  dl       = ImGui::GetWindowDrawList();
-        const ImU32  text_col = enabled ? to_u32(colors.text_primary, colors.text_primary.a)
-                                        : to_u32(colors.text_tertiary, colors.text_tertiary.a);
+        if (tip_hovered)
+        {
+            const std::string tip = item.tooltip();
+            if (!tip.empty())
+                ImGui::SetTooltip("%s", tip.c_str());
+        }
+        const float text_y   = rmin.y + (item_h - line_h) * 0.5f;
+        ImDrawList* dl       = ImGui::GetWindowDrawList();
+        const ImU32 text_col = enabled ? to_u32(colors.text_primary, colors.text_primary.a)
+                                       : to_u32(colors.text_tertiary, colors.text_tertiary.a);
 
         if (checked)
         {

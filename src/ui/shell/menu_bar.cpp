@@ -41,6 +41,7 @@ void append_item(std::vector<ImGuiMenuItem>& out,
         item.shortcut = resolve_shortcut(action.command_id);
     item.checked = action.checked;
     item.icon    = action.icon;
+    item.tooltip = action.tooltip;
     out.push_back(std::move(item));
 }
 }   // namespace
@@ -112,6 +113,12 @@ void render_menu_items(const std::vector<MenuAction>& items, const ShortcutResol
         {
             log_ui_action("menu", action.label, "ok");
             action.on_click();
+        }
+        if (action.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            const std::string tip = action.tooltip();
+            if (!tip.empty())
+                ImGui::SetTooltip("%s", tip.c_str());
         }
     }
 }

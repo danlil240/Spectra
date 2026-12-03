@@ -67,6 +67,9 @@ struct Px4FieldDragPayload
     int32_t array_idx{-1};
     uint8_t multi_id{0};
     bool    live{false};   // MAVLink channel (Live panel) rather than a ULog topic
+    // Which open log a ULog field comes from: 0 primary, 1 comparison.  A
+    // payload built before logs had ids is zero here, so it means the primary.
+    uint8_t log_id{0};
 };
 
 // Payload for one field, or for a whole topic when `field` is empty.  Names
@@ -75,7 +78,8 @@ Px4FieldDragPayload make_field_drag_payload(std::string_view topic,
                                             std::string_view field,
                                             int              array_idx = -1,
                                             bool             live      = false,
-                                            uint8_t          multi_id  = 0);
+                                            uint8_t          multi_id  = 0,
+                                            uint8_t          log_id    = 0);
 
 // Splits a topic_fields() key such as "q[2]" into {"q", 2}; plain keys give -1.
 struct FieldKey

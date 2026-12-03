@@ -11,12 +11,22 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- spectra-px4: the plots of a log show the flight mode as coloured bands and mark arming and disarming, failsafe, parameter changes, dropouts and warnings with vertical lines (Plots > Show Flight Modes / Show Events, both on by default). Clicking a row of the Log tab centres the plots on that time.
+- spectra-px4: Plots > Time Origin chooses what X = 0 means on the log plots: boot (as logged), log start, first arming, or UTC time of day from the GPS. The X axis label names the origin, the bands, event lines and Log tab times follow it, the current view stays on the same data, and the choice is saved in the session. An origin the log cannot provide is disabled with the reason in its tooltip (menu items can now carry a tooltip).
+- spectra-px4: a second flight can be opened beside the first (File > Open Comparison Log / Close Comparison Log). Its fields are listed as a second root of the topic tree, plot with a `B: ` label prefix and a dashed line, and keep their own time origin; Plots > Align Logs at Arming puts both flights' arming at X = 0 (a toast says so when either has no arming event). Flight-mode bands and events stay the first log's. The session saves the comparison log and which log each series comes from.
+- spectra-px4: Plots > Presets lists built-in layouts (Flight Overview, Attitude Tracking, Rate Tracking, Position Tracking, Vibration, Power, GPS / EKF Health) above the presets you saved. Presets are JSON in the session format; a field can name `any_of` alternative topics for names that changed between PX4 versions (`sensor_gps` / `vehicle_gps_position`), a field with `right_axis` is drawn against a second Y axis, signals the log lacks are skipped, and a preset that matches nothing says so with one toast and leaves the plots alone. Auto Plot on open is the Flight Overview preset.
+- spectra-px4: a saved layout can bind a series to a log field with `ulog://<topic>[/<instance>].<field>` (for example `ulog://sensor_gps/1.lat`); it loads from the open log, and an unknown topic or field leaves the series empty and shows in the Data Bindings list.
+
 ### Changed
 
+- spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
 - spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
 
 ### Fixed
 
+- spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
 - `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
   removing a plot are now safe while messages are arriving (they could write into freed memory).
 - `spectra-ros`: the Topic Monitor's field tree comes from the message type's schema, so idle and

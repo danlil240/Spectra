@@ -47,6 +47,11 @@ double get_number(const json& obj, const char* key, double fallback)
     return std::isfinite(v) ? v : fallback;
 }
 
+uint8_t to_multi_id(double multi)
+{
+    return static_cast<uint8_t>(multi < 0.0 ? 0.0 : (multi > 255.0 ? 255.0 : multi));
+}
+
 json field_to_json(const AutoPlotField& f)
 {
     json j;
@@ -56,6 +61,23 @@ json field_to_json(const AutoPlotField& f)
     j["label"]    = f.label;
     j["scale"]    = static_cast<double>(f.scale);
     j["live"]     = f.live;
+    if (f.log_id != 0)
+        j["log"] = static_cast<int>(f.log_id);   // absent means the primary log
+    if (f.right_axis)
+        j["right_axis"] = true;
+    if (!f.alternatives.empty())
+    {
+        json alts = json::array();
+        for (const auto& a : f.alternatives)
+        {
+            json aj;
+            aj["topic"]    = a.topic;
+            aj["multi_id"] = static_cast<int>(a.multi_id);
+            aj["field"]    = a.field;
+            alts.push_back(std::move(aj));
+        }
+        j["any_of"] = std::move(alts);
+    }
     return j;
 }
 
@@ -63,18 +85,43 @@ bool field_from_json(const json& j, AutoPlotField& out)
 {
     if (!j.is_object())
         return false;
-    out.topic = get_string(j, "topic");
-    out.field = get_string(j, "field");
-    if (out.topic.empty() || out.field.empty())
+    // The sources of the field: the top-level topic (when there is one), then
+    // each entry of "any_of" (which inherits the top-level field and multi_id
+    // when it gives none).  The first is the field, the rest its alternatives.
+    const std::string             parent_field = get_string(j, "field");
+    const uint8_t                 parent_multi = to_multi_id(get_number(j, "multi_id", 0.0));
+    std::vector<FieldAlternative> sources;
+    if (const std::string t = get_string(j, "topic"); !t.empty() && !parent_field.empty())
+        sources.push_back({t, parent_field, parent_multi});
+    if (const auto any = j.find("any_of"); any != j.end() && any->is_array())
+    {
+        for (const auto& aj : *any)
+        {
+            if (!aj.is_object())
+                continue;
+            FieldAlternative a;
+            a.topic    = get_string(aj, "topic");
+            a.field    = aj.contains("field") ? get_string(aj, "field") : parent_field;
+            a.multi_id = aj.contains("multi_id") ? to_multi_id(get_number(aj, "multi_id", 0.0))
+                                                 : parent_multi;
+            if (!a.topic.empty() && !a.field.empty())
+                sources.push_back(std::move(a));
+        }
+    }
+    if (sources.empty())
         return false;
-    const double multi = get_number(j, "multi_id", 0.0);
-    out.multi_id       = static_cast<uint8_t>(multi < 0.0 ? 0.0 : (multi > 255.0 ? 255.0 : multi));
-    out.array_idx      = -1;
-    out.label          = get_string(j, "label");
+    out.topic    = sources.front().topic;
+    out.field    = sources.front().field;
+    out.multi_id = sources.front().multi_id;
+    out.alternatives.assign(sources.begin() + 1, sources.end());
+    out.array_idx = -1;
+    out.label     = get_string(j, "label");
     if (out.label.empty())
         out.label = out.topic + "." + out.field;
-    out.scale = static_cast<float>(get_number(j, "scale", 1.0));
-    out.live  = get_bool(j, "live", false);
+    out.scale      = static_cast<float>(get_number(j, "scale", 1.0));
+    out.live       = get_bool(j, "live", false);
+    out.log_id     = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
+    out.right_axis = get_bool(j, "right_axis", false);
     return true;
 }
 
@@ -99,6 +146,12 @@ std::string Px4Session::to_json_text() const
     root["last_file"]        = last_file;
     root["link_x"]           = link_x;
     root["history_window_s"] = history_window_s;
+    root["time_origin"]      = time_origin_key(time_origin);
+    if (!comparison_file.empty())
+    {
+        root["comparison_file"]        = comparison_file;
+        root["comparison_time_origin"] = time_origin_key(comparison_time_origin);
+    }
 
     json groups_json = json::array();
     for (const auto& g : groups)
@@ -106,7 +159,9 @@ std::string Px4Session::to_json_text() const
         json gj;
         gj["title"]  = g.title;
         gj["ylabel"] = g.ylabel;
-        json fields  = json::array();
+        if (!g.ylabel_right.empty())
+            gj["ylabel_right"] = g.ylabel_right;
+        json fields = json::array();
         for (const auto& f : g.fields)
             fields.push_back(field_to_json(f));
         gj["fields"] = std::move(fields);
@@ -150,6 +205,9 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     s.history_window_s = get_number(root, "history_window_s", 60.0);
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
+    s.time_origin            = time_origin_from_key(get_string(root, "time_origin"));
+    s.comparison_file        = get_string(root, "comparison_file");
+    s.comparison_time_origin = time_origin_from_key(get_string(root, "comparison_time_origin"));
 
     const auto groups_it = root.find("groups");
     if (groups_it != root.end())
@@ -166,6 +224,7 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
             SubplotGroup group;
             group.title          = get_string(gj, "title");
             group.ylabel         = get_string(gj, "ylabel");
+            group.ylabel_right   = get_string(gj, "ylabel_right");
             const auto fields_it = gj.find("fields");
             if (fields_it != gj.end() && fields_it->is_array())
             {

@@ -1,0 +1,60 @@
+#pragma once
+
+// Built-in plot presets of spectra-px4: JSON text embedded in the binary, in
+// the session file format (px4_session.hpp) so the same loader reads them and
+// the presets users save.  A preset is a list of subplot groups; each field
+// names {topic, field, multi_id, label?, scale?, right_axis?} and may give
+// "any_of" alternatives for topics renamed between PX4 versions:
+//
+//   {"version": 1, "groups": [
+//     {"title": "GPS", "ylabel": "m", "ylabel_right": "sats", "fields": [
+//       {"any_of": [{"topic": "sensor_gps"}, {"topic": "vehicle_gps_position"}],
+//        "field": "eph", "label": "eph"},
+//       {"topic": "sensor_gps", "field": "satellites_used", "right_axis": true}]}]}
+//
+// A preset resolves against the primary log only.
+
+#include "px4_app_shell.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace spectra::adapters::px4
+{
+
+struct BuiltinPreset
+{
+    const char* name;
+    const char* description;   // menu tooltip
+    const char* json;
+};
+
+// Flight Overview (the auto-plot), Attitude Tracking, Rate Tracking, Position
+// Tracking, Vibration, Power, GPS / EKF Health.
+std::span<const BuiltinPreset> builtin_presets();
+const BuiltinPreset*           find_builtin_preset(std::string_view name);
+// Name of the preset Auto Plot uses when a log is opened.
+const char* default_preset_name();
+
+// Does the log hold this field?  `path` is a field path ("roll", "q[2]").
+using HasFieldFn =
+    std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;
+
+// Settles every log field of `groups`: the first of its topic and alternatives
+// that `has_field` accepts becomes its topic / field / multi_id (a label that
+// was the default "topic.field" follows), and its alternatives are cleared.  A
+// field none of them satisfies is removed when `drop_missing`, else left as
+// the first source.  Groups left empty are removed.  Live fields are not
+// touched.  A field of the comparison log (log_id 1) is looked up with
+// `has_field_comparison` (empty: with `has_field`).  Returns how many log
+// fields were settled.
+size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
+                             const HasFieldFn&          has_field,
+                             bool                       drop_missing,
+                             const HasFieldFn&          has_field_comparison = {});
+
+}   // namespace spectra::adapters::px4

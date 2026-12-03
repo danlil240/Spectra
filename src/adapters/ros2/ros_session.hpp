@@ -12,7 +12,8 @@
 //   - ExpressionEngine presets (saved expressions)
 //   - Global time window (seconds)
 //   - Layout mode ("default" / "plot-only" / "monitor")
-//   - Subplot grid dimensions (rows × cols)
+//   - Subplot grid dimensions (rows × cols), link-X, bag path
+//   - Per-series style (colour, width, visibility, label) and per-plot manual Y limits
 //   - Panel visibility flags
 //   - CLI node_name / node_ns
 //
@@ -24,9 +25,12 @@
 //   - Up to MAX_RECENT entries (MRU order)
 //   - Each entry: { "path": "...", "node": "...", "saved_at": "<ISO8601>" }
 //
-// Auto-save:
-//   Call RosSessionManager::auto_save() from RosAppShell destructor /
-//   shutdown path. The manager saves to the last-used path if one exists.
+// Autosave:
+//   RosAppShell writes ros_autosave.session.json (config dir) on clean exit and
+//   when the plot layout changes, and restores it at launch when no --session
+//   is given (choose_startup_session).  It never writes to a loaded session
+//   file; only an explicit Save does.  RosSessionManager::auto_save() remains
+//   as a helper that saves to the last-used path.
 //
 // Thread-safety:
 //   All RosSessionManager methods must be called from the render thread.
@@ -34,11 +38,13 @@
 
 #include <array>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "axis_mode.hpp"
+#include "ros_time_source.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -47,7 +53,40 @@ namespace spectra::adapters::ros2
 // Session format version
 // ---------------------------------------------------------------------------
 
-inline constexpr int SESSION_FORMAT_VERSION = 2;
+// Version 3 adds grid-independent plot state: per-series style, per-plot manual
+// Y limits, link-X and the bag path.  Version 1 and 2 files still load, with
+// defaults for the new fields.  The per-series scale, offset and line style are
+// optional keys of the same block, so version-3 files without them load as before.
+inline constexpr int SESSION_FORMAT_VERSION = 3;
+
+// ---------------------------------------------------------------------------
+// SeriesStyleEntry — user-chosen look of one series
+// ---------------------------------------------------------------------------
+
+struct SeriesStyleEntry
+{
+    // Only an explicit colour is saved; an auto-coloured series keeps following
+    // the theme's palette.
+    bool                  has_color{false};
+    std::array<double, 4> color{{0.0, 0.0, 0.0, 1.0}};
+
+    // Line width in pixels; 0 = keep the default.
+    double width{0.0};
+
+    bool visible{true};
+
+    // Legend label without the scale / offset suffix; empty = keep the default.
+    std::string label;
+
+    // Y presented as raw * scale + offset.  Files without these keys load as
+    // the identity (1, 0).
+    double scale{1.0};
+    double offset{0.0};
+
+    // "solid", "dashed", "dotted", "dashdot", "dashdotdot" or "none"; empty or
+    // unknown = keep the default.
+    std::string line_style;
+};
 
 // ---------------------------------------------------------------------------
 // SubscriptionEntry — one active plot (RosPlotManager or SubplotManager slot)
@@ -74,10 +113,24 @@ struct SubscriptionEntry
     // Whether auto-scroll is paused for this plot.
     bool scroll_paused{false};
 
+    // Which clock places this plot's samples on the X axis.  Sessions written
+    // before this field existed load as Receive.
+    TimeSource time_source{TimeSource::Receive};
+
     // Slot-level axis behavior and optional custom-axis field selections.
     AxisMode    axis_mode{AxisMode::TimeSeries};
     std::string x_field_path;
     std::string y_field_path;
+
+    // Look of this series.
+    SeriesStyleEntry style;
+
+    // Manual Y limits of the plot (slot) this series is in.  Repeated on every
+    // entry of the slot so the limits survive a plot that is restored late.
+    // y_manual == false means Y autoscales.
+    bool   y_manual{false};
+    double y_min{0.0};
+    double y_max{1.0};
 };
 
 // ---------------------------------------------------------------------------
@@ -201,6 +254,12 @@ struct RosSession
     bool   pruning_enabled{true};
     double prune_buffer_s{20.0};
 
+    // Time-series plots share one X axis (the "Link X axes" toggle).
+    bool link_x{true};
+
+    // Bag open when the session was captured; empty = none.
+    std::string bag_path;
+
     // Active subscriptions.
     std::vector<SubscriptionEntry> subscriptions;
 
@@ -298,6 +357,18 @@ RosSession merge_sessions(const RosSession&   base,
                           SessionMergeOptions options = {});
 
 // ---------------------------------------------------------------------------
+// Launch choice
+// ---------------------------------------------------------------------------
+
+// Which session file a launch should load.  `--session FILE` wins; otherwise
+// `--no-restore` starts empty; otherwise the autosave is used when it exists.
+// nullopt = start empty.
+std::optional<std::string> choose_startup_session(const std::string& session_file,
+                                                  bool               no_restore,
+                                                  const std::string& autosave_path,
+                                                  bool               autosave_exists);
+
+// ---------------------------------------------------------------------------
 // RosSessionManager — save / load / recent-list management
 // ---------------------------------------------------------------------------
 
@@ -341,6 +412,11 @@ class RosSessionManager
     // Returns LoadResult; on success result.session is populated.
     // Also updates the recent-sessions list to promote the entry.
     LoadResult load(const std::string& path);
+
+    // Write / read a session file with no side effects: the recent list and
+    // last_path() are left alone.  Used by the autosave.
+    SaveResult write_session(const RosSession& session, const std::string& path);
+    LoadResult read_session(const std::string& path);
 
     // ------------------------------------------------------------------
     // Auto-save
@@ -397,6 +473,9 @@ class RosSessionManager
 
     // Default favorite topics path: ~/.config/spectra/ros_favorites.json
     static std::string default_favorites_path();
+
+    // Autosave file: <config dir>/ros_autosave.session.json
+    static std::string default_autosave_path();
 
     // Build a suggested save path for `node_name` in the default config dir.
     // E.g. ~/.config/spectra/sessions/<node_name>.spectra-ros-session

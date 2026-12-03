@@ -10,6 +10,7 @@
 // Initialized (but not Spinning) state — add_plot() will skip subscription
 // creation gracefully.
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -22,6 +23,8 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 
+#include <geometry_msgs/msg/twist.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float64.hpp>
 
 #include "ros2_bridge.hpp"
@@ -287,6 +290,25 @@ TEST_F(SubplotManagerTest, AddPlot_RowColOverload_ValidCell)
     SUCCEED();
 }
 
+TEST_F(SubplotManagerTest, SlotTimeSource_DefaultsToReceiveAndIgnoresInvalidSlots)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+    EXPECT_EQ(mgr.slot_time_source(2), TimeSource::Receive);
+
+    mgr.set_slot_time_source(2, TimeSource::Auto);
+    EXPECT_EQ(mgr.slot_time_source(2), TimeSource::Auto);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+
+    mgr.set_slot_time_source(0, TimeSource::HeaderStamp);
+    mgr.set_slot_time_source(3, TimeSource::HeaderStamp);
+    EXPECT_EQ(mgr.slot_time_source(0), TimeSource::Receive);
+    EXPECT_EQ(mgr.slot_time_source(3), TimeSource::Receive);
+
+    // No subscription and not HeaderStamp: no skew to report.
+    EXPECT_DOUBLE_EQ(mgr.slot_stamp_skew_s(2), 0.0);
+}
+
 TEST_F(SubplotManagerTest, AddPlot_RowColOverload_InvalidCell)
 {
     SubplotManager mgr(bridge_, intr_, 2, 2);
@@ -359,6 +381,229 @@ TEST_F(SubplotManagerTest, ConfigureSlotAxesRejectsOverlaySlots)
     EXPECT_FALSE(mgr.configure_slot_axes(1, AxisMode::CustomAxes, "linear.x", "angular.z", &error));
     EXPECT_FALSE(error.empty());
     EXPECT_EQ(mgr.slot_entry_pub(1)->axis_mode, AxisMode::TimeSeries);
+}
+
+// ============================================================
+// Suite: per-series look (WO-26)
+// ============================================================
+
+namespace
+{
+std::vector<float> y_values(spectra::LineSeries& series)
+{
+    series.commit_pending();
+    const auto y = series.y_data();
+    return std::vector<float>(y.begin(), y.end());
+}
+
+std::vector<float> x_values(spectra::LineSeries& series)
+{
+    series.commit_pending();
+    const auto x = series.x_data();
+    return std::vector<float>(x.begin(), x.end());
+}
+}   // namespace
+
+TEST_F(SubplotManagerTest, ScaleOffsetRewritesBufferedSamplesAndFollowsNewOnes)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+    h.series->append(1.0f, 2.0f);
+    h.series->append(2.0f, 3.0f);
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 2.0, 1.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{3.0f, 5.0f, 7.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data x 2 + 1");
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 1.0, 0.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{1.0f, 2.0f, 3.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data");
+
+    // A new sample is presented through the current setting.
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 10.0, -1.0));
+    h.transform->append(*h.series, 3.0f, 4.0);
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{9.0f, 19.0f, 29.0f, 39.0f}));
+    EXPECT_EQ(h.series->label(), "/wo26/a/data x 10 - 1");
+    EXPECT_DOUBLE_EQ(mgr.slot_series(1, 0)->transform->scale(), 10.0);
+    EXPECT_DOUBLE_EQ(mgr.slot_series(1, 0)->transform->offset(), -1.0);
+}
+
+TEST_F(SubplotManagerTest, ScaleOffsetRejectsZeroScaleAndUnknownSeries)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 5.0f);
+
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 0, 0.0, 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 0, std::nan(""), 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(1, 3, 2.0, 1.0));
+    EXPECT_FALSE(mgr.set_series_scale_offset(2, 0, 2.0, 1.0));
+    EXPECT_EQ(y_values(*h.series), (std::vector<float>{5.0f}));
+    EXPECT_TRUE(mgr.slot_series(1, 0)->transform->identity());
+}
+
+TEST_F(SubplotManagerTest, ScaleOffsetOfAnOverlaySeriesLeavesThePrimaryAlone)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           first  = mgr.add_plot(1, "/wo26/o", "linear.x", "geometry_msgs/msg/Twist");
+    auto           second = mgr.add_plot(1, "/wo26/o", "angular.z", "geometry_msgs/msg/Twist");
+    ASSERT_TRUE(first.valid());
+    ASSERT_TRUE(second.valid());
+    first.series->append(0.0f, 1.0f);
+    second.series->append(0.0f, 1.0f);
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 1, 4.0, 0.0));
+    EXPECT_EQ(y_values(*first.series), (std::vector<float>{1.0f}));
+    EXPECT_EQ(y_values(*second.series), (std::vector<float>{4.0f}));
+    EXPECT_EQ(second.series->label(), "/wo26/o/angular.z x 4");
+}
+
+TEST_F(SubplotManagerTest, RenameSeriesSetsTheLabelAndKeepsTheScaleSuffix)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/r", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+
+    ASSERT_TRUE(mgr.rename_series(1, 0, "imu.z"));
+    EXPECT_EQ(h.series->label(), "imu.z");
+
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 0.1, 2.0));
+    EXPECT_EQ(h.series->label(), "imu.z x 0.1 + 2");
+
+    ASSERT_TRUE(mgr.rename_series(1, 0, "gyro"));
+    EXPECT_EQ(h.series->label(), "gyro x 0.1 + 2");
+
+    // An empty label restores the default one.
+    ASSERT_TRUE(mgr.rename_series(1, 0, ""));
+    EXPECT_EQ(h.series->label(), "/wo26/r/data x 0.1 + 2");
+
+    EXPECT_FALSE(mgr.rename_series(1, 4, "nope"));
+    EXPECT_FALSE(mgr.rename_series(0, 0, "nope"));
+}
+
+TEST_F(SubplotManagerTest, SetSeriesStyleChangesColourWidthAndLineStyle)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, "/wo26/s", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    ASSERT_TRUE(h.series->has_auto_color());
+
+    // No colour given: an auto colour stays an auto colour.
+    ASSERT_TRUE(mgr.set_series_style(1, 0, std::nullopt, 6.0f, spectra::LineStyle::Dotted));
+    EXPECT_TRUE(h.series->has_auto_color());
+    EXPECT_FLOAT_EQ(h.series->width(), 6.0f);
+    EXPECT_EQ(h.series->line_style(), spectra::LineStyle::Dotted);
+
+    // Width 0 keeps the width.
+    ASSERT_TRUE(mgr.set_series_style(1,
+                                     0,
+                                     spectra::Color(0.25f, 0.5f, 0.75f, 1.0f),
+                                     0.0f,
+                                     spectra::LineStyle::Dashed));
+    EXPECT_FALSE(h.series->has_auto_color());
+    EXPECT_FLOAT_EQ(h.series->color().g, 0.5f);
+    EXPECT_FLOAT_EQ(h.series->width(), 6.0f);
+    EXPECT_EQ(h.series->line_style(), spectra::LineStyle::Dashed);
+
+    EXPECT_FALSE(mgr.set_series_style(1, 2, std::nullopt, 1.0f, spectra::LineStyle::Solid));
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesKeepsHistoryAndLookAndLeavesAnEmptyPlot)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           h = mgr.add_plot(1, "/wo26/m", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+    h.series->append(1.0f, 2.0f);
+    ASSERT_TRUE(mgr.set_series_style(1,
+                                     0,
+                                     spectra::Color(0.25f, 0.5f, 0.75f, 1.0f),
+                                     5.0f,
+                                     spectra::LineStyle::Dashed));
+    ASSERT_TRUE(mgr.set_series_scale_offset(1, 0, 3.0, 0.0));
+    ASSERT_TRUE(mgr.rename_series(1, 0, "mine"));
+
+    ASSERT_TRUE(mgr.move_series(1, 0, 2));
+
+    // The source plot is empty, not broken.
+    EXPECT_FALSE(mgr.has_plot(1));
+    EXPECT_EQ(mgr.slot_series_count(1), 0);
+    EXPECT_EQ(mgr.active_count(), 1);
+
+    ASSERT_TRUE(mgr.has_plot(2));
+    ASSERT_EQ(mgr.slot_series_count(2), 1);
+    const SeriesEntry* moved = mgr.slot_series(2, 0);
+    ASSERT_NE(moved, nullptr);
+    ASSERT_NE(moved->series, nullptr);
+    EXPECT_EQ(x_values(*moved->series), (std::vector<float>{0.0f, 1.0f}));
+    EXPECT_EQ(y_values(*moved->series), (std::vector<float>{3.0f, 6.0f}));
+    EXPECT_FALSE(moved->series->has_auto_color());
+    EXPECT_FLOAT_EQ(moved->series->color().r, 0.25f);
+    EXPECT_FLOAT_EQ(moved->series->color().b, 0.75f);
+    EXPECT_FLOAT_EQ(moved->series->width(), 5.0f);
+    EXPECT_EQ(moved->series->line_style(), spectra::LineStyle::Dashed);
+    EXPECT_EQ(moved->series->label(), "mine x 3");
+    EXPECT_DOUBLE_EQ(moved->transform->scale(), 3.0);
+
+    // The emptied plot takes a series again.
+    EXPECT_TRUE(mgr.add_plot(1, "/wo26/other", "data", "std_msgs/msg/Float64").valid());
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesOntoAPlotThatHasOneAddsItAsAnOverlay)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           a = mgr.add_plot(1, "/wo26/a", "data", "std_msgs/msg/Float64");
+    auto           b = mgr.add_plot(2, "/wo26/b", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    a.series->append(0.0f, 7.0f);
+    b.series->append(0.0f, 8.0f);
+
+    ASSERT_TRUE(mgr.move_series(2, 0, 1));
+    EXPECT_FALSE(mgr.has_plot(2));
+    ASSERT_EQ(mgr.slot_series_count(1), 2);
+    const SeriesEntry* first = mgr.slot_series(1, 0);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->topic, "/wo26/a");
+    EXPECT_EQ(y_values(*first->series), (std::vector<float>{7.0f}));
+    const SeriesEntry* second = mgr.slot_series(1, 1);
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second->topic, "/wo26/b");
+    EXPECT_EQ(y_values(*second->series), (std::vector<float>{8.0f}));
+
+    // Moving the first of two keeps the other one's data.
+    ASSERT_TRUE(mgr.move_series(1, 0, 2));
+    ASSERT_EQ(mgr.slot_series_count(1), 1);
+    ASSERT_EQ(mgr.slot_series_count(2), 1);
+    const SeriesEntry* left = mgr.slot_series(1, 0);
+    ASSERT_NE(left, nullptr);
+    EXPECT_EQ(left->topic, "/wo26/b");
+    EXPECT_EQ(y_values(*left->series), (std::vector<float>{8.0f}));
+}
+
+TEST_F(SubplotManagerTest, MoveSeriesRejectsBadTargetsWithoutChangingAnything)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           h = mgr.add_plot(1, "/wo26/m", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h.valid());
+    h.series->append(0.0f, 1.0f);
+
+    EXPECT_FALSE(mgr.move_series(1, 0, 1));   // same plot
+    EXPECT_FALSE(mgr.move_series(1, 0, 3));   // no such plot
+    EXPECT_FALSE(mgr.move_series(1, 0, 0));
+    EXPECT_FALSE(mgr.move_series(1, 1, 2));   // no such series
+    EXPECT_FALSE(mgr.move_series(2, 0, 1));   // empty source plot
+
+    // The same field is already on the target plot.
+    ASSERT_TRUE(mgr.add_plot(2, "/wo26/m", "data", "std_msgs/msg/Float64").valid());
+    EXPECT_FALSE(mgr.move_series(1, 0, 2));
+
+    EXPECT_TRUE(mgr.has_plot(1));
+    EXPECT_TRUE(mgr.has_plot(2));
+    EXPECT_EQ(y_values(*mgr.slot_series(1, 0)->series), (std::vector<float>{1.0f}));
 }
 
 // ============================================================
@@ -522,6 +767,63 @@ TEST_F(SubplotManagerTest, PauseResumeValidSlot)
     EXPECT_TRUE(mgr.is_scroll_paused(1));
     mgr.resume_scroll(1);
     EXPECT_FALSE(mgr.is_scroll_paused(1));
+}
+
+TEST_F(SubplotManagerTest, PauseScrollAloneLeavesTheOtherSlotsFollowing)
+{
+    SubplotManager mgr(bridge_, intr_, 3, 1);
+    mgr.pause_scroll_alone(2);
+    EXPECT_FALSE(mgr.is_scroll_paused(1));
+    EXPECT_TRUE(mgr.is_scroll_paused(2));
+    EXPECT_FALSE(mgr.is_scroll_paused(3));
+
+    mgr.resume_scroll(2);
+    EXPECT_FALSE(mgr.is_scroll_paused(2));
+}
+
+TEST_F(SubplotManagerTest, ResumingOnePlotKeepsAnotherPausedPlotOutOfTheLinkGroup)
+{
+    SubplotManager mgr(bridge_, intr_, 3, 1);
+    auto           a = mgr.add_plot(1, "/a", "data", "std_msgs/msg/Float64");
+    auto           b = mgr.add_plot(2, "/b", "data", "std_msgs/msg/Float64");
+    auto           c = mgr.add_plot(3, "/c", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    ASSERT_TRUE(c.valid());
+
+    mgr.pause_scroll_alone(1);
+    mgr.pause_scroll_alone(2);
+    mgr.resume_scroll(1);
+
+    // Plot 2 is still paused on its own; a zoom on it must not reach 1 or 3.
+    EXPECT_TRUE(mgr.is_scroll_paused(2));
+    EXPECT_FALSE(mgr.link_manager().is_linked(b.axes));
+    EXPECT_TRUE(mgr.link_manager().is_linked(a.axes));
+    EXPECT_TRUE(mgr.link_manager().is_linked(c.axes));
+
+    // Once it resumes it joins the group again.
+    mgr.resume_scroll(2);
+    EXPECT_TRUE(mgr.link_manager().is_linked(b.axes));
+}
+
+TEST_F(SubplotManagerTest, PauseScrollAloneInvalidSlotNoOp)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    EXPECT_NO_THROW(mgr.pause_scroll_alone(0));
+    EXPECT_NO_THROW(mgr.pause_scroll_alone(3));
+    EXPECT_FALSE(mgr.is_scroll_paused(1));
+    EXPECT_FALSE(mgr.is_scroll_paused(2));
+}
+
+TEST_F(SubplotManagerTest, NowRelativeTracksSetNow)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 0.0);   // no clock yet
+
+    mgr.set_now(1000.0);   // the first clock value becomes the shared origin
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 0.0);
+    mgr.set_now(1012.5);
+    EXPECT_DOUBLE_EQ(mgr.now_relative(), 12.5);
 }
 
 TEST_F(SubplotManagerTest, PauseAllScrollAllSlotsPaused)
@@ -845,6 +1147,41 @@ TEST_F(SubplotManagerLiveTest, PollAppendsFloat64Data)
     EXPECT_GE(h.series->point_count(), 5u);
 }
 
+TEST_F(SubplotManagerLiveTest, StampSkewIsReportedOnlyForTheHeaderStampSource)
+{
+    auto              pub_node = std::make_shared<rclcpp::Node>("test_skew_pub");
+    const std::string topic    = "/subplot_skew_test";
+    auto              pub      = pub_node->create_publisher<sensor_msgs::msg::Imu>(topic, 10);
+
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    auto           h = mgr.add_plot(1, topic, "angular_velocity.x", "sensor_msgs/msg/Imu");
+    ASSERT_TRUE(h.valid());
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::Receive);
+    mgr.set_slot_time_source(1, TimeSource::HeaderStamp);
+    EXPECT_EQ(mgr.slot_time_source(1), TimeSource::HeaderStamp);
+
+    spin_until(pub_node, [&] { return pub->get_subscription_count() >= 1; });
+
+    // A stamp 1000 s behind the node clock.
+    const int64_t         stamp_ns = bridge_.now_ns() - 1000LL * 1000000000LL;
+    sensor_msgs::msg::Imu msg;
+    msg.header.stamp.sec     = static_cast<int32_t>(stamp_ns / 1000000000LL);
+    msg.header.stamp.nanosec = static_cast<uint32_t>(stamp_ns % 1000000000LL);
+    pub->publish(msg);
+
+    ASSERT_TRUE(spin_until(pub_node,
+                           [&]
+                           {
+                               mgr.poll();
+                               return mgr.slot_stamp_skew_s(1) != 0.0;
+                           }));
+    EXPECT_NEAR(mgr.slot_stamp_skew_s(1), 1000.0, 5.0);
+
+    // The skew is a HeaderStamp-only warning.
+    mgr.set_slot_time_source(1, TimeSource::Receive);
+    EXPECT_DOUBLE_EQ(mgr.slot_stamp_skew_s(1), 0.0);
+}
+
 TEST_F(SubplotManagerLiveTest, PollCallbackFired)
 {
     auto              pub_node = std::make_shared<rclcpp::Node>("test_cb_pub");
@@ -1133,6 +1470,52 @@ TEST_F(SubplotManagerTest, LargeGrid_4x4_NoOp)
     EXPECT_EQ(mgr.capacity(), 16);
     EXPECT_EQ(mgr.active_count(), 0);
     EXPECT_EQ(mgr.figure().axes().size(), 16u);
+}
+
+// ============================================================
+// Suite: Teardown while data is arriving
+// ============================================================
+
+TEST_F(SubplotManagerLiveTest, RemovePlotWhilePublishing)
+{
+    const std::string topic = "/subplot_remove_live";
+    auto              node  = rclcpp::Node::make_shared("subplot_remove_pub");
+    auto              pub   = node->create_publisher<geometry_msgs::msg::Twist>(topic, 100);
+
+    std::atomic<int> first_samples{0};
+    SubplotManager   mgr(bridge_, intr_, 1, 1);
+    mgr.set_on_data([&first_samples](int, double, double) { first_samples.fetch_add(1); });
+    ASSERT_TRUE(mgr.add_plot(1, topic, "linear.x", "geometry_msgs/msg/Twist").valid());
+    // Shares the primary subscription.
+    ASSERT_TRUE(mgr.add_plot(1, topic, "linear.y", "geometry_msgs/msg/Twist").valid());
+
+    std::atomic<bool> done{false};
+    std::thread       publisher(
+        [&]
+        {
+            geometry_msgs::msg::Twist msg;
+            while (!done.load())
+            {
+                msg.linear.x += 1.0;
+                msg.linear.y += 1.0;
+                pub->publish(msg);
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+        });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (first_samples.load() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const int received = first_samples.load();
+
+    const bool removed = mgr.remove_plot(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    done.store(true);
+    publisher.join();
+
+    EXPECT_GT(received, 0);
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(mgr.has_plot(1));
 }
 
 // ============================================================

@@ -619,7 +619,11 @@ void BagPlayer::inject_message(const BagMessage& msg)
                 // Check primary series.
                 if (se->topic == msg.topic && se->field_path == field_path && se->series)
                 {
-                    se->series->append(static_cast<float>(bag_time_sec), static_cast<float>(value));
+                    if (se->transform)
+                        se->transform->append(*se->series, static_cast<float>(bag_time_sec), value);
+                    else
+                        se->series->append(static_cast<float>(bag_time_sec),
+                                           static_cast<float>(value));
                 }
 
                 // Check extra series in this slot.
@@ -627,8 +631,13 @@ void BagPlayer::inject_message(const BagMessage& msg)
                 {
                     if (es->topic == msg.topic && es->field_path == field_path && es->series)
                     {
-                        es->series->append(static_cast<float>(bag_time_sec),
-                                           static_cast<float>(value));
+                        if (es->transform)
+                            es->transform->append(*es->series,
+                                                  static_cast<float>(bag_time_sec),
+                                                  value);
+                        else
+                            es->series->append(static_cast<float>(bag_time_sec),
+                                               static_cast<float>(value));
                     }
                 }
             }

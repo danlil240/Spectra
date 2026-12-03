@@ -27,6 +27,15 @@ summarise the main changes rather than listing every commit.
 ### Fixed
 
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
+- `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
+  removing a plot are now safe while messages are arriving (they could write into freed memory).
+- `spectra-ros`: the Topic Monitor's field tree comes from the message type's schema, so idle and
+  latched topics list their fields without waiting for a message; the compact card layout has the
+  same tree, and the default left dock is wide enough to open as a table. Array fields show as one
+  disabled "not plottable yet" row.
+- `spectra-ros`: ROS actions are commands in the window's command palette and shortcut table, so one
+  key no longer does two things, and the Keyboard Shortcuts list is built from the live bindings.
+  Single-key shortcuts act only while the Plot Area is focused and no text field is being edited.
 - spectra-px4: "Exit" no longer appears twice in the File menu and the command palette. The app's own quit command (Ctrl+Q) closes the window.
 
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
@@ -46,6 +55,10 @@ summarise the main changes rather than listing every commit.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.
 - `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
+- `spectra-ros`: Clear, Fit Y, Live and Pause act on the plot you last clicked (marked with an accent ring, named in the toolbar) instead of the last plot the mouse crossed, and on every plot when none is selected (Esc or a click on the empty Plot Area clears the selection). Dragging a plot pauses only that plot, not all of them, and each paused plot shows a "PAUSED · N s behind" chip that resumes it.
+- `spectra-ros`: plot samples are now placed by the node clock at receive time by default, so data no longer sits off-screen when a publisher's `header.stamp` is on another clock (sim time, replayed bag, unsynchronised sensor). Each plot has a Time source setting (receive time, header stamp, or auto) that is saved in session files, a plot using header stamps shows "stamp skew N s" when the stamps are more than 1 s from the clock, and `--sim-time` runs the node on `/clock`.
+- `spectra-ros`: the app now restores your plots at launch and saves them on exit and whenever the layout changes (`ros_autosave.session.json` in the config directory; `--no-restore` starts empty, `--session FILE` loads that file instead). Exiting no longer overwrites the session file you loaded, including checked-in presets. Session files now also keep rows added with "Add row", the grid size, series colour, width, visibility and label, manual Y limits, Link X and the open bag; older files still load.
+- `spectra-ros`: a legend row now styles its series directly: click the colour swatch for a colour picker, right-click the row for line width, line style (solid, dashed, dotted), scale and offset, rename, move to another plot, hide and remove. A scaled series says so in its label (for example `imu.z x 0.1 + 2`), and the scale, offset, line style and label are saved in session files (files without them load unchanged).
 - spectra-px4: the plot area is one list of subplot groups. Double-clicking a field adds a new subplot instead of joining the first one, Plots > Auto Plot appends its groups without wiping fields you added (and skips fields already plotted), Close All Plots clears the list, and a series you or a transform added to an axes is no longer deleted on the next frame. Subplot titles you change stay changed.
 - spectra-px4: right-clicking a plot now opens the axes context menu, so a series can be removed. A removed series is forgotten (it is not re-created on the next frame, and a subplot left without series is dropped), and a series you rename, recolour or hide keeps those changes. New `ImGuiIntegration::set_axes_context_menu_enabled()` keeps the menu available when an adapter hides the canvas; other apps are unchanged.
 - spectra-px4: opening a ULog parses it on a worker thread, so a large log no longer freezes the window. The status bar shows "Loading name.ulg 42 %", opening another log cancels the one in flight, and a log that fails to open leaves the previous log loaded and plotted (before, it was closed first).

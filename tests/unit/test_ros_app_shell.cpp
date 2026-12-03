@@ -12,11 +12,22 @@
 // RosAppShell::init() / shutdown() / poll() are NOT called here (they need
 // a live ROS2 context). Those are covered by the manual integration checklist.
 
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #define private public
 #include "ros_app_shell.hpp"
 #undef private
+
+#include "ui/data/axis_link.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -161,6 +172,26 @@ TEST(ParseArgs, EmptyArgv)
     EXPECT_TRUE(err.empty());
     EXPECT_EQ(cfg.node_name, "spectra_ros");
     EXPECT_EQ(cfg.layout, LayoutMode::Default);
+}
+
+TEST(ParseArgs, SimTimeFlag)
+{
+    {
+        std::vector<std::string> args = {"spectra-ros"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_FALSE(cfg.use_sim_time);
+    }
+    {
+        std::vector<std::string> args = {"spectra-ros", "--sim-time", "--rows", "2"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_TRUE(err.empty());
+        EXPECT_TRUE(cfg.use_sim_time);
+        EXPECT_EQ(cfg.subplot_rows, 2);
+    }
 }
 
 TEST(ParseArgs, HelpFlag)
@@ -543,6 +574,26 @@ TEST(ParseArgs, InvalidCols)
     EXPECT_FALSE(err.empty());
 }
 
+TEST(ParseArgs, NoRestoreFlag)
+{
+    std::vector<std::string> args = {"spectra-ros", "--no-restore"};
+    auto                     ptrs = make_argv(args);
+    std::string              err;
+    auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+    EXPECT_TRUE(err.empty());
+    EXPECT_TRUE(cfg.no_restore);
+    EXPECT_TRUE(cfg.session_file.empty());
+}
+
+TEST(ParseArgs, RestoreIsTheDefault)
+{
+    std::vector<std::string> args = {"spectra-ros"};
+    auto                     ptrs = make_argv(args);
+    std::string              err;
+    auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+    EXPECT_FALSE(cfg.no_restore);
+}
+
 TEST(ParseArgs, MultipleOptions)
 {
     std::vector<std::string> args = {"spectra-ros",
@@ -801,3 +852,811 @@ TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     EXPECT_EQ(shell.active_plot_count(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Suite: active-plot model (selection, per-plot pause)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// One Twist plot per slot, each on its own topic, so the slots link on X.
+bool add_test_plots(RosAppShell& shell, int count)
+{
+    static const char* const topics[] = {"/wo24/a", "/wo24/b", "/wo24/c"};
+    for (int slot = 1; slot <= count; ++slot)
+    {
+        auto h = shell.subplot_mgr_->add_plot(slot,
+                                              topics[slot - 1],
+                                              "linear.x",
+                                              "geometry_msgs/msg/Twist");
+        if (!h.valid())
+            return false;
+    }
+    return true;
+}
+
+bool slot_paused(RosAppShell& shell, int slot)
+{
+    return shell.subplot_mgr_->is_scroll_paused(slot);
+}
+
+}   // namespace
+
+TEST(RosPlotTargets, NoSelectionTargetsEveryPlot)
+{
+    EXPECT_EQ(target_plots(std::nullopt, 3), (std::vector<int>{0, 1, 2}));
+    EXPECT_TRUE(target_plots(std::nullopt, 0).empty());
+}
+
+TEST(RosPlotTargets, ValidSelectionTargetsThatPlot)
+{
+    EXPECT_EQ(target_plots(0, 3), (std::vector<int>{0}));
+    EXPECT_EQ(target_plots(2, 3), (std::vector<int>{2}));
+}
+
+TEST(RosPlotTargets, SelectionBeyondTheCountTargetsEveryPlot)
+{
+    EXPECT_EQ(target_plots(3, 3), (std::vector<int>{0, 1, 2}));
+    EXPECT_EQ(target_plots(7, 2), (std::vector<int>{0, 1}));
+    EXPECT_EQ(target_plots(-1, 2), (std::vector<int>{0, 1}));
+}
+
+TEST(RosPlotBehind, ZeroWhileLive)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(false, 100.0, 40.0), 0.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(false, 0.0, 0.0), 0.0);
+}
+
+TEST(RosPlotBehind, GrowsWithTheClockWhilePaused)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 100.0, 90.0), 10.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 105.0, 90.0), 15.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 130.0, 90.0), 40.0);
+}
+
+TEST(RosPlotBehind, NeverNegativeOrNotFinite)
+{
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, 90.0, 100.0), 0.0);
+    EXPECT_DOUBLE_EQ(plot_seconds_behind(true, std::nan(""), 100.0), 0.0);
+}
+
+TEST(RosPlotSelection, HoverDoesNotSelect)
+{
+    RosAppShell shell(make_cfg("plot_hover"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.remember_active_subplot(2);   // what hovering a plot does
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{1, 2, 3}));
+    EXPECT_EQ(shell.target_label(), "all plots");
+}
+
+TEST(RosPlotSelection, ClickSelectsAndEscapeClears)
+{
+    RosAppShell shell(make_cfg("plot_select"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(2);
+    EXPECT_EQ(shell.selected_slot(), 2);
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{2}));
+    EXPECT_EQ(shell.target_label(), "plot 2");
+
+    shell.clear_plot_selection();
+    EXPECT_EQ(shell.selected_slot(), -1);
+    EXPECT_EQ(shell.target_slots(), (std::vector<int>{1, 2, 3}));
+}
+
+TEST(RosPlotSelection, RemovingTheSelectedPlotClearsTheSelection)
+{
+    RosAppShell shell(make_cfg("plot_remove"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(2);
+    ASSERT_EQ(shell.selected_slot(), 2);
+    ASSERT_TRUE(shell.subplot_mgr_->remove_plot(2));
+
+    EXPECT_EQ(shell.selected_slot(), -1);
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+    EXPECT_EQ(shell.target_label(), "all plots");
+
+    // A slot with no plot cannot be selected.
+    shell.select_plot_slot(2);
+    EXPECT_FALSE(shell.selected_plot_.has_value());
+}
+
+TEST(RosPlotPause, DragStartPausesOnlyThatPlot)
+{
+    RosAppShell shell(make_cfg("plot_drag"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(2);
+    EXPECT_FALSE(slot_paused(shell, 1));
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    // The dragged plot left the X link group, so panning it cannot freeze the
+    // plots that are still scrolling.
+    auto&          links = shell.subplot_mgr_->link_manager();
+    spectra::Axes* a1    = shell.subplot_mgr_->slot_entry_pub(1)->axes;
+    spectra::Axes* a2    = shell.subplot_mgr_->slot_entry_pub(2)->axes;
+    spectra::Axes* a3    = shell.subplot_mgr_->slot_entry_pub(3)->axes;
+    EXPECT_TRUE(links.linked_peers(a2).empty());
+    ASSERT_EQ(links.linked_peers(a1).size(), 1u);
+    EXPECT_EQ(links.linked_peers(a1).front(), a3);
+}
+
+TEST(RosPlotPause, LiveWithNoSelectionResumesEveryPlot)
+{
+    RosAppShell shell(make_cfg("plot_live_all"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(1);
+    shell.begin_plot_drag(2);
+    ASSERT_TRUE(slot_paused(shell, 1));
+    ASSERT_TRUE(slot_paused(shell, 2));
+
+    shell.set_target_live(true);
+    EXPECT_FALSE(slot_paused(shell, 1));
+    EXPECT_FALSE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    // Resuming relinks the plots on X.
+    spectra::Axes* a1 = shell.subplot_mgr_->slot_entry_pub(1)->axes;
+    EXPECT_EQ(shell.subplot_mgr_->link_manager().linked_peers(a1).size(), 2u);
+}
+
+TEST(RosPlotPause, LiveWithASelectionLeavesTheOtherPausedPlotsPaused)
+{
+    RosAppShell shell(make_cfg("plot_live_one"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.begin_plot_drag(2);
+    shell.begin_plot_drag(3);
+    shell.select_plot_slot(3);
+
+    shell.set_target_live(true);
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+}
+
+TEST(RosPlotPause, PauseWithASelectionPausesOnlyThatPlot)
+{
+    RosAppShell shell(make_cfg("plot_pause_one"));
+    init_shell_subplot_state(shell, 3, 1);
+    ASSERT_TRUE(add_test_plots(shell, 3));
+
+    shell.select_plot_slot(1);
+    shell.set_target_live(false);
+    EXPECT_TRUE(slot_paused(shell, 1));
+    EXPECT_FALSE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 3));
+
+    shell.clear_plot_selection();
+    shell.set_target_live(false);
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_TRUE(slot_paused(shell, 3));
+}
+
+TEST(RosPlotPause, ToggleFollowsTheTarget)
+{
+    RosAppShell shell(make_cfg("plot_toggle"));
+    init_shell_subplot_state(shell, 2, 1);
+    ASSERT_TRUE(add_test_plots(shell, 2));
+
+    shell.select_plot_slot(2);
+    shell.toggle_target_live();   // live -> paused
+    EXPECT_TRUE(slot_paused(shell, 2));
+    EXPECT_FALSE(slot_paused(shell, 1));
+    shell.toggle_target_live();   // paused -> live
+    EXPECT_FALSE(slot_paused(shell, 2));
+}
+
+TEST(RosPlotPause, ClearAndFitActOnTheTarget)
+{
+    RosAppShell shell(make_cfg("plot_clear_fit"));
+    init_shell_subplot_state(shell, 2, 1);
+    ASSERT_TRUE(add_test_plots(shell, 2));
+
+    shell.subplot_mgr_->set_slot_ylim(1, -1.0, 1.0);
+    shell.subplot_mgr_->set_slot_ylim(2, -2.0, 2.0);
+
+    shell.select_plot_slot(2);
+    shell.autofit_target();
+    EXPECT_TRUE(shell.subplot_mgr_->slot_entry_pub(1)->manual_ylim.has_value());
+    EXPECT_FALSE(shell.subplot_mgr_->slot_entry_pub(2)->manual_ylim.has_value());
+
+    shell.clear_plot_selection();
+    shell.autofit_target();
+    EXPECT_FALSE(shell.subplot_mgr_->slot_entry_pub(1)->manual_ylim.has_value());
+}
+
+// ---------------------------------------------------------------------------
+// Suite: commands and shortcuts
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Suite: session autosave and restore (all files live in a per-test temp dir)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::string read_text_file(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void write_text_file(const std::filesystem::path& path, const std::string& text)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+class RosSessionAutosaveTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        dir_ = std::filesystem::temp_directory_path()
+               / (std::string("spectra_ros_autosave_")
+                  + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+
+        if (const char* old = std::getenv("SPECTRA_CONFIG_DIR"))
+        {
+            had_old_config_dir_ = true;
+            old_config_dir_     = old;
+        }
+        // Recent-session and favourites files go to the temp dir, never the real config.
+        setenv("SPECTRA_CONFIG_DIR", dir_.string().c_str(), 1);
+    }
+
+    void TearDown() override
+    {
+        if (had_old_config_dir_)
+            setenv("SPECTRA_CONFIG_DIR", old_config_dir_.c_str(), 1);
+        else
+            unsetenv("SPECTRA_CONFIG_DIR");
+        std::filesystem::remove_all(dir_);
+    }
+
+    RosAppConfig make_test_cfg(const std::string& node) const
+    {
+        RosAppConfig c  = make_cfg(node);
+        c.autosave_file = autosave_file().string();
+        return c;
+    }
+
+    std::filesystem::path autosave_file() const { return dir_ / "autosave.session.json"; }
+
+    std::filesystem::path dir_;
+    bool                  had_old_config_dir_{false};
+    std::string           old_config_dir_;
+};
+
+}   // namespace
+
+TEST_F(RosSessionAutosaveTest, PlotStateSurvivesSaveThenLoadIntoAFreshShell)
+{
+    const std::string path = (dir_ / "layout.spectra-ros-session").string();
+
+    {
+        RosAppShell shell(make_test_cfg("autosave_src"));
+        init_shell_subplot_state(shell, 2, 2);
+
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        auto styled =
+            shell.subplot_mgr_->add_plot(4, "/wo25/b", "linear.x", "geometry_msgs/msg/Twist");
+        ASSERT_TRUE(styled.valid());
+
+        shell.subplot_mgr_->set_slot_ylim(4, -3.0, 9.0);
+        shell.subplot_mgr_->set_x_links_enabled(false);
+        styled.series->color(spectra::Color(0.25f, 0.5f, 0.75f, 1.0f));
+        styled.series->width(5.0f);
+        styled.series->label("custom label");
+        styled.series->visible(false);
+
+        ASSERT_TRUE(shell.save_session(path).ok);
+    }
+
+    RosAppShell shell(make_test_cfg("autosave_dst"));
+    init_shell_subplot_state(shell);   // starts as a 1 x 1 grid
+    ASSERT_TRUE(shell.load_session(path).ok);
+
+    EXPECT_EQ(shell.subplot_mgr_->rows(), 2);
+    EXPECT_EQ(shell.subplot_mgr_->cols(), 2);
+    EXPECT_FALSE(shell.subplot_mgr_->x_links_enabled());
+    ASSERT_TRUE(shell.subplot_mgr_->has_plot(1));
+    ASSERT_TRUE(shell.subplot_mgr_->has_plot(4));
+
+    const auto* plain = shell.subplot_mgr_->slot_entry_pub(1);
+    ASSERT_NE(plain, nullptr);
+    ASSERT_NE(plain->series, nullptr);
+    EXPECT_TRUE(plain->series->has_auto_color());
+    EXPECT_FALSE(plain->manual_ylim.has_value());
+    EXPECT_TRUE(plain->series->visible());
+
+    const auto* styled = shell.subplot_mgr_->slot_entry_pub(4);
+    ASSERT_NE(styled, nullptr);
+    ASSERT_TRUE(styled->manual_ylim.has_value());
+    EXPECT_DOUBLE_EQ(styled->manual_ylim->min, -3.0);
+    EXPECT_DOUBLE_EQ(styled->manual_ylim->max, 9.0);
+    ASSERT_NE(styled->series, nullptr);
+    EXPECT_FALSE(styled->series->has_auto_color());
+    EXPECT_FLOAT_EQ(styled->series->color().r, 0.25f);
+    EXPECT_FLOAT_EQ(styled->series->color().g, 0.5f);
+    EXPECT_FLOAT_EQ(styled->series->color().b, 0.75f);
+    EXPECT_FLOAT_EQ(styled->series->width(), 5.0f);
+    EXPECT_EQ(styled->series->label(), "custom label");
+    EXPECT_FALSE(styled->series->visible());
+}
+
+TEST_F(RosSessionAutosaveTest, LabelScaleOffsetAndLineStyleSurviveSaveThenLoad)
+{
+    const std::string path = (dir_ / "look.spectra-ros-session").string();
+
+    {
+        RosAppShell shell(make_test_cfg("look_src"));
+        init_shell_subplot_state(shell, 2, 1);
+
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo26/imu", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo26/imu", "linear.y", "geometry_msgs/msg/Twist")
+                .valid());
+
+        // Second series of plot 1: renamed, scaled, dashed.
+        ASSERT_TRUE(shell.subplot_mgr_->rename_series(1, 1, "imu.y"));
+        ASSERT_TRUE(shell.subplot_mgr_->set_series_scale_offset(1, 1, 0.1, 2.0));
+        ASSERT_TRUE(shell.subplot_mgr_
+                        ->set_series_style(1, 1, std::nullopt, 0.0f, spectra::LineStyle::Dashed));
+        ASSERT_TRUE(shell.save_session(path).ok);
+    }
+
+    RosAppShell shell(make_test_cfg("look_dst"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path).ok);
+
+    ASSERT_EQ(shell.subplot_mgr_->slot_series_count(1), 2);
+
+    // The plain series is untouched.
+    const SeriesEntry* plain = shell.subplot_mgr_->slot_series(1, 0);
+    ASSERT_NE(plain, nullptr);
+    EXPECT_TRUE(plain->transform->identity());
+    EXPECT_EQ(plain->series->line_style(), spectra::LineStyle::Solid);
+    EXPECT_EQ(plain->series->label(), "/wo26/imu/linear.x");
+
+    const SeriesEntry* styled = shell.subplot_mgr_->slot_series(1, 1);
+    ASSERT_NE(styled, nullptr);
+    EXPECT_DOUBLE_EQ(styled->transform->scale(), 0.1);
+    EXPECT_DOUBLE_EQ(styled->transform->offset(), 2.0);
+    EXPECT_EQ(styled->transform->custom_label, "imu.y");
+    EXPECT_EQ(styled->series->label(), "imu.y x 0.1 + 2");
+    EXPECT_EQ(styled->series->line_style(), spectra::LineStyle::Dashed);
+}
+
+TEST_F(RosSessionAutosaveTest, VersionThreeFileWithoutScaleOffsetLoadsAsIdentity)
+{
+    const std::filesystem::path path = dir_ / "v3_plain.spectra-ros-session";
+    write_text_file(path,
+                    R"({
+  "version": 3,
+  "subplot_rows": 1,
+  "subplot_cols": 1,
+  "subscriptions": [
+    {"topic":"/wo26/a","field_path":"linear.x","type_name":"geometry_msgs/msg/Twist",
+     "subplot_slot":1,"style":{"width":4.0,"visible":true,"label":""}}
+  ]
+})");
+
+    RosAppShell shell(make_test_cfg("look_v3"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path.string()).ok);
+
+    const SeriesEntry* series = shell.subplot_mgr_->slot_series(1, 0);
+    ASSERT_NE(series, nullptr);
+    EXPECT_TRUE(series->transform->identity());
+    EXPECT_FLOAT_EQ(series->series->width(), 4.0f);
+    EXPECT_EQ(series->series->line_style(), spectra::LineStyle::Solid);
+}
+
+TEST_F(RosSessionAutosaveTest, PreviousVersionFileLoadsWithDefaults)
+{
+    const std::filesystem::path path = dir_ / "old.spectra-ros-session";
+    write_text_file(path,
+                    R"({
+  "version": 2,
+  "subplot_rows": 2,
+  "subplot_cols": 1,
+  "subscriptions": [
+    {"topic":"/wo25/a","field_path":"linear.x","type_name":"geometry_msgs/msg/Twist",
+     "subplot_slot":2}
+  ]
+})");
+
+    RosAppShell shell(make_test_cfg("autosave_old"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path.string()).ok);
+
+    EXPECT_EQ(shell.subplot_mgr_->rows(), 2);
+    EXPECT_TRUE(shell.subplot_mgr_->x_links_enabled());
+    ASSERT_TRUE(shell.subplot_mgr_->has_plot(2));
+    const auto* slot = shell.subplot_mgr_->slot_entry_pub(2);
+    ASSERT_NE(slot, nullptr);
+    ASSERT_NE(slot->series, nullptr);
+    EXPECT_FALSE(slot->manual_ylim.has_value());
+    EXPECT_TRUE(slot->series->has_auto_color());
+    EXPECT_TRUE(slot->series->visible());
+}
+
+TEST_F(RosSessionAutosaveTest, ShutdownWritesTheAutosaveAndLeavesTheLoadedFileAlone)
+{
+    const std::filesystem::path loaded = dir_ / "preset.spectra-ros-session";
+
+    RosAppShell shell(make_test_cfg("autosave_exit"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist").valid());
+    ASSERT_TRUE(shell.save_session(loaded.string()).ok);
+    const std::string before = read_text_file(loaded);
+    ASSERT_FALSE(before.empty());
+
+    ASSERT_TRUE(shell.load_session(loaded.string()).ok);
+
+    // Change the layout, then exit.
+    const int row_slot = shell.subplot_mgr_->add_row();
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(row_slot, "/wo25/b", "linear.x", "geometry_msgs/msg/Twist")
+            .valid());
+    shell.autosave_enabled_ = true;
+    shell.shutdown();
+
+    EXPECT_EQ(read_text_file(loaded), before);
+
+    ASSERT_TRUE(std::filesystem::exists(autosave_file()));
+    RosSessionManager mgr;
+    const LoadResult  lr = mgr.read_session(autosave_file().string());
+    ASSERT_TRUE(lr.ok) << lr.error;
+    EXPECT_EQ(lr.session.subplot_rows, 2);
+    EXPECT_EQ(lr.session.subscriptions.size(), 2u);
+}
+
+TEST_F(RosSessionAutosaveTest, ShellThatNeverInitialisedWritesNoAutosave)
+{
+    {
+        RosAppShell shell(make_test_cfg("autosave_never"));
+        init_shell_subplot_state(shell);
+    }
+    EXPECT_FALSE(std::filesystem::exists(autosave_file()));
+}
+
+TEST_F(RosSessionAutosaveTest, LayoutChangeIsAutosavedOncePerInterval)
+{
+    RosAppShell shell(make_test_cfg("autosave_tick"));
+    init_shell_subplot_state(shell);
+    shell.autosave_enabled_ = true;
+
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist").valid());
+
+    shell.autosave_tick(1.0);   // inside the interval
+    EXPECT_FALSE(std::filesystem::exists(autosave_file()));
+
+    shell.autosave_tick(RosAppShell::AUTOSAVE_INTERVAL_S);
+    EXPECT_TRUE(std::filesystem::exists(autosave_file()));
+
+    // Nothing changed: the next interval writes nothing.
+    std::filesystem::remove(autosave_file());
+    shell.autosave_tick(RosAppShell::AUTOSAVE_INTERVAL_S);
+    EXPECT_FALSE(std::filesystem::exists(autosave_file()));
+
+    // A layout change is written at the next interval.
+    shell.subplot_mgr_->set_slot_ylim(1, -1.0, 1.0);
+    shell.autosave_tick(RosAppShell::AUTOSAVE_INTERVAL_S);
+    ASSERT_TRUE(std::filesystem::exists(autosave_file()));
+
+    RosSessionManager mgr;
+    const LoadResult  lr = mgr.read_session(autosave_file().string());
+    ASSERT_TRUE(lr.ok) << lr.error;
+    ASSERT_EQ(lr.session.subscriptions.size(), 1u);
+    EXPECT_TRUE(lr.session.subscriptions[0].y_manual);
+}
+
+TEST_F(RosSessionAutosaveTest, DisabledAutosaveNeverWrites)
+{
+    RosAppShell shell(make_test_cfg("autosave_off"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist").valid());
+
+    shell.autosave_tick(10.0 * RosAppShell::AUTOSAVE_INTERVAL_S);
+    EXPECT_FALSE(std::filesystem::exists(autosave_file()));
+}
+
+TEST_F(RosSessionAutosaveTest, LaunchRestoresTheAutosaveWithoutTouchingTheRecentList)
+{
+    {
+        RosAppShell shell(make_test_cfg("autosave_prev"));
+        init_shell_subplot_state(shell, 2, 1);
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(2, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        ASSERT_TRUE(shell.write_autosave());
+    }
+
+    RosAppShell shell(make_test_cfg("autosave_next"));
+    init_shell_subplot_state(shell);
+    shell.restore_startup_session();
+
+    EXPECT_EQ(shell.subplot_mgr_->rows(), 2);
+    EXPECT_TRUE(shell.subplot_mgr_->has_plot(2));
+    EXPECT_TRUE(shell.session_manager().load_recent().empty());
+}
+
+TEST_F(RosSessionAutosaveTest, NoRestoreStartsEmpty)
+{
+    {
+        RosAppShell shell(make_test_cfg("autosave_prev2"));
+        init_shell_subplot_state(shell);
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        ASSERT_TRUE(shell.write_autosave());
+    }
+
+    RosAppConfig cfg = make_test_cfg("autosave_next2");
+    cfg.no_restore   = true;
+    RosAppShell shell(cfg);
+    init_shell_subplot_state(shell);
+    shell.restore_startup_session();
+
+    EXPECT_EQ(shell.active_plot_count(), 0);
+}
+
+TEST_F(RosSessionAutosaveTest, SessionFlagWinsOverTheAutosave)
+{
+    {
+        RosAppShell shell(make_test_cfg("autosave_prev3"));
+        init_shell_subplot_state(shell);
+        ASSERT_TRUE(
+            shell.subplot_mgr_->add_plot(1, "/wo25/a", "linear.x", "geometry_msgs/msg/Twist")
+                .valid());
+        ASSERT_TRUE(shell.write_autosave());
+    }
+
+    const std::filesystem::path preset = dir_ / "other.spectra-ros-session";
+    write_text_file(preset,
+                    R"({
+  "version": 3,
+  "subscriptions": [
+    {"topic":"/wo25/b","field_path":"linear.x","type_name":"geometry_msgs/msg/Twist",
+     "subplot_slot":1}
+  ]
+})");
+
+    RosAppConfig cfg = make_test_cfg("autosave_next3");
+    cfg.session_file = preset.string();
+    RosAppShell shell(cfg);
+    init_shell_subplot_state(shell);
+    shell.restore_startup_session();
+
+    ASSERT_TRUE(shell.subplot_mgr_->has_plot(1));
+    const auto* slot = shell.subplot_mgr_->slot_entry_pub(1);
+    ASSERT_NE(slot, nullptr);
+    EXPECT_EQ(slot->topic, "/wo25/b");
+}
+
+TEST_F(RosSessionAutosaveTest, UnknownTypePlotKeepsItsStyleUntilItResolves)
+{
+    const std::filesystem::path path = dir_ / "pending.spectra-ros-session";
+    write_text_file(path,
+                    R"({
+  "version": 3,
+  "subplot_rows": 1,
+  "subplot_cols": 1,
+  "subscriptions": [
+    {"topic":"/wo25_pending","field_path":"linear.x","subplot_slot":1,
+     "y_manual":true,"y_min":-4.0,"y_max":4.0,
+     "style":{"color":[1.0,0.0,0.0,1.0],"width":6.0,"visible":false,"label":"waiting"}}
+  ]
+})");
+
+    RosAppShell shell(make_test_cfg("autosave_pending"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.load_session(path.string()).ok);
+    ASSERT_EQ(shell.pending_plot_requests_.size(), 1u);
+    EXPECT_EQ(shell.active_plot_count(), 0);
+
+    // The pending plot is part of what an autosave writes.
+    const RosSession pending_capture = shell.capture_session();
+    ASSERT_EQ(pending_capture.subscriptions.size(), 1u);
+    EXPECT_FALSE(pending_capture.subscriptions[0].style.visible);
+
+    TopicInfo info;
+    info.name  = "/wo25_pending";
+    info.types = {"geometry_msgs/msg/Twist"};
+    shell.pending_monitor_subs_.emplace_back(info, true);
+    shell.drain_pending_monitor_subs();
+
+    EXPECT_TRUE(shell.pending_plot_requests_.empty());
+    const auto* slot = shell.subplot_mgr_->slot_entry_pub(1);
+    ASSERT_NE(slot, nullptr);
+    ASSERT_NE(slot->series, nullptr);
+    ASSERT_TRUE(slot->manual_ylim.has_value());
+    EXPECT_DOUBLE_EQ(slot->manual_ylim->min, -4.0);
+    EXPECT_FALSE(slot->series->has_auto_color());
+    EXPECT_FLOAT_EQ(slot->series->color().r, 1.0f);
+    EXPECT_FLOAT_EQ(slot->series->width(), 6.0f);
+    EXPECT_FALSE(slot->series->visible());
+    EXPECT_EQ(slot->series->label(), "waiting");
+}
+
+#ifdef SPECTRA_USE_IMGUI
+
+namespace
+{
+
+constexpr int kKeyA      = 65;
+constexpr int kKeyS      = 83;
+constexpr int kKeyEscape = 256;
+
+const std::vector<std::string> kRosCommandIds = {
+    "ros.panel.topic_list",
+    "ros.panel.topic_echo",
+    "ros.panel.topic_stats",
+    "ros.panel.plot_area",
+    "ros.panel.bag_info",
+    "ros.panel.bag_playback",
+    "ros.panel.log_viewer",
+    "ros.panel.diagnostics",
+    "ros.panel.displays",
+    "ros.panel.node_graph",
+    "ros.panel.scene_viewport",
+    "ros.panel.tf_tree",
+    "ros.panel.param_editor",
+    "ros.panel.service_caller",
+    "ros.live_pause",
+    "ros.plot.resume_all",
+    "ros.plot.autofit",
+    "ros.plot.reset",
+    "ros.plot.toggle_grid",
+    "ros.plot.clear_active",
+    "ros.plot.add_subplot",
+    "ros.plot.cancel",
+    "ros.session.save",
+    "ros.session.load",
+    "ros.session.merge",
+    "ros.echo",
+    "ros.refresh_graph",
+    "ros.time_window",
+    "ros.screenshot",
+    "ros.app.about",
+    "ros.app.shortcuts",
+    "ros.layout.default",
+    "ros.layout.debug",
+    "ros.layout.monitor",
+    "ros.layout.bag_review",
+    "ros.layout.rviz",
+    "ros.layout.rviz_plot",
+    "ros.template.compare_fields",
+    "ros.template.multi_axis",
+    "ros.template.diagnostics",
+    "ros.template.rate_monitor",
+};
+
+}   // namespace
+
+TEST(RosShortcuts, EveryCommandRegisteredOnceWithUniqueShortcut)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+    shortcuts.register_defaults();
+
+    RosAppShell shell(make_cfg("shortcut_table"));
+    shell.register_commands(registry, shortcuts);
+
+    EXPECT_EQ(registry.count(), kRosCommandIds.size());
+    for (const auto& id : kRosCommandIds)
+        EXPECT_NE(registry.find(id), nullptr) << id;
+
+    std::unordered_set<std::string> keys;
+    for (const auto& binding : shortcuts.all_bindings())
+        EXPECT_TRUE(keys.insert(binding.shortcut.to_string()).second)
+            << binding.shortcut.to_string();
+
+    // A command that declares a shortcut owns it: no later command took it over.
+    for (const spectra::Command* cmd : registry.all_commands())
+    {
+        if (!cmd->shortcut.empty())
+        {
+            EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(cmd->shortcut)),
+                      cmd->id);
+        }
+    }
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+K")),
+              "app.command_palette");
+
+    shell.unregister_commands();
+    EXPECT_EQ(registry.count(), 0u);
+    EXPECT_TRUE(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("R")).empty());
+}
+
+TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)
+{
+    const spectra::Shortcut plain{kKeyA, spectra::KeyMod::None};
+    const spectra::Shortcut modified{kKeyS, spectra::KeyMod::Control};
+    const spectra::Shortcut escape{kKeyEscape, spectra::KeyMod::None};
+
+    EXPECT_TRUE(ros_shortcut_allowed(plain, false, true));
+    EXPECT_FALSE(ros_shortcut_allowed(plain, true, true));
+    EXPECT_FALSE(ros_shortcut_allowed(plain, false, false));
+    EXPECT_TRUE(ros_shortcut_allowed(modified, true, false));
+    EXPECT_TRUE(ros_shortcut_allowed(escape, true, false));
+}
+
+TEST(RosShortcuts, GatedKeyIsSwallowedWithoutRunningTheCommand)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    RosAppShell shell(make_cfg("shortcut_gate"));
+    shell.register_commands(registry, shortcuts);
+    int runs = 0;
+    registry.register_command("ros.plot.autofit", "Auto-Fit", [&runs]() { ++runs; }, "A");
+
+    shell.plot_area_focused_ = false;
+    EXPECT_TRUE(shortcuts.on_key(kKeyA, 1, 0));
+    EXPECT_EQ(runs, 0);
+
+    shell.plot_area_focused_ = true;
+    EXPECT_TRUE(shortcuts.on_key(kKeyA, 1, 0));
+    EXPECT_EQ(runs, 1);
+
+    shell.unregister_commands();
+}
+
+TEST(RosShortcuts, ListContainsEveryBoundRosCommand)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    RosAppShell shell(make_cfg("shortcut_list"));
+    shell.register_commands(registry, shortcuts);
+
+    const auto rows  = ros_shortcut_rows(registry, shortcuts);
+    size_t     bound = 0;
+    for (const auto& binding : shortcuts.all_bindings())
+    {
+        if (!binding.command_id.starts_with("ros."))
+            continue;
+        ++bound;
+        const spectra::Command* cmd = registry.find(binding.command_id);
+        ASSERT_NE(cmd, nullptr);
+        bool listed = false;
+        for (const auto& row : rows)
+            listed =
+                listed || (row.label == cmd->label && row.shortcut == binding.shortcut.to_string());
+        EXPECT_TRUE(listed) << binding.command_id;
+    }
+    EXPECT_GT(bound, 0u);
+    EXPECT_EQ(rows.size(), bound);
+
+    shell.unregister_commands();
+}
+
+#endif   // SPECTRA_USE_IMGUI

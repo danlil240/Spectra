@@ -337,6 +337,12 @@ std::vector<ShortcutBinding> ShortcutManager::all_bindings() const
     return result;
 }
 
+void ShortcutManager::set_key_gate(KeyGate gate)
+{
+    std::lock_guard lock(mutex_);
+    key_gate_ = std::move(gate);
+}
+
 bool ShortcutManager::on_key(int key, int action, int mods)
 {
     if (action != kGlfwPress)
@@ -349,13 +355,18 @@ bool ShortcutManager::on_key(int key, int action, int mods)
     sc.mods = static_cast<KeyMod>(mods & 0x0F);   // Mask to our modifier bits
 
     std::string cmd_id;
+    KeyGate     gate;
     {
         std::lock_guard lock(mutex_);
         auto            it = bindings_.find(sc);
         if (it == bindings_.end())
             return false;
         cmd_id = it->second;
+        gate   = key_gate_;
     }
+
+    if (gate && !gate(sc, cmd_id))
+        return true;
 
     SPECTRA_LOG_TRACE("input", "Shortcut {} -> command '{}'", sc.to_string(), cmd_id);
     return registry_->execute(cmd_id);

@@ -46,12 +46,16 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
 #include <spectra/axes.hpp>
+#include <spectra/color.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/plot_style.hpp>
 #include <spectra/series.hpp>
 
 #include "generic_subscriber.hpp"
@@ -59,6 +63,7 @@
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"   // DirectWriteContext
+#include "ros_time_source.hpp"
 
 // AxisLinkManager lives under src/ui/data/ — not a public include header.
 // We forward-declare here and include the .hpp from subplot_manager.cpp.
@@ -71,6 +76,49 @@ namespace spectra::adapters::ros2
 {
 
 // ---------------------------------------------------------------------------
+// SeriesTransform — Y scale / offset of one series (presented = raw * scale + offset).
+//
+// The executor-thread callbacks append through append(), the UI thread
+// rewrites already-buffered samples through rescale().  Both take the same
+// mutex, so a sample is scaled with exactly one setting and the buffered
+// samples are rewritten by the ratio between the old and the new setting
+// (the raw values are not stored; they are recovered up to float rounding).
+// ---------------------------------------------------------------------------
+
+class SeriesTransform
+{
+   public:
+    double scale() const;
+    double offset() const;
+    bool   identity() const;
+
+    // " x 0.1 + 2" for scale 0.1 and offset 2; empty for the identity.
+    std::string label_suffix() const;
+
+    // Append one sample, presented through the current scale and offset.
+    void append(spectra::LineSeries& series, float x, double raw);
+
+    // Change the setting and rewrite the samples already in `series` so that
+    // they follow it.  Returns false, and changes nothing, for a scale that is
+    // zero or not finite or an offset that is not finite.
+    bool rescale(spectra::LineSeries& series, double scale, double offset);
+
+    // Change the setting only; the data of the series is left as it is.
+    void assign(double scale, double offset);
+
+    // User-chosen label without the scale suffix; empty = default.  UI thread only.
+    std::string custom_label;
+
+   private:
+    mutable std::mutex mutex_;
+    double             scale_{1.0};
+    double             offset_{0.0};
+};
+
+// " x 0.1 + 2" for (0.1, 2), " - 3" for (1, -3); empty for (1, 0).
+std::string scale_offset_suffix(double scale, double offset);
+
+// ---------------------------------------------------------------------------
 // SeriesEntry — one (topic, field) subscription within a subplot slot.
 // ---------------------------------------------------------------------------
 
@@ -79,6 +127,9 @@ struct SeriesEntry
     std::string topic;
     std::string field_path;
     std::string type_name;
+
+    // Shared with the executor-thread callback of this series.
+    std::shared_ptr<SeriesTransform> transform{std::make_shared<SeriesTransform>()};
 
     spectra::LineSeries*               series{nullptr};
     std::unique_ptr<GenericSubscriber> subscriber;
@@ -112,6 +163,10 @@ struct SubplotHandle
     // Non-owning pointers into SubplotManager-owned storage.
     spectra::Axes*       axes{nullptr};
     spectra::LineSeries* series{nullptr};
+
+    // Scale / offset of the series (shared with the manager); null for an
+    // invalid handle.
+    std::shared_ptr<SeriesTransform> transform;
 
     bool valid() const { return slot >= 1 && axes != nullptr && series != nullptr; }
 };
@@ -175,6 +230,11 @@ class SubplotManager
     // removed slots.  Returns false if only 1 row remains.
     bool remove_last_row();
 
+    // Resize an empty grid to rows x cols (each clamped to >= 1).  Returns
+    // false, and changes nothing, while any slot holds a plot.  Used by session
+    // restore, which clears the plots first.
+    bool set_grid_size(int rows, int cols);
+
     // Compact the grid: shift active plots up to fill gaps, then remove
     // empty trailing rows.  Call after remove_plot() to reclaim space.
     void compact();
@@ -225,6 +285,37 @@ class SubplotManager
 
     // Access individual series entries in a slot (0-based series index).
     const SeriesEntry* slot_series(int slot, int series_idx) const;
+
+    // -----------------------------------------------------------------
+    // Per-series look (render thread).  `series_idx` is the 0-based index
+    // used by slot_series().  Each returns false for an unknown series.
+    // -----------------------------------------------------------------
+
+    // Change the look of a series.  A nullopt colour keeps the current one
+    // (an auto colour stays an auto colour); width <= 0 keeps the width.
+    bool set_series_style(int                           slot,
+                          int                           series_idx,
+                          std::optional<spectra::Color> color,
+                          float                         width,
+                          spectra::LineStyle            line_style);
+
+    // Present the series as raw * scale + offset (Y only).  New samples use
+    // the setting at once; the samples already buffered are rewritten once by
+    // the ratio between the old and the new setting.  Returns false for a
+    // zero or non-finite scale.  The label gains the suffix " x s + o".
+    bool set_series_scale_offset(int slot, int series_idx, double scale, double offset);
+
+    // Set the legend label; an empty label (or the default one) restores the
+    // default.  The scale / offset suffix is added to it.
+    bool rename_series(int slot, int series_idx, const std::string& label);
+
+    // Move a series to another plot, keeping its history, look, label, scale
+    // and offset.  The subscription is re-created under the target plot, so it
+    // uses the target's time source.  The source plot is left empty when it was
+    // the last series.  Returns false, and changes nothing, when the target is
+    // out of range, is a custom-axis plot, already shows the field, or the
+    // series is the custom-axis series of its own plot.
+    bool move_series(int from_slot, int series_idx, int to_slot);
 
     // Returns whether a slot can be switched into custom-axis mode.
     bool slot_supports_custom_axes(int slot, std::string* reason_out = nullptr) const;
@@ -312,8 +403,8 @@ class SubplotManager
     void   set_pruning_enabled(bool enabled) { pruning_enabled_ = enabled; }
     bool   pruning_enabled() const { return pruning_enabled_; }
 
-    // Advance "now" for auto-scroll (call once per frame
-    // before poll(), or let poll() call it automatically with wall clock).
+    // Advance "now" for auto-scroll (call once per frame before poll(), or let
+    // poll() use the node clock).  Seconds on the node clock, or the bag playhead.
     void set_now(double wall_time_s);
 
     // Pause / resume auto-scroll for a specific slot.
@@ -321,9 +412,21 @@ class SubplotManager
     void resume_scroll(int slot);
     bool is_scroll_paused(int slot) const;
 
+    // Pause one slot without freezing the others. Another following slot keeps
+    // scrolling: the paused slot leaves the X-link group, so panning or zooming
+    // it no longer moves its peers. Resuming any slot relinks the group.
+    void pause_scroll_alone(int slot);
+
     // Pause / resume all slots.
     void pause_all_scroll();
     void resume_all_scroll();
+
+    // The clock last given to set_now(), in seconds since the shared time
+    // origin (the scale of the X axes). 0 before the first set_now().
+    double now_relative() const
+    {
+        return explicit_now_s_.has_value() ? *explicit_now_s_ - shared_time_origin_ : 0.0;
+    }
 
     // When enabled (default), time-series subplots share X-axis limits.
     void set_x_links_enabled(bool enabled);
@@ -366,6 +469,23 @@ class SubplotManager
 
     // Clear any per-slot override, reverting to the global window.
     void clear_slot_time_window(int slot);
+
+    // -----------------------------------------------------------------
+    // Per-slot time source (which clock places a sample on the X axis)
+    // -----------------------------------------------------------------
+
+    // Choose the time source of a slot (default Receive).  Applies to samples
+    // received after the call; points already plotted stay where they are.
+    // Ignored for an invalid slot.
+    void set_slot_time_source(int slot, TimeSource source);
+
+    // The slot's time source; Receive for an invalid slot.
+    TimeSource slot_time_source(int slot) const;
+
+    // Node clock minus the newest header stamp of the slot's primary series, in
+    // seconds.  Non-zero only while the slot uses HeaderStamp and the gap exceeds
+    // STAMP_SKEW_WARN_S; 0 otherwise.
+    double slot_stamp_skew_s(int slot) const;
 
     // -----------------------------------------------------------------
     // Subplot context menu helpers (ImGui, render-thread only)
@@ -425,6 +545,9 @@ class SubplotManager
         // Color index in the palette.
         size_t color_index{0};
 
+        // Scale / offset of the primary series (shared with its callback).
+        std::shared_ptr<SeriesTransform> transform{std::make_shared<SeriesTransform>()};
+
         // Per-slot scratch drain buffer.
         std::vector<FieldSample> drain_buf;
         std::vector<FieldSample> x_drain_buf;
@@ -432,6 +555,9 @@ class SubplotManager
 
         // Per-slot time-window override (seconds). <= 0 means use global.
         double time_window_override_s{-1.0};
+
+        // Which clock places this slot's samples on the X axis.
+        TimeSource time_source{TimeSource::Receive};
 
         // The slot is the source of truth for axis mode and configured axes.
         AxisMode    axis_mode{AxisMode::TimeSeries};
@@ -501,6 +627,24 @@ class SubplotManager
     // Take the next data-palette slot (auto colour that follows the theme).
     int next_color_slot();
 
+    // One series of a slot, found by its slot_series() index.
+    struct SeriesRef
+    {
+        SlotEntry*                       slot{nullptr};
+        SeriesEntry*                     extra{nullptr};   // null: the primary series
+        spectra::LineSeries*             series{nullptr};
+        std::shared_ptr<SeriesTransform> transform;
+
+        bool valid() const { return slot != nullptr && series != nullptr && transform != nullptr; }
+    };
+    SeriesRef locate_series(int slot, int series_idx);
+
+    // Default legend label of the slot's primary series.
+    std::string default_primary_label(const SlotEntry& se) const;
+
+    // Set the series label from its default, custom label and scale suffix.
+    void relabel_series(const SeriesRef& ref);
+
     // Update slot labels based on its configured axis mode and series layout.
     void update_slot_labels(SlotEntry& se);
 
@@ -532,7 +676,10 @@ class SubplotManager
     double                  prune_buffer_s_         = DEFAULT_PRUNE_BUFFER_S;
     bool                    pruning_enabled_        = true;
     bool                    x_links_enabled_        = true;
-    size_t                  auto_fit_samples_       = AUTO_FIT_SAMPLES;
+    bool                    plot_theme_applied_     = false;   // apply_plot_theme() has run
+    // Scale and offset the next add_plot() gives its new series (move_series()).
+    std::optional<std::pair<double, double>> initial_transform_;
+    size_t                                   auto_fit_samples_ = AUTO_FIT_SAMPLES;
 
     // Shared time origin across all slots.
     double                shared_time_origin_{0.0};

@@ -102,7 +102,13 @@ class ShortcutManager
     // Get all bindings.
     std::vector<ShortcutBinding> all_bindings() const;
 
-    // Handle a key event. Returns true if a command was executed.
+    // Optional gate consulted by on_key() for bound shortcuts. When it returns
+    // false the command does not run, but the key still counts as handled so no
+    // fallback key handling acts on it.
+    using KeyGate = std::function<bool(const Shortcut&, const std::string& command_id)>;
+    void set_key_gate(KeyGate gate);
+
+    // Handle a key event. Returns true if a command was executed or gated off.
     // key: GLFW key code, action: GLFW_PRESS/RELEASE/REPEAT, mods: GLFW modifier bits.
     bool on_key(int key, int action, int mods);
 
@@ -119,6 +125,7 @@ class ShortcutManager
     CommandRegistry*                                        registry_ = nullptr;
     mutable std::mutex                                      mutex_;
     std::unordered_map<Shortcut, std::string, ShortcutHash> bindings_;
+    KeyGate                                                 key_gate_;
 
     // GLFW action constants (to avoid including GLFW in header).
     // Named with kGlfw prefix to avoid macro conflicts when GLFW is included.

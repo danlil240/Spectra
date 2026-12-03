@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <format>
 #include <cstring>
@@ -102,6 +103,21 @@ PanelVisibility default_panel_visibility()
 namespace
 {
 
+json to_json(const SeriesStyleEntry& style)
+{
+    json result{
+        {"width", style.width},
+        {"visible", style.visible},
+        {"label", style.label},
+        {"scale", style.scale},
+        {"offset", style.offset},
+        {"line_style", style.line_style},
+    };
+    if (style.has_color)
+        result["color"] = style.color;
+    return result;
+}
+
 json to_json(const SubscriptionEntry& entry)
 {
     return json{
@@ -111,9 +127,14 @@ json to_json(const SubscriptionEntry& entry)
         {"subplot_slot", entry.subplot_slot},
         {"time_window_s", entry.time_window_s},
         {"scroll_paused", entry.scroll_paused},
+        {"time_source", time_source_name(entry.time_source)},
         {"axis_mode", axis_mode_name(entry.axis_mode)},
         {"x_field_path", entry.x_field_path},
         {"y_field_path", entry.y_field_path},
+        {"style", to_json(entry.style)},
+        {"y_manual", entry.y_manual},
+        {"y_min", entry.y_min},
+        {"y_max", entry.y_max},
     };
 }
 
@@ -189,6 +210,49 @@ json to_json(const TopicMonitorState& topic_monitor)
         {"show_subs", topic_monitor.show_subs},
         {"show_bw", topic_monitor.show_bw},
     };
+}
+
+SeriesStyleEntry series_style_from_json(const json& value)
+{
+    SeriesStyleEntry style;
+    if (!value.is_object())
+        return style;
+
+    if (const auto it = value.find("color"); it != value.end() && it->is_array() && it->size() == 4)
+    {
+        bool numeric = true;
+        for (size_t i = 0; i < 4; ++i)
+            numeric = numeric && (*it)[i].is_number();
+        if (numeric)
+        {
+            for (size_t i = 0; i < 4; ++i)
+                style.color[i] = (*it)[i].get<double>();
+            style.has_color = true;
+        }
+    }
+    style.width   = value.value("width", 0.0);
+    style.visible = value.value("visible", true);
+    style.label   = value.value("label", std::string{});
+
+    // A hand-edited file may hold a zero or non-numeric scale; keep the identity.
+    const auto scale_it  = value.find("scale");
+    const auto offset_it = value.find("offset");
+    if (scale_it != value.end() && scale_it->is_number())
+    {
+        const double scale = scale_it->get<double>();
+        if (std::isfinite(scale) && scale != 0.0)
+            style.scale = scale;
+    }
+    if (offset_it != value.end() && offset_it->is_number())
+    {
+        const double offset = offset_it->get<double>();
+        if (std::isfinite(offset))
+            style.offset = offset;
+    }
+    const auto line_it = value.find("line_style");
+    if (line_it != value.end() && line_it->is_string())
+        style.line_style = line_it->get<std::string>();
+    return style;
 }
 
 PanelVisibility panel_visibility_from_json(const json& value)
@@ -289,6 +353,8 @@ json serialize_session_v2_json(const RosSession& session)
         {"time_window_s", session.time_window_s},
         {"pruning_enabled", session.pruning_enabled},
         {"prune_buffer_s", session.prune_buffer_s},
+        {"link_x", session.link_x},
+        {"bag_path", session.bag_path},
         {"saved_at", session.saved_at},
         {"description", session.description},
         {"subscriptions", std::move(subscriptions)},
@@ -334,6 +400,8 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
     out.time_window_s   = root.value("time_window_s", 30.0);
     out.pruning_enabled = root.value("pruning_enabled", true);
     out.prune_buffer_s  = root.value("prune_buffer_s", 20.0);
+    out.link_x          = root.value("link_x", true);
+    out.bag_path        = root.value("bag_path", std::string{});
     out.saved_at        = root.value("saved_at", std::string{});
     out.description     = root.value("description", std::string{});
 
@@ -350,10 +418,17 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.subplot_slot  = item.value("subplot_slot", 0);
             entry.time_window_s = item.value("time_window_s", 0.0);
             entry.scroll_paused = item.value("scroll_paused", false);
+            entry.time_source =
+                time_source_from_name(item.value("time_source", std::string{"receive"}));
             entry.axis_mode =
                 axis_mode_from_name(item.value("axis_mode", std::string{"time-series"}));
             entry.x_field_path = item.value("x_field_path", std::string{});
             entry.y_field_path = item.value("y_field_path", std::string{});
+            if (const auto style_it = item.find("style"); style_it != item.end())
+                entry.style = series_style_from_json(*style_it);
+            entry.y_manual = item.value("y_manual", false);
+            entry.y_min    = item.value("y_min", 0.0);
+            entry.y_max    = item.value("y_max", 1.0);
             if (!entry.topic.empty())
                 out.subscriptions.push_back(std::move(entry));
         }
@@ -464,7 +539,7 @@ RosSessionManager::RosSessionManager() = default;
 // save
 // ---------------------------------------------------------------------------
 
-SaveResult RosSessionManager::save(const RosSession& session, const std::string& path)
+SaveResult RosSessionManager::write_session(const RosSession& session, const std::string& path)
 {
     SaveResult result;
     result.path = path;
@@ -481,21 +556,29 @@ SaveResult RosSessionManager::save(const RosSession& session, const std::string&
         return result;
     }
 
-    // Stamp the saved_at field.
-    RosSession stamped = session;
-    stamped.saved_at   = current_iso8601();
-
-    std::string json = serialize(stamped);
+    std::string json = serialize(session);
     if (!write_file(path, json))
     {
         result.error = "failed to write session file: " + path;
         return result;
     }
 
+    result.ok = true;
+    return result;
+}
+
+SaveResult RosSessionManager::save(const RosSession& session, const std::string& path)
+{
+    // Stamp the saved_at field.
+    RosSession stamped = session;
+    stamped.saved_at   = current_iso8601();
+
+    SaveResult result = write_session(stamped, path);
+    if (!result.ok)
+        return result;
+
     last_path_ = path;
     push_recent(path, session.node_name, stamped.saved_at);
-
-    result.ok = true;
     return result;
 }
 
@@ -503,7 +586,7 @@ SaveResult RosSessionManager::save(const RosSession& session, const std::string&
 // load
 // ---------------------------------------------------------------------------
 
-LoadResult RosSessionManager::load(const std::string& path)
+LoadResult RosSessionManager::read_session(const std::string& path)
 {
     LoadResult result;
     result.path = path;
@@ -528,11 +611,35 @@ LoadResult RosSessionManager::load(const std::string& path)
         return result;
     }
 
-    last_path_ = path;
-    push_recent(path, result.session.node_name, result.session.saved_at);
-
     result.ok = true;
     return result;
+}
+
+LoadResult RosSessionManager::load(const std::string& path)
+{
+    LoadResult result = read_session(path);
+    if (!result.ok)
+        return result;
+
+    last_path_ = path;
+    push_recent(path, result.session.node_name, result.session.saved_at);
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// choose_startup_session
+// ---------------------------------------------------------------------------
+
+std::optional<std::string> choose_startup_session(const std::string& session_file,
+                                                  bool               no_restore,
+                                                  const std::string& autosave_path,
+                                                  bool               autosave_exists)
+{
+    if (!session_file.empty())
+        return session_file;
+    if (no_restore || !autosave_exists || autosave_path.empty())
+        return std::nullopt;
+    return autosave_path;
 }
 
 // ---------------------------------------------------------------------------
@@ -716,6 +823,11 @@ std::string RosSessionManager::default_recent_path()
 std::string RosSessionManager::default_favorites_path()
 {
     return ros_config_dir() + "/ros_favorites.json";
+}
+
+std::string RosSessionManager::default_autosave_path()
+{
+    return ros_config_dir() + "/ros_autosave.session.json";
 }
 
 std::string RosSessionManager::default_session_path(const std::string& node_name)

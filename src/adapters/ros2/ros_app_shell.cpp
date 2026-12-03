@@ -5,11 +5,13 @@
 #include "ros_app_shell_drop_targets.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <string_view>
 #include "display/grid_display.hpp"
@@ -48,6 +50,54 @@ namespace spectra::adapters::ros2
 
 namespace
 {
+const char* session_line_style_name(spectra::LineStyle style)
+{
+    switch (style)
+    {
+        case spectra::LineStyle::None:
+            return "none";
+        case spectra::LineStyle::Solid:
+            return "solid";
+        case spectra::LineStyle::Dashed:
+            return "dashed";
+        case spectra::LineStyle::Dotted:
+            return "dotted";
+        case spectra::LineStyle::DashDot:
+            return "dashdot";
+        case spectra::LineStyle::DashDotDot:
+            return "dashdotdot";
+    }
+    return "solid";
+}
+
+bool parse_line_style(const std::string& name, spectra::LineStyle& out)
+{
+    static constexpr std::array<spectra::LineStyle, 6> ALL = {spectra::LineStyle::None,
+                                                              spectra::LineStyle::Solid,
+                                                              spectra::LineStyle::Dashed,
+                                                              spectra::LineStyle::Dotted,
+                                                              spectra::LineStyle::DashDot,
+                                                              spectra::LineStyle::DashDotDot};
+    for (const spectra::LineStyle style : ALL)
+    {
+        if (name == session_line_style_name(style))
+        {
+            out = style;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The label without the " x s + o" suffix the plot manager appends to it.
+std::string strip_label_suffix(const std::string& label, const std::string& suffix)
+{
+    if (!suffix.empty() && label.size() >= suffix.size()
+        && label.compare(label.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return label.substr(0, label.size() - suffix.size());
+    return label;
+}
+
 bool axis_limits_changed(const spectra::AxisLimits& a,
                          const spectra::AxisLimits& b,
                          double                     eps = 1e-6)
@@ -241,9 +291,9 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
         if (arg == "--help" || arg == "-h")
         {
             error_out = "Usage: spectra-ros [--topics TOPIC[:FIELD] ...] [--bag BAG_FILE] "
-                        "[--session FILE.spectra-ros-session] "
+                        "[--session FILE.spectra-ros-session] [--no-restore] "
                         "[--layout default|plot-only|monitor|rviz|rviz-plot] [--window-s SECONDS] "
-                        "[--rate R] [--loop true|false] "
+                        "[--rate R] [--loop true|false] [--sim-time] "
                         "[--node-name NAME] [--rows N] [--cols N]\n";
             return cfg;
         }
@@ -285,9 +335,21 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
             continue;
         }
 
+        if (arg == "--sim-time")
+        {
+            cfg.use_sim_time = true;
+            continue;
+        }
+
         if ((arg == "--session" || arg == "-s") && i + 1 < argc)
         {
             cfg.session_file = argv[++i];
+            continue;
+        }
+
+        if (arg == "--no-restore")
+        {
+            cfg.no_restore = true;
             continue;
         }
 
@@ -370,15 +432,10 @@ RosAppShell::RosAppShell(const RosAppConfig& cfg)
     screenshot_export_     = std::make_unique<RosScreenshotExport>();
     session_mgr_           = std::make_unique<RosSessionManager>();
     session_save_path_buf_ = RosSessionManager::default_session_path(cfg_.node_name);
-    session_mgr_->set_last_path(session_save_path_buf_);
+    autosave_path_         = cfg_.autosave_file.empty() ? RosSessionManager::default_autosave_path()
+                                                        : cfg_.autosave_file;
     for (const auto& topic : session_mgr_->load_favorites())
         favorite_topics_.insert(topic);
-
-#ifdef SPECTRA_USE_IMGUI
-    shortcut_mgr_.set_command_registry(&cmd_registry_);
-    cmd_palette_.set_command_registry(&cmd_registry_);
-    cmd_palette_.set_shortcut_manager(&shortcut_mgr_);
-#endif
 }
 
 RosAppShell::~RosAppShell()
@@ -505,6 +562,7 @@ bool RosAppShell::init(int argc, char** argv)
     bridge_ = std::make_unique<Ros2Bridge>();
     intr_   = std::make_unique<MessageIntrospector>();
 
+    bridge_->set_use_sim_time(cfg_.use_sim_time);
     if (!bridge_->init(cfg_.node_name, cfg_.node_ns, argc, argv))
         return false;
 
@@ -703,20 +761,97 @@ bool RosAppShell::init(int argc, char** argv)
             on_bag_opened(cfg_.bag_file);
     }
 
-    if (!cfg_.session_file.empty())
-    {
-        const LoadResult lr = load_session(cfg_.session_file);
-        if (!lr.ok)
-        {
-            SPECTRA_LOG_WARN("ros", "failed to load session '{}': {}", cfg_.session_file, lr.error);
-        }
-    }
+    restore_startup_session();
+    autosave_enabled_ = true;
 
     return true;
 }
 
+void RosAppShell::restore_startup_session()
+{
+    std::error_code ec;
+    const bool      autosave_exists =
+        !autosave_path_.empty() && std::filesystem::is_regular_file(autosave_path_, ec);
+
+    // A topic list on the command line is the plot set the user asked for.
+    const bool no_restore = cfg_.no_restore || !cfg_.initial_topics.empty();
+
+    const std::optional<std::string> choice =
+        choose_startup_session(cfg_.session_file, no_restore, autosave_path_, autosave_exists);
+    if (!choice)
+        return;
+
+    if (!cfg_.session_file.empty())
+    {
+        const LoadResult lr = load_session(*choice);
+        if (!lr.ok)
+        {
+            SPECTRA_LOG_WARN("ros", "failed to load session '{}': {}", *choice, lr.error);
+        }
+        return;
+    }
+
+    // The autosave is read without touching the recent list.
+    const LoadResult lr = session_mgr_->read_session(*choice);
+    if (!lr.ok)
+    {
+        SPECTRA_LOG_WARN("ros", "failed to restore autosave '{}': {}", *choice, lr.error);
+        return;
+    }
+    apply_session(lr.session);
+}
+
+bool RosAppShell::write_autosave()
+{
+    if (!session_mgr_ || autosave_path_.empty())
+        return false;
+
+    autosave_signature_ = plot_layout_signature();
+
+    RosSession session = capture_session();
+    session.saved_at   = RosSessionManager::current_iso8601();
+
+    const SaveResult result = session_mgr_->write_session(session, autosave_path_);
+    if (!result.ok)
+    {
+        SPECTRA_LOG_WARN("ros", "autosave failed: {}", result.error);
+        return false;
+    }
+    return true;
+}
+
+void RosAppShell::autosave_tick(double dt_s)
+{
+    if (!autosave_enabled_)
+        return;
+
+    autosave_elapsed_s_ += dt_s;
+    if (autosave_elapsed_s_ < AUTOSAVE_INTERVAL_S)
+        return;
+    autosave_elapsed_s_ = 0.0;
+
+    if (plot_layout_signature() != autosave_signature_)
+        write_autosave();
+}
+
+std::string RosAppShell::plot_layout_signature() const
+{
+    RosSession session = capture_session();
+    session.imgui_ini_data.clear();
+    session.saved_at.clear();
+    return RosSessionManager::serialize(session);
+}
+
 void RosAppShell::detach_canvas_figure()
 {
+    // The window is closing: save the plots now, while they still exist.  After
+    // the detach there is nothing left to capture, so no later write may replace it.
+    if (autosave_enabled_)
+    {
+        write_autosave();
+        autosave_enabled_ = false;
+    }
+
     if (subplot_mgr_)
         subplot_mgr_->detach_external_figure();
     canvas_figure_ = nullptr;
@@ -727,8 +862,9 @@ void RosAppShell::shutdown()
     if (!bridge_)
         return;
 
-    if (session_mgr_ && !session_mgr_->last_path().empty())
-        session_mgr_->auto_save(capture_session());
+    // Only the autosave is written on exit, never a loaded or saved session file.
+    if (autosave_enabled_)
+        write_autosave();
 
     if (discovery_)
     {
@@ -927,10 +1063,9 @@ void RosAppShell::poll()
     const double now_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
-    // Wall-clock time for scroll controllers (must be system_clock to match
-    // ROS2 message timestamps which use wall time or header.stamp).
-    const double wall_now_s =
-        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    // "Now" for the scroll controllers: the node clock, the same clock the
+    // subscribers stamp received samples with.  Follows /clock under use_sim_time.
+    const double wall_now_s = bridge_->now_seconds();
 
     double dt = 1.0 / 60.0;
     if (last_poll_time_s_ > 0.0)
@@ -983,6 +1118,8 @@ void RosAppShell::poll()
     // Advance InputHandler animations (inertial pan, animated zoom, etc.).
     input_handler_.update(static_cast<float>(dt));
 
+    autosave_tick(dt);
+
     if (session_status_timer_ > 0.0f)
         session_status_timer_ = std::max(0.0f, session_status_timer_ - static_cast<float>(dt));
 }
@@ -990,6 +1127,8 @@ void RosAppShell::poll()
 void RosAppShell::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
+    plot_area_focused_ = false;   // set again by draw_plot_area()
+
     if (shutdown_requested())
         return;
 
@@ -1073,14 +1212,6 @@ void RosAppShell::draw()
     if (show_record_dialog_ && screenshot_export_)
         screenshot_export_->draw_record_dialog(&show_record_dialog_);
 
-    if ((ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))
-        && (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift))
-        && ImGui::IsKeyPressed(ImGuiKey_S, false) && screenshot_export_)
-    {
-        const std::string path = RosScreenshotExport::make_screenshot_path("", "spectra_ros");
-        screenshot_export_->take_screenshot(path);
-    }
-
     draw_session_save_dialog();
     draw_session_load_dialog();
     draw_session_merge_dialog();
@@ -1139,37 +1270,119 @@ void RosAppShell::draw()
         }
         ImGui::End();
     }
-
-    // Command palette (Ctrl+K)
-    if (!ros_commands_registered_)
-    {
-        register_ros_commands();
-        ros_commands_registered_ = true;
-    }
-
-    if ((ImGui::IsKeyPressed(ImGuiKey_K, false)
-         && (ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl))))
-    {
-        cmd_palette_.toggle();
-    }
-
-    if (cmd_palette_.is_open())
-    {
-        ImGuiIO& io = ImGui::GetIO();
-        cmd_palette_.draw(io.DisplaySize.x, io.DisplaySize.y);
-    }
 #endif
 }
 
-void RosAppShell::register_ros_commands()
+std::vector<int> target_plots(std::optional<int> selected, int plot_count)
+{
+    if (selected.has_value() && *selected >= 0 && *selected < plot_count)
+        return {*selected};
+
+    std::vector<int> all;
+    for (int i = 0; i < plot_count; ++i)
+        all.push_back(i);
+    return all;
+}
+
+double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s)
+{
+    if (!paused)
+        return 0.0;
+    const double behind = now_rel_s - right_edge_s;
+    return (std::isfinite(behind) && behind > 0.0) ? behind : 0.0;
+}
+
+#ifdef SPECTRA_USE_IMGUI
+bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
+                          bool                     text_input_active,
+                          bool                     plot_area_focused)
+{
+    constexpr int KEY_ESCAPE = 256;
+    if (shortcut.mods != spectra::KeyMod::None || shortcut.key == KEY_ESCAPE)
+        return true;
+    return !text_input_active && plot_area_focused;
+}
+
+std::vector<RosShortcutRow> ros_shortcut_rows(const spectra::CommandRegistry& registry,
+                                              const spectra::ShortcutManager& shortcuts)
+{
+    std::vector<RosShortcutRow> rows;
+    for (const auto& binding : shortcuts.all_bindings())
+    {
+        if (!binding.command_id.starts_with("ros.") && binding.command_id != "app.command_palette")
+            continue;
+        const spectra::Command* cmd = registry.find(binding.command_id);
+        if (!cmd)
+            continue;
+        rows.push_back({cmd->category, cmd->label, binding.shortcut.to_string()});
+    }
+    std::sort(rows.begin(),
+              rows.end(),
+              [](const RosShortcutRow& a, const RosShortcutRow& b)
+              { return a.category != b.category ? a.category < b.category : a.label < b.label; });
+    return rows;
+}
+#endif
+
+void RosAppShell::run_command(const char* id)
 {
 #ifdef SPECTRA_USE_IMGUI
+    if (cmd_registry_)
+        cmd_registry_->execute(id);
+#else
+    (void)id;
+#endif
+}
+
+#ifdef SPECTRA_USE_IMGUI
+void RosAppShell::unregister_commands()
+{
+    if (shortcut_mgr_)
+        shortcut_mgr_->set_key_gate(nullptr);
+    if (cmd_registry_)
+    {
+        std::vector<std::string> ids;
+        for (const spectra::Command* cmd : cmd_registry_->all_commands())
+        {
+            if (cmd->id.starts_with("ros."))
+                ids.push_back(cmd->id);
+        }
+        for (const auto& id : ids)
+        {
+            if (shortcut_mgr_)
+                shortcut_mgr_->unbind_command(id);
+            cmd_registry_->unregister_command(id);
+        }
+    }
+    forget_commands();
+}
+
+// Keys the ROS shell handles, and what the core table bound to the same key.
+// Binding a ROS shortcut replaces the core binding for that key.
+//
+//   Key           ROS command            Core binding (replaced)
+//   R             ros.plot.reset         view.reset
+//   A             ros.plot.autofit       view.autofit
+//   G             ros.plot.toggle_grid   view.toggle_grid
+//   Space         ros.live_pause         anim.toggle_play
+//   Home          ros.plot.resume_all    view.home
+//   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
+//   Ctrl+Shift+S  ros.screenshot         file.save_as
+//   Ctrl+Shift+W  ros.session.save       (none)
+//   Ctrl+K        (core command)         app.command_palette (kept)
+void RosAppShell::register_commands(spectra::CommandRegistry& registry,
+                                    spectra::ShortcutManager& shortcuts)
+{
     using spectra::ui::Icon;
 
+    cmd_registry_ = &registry;
+    shortcut_mgr_ = &shortcuts;
+
     // ── Panel toggle commands ──
-    auto reg_panel = [this](const char* cmd_id, const char* label, const char* panel_id, Icon icon)
+    auto reg_panel =
+        [this, &registry](const char* cmd_id, const char* label, const char* panel_id, Icon icon)
     {
-        cmd_registry_.register_command(
+        registry.register_command(
             cmd_id,
             label,
             [this, panel_id]() { set_panel_visible(panel_id, !panel_visible(panel_id)); },
@@ -1194,41 +1407,13 @@ void RosAppShell::register_ros_commands()
     reg_panel("ros.panel.service_caller", "Service Caller", "ros.service_caller", Icon::Command);
 
     // ── Plot commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.live_pause",
         "Toggle Pause/Live",
-        [this]()
-        {
-            if (!subplot_mgr_)
-                return;
-            int slot = workspace_state_.active_subplot_idx;
-            if (slot >= 1 && slot <= subplot_mgr_->capacity())
-            {
-                if (subplot_mgr_->is_scroll_paused(slot))
-                    subplot_mgr_->resume_scroll(slot);
-                else
-                    subplot_mgr_->pause_scroll(slot);
-            }
-            else
-            {
-                bool any_live = false;
-                for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-                {
-                    if (subplot_mgr_->has_plot(s) && !subplot_mgr_->is_scroll_paused(s))
-                    {
-                        any_live = true;
-                        break;
-                    }
-                }
-                if (any_live)
-                    subplot_mgr_->pause_all_scroll();
-                else
-                    subplot_mgr_->resume_all_scroll();
-            }
-        },
+        [this]() { toggle_target_live(); },
         "Space",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.resume_all",
         "Resume All Plots",
         [this]()
@@ -1238,48 +1423,41 @@ void RosAppShell::register_ros_commands()
         },
         "Home",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.autofit",
-        "Auto-Fit Y (Active Plot)",
-        [this]() { restore_plot_autofit(workspace_state_.active_subplot_idx); },
+        "Auto-Fit Y (Selected Plot or All)",
+        [this]() { autofit_target(); },
         "A",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.reset",
         "Reset Plot Display",
         [this]() { reset_plot_display(); },
         "R",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.toggle_grid",
-        "Toggle Grid (Active Plot)",
+        "Toggle Grid (Selected Plot or All)",
         [this]()
         {
             if (!subplot_mgr_)
                 return;
-            int s = workspace_state_.active_subplot_idx;
-            if (s < 1 || s > subplot_mgr_->capacity())
-                return;
-            auto* se = subplot_mgr_->slot_entry_pub(s);
-            if (se && se->axes)
-                se->axes->grid(!se->axes->grid_enabled());
+            for (const int s : target_slots())
+            {
+                auto* se = subplot_mgr_->slot_entry_pub(s);
+                if (se && se->axes)
+                    se->axes->grid(!se->axes->grid_enabled());
+            }
         },
         "G",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.clear_active",
-        "Clear Active Plot",
-        [this]()
-        {
-            if (!subplot_mgr_)
-                return;
-            int s = workspace_state_.active_subplot_idx;
-            if (s >= 1 && s <= subplot_mgr_->capacity())
-                subplot_mgr_->clear_slot_data(s);
-        },
+        "Clear Plot (Selected Plot or All)",
+        [this]() { clear_target_data(); },
         "",
         "Plot");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.plot.add_subplot",
         "Add Subplot Row",
         [this]()
@@ -1290,20 +1468,32 @@ void RosAppShell::register_ros_commands()
         "",
         "Plot");
 
+    registry.register_command(
+        "ros.plot.cancel",
+        "Cancel Plot Gesture",
+        [this]()
+        {
+            clear_plot_selection();
+            input_handler_.on_key(256 /* KEY_ESCAPE */, 1 /* ACTION_PRESS */, 0);
+            run_command("app.cancel");   // palette / window state
+        },
+        "Escape",
+        "Plot");
+
     // ── Session commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.save",
         "Save Session",
         [this]() { show_session_save_dialog_ = true; },
         "Ctrl+Shift+W",
         "Session");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.load",
         "Load Session",
         [this]() { show_session_load_dialog_ = true; },
         "",
         "Session");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.session.merge",
         "Merge Session",
         [this]() { show_session_merge_dialog_ = true; },
@@ -1311,7 +1501,7 @@ void RosAppShell::register_ros_commands()
         "Session");
 
     // ── ROS action commands ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.echo",
         "Echo Selected Topic",
         [this]()
@@ -1329,7 +1519,7 @@ void RosAppShell::register_ros_commands()
         "",
         "ROS",
         static_cast<uint16_t>(Icon::Command));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.refresh_graph",
         "Refresh Topic Graph",
         [this]()
@@ -1340,7 +1530,7 @@ void RosAppShell::register_ros_commands()
         "",
         "ROS",
         static_cast<uint16_t>(Icon::Refresh));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.time_window",
         "Cycle Time Window",
         [this]()
@@ -1367,7 +1557,7 @@ void RosAppShell::register_ros_commands()
         static_cast<uint16_t>(Icon::Clock));
 
     // ── Screenshot ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.screenshot",
         "Screenshot",
         [this]()
@@ -1381,58 +1571,51 @@ void RosAppShell::register_ros_commands()
         "Tools");
 
     // ── App commands ──
-    cmd_registry_.register_command(
-        "ros.app.command_palette",
-        "Command Palette",
-        [this]() { cmd_palette_.toggle(); },
-        "Ctrl+K",
-        "App",
-        static_cast<uint16_t>(Icon::Search));
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.app.about",
         "About Spectra ROS",
-        []() { ImGui::OpenPopup("##ros_about_popup"); },
+        [this]() { open_about_popup_ = true; },
         "",
         "App");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.app.shortcuts",
         "Keyboard Shortcuts",
-        []() { ImGui::OpenPopup("##ros_shortcuts_popup"); },
+        [this]() { open_shortcuts_popup_ = true; },
         "",
         "App");
 
     // ── Layout presets ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.default",
         "Layout: Default",
         [this]() { apply_layout_preset(LayoutPreset::Default); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.debug",
         "Layout: Debug",
         [this]() { apply_layout_preset(LayoutPreset::Debug); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.monitor",
         "Layout: Monitor",
         [this]() { apply_layout_preset(LayoutPreset::Monitor); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.bag_review",
         "Layout: Bag Review",
         [this]() { apply_layout_preset(LayoutPreset::BagReview); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.rviz",
         "Layout: RViz",
         [this]() { apply_layout_preset(LayoutPreset::RViz); },
         "",
         "Layout");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.layout.rviz_plot",
         "Layout: RViz + Plot",
         [this]() { apply_layout_preset(LayoutPreset::RVizPlot); },
@@ -1440,7 +1623,7 @@ void RosAppShell::register_ros_commands()
         "Layout");
 
     // ── Quick-plot templates ──
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.compare_fields",
         "Template: Compare Fields",
         [this]()
@@ -1472,7 +1655,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.multi_axis",
         "Template: Multi-Axis",
         [this]()
@@ -1507,7 +1690,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.diagnostics",
         "Template: Diagnostics View",
         [this]()
@@ -1518,7 +1701,7 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-    cmd_registry_.register_command(
+    registry.register_command(
         "ros.template.rate_monitor",
         "Template: Topic Rate Monitor",
         [this]()
@@ -1531,8 +1714,23 @@ void RosAppShell::register_ros_commands()
         },
         "",
         "Templates");
-#endif
+
+    // ── Shortcuts: each ros.* command's declared shortcut ──
+    for (const spectra::Command* cmd : registry.all_commands())
+    {
+        if (cmd->id.starts_with("ros.") && !cmd->shortcut.empty())
+            shortcuts.bind(spectra::Shortcut::from_string(cmd->shortcut), cmd->id);
+    }
+    shortcuts.set_key_gate(
+        [this](const spectra::Shortcut& shortcut, const std::string& command_id)
+        {
+            if (!command_id.starts_with("ros."))
+                return true;
+            const bool typing = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+            return ros_shortcut_allowed(shortcut, typing, plot_area_focused_);
+        });
 }
+#endif
 
 void RosAppShell::draw_topic_list(bool* p_open)
 {
@@ -1587,7 +1785,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
         .notify_rejected = [this](int slot) { notify_plot_rejected(slot); },
     };
 
-    if (ImGui::Begin("Plot Area", p_open, flags))
+    const bool plot_area_open = ImGui::Begin("Plot Area", p_open, flags);
+    plot_area_focused_ =
+        plot_area_open && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (plot_area_open)
     {
         float canvas_top    = ImGui::GetCursorScreenPos().y;
         float canvas_bottom = canvas_top;
@@ -1606,15 +1807,14 @@ void RosAppShell::draw_plot_area(bool* p_open)
             tb_state.pruning_enabled = subplot_mgr_->pruning_enabled();
             tb_state.prune_buffer_s  = static_cast<float>(subplot_mgr_->prune_buffer());
             tb_state.x_links_enabled = subplot_mgr_->x_links_enabled();
-            tb_state.active_slot =
-                (workspace_state_.active_subplot_idx >= 1
-                 && workspace_state_.active_subplot_idx <= subplot_mgr_->capacity())
-                    ? workspace_state_.active_subplot_idx
-                    : -1;
+            // The buttons act on the selected plot, or on all plots when none is.
+            prune_plot_selection();
+            tb_state.active_slot  = selected_slot();
+            tb_state.target_label = target_label();
 
             {
-                int active_slot = tb_state.active_slot;
-                if (active_slot >= 1 && active_slot <= subplot_mgr_->capacity())
+                const int active_slot = tb_state.active_slot;
+                if (active_slot >= 1)
                 {
                     const auto* se = subplot_mgr_->slot_entry_pub(active_slot);
                     if (se && se->axes)
@@ -1624,25 +1824,20 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         if (actual > 0.5f && actual < 86400.0f)
                             tb_state.time_window_s = actual;
                     }
-                    tb_state.live = !subplot_mgr_->is_scroll_paused(active_slot);
                 }
-                else
+                tb_state.live = true;
+                for (const int s : target_slots())
                 {
-                    tb_state.live = true;
-                    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+                    if (slot_scrollable(s) && subplot_mgr_->is_scroll_paused(s))
                     {
-                        if (subplot_mgr_->is_scroll_paused(s))
-                        {
-                            tb_state.live = false;
-                            break;
-                        }
+                        tb_state.live = false;
+                        break;
                     }
                 }
             }
 
-            const int          live_slot = tb_state.active_slot;
             PlotToolbarActions tb_actions;
-            tb_actions.set_time_window = [this, live_slot](float tw)
+            tb_actions.set_time_window = [this](float tw)
             {
                 const auto new_tw = static_cast<double>(tw);
                 subplot_mgr_->set_time_window(new_tw);
@@ -1660,31 +1855,9 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     se->axes->xlim(mid - new_tw * 0.5, mid + new_tw * 0.5);
                 }
             };
-            tb_actions.set_live = [this, live_slot](bool live)
-            {
-                if (live_slot >= 1 && live_slot <= subplot_mgr_->capacity())
-                {
-                    if (live)
-                        subplot_mgr_->resume_scroll(live_slot);
-                    else
-                        subplot_mgr_->pause_scroll(live_slot);
-                }
-                else if (live)
-                    subplot_mgr_->resume_all_scroll();
-                else
-                    subplot_mgr_->pause_all_scroll();
-            };
-            tb_actions.autofit    = [this, live_slot]() { restore_plot_autofit(live_slot); };
-            tb_actions.clear_plot = [this, live_slot]()
-            {
-                if (live_slot >= 1 && live_slot <= subplot_mgr_->capacity())
-                    subplot_mgr_->clear_slot_data(live_slot);
-                else
-                {
-                    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-                        subplot_mgr_->clear_slot_data(s);
-                }
-            };
+            tb_actions.set_live       = [this](bool live) { set_target_live(live); };
+            tb_actions.autofit        = [this]() { autofit_target(); };
+            tb_actions.clear_plot     = [this]() { clear_target_data(); };
             tb_actions.add_subplot    = [this]() { subplot_mgr_->add_row(); };
             tb_actions.remove_subplot = [this]()
             {
@@ -1757,7 +1930,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 if (has && show_slot_header)
                 {
                     const auto& th       = spectra::ui::theme();
-                    const bool  selected = (workspace_state_.active_subplot_idx == s);
+                    const bool  selected = (selected_slot() == s);
                     ImGui::TextColored(
                         selected ? theme_to_imvec4(th.success) : theme_to_imvec4(th.accent),
                         "Plot %d",
@@ -1771,6 +1944,15 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     if (ImGui::SmallButton("...##slot_tools"))
                         ImGui::OpenPopup(slot_tools_id.c_str());
 
+                    const double stamp_skew_s = subplot_mgr_->slot_stamp_skew_s(s);
+                    if (stamp_skew_s != 0.0)
+                    {
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::TextColored(theme_to_imvec4(th.warning),
+                                           "stamp skew %.1f s",
+                                           stamp_skew_s);
+                    }
+
                     if (ImGui::BeginPopup(slot_tools_id.c_str()))
                     {
                         remember_active_subplot(s);
@@ -1782,6 +1964,35 @@ void RosAppShell::draw_plot_area(bool* p_open)
                         else if (ImGui::MenuItem("Pause Scroll"))
                         {
                             subplot_mgr_->pause_scroll(s);
+                        }
+
+                        // Which clock places this plot's samples on the X axis.
+                        {
+                            static constexpr std::array<TimeSource, 3> kTimeSources = {
+                                TimeSource::Receive,
+                                TimeSource::HeaderStamp,
+                                TimeSource::Auto};
+                            static constexpr std::array<const char*, 3> kTimeSourceLabels = {
+                                "Receive time",
+                                "Header stamp",
+                                "Auto (stamp if near clock)"};
+
+                            const TimeSource current_source = subplot_mgr_->slot_time_source(s);
+                            ImGui::SetNextItemWidth(190.0f);
+                            if (ImGui::BeginCombo(
+                                    "Time source",
+                                    kTimeSourceLabels[static_cast<size_t>(current_source)]))
+                            {
+                                for (size_t ti = 0; ti < kTimeSources.size(); ++ti)
+                                {
+                                    if (ImGui::Selectable(kTimeSourceLabels[ti],
+                                                          kTimeSources[ti] == current_source))
+                                    {
+                                        subplot_mgr_->set_slot_time_source(s, kTimeSources[ti]);
+                                    }
+                                }
+                                ImGui::EndCombo();
+                            }
                         }
                         if (ImGui::MenuItem("Auto-Fit Y"))
                             restore_plot_autofit(s);
@@ -2153,9 +2364,12 @@ void RosAppShell::draw_plot_area(bool* p_open)
             draw_pending_plot_notes();
         }
 
+        plot_canvas_top_    = canvas_top;
+        plot_canvas_bottom_ = canvas_bottom;
+        draw_plot_selection_overlay();
+
         // Forward mouse/scroll events to the core InputHandler which provides
         // animated zoom, inertial pan, box zoom, undo, axis linking, and more.
-        handle_plot_shortcuts();
         bridge_imgui_to_input_handler();
 
         // Canvas override for Vulkan rendering (same frame + cached for RosCanvasHost).
@@ -2200,6 +2414,135 @@ void RosAppShell::draw_plot_area(bool* p_open)
 #endif
 }
 
+void RosAppShell::draw_legend_row_menu(int                slot,
+                                       int                series_idx,
+                                       const SeriesEntry& entry,
+                                       const std::string& base_label,
+                                       bool&              restructured)
+{
+#ifdef SPECTRA_USE_IMGUI
+    spectra::LineSeries& line = *entry.series;
+
+    float width = line.width();
+    ImGui::SetNextItemWidth(140.0f);
+    if (ImGui::SliderFloat("Line width", &width, 0.5f, 8.0f, "%.1f"))
+        subplot_mgr_->set_series_style(slot, series_idx, std::nullopt, width, line.line_style());
+
+    if (ImGui::BeginMenu("Line style"))
+    {
+        const std::array<std::pair<const char*, spectra::LineStyle>, 3> styles = {{
+            {"Solid", spectra::LineStyle::Solid},
+            {"Dashed", spectra::LineStyle::Dashed},
+            {"Dotted", spectra::LineStyle::Dotted},
+        }};
+        for (const auto& item : styles)
+        {
+            if (ImGui::MenuItem(item.first, nullptr, line.line_style() == item.second))
+                subplot_mgr_->set_series_style(slot, series_idx, std::nullopt, 0.0f, item.second);
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Scale / offset"))
+    {
+        double scale  = entry.transform ? entry.transform->scale() : 1.0;
+        double offset = entry.transform ? entry.transform->offset() : 0.0;
+        ImGui::SetNextItemWidth(120.0f);
+        const bool scale_edited = ImGui::DragScalar("Scale",
+                                                    ImGuiDataType_Double,
+                                                    &scale,
+                                                    0.01f,
+                                                    nullptr,
+                                                    nullptr,
+                                                    "%.6g");
+        ImGui::SetNextItemWidth(120.0f);
+        const bool offset_edited = ImGui::DragScalar("Offset",
+                                                     ImGuiDataType_Double,
+                                                     &offset,
+                                                     0.1f,
+                                                     nullptr,
+                                                     nullptr,
+                                                     "%.6g");
+        if (scale_edited || offset_edited)
+            subplot_mgr_->set_series_scale_offset(slot, series_idx, scale, offset);
+        if (ImGui::MenuItem("Reset"))
+            subplot_mgr_->set_series_scale_offset(slot, series_idx, 1.0, 0.0);
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Rename"))
+    {
+        if (ImGui::IsWindowAppearing())
+        {
+            const size_t n = std::min(base_label.size(), legend_rename_buf_.size() - 1);
+            std::memcpy(legend_rename_buf_.data(), base_label.data(), n);
+            legend_rename_buf_[n] = '\0';
+            ImGui::SetKeyboardFocusHere();
+        }
+        if (ImGui::InputText("##rename",
+                             legend_rename_buf_.data(),
+                             legend_rename_buf_.size(),
+                             ImGuiInputTextFlags_EnterReturnsTrue))
+        {
+            subplot_mgr_->rename_series(slot, series_idx, legend_rename_buf_.data());
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndMenu();
+    }
+
+    if (subplot_mgr_->capacity() > 1 && ImGui::BeginMenu("Move to plot"))
+    {
+        for (int target = 1; target <= subplot_mgr_->capacity(); ++target)
+        {
+            if (target == slot)
+                continue;
+            if (!ImGui::MenuItem(std::format("Plot {}", target).c_str()))
+                continue;
+            if (subplot_mgr_->move_series(slot, series_idx, target))
+                restructured = true;
+            else
+                set_status(std::format("Cannot move this series to plot {}.", target),
+                           4.0f,
+                           StatusSeverity::Warning);
+        }
+        ImGui::EndMenu();
+    }
+    if (restructured)
+    {
+        ImGui::CloseCurrentPopup();
+        return;
+    }
+
+    const bool vis = line.visible();
+    if (ImGui::MenuItem(vis ? "Hide" : "Show", nullptr, !vis))
+        line.visible(!vis);
+    if (ImGui::MenuItem("Remove"))
+    {
+        subplot_mgr_->remove_series_from_slot(slot, entry.topic, entry.field_path);
+        restructured = true;
+        return;
+    }
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Auto-fit Y"))
+        subplot_mgr_->auto_fit_slot_y(slot);
+    if (ImGui::MenuItem("Copy field path"))
+        ImGui::SetClipboardText(entry.field_path.c_str());
+    if (ImGui::MenuItem("Copy topic name"))
+        ImGui::SetClipboardText(entry.topic.c_str());
+    if (ImGui::MenuItem("Pause scroll"))
+        subplot_mgr_->pause_scroll(slot);
+    if (ImGui::MenuItem("Clear plot"))
+        subplot_mgr_->clear_slot_data(slot);
+#else
+    (void)slot;
+    (void)series_idx;
+    (void)entry;
+    (void)base_label;
+    (void)restructured;
+#endif
+}
+
 void RosAppShell::draw_subplot_legend(int slot)
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -2230,24 +2573,61 @@ void RosAppShell::draw_subplot_legend(int slot)
 
     ImGui::BeginGroup();
 
-    for (int i = 0; i < n_series; ++i)
+    // Set when a row removed or moved its series: the rows below no longer
+    // match their indices, so the walk stops until the next frame.
+    bool restructured = false;
+
+    for (int i = 0; i < n_series && !restructured; ++i)
     {
         const SeriesEntry* entry = subplot_mgr_->slot_series(slot, i);
         if (!entry || !entry->series)
             continue;
 
         ImGui::PushID(i);
+        const ImVec2 row_min = ImGui::GetCursorScreenPos();
 
-        // Color swatch
-        const spectra::Color sc = entry->series->color();
-        spectra::ui::widgets::color_swatch(sc, spectra::ui::tokens::LEGEND_SWATCH_SIZE);
+        // Colour swatch: a click opens the colour picker.
+        const spectra::Color sc     = entry->series->color();
+        const float          swatch = spectra::ui::tokens::LEGEND_SWATCH_SIZE;
+        if (ImGui::ColorButton("##swatch",
+                               ImVec4(sc.r, sc.g, sc.b, sc.a),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_AlphaPreviewHalf,
+                               ImVec2(swatch, swatch)))
+        {
+            ImGui::OpenPopup("##legend_color");
+        }
+        if (ImGui::BeginPopup("##legend_color"))
+        {
+            float rgba[4] = {sc.r, sc.g, sc.b, sc.a};
+            if (ImGui::ColorPicker4(
+                    "##picker",
+                    rgba,
+                    ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_AlphaBar))
+            {
+                subplot_mgr_->set_series_style(slot,
+                                               i,
+                                               spectra::Color(rgba[0], rgba[1], rgba[2], rgba[3]),
+                                               0.0f,
+                                               entry->series->line_style());
+            }
+            ImGui::EndPopup();
+        }
         ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
 
-        // Field label (topic::field_path, abbreviated)
-        const std::string label   = entry->field_path.empty()
-                                        ? entry->topic
-                                        : std::format("{}::{}", entry->topic, entry->field_path);
-        const float       label_w = std::min(180.0f, avail_w * 0.35f);
+        // Field label (topic::field_path, abbreviated), or the user's own label,
+        // followed by the scale / offset when the series has one.
+        const std::string default_label =
+            entry->field_path.empty() ? entry->topic
+                                      : std::format("{}::{}", entry->topic, entry->field_path);
+        std::string base_label = default_label;
+        std::string label      = default_label;
+        if (entry->transform)
+        {
+            if (!entry->transform->custom_label.empty())
+                base_label = entry->transform->custom_label;
+            label = base_label + entry->transform->label_suffix();
+        }
+        const float label_w = std::min(180.0f, avail_w * 0.35f);
         ImGui::PushStyleColor(ImGuiCol_Text,
                               ImVec4(th.text_secondary.r,
                                      th.text_secondary.g,
@@ -2312,28 +2692,26 @@ void RosAppShell::draw_subplot_legend(int slot)
                                                         "Remove series"))
             {
                 subplot_mgr_->remove_series_from_slot(slot, entry->topic, entry->field_path);
+                restructured = true;
             }
         }
 
-        // Right-click context menu on legend row
-        if (ImGui::BeginPopupContextItem("##legend_ctx"))
+        // Right-click menu on the row.  Skipped once the series is gone: the
+        // entry may have been freed by the remove button above.
+        if (!restructured)
         {
-            if (ImGui::MenuItem("Remove"))
-                subplot_mgr_->remove_series_from_slot(slot, entry->topic, entry->field_path);
-            bool vis = entry->series->visible();
-            if (ImGui::MenuItem(vis ? "Hide" : "Show", nullptr, !vis))
-                entry->series->visible(!vis);
-            if (ImGui::MenuItem("Auto-fit Y"))
-                subplot_mgr_->auto_fit_slot_y(slot);
-            if (ImGui::MenuItem("Copy field path"))
-                ImGui::SetClipboardText(entry->field_path.c_str());
-            if (ImGui::MenuItem("Copy topic name"))
-                ImGui::SetClipboardText(entry->topic.c_str());
-            if (ImGui::MenuItem("Pause scroll"))
-                subplot_mgr_->pause_scroll(slot);
-            if (ImGui::MenuItem("Clear plot"))
-                subplot_mgr_->clear_slot_data(slot);
-            ImGui::EndPopup();
+            const ImVec2 row_max(row_min.x + avail_w,
+                                 std::max(ImGui::GetItemRectMax().y, row_min.y + row_h));
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(row_min, row_max)
+                && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            {
+                ImGui::OpenPopup("##legend_ctx");
+            }
+            if (ImGui::BeginPopup("##legend_ctx"))
+            {
+                draw_legend_row_menu(slot, i, *entry, base_label, restructured);
+                ImGui::EndPopup();
+            }
         }
 
         ImGui::PopID();
@@ -2403,6 +2781,124 @@ void RosAppShell::remember_active_subplot(int slot)
     if (!subplot_mgr_ || slot < 1 || slot > subplot_mgr_->capacity())
         return;
     workspace_state_.active_subplot_idx = slot;
+}
+
+void RosAppShell::select_plot_slot(int slot)
+{
+    if (!subplot_mgr_ || !subplot_mgr_->has_plot(slot))
+        return;
+    selected_plot_ = slot - 1;
+    remember_active_subplot(slot);
+}
+
+void RosAppShell::clear_plot_selection()
+{
+    selected_plot_.reset();
+}
+
+void RosAppShell::prune_plot_selection()
+{
+    if (selected_plot_.has_value()
+        && (!subplot_mgr_ || !subplot_mgr_->has_plot(*selected_plot_ + 1)))
+        selected_plot_.reset();
+}
+
+int RosAppShell::selected_slot()
+{
+    prune_plot_selection();
+    return selected_plot_.has_value() ? *selected_plot_ + 1 : -1;
+}
+
+std::vector<int> RosAppShell::target_slots()
+{
+    std::vector<int> slots;
+    if (!subplot_mgr_)
+        return slots;
+    prune_plot_selection();
+    for (const int index : target_plots(selected_plot_, subplot_mgr_->capacity()))
+        slots.push_back(index + 1);
+    return slots;
+}
+
+std::string RosAppShell::target_label()
+{
+    const int slot = selected_slot();
+    return slot >= 1 ? std::format("plot {}", slot) : std::string("all plots");
+}
+
+bool RosAppShell::slot_scrollable(int slot) const
+{
+    if (!subplot_mgr_ || !subplot_mgr_->has_plot(slot))
+        return false;
+    const auto* se = subplot_mgr_->slot_entry_pub(slot);
+    return se && se->axes && se->axis_mode == AxisMode::TimeSeries;
+}
+
+double RosAppShell::slot_seconds_behind(int slot) const
+{
+    if (!slot_scrollable(slot))
+        return 0.0;
+    const auto* se = subplot_mgr_->slot_entry_pub(slot);
+    return plot_seconds_behind(subplot_mgr_->is_scroll_paused(slot),
+                               subplot_mgr_->now_relative(),
+                               se->axes->x_limits().max);
+}
+
+void RosAppShell::begin_plot_drag(int slot)
+{
+    // Only the dragged plot stops following; the others keep scrolling.
+    if (subplot_mgr_ && slot_scrollable(slot))
+        subplot_mgr_->pause_scroll_alone(slot);
+}
+
+void RosAppShell::set_target_live(bool live)
+{
+    if (!subplot_mgr_)
+        return;
+    const bool one_plot = selected_slot() >= 1;
+    for (const int s : target_slots())
+    {
+        if (!slot_scrollable(s))
+            continue;
+        if (live)
+            subplot_mgr_->resume_scroll(s);
+        else if (one_plot)
+            subplot_mgr_->pause_scroll_alone(s);
+        else
+            subplot_mgr_->pause_scroll(s);
+    }
+}
+
+void RosAppShell::toggle_target_live()
+{
+    if (!subplot_mgr_)
+        return;
+    bool any_live = false;
+    for (const int s : target_slots())
+    {
+        if (slot_scrollable(s) && !subplot_mgr_->is_scroll_paused(s))
+        {
+            any_live = true;
+            break;
+        }
+    }
+    set_target_live(!any_live);
+}
+
+void RosAppShell::clear_target_data()
+{
+    if (!subplot_mgr_)
+        return;
+    for (const int s : target_slots())
+        subplot_mgr_->clear_slot_data(s);
+}
+
+void RosAppShell::autofit_target()
+{
+    if (!subplot_mgr_)
+        return;
+    for (const int s : target_slots())
+        subplot_mgr_->auto_fit_slot_y(s);
 }
 
 void RosAppShell::begin_manual_y_tracking(int slot)
@@ -2489,82 +2985,72 @@ void RosAppShell::reset_plot_display(int slot)
     }
 }
 
-void RosAppShell::handle_plot_shortcuts()
+void RosAppShell::draw_plot_selection_overlay()
 {
 #ifdef SPECTRA_USE_IMGUI
+    plot_chip_hovered_ = false;
     if (!subplot_mgr_)
         return;
 
-    const ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl || io.KeyAlt || io.KeySuper || io.WantTextInput || ImGui::IsAnyItemActive())
-        return;
+    const auto&  th           = spectra::ui::theme();
+    ImDrawList*  dl           = ImGui::GetWindowDrawList();
+    const ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
 
-    int target_slot = workspace_state_.active_subplot_idx;
-    if (target_slot < 1 || target_slot > subplot_mgr_->capacity())
-        target_slot = -1;
-
-    // R — Reset basic display: resume live, reset time window, clear Y limits.
-    if (ImGui::IsKeyPressed(ImGuiKey_R, false))
-        reset_plot_display();
-
-    // A — Auto-fit Y on active subplot (or all if none active).
-    if (ImGui::IsKeyPressed(ImGuiKey_A, false))
-        restore_plot_autofit(target_slot);
-
-    // Space — Toggle pause/resume on active subplot (or all if none active).
-    if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
+    // 2 px ring in the accent colour around the selected plot.
+    const int selected = selected_slot();
+    if (selected >= 1)
     {
-        if (target_slot > 0)
+        const auto* se = subplot_mgr_->slot_entry_pub(selected);
+        if (se && se->axes)
         {
-            if (subplot_mgr_->is_scroll_paused(target_slot))
-                subplot_mgr_->resume_scroll(target_slot);
-            else
-                subplot_mgr_->pause_scroll(target_slot);
-        }
-        else
-        {
-            // Toggle all: if any is live, pause all; otherwise resume all.
-            bool any_live = false;
-            for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
-            {
-                if (subplot_mgr_->has_plot(s) && !subplot_mgr_->is_scroll_paused(s))
-                {
-                    any_live = true;
-                    break;
-                }
-            }
-            if (any_live)
-                subplot_mgr_->pause_all_scroll();
-            else
-                subplot_mgr_->resume_all_scroll();
+            const auto& vp = se->axes->viewport();
+            dl->AddRect(ImVec2(vp.x, vp.y),
+                        ImVec2(vp.x + vp.w, vp.y + vp.h),
+                        ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.accent)),
+                        0.0f,
+                        0,
+                        2.0f);
         }
     }
 
-    // Home — Resume live mode (like pressing "Live All").
-    if (ImGui::IsKeyPressed(ImGuiKey_Home, false))
+    // "PAUSED · N s behind" chip in the top-right corner of every paused plot.
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
     {
-        if (target_slot > 0)
-            subplot_mgr_->resume_scroll(target_slot);
-        else
-            subplot_mgr_->resume_all_scroll();
-    }
+        if (!slot_scrollable(s) || !subplot_mgr_->is_scroll_paused(s))
+            continue;
+        const auto* se = subplot_mgr_->slot_entry_pub(s);
+        const auto& vp = se->axes->viewport();
 
-    // G — Toggle grid on active subplot.
-    if (ImGui::IsKeyPressed(ImGuiKey_G, false))
-    {
-        if (target_slot > 0)
+        const std::string text =
+            std::format("PAUSED \xC2\xB7 {:.0f} s behind", slot_seconds_behind(s));
+        const ImVec2 text_sz = ImGui::CalcTextSize(text.c_str());
+        const ImVec2 size(text_sz.x + 12.0f, text_sz.y + 6.0f);
+        const ImVec2 pos(std::max(vp.x, vp.x + vp.w - size.x - 8.0f), vp.y + 8.0f);
+
+        ImGui::PushID(s);
+        ImGui::SetCursorScreenPos(pos);
+        const bool clicked = ImGui::InvisibleButton("##resume_chip", size);
+        const bool hovered = ImGui::IsItemHovered();
+        dl->AddRectFilled(
+            pos,
+            ImVec2(pos.x + size.x, pos.y + size.y),
+            ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(hovered ? th.accent_hover : th.accent)),
+            4.0f);
+        dl->AddText(ImVec2(pos.x + 6.0f, pos.y + 3.0f),
+                    ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.text_inverse)),
+                    text.c_str());
+        ImGui::PopID();
+
+        if (hovered)
         {
-            auto* se = subplot_mgr_->slot_entry_pub(target_slot);
-            if (se && se->axes)
-                se->axes->grid(!se->axes->grid_enabled());
+            plot_chip_hovered_ = true;
+            ImGui::SetTooltip("Click to resume live scrolling");
         }
+        if (clicked)
+            subplot_mgr_->resume_scroll(s);
     }
 
-    // Escape — Forward to InputHandler for box zoom cancellation.
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        input_handler_.on_key(256 /* KEY_ESCAPE */, 1 /* ACTION_PRESS */, 0);
-    }
+    ImGui::SetCursorScreenPos(saved_cursor);
 #endif
 }
 
@@ -2685,12 +3171,22 @@ void RosAppShell::bridge_imgui_to_input_handler()
     const bool left_down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     if (left_down && !prev_mouse_left_)
     {
-        // Press — pause auto-scroll so the user can inspect previous data,
-        // then forward to InputHandler for inertial pan with undo.
-        const int slot = hovered_slot;
-        if (slot > 0)
+        // Press — remember where it began and forward it to InputHandler for
+        // inertial pan with undo. Nothing pauses yet: the plot pauses when the
+        // press turns into a drag, and a press that never moves is a click.
+        const int slot       = hovered_slot;
+        press_x_             = mx;
+        press_y_             = my;
+        press_slot_          = -1;
+        press_on_background_ = false;
+        press_is_drag_       = false;
+        if (plot_chip_hovered_)
         {
-            subplot_mgr_->pause_all_scroll();
+            // The "PAUSED" chip owns this press.
+        }
+        else if (slot > 0)
+        {
+            press_slot_ = slot;
             begin_manual_y_tracking(slot);
             sync_input_handler_slot(slot);
             input_handler_.on_mouse_button(BTN_LEFT,
@@ -2698,6 +3194,11 @@ void RosAppShell::bridge_imgui_to_input_handler()
                                            mods,
                                            static_cast<double>(mx),
                                            static_cast<double>(my));
+        }
+        else if (y_drag_slot <= 0 && plot_window_hovered && !ImGui::IsAnyItemHovered()
+                 && my >= plot_canvas_top_ && my <= plot_canvas_bottom_)
+        {
+            press_on_background_ = true;
         }
     }
     else if (!left_down && prev_mouse_left_)
@@ -2709,6 +3210,19 @@ void RosAppShell::bridge_imgui_to_input_handler()
                                        static_cast<double>(mx),
                                        static_cast<double>(my));
         finish_manual_y_tracking(-1);
+
+        // A click (no drag) selects the plot under it, or clears the selection
+        // on the empty Plot Area.
+        if (!press_is_drag_)
+        {
+            if (press_slot_ > 0)
+                select_plot_slot(press_slot_);
+            else if (press_on_background_)
+                clear_plot_selection();
+        }
+        press_slot_          = -1;
+        press_on_background_ = false;
+        press_is_drag_       = false;
     }
     prev_mouse_left_ = left_down;
 
@@ -2748,6 +3262,20 @@ void RosAppShell::bridge_imgui_to_input_handler()
         remember_active_subplot(interaction_slot);
         sync_input_handler_slot(interaction_slot);
     }
+
+    // The press became a drag: pause just that plot, before the pan moves it.
+    constexpr float DRAG_START_PX = 4.0f;
+    if (left_down && press_slot_ > 0 && !press_is_drag_)
+    {
+        const float dx = mx - press_x_;
+        const float dy = my - press_y_;
+        if (dx * dx + dy * dy > DRAG_START_PX * DRAG_START_PX)
+        {
+            press_is_drag_ = true;
+            begin_plot_drag(press_slot_);
+        }
+    }
+
     if (interaction_slot > 0 || prev_mouse_left_ || prev_mouse_right_)
     {
         input_handler_.on_mouse_move(static_cast<double>(mx), static_cast<double>(my));
@@ -3236,11 +3764,14 @@ void RosAppShell::apply_layout_preset(LayoutPreset preset)
 RosSession RosAppShell::capture_session() const
 {
     RosSession s;
-    s.node_name       = cfg_.node_name;
-    s.node_ns         = cfg_.node_ns;
-    s.layout          = layout_mode_name(cfg_.layout);
-    s.subplot_rows    = cfg_.subplot_rows;
-    s.subplot_cols    = cfg_.subplot_cols;
+    s.node_name    = cfg_.node_name;
+    s.node_ns      = cfg_.node_ns;
+    s.layout       = layout_mode_name(cfg_.layout);
+    s.subplot_rows = subplot_mgr_ ? subplot_mgr_->rows() : cfg_.subplot_rows;
+    s.subplot_cols = subplot_mgr_ ? subplot_mgr_->cols() : cfg_.subplot_cols;
+    s.link_x       = subplot_mgr_ ? subplot_mgr_->x_links_enabled() : true;
+    if (bag_player_ && bag_player_->is_open())
+        s.bag_path = bag_player_->bag_path();
     s.time_window_s   = subplot_mgr_ ? subplot_mgr_->time_window() : cfg_.time_window_s;
     s.pruning_enabled = subplot_mgr_ ? subplot_mgr_->pruning_enabled()
                                      : (plot_mgr_ ? plot_mgr_->pruning_enabled() : true);
@@ -3330,14 +3861,52 @@ RosSession RosAppShell::capture_session() const
             e.subplot_slot  = h.slot;
             e.time_window_s = subplot_mgr_->time_window();
             e.scroll_paused = subplot_mgr_->is_scroll_paused(h.slot);
+            e.time_source   = subplot_mgr_->slot_time_source(h.slot);
             e.axis_mode = is_primary && slot_entry ? slot_entry->axis_mode : AxisMode::TimeSeries;
             if (is_primary && slot_entry)
             {
                 e.x_field_path = slot_entry->x_field_path;
                 e.y_field_path = slot_entry->y_field_path;
             }
+            if (slot_entry && slot_entry->manual_ylim.has_value())
+            {
+                e.y_manual = true;
+                e.y_min    = slot_entry->manual_ylim->min;
+                e.y_max    = slot_entry->manual_ylim->max;
+            }
+            if (h.series != nullptr)
+            {
+                const spectra::LineSeries& line = *h.series;
+                if (!line.has_auto_color())
+                {
+                    const spectra::Color& c = line.color();
+                    e.style.has_color       = true;
+                    e.style.color           = {{c.r, c.g, c.b, c.a}};
+                }
+                e.style.width      = line.width();
+                e.style.visible    = line.visible();
+                e.style.line_style = session_line_style_name(line.line_style());
+                if (h.transform)
+                {
+                    e.style.scale  = h.transform->scale();
+                    e.style.offset = h.transform->offset();
+                    e.style.label  = strip_label_suffix(line.label(), h.transform->label_suffix());
+                }
+                else
+                {
+                    e.style.label = line.label();
+                }
+            }
             s.subscriptions.push_back(std::move(e));
         }
+    }
+
+    // Plots still waiting for discovery are kept, so a quit before the topic
+    // appears does not lose them.
+    for (const auto& pending : pending_plot_requests_)
+    {
+        if (pending.session_entry)
+            s.subscriptions.push_back(*pending.session_entry);
     }
 
     if (plot_mgr_)
@@ -3412,8 +3981,45 @@ void RosAppShell::apply_subscription_entry(const SubscriptionEntry& e)
             }
         }
 
+        subplot_mgr_->set_slot_time_source(e.subplot_slot, e.time_source);
+
         if (e.scroll_paused)
             subplot_mgr_->pause_scroll(e.subplot_slot);
+
+        if (e.y_manual && std::isfinite(e.y_min) && std::isfinite(e.y_max) && e.y_min < e.y_max)
+            subplot_mgr_->set_slot_ylim(e.subplot_slot, e.y_min, e.y_max);
+
+        // Last, so the labels set while configuring the slot do not replace it.
+        if (h.series != nullptr)
+        {
+            const SeriesStyleEntry& style = e.style;
+            if (style.has_color)
+            {
+                h.series->color(spectra::Color(static_cast<float>(style.color[0]),
+                                               static_cast<float>(style.color[1]),
+                                               static_cast<float>(style.color[2]),
+                                               static_cast<float>(style.color[3])));
+            }
+            if (style.width > 0.0)
+                h.series->width(static_cast<float>(style.width));
+            h.series->visible(style.visible);
+
+            spectra::LineStyle line_style = h.series->line_style();
+            if (parse_line_style(style.line_style, line_style))
+                h.series->line_style(line_style);
+
+            // The new series is the last one of its plot.
+            const int series_idx = subplot_mgr_->slot_series_count(e.subplot_slot) - 1;
+            if (style.scale != 1.0 || style.offset != 0.0)
+            {
+                subplot_mgr_->set_series_scale_offset(e.subplot_slot,
+                                                      series_idx,
+                                                      style.scale,
+                                                      style.offset);
+            }
+            if (!style.label.empty())
+                subplot_mgr_->rename_series(e.subplot_slot, series_idx, style.label);
+        }
     }
     else if (plot_mgr_)
     {
@@ -3513,7 +4119,21 @@ void RosAppShell::apply_session(const RosSession& session)
 
     pending_plot_requests_.clear();
     if (subplot_mgr_)
+    {
         subplot_mgr_->clear();
+
+        // Grid first; sessions saved before the grid size was tracked may hold
+        // a plot below their recorded rows, so the grid grows to fit.
+        const int cols = std::max(session.subplot_cols, 1);
+        int       rows = std::max(session.subplot_rows, 1);
+        for (const auto& e : session.subscriptions)
+        {
+            if (e.subplot_slot > 0)
+                rows = std::max(rows, (e.subplot_slot + cols - 1) / cols);
+        }
+        subplot_mgr_->set_grid_size(rows, cols);
+        subplot_mgr_->set_x_links_enabled(session.link_x);
+    }
     if (plot_mgr_)
         plot_mgr_->clear();
     for (auto& display : displays_)
@@ -3527,6 +4147,17 @@ void RosAppShell::apply_session(const RosSession& session)
 
     for (const auto& e : session.subscriptions)
         apply_subscription_entry(e);
+
+    // The bag is reopened only when none is open yet (an explicit --bag wins).
+    std::error_code bag_ec;
+    if (!session.bag_path.empty() && bag_player_ && !bag_player_->is_open()
+        && std::filesystem::exists(session.bag_path, bag_ec))
+    {
+        if (bag_info_)
+            bag_info_->open_bag(session.bag_path);
+        if (bag_player_->open(session.bag_path))
+            on_bag_opened(session.bag_path);
+    }
 
     DisplayContext context;
     context.fixed_frame     = workspace_state_.fixed_frame;

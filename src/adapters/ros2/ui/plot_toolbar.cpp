@@ -303,6 +303,12 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
             actions.set_live(state.live);
     }
 
+    if (!tight && !state.target_label.empty())
+    {
+        ImGui::SameLine(0.0f, tokens::SPACE_1);
+        draw_value_pill(state.target_label);
+    }
+
     toolbar_separator(32.0f);
 
     if (tight)

@@ -1,7 +1,10 @@
 #include "ros_app_shell.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "ui/bag_info_panel.hpp"
@@ -53,6 +56,8 @@ void RosAppShell::on_bag_opened(const std::string& path)
     if (subplot_mgr_)
     {
         subplot_mgr_->set_shared_time_origin(0.0);
+        // Whole series from the bag: no live subscriptions, no scrolling window.
+        begin_bag_plots();
         subplot_mgr_->resume_all_scroll();
         subplot_mgr_->set_now(0.0);
     }
@@ -108,9 +113,152 @@ void RosAppShell::on_bag_closed()
             subplot_mgr_->clear_slot_data(s);
         const double now_s = bridge_ ? bridge_->now_seconds() : 0.0;
         subplot_mgr_->set_shared_time_origin(now_s);
+        // Live subscriptions come back, under the new origin, with the scrolling window.
+        subplot_mgr_->set_bag_mode(false);
         subplot_mgr_->set_now(now_s);
         subplot_mgr_->resume_all_scroll();
     }
+}
+
+void RosAppShell::begin_bag_plots()
+{
+    if (!subplot_mgr_ || !intr_)
+        return;
+
+    if (!bag_loader_)
+        bag_loader_ = std::make_unique<BagSeriesLoader>(*intr_);
+    bag_loader_->cancel();
+
+    // A field added while the bag is open loads just that field.
+    subplot_mgr_->set_on_bag_series(
+        [this](int /*slot*/, const std::string& topic, const std::string& field, TimeSource source)
+        {
+            std::vector<BagSeriesRequest> one;
+            one.push_back(BagSeriesRequest{topic, field, source});
+            queue_bag_series(std::move(one));
+        });
+    subplot_mgr_->set_bag_mode(true);
+    queue_bag_series(plotted_bag_series());
+}
+
+std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
+{
+    std::vector<BagSeriesRequest> requests;
+    if (!subplot_mgr_)
+        return requests;
+
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(s);
+        if (!se || !se->active() || se->axis_mode != AxisMode::TimeSeries)
+            continue;
+        if (se->series && !se->topic.empty())
+            requests.push_back(BagSeriesRequest{se->topic, se->field_path, se->time_source});
+        for (const auto& extra : se->extra_series)
+        {
+            if (!extra->series)
+                continue;
+            requests.push_back(
+                BagSeriesRequest{extra->topic, extra->field_path, se->time_source});
+        }
+    }
+    return requests;
+}
+
+void RosAppShell::queue_bag_series(std::vector<BagSeriesRequest> requests)
+{
+    if (!bag_loader_ || !bag_player_ || !bag_player_->is_open())
+        return;
+    bag_loader_->request(bag_player_->bag_path(), std::move(requests));
+}
+
+void RosAppShell::poll_bag_series()
+{
+    if (!bag_loader_ || !subplot_mgr_)
+        return;
+
+    for (const auto& result : bag_loader_->take_results())
+    {
+        if (!result.ok())
+        {
+            set_status("Bag load failed for " + result.request.topic + ": " + result.error,
+                       4.0f,
+                       StatusSeverity::Error);
+            continue;
+        }
+        subplot_mgr_->apply_bag_series(result.request.topic,
+                                       result.request.field_path,
+                                       result.request.time_source,
+                                       result.x,
+                                       result.y);
+    }
+}
+
+void RosAppShell::seek_bag(double sec)
+{
+    if (!bag_player_ || !bag_player_->is_open() || !std::isfinite(sec))
+        return;
+    bag_player_->seek(sec);
+}
+
+void RosAppShell::step_bag(int steps)
+{
+    if (!bag_player_ || !bag_player_->is_open() || steps == 0)
+        return;
+
+    const int       slot = bag_reference_slot();
+    const PlotXAxis axis = slot >= 1 ? plot_x_axis(slot) : PlotXAxis{};
+    const double    step = playhead_key_step(axis, bag_player_->duration_sec());
+    seek_bag(bag_player_->playhead_sec() + static_cast<double>(steps) * step);
+}
+
+PlotXAxis RosAppShell::plot_x_axis(int slot) const
+{
+    PlotXAxis axis;
+    const auto* se = subplot_mgr_ ? subplot_mgr_->slot_entry_pub(slot) : nullptr;
+    if (!se || !se->axes)
+        return axis;
+
+    const auto& vp = se->axes->viewport();
+    const auto  xl = se->axes->x_limits();
+    axis.left_px   = static_cast<double>(vp.x);
+    axis.width_px  = static_cast<double>(vp.w);
+    axis.x_min     = xl.min;
+    axis.x_max     = xl.max;
+    return axis;
+}
+
+int RosAppShell::bag_reference_slot()
+{
+    if (!subplot_mgr_)
+        return -1;
+
+    const auto is_time_series = [this](int slot)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(slot);
+        return se && se->active() && se->axis_mode == AxisMode::TimeSeries
+               && se->series_count() > 0;
+    };
+
+    const int selected = selected_slot();
+    if (selected >= 1 && is_time_series(selected))
+        return selected;
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        if (is_time_series(s))
+            return s;
+    }
+    return -1;
+}
+
+void RosAppShell::seek_bag_to_pixel(int slot, float px)
+{
+    if (!bag_player_ || !bag_player_->is_open())
+        return;
+    const double t =
+        pixel_to_bag_time(plot_x_axis(slot), static_cast<double>(px), bag_player_->duration_sec());
+    if (std::isfinite(t))
+        seek_bag(t);
 }
 
 bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
@@ -161,6 +309,10 @@ void RosAppShell::close_bag()
     const bool info_open   = bag_info_ && bag_info_->is_open();
     if (!player_open && !info_open && !workspace_state_.clock.is_bag_mode())
         return;
+
+    // The loader reads the file the player is about to close.
+    if (bag_loader_)
+        bag_loader_->cancel();
 
     if (bag_player_)
     {

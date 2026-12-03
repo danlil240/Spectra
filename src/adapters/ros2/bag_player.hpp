@@ -2,14 +2,16 @@
 
 // BagPlayer — rosbag2 playback engine for Spectra ROS2 adapter.
 //
-// Plays back a bag through the same RosPlotManager pipeline as live data,
-// with full transport control and TimelineEditor integration for scrubbing.
+// Plays back a bag with full transport control and TimelineEditor integration
+// for scrubbing.
 //
 // Architecture overview:
 //   - BagReader handles raw bag I/O (sequential + seek)
 //   - BagPlayer wraps BagReader with a clock, rate control, and state machine
-//   - Messages are fed into RosPlotManager via inject_sample() — bypasses live
-//     subscriptions so bag and live data can coexist in the same manager
+//   - Plots do not grow during playback: their whole series is loaded from the
+//     bag up front (BagSeriesLoader) and the playhead only moves over them.
+//     Playback still reads the messages in the window it advances through and
+//     hands them to the raw-message and message callbacks (topic echo, logs).
 //   - TimelineEditor (optional) is used as the scrub bar; BagPlayer drives the
 //     playhead and registers topic-activity track bands
 //
@@ -24,11 +26,10 @@
 //   r=0.5  → half speed
 //   r=2.0  → double speed
 //
-// Feed mechanism:
-//   BagPlayer calls RosPlotManager::inject_sample(topic, field_path, t, value)
-//   for every message it reads.  The injected timestamp is the bag message
-//   time (converted from ns to seconds) so the X axis shows bag time, not
-//   wall-clock time.
+// Message callbacks:
+//   set_on_raw_message() receives every bag message as it is read;
+//   set_on_message() receives (topic, bag_time_sec, value) for each numeric
+//   field, with the time in seconds from the bag start.
 //
 // Thread-safety:
 //   All public API is thread-safe (internal mutex).
@@ -58,7 +59,6 @@
 namespace spectra::adapters::ros2
 {
 class RosPlotManager;
-class SubplotManager;
 }   // namespace spectra::adapters::ros2
 
 namespace spectra
@@ -316,10 +316,6 @@ class BagPlayer
     // Each topic logs the first failure once.
     uint64_t total_decode_failures() const noexcept;
 
-    // Optional: attach a SubplotManager so bag data is injected into
-    // the rendered subplots rather than into standalone PlotManager figures.
-    void set_subplot_manager(SubplotManager* mgr);
-
    private:
     // ------------------------------------------------------------------
     // Internal helpers
@@ -426,9 +422,6 @@ class BagPlayer
     // Lookahead: cached message read past the time window.
     // Avoids expensive seek-back (rosbag2 reopens the DB on seek).
     std::optional<BagMessage> lookahead_msg_;
-
-    // Optional SubplotManager for rendering integration.
-    SubplotManager* subplot_mgr_{nullptr};
 
     // Callbacks.
     StateCallback      on_state_change_;

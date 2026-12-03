@@ -585,9 +585,9 @@ TEST(Px4PresetsTest, AReusedSeriesMovesToTheYAxisTheNextPresetAsksFor)
     fs::create_directories(cfg.presets_dir);
     {
         std::ofstream f(fs::path(cfg.presets_dir) / "both_left.json");
-        f << R"({"version":1,"groups":[{"title":"Battery voltage and current","fields":[
+        f << R"json({"version":1,"groups":[{"title":"Battery voltage and current","fields":[
             {"topic":"battery_status","field":"voltage_v","label":"voltage (V)"},
-            {"topic":"battery_status","field":"current_a","label":"current (A)"}]}]})";
+            {"topic":"battery_status","field":"current_a","label":"current (A)"}]}]})json";
     }
     Px4AppShell     shell(cfg);
     spectra::Figure fig({.width = 800, .height = 800});

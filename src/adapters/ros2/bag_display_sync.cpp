@@ -382,11 +382,7 @@ void BagDisplaySync::reset_playback_state(TfBuffer&, std::vector<DisplayPlugin*>
 void BagDisplaySync::load_static_transforms() {}
 void BagDisplaySync::restart_from_beginning(TfBuffer&, std::vector<DisplayPlugin*>&) {}
 void BagDisplaySync::process_message(const BagMessage&, TfBuffer&, std::vector<DisplayPlugin*>&) {}
-void BagDisplaySync::sync_to_playhead(double,
-                                      int64_t,
-                                      TfBuffer&,
-                                      std::vector<DisplayPlugin*>,
-                                      bool)
+void BagDisplaySync::sync_to_playhead(double, int64_t, TfBuffer&, std::vector<DisplayPlugin*>, bool)
 {
 }
 

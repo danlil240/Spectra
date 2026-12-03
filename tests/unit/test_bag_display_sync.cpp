@@ -41,9 +41,9 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr int64_t kStartNs   = 1000LL * 1000000000LL;
-constexpr int64_t kStepNs    = 100000000LL;   // 0.1 s
-constexpr int     kTfCount   = 101;           // 0.0 s .. 10.0 s
+constexpr int64_t kStartNs    = 1000LL * 1000000000LL;
+constexpr int64_t kStepNs     = 100000000LL;   // 0.1 s
+constexpr int     kTfCount    = 101;           // 0.0 s .. 10.0 s
 constexpr int     kOtherCount = 101;
 
 template <typename MsgT>
@@ -75,12 +75,12 @@ geometry_msgs::msg::TransformStamped make_transform(const std::string& parent,
                                                     double             x)
 {
     geometry_msgs::msg::TransformStamped ts;
-    ts.header.frame_id            = parent;
-    ts.child_frame_id             = child;
-    ts.header.stamp.sec           = static_cast<int32_t>(stamp_ns / 1000000000LL);
-    ts.header.stamp.nanosec       = static_cast<uint32_t>(stamp_ns % 1000000000LL);
-    ts.transform.translation.x    = x;
-    ts.transform.rotation.w       = 1.0;
+    ts.header.frame_id         = parent;
+    ts.child_frame_id          = child;
+    ts.header.stamp.sec        = static_cast<int32_t>(stamp_ns / 1000000000LL);
+    ts.header.stamp.nanosec    = static_cast<uint32_t>(stamp_ns % 1000000000LL);
+    ts.transform.translation.x = x;
+    ts.transform.rotation.w    = 1.0;
     return ts;
 }
 
@@ -183,15 +183,15 @@ class BagDisplaySyncTest : public ::testing::Test
 
     static TransformResult lookup(const TfBuffer& buffer, double playhead_sec)
     {
-        return buffer.lookup_transform("sensor",
-                                       "map",
-                                       static_cast<uint64_t>(kStartNs)
-                                           + static_cast<uint64_t>(playhead_sec * 1e9));
+        return buffer.lookup_transform(
+            "sensor",
+            "map",
+            static_cast<uint64_t>(kStartNs) + static_cast<uint64_t>(playhead_sec * 1e9));
     }
 
-    std::string     bag_dir_;
-    BagDisplaySync  sync_;
-    TfBuffer        tf_;
+    std::string    bag_dir_;
+    BagDisplaySync sync_;
+    TfBuffer       tf_;
 };
 
 }   // namespace
@@ -305,10 +305,10 @@ TEST_F(BagDisplaySyncTest, ReopenReadsStaticAgain)
 
 TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessagesOnCallingThread)
 {
-    Ros2Bridge                           bridge;
-    auto                                 intr = std::make_unique<MessageIntrospector>();
-    auto                                 mgr  = std::make_unique<RosPlotManager>(bridge, *intr);
-    auto                                 player = std::make_unique<BagPlayer>(*mgr, *intr);
+    Ros2Bridge bridge;
+    auto       intr   = std::make_unique<MessageIntrospector>();
+    auto       mgr    = std::make_unique<RosPlotManager>(bridge, *intr);
+    auto       player = std::make_unique<BagPlayer>(*mgr, *intr);
 
     ASSERT_TRUE(player->open(bag_dir_));
     EXPECT_EQ(player->reader_messages_read(), 0u);
@@ -325,10 +325,10 @@ TEST_F(BagDisplaySyncTest, PlayerOpenReadsNoMessagesOnCallingThread)
 
 TEST_F(BagDisplaySyncTest, PlayerCloseCancelsScan)
 {
-    Ros2Bridge                           bridge;
-    auto                                 intr = std::make_unique<MessageIntrospector>();
-    auto                                 mgr  = std::make_unique<RosPlotManager>(bridge, *intr);
-    auto                                 player = std::make_unique<BagPlayer>(*mgr, *intr);
+    Ros2Bridge bridge;
+    auto       intr   = std::make_unique<MessageIntrospector>();
+    auto       mgr    = std::make_unique<RosPlotManager>(bridge, *intr);
+    auto       player = std::make_unique<BagPlayer>(*mgr, *intr);
 
     ASSERT_TRUE(player->open(bag_dir_));
     player->close();

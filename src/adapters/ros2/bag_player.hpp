@@ -38,12 +38,15 @@
 // Gated behind SPECTRA_ROS2_BAG for the full implementation; stubs are
 // provided for the no-bag build so callers can include unconditionally.
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -84,7 +87,7 @@ struct TopicActivityBand
 {
     std::string topic;
     // List of [start_sec, end_sec] intervals (merged, sorted).
-    // Populated by scan_activity() after the bag is opened.
+    // Filled by the activity scan worker some time after the bag is opened.
     struct Interval
     {
         double start_sec;
@@ -238,6 +241,23 @@ class BagPlayer
     // Returns the activity band for a specific topic, or nullptr if not found.
     const TopicActivityBand* activity_band(const std::string& topic) const;
 
+    // The bands are built by a worker thread started by open(): they are empty
+    // until it finishes. close(), a new open() and the destructor cancel and
+    // join it.
+    bool activity_scan_running() const;
+
+    // Block until the activity scan has finished (or was cancelled).
+    void wait_for_activity_scan();
+
+    // Counters (tests and diagnostics).
+    // Times the bag file was opened since construction: the playback reader
+    // plus the scan worker's reader.
+    uint64_t bag_open_count() const;
+    // Messages read by the playback reader (the one used by advance()).
+    uint64_t reader_messages_read() const;
+    // Messages read by the activity scan worker.
+    uint64_t scan_messages_read() const noexcept { return scan_messages_read_.load(); }
+
     // ------------------------------------------------------------------
     // TimelineEditor integration
     // ------------------------------------------------------------------
@@ -316,9 +336,17 @@ class BagPlayer
     // Count a skipped message; the first one per topic is logged.
     void note_decode_failure(TopicFields& tf, const std::string& topic, const std::string& reason);
 
-    // Build activity bands from a quick metadata scan (or a full sequential
-    // pass when the bag stores no per-topic timing metadata).
-    void scan_activity();
+    // Start the activity scan worker (mutex_ held, no worker running).
+    void start_activity_scan();
+
+    // Cancel and join the activity scan worker. Must be called WITHOUT mutex_.
+    void stop_activity_scan();
+
+    // Worker body: reads the bag with its own reader (topic + timestamp only)
+    // and publishes the bands under mutex_ unless it was cancelled.
+    void run_activity_scan(std::string              bag_path,
+                           std::vector<std::string> topic_filter,
+                           BagMetadata              metadata);
 
     // Register topic bands as tracks in the attached TimelineEditor.
     void register_timeline_tracks();
@@ -377,6 +405,15 @@ class BagPlayer
     std::vector<TopicActivityBand> activity_bands_;
     // Fast lookup: topic → index in activity_bands_
     std::unordered_map<std::string, size_t> band_index_;
+
+    // Activity scan worker. scan_thread_ and scan_running_ are guarded by
+    // mutex_; the worker never holds mutex_ while reading the bag.
+    std::thread             scan_thread_;
+    bool                    scan_running_{false};
+    std::condition_variable scan_cv_;
+    std::atomic<bool>       scan_cancel_{false};
+    std::atomic<uint64_t>   scan_open_count_{0};
+    std::atomic<uint64_t>   scan_messages_read_{0};
 
     // TimelineEditor (optional, not owned).
     spectra::TimelineEditor* timeline_editor_{nullptr};

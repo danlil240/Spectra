@@ -21,6 +21,7 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
 - `spectra-ros`: File > Open Bag..., Open Bag Folder..., Recent Bags (last 10; moved or deleted bags are greyed out) and Close Bag (commands `ros.bag.open`, `ros.bag.close`). `spectra-ros my.mcap` opens a bag given as a plain argument (`--bag` still works and wins if both are given).
 

@@ -902,6 +902,7 @@ TEST_F(BagPlayerBagTest, ActivityBandsPopulatedAfterOpen)
 {
     bag_dir_ = write_float64_bag("activity", 50, 1000.0, 0.02);
     ASSERT_TRUE(player_->open(bag_dir_));
+    player_->wait_for_activity_scan();
     const auto bands = player_->topic_activity_bands();
     EXPECT_FALSE(bands.empty());
 }
@@ -910,6 +911,7 @@ TEST_F(BagPlayerBagTest, ActivityBandTopicName)
 {
     bag_dir_ = write_float64_bag("activity_topic", 20, 1000.0, 0.05);
     ASSERT_TRUE(player_->open(bag_dir_));
+    player_->wait_for_activity_scan();
     const TopicActivityBand* band = player_->activity_band("/float_topic");
     ASSERT_NE(band, nullptr);
     EXPECT_EQ(band->topic, "/float_topic");
@@ -919,6 +921,7 @@ TEST_F(BagPlayerBagTest, ActivityBandHasIntervals)
 {
     bag_dir_ = write_float64_bag("activity_intervals", 30, 1000.0, 0.03);
     ASSERT_TRUE(player_->open(bag_dir_));
+    player_->wait_for_activity_scan();
     const TopicActivityBand* band = player_->activity_band("/float_topic");
     ASSERT_NE(band, nullptr);
     EXPECT_FALSE(band->intervals.empty());
@@ -931,6 +934,7 @@ TEST_F(BagPlayerBagTest, ActivityBandUnknownTopicNull)
 {
     bag_dir_ = write_float64_bag("activity_unknown", 10, 1000.0, 0.1);
     ASSERT_TRUE(player_->open(bag_dir_));
+    player_->wait_for_activity_scan();
     EXPECT_EQ(player_->activity_band("/no_such_topic"), nullptr);
 }
 
@@ -938,6 +942,7 @@ TEST_F(BagPlayerBagTest, ActivityBandThreadSafeSnapshot)
 {
     bag_dir_ = write_float64_bag("activity_snapshot", 20, 1000.0, 0.05);
     ASSERT_TRUE(player_->open(bag_dir_));
+    player_->wait_for_activity_scan();
     // Call from multiple contexts — just check it doesn't crash.
     auto bands1 = player_->topic_activity_bands();
     auto bands2 = player_->topic_activity_bands();

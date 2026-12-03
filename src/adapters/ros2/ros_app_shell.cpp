@@ -3577,7 +3577,8 @@ void RosAppShell::refresh_scene_displays(float dt)
         bag_display_sync_->sync_to_playhead(workspace_state_.clock.playhead_sec,
                                             start_ns,
                                             tf_tree_panel_->buffer(),
-                                            display_ptrs);
+                                            display_ptrs,
+                                            panel_visible("ros.tf_tree"));
     }
 
     std::unordered_map<DisplayPlugin*, bool> next_activation_state;

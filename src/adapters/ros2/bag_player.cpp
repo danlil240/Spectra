@@ -48,6 +48,9 @@ BagPlayer::~BagPlayer()
 
 bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>& topics)
 {
+    // A scan of the previous bag must be gone before its state is reused.
+    stop_activity_scan();
+
     std::lock_guard<std::mutex> lk(mutex_);
 
     // Close any existing bag first.
@@ -87,9 +90,9 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
     if (!topics.empty())
         reader_.set_topic_filter(topics);
 
-    // Build activity bands.
+    // Activity bands are built by a worker thread; they appear when it is done.
     if (config_.activity_buckets > 0)
-        scan_activity();
+        start_activity_scan();
 
     // Wire TimelineEditor if already attached.
     if (timeline_editor_)
@@ -100,6 +103,8 @@ bool BagPlayer::open(const std::string& bag_path, const std::vector<std::string>
 
 void BagPlayer::close()
 {
+    stop_activity_scan();
+
     std::lock_guard<std::mutex> lk(mutex_);
 
     if (!open_)
@@ -680,95 +685,159 @@ void BagPlayer::note_decode_failure(TopicFields&       tf,
 }
 
 // ---------------------------------------------------------------------------
-// Private: scan_activity
+// Private: activity scan worker
 // ---------------------------------------------------------------------------
 
-void BagPlayer::scan_activity()
+void BagPlayer::start_activity_scan()
 {
-    // Called with mutex_ held.
-
-    activity_bands_.clear();
-    band_index_.clear();
-
+    // Called with mutex_ held and no worker running.
     if (!open_ || metadata_.duration_ns <= 0)
         return;
 
-    const double   dur_sec    = metadata_.duration_sec();
-    const uint32_t n_buckets  = config_.activity_buckets;
-    const double   bucket_sec = dur_sec / static_cast<double>(n_buckets);
-
-    // Build per-topic bucket bitsets using per-topic message counts from metadata.
-    // For an approximate activity map we use the per-topic metadata if available,
-    // otherwise we do a full sequential scan (expensive but correct).
-
-    // Try metadata-only scan first: rosbag2 metadata contains per-topic message
-    // counts but NOT per-message timestamps, so we can't derive intervals from
-    // metadata alone.  We therefore do a quick full-scan pass to detect
-    // presence in each time bucket.  The scan is sequential and limited to
-    // topic + timestamp (no field extraction), so it's fast.
-
-    // Temporary bucket structure: topic → vector<bool> of n_buckets
-    std::unordered_map<std::string, std::vector<bool>> buckets;
-    for (const auto& ti : metadata_.topics)
-        buckets[ti.name].assign(n_buckets, false);
-
-    // Sequential pass over the bag (timestamps only, no deserialization).
-    // We create a temporary BagReader to avoid disrupting the playback reader.
-    BagReader scan_reader;
-    if (scan_reader.open(bag_path_))
+    scan_cancel_.store(false);
+    scan_running_ = true;
+    try
     {
-        if (!topic_filter_.empty())
-            scan_reader.set_topic_filter(topic_filter_);
+        scan_thread_ = std::thread(
+            [this, path = bag_path_, filter = topic_filter_, meta = metadata_]() mutable
+            { run_activity_scan(std::move(path), std::move(filter), std::move(meta)); });
+    }
+    catch (...)
+    {
+        scan_running_ = false;
+    }
+}
 
-        BagMessage scan_msg;
-        while (scan_reader.has_next())
+void BagPlayer::stop_activity_scan()
+{
+    std::thread worker;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        scan_cancel_.store(true);
+        worker = std::move(scan_thread_);
+    }
+    // The worker takes mutex_ to publish, so it is joined without it.
+    if (worker.joinable())
+        worker.join();
+}
+
+void BagPlayer::run_activity_scan(std::string              bag_path,
+                                  std::vector<std::string> topic_filter,
+                                  BagMetadata              metadata)
+{
+    std::vector<TopicActivityBand> bands;
+
+    try
+    {
+        const double   dur_sec    = metadata.duration_sec();
+        const uint32_t n_buckets  = config_.activity_buckets;
+        const double   bucket_sec = dur_sec / static_cast<double>(n_buckets);
+
+        // Per-topic "has a message in this time bucket" flags. rosbag2 metadata
+        // has per-topic counts but no per-message times, so the bands need one
+        // pass over the bag (topic and timestamp only, no decoding).
+        std::unordered_map<std::string, std::vector<bool>> buckets;
+        for (const auto& ti : metadata.topics)
+            buckets[ti.name].assign(n_buckets, false);
+
+        BagReader scan_reader;
+        scan_open_count_.fetch_add(1);
+        if (scan_reader.open(bag_path))
         {
-            if (!scan_reader.read_next(scan_msg))
-                break;
+            if (!topic_filter.empty())
+                scan_reader.set_topic_filter(topic_filter);
 
-            // We only need the timestamp and topic.
-            const double offset_sec =
-                static_cast<double>(scan_msg.timestamp_ns - metadata_.start_time_ns) * 1e-9;
+            BagMessage scan_msg;
+            while (!scan_cancel_.load() && scan_reader.has_next())
+            {
+                if (!scan_reader.read_next(scan_msg))
+                    break;
+                scan_messages_read_.fetch_add(1);
 
-            const uint32_t bucket_idx = static_cast<uint32_t>(
-                std::min(static_cast<double>(n_buckets - 1), offset_sec / bucket_sec));
+                const double offset_sec =
+                    static_cast<double>(scan_msg.timestamp_ns - metadata.start_time_ns) * 1e-9;
+                const double raw_idx = std::max(0.0, offset_sec / bucket_sec);
 
-            auto bit = buckets.find(scan_msg.topic);
-            if (bit != buckets.end())
-                bit->second[bucket_idx] = true;
+                const uint32_t bucket_idx =
+                    static_cast<uint32_t>(std::min(static_cast<double>(n_buckets - 1), raw_idx));
+
+                auto bit = buckets.find(scan_msg.topic);
+                if (bit != buckets.end())
+                    bit->second[bucket_idx] = true;
+            }
+            scan_reader.close();
         }
-        scan_reader.close();
+
+        // Convert bucket flags to interval lists (run-length encoding).
+        for (auto& [topic, bvec] : buckets)
+        {
+            TopicActivityBand band;
+            band.topic = topic;
+
+            bool   in_run    = false;
+            double run_start = 0.0;
+
+            for (uint32_t i = 0; i < n_buckets; ++i)
+            {
+                const double t = static_cast<double>(i) * bucket_sec;
+                if (bvec[i] && !in_run)
+                {
+                    in_run    = true;
+                    run_start = t;
+                }
+                else if (!bvec[i] && in_run)
+                {
+                    in_run = false;
+                    band.intervals.push_back({run_start, t});
+                }
+            }
+            if (in_run)
+                band.intervals.push_back({run_start, dur_sec});
+
+            bands.push_back(std::move(band));
+        }
+    }
+    catch (...)
+    {
+        bands.clear();
     }
 
-    // Convert bucket bitsets to interval lists (run-length encoding).
-    for (auto& [topic, bvec] : buckets)
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (!scan_cancel_.load())
     {
-        TopicActivityBand band;
-        band.topic = topic;
-
-        bool   in_run    = false;
-        double run_start = 0.0;
-
-        for (uint32_t i = 0; i < n_buckets; ++i)
-        {
-            const double t = static_cast<double>(i) * bucket_sec;
-            if (bvec[i] && !in_run)
-            {
-                in_run    = true;
-                run_start = t;
-            }
-            else if (!bvec[i] && in_run)
-            {
-                in_run = false;
-                band.intervals.push_back({run_start, t});
-            }
-        }
-        if (in_run)
-            band.intervals.push_back({run_start, dur_sec});
-
-        band_index_[topic] = activity_bands_.size();
-        activity_bands_.push_back(std::move(band));
+        activity_bands_ = std::move(bands);
+        band_index_.clear();
+        for (size_t i = 0; i < activity_bands_.size(); ++i)
+            band_index_[activity_bands_[i].topic] = i;
+        if (timeline_editor_)
+            register_timeline_tracks();
     }
+    scan_running_ = false;
+    scan_cv_.notify_all();
+}
+
+bool BagPlayer::activity_scan_running() const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    return scan_running_;
+}
+
+void BagPlayer::wait_for_activity_scan()
+{
+    std::unique_lock<std::mutex> lk(mutex_);
+    scan_cv_.wait(lk, [this] { return !scan_running_; });
+}
+
+uint64_t BagPlayer::bag_open_count() const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    return reader_.open_count() + scan_open_count_.load();
+}
+
+uint64_t BagPlayer::reader_messages_read() const
+{
+    std::lock_guard<std::mutex> lk(mutex_);
+    return reader_.messages_read();
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <utility>
 
 namespace spectra::adapters::px4
 {
@@ -47,37 +49,25 @@ void add_parameter_events(const ULogReader& reader, Px4Timeline& tl)
     }
 }
 
-void add_dropout_events(const ULogReader& reader, Px4Timeline& tl)
-{
-    for (const ULogDropout& d : reader.dropouts())
-    {
-        Px4Event ev;
-        ev.t    = static_cast<double>(d.timestamp_us) * 1e-6;
-        ev.t1   = ev.t + static_cast<double>(d.duration_ms) * 1e-3;
-        ev.kind = Px4EventKind::Dropout;
-        ev.text = "Dropout " + std::to_string(d.duration_ms) + " ms";
-        tl.events.push_back(std::move(ev));
-    }
-}
-
 void add_message_events(const ULogReader& reader, Px4Timeline& tl)
 {
-    size_t count = 0;
+    std::vector<Px4Event> all;
     for (const ULogLogMessage& m : reader.log_messages())
     {
         // The level is the ASCII digit '0' (emergency) .. '7' (debug).
         const int level = m.log_level >= '0' ? m.log_level - '0' : m.log_level;
-        if (level > 4)   // warning or worse only
+        if (level > kPx4MessageMaxLevel)
             continue;
-        if (count++ >= kPx4TimelineMaxEventsPerKind)
-            break;
         Px4Event ev;
-        ev.t    = static_cast<double>(m.timestamp_us) * 1e-6;
-        ev.t1   = ev.t;
-        ev.kind = Px4EventKind::Message;
-        ev.text = std::string(m.level_name()) + ": " + m.message;
-        tl.events.push_back(std::move(ev));
+        ev.t     = static_cast<double>(m.timestamp_us) * 1e-6;
+        ev.t1    = ev.t;
+        ev.kind  = Px4EventKind::Message;
+        ev.text  = std::string(m.level_name()) + ": " + m.message;
+        ev.level = level;
+        all.push_back(std::move(ev));
     }
+    for (Px4Event& ev : px4_select_message_events(all))
+        tl.events.push_back(std::move(ev));
 }
 
 void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
@@ -206,12 +196,87 @@ int px4_event_color_slot(Px4EventKind kind)
             return 7;
         case Px4EventKind::ParameterChange:
             return 4;
-        case Px4EventKind::Dropout:
-            return 6;
         case Px4EventKind::Message:
             return 2;
     }
     return 0;
+}
+
+std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& messages,
+                                                size_t                       max_count)
+{
+    // Merge runs of identical consecutive messages (same level and text).
+    std::vector<Px4Event> merged;
+    std::vector<size_t>   counts;
+    std::vector<size_t>   base_text_len;
+    for (const Px4Event& m : messages)
+    {
+        if (m.level > kPx4MessageMaxLevel)
+            continue;
+        if (!merged.empty() && merged.back().level == m.level
+            && merged.back().text.compare(0, base_text_len.back(), m.text) == 0
+            && base_text_len.back() == m.text.size())
+        {
+            ++counts.back();
+            continue;
+        }
+        merged.push_back(m);
+        counts.push_back(1);
+        base_text_len.push_back(m.text.size());
+    }
+    for (size_t i = 0; i < merged.size(); ++i)
+        if (counts[i] > 1)
+            merged[i].text += " (x" + std::to_string(counts[i]) + ")";
+
+    if (merged.size() > max_count)
+    {
+        // Most severe first, then earliest (the input is ordered by t).
+        std::stable_sort(merged.begin(),
+                         merged.end(),
+                         [](const Px4Event& a, const Px4Event& b) { return a.level < b.level; });
+        merged.resize(max_count);
+        std::stable_sort(merged.begin(),
+                         merged.end(),
+                         [](const Px4Event& a, const Px4Event& b) { return a.t < b.t; });
+    }
+    return merged;
+}
+
+Px4BandExtent px4_band_extent(double y_lo, double y_hi)
+{
+    if (!std::isfinite(y_lo) || !std::isfinite(y_hi))
+    {
+        y_lo = 0.0;
+        y_hi = 1.0;
+    }
+    if (y_hi < y_lo)
+        std::swap(y_lo, y_hi);
+    double span = y_hi - y_lo;
+    if (!(span > 0.0))
+        span = std::max(1.0, std::fabs(y_lo));
+    return {static_cast<float>(y_lo - span), static_cast<float>(y_hi + span)};
+}
+
+Px4BandRect px4_band_rect(double t0, double t1, double y_lo, double y_hi)
+{
+    if (t1 < t0)
+        std::swap(t0, t1);
+    const Px4BandExtent e = px4_band_extent(y_lo, y_hi);
+    return {{static_cast<float>(t0), static_cast<float>(t1)},
+            {e.lower, e.lower},
+            {e.upper, e.upper}};
+}
+
+bool px4_band_needs_update(double cur_lo, double cur_hi, double y_lo, double y_hi)
+{
+    if (!std::isfinite(y_lo) || !std::isfinite(y_hi))
+        return false;
+    if (y_hi < y_lo)
+        std::swap(y_lo, y_hi);
+    if (!(cur_lo <= y_lo && cur_hi >= y_hi))
+        return true;   // the view left the band
+    const double span = y_hi - y_lo;
+    return span > 0.0 && (cur_hi - cur_lo) > 8.0 * span;   // zoomed in a lot
 }
 
 Px4Timeline build_px4_timeline(const ULogReader& reader)
@@ -244,7 +309,6 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
                         tl);
 
     add_parameter_events(reader, tl);
-    add_dropout_events(reader, tl);
     add_message_events(reader, tl);
 
     std::stable_sort(tl.events.begin(),

@@ -2417,10 +2417,9 @@ namespace
 
 // Bands and lines span "all of Y": far beyond any data, and excluded from
 // autoscale so they never move the view.
-constexpr float kTimelineSpanY      = 1.0e9f;
-constexpr float kModeBandOpacity    = 0.14f;
-constexpr float kDropoutBandOpacity = 0.30f;
-constexpr float kEventLineOpacity   = 0.75f;
+constexpr float kTimelineSpanY    = 1.0e9f;
+constexpr float kModeBandOpacity  = 0.14f;
+constexpr float kEventLineOpacity = 0.75f;
 
 void style_decor(spectra::Series& s, int color_slot, const std::string& label)
 {
@@ -2550,15 +2549,7 @@ void Px4AppShell::apply_timeline(FigurePlots& fp)
             for (const Px4Event& ev : timeline_.events)
             {
                 const int slot = px4_event_color_slot(ev.kind);
-                if (ev.kind == Px4EventKind::Dropout)
-                    it->series.push_back(add_band(*ax,
-                                                  ev.t - origin_offset_,
-                                                  ev.t1 - origin_offset_,
-                                                  slot,
-                                                  ev.text,
-                                                  kDropoutBandOpacity));
-                else
-                    it->series.push_back(add_event_line(*ax, ev.t - origin_offset_, slot, ev.text));
+                it->series.push_back(add_event_line(*ax, ev.t - origin_offset_, slot, ev.text));
             }
         it->generation   = decor_generation_;
         it->series_count = ax->series().size();

@@ -248,6 +248,9 @@ class RosAppShell
 #endif
 
     bool panel_visible(const char* id) const;
+    /// True when the Plot Area window drew its content this frame (not closed, collapsed or
+    /// hidden behind another dock tab). Gates all figure rendering.
+    bool plot_area_on_screen() const { return plot_area_on_screen_; }
     void set_panel_visible(const char* id, bool v);
 
     bool init(int argc, char** argv);
@@ -623,6 +626,7 @@ class RosAppShell
     std::vector<std::string> recent_topics_;
     static constexpr size_t  MAX_RECENT_TOPICS = 8;
 
+    bool  plot_area_on_screen_   = false;
     bool  plot_area_was_visible_ = true;   // tracks previous frame for close detection
     bool  plot_theme_applied_    = false;
     float nav_rail_width_        = 220.0f;

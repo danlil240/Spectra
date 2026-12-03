@@ -1776,6 +1776,21 @@ if(SPECTRA_USE_ROS2)
         add_test(NAME unit_test_plot_series_pruning COMMAND unit_test_plot_series_pruning)
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_area_visibility.cpp)
+        add_executable(unit_test_plot_area_visibility
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_area_visibility.cpp
+        )
+        target_link_libraries(unit_test_plot_area_visibility PRIVATE
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_plot_area_visibility PRIVATE cxx_std_20)
+        target_include_directories(unit_test_plot_area_visibility PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_plot_area_visibility COMMAND unit_test_plot_area_visibility)
+    endif()
+
     # ExpressionEngine tests — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp)

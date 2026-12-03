@@ -399,10 +399,13 @@ int main(int argc, char** argv)
                 {
                     // Keep layout-manager rail width in sync when toggled from View menu.
                     ui_ctx->imgui_ui->set_nav_rail_visible(shell.nav_rail_visible());
-                    ui_ctx->imgui_ui->set_render_figure_enabled(
-                        shell.panel_visible("ros.plot_area"));
                 }
                 shell.draw();
+                // The figure (axes, tick labels, legends) is drawn by the GPU after this
+                // callback, so it must follow whether the Plot Area window really drew this
+                // frame, not just whether the panel is open: a tab behind another tab is open.
+                if (ui_ctx && ui_ctx->imgui_ui)
+                    ui_ctx->imgui_ui->set_render_figure_enabled(shell.plot_area_on_screen());
             });
         // GPU scene render callback — invoked during the active Vulkan render
         // pass (before ImGui overlay) so the 3D scene viewport is drawn with

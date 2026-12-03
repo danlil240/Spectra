@@ -664,9 +664,9 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
 
     // Each status column is a third of the bar: its text is built from whole items that fit
     // the width the column has, least important dropped first, never cut mid-word.
-    auto column = [this](std::function<std::vector<StatusItem>()> make_items)
+    auto column = [](std::function<std::vector<StatusItem>()> make_items)
     {
-        return [this, make_items = std::move(make_items)]()
+        return [make_items = std::move(make_items)]()
         {
             const std::vector<StatusItem> items = make_items();
             if (items.empty())

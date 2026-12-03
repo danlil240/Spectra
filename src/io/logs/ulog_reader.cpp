@@ -4,8 +4,12 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <optional>
 #include <sstream>
+
+#include "data/mapped_file.hpp"
 
 namespace spectra::logs
 {
@@ -260,7 +264,7 @@ std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_field(
     times.reserve(rows.size());
     values.reserve(rows.size());
 
-    for (auto& row : rows)
+    for (const auto row : rows)
     {
         times.push_back(static_cast<float>(row.timestamp_us) * 1e-6f);
 
@@ -335,7 +339,7 @@ std::pair<std::vector<float>, std::vector<float>> ULogTimeSeries::extract_array_
     times.reserve(rows.size());
     values.reserve(rows.size());
 
-    for (auto& row : rows)
+    for (const auto row : rows)
     {
         times.push_back(static_cast<float>(row.timestamp_us) * 1e-6f);
 
@@ -387,40 +391,63 @@ bool ULogReader::open_impl(const std::string& file_path)
 {
     close();
 
-    // Read entire file into memory.
-    std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
-    if (!ifs.is_open())
+    // Map the file so the raw bytes are not copied; fall back to reading it
+    // into a buffer when mapping is not possible.
+    std::optional<spectra::data::MappedFile> mapped;
+    std::vector<uint8_t>                     buffer;
+    const uint8_t*                           file_data = nullptr;
+    size_t                                   file_size = 0;
+    try
     {
-        last_error_ = "ULogReader: cannot open file: " + file_path;
-        return false;
+        mapped.emplace(file_path);
+        file_data = static_cast<const uint8_t*>(mapped->data());
+        file_size = mapped->size();
+    }
+    catch (const std::exception&)
+    {
+        mapped.reset();
     }
 
-    auto file_size = static_cast<size_t>(ifs.tellg());
-    if (file_size < k_header_size)
+    if (!mapped)
+    {
+        std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
+        if (!ifs.is_open())
+        {
+            last_error_ = "ULogReader: cannot open file: " + file_path;
+            return false;
+        }
+
+        file_size = static_cast<size_t>(ifs.tellg());
+        if (file_size >= k_header_size)
+        {
+            buffer.resize(file_size);
+            ifs.seekg(0, std::ios::beg);
+            ifs.read(reinterpret_cast<char*>(buffer.data()),
+                     static_cast<std::streamsize>(file_size));
+            if (!ifs.good())
+            {
+                last_error_ = "ULogReader: failed to read file: " + file_path;
+                return false;
+            }
+            file_data = buffer.data();
+        }
+    }
+
+    if (file_size < k_header_size || file_data == nullptr)
     {
         last_error_ = "ULogReader: file too small to be a valid ULog: " + file_path;
         return false;
     }
 
-    std::vector<uint8_t> buffer(file_size);
-    ifs.seekg(0, std::ios::beg);
-    ifs.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(file_size));
-    if (!ifs.good())
-    {
-        last_error_ = "ULogReader: failed to read file: " + file_path;
-        return false;
-    }
-    ifs.close();
-
     metadata_.path = file_path;
 
     // Parse header.
-    if (!parse_header(buffer.data(), file_size))
+    if (!parse_header(file_data, file_size))
         return false;
 
     // Parse definitions section (starts after header).
     size_t data_offset = k_header_size;
-    if (!parse_definitions(buffer.data(), file_size, data_offset))
+    if (!parse_definitions(file_data, file_size, data_offset))
         return false;
 
     // Resolve field offsets now that all formats are known.
@@ -428,7 +455,7 @@ bool ULogReader::open_impl(const std::string& file_path)
         resolve_field_offsets(fmt);
 
     // Parse data section.
-    if (!parse_data_section(buffer.data(), file_size, data_offset))
+    if (!parse_data_section(file_data, file_size, data_offset))
         return false;
 
     // Compute metadata summary.
@@ -461,6 +488,9 @@ bool ULogReader::open_impl(const std::string& file_path)
     for (auto& d : dropouts_)
         metadata_.total_dropout_ms += d.duration_ms;
 
+    for (auto& [key, ts] : data_)
+        ts.rows.shrink_to_fit();
+
     open_ = true;
     return true;
 }
@@ -474,8 +504,9 @@ void ULogReader::close()
     metadata_ = {};
     formats_.clear();
     subscriptions_.clear();
-    sub_index_.clear();
+    by_msg_id_.clear();
     data_.clear();
+    unknown_msg_id_count_ = 0;
     info_messages_.clear();
     initial_params_.clear();
     changed_params_.clear();
@@ -1096,7 +1127,6 @@ bool ULogReader::parse_subscription_message(const uint8_t* payload, uint16_t len
         sub.message_name.pop_back();
 
     // Register subscription.
-    sub_index_[sub.msg_id] = subscriptions_.size();
     subscriptions_.push_back(sub);
 
     // Create time series entry.
@@ -1109,6 +1139,10 @@ bool ULogReader::parse_subscription_message(const uint8_t* payload, uint16_t len
     auto fmt_it = formats_.find(sub.message_name);
     if (fmt_it != formats_.end())
         ts.format = &fmt_it->second;
+
+    if (by_msg_id_.size() <= sub.msg_id)
+        by_msg_id_.resize(static_cast<size_t>(sub.msg_id) + 1, nullptr);
+    by_msg_id_[sub.msg_id] = &ts;
 
     return true;
 }
@@ -1123,7 +1157,8 @@ bool ULogReader::parse_unsubscription_message(const uint8_t* payload, uint16_t l
         return true;
 
     uint16_t msg_id = read_u16(payload);
-    sub_index_.erase(msg_id);
+    if (msg_id < by_msg_id_.size())
+        by_msg_id_[msg_id] = nullptr;
     return true;
 }
 
@@ -1141,30 +1176,17 @@ bool ULogReader::parse_data_message(const uint8_t* payload, uint16_t len)
 
     last_data_timestamp_us_ = timestamp;
 
-    auto sub_it = sub_index_.find(msg_id);
-    if (sub_it == sub_index_.end())
+    ULogTimeSeries* ts = msg_id < by_msg_id_.size() ? by_msg_id_[msg_id] : nullptr;
+    if (!ts)
+    {
+        ++unknown_msg_id_count_;
         return true;   // unknown subscription, skip
-
-    auto& sub     = subscriptions_[sub_it->second];
-    auto  key     = make_data_key(sub.message_name, sub.multi_id);
-    auto  data_it = data_.find(key);
-    if (data_it == data_.end())
-        return true;
-
-    ULogDataRow row;
-    row.timestamp_us = timestamp;
+    }
 
     // Store the full field data (starting after msg_id), including the
     // timestamp field.  This way, field offsets from the FORMAT definition
-    // map directly into the payload.
-    size_t data_len = len - 2;   // everything after msg_id
-    if (data_len > 0)
-    {
-        row.payload.resize(data_len);
-        std::memcpy(row.payload.data(), payload + 2, data_len);
-    }
-
-    data_it->second.rows.push_back(std::move(row));
+    // map directly into the record.
+    ts->rows.append(timestamp, payload + 2, len - 2, ts->format ? ts->format->byte_size : 0);
     return true;
 }
 

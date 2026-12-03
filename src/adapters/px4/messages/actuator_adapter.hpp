@@ -48,7 +48,7 @@ inline std::vector<ActuatorFrame> extract_actuator_outputs(const ULogTimeSeries&
     auto* f_noutputs = find_field("noutputs");
     auto* f_output   = find_field("output");
 
-    for (auto& row : ts.rows)
+    for (const auto row : ts.rows)
     {
         ActuatorFrame af;
         af.timestamp_sec = static_cast<double>(row.timestamp_us) * 1e-6;

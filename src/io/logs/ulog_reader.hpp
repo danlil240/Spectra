@@ -32,7 +32,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -106,13 +108,18 @@ struct ULogSubscription
 };
 
 // ---------------------------------------------------------------------------
-// ULogDataRow — one timestamped data record.
+// ULogDataRow — one timestamped data record (a view into the columnar store).
+//
+// Valid while the owning ULogTimeSeries is alive and unchanged.  `payload`
+// holds the raw record after the msg_id (so field offsets from the FORMAT
+// definition index it directly), always exactly the series stride long:
+// records the log trimmed short are zero-padded.
 // ---------------------------------------------------------------------------
 
 struct ULogDataRow
 {
-    uint64_t             timestamp_us{0};   // microseconds since boot
-    std::vector<uint8_t> payload;           // raw field data (excluding timestamp)
+    uint64_t                 timestamp_us{0};   // microseconds since boot
+    std::span<const uint8_t> payload;           // raw field data (incl. timestamp field)
 
     // Extract a typed field value at byte offset within payload.
     template <typename T>
@@ -126,6 +133,101 @@ struct ULogDataRow
 };
 
 // ---------------------------------------------------------------------------
+// ULogRows — the records of one subscription, stored in columns: one
+// timestamp vector and one contiguous byte arena with a fixed stride (the
+// message size).  No per-record allocation.  operator[] and iteration return
+// ULogDataRow views by value.
+// ---------------------------------------------------------------------------
+
+class ULogRows
+{
+   public:
+    class const_iterator
+    {
+       public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type        = ULogDataRow;
+        using difference_type   = std::ptrdiff_t;
+        using pointer           = void;
+        using reference         = ULogDataRow;
+
+        const_iterator() = default;
+        const_iterator(const ULogRows* rows, size_t i) : rows_(rows), i_(i) {}
+
+        ULogDataRow     operator*() const { return (*rows_)[i_]; }
+        const_iterator& operator++()
+        {
+            ++i_;
+            return *this;
+        }
+        const_iterator operator++(int)
+        {
+            const_iterator t = *this;
+            ++i_;
+            return t;
+        }
+        bool operator==(const const_iterator& o) const { return i_ == o.i_; }
+        bool operator!=(const const_iterator& o) const { return i_ != o.i_; }
+
+       private:
+        const ULogRows* rows_{nullptr};
+        size_t          i_{0};
+    };
+
+    size_t size() const noexcept { return timestamps_.size(); }
+    bool   empty() const noexcept { return timestamps_.empty(); }
+
+    ULogDataRow operator[](size_t i) const
+    {
+        return {timestamps_[i], std::span<const uint8_t>(arena_.data() + i * stride_, stride_)};
+    }
+    ULogDataRow front() const { return (*this)[0]; }
+    ULogDataRow back() const { return (*this)[size() - 1]; }
+
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, size()}; }
+
+    // Bytes per record in the arena (0 until the first record).
+    size_t stride() const noexcept { return stride_; }
+
+    // The timestamp column.
+    std::span<const uint64_t> timestamps() const noexcept { return timestamps_; }
+
+    // Heap bytes held by the two columns (capacity, not size).
+    size_t memory_bytes() const noexcept
+    {
+        return timestamps_.capacity() * sizeof(uint64_t) + arena_.capacity();
+    }
+
+   private:
+    friend class ULogReader;
+
+    // Append one record.  The first call fixes the stride to `stride_hint`
+    // (or `len` when the hint is 0); longer records are cut and shorter ones
+    // zero-padded to the stride.
+    void append(uint64_t ts, const uint8_t* data, size_t len, size_t stride_hint)
+    {
+        if (stride_ == 0)
+            stride_ = stride_hint != 0 ? stride_hint : len;
+        timestamps_.push_back(ts);
+        const size_t at = arena_.size();
+        arena_.resize(at + stride_);   // value-initialised: zero padding
+        if (len != 0 && stride_ != 0)
+            std::memcpy(arena_.data() + at, data, len < stride_ ? len : stride_);
+    }
+
+    void shrink_to_fit()
+    {
+        timestamps_.shrink_to_fit();
+        arena_.shrink_to_fit();
+    }
+
+    std::vector<uint64_t> timestamps_;
+    std::vector<uint8_t>  arena_;
+    size_t                stride_{0};
+};
+
+// ---------------------------------------------------------------------------
 // ULogTimeSeries — all data rows for one subscription (topic + multi_id).
 // ---------------------------------------------------------------------------
 
@@ -134,7 +236,7 @@ struct ULogTimeSeries
     std::string              message_name;
     uint8_t                  multi_id{0};
     const ULogMessageFormat* format{nullptr};   // non-owning pointer
-    std::vector<ULogDataRow> rows;
+    ULogRows                 rows;
 
     // Convenience: extract a named float field as parallel arrays.
     // Returns {timestamps_sec, values}.  Empty if field not found.
@@ -329,6 +431,10 @@ class ULogReader
     // True if the log contains data for the given topic name.
     bool has_topic(const std::string& name) const;
 
+    // Data records skipped because their msg_id had no (or a removed)
+    // subscription, counted over the last open().
+    size_t unknown_msg_id_count() const noexcept { return unknown_msg_id_count_; }
+
     // Number of distinct topics.
     size_t topic_count() const noexcept;
 
@@ -401,8 +507,11 @@ class ULogReader
     // Parsed content.
     std::unordered_map<std::string, ULogMessageFormat> formats_;
     std::vector<ULogSubscription>                      subscriptions_;
-    std::unordered_map<uint16_t, size_t>  sub_index_;   // msg_id → subscriptions_ index
     std::map<std::string, ULogTimeSeries> data_;
+
+    // msg_id → series (nullptr when unsubscribed); points into data_ nodes.
+    std::vector<ULogTimeSeries*> by_msg_id_;
+    size_t                       unknown_msg_id_count_{0};
 
     std::vector<ULogInfoMessage> info_messages_;
     std::vector<ULogParameter>   initial_params_;

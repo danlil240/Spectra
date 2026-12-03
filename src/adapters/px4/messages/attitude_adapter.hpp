@@ -55,7 +55,7 @@ inline std::vector<AttitudeFrame> extract_attitude(const ULogTimeSeries& ts)
         }
     }
 
-    for (auto& row : ts.rows)
+    for (const auto row : ts.rows)
     {
         AttitudeFrame af;
         af.timestamp_sec = static_cast<double>(row.timestamp_us) * 1e-6;

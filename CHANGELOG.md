@@ -35,6 +35,7 @@ summarise the main changes rather than listing every commit.
 ### Fixed
 
 - `spectra-ros`: the Plot Area no longer makes ImGui show a red error box and window outline every frame (the cursor was moved past the content at the end of the window).
+- `spectra-ros`: axis labels, tick labels and legends of the plots are no longer drawn over the Scene Viewport (or any other tab) when the Plot Area is a dock tab behind it.
 - `spectra-ros`: pausing a live plot no longer deletes the samples that arrive while it is paused; resuming shows every sample still inside the history buffer, with no straight line across the paused interval.
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
 - `spectra-ros`: a plot added in the first moments after start-up could stay empty, because the

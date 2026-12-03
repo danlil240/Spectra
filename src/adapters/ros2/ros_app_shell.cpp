@@ -1,4 +1,5 @@
 #include "ros_app_shell.hpp"
+#include "plot_area_visibility.hpp"
 
 #include <spectra/logger.hpp>
 
@@ -1111,7 +1112,8 @@ void RosAppShell::poll()
 void RosAppShell::draw()
 {
 #ifdef SPECTRA_USE_IMGUI
-    plot_area_focused_ = false;   // set again by draw_plot_area()
+    plot_area_focused_   = false;   // set again by draw_plot_area()
+    plot_area_on_screen_ = false;   // set again by draw_plot_area()
 
     if (shutdown_requested())
         return;
@@ -1819,6 +1821,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
     };
 
     const bool plot_area_open = ImGui::Begin("Plot Area", p_open, flags);
+    plot_area_on_screen_      = plot_figure_should_draw(true, plot_area_open);
     plot_area_focused_ =
         plot_area_open && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (plot_area_open)
@@ -2453,6 +2456,14 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     layout_manager_->clear_canvas_override();
             }
         }
+    }
+    else if (ros_canvas_host_)
+    {
+        // Collapsed or behind another dock tab: drop the cached canvas rect so nothing of the
+        // figure is placed over the tab in front.
+        static_cast<RosCanvasHost*>(ros_canvas_host_)->set_plot_canvas_rect({}, false);
+        if (layout_manager_)
+            layout_manager_->clear_canvas_override();
     }
     ImGui::End();
 #else

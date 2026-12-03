@@ -101,7 +101,7 @@ class SeriesTransform
 
     // Replace the whole series with `x` and `raw_y` (their common length),
     // presenting y through the current scale and offset.
-    void assign_data(spectra::LineSeries&  series,
+    void assign_data(spectra::LineSeries&    series,
                      std::span<const double> x,
                      std::span<const double> raw_y);
 

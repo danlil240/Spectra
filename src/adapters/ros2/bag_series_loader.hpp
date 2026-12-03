@@ -137,14 +137,14 @@ class BagSeriesLoader
 
     MessageIntrospector& intr_;
 
-    mutable std::mutex      mutex_;
-    std::condition_variable cv_;
-    std::deque<Job>         jobs_;
+    mutable std::mutex            mutex_;
+    std::condition_variable       cv_;
+    std::deque<Job>               jobs_;
     std::vector<BagSeriesResult>  results_;
     std::vector<BagSeriesRequest> log_;
-    std::thread             worker_;
-    bool                    busy_{false};
-    ReadHook                read_hook_;
+    std::thread                   worker_;
+    bool                          busy_{false};
+    ReadHook                      read_hook_;
 
     std::atomic<bool>     cancel_{false};
     std::atomic<uint64_t> messages_read_{0};

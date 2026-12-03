@@ -158,8 +158,7 @@ std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
         {
             if (!extra->series)
                 continue;
-            requests.push_back(
-                BagSeriesRequest{extra->topic, extra->field_path, se->time_source});
+            requests.push_back(BagSeriesRequest{extra->topic, extra->field_path, se->time_source});
         }
     }
     return requests;
@@ -214,7 +213,7 @@ void RosAppShell::step_bag(int steps)
 
 PlotXAxis RosAppShell::plot_x_axis(int slot) const
 {
-    PlotXAxis axis;
+    PlotXAxis   axis;
     const auto* se = subplot_mgr_ ? subplot_mgr_->slot_entry_pub(slot) : nullptr;
     if (!se || !se->axes)
         return axis;

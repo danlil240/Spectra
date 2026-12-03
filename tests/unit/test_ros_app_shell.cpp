@@ -1883,7 +1883,7 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
     // was shown on, which has its live subscription back.
     ASSERT_TRUE(shell.bridge_->start_spin());
     const int live_slot = shell.subplot_mgr_->add_row();
-    auto       live =
+    auto      live =
         shell.subplot_mgr_->add_plot(live_slot, "/wo33/live", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(live.valid());
 

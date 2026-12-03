@@ -616,7 +616,7 @@ bool RosAppShell::init(int argc, char** argv)
     bag_info_->set_title("Bag Info");
 
     bag_player_       = std::make_unique<BagPlayer>(*plot_mgr_, *intr_);
-    bag_display_sync_ = std::make_unique<BagDisplaySync>();
+    bag_display_sync_   = std::make_unique<BagDisplaySync>();
     bag_playback_panel_ = std::make_unique<BagPlaybackPanel>(bag_player_.get());
     bag_playback_panel_->set_title("Bag Playback");
 
@@ -3276,9 +3276,10 @@ void RosAppShell::bridge_imgui_to_input_handler()
         else if (slot > 0)
         {
             press_slot_ = slot;
-            if (bag_open && playhead_hit(plot_x_axis(slot),
-                                         bag_player_->playhead_sec(),
-                                         static_cast<double>(mx)))
+            if (bag_open
+                && playhead_hit(plot_x_axis(slot),
+                                bag_player_->playhead_sec(),
+                                static_cast<double>(mx)))
             {
                 // The press grabbed the playhead line: the drag scrubs, it does not pan.
                 playhead_scrub_slot_ = slot;

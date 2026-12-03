@@ -84,7 +84,7 @@ void BagSeriesLoader::request(const std::string& bag_path, std::vector<BagSeries
 
     try
     {
-        std::thread started(&BagSeriesLoader::run_worker, this);
+        std::thread                 started(&BagSeriesLoader::run_worker, this);
         std::lock_guard<std::mutex> lk(mutex_);
         worker_ = std::move(started);
     }
@@ -140,7 +140,7 @@ void BagSeriesLoader::wait_idle()
 std::vector<BagSeriesResult> BagSeriesLoader::take_results()
 {
     std::vector<BagSeriesResult> out;
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::lock_guard<std::mutex>  lk(mutex_);
     out.swap(results_);
     return out;
 }

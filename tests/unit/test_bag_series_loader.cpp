@@ -51,9 +51,9 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr int64_t kStartNs = 1000LL * 1000000000LL;
-constexpr int64_t kStepNs  = 100000000LL;   // 0.1 s
-constexpr size_t  kCount   = 50;
+constexpr int64_t kStartNs       = 1000LL * 1000000000LL;
+constexpr int64_t kStepNs        = 100000000LL;   // 0.1 s
+constexpr size_t  kCount         = 50;
 constexpr double  kStampShiftSec = 5.0;   // /p carries header stamps this far ahead
 
 template <typename MsgT>
@@ -112,7 +112,7 @@ std::string write_test_bag(const std::string& name)
             a.data = 0.5 * static_cast<double>(i);
             write_message(writer, "/a", t_ns, a);
 
-            const int64_t                     stamp_ns = t_ns + 5000000000LL;
+            const int64_t                    stamp_ns = t_ns + 5000000000LL;
             geometry_msgs::msg::PointStamped p;
             p.header.frame_id      = "map";
             p.header.stamp.sec     = static_cast<int32_t>(stamp_ns / 1000000000LL);
@@ -472,7 +472,7 @@ TEST_F(BagModeTest, LeavingBagModeEmptiesThePlotAndBringsTheScrollingWindowBack)
 
 TEST_F(BagModeLiveTest, ClosingTheBagReturnsThePlotToLiveData)
 {
-    SubplotManager mgr(bridge_, intr_, 1, 1);
+    SubplotManager      mgr(bridge_, intr_, 1, 1);
     const SubplotHandle h = mgr.add_plot(1, "/bagmode/live", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(h.valid());
     ASSERT_TRUE(mgr.slot_entry_pub(1)->subscriber != nullptr);

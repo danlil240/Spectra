@@ -615,7 +615,7 @@ bool RosAppShell::init(int argc, char** argv)
     bag_info_ = std::make_unique<BagInfoPanel>();
     bag_info_->set_title("Bag Info");
 
-    bag_player_       = std::make_unique<BagPlayer>(*plot_mgr_, *intr_);
+    bag_player_         = std::make_unique<BagPlayer>(*plot_mgr_, *intr_);
     bag_display_sync_   = std::make_unique<BagDisplaySync>();
     bag_playback_panel_ = std::make_unique<BagPlaybackPanel>(bag_player_.get());
     bag_playback_panel_->set_title("Bag Playback");

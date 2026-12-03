@@ -1,5 +1,7 @@
 #include "px4_app_shell.hpp"
 
+#include "px4_session.hpp"
+
 #include <spectra/axes.hpp>
 #include <spectra/chunked_series.hpp>
 #include <spectra/figure.hpp>
@@ -21,7 +23,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <exception>
+#include <memory>
 #include <cstring>
 #include <filesystem>
 #include <span>
@@ -77,7 +82,7 @@ struct GroupDef
     std::vector<FieldDef> fields;
 };
 
-// Minimum plot-area height per auto-plot row (see sync_auto_plot_figure).
+// Minimum plot-area height per auto-plot row (see sync_groups).
 constexpr float kAutoPlotMinSubplotHeight = 80.0f;
 
 // Time vectors are double so boot-time stamps keep their precision; the
@@ -187,6 +192,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
 {
     Px4AppConfig cfg;
     cfg.recent_files_path = Px4RecentFiles::default_path();
+    cfg.session_path      = Px4Session::default_path();
+    cfg.presets_dir       = Px4Session::default_presets_dir();
 
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"
@@ -195,7 +202,7 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
         "  --connect           Auto-connect to MAVLink on launch\n"
-        "  --window-s SEC      Time window for real-time plot (default 30)\n"
+        "  --window-s SEC      History window for real-time plots (default 60)\n"
         "  --chunked           Use chunked series (large logs, long live sessions)\n"
         "  --budget BYTES      Memory budget for chunked series (0 = unlimited)\n"
         "  --help              Show this help\n";
@@ -228,7 +235,8 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
         else if (arg == "--window-s" && i + 1 < argc)
         {
-            cfg.time_window_s = std::atof(argv[++i]);
+            cfg.time_window_s   = std::atof(argv[++i]);
+            cfg.window_from_cli = true;
         }
         else if (arg == "--chunked")
         {
@@ -317,12 +325,17 @@ bool Px4AppShell::init()
         recent_.load();
     recent_menu_dirty_ = true;
 
+    // Restore the last session (groups wait for the log; the CLI file, when
+    // given, replaces the session's file and takes the groups).
+    restore_session();
+
     // Open initial ULog file if specified.
     if (!cfg_.ulog_file.empty())
     {
-        if (!open_ulog(cfg_.ulog_file))
+        // Blocking: the log must be there before the first frame.
+        if (!open_ulog_blocking(cfg_.ulog_file))
         {
-            SPECTRA_LOG_ERROR("px4", "failed to open ULog: {}", reader_.last_error());
+            SPECTRA_LOG_ERROR("px4", "failed to open ULog: {}", last_load_error_);
         }
     }
 
@@ -367,6 +380,13 @@ void Px4AppShell::disconnect_live()
 
 void Px4AppShell::shutdown()
 {
+    // Clean exit: write the session once, before anything is torn down.
+    if (!session_exit_saved_)
+    {
+        session_exit_saved_ = true;
+        save_session();
+    }
+    cancel_load();
     bridge_.shutdown();
     reader_.close();
 }
@@ -424,7 +444,7 @@ bool Px4AppShell::process_pending_file_drop()
     pending_drop_path_.clear();
     const bool ok = open_ulog(path);
     if (ok)
-        SPECTRA_LOG_INFO("px4", "opened dropped ULog: {}", path);
+        SPECTRA_LOG_INFO("px4", "loading dropped ULog: {}", path);
     else
         SPECTRA_LOG_WARN("px4", "failed to open dropped ULog {}", path);
     return ok;
@@ -449,15 +469,17 @@ void Px4AppShell::process_pending_panels()
 void Px4AppShell::poll()
 {
     process_pending_file_drop();
+    poll_load_job();
     refresh_figure_targets();
+    restore_pending_live();
 
-    // Update live data if connected.
-    if (bridge_.is_receiving())
-        for (auto& fp : plots_)
-            fp->mgr.poll();
+    // Pull new live samples (a no-op without a bridge or new messages).
+    for (auto& fp : plots_)
+        fp->mgr.poll();
 
     sync_canvas_figure();
     refresh_recent_menu();
+    autosave_session();
 }
 
 // ---------------------------------------------------------------------------
@@ -474,8 +496,10 @@ void Px4AppShell::draw()
     // Rebuild File > Open Recent here, outside menu iteration: a menu click that
     // opens a file must not edit the item list it is being drawn from.
     refresh_recent_menu();
+    refresh_presets_menu();
     draw_frame();
     draw_field_drop_target();
+    draw_preset_popup();
 #endif
 }
 
@@ -590,32 +614,126 @@ bool Px4AppShell::open_ulog(const std::string& path)
         return false;
     }
 
-    refresh_figure_targets();
-    if (!reader_.open(path))
-    {
-        for (auto& fp : plots_)
+    // A newer open replaces the one in flight; the loaded log is untouched
+    // until the new one has parsed.
+    cancel_load();
+
+    auto job  = std::make_unique<LoadJob>();
+    job->path = path;
+    std::error_code ec;
+    const auto      file_size = std::filesystem::file_size(path, ec);
+    job->bytes_total.store(ec ? 0 : static_cast<uint64_t>(file_size), std::memory_order_relaxed);
+    job->reader.set_load_hooks(&job->bytes_parsed, &job->cancel);
+
+    LoadJob* raw = job.get();
+    raw->thread  = std::thread(
+        [raw]()
         {
-            fp->mgr.clear();
-            fp->auto_groups.clear();
-            fp->auto_active = false;
-            unlink_axes(*fp);
-        }
-        set_panel_visible("px4.ulog_file", true);
-        sync_canvas_figure(true);
-        const std::string reason = reader_.last_error();
-        toasts_->error("Could not open " + display_name(path) + ": " + reason);
-        last_open_error_.clear();
+            try
+            {
+                raw->ok = raw->reader.open(raw->path);
+                if (!raw->ok)
+                    raw->error = raw->reader.last_error();
+            }
+            catch (const std::exception& e)
+            {
+                raw->ok    = false;
+                raw->error = e.what();
+            }
+            catch (...)
+            {
+                raw->ok    = false;
+                raw->error = "unknown error while parsing";
+            }
+            raw->done.store(true, std::memory_order_release);
+        });
+    load_job_ = std::move(job);
+    return true;
+}
+
+bool Px4AppShell::open_ulog_blocking(const std::string& path)
+{
+    last_load_ok_ = false;
+    if (!open_ulog(path))
         return false;
+    load_job_->thread.join();
+    poll_load_job();
+    return last_load_ok_;
+}
+
+void Px4AppShell::cancel_load()
+{
+    if (!load_job_)
+        return;
+    load_job_->cancel.store(true, std::memory_order_relaxed);
+    if (load_job_->thread.joinable())
+        load_job_->thread.join();
+    load_job_.reset();
+}
+
+double Px4AppShell::load_progress() const
+{
+    if (!load_job_)
+        return 0.0;
+    const uint64_t total = load_job_->bytes_total.load(std::memory_order_relaxed);
+    if (total == 0)
+        return 0.0;
+    const uint64_t parsed = load_job_->bytes_parsed.load(std::memory_order_relaxed);
+    return std::min(1.0, static_cast<double>(parsed) / static_cast<double>(total));
+}
+
+std::string Px4AppShell::load_status_text() const
+{
+    if (!load_job_)
+        return {};
+    return "Loading " + display_name(load_job_->path) + " "
+           + std::to_string(static_cast<int>(load_progress() * 100.0)) + " %";
+}
+
+void Px4AppShell::poll_load_job()
+{
+    if (!load_job_ || !load_job_->done.load(std::memory_order_acquire))
+        return;
+    // Take the job out first: the swap below runs UI code that may start
+    // another open.
+    std::unique_ptr<LoadJob> job = std::move(load_job_);
+    if (job->thread.joinable())
+        job->thread.join();
+    finish_load(*job);
+}
+
+void Px4AppShell::finish_load(LoadJob& job)
+{
+    const std::string& path = job.path;
+    refresh_figure_targets();
+
+    if (!job.ok)
+    {
+        // The log that was open stays loaded.
+        last_load_ok_    = false;
+        last_load_error_ = job.error;
+        set_panel_visible("px4.ulog_file", true);
+        toasts_->error("Could not open " + display_name(path) + ": " + job.error);
+        last_open_error_.clear();
+        return;
     }
+
+    // Swap on the UI thread: the old content is destroyed here, and every
+    // plot manager is re-pointed at the new one before anything reads it.
+    const uint64_t old_generation = reader_.generation();
+    reader_                       = std::move(job.reader);
+    reader_.ensure_generation_above(old_generation);
+    last_load_ok_ = true;
+    last_load_error_.clear();
 
     for (auto& fp : plots_)
     {
         fp->mgr.load_ulog(reader_);
-        // Auto-plots in the other figures keep their layout but show the new
-        // log's samples; fields the new log lacks are dropped.
-        if (fp->auto_active)
+        // Every figure keeps its groups but shows the new log's samples;
+        // fields the new log lacks are dropped.
+        if (!fp->groups.empty() || fp->mgr.field_count() > 0)
         {
-            reload_auto_groups(*fp);
+            reload_groups(*fp);
             sync_figure(*fp, true);
         }
     }
@@ -625,27 +743,42 @@ bool Px4AppShell::open_ulog(const std::string& path)
                      + " topics, " + std::to_string(reader_.dropouts().size()) + " dropouts");
     recent_.push(path);
     recent_menu_dirty_ = true;
+    last_file_         = path;
 
-    // Automatically generate flight-review-style plots on file open (in the
-    // figure the user is looking at; other figures keep their fields, now
-    // showing the new log's data).
-    auto_plot_ulog();
+    // A restored session layout goes into the active figure now that the log
+    // is here, and replaces the automatic auto-plot.
+    adopt_manager_fields(active_plots());
+    if (pending_layout_)
+    {
+        const std::vector<SubplotGroup> layout = std::move(*pending_layout_);
+        pending_layout_.reset();
+        report_layout(apply_groups(layout));
+        // Nothing of it exists in this log: show the usual auto-plot instead
+        // of an empty canvas.
+        if (active_plots().groups.empty() && pending_live_.empty())
+            auto_plot_ulog();
+        return;
+    }
 
-    return true;
+    // Generate flight-review-style plots on file open, but only into a figure
+    // the user has not plotted anything in (other figures keep their groups,
+    // now showing the new log's data).
+    if (active_plots().groups.empty())
+        auto_plot_ulog();
 }
 
 bool Px4AppShell::open_recent(const std::string& path)
 {
-    if (open_ulog(path))
-        return true;
-
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec))
+    const bool      exists = std::filesystem::exists(path, ec);
+    if (!exists)
     {
         recent_.remove(path);
         recent_menu_dirty_ = true;
     }
-    return false;
+    // A missing file still goes through the load so the user sees the error.
+    const bool started = open_ulog(path);
+    return exists && started;
 }
 
 void Px4AppShell::clear_recent_files()
@@ -671,10 +804,9 @@ void Px4AppShell::auto_plot_ulog()
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
 
-    // Clear existing state.
-    fp.auto_groups.clear();
-    fp.mgr.clear();
-    fp.mgr.load_ulog(reader_);
+    if (!fp.mgr.has_ulog_data())
+        fp.mgr.load_ulog(reader_);
+    adopt_manager_fields(fp);   // fields added by hand count as plotted
 
     const auto topics       = fp.mgr.available_topics();
     auto       topic_exists = [&](const char* t)
@@ -682,7 +814,7 @@ void Px4AppShell::auto_plot_ulog()
 
     for (const auto& gdef : k_auto_plot_groups)
     {
-        AutoPlotGroup group;
+        SubplotGroup group;
         group.title  = gdef.title;
         group.ylabel = gdef.ylabel;
 
@@ -690,6 +822,14 @@ void Px4AppShell::auto_plot_ulog()
         {
             if (!topic_exists(fdef.topic))
                 continue;
+
+            AutoPlotField apf;
+            apf.topic     = fdef.topic;
+            apf.field     = fdef.field;
+            apf.array_idx = fdef.array_idx;
+            apf.multi_id  = fdef.multi_id;
+            if (has_key(fp, apf.key()))
+                continue;   // already plotted, by hand or by an earlier Auto Plot
 
             // Extract the field; skip it when the log does not have it.
             std::vector<double> times;
@@ -702,11 +842,6 @@ void Px4AppShell::auto_plot_ulog()
                                            values))
                 continue;
 
-            AutoPlotField apf;
-            apf.topic     = fdef.topic;
-            apf.field     = fdef.field;
-            apf.array_idx = fdef.array_idx;
-            apf.multi_id  = fdef.multi_id;
             apf.label =
                 fdef.label_override
                     ? fdef.label_override
@@ -724,22 +859,26 @@ void Px4AppShell::auto_plot_ulog()
         }
 
         if (!group.fields.empty())
-            fp.auto_groups.push_back(std::move(group));
+            fp.groups.push_back(std::move(group));
     }
 
-    fp.auto_active = !fp.auto_groups.empty();
     sync_figure(fp, true);
 }
 
-// Re-extract every auto-plot field from the open log, dropping fields (and
-// then groups) the log doesn't have.
-void Px4AppShell::reload_auto_groups(FigurePlots& fp)
+// Re-extract every group field from the open log, dropping fields (and then
+// groups) the log doesn't have.  Live fields keep following the plot manager.
+void Px4AppShell::reload_groups(FigurePlots& fp)
 {
-    for (auto& group : fp.auto_groups)
+    for (auto& group : fp.groups)
     {
         std::vector<AutoPlotField> kept;
         for (auto& apf : group.fields)
         {
+            if (apf.live)
+            {
+                kept.push_back(std::move(apf));
+                continue;
+            }
             std::vector<double> times;
             std::vector<float>  values;
             if (!fp.mgr.extract_ulog_field(apf.topic,
@@ -755,10 +894,416 @@ void Px4AppShell::reload_auto_groups(FigurePlots& fp)
             apf.values = std::move(values);
             kept.push_back(std::move(apf));
         }
+        if (kept.size() != group.fields.size())
+            group.style_dirty = true;
         group.fields = std::move(kept);
     }
-    std::erase_if(fp.auto_groups, [](const AutoPlotGroup& g) { return g.fields.empty(); });
-    fp.auto_active = !fp.auto_groups.empty();
+    std::erase_if(fp.groups, [](const SubplotGroup& g) { return g.fields.empty(); });
+
+    // Manager fields the new log cannot supply would come back as empty plots.
+    for (size_t i = fp.mgr.field_count(); i-- > 0;)
+    {
+        const PlotField& pf = fp.mgr.fields()[i];
+        if (!is_live_field(pf) && pf.times.empty())
+            fp.mgr.remove_field(i);
+    }
+}
+
+bool Px4AppShell::is_live_field(const PlotField& pf) const
+{
+    // A field whose topic the open log does not hold can only be a live channel.
+    return !reader_.is_open() || !reader_.data_for(pf.topic, pf.multi_id);
+}
+
+bool Px4AppShell::has_key(const FigurePlots& fp, const SeriesKey& key)
+{
+    for (const auto& group : fp.groups)
+        for (const auto& f : group.fields)
+            if (f.key() == key)
+                return true;
+    return false;
+}
+
+void Px4AppShell::adopt_manager_fields(FigurePlots& fp)
+{
+    for (const auto& pf : fp.mgr.fields())
+    {
+        const SeriesKey key{pf.topic, pf.field, pf.array_idx, pf.multi_id};
+        if (has_key(fp, key))
+            continue;
+        const bool live = is_live_field(pf);
+        if (!live && pf.times.empty())
+            continue;
+
+        AutoPlotField f;
+        f.topic     = pf.topic;
+        f.field     = pf.field;
+        f.array_idx = pf.array_idx;
+        f.multi_id  = pf.multi_id;
+        f.label     = pf.label;
+        f.live      = live;
+        if (!live)
+        {
+            f.times  = pf.times;
+            f.values = pf.values;
+        }
+
+        SubplotGroup group;
+        group.title  = pf.label;
+        group.ylabel = "value";
+        group.fields.push_back(std::move(f));
+        fp.groups.push_back(std::move(group));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Session and layout presets
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// A field as the session stores it: keys, label, scale; no samples.
+AutoPlotField key_only(const AutoPlotField& f)
+{
+    AutoPlotField out;
+    out.topic     = f.topic;
+    out.field     = f.field;
+    out.array_idx = f.array_idx;
+    out.multi_id  = f.multi_id;
+    out.label     = f.label;
+    out.scale     = f.scale;
+    out.live      = f.live;
+    return out;
+}
+
+// True when some field of `groups` is read from a log (not from MAVLink).
+bool has_log_fields(const std::vector<SubplotGroup>& groups)
+{
+    return std::any_of(groups.begin(),
+                       groups.end(),
+                       [](const SubplotGroup& g)
+                       {
+                           return std::any_of(g.fields.begin(),
+                                              g.fields.end(),
+                                              [](const AutoPlotField& f) { return !f.live; });
+                       });
+}
+
+}   // namespace
+
+Px4Session Px4AppShell::capture_session() const
+{
+    Px4Session s;
+    s.last_file        = last_file_;
+    s.link_x           = link_x_;
+    s.history_window_s = cfg_.time_window_s;
+    for (const auto& g : active_plots().groups)
+    {
+        SubplotGroup out;
+        out.title  = g.title;
+        out.ylabel = g.ylabel;
+        for (const auto& f : g.fields)
+            out.fields.push_back(key_only(f));
+        s.groups.push_back(std::move(out));
+    }
+    // Live fields still waiting for a bridge stay in the session.
+    for (const auto& g : pending_live_)
+        s.groups.push_back(g);
+    return s;
+}
+
+std::string Px4AppShell::session_signature() const
+{
+    std::string sig = std::string(link_x_ ? "x" : "-") + "|" + std::to_string(cfg_.time_window_s)
+                      + "|" + last_file_;
+    for (const auto& g : active_plots().groups)
+    {
+        sig += "\n" + g.title + "\t" + g.ylabel;
+        for (const auto& f : g.fields)
+            sig += "\n" + f.topic + "/" + std::to_string(f.multi_id) + "/" + f.key().path() + "/"
+                   + f.label + "/" + std::to_string(f.scale) + (f.live ? "/L" : "");
+    }
+    return sig;
+}
+
+bool Px4AppShell::save_session()
+{
+    if (cfg_.session_path.empty())
+        return false;
+    if (pending_layout_)
+    {
+        // The restored layout has not been applied yet; the file still holds it.
+        last_session_error_ = "session restore pending";
+        return false;
+    }
+    std::string err;
+    const bool  ok      = capture_session().save(cfg_.session_path, err);
+    last_session_error_ = ok ? std::string() : err;
+    if (!ok)
+        SPECTRA_LOG_WARN("px4", "could not save session: {}", err);
+    session_sig_   = session_signature();
+    last_autosave_ = std::chrono::steady_clock::now();
+    return ok;
+}
+
+void Px4AppShell::autosave_session()
+{
+    if (cfg_.session_path.empty() || pending_layout_)
+        return;
+    if (session_signature() == session_sig_)
+        return;
+    const std::chrono::duration<double> since = std::chrono::steady_clock::now() - last_autosave_;
+    if (since.count() < autosave_interval_s_)
+        return;   // changed again soon after a save: the next poll after the interval writes it
+    save_session();
+}
+
+bool Px4AppShell::restore_session()
+{
+    session_sig_ = session_signature();
+    if (cfg_.session_path.empty())
+        return false;
+    std::error_code ec;
+    if (!std::filesystem::exists(cfg_.session_path, ec))
+        return false;   // first launch
+
+    Px4Session  s;
+    std::string err;
+    if (!s.load(cfg_.session_path, err))
+    {
+        last_session_error_ = err;
+        SPECTRA_LOG_WARN("px4", "session ignored: {}", err);
+        toasts_->warning("Session not restored", err);
+        return false;
+    }
+    last_session_error_.clear();
+
+    link_x_ = s.link_x;
+    if (!cfg_.window_from_cli)
+    {
+        cfg_.time_window_s = s.history_window_s;
+        for (auto& fp : plots_)
+            fp->mgr.set_time_window(cfg_.time_window_s);
+    }
+    if (!s.groups.empty())
+    {
+        // A layout of log fields waits for its log; one of live fields only
+        // needs a bridge, which restore_pending_live() waits for.
+        if (has_log_fields(s.groups))
+            pending_layout_ = std::move(s.groups);
+        else
+            apply_groups(s.groups);
+    }
+
+    // The log of the last session comes back only when it is still there; a
+    // file given on the command line replaces it (and gets the groups).
+    if (cfg_.ulog_file.empty() && !s.last_file.empty() && std::filesystem::exists(s.last_file, ec))
+        open_ulog(s.last_file);
+
+    session_sig_ = session_signature();
+    return true;
+}
+
+void Px4AppShell::report_layout(const LayoutResult& r)
+{
+    last_layout_ = r;
+    if (r.missing > 0)
+        toasts_->warning(std::to_string(r.missing) + " of " + std::to_string(r.total)
+                         + " signals not in this log");
+}
+
+Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGroup>& groups)
+{
+    LayoutResult result;
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+
+    // Start from an empty figure, as Close All Plots does.
+    fp.groups.clear();
+    unlink_axes(fp);
+    fp.mgr.clear();
+    if (reader_.is_open())
+        fp.mgr.load_ulog(reader_);
+    pending_live_.clear();
+
+    for (const auto& src : groups)
+    {
+        SubplotGroup group;
+        group.title  = src.title;
+        group.ylabel = src.ylabel;
+        SubplotGroup live_group;
+        live_group.title  = src.title;
+        live_group.ylabel = src.ylabel;
+
+        for (const auto& f : src.fields)
+        {
+            AutoPlotField apf = key_only(f);
+            if (apf.live)
+            {
+                apf.multi_id = 0;   // MAVLink channels have no instances
+                live_group.fields.push_back(std::move(apf));
+                continue;
+            }
+            ++result.total;
+            const SeriesKey key = apf.key();
+            const bool      duplicate =
+                has_key(fp, key)
+                || std::any_of(group.fields.begin(),
+                               group.fields.end(),
+                               [&](const AutoPlotField& g) { return g.key() == key; });
+            if (duplicate)
+            {
+                --result.total;
+                continue;
+            }
+            std::vector<double> times;
+            std::vector<float>  values;
+            if (!fp.mgr.extract_ulog_field(apf.topic,
+                                           apf.field,
+                                           apf.array_idx,
+                                           apf.multi_id,
+                                           times,
+                                           values)
+                || times.empty())
+            {
+                ++result.missing;
+                continue;
+            }
+            scale_values(values, apf.scale);
+            apf.times  = std::move(times);
+            apf.values = std::move(values);
+            group.fields.push_back(std::move(apf));
+            ++result.applied;
+        }
+        if (!group.fields.empty())
+            fp.groups.push_back(std::move(group));
+        if (!live_group.fields.empty())
+            pending_live_.push_back(std::move(live_group));
+    }
+
+    restore_pending_live();
+    sync_figure(fp, true);
+    return result;
+}
+
+// Live fields of a restored layout are added once there is a bridge to feed
+// them; until then they wait (and stay in the saved session).
+void Px4AppShell::restore_pending_live()
+{
+    if (pending_live_.empty() || !bridge_.is_connected())
+        return;
+    FigurePlots& fp = active_plots();
+    for (auto& src : pending_live_)
+    {
+        SubplotGroup group;
+        group.title  = src.title;
+        group.ylabel = src.ylabel;
+        for (auto& f : src.fields)
+        {
+            if (has_key(fp, f.key()))
+                continue;
+            fp.mgr.add_live_field(f.topic, f.key().path());
+            group.fields.push_back(std::move(f));
+        }
+        if (!group.fields.empty())
+            fp.groups.push_back(std::move(group));
+    }
+    pending_live_.clear();
+    sync_figure(fp, true);
+}
+
+std::string Px4AppShell::sanitize_preset_name(const std::string& name)
+{
+    std::string out;
+    for (const char ch : name)
+    {
+        const auto c = static_cast<unsigned char>(ch);
+        if (std::isalnum(c) || c >= 0x80 || c == ' ' || c == '-' || c == '_' || c == '.')
+            out += ch;
+        else if (c >= 0x20)
+            out += '_';
+    }
+    const auto keep = [](char c) { return c != ' ' && c != '.'; };
+    const auto b    = std::find_if(out.begin(), out.end(), keep);
+    const auto e    = std::find_if(out.rbegin(), out.rend(), keep).base();
+    if (b >= e)
+        return {};
+    out = std::string(b, e);
+    if (out.size() > 64)
+        out.resize(64);
+    return out;
+}
+
+bool Px4AppShell::save_preset(const std::string& name)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(name);
+    if (clean.empty())
+    {
+        toasts_->warning("Enter a name for the preset");
+        return false;
+    }
+    Px4Session s = capture_session();
+    if (s.groups.empty())
+    {
+        toasts_->warning("Nothing to save", "Plot something first.");
+        return false;
+    }
+    s.last_file.clear();   // a preset is a layout, not a log
+
+    std::string err;
+    const auto  path = std::filesystem::path(cfg_.presets_dir) / (clean + ".json");
+    if (!s.save(path.string(), err))
+    {
+        toasts_->error("Could not save preset " + clean, err);
+        return false;
+    }
+    presets_menu_dirty_ = true;
+    toasts_->success("Saved preset " + clean);
+    return true;
+}
+
+bool Px4AppShell::apply_preset(const std::string& name)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(name);
+    const auto        path  = std::filesystem::path(cfg_.presets_dir) / (clean + ".json");
+    Px4Session        s;
+    std::string       err;
+    if (clean.empty() || !s.load(path.string(), err))
+    {
+        toasts_->error("Could not load preset " + name, err);
+        return false;
+    }
+    if (has_log_fields(s.groups) && !reader_.is_open())
+    {
+        toasts_->warning("Open a ULog first", "Preset " + clean + " plots fields of a log.");
+        return false;
+    }
+    pending_layout_.reset();   // a preset the user picked beats a layout still waiting
+    set_link_x(s.link_x);
+    report_layout(apply_groups(s.groups));
+    return true;
+}
+
+std::vector<std::string> Px4AppShell::list_presets() const
+{
+    std::vector<std::string> names;
+    if (cfg_.presets_dir.empty())
+        return names;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(cfg_.presets_dir, ec), end; !ec && it != end;
+         it.increment(ec))
+    {
+        const auto& p = it->path();
+        if (p.extension() == ".json" && it->is_regular_file(ec))
+            names.push_back(p.stem().string());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 // ---------------------------------------------------------------------------
@@ -769,8 +1314,7 @@ void Px4AppShell::close_all_plots()
 {
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
-    fp.auto_groups.clear();
-    fp.auto_active = false;
+    fp.groups.clear();
     unlink_axes(fp);
     fp.mgr.clear();
     if (reader_.is_open())
@@ -785,7 +1329,7 @@ bool Px4AppShell::empty_state_visible() const
     return std::none_of(plots_.begin(),
                         plots_.end(),
                         [](const auto& fp)
-                        { return fp->auto_active || fp->mgr.field_count() > 0; });
+                        { return !fp->groups.empty() || fp->mgr.field_count() > 0; });
 }
 
 // ---------------------------------------------------------------------------
@@ -870,36 +1414,44 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         return false;
     }
 
-    if (fp->auto_active)
+    if (!payload.live && !reader_.data_for(topic, payload.multi_id))
     {
-        // Auto-plot figure: the field joins the subplot it was dropped on.
-        if (payload.live || fp->auto_groups.empty())
+        toasts_->warning("Topic not in the open log", topic);
+        return false;
+    }
+
+    // The fields this drop adds; one that is already plotted is not added twice.
+    std::vector<AutoPlotField> fresh;
+    bool                       already_plotted = false;
+    for (const auto& k : keys)
+    {
+        AutoPlotField apf;
+        apf.topic     = topic;
+        apf.field     = k.name;
+        apf.array_idx = k.array_idx;
+        apf.multi_id  = payload.multi_id;
+        apf.live      = payload.live;
+        apf.label     = topic + "." + k.name
+                    + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : "");
+        if (has_key(*fp, apf.key()))
         {
-            toasts_->warning("Cannot add live fields here",
-                             "Auto-plot figures show the open ULog only; use Close All Plots "
-                             "first to plot live data.");
-            return false;
+            already_plotted = true;
+            continue;
         }
-        const size_t gi =
-            axes_index >= 0 && static_cast<size_t>(axes_index) < fp->auto_groups.size()
-                ? static_cast<size_t>(axes_index)
-                : 0;
-        if (!reader_.data_for(topic, payload.multi_id))
+        if (payload.live)
         {
-            toasts_->warning("Topic not in the open log", topic);
-            return false;
+            // Live samples arrive through the plot manager.
+            const auto& mf    = fp->mgr.fields();
+            const bool  known = std::any_of(
+                mf.begin(),
+                mf.end(),
+                [&](const PlotField& pf)
+                { return SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == apf.key(); });
+            if (!known)
+                fp->mgr.add_live_field(topic, k.name);
         }
-        auto& group = fp->auto_groups[gi];
-        bool  added = false;
-        for (const auto& k : keys)
+        else
         {
-            AutoPlotField apf;
-            apf.topic     = topic;
-            apf.field     = k.name;
-            apf.array_idx = k.array_idx;
-            apf.multi_id  = payload.multi_id;
-            apf.label     = topic + "." + k.name
-                        + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : "");
             std::vector<double> times;
             std::vector<float>  values;
             if (!fp->mgr.extract_ulog_field(topic,
@@ -912,22 +1464,34 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
                 continue;
             apf.times  = std::move(times);
             apf.values = std::move(values);
-            group.fields.push_back(std::move(apf));
-            added = true;
         }
-        if (added)
-            sync_figure(*fp, true);
+        fresh.push_back(std::move(apf));
+    }
+    if (fresh.empty())
+    {
+        if (already_plotted)
+            toasts_->warning("Already plotted", topic + " is already in this figure.");
         else
             toasts_->warning("Nothing to plot", topic + " has no plottable samples in this log.");
-        return added;
+        return false;
     }
 
-    for (const auto& k : keys)
+    if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size())
     {
-        if (payload.live)
-            fp->mgr.add_live_field(topic, k.name);
-        else
-            fp->mgr.add_field(topic, k.name, k.array_idx, payload.multi_id);
+        // Dropped on a subplot: the fields join its group.
+        auto& group = fp->groups[static_cast<size_t>(axes_index)];
+        for (auto& f : fresh)
+            group.fields.push_back(std::move(f));
+        group.style_dirty = true;
+    }
+    else
+    {
+        // A double-click or a drop on empty canvas: a new subplot at the bottom.
+        SubplotGroup group;
+        group.title  = fresh.size() == 1 ? fresh.front().label : topic;
+        group.ylabel = fresh.size() == 1 ? fresh.front().label : "value";
+        group.fields = std::move(fresh);
+        fp->groups.push_back(std::move(group));
     }
     sync_figure(*fp, true);
     return true;
@@ -1024,7 +1588,7 @@ void Px4AppShell::sync_figure(FigurePlots& fp, bool force)
     if (!fig)
         return;
 
-    if (!fp.primary && !fp.auto_active && fp.mgr.field_count() == 0
+    if (!fp.primary && fp.groups.empty() && fp.mgr.field_count() == 0
         && fp.last_revision == static_cast<uint64_t>(-1))
         return;   // a new figure keeps its own (empty) axes until something is plotted
 
@@ -1041,10 +1605,8 @@ void Px4AppShell::sync_figure(FigurePlots& fp, bool force)
         return;
     }
 
-    if (fp.auto_active)
-        sync_auto_plot_figure(fp);
-    else
-        sync_manual_plot_figure(fp, force);
+    adopt_manager_fields(fp);
+    sync_groups(fp, force);
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,7 +1626,7 @@ void Px4AppShell::unlink_axes(FigurePlots& fp)
 void Px4AppShell::apply_axis_links(FigurePlots& fp)
 {
     unlink_axes(fp);
-    if (!link_x_ || !fp.auto_active || !fp.figure || fp.figure->axes_mut().size() < 2)
+    if (!link_x_ || fp.groups.empty() || !fp.figure || fp.figure->axes_mut().size() < 2)
         return;
     const auto id = link_mgr_->create_group("px4 time", spectra::LinkAxis::X);
     for (auto& ax : fp.figure->axes_mut())
@@ -1095,6 +1657,13 @@ void Px4AppShell::set_axis_link_manager(spectra::AxisLinkManager* mgr)
         apply_axis_links(*fp);
 }
 
+void Px4AppShell::set_follow_live(bool on)
+{
+    follow_live_ = on;
+    for (auto& fp : plots_)
+        fp->follow_valid = false;   // re-applied on the next sync
+}
+
 void Px4AppShell::set_link_x(bool on)
 {
     link_x_ = on;
@@ -1114,7 +1683,9 @@ void Px4AppShell::rebuild_figure_axes(FigurePlots& fp, int rows, int cols)
     // Drop the axes vector and reset the grid.
     fig->axes_mut().clear();
     fig->set_grid(rows, cols);
-    fp.last_revision = static_cast<uint64_t>(-1);
+    fp.owned.clear();   // the series went with the axes
+    fp.placeholder_styled = false;
+    fp.last_revision      = static_cast<uint64_t>(-1);
 }
 
 std::pair<int, int> Px4AppShell::auto_plot_grid(int num_groups)
@@ -1130,36 +1701,141 @@ std::pair<int, int> Px4AppShell::auto_plot_grid(int num_groups)
 }
 
 // ---------------------------------------------------------------------------
-// sync_auto_plot_figure — multi-subplot layout for auto-plot mode.
+// sync_groups — one subplot per group; series are created, updated and removed
+// only through the ownership list, so a series the user (or a transform) added
+// to an axes is never touched.
 // ---------------------------------------------------------------------------
 
-void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
+namespace
+{
+
+bool axes_hold(const spectra::Axes& ax, const spectra::Series* s)
+{
+    for (const auto& sp : ax.series())
+        if (sp.get() == s)
+            return true;
+    return false;
+}
+
+bool figure_holds(const spectra::Figure& fig, const spectra::Series* s)
+{
+    for (const auto& axp : fig.axes())
+        if (axp && axes_hold(*axp, s))
+            return true;
+    return false;
+}
+
+// Removes `s` from whichever axes of `fig` holds it (no-op when none does).
+void remove_series_anywhere(spectra::Figure& fig, const spectra::Series* s)
+{
+    for (auto& axp : fig.axes_mut())
+    {
+        if (!axp)
+            continue;
+        const auto& sv = axp->series();
+        for (size_t j = 0; j < sv.size(); ++j)
+            if (sv[j].get() == s)
+            {
+                axp->remove_series(j);
+                return;
+            }
+    }
+}
+
+}   // namespace
+
+void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 {
     spectra::Figure* fig = fp.figure;
     if (!fig)
         return;
 
-    const uint64_t revision     = fp.mgr.revision();
-    const bool     data_changed = (revision != fp.last_revision);
+    auto& axes_vec = fig->axes_mut();
 
-    const int n = static_cast<int>(fp.auto_groups.size());
-    if (n == 0)
+    // Drop the series of fields that are no longer in any group.
+    for (size_t i = fp.owned.size(); i-- > 0;)
     {
-        rebuild_figure_axes(fp, 1, 1);
-        auto& ax = fig->subplot(1, 1, 1);
-        ax.title("PX4 ULog — no data");
-        ax.xlabel("time (s)");
-        fig->legend().visible = false;
-        fp.last_revision      = revision;
-        return;
+        if (has_key(fp, fp.owned[i].key))
+            continue;
+        remove_series_anywhere(*fig, fp.owned[i].series);
+        fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
     }
 
-    // Ensure the axes vector is properly sized for the current group count.
-    const auto [rows, cols] = auto_plot_grid(n);
-    if (fig->grid_rows() != rows || fig->grid_cols() != cols
-        || static_cast<int>(fig->axes().size()) != n)
+    // A series the user removed (axes context menu, inspector) is gone from
+    // every axes: forget its field instead of re-creating it.  A group left
+    // without fields goes together with its subplot.  The series pointer is
+    // only compared here, never dereferenced.
+    bool user_removed = false;
+    for (size_t i = fp.owned.size(); i-- > 0;)
     {
-        rebuild_figure_axes(fp, rows, cols);
+        const OwnedSeries gone = fp.owned[i];
+        if (figure_holds(*fig, gone.series))
+            continue;
+        user_removed = true;
+        fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
+        for (auto& group : fp.groups)
+        {
+            const size_t before = group.fields.size();
+            std::erase_if(group.fields,
+                          [&](const AutoPlotField& f) { return f.key() == gone.key; });
+            if (group.fields.size() != before)
+                group.style_dirty = true;
+        }
+        for (size_t k = fp.mgr.field_count(); k-- > 0;)
+        {
+            const PlotField& pf = fp.mgr.fields()[k];
+            if (SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == gone.key)
+                fp.mgr.remove_field(k);
+        }
+    }
+    if (user_removed)
+    {
+        for (size_t g = fp.groups.size(); g-- > 0;)
+        {
+            if (!fp.groups[g].fields.empty())
+                continue;
+            if (g < axes_vec.size() && axes_vec[g])
+            {
+                unlink_axes(fp);
+                const spectra::Axes& dead = *axes_vec[g];
+                std::erase_if(fp.owned,
+                              [&](const OwnedSeries& o) { return axes_hold(dead, o.series); });
+                axes_vec[g]->clear_series();   // deferred GPU cleanup
+                axes_vec.erase(axes_vec.begin() + static_cast<ptrdiff_t>(g));
+            }
+            fp.groups.erase(fp.groups.begin() + static_cast<ptrdiff_t>(g));
+        }
+    }
+
+    const uint64_t revision = fp.mgr.revision();
+    const size_t   n        = fp.groups.size();
+
+    // Grid: keep existing axes (and any foreign series on them); only add or
+    // trim at the end.
+    const auto [rows, cols] =
+        n == 0 ? std::pair<int, int>{1, 1} : auto_plot_grid(static_cast<int>(n));
+    const size_t want_axes = std::max<size_t>(n, 1);
+    bool         complete  = axes_vec.size() == want_axes;
+    for (size_t i = 0; complete && i < axes_vec.size(); ++i)
+        complete = axes_vec[i] != nullptr;
+    if (fig->grid_rows() != rows || fig->grid_cols() != cols || !complete)
+    {
+        unlink_axes(fp);
+        while (axes_vec.size() > want_axes)
+        {
+            const size_t last = axes_vec.size() - 1;
+            if (axes_vec[last])
+            {
+                const spectra::Axes& gone = *axes_vec[last];
+                std::erase_if(fp.owned,
+                              [&](const OwnedSeries& o) { return axes_hold(gone, o.series); });
+                axes_vec[last]->clear_series();   // deferred GPU cleanup
+            }
+            axes_vec.pop_back();
+        }
+        fig->set_grid(rows, cols);
+        for (size_t i = 0; i < want_axes; ++i)
+            fig->subplot(rows, cols, static_cast<int>(i) + 1);
         // The default 150 px minimum per row makes three rows of plots (plus
         // title / tick margins) taller than a typical canvas; let the grid
         // shrink to the canvas instead of overflowing it.
@@ -1167,186 +1843,204 @@ void Px4AppShell::sync_auto_plot_figure(FigurePlots& fp)
             std::min(fig->style().min_subplot_height, kAutoPlotMinSubplotHeight);
     }
 
-    for (int i = 0; i < n; ++i)
+    if (n == 0)
     {
-        const auto& group = fp.auto_groups[static_cast<size_t>(i)];
-        auto&       ax    = fig->subplot(rows, cols, i + 1);
-
-        ax.title(group.title);
-        ax.xlabel("time (s)");
-        ax.ylabel(group.ylabel);
-        ax.grid(true);
-        ax.show_border(true);
-
-        // Rebuild series for this subplot if count changed.
-        const bool needs_rebuild = ax.series().size() != group.fields.size();
-
-        if (needs_rebuild)
+        auto& ax = *axes_vec[0];
+        if (!fp.placeholder_styled)
         {
-            ax.clear_series();
-            for (const auto& f : group.fields)
+            ax.title(reader_.is_open() ? "PX4 ULog — no data" : "PX4");
+            ax.xlabel("time (s)");
+            ax.ylabel("");
+            fp.placeholder_styled = true;
+        }
+        fig->legend().visible = false;
+        fp.last_revision      = revision;
+        return;
+    }
+    fp.placeholder_styled = false;
+
+    // Axes that show a live series.  If the user moved one of them since the
+    // follow logic last set its X range, follow-live switches itself off.
+    std::vector<char> axes_live(n, 0);
+    for (size_t i = 0; i < n; ++i)
+        for (const auto& f : fp.groups[i].fields)
+        {
+            if (!f.live)
+                continue;
+            const SeriesKey key = f.key();
+            const auto      it  = std::find_if(fp.owned.begin(),
+                                         fp.owned.end(),
+                                         [&](const OwnedSeries& o) { return o.key == key; });
+            if (it != fp.owned.end() && it->series && axes_hold(*axes_vec[i], it->series))
+                axes_live[i] = 1;
+        }
+    if (follow_live_ && fp.follow_valid)
+    {
+        const auto same = [](double a, double b)
+        { return std::abs(a - b) <= 1e-6 * std::max(1.0, std::abs(b)); };
+        for (size_t i = 0; i < n && follow_live_; ++i)
+        {
+            if (!axes_live[i])
+                continue;
+            const spectra::AxisLimits xl = axes_vec[i]->x_limits();
+            if (!same(xl.min, fp.follow_lo) || !same(xl.max, fp.follow_hi))
+                follow_live_ = false;
+        }
+    }
+    bool live_changed = false;   // a live series got new points or was (re)built
+
+    for (size_t i = 0; i < n; ++i)
+    {
+        auto& group = fp.groups[i];
+        auto& ax    = *axes_vec[i];
+
+        if (group.style_dirty || group.styled_axes != &ax)
+        {
+            ax.title(group.title);
+            ax.xlabel("time (s)");
+            ax.ylabel(group.ylabel);
+            ax.grid(true);
+            ax.show_border(true);
+            group.style_dirty = false;
+            group.styled_axes = &ax;
+        }
+
+        bool changed = false;
+        for (auto& f : group.fields)
+        {
+            const SeriesKey  key = f.key();
+            auto             it  = std::find_if(fp.owned.begin(),
+                                   fp.owned.end(),
+                                   [&](const OwnedSeries& o) { return o.key == key; });
+            spectra::Series* s   = it != fp.owned.end() ? it->series : nullptr;
+            if (s && !axes_hold(ax, s))
             {
+                remove_series_anywhere(*fig, s);   // moved to another subplot, or gone
+                s = nullptr;
+            }
+
+            // Live samples come from the plot manager (appended below); logged
+            // ones are fixed until the log is reloaded (force).
+            const PlotField* live_src = nullptr;
+            size_t           live_idx = 0;
+            if (f.live)
+                for (size_t k = 0; k < fp.mgr.field_count(); ++k)
+                {
+                    const PlotField& pf = fp.mgr.fields()[k];
+                    if (pf.live && SeriesKey{pf.topic, pf.field, pf.array_idx, pf.multi_id} == key)
+                    {
+                        live_src = &pf;
+                        live_idx = k;
+                        break;
+                    }
+                }
+            const std::vector<double>& src_times  = live_src ? live_src->times : f.times;
+            const std::vector<float>&  src_values = live_src ? live_src->values : f.values;
+
+            if (!s)
+            {
+                // First plotted: build from the whole history; what is pending
+                // is already in it.
                 if (cfg_.use_chunked)
                 {
                     auto& cs = ax.chunked_line();
-                    cs.set_data(to_f32(f.times), f.values);
+                    cs.set_data(to_f32(src_times), src_values);
                     cs.label(f.label);
                     cs.enable_lod(true);
                     if (cfg_.chunked_memory_budget > 0)
                         cs.set_memory_budget(cfg_.chunked_memory_budget);
+                    s = &cs;
                 }
                 else
                 {
-                    auto& ls = add_line(ax, f.times, f.values);
+                    auto& ls = add_line(ax, src_times, src_values);
                     ls.label(f.label);
+                    s = &ls;
                 }
+                if (it != fp.owned.end())
+                    it->series = s;
+                else
+                    fp.owned.push_back({key, s});
+                if (live_src)
+                {
+                    fp.mgr.discard_live_delta(live_idx);
+                    axes_live[i] = 1;
+                    live_changed = true;
+                }
+                changed = true;
             }
-        }
-        else if (data_changed)
-        {
-            for (size_t j = 0; j < group.fields.size(); ++j)
+            else if (live_src)
             {
-                const auto& f    = group.fields[j];
-                auto*       sptr = ax.series_mut()[j].get();
-
-                // Try ChunkedLineSeries first (when chunked mode active).
-                auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(sptr);
-                if (chunked)
+                LiveDelta delta;
+                fp.mgr.take_live_delta(live_idx, delta);
+                if (force)
                 {
-                    chunked->set_data(to_f32(f.times), f.values);
-                    chunked->label(f.label);
-                    continue;
-                }
-
-                auto* line = dynamic_cast<spectra::LineSeries*>(sptr);
-                if (!line)
-                {
-                    ax.clear_series();
-                    for (const auto& rf : group.fields)
+                    // Full rebuild requested (the log or the plots changed).
+                    if (auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(s))
+                        chunked->set_data(to_f32(src_times), src_values);
+                    else if (auto* line = dynamic_cast<spectra::LineSeries*>(s))
                     {
-                        auto& ls = add_line(ax, rf.times, rf.values);
-                        ls.label(rf.label);
+                        line->set_x(std::span<const double>(src_times));
+                        line->set_y(src_values);
                     }
-                    break;
+                    changed      = true;
+                    live_changed = true;
                 }
-                line->set_x(std::span<const double>(f.times));
-                line->set_y(f.values);
-                line->label(f.label);
+                else if (!delta.times.empty())
+                {
+                    // Append the new points and trim the old: the view the user
+                    // set is left alone.
+                    for (size_t k = 0; k < delta.times.size(); ++k)
+                        s->append(delta.times[k], delta.values[k]);
+                    if (delta.trim)
+                        s->erase_before(delta.keep_from);
+                    live_changed = true;
+                }
+            }
+            else if (force)
+            {
+                if (auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(s))
+                    chunked->set_data(to_f32(f.times), f.values);
+                else if (auto* line = dynamic_cast<spectra::LineSeries*>(s))
+                {
+                    line->set_x(std::span<const double>(f.times));
+                    line->set_y(f.values);
+                }
+                changed = true;
             }
         }
 
-        // Only auto-fit when data actually changed, so user zoom is preserved.
-        if (!group.fields.empty() && (needs_rebuild || data_changed))
+        // Fit when a series was built or replaced, so user zoom is preserved
+        // while live points stream in.  Y stays on autoscale until the user
+        // sets its limits.
+        if (changed)
             ax.auto_fit();
+    }
+
+    // Follow the newest sample: the live axes show the last time window (less
+    // while less data exists) with the newest point at the right edge.
+    if (follow_live_ && (live_changed || !fp.follow_valid))
+    {
+        double lo = 0.0;
+        double hi = 0.0;
+        if (fp.mgr.live_x_extent(lo, hi))
+        {
+            lo = std::max(lo, hi - fp.mgr.time_window());
+            if (hi - lo < 1.0)
+                lo = hi - 1.0;
+            for (size_t i = 0; i < n; ++i)
+                if (axes_live[i])
+                    axes_vec[i]->xlim(lo, hi);
+            fp.follow_lo    = lo;
+            fp.follow_hi    = hi;
+            fp.follow_valid = true;
+        }
     }
 
     fig->legend().visible = true;
     fp.last_revision      = revision;
     if (!fp.link_group)
         apply_axis_links(fp);
-}
-
-// ---------------------------------------------------------------------------
-// sync_manual_plot_figure — single subplot for manually added fields.
-// ---------------------------------------------------------------------------
-
-void Px4AppShell::sync_manual_plot_figure(FigurePlots& fp, bool force)
-{
-    spectra::Figure* fig = fp.figure;
-    if (!fig)
-        return;
-
-    const uint64_t revision = fp.mgr.revision();
-    if (!force && revision == fp.last_revision)
-        return;
-
-    // Ensure we are back to a 1×1 grid if coming from auto-plot.
-    if (fig->grid_rows() != 1 || fig->grid_cols() != 1 || fig->axes().size() != 1)
-        rebuild_figure_axes(fp, 1, 1);
-
-    auto& ax = fig->subplot(1, 1, 1);
-    ax.xlabel("time (s)");
-    ax.grid(true);
-    ax.show_border(true);
-
-    if (fp.mgr.field_count() == 1)
-        ax.ylabel(fp.mgr.fields().front().label);
-    else
-        ax.ylabel("value");
-
-    if (bridge_.is_receiving())
-        ax.title("PX4 Live Telemetry");
-    else if (reader_.is_open())
-        ax.title("PX4 ULog Fields");
-    else
-        ax.title("PX4");
-
-    const bool needs_rebuild = ax.series().size() != fp.mgr.field_count();
-    if (needs_rebuild)
-    {
-        ax.clear_series();
-        for (const auto& field : fp.mgr.fields())
-        {
-            if (cfg_.use_chunked)
-            {
-                auto& cs = ax.chunked_line();
-                cs.set_data(to_f32(field.times), field.values);
-                cs.label(field.label);
-                cs.enable_lod(true);
-                cs.visible(field.visible);
-                if (cfg_.chunked_memory_budget > 0)
-                    cs.set_memory_budget(cfg_.chunked_memory_budget);
-            }
-            else
-            {
-                auto& ls = add_line(ax, field.times, field.values);
-                ls.label(field.label);
-                ls.visible(field.visible);
-            }
-        }
-    }
-    else
-    {
-        for (size_t i = 0; i < fp.mgr.fields().size(); ++i)
-        {
-            const auto& field = fp.mgr.fields()[i];
-            auto*       sptr  = ax.series_mut()[i].get();
-
-            // Try ChunkedLineSeries first (when chunked mode active).
-            auto* chunked = dynamic_cast<spectra::ChunkedLineSeries*>(sptr);
-            if (chunked)
-            {
-                chunked->set_data(to_f32(field.times), field.values);
-                chunked->label(field.label);
-                chunked->visible(field.visible);
-                continue;
-            }
-
-            auto* line = dynamic_cast<spectra::LineSeries*>(sptr);
-            if (!line)
-            {
-                ax.clear_series();
-                for (const auto& rebuild_field : fp.mgr.fields())
-                {
-                    auto& ls = add_line(ax, rebuild_field.times, rebuild_field.values);
-                    ls.label(rebuild_field.label);
-                    ls.visible(rebuild_field.visible);
-                }
-                break;
-            }
-
-            line->set_x(std::span<const double>(field.times));
-            line->set_y(field.values);
-            line->label(field.label);
-            line->visible(field.visible);
-        }
-    }
-
-    if (fp.mgr.field_count() > 0)
-        ax.auto_fit();
-
-    fig->legend().visible = fp.mgr.field_count() > 0;
-    fp.last_revision      = revision;
 }
 
 void Px4AppShell::draw_field_drop_target()

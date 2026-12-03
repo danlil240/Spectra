@@ -35,9 +35,10 @@ using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
-constexpr const char* kCmdOpenUlog    = "px4.file.open_ulog";
-constexpr const char* kCmdQuit        = "px4.app.quit";
-constexpr const char* kOpenRecentMenu = "Open Recent";
+constexpr const char* kCmdOpenUlog     = "px4.file.open_ulog";
+constexpr const char* kOpenRecentMenu  = "Open Recent";
+constexpr const char* kApplyPresetMenu = "Apply Preset";
+constexpr const char* kSavePresetPopup = "Save Layout as Preset";
 
 std::string file_display_name(const std::string& path)
 {
@@ -92,9 +93,9 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
         return;
 
     namespace tokens = spectra::ui::tokens;
-    // Approximate height of icon + title + two-line subtitle + buttons + hint,
+    // Approximate height of icon + title + two-line subtitle + buttons + two hints,
     // used to centre the block vertically in the canvas.
-    constexpr float kBlockHeight = 190.0f;
+    constexpr float kBlockHeight = 210.0f;
 
     ImGui::SetCursorScreenPos(ImVec2(region.x, region.y));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
@@ -124,14 +125,17 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
 
         const std::string hint =
             "Live link: MAVLink UDP " + cfg_.host + ":" + std::to_string(cfg_.port);
-        const auto&  c       = spectra::ui::theme();
-        const ImVec2 hint_sz = ImGui::CalcTextSize(hint.c_str());
+        const auto& c = spectra::ui::theme();
         ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_3));
-        ImGui::SetCursorPosX(std::max(0.0f, (region.w - hint_sz.x) * 0.5f));
         ImGui::PushStyleColor(
             ImGuiCol_Text,
             ImVec4(c.text_tertiary.r, c.text_tertiary.g, c.text_tertiary.b, 0.7f));
-        ImGui::TextUnformatted(hint.c_str());
+        for (const char* line : {hint.c_str(), "Ctrl+K: command palette"})
+        {
+            const float width = ImGui::CalcTextSize(line).x;
+            ImGui::SetCursorPosX(std::max(0.0f, (region.w - width) * 0.5f));
+            ImGui::TextUnformatted(line);
+        }
         ImGui::PopStyleColor();
     }
     ImGui::EndChild();
@@ -191,6 +195,20 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             return spectra::menu_shortcut_text(shortcut_mgr_, cmd_registry_, command_id);
         });
 
+    // Items for the main app's commands run them by id; they stay disabled
+    // until register_commands() has supplied the window's registry.
+    auto run_cmd = [this](const char* id) { return [this, id]() { run_command(id); }; };
+    auto has_cmd = [this](const char* id)
+    { return [this, id]() { return cmd_registry_ && cmd_registry_->find(id) != nullptr; }; };
+    auto shared = [&](const char* label, const char* id, Icon icon)
+    {
+        return spectra::ui::shell::MenuAction{.label      = label,
+                                              .command_id = id,
+                                              .icon       = static_cast<uint16_t>(icon),
+                                              .on_click   = run_cmd(id),
+                                              .enabled    = has_cmd(id)};
+    };
+
     auto& file = bar.menu("File");
     file.add({.label      = "Open ULog...",
               .command_id = kCmdOpenUlog,
@@ -199,8 +217,15 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     file.add({.label = kOpenRecentMenu});
     recent_menu_dirty_ = true;
     file.add_separator();
-    file.add(
-        {.label = "Exit", .command_id = kCmdQuit, .on_click = [this]() { request_shutdown(); }});
+    file.add(shared("Export PNG", "file.export_png", Icon::Export));
+    file.add(shared("Export SVG", "file.export_svg", Icon::Export));
+    file.add_separator();
+    // The main app's quit closes the windows, which ends the px4 loop.
+    file.add(shared("Exit", "app.quit", Icon::Close));
+
+    auto& edit = bar.menu("Edit");
+    edit.add(shared("Undo", "edit.undo", Icon::Undo));
+    edit.add(shared("Redo", "edit.redo", Icon::Redo));
 
     auto& plots = bar.menu("Plots");
     plots.add({.label    = "Auto Plot",
@@ -209,6 +234,9 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add({.label    = "Link X Axes",
                .on_click = [this]() { set_link_x(!link_x_); },
                .checked  = [this]() { return link_x_; }});
+    plots.add({.label    = "Follow Live Data",
+               .on_click = [this]() { set_follow_live(!follow_live_); },
+               .checked  = [this]() { return follow_live_; }});
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },
@@ -216,8 +244,17 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                    [this]()
                {
                    const FigurePlots& fp = active_plots();
-                   return fp.auto_active || fp.mgr.field_count() > 0;
+                   return !fp.groups.empty() || fp.mgr.field_count() > 0;
                }});
+    plots.add_separator();
+    // Presets are files in the presets folder; the name is typed into a small
+    // popup (draw_preset_popup), never chosen in an OS file dialog.
+    plots.add({.label    = "Save Layout as Preset...",
+               .on_click = [this]() { preset_popup_requested_ = true; },
+               .enabled  = [this]()
+               { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
+    plots.add({.label = kApplyPresetMenu});
+    presets_menu_dirty_ = true;
 
     auto& view = bar.menu("View");
     view.add({.label = "Navigation Rail",
@@ -243,9 +280,6 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 
     // Figures and split panes, through the main app's commands so the menu,
     // command palette, pane tab "+" button and shortcuts behave the same.
-    auto run_cmd = [this](const char* id) { return [this, id]() { run_command(id); }; };
-    auto has_cmd = [this](const char* id)
-    { return [this, id]() { return cmd_registry_ && cmd_registry_->find(id) != nullptr; }; };
     view.add({.label      = "New Figure",
               .command_id = "figure.new",
               .on_click   = run_cmd("figure.new"),
@@ -290,6 +324,12 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                   },
                   .checked = [this]() { return live_panel_->is_detached(); }});
     }
+
+    auto& tools = bar.menu("Tools");
+    tools.add(shared("Crosshair", "view.toggle_crosshair", Icon::Crosshair));
+    tools.add(shared("Measure", "tool.measure", Icon::Ruler));
+    tools.add_separator();
+    tools.add(shared("Command Palette", "app.command_palette", Icon::Search));
 
     auto& connection = bar.menu("Connection");
     connection.add({.label    = "Connect",
@@ -336,6 +376,62 @@ void Px4AppShell::refresh_recent_menu()
     }
 }
 
+void Px4AppShell::refresh_presets_menu()
+{
+    if (!presets_menu_dirty_ || !is_initialized() || !menu_bar().has_menu("Plots"))
+        return;
+    presets_menu_dirty_ = false;
+
+    std::vector<spectra::ui::shell::MenuAction> items;
+    const std::vector<std::string>              names = list_presets();
+    if (names.empty())
+    {
+        items.push_back({.label = "No Presets", .enabled = []() { return false; }});
+    }
+    else
+    {
+        for (const std::string& name : names)
+            items.push_back({.label = name, .on_click = [this, name]() { apply_preset(name); }});
+    }
+    for (auto& action : menu_bar().menu("Plots").items_mut())
+    {
+        if (action.label == kApplyPresetMenu)
+        {
+            action.submenu = std::move(items);
+            break;
+        }
+    }
+}
+
+// The preset name popup.  Drawn every frame at the top level (outside menu
+// iteration), opened by the menu item through preset_popup_requested_.
+void Px4AppShell::draw_preset_popup()
+{
+    if (preset_popup_requested_)
+    {
+        preset_popup_requested_ = false;
+        preset_name_buf_[0]     = '\0';
+        ImGui::OpenPopup(kSavePresetPopup);
+    }
+    if (!ImGui::BeginPopupModal(kSavePresetPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    const bool entered = ImGui::InputText("Name",
+                                          preset_name_buf_,
+                                          sizeof(preset_name_buf_),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool save    = ImGui::Button("Save") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel");
+    if (save && save_preset(preset_name_buf_))
+        ImGui::CloseCurrentPopup();
+    else if (cancel)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void Px4AppShell::run_command(const char* id)
 {
     if (cmd_registry_)
@@ -355,24 +451,16 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         "Ctrl+O",
         "File",
         static_cast<uint16_t>(Icon::FolderOpen));
-    registry.register_command(kCmdQuit, "Exit", [this]() { request_shutdown(); }, "Ctrl+Q", "App");
 
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+O"), kCmdOpenUlog);
-    shortcuts.bind(spectra::Shortcut::from_string("Ctrl+Q"), kCmdQuit);
 }
 
 void Px4AppShell::unregister_commands()
 {
     if (shortcut_mgr_)
-    {
         shortcut_mgr_->unbind_command(kCmdOpenUlog);
-        shortcut_mgr_->unbind_command(kCmdQuit);
-    }
     if (cmd_registry_)
-    {
         cmd_registry_->unregister_command(kCmdOpenUlog);
-        cmd_registry_->unregister_command(kCmdQuit);
-    }
     shortcut_mgr_ = nullptr;
     cmd_registry_ = nullptr;
 }
@@ -451,26 +539,37 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
     bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
                      .draw_fn = [this]()
                      {
+                         bool shown = false;
+                         if (loading())
+                         {
+                             ImGui::TextUnformatted(load_status_text().c_str());
+                             shown = true;
+                         }
+
                          if (reader_.is_open())
                          {
+                             if (shown)
+                                 ImGui::SameLine();
                              ImGui::Text("ULog: %s | Duration: %.1fs | Topics: %zu | Messages: %zu",
                                          file_display_name(reader_.metadata().path).c_str(),
                                          reader_.metadata().duration_sec(),
                                          reader_.topic_count(),
                                          reader_.metadata().message_count);
+                             shown = true;
                          }
 
                          if (bridge_.is_receiving())
                          {
-                             if (reader_.is_open())
+                             if (shown)
                                  ImGui::SameLine();
                              ImGui::Text("Live: %s:%d (%.0f msg/s)",
                                          bridge_.host().c_str(),
                                          bridge_.port(),
                                          bridge_.message_rate());
+                             shown = true;
                          }
 
-                         if (reader_.is_open() || bridge_.is_receiving())
+                         if (shown)
                              ImGui::SameLine();
                          ImGui::Text("Fields: %zu", active_plots().mgr.field_count());
                      }});

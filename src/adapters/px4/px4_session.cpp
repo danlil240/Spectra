@@ -1,0 +1,253 @@
+#include "px4_session.hpp"
+
+#include "px4_recent_files.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+namespace spectra::adapters::px4
+{
+
+namespace
+{
+
+using json = nlohmann::ordered_json;
+
+// Typed lookups that never throw: a missing or wrongly typed value gives the
+// default.
+std::string get_string(const json& obj, const char* key)
+{
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_string())
+        return {};
+    return it->get<std::string>();
+}
+
+bool get_bool(const json& obj, const char* key, bool fallback)
+{
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_boolean())
+        return fallback;
+    return it->get<bool>();
+}
+
+double get_number(const json& obj, const char* key, double fallback)
+{
+    const auto it = obj.find(key);
+    if (it == obj.end() || !it->is_number())
+        return fallback;
+    const double v = it->get<double>();
+    return std::isfinite(v) ? v : fallback;
+}
+
+json field_to_json(const AutoPlotField& f)
+{
+    json j;
+    j["topic"]    = f.topic;
+    j["multi_id"] = static_cast<int>(f.multi_id);
+    j["field"]    = f.key().path();   // "q[2]" whether stored as ("q", 2) or ("q[2]", -1)
+    j["label"]    = f.label;
+    j["scale"]    = static_cast<double>(f.scale);
+    j["live"]     = f.live;
+    return j;
+}
+
+bool field_from_json(const json& j, AutoPlotField& out)
+{
+    if (!j.is_object())
+        return false;
+    out.topic = get_string(j, "topic");
+    out.field = get_string(j, "field");
+    if (out.topic.empty() || out.field.empty())
+        return false;
+    const double multi = get_number(j, "multi_id", 0.0);
+    out.multi_id       = static_cast<uint8_t>(multi < 0.0 ? 0.0 : (multi > 255.0 ? 255.0 : multi));
+    out.array_idx      = -1;
+    out.label          = get_string(j, "label");
+    if (out.label.empty())
+        out.label = out.topic + "." + out.field;
+    out.scale = static_cast<float>(get_number(j, "scale", 1.0));
+    out.live  = get_bool(j, "live", false);
+    return true;
+}
+
+}   // namespace
+
+std::string Px4Session::default_path()
+{
+    const std::filesystem::path recent(Px4RecentFiles::default_path());
+    return (recent.parent_path() / "px4_session.json").string();
+}
+
+std::string Px4Session::default_presets_dir()
+{
+    const std::filesystem::path recent(Px4RecentFiles::default_path());
+    return (recent.parent_path() / "presets").string();
+}
+
+std::string Px4Session::to_json_text() const
+{
+    json root;
+    root["version"]          = version;
+    root["last_file"]        = last_file;
+    root["link_x"]           = link_x;
+    root["history_window_s"] = history_window_s;
+
+    json groups_json = json::array();
+    for (const auto& g : groups)
+    {
+        json gj;
+        gj["title"]  = g.title;
+        gj["ylabel"] = g.ylabel;
+        json fields  = json::array();
+        for (const auto& f : g.fields)
+            fields.push_back(field_to_json(f));
+        gj["fields"] = std::move(fields);
+        groups_json.push_back(std::move(gj));
+    }
+    root["groups"] = std::move(groups_json);
+
+    // Invalid UTF-8 (a label from a damaged log) is replaced, not thrown on.
+    return root.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
+}
+
+bool Px4Session::from_json_text(const std::string& text, std::string& error)
+{
+    *this = Px4Session{};
+    error.clear();
+
+    json root = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (root.is_discarded() || !root.is_object())
+    {
+        error = "session file is not valid JSON";
+        return false;
+    }
+
+    const auto ver = root.find("version");
+    if (ver == root.end() || !ver->is_number_integer())
+    {
+        error = "session file has no version";
+        return false;
+    }
+    const auto file_version = ver->get<int64_t>();
+    if (file_version != kVersion)
+    {
+        error = "unsupported session version " + std::to_string(file_version)
+                + " (this build reads version " + std::to_string(kVersion) + ")";
+        return false;
+    }
+
+    Px4Session s;
+    s.last_file        = get_string(root, "last_file");
+    s.link_x           = get_bool(root, "link_x", true);
+    s.history_window_s = get_number(root, "history_window_s", 60.0);
+    if (s.history_window_s <= 0.0)
+        s.history_window_s = 60.0;
+
+    const auto groups_it = root.find("groups");
+    if (groups_it != root.end())
+    {
+        if (!groups_it->is_array())
+        {
+            error = "session file is damaged: \"groups\" is not a list";
+            return false;
+        }
+        for (const auto& gj : *groups_it)
+        {
+            if (!gj.is_object())
+                continue;
+            SubplotGroup group;
+            group.title          = get_string(gj, "title");
+            group.ylabel         = get_string(gj, "ylabel");
+            const auto fields_it = gj.find("fields");
+            if (fields_it != gj.end() && fields_it->is_array())
+            {
+                for (const auto& fj : *fields_it)
+                {
+                    AutoPlotField f;
+                    if (field_from_json(fj, f))
+                        group.fields.push_back(std::move(f));
+                }
+            }
+            if (!group.fields.empty())
+                s.groups.push_back(std::move(group));
+        }
+    }
+
+    *this = std::move(s);
+    return true;
+}
+
+bool Px4Session::save(const std::string& path, std::string& error) const
+{
+    error.clear();
+    if (path.empty())
+    {
+        error = "no session path";
+        return false;
+    }
+
+    std::string text;
+    try
+    {
+        text = to_json_text();
+    }
+    catch (const std::exception& e)
+    {
+        error = std::string("cannot serialize session: ") + e.what();
+        return false;
+    }
+
+    const std::filesystem::path p(path);
+    std::error_code             ec;
+    if (p.has_parent_path())
+        std::filesystem::create_directories(p.parent_path(), ec);
+
+    // Write to a temporary file and rename so a crash never leaves a torn file.
+    const std::filesystem::path tmp = p.string() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f.is_open())
+        {
+            error = "cannot write " + tmp.string();
+            return false;
+        }
+        f << text;
+        if (!f.good())
+        {
+            error = "write failed: " + tmp.string();
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, p, ec);
+    if (ec)
+    {
+        std::filesystem::remove(tmp, ec);
+        error = "cannot replace " + path;
+        return false;
+    }
+    return true;
+}
+
+bool Px4Session::load(const std::string& path, std::string& error)
+{
+    *this = Px4Session{};
+    error.clear();
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open())
+    {
+        error = "cannot open " + path;
+        return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return from_json_text(text, error);
+}
+
+}   // namespace spectra::adapters::px4

@@ -20,12 +20,14 @@
 #include "ui/ulog_file_panel.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -55,7 +57,7 @@ struct Px4AppConfig
     std::string host{"127.0.0.1"};
     uint16_t    port{14540};
     bool        auto_connect{false};
-    double      time_window_s{30.0};
+    double      time_window_s{60.0};
     uint32_t    window_width{1400};
     uint32_t    window_height{800};
 
@@ -69,12 +71,47 @@ struct Px4AppConfig
     // Where File > Open Recent is persisted.  Empty keeps the list in memory
     // only; parse_px4_args() fills in Px4RecentFiles::default_path().
     std::string recent_files_path;
+
+    // Where the session (groups, Link X, last log) is autosaved and restored:
+    // px4_session.json beside px4_recent.json.  Empty turns the session off.
+    std::string session_path;
+    // Folder of layout presets (Plots > Save Layout as Preset).  Empty turns
+    // presets off.
+    std::string presets_dir;
+
+    // True when --window-s was given: the session's history window then does
+    // not override it.
+    bool window_from_cli{false};
 };
 
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 
+struct Px4Session;
+
 // ---------------------------------------------------------------------------
-// AutoPlotField — one field within an auto-plot group.
+// SeriesKey — identity of a plotted field: topic, instance and field path.
+// "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// ---------------------------------------------------------------------------
+
+struct SeriesKey
+{
+    std::string topic;
+    std::string field;
+    int         array_idx{-1};
+    uint8_t     multi_id{0};
+
+    std::string path() const
+    {
+        return array_idx >= 0 ? field + "[" + std::to_string(array_idx) + "]" : field;
+    }
+    bool operator==(const SeriesKey& o) const
+    {
+        return multi_id == o.multi_id && topic == o.topic && path() == o.path();
+    }
+};
+
+// ---------------------------------------------------------------------------
+// AutoPlotField — one field within a subplot group.
 // ---------------------------------------------------------------------------
 
 struct AutoPlotField
@@ -85,20 +122,31 @@ struct AutoPlotField
     uint8_t     multi_id{0};
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
+    bool        live{false};   // samples come from the plot manager's live feed
 
     std::vector<double> times;
     std::vector<float>  values;
+
+    SeriesKey key() const { return {topic, field, array_idx, multi_id}; }
 };
 
 // ---------------------------------------------------------------------------
-// AutoPlotGroup — a logical group of related fields shown in one subplot.
+// SubplotGroup — the fields shown in one subplot.  Auto Plot presets, fields
+// added by double-click / drop and live fields are all groups; the shell
+// draws exactly the groups it holds.
 // ---------------------------------------------------------------------------
 
-struct AutoPlotGroup
+struct SubplotGroup
 {
     std::string                title;
     std::string                ylabel;
     std::vector<AutoPlotField> fields;
+
+    // Title / labels / grid are applied when the group is created or its field
+    // list changes (style_dirty), not every frame, so edits made to the axes
+    // afterwards survive.
+    bool                 style_dirty{true};
+    const spectra::Axes* styled_axes{nullptr};
 };
 
 // ---------------------------------------------------------------------------
@@ -180,8 +228,22 @@ class Px4AppShell
     void request_shutdown() { shutdown_requested_.store(true, std::memory_order_relaxed); }
     bool shutdown_requested() const { return shutdown_requested_.load(std::memory_order_relaxed); }
 
-    // Open a ULog file (offline analysis).
+    // Open a ULog file (offline analysis) on a worker thread.  Returns true
+    // when the load was started (false for an empty path).  The log that is
+    // open stays loaded and visible until poll() sees the new one finish; a
+    // failed load keeps it and queues an error toast.  Starting another open
+    // cancels the one in flight.  The worker only touches its own reader.
     bool open_ulog(const std::string& path);
+    // open_ulog() then wait and apply the result (for tests and for the CLI
+    // path that needs the log before the first frame).  Returns true when the
+    // log loaded.
+    bool open_ulog_blocking(const std::string& path);
+    // True while a load is in flight.
+    bool loading() const { return load_job_ != nullptr; }
+    // Fraction (0..1) of the in-flight load's file parsed; 0 when idle.
+    double load_progress() const;
+    // "Loading name.ulg 42 %" while a load is in flight, else empty.
+    std::string load_status_text() const;
 
     // OS drag-and-drop: a dropped .ulg/.ulog file is queued and opened on the
     // next poll() (outside the windowing backend's event callback).  Returns
@@ -207,14 +269,60 @@ class Px4AppShell
     bool link_x() const { return link_x_; }
     void set_link_x(bool on);
 
+    // Plots > Follow Live Data: live plots keep the newest sample at the right
+    // edge.  Turns itself off when the user pans or zooms a live plot; turning
+    // it on again snaps the live plots back to the newest data.
+    bool follow_live() const { return follow_live_; }
+    void set_follow_live(bool on);
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
-    // Auto-plot interesting fields from the loaded ULog (flight-review style).
+    // Append the flight-review style preset groups for the loaded ULog to the
+    // active figure, skipping fields that are already plotted.  Existing
+    // groups (including manual ones) are never removed.  Opening a log runs
+    // it only when the figure has no groups yet.
     void auto_plot_ulog();
 
-    // Close all auto-generated and manually added plots.
+    // Remove every group (auto-generated and manually added) from the active
+    // figure.  Series the shell did not create are left alone.
     void close_all_plots();
+
+    // ---- Session and layout presets -------------------------------------
+    // The groups of the active figure (and Link X, history window, open log)
+    // as a session; keys and labels only, never samples.
+    Px4Session capture_session() const;
+
+    // How a saved layout fared against the open log.
+    struct LayoutResult
+    {
+        size_t applied{0};   // log fields plotted
+        size_t missing{0};   // log fields the open log does not have
+        size_t total{0};     // applied + missing (live fields are not counted)
+    };
+    // Replace the active figure's groups with `groups`, resolving every field
+    // by key against the open log: fields it lacks are dropped.  Live fields
+    // are added once a bridge is connected (now, or on a later poll()).
+    LayoutResult apply_groups(const std::vector<SubplotGroup>& groups);
+    // Result of the last layout (session restore or preset) that was applied.
+    const LayoutResult& last_layout_result() const { return last_layout_; }
+
+    // Write the session to config().session_path.  False when sessions are
+    // off or the write failed (last_session_error() says why).
+    bool save_session();
+    // True while a restored layout waits for the log to finish loading.
+    bool session_restore_pending() const { return pending_layout_.has_value(); }
+    // Why the last session load / save failed (empty after a success).
+    const std::string& last_session_error() const { return last_session_error_; }
+    // Minimum seconds between two autosaves while the groups change (default 2).
+    void set_session_autosave_interval(double seconds) { autosave_interval_s_ = seconds; }
+
+    // Presets are files in config().presets_dir named <name>.json.
+    // Names are reduced to letters, digits, space, '-', '_' and '.'.
+    static std::string       sanitize_preset_name(const std::string& name);
+    bool                     save_preset(const std::string& name);
+    bool                     apply_preset(const std::string& name);
+    std::vector<std::string> list_presets() const;
 
     // Subplot grid {rows, cols} used for `num_groups` auto-plot groups.  Four
     // or more groups are tiled into columns so every plot fits the canvas.
@@ -232,7 +340,7 @@ class Px4AppShell
 
 #ifdef SPECTRA_USE_IMGUI
     // Register the px4 commands (open ULog, quit) with the app's command
-    // registry and bind their keyboard shortcuts (Ctrl+O, Ctrl+Q).  Both must
+    // registry and bind their keyboard shortcuts (Ctrl+O).  Both must
     // outlive the shell, or call unregister_commands() before they go away.
     void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
     void unregister_commands();
@@ -278,17 +386,32 @@ class Px4AppShell
 #endif
 
    private:
-    // The plots shown in one figure: its fields plus the auto-plot groups.
+    // A series the shell created, so only it is updated or removed.
+    struct OwnedSeries
+    {
+        SeriesKey        key;
+        spectra::Series* series{nullptr};
+    };
+
+    // The plots shown in one figure: its subplot groups and the manager that
+    // feeds them.
     struct FigurePlots
     {
         spectra::FigureId                   id{spectra::INVALID_FIGURE_ID};
         spectra::Figure*                    figure{nullptr};
         bool                                primary{false};   // the canvas figure
         Px4PlotManager                      mgr;
-        std::vector<AutoPlotGroup>          auto_groups;
-        bool                                auto_active{false};
+        std::vector<SubplotGroup>           groups;
+        std::vector<OwnedSeries>            owned;
+        bool                                placeholder_styled{false};
         std::optional<spectra::LinkGroupId> link_group;   // X link of the auto-plot axes
         uint64_t                            last_revision{static_cast<uint64_t>(-1)};
+
+        // X range last set on the live axes by the follow-live logic; a
+        // different range on one of them means the user moved the view.
+        bool   follow_valid{false};
+        double follow_lo{0.0};
+        double follow_hi{0.0};
     };
 
     FigurePlots&                 active_plots() { return *plots_[active_plots_]; }
@@ -300,17 +423,52 @@ class Px4AppShell
     FigurePlots* plots_for(spectra::Figure* fig);
     void         draw_field_drop_target();
 
+    // A ULog being parsed on a worker thread.  The worker touches only
+    // `reader`, `bytes_parsed` (through the reader's hooks), `cancel`, `ok`,
+    // `error` and `done`; `ok` and `error` are read after `done` is observed.
+    struct LoadJob
+    {
+        std::string           path;
+        ULogReader            reader;
+        std::atomic<uint64_t> bytes_parsed{0};
+        std::atomic<uint64_t> bytes_total{0};
+        std::atomic<bool>     cancel{false};
+        std::atomic<bool>     done{false};
+        bool                  ok{false};
+        std::string           error;
+        std::thread           thread;
+    };
+
+    // Cancel and join the in-flight load, discarding its result.
+    void cancel_load();
+    // Apply the finished load, if any (called by poll()).
+    void poll_load_job();
+    void finish_load(LoadJob& job);
+
     bool open_ulog_with_dialog();
     void sync_canvas_figure(bool force = false);
     void sync_figure(FigurePlots& fp, bool force);
-    void sync_auto_plot_figure(FigurePlots& fp);
-    void reload_auto_groups(FigurePlots& fp);
-    void sync_manual_plot_figure(FigurePlots& fp, bool force);
-    void rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
-    void unlink_axes(FigurePlots& fp);
-    void apply_axis_links(FigurePlots& fp);
-    void refresh_recent_menu();
-    void sync_layout_chrome();
+    void sync_groups(FigurePlots& fp, bool force);
+    void reload_groups(FigurePlots& fp);
+    // Fields added straight to the plot manager (live panel, tests) become
+    // groups of their own.
+    void        adopt_manager_fields(FigurePlots& fp);
+    bool        is_live_field(const PlotField& pf) const;
+    static bool has_key(const FigurePlots& fp, const SeriesKey& key);
+    void        rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
+    void        unlink_axes(FigurePlots& fp);
+    void        apply_axis_links(FigurePlots& fp);
+    void        refresh_recent_menu();
+    void        sync_layout_chrome();
+
+    // Session / presets.
+    bool        restore_session();
+    void        restore_pending_live();
+    void        autosave_session();
+    void        report_layout(const LayoutResult& r);
+    std::string session_signature() const;
+    void        refresh_presets_menu();
+    void        draw_preset_popup();
 
     void draw_ulog_file(bool* p_open = nullptr);
     void draw_live_connection(bool* p_open = nullptr);
@@ -338,11 +496,33 @@ class Px4AppShell
     std::string last_open_error_;
     std::string pending_drop_path_;
 
+    std::unique_ptr<LoadJob> load_job_;
+    bool                     last_load_ok_{false};
+    std::string              last_load_error_;
+
     spectra::ui::ToastQueue   own_toasts_;
     spectra::ui::ToastQueue*  toasts_{&own_toasts_};
     spectra::AxisLinkManager  own_link_mgr_;
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
+    bool                      follow_live_{true};
+
+    // Session state.  A restored layout waits in pending_layout_ for the log
+    // (applied by finish_load, which then skips the automatic auto-plot);
+    // live fields wait in pending_live_ for a connected bridge.
+    std::optional<std::vector<SubplotGroup>> pending_layout_;
+    std::vector<SubplotGroup>                pending_live_;
+    LayoutResult                             last_layout_;
+    std::string                              last_session_error_;
+    std::string                              last_file_;     // the log open now, for the session
+    std::string                              session_sig_;   // of the groups last seen
+    bool                                     session_dirty_{false};
+    bool                                     session_exit_saved_{false};
+    double                                   autosave_interval_s_{2.0};
+    std::chrono::steady_clock::time_point    last_autosave_{std::chrono::steady_clock::now()};
+    bool                                     presets_menu_dirty_{true};
+    bool                                     preset_popup_requested_{false};
+    char                                     preset_name_buf_[64]{};
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

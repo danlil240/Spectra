@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <optional>
 
@@ -27,6 +28,9 @@ static constexpr uint8_t MAVLINK_STX_V1 = 0xFE;
 static constexpr uint8_t MAVLINK_STX_V2 = 0xFD;
 
 static constexpr uint8_t MAVLINK_IFLAG_SIGNED = 0x01;
+
+// UDP receive buffer requested from the kernel.
+static constexpr int kReceiveBufferBytes = 1 << 20;
 
 // Minimal MAVLink message IDs for common PX4 telemetry.
 // Full MAVLink parsing would require the full dialect; we extract a subset.
@@ -106,6 +110,8 @@ const char* bridge_state_name(BridgeState s)
             return "Listening";
         case BridgeState::Receiving:
             return "Receiving";
+        case BridgeState::LinkLost:
+            return "LinkLost";
         case BridgeState::ShuttingDown:
             return "ShuttingDown";
         case BridgeState::Stopped:
@@ -158,6 +164,58 @@ TelemetryMessage TelemetryChannel::latest() const
     if (buffer.size() < capacity)
         return buffer.back();
     return buffer[(write_pos - 1) % capacity];
+}
+
+uint64_t TelemetryChannel::sequence() const
+{
+    std::lock_guard lock(mutex);
+    return count;
+}
+
+size_t TelemetryChannel::read_since(uint64_t& cursor, std::vector<TelemetryMessage>& out) const
+{
+    std::lock_guard lock(mutex);
+    const size_t    held = buffer.size();
+    if (held == 0 || cursor >= count)
+    {
+        cursor = (std::max<uint64_t>)(cursor, count);
+        return 0;
+    }
+
+    // Sequence number of the oldest message still in the ring; anything older
+    // was overwritten.
+    const uint64_t oldest_seq = count - held;
+    const uint64_t first      = (std::max)(cursor, oldest_seq);
+    const size_t   skip       = static_cast<size_t>(first - oldest_seq);
+    const size_t   start      = held < capacity ? 0 : write_pos % capacity;
+    const size_t   n          = held - skip;
+
+    out.reserve(out.size() + n);
+    for (size_t i = 0; i < n; ++i)
+        out.push_back(buffer[(start + skip + i) % held]);
+    cursor = count;
+    return n;
+}
+
+void TelemetryChannel::set_capacity(size_t new_capacity)
+{
+    std::lock_guard lock(mutex);
+    new_capacity = (std::max<size_t>)(new_capacity, 1);
+    if (new_capacity == capacity)
+        return;
+
+    // Linearise (oldest first), then keep the newest `new_capacity`.
+    std::vector<TelemetryMessage> ordered;
+    const size_t                  held  = buffer.size();
+    const size_t                  start = held < capacity ? 0 : write_pos % capacity;
+    const size_t                  keep  = (std::min)(held, new_capacity);
+    ordered.reserve(keep);
+    for (size_t i = held - keep; i < held; ++i)
+        ordered.push_back(std::move(buffer[(start + i) % held]));
+
+    buffer    = std::move(ordered);
+    write_pos = buffer.size();
+    capacity  = new_capacity;
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +279,11 @@ bool Px4Bridge::start()
     tv.tv_usec = 100000;   // 100ms
     setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
+    // A larger kernel buffer rides out bursts at high telemetry rates; the
+    // default can be a few KiB.  Failure is harmless.
+    int rcvbuf = kReceiveBufferBytes;
+    setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+
     struct sockaddr_in addr
     {
     };
@@ -254,6 +317,13 @@ bool Px4Bridge::start()
                reinterpret_cast<char*>(&timeout_ms),
                sizeof(timeout_ms));
 
+    int rcvbuf = kReceiveBufferBytes;
+    setsockopt(socket_fd_,
+               SOL_SOCKET,
+               SO_RCVBUF,
+               reinterpret_cast<const char*>(&rcvbuf),
+               sizeof(rcvbuf));
+
     struct sockaddr_in addr
     {
     };
@@ -271,6 +341,7 @@ bool Px4Bridge::start()
     }
 #endif
 
+    reset_session();
     set_state(BridgeState::Connected);
     stop_requested_.store(false, std::memory_order_relaxed);
     recv_thread_ = std::thread(&Px4Bridge::receive_thread_func, this);
@@ -335,6 +406,22 @@ std::vector<TelemetryMessage> Px4Bridge::channel_snapshot(const std::string& nam
     return it->second->snapshot();
 }
 
+size_t Px4Bridge::channel_read_since(const std::string&             name,
+                                     uint64_t&                      cursor,
+                                     std::vector<TelemetryMessage>& out) const
+{
+    const TelemetryChannel* ch = nullptr;
+    {
+        std::lock_guard lock(channels_mutex_);
+        auto            it = channels_.find(name);
+        if (it == channels_.end())
+            return 0;
+        // Channels are never erased, so the pointer outlives the lock.
+        ch = it->second.get();
+    }
+    return ch->read_since(cursor, out);
+}
+
 std::optional<TelemetryMessage> Px4Bridge::channel_latest(const std::string& name) const
 {
     std::lock_guard lock(channels_mutex_);
@@ -353,16 +440,11 @@ std::optional<TelemetryMessage> Px4Bridge::channel_latest(const std::string& nam
 
 void Px4Bridge::receive_thread_func()
 {
-    using clock = std::chrono::steady_clock;
-
     // Socket is open and bound: listening, but no valid frame seen yet.
     if (!stop_requested_.load(std::memory_order_relaxed))
-        set_state(BridgeState::Listening);
+        begin_listening();
 
-    uint8_t  recv_buf[2048];
-    auto     last_rate_time  = clock::now();
-    auto     last_frame_time = clock::now();
-    uint64_t rate_counter    = 0;
+    uint8_t recv_buf[2048];
 
     while (!stop_requested_.load(std::memory_order_relaxed))
     {
@@ -373,37 +455,162 @@ void Px4Bridge::receive_thread_func()
                                             nullptr,
                                             nullptr));
 
-        auto now = clock::now();
-
         if (n > 0)
-        {
-            const uint64_t before = total_msg_count_.load(std::memory_order_relaxed);
-            if (process_datagram(recv_buf, static_cast<size_t>(n)) > 0)
-            {
-                last_frame_time = now;
-                if (state() == BridgeState::Listening)
-                    set_state(BridgeState::Receiving);
-            }
-            rate_counter += total_msg_count_.load(std::memory_order_relaxed) - before;
-        }
+            process_datagram(recv_buf, static_cast<size_t>(n));
 
-        // Update message rate every second (also when no packets arrive,
-        // so the rate decays to 0).
-        auto dt = std::chrono::duration<double>(now - last_rate_time).count();
-        if (dt >= 1.0)
-        {
-            msg_rate_.store(static_cast<double>(rate_counter) / dt, std::memory_order_relaxed);
-            rate_counter   = 0;
-            last_rate_time = now;
-        }
+        // Also runs when nothing arrived, so the rate decays to 0 and the
+        // link-lost timeout fires.
+        tick();
+    }
+}
 
-        // No valid frame for a while: back to Listening.
-        if (state() == BridgeState::Receiving
-            && std::chrono::duration<double>(now - last_frame_time).count() >= 3.0)
+// ---------------------------------------------------------------------------
+// Time base, link state, rate
+// ---------------------------------------------------------------------------
+
+double Px4Bridge::now_s() const
+{
+    if (clock_)
+        return clock_();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void Px4Bridge::set_clock(ClockFn clock)
+{
+    clock_ = std::move(clock);
+    reset_session();
+}
+
+// A new session: X starts near 0 again and loss counting starts afresh.
+void Px4Bridge::reset_session()
+{
+    origin_s_ = now_s();
+    last_frame_s_.store(origin_s_, std::memory_order_relaxed);
+    last_rate_s_     = origin_s_;
+    rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
+    sources_.clear();
+    anchors_.clear();
+    packets_lost_.store(0, std::memory_order_relaxed);
+    frames_received_.store(0, std::memory_order_relaxed);
+    msg_rate_.store(0.0, std::memory_order_relaxed);
+}
+
+void Px4Bridge::begin_listening()
+{
+    const double now = now_s();
+    last_frame_s_.store(now, std::memory_order_relaxed);
+    last_rate_s_     = now;
+    rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
+    set_state(BridgeState::Listening);
+}
+
+void Px4Bridge::set_history_window(double seconds)
+{
+    history_window_s_.store((std::max)(seconds, 1.0), std::memory_order_relaxed);
+}
+
+double Px4Bridge::loss_percent() const
+{
+    const double lost  = static_cast<double>(packets_lost());
+    const double total = lost + static_cast<double>(frames_received());
+    return total > 0.0 ? 100.0 * lost / total : 0.0;
+}
+
+void Px4Bridge::tick()
+{
+    const double now = now_s();
+
+    // Message rate and channel capacity, once per second of (injected) time.
+    const double dt = now - last_rate_s_;
+    if (dt >= 1.0)
+    {
+        const uint64_t total = total_msg_count_.load(std::memory_order_relaxed);
+        msg_rate_.store(static_cast<double>(total - rate_prev_total_) / dt,
+                        std::memory_order_relaxed);
+        rate_prev_total_ = total;
+        last_rate_s_     = now;
+
+        // History by time: each channel keeps rate x window messages.
+        const double    window = history_window();
+        std::lock_guard lock(channels_mutex_);
+        for (auto& entry : channels_)
         {
-            set_state(BridgeState::Listening);
+            TelemetryChannel& ch   = *entry.second;
+            const uint64_t    seq  = ch.sequence();
+            const double      rate = static_cast<double>(seq - ch.rate_prev_count) / dt;
+            ch.rate_prev_count     = seq;
+            const double want      = std::ceil(rate * window);
+            const size_t cap =
+                static_cast<size_t>(std::clamp(want,
+                                               static_cast<double>(kMinChannelCapacity),
+                                               static_cast<double>(kMaxChannelCapacity)));
+            if (cap > ch.capacity)   // grow only: a rate dip must not drop history
+                ch.set_capacity(cap);
         }
     }
+
+    // No valid frame for a while: the link is lost.
+    if (state() == BridgeState::Receiving
+        && now - last_frame_s_.load(std::memory_order_relaxed) >= kLinkTimeoutS)
+    {
+        msg_rate_.store(0.0, std::memory_order_relaxed);
+        set_state(BridgeState::LinkLost);
+    }
+}
+
+// X of a message: its own boot time (time_boot_ms / time_usec) mapped by an
+// offset fixed at the first message of its (sysid, compid) source, so X starts
+// near 0 and does not shift when the ring wraps.  Messages without a time
+// field use receive time since the session origin.
+double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
+{
+    int    kind = 0;   // 1 = milliseconds, 2 = microseconds
+    double src  = 0.0;
+    for (const auto& f : msg.fields)
+    {
+        if (f.name == "time_boot_ms")
+        {
+            kind = 1;
+            src  = f.value * 1e-3;
+            break;
+        }
+        if (f.name == "time_usec")
+        {
+            kind = 2;
+            src  = f.value * 1e-6;
+            break;
+        }
+    }
+    if (kind == 0)
+        return now_rel;
+
+    // The two stamps can have different epochs, so each gets its own offset.
+    const uint32_t key = (static_cast<uint32_t>(msg.sysid) << 16)
+                         | (static_cast<uint32_t>(msg.compid) << 8) | static_cast<uint32_t>(kind);
+    auto [it, fresh] = anchors_.try_emplace(key);
+    TimeAnchor& a    = it->second;
+    // First message, or the vehicle's clock jumped back (reboot): re-anchor.
+    if (fresh || src + 1.0 < a.last_src)
+        a.offset = now_rel - src;
+    a.last_src = src;
+    return src + a.offset;
+}
+
+void Px4Bridge::track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq)
+{
+    frames_received_.fetch_add(1, std::memory_order_relaxed);
+    SourceSeq& s = sources_[static_cast<uint16_t>((sysid << 8) | compid)];
+    if (s.seen)
+    {
+        const uint8_t gap = static_cast<uint8_t>(seq - static_cast<uint8_t>(s.last + 1));
+        // A gap of 128 or more is a duplicate, a reordered frame or a restarted
+        // sender, not that many lost packets.
+        if (gap != 0 && gap < 128)
+            packets_lost_.fetch_add(gap, std::memory_order_relaxed);
+    }
+    s.seen = true;
+    s.last = seq;
 }
 
 // ---------------------------------------------------------------------------
@@ -412,8 +619,9 @@ void Px4Bridge::receive_thread_func()
 
 size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
 {
-    size_t frames = 0;
-    size_t offset = 0;
+    const double now    = now_s();
+    size_t       frames = 0;
+    size_t       offset = 0;
     while (offset < n)
     {
         if (data[offset] != MAVLINK_STX_V1 && data[offset] != MAVLINK_STX_V2)
@@ -437,15 +645,29 @@ size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
         offset += consumed;
         frames++;
 
+        track_sequence(msg.sysid, msg.compid, msg.seq);
+
         if (status == MavlinkFrameStatus::UnknownId)
         {
             unknown_messages_.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
 
+        const double now_rel = now - origin_s_;
+        msg.timestamp_us     = static_cast<uint64_t>(now * 1e6);
+        msg.time_s           = map_time(msg, now_rel);
+
         auto& ch = get_channel(msg.name);
         ch.push(std::move(msg));
         total_msg_count_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    if (frames > 0)
+    {
+        last_frame_s_.store(now, std::memory_order_relaxed);
+        const BridgeState st = state();
+        if (st == BridgeState::Listening || st == BridgeState::LinkLost)
+            set_state(BridgeState::Receiving);
     }
     return frames;
 }
@@ -512,7 +734,9 @@ size_t decode_mavlink_frame(const uint8_t*      data,
     if (len < 8 || (data[0] != MAVLINK_STX_V1 && data[0] != MAVLINK_STX_V2))
         return 0;
 
-    const bool     v2          = (data[0] == MAVLINK_STX_V2);
+    const bool v2 = (data[0] == MAVLINK_STX_V2);
+    if (v2 && len < 12)
+        return 0;   // shorter than the smallest v2 frame
     const uint8_t  payload_len = data[1];
     uint32_t       msg_id      = 0;
     const uint8_t* payload     = nullptr;
@@ -537,6 +761,11 @@ size_t decode_mavlink_frame(const uint8_t*      data,
     }
     payload = data + header_len;
 
+    // Sequence, system and component ids sit right before the message id.
+    const uint8_t seq    = data[v2 ? 4 : 2];
+    const uint8_t sysid  = data[v2 ? 5 : 3];
+    const uint8_t compid = data[v2 ? 6 : 4];
+
     if (frame_len > len)
         return 0;
 
@@ -545,7 +774,11 @@ size_t decode_mavlink_frame(const uint8_t*      data,
     {
         // Structurally complete frame of an id we do not decode: its CRC
         // cannot be verified. Consume it so its payload is not rescanned.
-        st = MavlinkFrameStatus::UnknownId;
+        st         = MavlinkFrameStatus::UnknownId;
+        out.msg_id = msg_id;
+        out.seq    = seq;
+        out.sysid  = sysid;
+        out.compid = compid;
         return frame_len;
     }
 
@@ -568,6 +801,9 @@ size_t decode_mavlink_frame(const uint8_t*      data,
     const uint8_t* p = buf;
 
     out.msg_id = msg_id;
+    out.seq    = seq;
+    out.sysid  = sysid;
+    out.compid = compid;
     out.timestamp_us =
         static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                   std::chrono::steady_clock::now().time_since_epoch())

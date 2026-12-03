@@ -922,6 +922,7 @@ if(SPECTRA_USE_PX4)
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
         src/adapters/px4/px4_recent_files.cpp
+        src/adapters/px4/px4_session.cpp
         src/adapters/px4/ui/ulog_file_panel.cpp
         src/adapters/px4/ui/live_connection_panel.cpp
         src/adapters/px4/ui/px4_panel_helpers.cpp
@@ -935,6 +936,7 @@ if(SPECTRA_USE_PX4)
     )
     target_include_directories(spectra_px4_adapter PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (session files)
         ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
 

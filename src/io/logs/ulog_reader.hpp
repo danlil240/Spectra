@@ -26,6 +26,7 @@
 // Thread-safety:
 //   NOT thread-safe.  All methods must be called from the same thread.
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -277,6 +278,28 @@ class ULogReader
     // re-opened file from the one they were built for, even at the same path.
     uint64_t generation() const noexcept { return generation_; }
 
+    // Make generation() greater than `g`.  Used when this reader replaces
+    // another one by move assignment, so a cache built for the replaced
+    // content never matches the new content.
+    void ensure_generation_above(uint64_t g) noexcept
+    {
+        if (generation_ <= g)
+            generation_ = g + 1;
+    }
+
+    // Optional hooks for open() on a worker thread (both may be null).
+    // `bytes_parsed` receives the parsed byte offset per message (relaxed
+    // stores, no locking) and the file size once parsing completes.  Setting
+    // `*cancel` makes open() stop promptly and fail with last_error()
+    // "cancelled".  The pointers are used only during open() and are cleared
+    // when it returns; they must outlive that call.
+    void set_load_hooks(std::atomic<uint64_t>*   bytes_parsed,
+                        const std::atomic<bool>* cancel) noexcept
+    {
+        progress_ = bytes_parsed;
+        cancel_   = cancel;
+    }
+
     // ------------------------------------------------------------------
     // Metadata
     // ------------------------------------------------------------------
@@ -346,6 +369,8 @@ class ULogReader
     void               clear_error() noexcept;
 
    private:
+    bool open_impl(const std::string& file_path);
+
     // Internal parsing stages.
     bool parse_header(const uint8_t* data, size_t size);
     bool parse_definitions(const uint8_t* data, size_t size, size_t& offset);
@@ -387,6 +412,9 @@ class ULogReader
 
     std::unordered_map<std::string, ULogParameterDefault> parameter_defaults_;
     uint64_t                                              last_data_timestamp_us_{0};
+
+    std::atomic<uint64_t>*   progress_{nullptr};   // see set_load_hooks()
+    const std::atomic<bool>* cancel_{nullptr};
 
     bool        open_{false};
     uint64_t    generation_{0};

@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
+
 ### Fixed
 
 - `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
@@ -22,6 +26,8 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros`: ROS actions are commands in the window's command palette and shortcut table, so one
   key no longer does two things, and the Keyboard Shortcuts list is built from the live bindings.
   Single-key shortcuts act only while the Plot Area is focused and no text field is being edited.
+- spectra-px4: "Exit" no longer appears twice in the File menu and the command palette. The app's own quit command (Ctrl+Q) closes the window.
+
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
   topics" button, the duplicate "Add Selected Topic to Plot" item, "Close Bag"), a pinned Topic
@@ -43,6 +49,11 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros`: plot samples are now placed by the node clock at receive time by default, so data no longer sits off-screen when a publisher's `header.stamp` is on another clock (sim time, replayed bag, unsynchronised sensor). Each plot has a Time source setting (receive time, header stamp, or auto) that is saved in session files, a plot using header stamps shows "stamp skew N s" when the stamps are more than 1 s from the clock, and `--sim-time` runs the node on `/clock`.
 - `spectra-ros`: the app now restores your plots at launch and saves them on exit and whenever the layout changes (`ros_autosave.session.json` in the config directory; `--no-restore` starts empty, `--session FILE` loads that file instead). Exiting no longer overwrites the session file you loaded, including checked-in presets. Session files now also keep rows added with "Add row", the grid size, series colour, width, visibility and label, manual Y limits, Link X and the open bag; older files still load.
 - `spectra-ros`: a legend row now styles its series directly: click the colour swatch for a colour picker, right-click the row for line width, line style (solid, dashed, dotted), scale and offset, rename, move to another plot, hide and remove. A scaled series says so in its label (for example `imu.z x 0.1 + 2`), and the scale, offset, line style and label are saved in session files (files without them load unchanged).
+- spectra-px4: the plot area is one list of subplot groups. Double-clicking a field adds a new subplot instead of joining the first one, Plots > Auto Plot appends its groups without wiping fields you added (and skips fields already plotted), Close All Plots clears the list, and a series you or a transform added to an axes is no longer deleted on the next frame. Subplot titles you change stay changed.
+- spectra-px4: right-clicking a plot now opens the axes context menu, so a series can be removed. A removed series is forgotten (it is not re-created on the next frame, and a subplot left without series is dropped), and a series you rename, recolour or hide keeps those changes. New `ImGuiIntegration::set_axes_context_menu_enabled()` keeps the menu available when an adapter hides the canvas; other apps are unchanged.
+- spectra-px4: opening a ULog parses it on a worker thread, so a large log no longer freezes the window. The status bar shows "Loading name.ulg 42 %", opening another log cancels the one in flight, and a log that fails to open leaves the previous log loaded and plotted (before, it was closed first).
+- spectra-px4: live plots no longer snap back while you zoom or pan, and X no longer shifts when the buffer wraps. Each frame only the new samples are appended and points older than the history window (default 60 s, `--window-s`) are dropped; X is the message's own boot time on one session time base. Each channel keeps `rate x window` messages (1,000 to 100,000), the Live panel shows lost MAVLink packets (from the sequence numbers) and a LinkLost state after 3 s without a frame, the msg/s figure drops to 0 when packets stop, and the UDP receive buffer is 1 MiB. Plots > Follow Live Data turns off when you pan or zoom and snaps back when turned on.
+- spectra-px4: the plots you set up are no longer lost when the app closes. The groups, Plots > Link X Axes, the live history window and the last log are saved to `px4_session.json` (beside `px4_recent.json`) on exit and at most every 2 s while the groups change, and restored at the next launch (the last log is reopened only if it still exists; a file given on the command line is used instead and gets the saved groups). Fields a log does not have are dropped with a "N of M signals not in this log" toast. Plots > Save Layout as Preset... stores the current groups under a name you type in a small popup, and Plots > Apply Preset replaces the groups with a saved one. A corrupt or newer-version session file is ignored with a message. Live fields are saved with a `live` marker and re-added once a MAVLink link is connected.
 
 ## [0.4.2] - 2026-11-27
 

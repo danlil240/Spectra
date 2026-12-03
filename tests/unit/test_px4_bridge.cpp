@@ -184,7 +184,10 @@ uint16_t x25(const uint8_t* d, size_t n, uint8_t extra)
 std::vector<uint8_t> make_frame(bool                 v2,
                                 uint32_t             id,
                                 uint8_t              crc_extra,
-                                std::vector<uint8_t> payload)
+                                std::vector<uint8_t> payload,
+                                uint8_t              seq    = 1,
+                                uint8_t              sysid  = 1,
+                                uint8_t              compid = 1)
 {
     if (v2)
         while (payload.size() > 1 && payload.back() == 0)
@@ -197,9 +200,9 @@ std::vector<uint8_t> make_frame(bool                 v2,
         f.push_back(0);   // incompat
         f.push_back(0);   // compat
     }
-    f.push_back(1);   // seq
-    f.push_back(1);   // sysid
-    f.push_back(1);   // compid
+    f.push_back(seq);
+    f.push_back(sysid);
+    f.push_back(compid);
     f.push_back(static_cast<uint8_t>(id & 0xFF));
     if (v2)
     {
@@ -390,4 +393,255 @@ TEST(MavlinkDecode, SignedFrameLengthIncludesSignature)
     // Unknown incompat bit: rejected.
     f[2] = 0x02;
     EXPECT_EQ(decode_mavlink_frame(f.data(), f.size(), m), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// Live link: sequence tracking, time base, link state, history (injected clock)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// ATTITUDE (id 30, CRC_EXTRA 39) with a boot time and a roll value.
+std::vector<uint8_t> attitude_frame(uint32_t time_boot_ms, float roll, uint8_t seq)
+{
+    std::vector<uint8_t> p(28, 0);
+    put<uint32_t>(p, 0, time_boot_ms);
+    put<float>(p, 4, roll);
+    return make_frame(false, 30, 39, p, seq);
+}
+
+void feed(Px4Bridge& b, const std::vector<uint8_t>& f)
+{
+    b.process_datagram(f.data(), f.size());
+}
+
+}   // namespace
+
+TEST(Px4BridgeLink, SequenceGapsCountAsLostPackets)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+
+    for (int seq : {0, 1, 2, 5})
+        feed(bridge, attitude_frame(1000, 0.0f, static_cast<uint8_t>(seq)));
+
+    EXPECT_EQ(bridge.packets_lost(), 2u);   // 3 and 4
+    EXPECT_EQ(bridge.frames_received(), 4u);
+    EXPECT_NEAR(bridge.loss_percent(), 100.0 * 2.0 / 6.0, 1e-9);
+}
+
+TEST(Px4BridgeLink, SequenceWrapIsNotLoss)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+
+    for (int seq : {254, 255, 0})
+        feed(bridge, attitude_frame(1000, 0.0f, static_cast<uint8_t>(seq)));
+
+    EXPECT_EQ(bridge.packets_lost(), 0u);
+    EXPECT_DOUBLE_EQ(bridge.loss_percent(), 0.0);
+
+    // A gap across the wrap still counts: 0 then 3 loses 1 and 2.
+    feed(bridge, attitude_frame(1000, 0.0f, 3));
+    EXPECT_EQ(bridge.packets_lost(), 2u);
+}
+
+TEST(Px4BridgeLink, SourcesAreTrackedSeparately)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+
+    std::vector<uint8_t> p(28, 0);
+    for (int seq : {10, 11, 12})
+    {
+        auto a = make_frame(false, 30, 39, p, static_cast<uint8_t>(seq), 1, 1);
+        auto b = make_frame(false, 30, 39, p, static_cast<uint8_t>(seq + 100), 2, 1);
+        feed(bridge, a);
+        feed(bridge, b);
+    }
+    EXPECT_EQ(bridge.packets_lost(), 0u);
+}
+
+TEST(Px4BridgeLink, NoFramesForThreeSecondsIsLinkLostAndRateZero)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+    EXPECT_EQ(bridge.state(), BridgeState::Listening);
+
+    for (uint8_t seq = 0; seq < 10; ++seq)
+        feed(bridge, attitude_frame(1000 + seq, 0.0f, seq));
+    EXPECT_EQ(bridge.state(), BridgeState::Receiving);
+
+    now = 1.0;
+    bridge.tick();
+    EXPECT_NEAR(bridge.message_rate(), 10.0, 1e-9);
+    EXPECT_EQ(bridge.state(), BridgeState::Receiving);
+
+    now = 2.9;
+    bridge.tick();
+    EXPECT_EQ(bridge.state(), BridgeState::Receiving);
+
+    now = 3.1;   // 3.1 s after the last frame
+    bridge.tick();
+    EXPECT_EQ(bridge.state(), BridgeState::LinkLost);
+    EXPECT_DOUBLE_EQ(bridge.message_rate(), 0.0);
+    EXPECT_TRUE(bridge.is_connected());
+    EXPECT_FALSE(bridge.is_receiving());
+
+    // The next frame brings the link back.
+    feed(bridge, attitude_frame(5000, 0.0f, 10));
+    EXPECT_EQ(bridge.state(), BridgeState::Receiving);
+    EXPECT_STREQ(bridge_state_name(BridgeState::LinkLost), "LinkLost");
+}
+
+TEST(Px4BridgeLink, TimeBaseStartsNearZeroAndDoesNotShift)
+{
+    double    now = 50.0;   // the clock does not start at 0
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });   // origin = 50
+    bridge.begin_listening();
+
+    // The vehicle booted long ago; receive time jitters against its own stamps.
+    for (uint32_t i = 0; i < 2500; ++i)
+    {
+        now = 50.0 + 0.001 * i + ((i % 7) * 1e-4);
+        feed(bridge, attitude_frame(7200000 + i, static_cast<float>(i), static_cast<uint8_t>(i)));
+    }
+
+    const auto snap = bridge.channel_snapshot("ATTITUDE");
+    ASSERT_EQ(snap.size(), 1000u);   // the ring holds 1000 until tick() resizes it
+    for (size_t k = 0; k < snap.size(); ++k)
+    {
+        const double i = static_cast<double>(1500 + k);
+        // X follows the vehicle's own time exactly, shifted by the offset of the
+        // very first message (which arrived at origin + 0).
+        EXPECT_NEAR(snap[k].time_s, 0.001 * i, 1e-6);
+    }
+}
+
+TEST(Px4BridgeLink, MessagesWithoutTimeUseReceiveTimeSinceOrigin)
+{
+    double    now = 10.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+
+    // HEARTBEAT (id 0, CRC_EXTRA 50) has no time field.
+    std::vector<uint8_t> p(9, 0);
+    now    = 12.5;
+    auto f = make_frame(false, 0, 50, p);
+    feed(bridge, f);
+
+    const auto latest = bridge.channel_latest("HEARTBEAT");
+    ASSERT_TRUE(latest.has_value());
+    EXPECT_NEAR(latest->time_s, 2.5, 1e-9);
+}
+
+TEST(Px4BridgeLink, ChannelKeepsRateTimesWindowMessages)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_listening();
+    bridge.set_history_window(60.0);
+
+    // 1 kHz for one second fills the default 1000-message ring...
+    for (uint32_t i = 0; i < 1000; ++i)
+    {
+        now = 0.001 * i;
+        feed(bridge, attitude_frame(i, 0.0f, static_cast<uint8_t>(i)));
+    }
+    now = 1.0;
+    bridge.tick();   // ...and measures the rate, so the ring grows to 1000 x 60
+
+    for (uint32_t i = 1000; i < 6000; ++i)
+        feed(bridge, attitude_frame(i, 0.0f, static_cast<uint8_t>(i)));
+    EXPECT_EQ(bridge.channel_snapshot("ATTITUDE").size(), 6000u);
+
+    // A long window asks for more than the hard cap of 100,000 messages.
+    now = 2.0;
+    bridge.set_history_window(600.0);
+    bridge.tick();
+    const auto frame = attitude_frame(7000, 0.0f, 0);
+    for (int i = 0; i < 110000; ++i)
+        feed(bridge, frame);
+    uint64_t                      cursor = 0;
+    std::vector<TelemetryMessage> all;
+    bridge.channel_read_since("ATTITUDE", cursor, all);
+    EXPECT_EQ(all.size(), Px4Bridge::kMaxChannelCapacity);
+}
+
+TEST(Px4BridgeLink, ReadSinceDeliversEachMessageOnce)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+
+    uint64_t                      cursor = 0;
+    std::vector<TelemetryMessage> out;
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, out), 0u);   // no channel yet
+
+    for (uint32_t i = 0; i < 3; ++i)
+        feed(bridge, attitude_frame(100 + i, static_cast<float>(i), static_cast<uint8_t>(i)));
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, out), 3u);
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(cursor, 3u);
+
+    out.clear();
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, out), 0u);   // nothing new
+
+    for (uint32_t i = 3; i < 5; ++i)
+        feed(bridge, attitude_frame(100 + i, static_cast<float>(i), static_cast<uint8_t>(i)));
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, out), 2u);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_DOUBLE_EQ(out[0].fields[1].value, 3.0);
+    EXPECT_DOUBLE_EQ(out[1].fields[1].value, 4.0);
+}
+
+TEST(TelemetryChannelTest, ReadSinceSkipsOverwrittenAndResizeKeepsNewest)
+{
+    TelemetryChannel ch;
+    ch.capacity = 4;
+    for (int i = 0; i < 10; ++i)
+    {
+        TelemetryMessage m;
+        m.name         = "M";
+        m.timestamp_us = static_cast<uint64_t>(i);
+        ch.push(m);
+    }
+
+    uint64_t                      cursor = 2;   // 2..5 were overwritten already
+    std::vector<TelemetryMessage> out;
+    EXPECT_EQ(ch.read_since(cursor, out), 4u);
+    ASSERT_EQ(out.size(), 4u);
+    EXPECT_EQ(out.front().timestamp_us, 6u);
+    EXPECT_EQ(out.back().timestamp_us, 9u);
+
+    ch.set_capacity(2);   // keeps the newest two
+    auto snap = ch.snapshot();
+    ASSERT_EQ(snap.size(), 2u);
+    EXPECT_EQ(snap[0].timestamp_us, 8u);
+    EXPECT_EQ(snap[1].timestamp_us, 9u);
+
+    TelemetryMessage m;
+    m.name         = "M";
+    m.timestamp_us = 10;
+    ch.push(m);   // wraps over the oldest
+    snap = ch.snapshot();
+    ASSERT_EQ(snap.size(), 2u);
+    EXPECT_EQ(snap[0].timestamp_us, 9u);
+    EXPECT_EQ(snap[1].timestamp_us, 10u);
+
+    ch.set_capacity(5);   // grows, order kept
+    ch.push(m);
+    snap = ch.snapshot();
+    ASSERT_EQ(snap.size(), 3u);
+    EXPECT_EQ(snap[0].timestamp_us, 9u);
 }

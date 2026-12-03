@@ -375,6 +375,16 @@ ULogReader::~ULogReader() = default;
 
 bool ULogReader::open(const std::string& file_path)
 {
+    const bool ok = open_impl(file_path);
+    // The hooks are for this call only; a reader that is moved afterwards
+    // must not keep pointers into a job that may be gone.
+    progress_ = nullptr;
+    cancel_   = nullptr;
+    return ok;
+}
+
+bool ULogReader::open_impl(const std::string& file_path)
+{
     close();
 
     // Read entire file into memory.
@@ -688,6 +698,14 @@ bool ULogReader::parse_data_section(const uint8_t* data, size_t size, size_t off
 {
     while (offset + MSG_HEADER_SIZE <= size)
     {
+        if (cancel_ && cancel_->load(std::memory_order_relaxed))
+        {
+            last_error_ = "ULogReader: cancelled";
+            return false;
+        }
+        if (progress_)
+            progress_->store(offset, std::memory_order_relaxed);
+
         uint16_t msg_size = read_u16(data + offset);
         uint8_t  msg_type = data[offset + 2];
 
@@ -750,6 +768,8 @@ bool ULogReader::parse_data_section(const uint8_t* data, size_t size, size_t off
         offset += MSG_HEADER_SIZE + msg_size;
     }
 
+    if (progress_)
+        progress_->store(size, std::memory_order_relaxed);
     return true;
 }
 

@@ -11,6 +11,7 @@
 
 #include "core/layout.hpp"
 #include "px4_recent_files.hpp"
+#include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
 
@@ -19,13 +20,19 @@
     #include "ui/commands/shortcut_manager.hpp"
 #endif
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <memory>
+#include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace spectra::adapters::px4;
@@ -187,7 +194,7 @@ TEST(Px4AppShellTest, PanelConnectAttachesBridgeToEveryPlotManagerAndSurvivesFai
     EXPECT_EQ(shell.config().port, 0);
 
     // A failed ULog open clears the plots but must keep the live link.
-    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_FALSE(shell.open_ulog_blocking("/tmp/this_file_should_not_exist_ulog.ulg"));
     EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
 
     shell.live_panel()->request_disconnect();
@@ -209,7 +216,7 @@ TEST(Px4AppShellTest, OpenUlogLoadsReaderAndPlotManager)
     path = builder.write_to_file(path);
 
     Px4AppShell shell(Px4AppConfig{});
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     EXPECT_TRUE(shell.reader().is_open());
     EXPECT_TRUE(shell.plot_manager().has_ulog_data());
@@ -221,7 +228,7 @@ TEST(Px4AppShellTest, OpenUlogLoadsReaderAndPlotManager)
     std::remove(path.c_str());
 }
 
-TEST(Px4AppShellTest, FailedOpenClearsLoadedPlotState)
+TEST(Px4AppShellTest, FailedOpenKeepsLoadedPlotState)
 {
     ULogBuilder builder;
     builder.add_format("vehicle_local_position:uint64_t timestamp;float x");
@@ -232,13 +239,17 @@ TEST(Px4AppShellTest, FailedOpenClearsLoadedPlotState)
     std::string path = builder.write_to_file(temp_path("open_then_fail"));
 
     Px4AppShell shell(Px4AppConfig{});
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     ASSERT_TRUE(shell.plot_manager().has_ulog_data());
+    shell.toasts().clear();
 
-    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
-    EXPECT_FALSE(shell.reader().is_open());
-    EXPECT_FALSE(shell.plot_manager().has_ulog_data());
-    EXPECT_TRUE(shell.plot_manager().available_topics().empty());
+    EXPECT_FALSE(shell.open_ulog_blocking("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_EQ(shell.reader().metadata().path, path);
+    EXPECT_TRUE(shell.plot_manager().has_ulog_data());
+    ASSERT_EQ(shell.plot_manager().available_topics().size(), 1u);
+    ASSERT_EQ(shell.toasts().size(), 1u);
+    EXPECT_EQ(shell.toasts().toasts().back().kind, spectra::ui::ToastKind::Error);
 
     std::remove(path.c_str());
 }
@@ -260,7 +271,7 @@ TEST(Px4AppShellTest, PollSyncsSelectedUlogFieldToCanvasFigure)
     spectra::Figure fig({.width = 800, .height = 600});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.plot_manager().add_field("vehicle_attitude", "roll");
     shell.poll();
 
@@ -280,7 +291,7 @@ TEST(Px4AppShellTest, PollSyncsSelectedUlogFieldToCanvasFigure)
     std::remove(path.c_str());
 }
 
-TEST(Px4AppShellTest, FailedOpenClearsCanvasSeries)
+TEST(Px4AppShellTest, FailedOpenKeepsCanvasSeries)
 {
     ULogBuilder builder;
     builder.add_format("vehicle_local_position:uint64_t timestamp;float x");
@@ -294,21 +305,131 @@ TEST(Px4AppShellTest, FailedOpenClearsCanvasSeries)
     spectra::Figure fig({.width = 800, .height = 600});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.plot_manager().add_field("vehicle_local_position", "x");
     shell.poll();
 
     ASSERT_EQ(fig.axes().size(), 1u);
     ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
 
-    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_canvas_clear.ulg"));
+    EXPECT_FALSE(shell.open_ulog_blocking("/tmp/this_file_should_not_exist_canvas_clear.ulg"));
     shell.poll();
 
-    // Nothing is loaded any more: the canvas falls back to the empty state,
-    // which has no axes (and therefore no stale series).
-    EXPECT_TRUE(shell.empty_state_visible());
-    EXPECT_TRUE(fig.axes().empty());
+    // The previous log and its series are still there.
+    EXPECT_FALSE(shell.empty_state_visible());
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
 
+    std::remove(path.c_str());
+}
+
+namespace
+{
+
+std::string write_four_group_ulog(const std::string& name);   // defined further down
+
+// A small valid log whose single sample value is `v`; `name` keeps files apart.
+std::string write_value_ulog(const std::string& name, float v)
+{
+    ULogBuilder builder;
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float x");
+    builder.add_subscription(0, 1, "vehicle_local_position");
+    builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    return builder.write_to_file(temp_path(name));
+}
+
+// poll() until the in-flight load has been applied (bounded).
+bool pump_until_loaded(Px4AppShell& shell)
+{
+    for (int i = 0; i < 5000; ++i)
+    {
+        shell.poll();
+        if (!shell.loading())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, AsyncOpenLoadsFieldsAndAutoPlots)
+{
+    const std::string path = write_four_group_ulog("async_open");
+
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 1000, .height = 640});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog(path));
+    EXPECT_TRUE(shell.loading());
+    EXPECT_NE(shell.load_status_text().find("Loading"), std::string::npos);
+
+    ASSERT_TRUE(pump_until_loaded(shell));
+    EXPECT_TRUE(shell.load_status_text().empty());
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_FALSE(shell.plot_manager().available_topics().empty());
+    EXPECT_EQ(fig.axes().size(), 4u);   // auto-plot ran
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AsyncFailedOpenKeepsPreviousLogAndRecordsError)
+{
+    const std::string good = write_value_ulog("async_keep_good", 1.0f);
+    const std::string bad  = temp_path("async_keep_bad");
+    {
+        std::ofstream ofs(bad, std::ios::binary);
+        ofs << "not a ulog file at all, just text";
+    }
+
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog_blocking(good));
+    shell.toasts().clear();
+
+    ASSERT_TRUE(shell.open_ulog(bad));
+    // Still the first log while the job runs.
+    EXPECT_EQ(shell.reader().metadata().path, good);
+    ASSERT_TRUE(pump_until_loaded(shell));
+
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_EQ(shell.reader().metadata().path, good);
+    EXPECT_TRUE(shell.plot_manager().has_ulog_data());
+    ASSERT_EQ(shell.toasts().size(), 1u);
+    EXPECT_EQ(shell.toasts().toasts().back().kind, spectra::ui::ToastKind::Error);
+
+    std::remove(good.c_str());
+    std::remove(bad.c_str());
+}
+
+TEST(Px4AppShellTest, RapidReopenKeepsOnlyTheLastLog)
+{
+    const std::string a = write_value_ulog("rapid_a", 1.0f);
+    const std::string b = write_value_ulog("rapid_b", 2.0f);
+
+    Px4AppShell shell(Px4AppConfig{});
+    for (int i = 0; i < 50; ++i)
+    {
+        ASSERT_TRUE(shell.open_ulog(a));
+        ASSERT_TRUE(shell.open_ulog(b));
+    }
+    ASSERT_TRUE(pump_until_loaded(shell));
+
+    EXPECT_TRUE(shell.reader().is_open());
+    EXPECT_EQ(shell.reader().metadata().path, b);
+    // One log was applied, so exactly one "Opened" toast.
+    EXPECT_EQ(shell.toasts().size(), 1u);
+
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+TEST(Px4AppShellTest, DestroyingShellDuringLoadCancelsTheJob)
+{
+    const std::string path = write_four_group_ulog("async_destroy");
+    {
+        Px4AppShell shell(Px4AppConfig{});
+        ASSERT_TRUE(shell.open_ulog(path));
+    }   // must join the worker without hanging or crashing
     std::remove(path.c_str());
 }
 
@@ -348,7 +469,7 @@ TEST(Px4AppShellTest, EmptyStateHiddenOnceUlogIsOpen)
     shell.poll();
     ASSERT_TRUE(fig.axes().empty());
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.poll();
     EXPECT_FALSE(shell.empty_state_visible());
     // No known auto-plot topics: a single (empty) axes ready for manual fields.
@@ -424,7 +545,7 @@ TEST(Px4AppShellTest, AutoPlotUlogCreatesSubplotsForKnownTopics)
     spectra::Figure fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     // Auto-plot should be active since battery_status is a known topic.
     // There should be at least one subplot (for battery).
@@ -465,7 +586,7 @@ TEST(Px4AppShellTest, AutoPlotUlogNoMatchingTopicsGivesEmptyPlot)
     spectra::Figure fig({.width = 800, .height = 600});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     // No auto-plot groups should be created; figure should have 1 placeholder axes.
     ASSERT_EQ(fig.axes().size(), 1u);
@@ -500,7 +621,7 @@ TEST(Px4AppShellTest, CloseAllPlotsRevertsToSingleEmptySubplot)
     spectra::Figure fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     // After auto-plot there should be at least 1 axes with data.
     EXPECT_GE(fig.axes().size(), 1u);
 
@@ -536,7 +657,7 @@ TEST(Px4AppShellTest, CloseAllPlotsRemovesManuallyAddedFields)
     spectra::Figure fig({.width = 800, .height = 600});
     shell.set_canvas_figure(&fig);
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.plot_manager().add_field("vehicle_attitude", "roll");
     shell.poll();
 
@@ -627,7 +748,7 @@ TEST(Px4AppShellTest, FourAutoPlotGroupsFitTheCanvas)
     Px4AppShell     shell(Px4AppConfig{});
     spectra::Figure fig({.width = 1000, .height = 640});
     shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     ASSERT_EQ(fig.axes().size(), 4u);
     EXPECT_EQ(fig.grid_rows(), 2);
@@ -779,9 +900,9 @@ TEST(Px4AppShellTest, OpeningUlogRecordsAndPersistsRecentFile)
         ASSERT_TRUE(shell.init());
         EXPECT_TRUE(shell.recent_files().empty());
 
-        ASSERT_TRUE(shell.open_ulog(ulog_a));
-        ASSERT_TRUE(shell.open_ulog(ulog_b));
-        EXPECT_FALSE(shell.open_ulog(dir + "/missing.ulg"));   // failures are not recorded
+        ASSERT_TRUE(shell.open_ulog_blocking(ulog_a));
+        ASSERT_TRUE(shell.open_ulog_blocking(ulog_b));
+        EXPECT_FALSE(shell.open_ulog_blocking(dir + "/missing.ulg"));   // failures are not recorded
         ASSERT_EQ(shell.recent_files().entries().size(), 2u);
         EXPECT_EQ(shell.recent_files().entries()[0], stored_form(ulog_b));
     }
@@ -797,6 +918,7 @@ TEST(Px4AppShellTest, OpeningUlogRecordsAndPersistsRecentFile)
 
     // Re-opening from the list promotes it; an entry whose file is gone is dropped.
     ASSERT_TRUE(shell.open_recent(ulog_a));
+    ASSERT_TRUE(pump_until_loaded(shell));
     EXPECT_EQ(shell.recent_files().entries()[0], stored_form(ulog_a));
     std::remove(ulog_b.c_str());
     EXPECT_FALSE(shell.open_recent(ulog_b));
@@ -819,7 +941,106 @@ const spectra::ui::shell::MenuAction* find_action(
             return &a;
     return nullptr;
 }
+
+// The main app's commands that the px4 menus point at.  They need a whole window
+// context to register for real, so the tests register stand-ins through the
+// same register_descriptors() call, which also binds the shortcut strings.
+struct SharedCommand
+{
+    const char* menu;
+    const char* item;
+    const char* id;
+    const char* shortcut;
+};
+
+constexpr SharedCommand kSharedCommands[] = {
+    {"File", "Export PNG", "file.export_png", ""},
+    {"File", "Export SVG", "file.export_svg", ""},
+    {"File", "Exit", "app.quit", "Ctrl+Q"},
+    {"Edit", "Undo", "edit.undo", ""},
+    {"Edit", "Redo", "edit.redo", ""},
+    {"Tools", "Crosshair", "view.toggle_crosshair", ""},
+    {"Tools", "Measure", "tool.measure", ""},
+    {"Tools", "Command Palette", "app.command_palette", ""},
+};
+
+void register_shared_commands(spectra::CommandRegistry&    registry,
+                              spectra::ShortcutManager&    shortcuts,
+                              const std::function<void()>& on_quit)
+{
+    std::vector<spectra::CommandDescriptor> descriptors;
+    for (const SharedCommand& cmd : kSharedCommands)
+    {
+        const bool is_quit = std::string(cmd.id) == "app.quit";
+        descriptors.push_back({cmd.id,
+                               cmd.item,
+                               cmd.shortcut,
+                               "App",
+                               0,
+                               is_quit ? on_quit : std::function<void()>([] {})});
+    }
+    spectra::register_descriptors(registry, shortcuts, descriptors);
+}
 }   // namespace
+
+TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    // Disabled while no registry can run them.
+    const auto* undo = find_action(shell.menu_bar().menu("Edit").items(), "Undo");
+    ASSERT_NE(undo, nullptr);
+    EXPECT_FALSE(undo->enabled());
+
+    register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
+    shell.register_commands(registry, shortcuts);
+
+    for (const SharedCommand& cmd : kSharedCommands)
+    {
+        const auto* action = find_action(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
+        ASSERT_NE(action, nullptr) << cmd.item;
+        EXPECT_EQ(action->command_id, cmd.id);
+        EXPECT_NE(registry.find(action->command_id), nullptr) << cmd.id;
+        EXPECT_TRUE(action->enabled()) << cmd.item;
+    }
+
+    const auto& file = shell.menu_bar().menu("File").items();
+    EXPECT_EQ(
+        std::count_if(file.begin(), file.end(), [](const auto& a) { return a.label == "Exit"; }),
+        1);
+    const auto commands = registry.all_commands();
+    EXPECT_EQ(std::count_if(commands.begin(),
+                            commands.end(),
+                            [](const auto* c) { return c->label == "Exit"; }),
+              1);
+
+    // Clicking Exit runs app.quit.
+    find_action(file, "Exit")->on_click();
+    EXPECT_TRUE(shell.shutdown_requested());
+
+    shell.unregister_commands();
+    EXPECT_NE(registry.find("app.quit"), nullptr);   // not the px4 shell's to remove
+}
+
+// The stand-ins above are only meaningful if the main app registers these ids.
+TEST(Px4AppShellTest, SharedCommandIdsExistInTheMainApp)
+{
+    const std::filesystem::path dir =
+        std::filesystem::path(SPECTRA_SOURCE_DIR) / "src/ui/app/commands";
+    std::string sources;
+    for (const auto& entry : std::filesystem::directory_iterator(dir))
+    {
+        std::ifstream in(entry.path());
+        sources.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    for (const SharedCommand& cmd : kSharedCommands)
+        EXPECT_NE(sources.find('"' + std::string(cmd.id) + '"'), std::string::npos) << cmd.id;
+}
 
 TEST(Px4AppShellTest, FileMenuListsRecentFiles)
 {
@@ -838,7 +1059,7 @@ TEST(Px4AppShellTest, FileMenuListsRecentFiles)
     EXPECT_EQ(recent->submenu[0].label, "No Recent Files");
     EXPECT_FALSE(recent->submenu[0].enabled());
 
-    ASSERT_TRUE(shell.open_ulog(ulog));
+    ASSERT_TRUE(shell.open_ulog_blocking(ulog));
     shell.poll();   // menu is rebuilt outside of menu drawing
     recent = find_action(file.items(), "Open Recent");
     ASSERT_NE(recent, nullptr);
@@ -889,12 +1110,16 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
     EXPECT_EQ(resolve(open->command_id), "");
     EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
 
+    register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
     shell.register_commands(registry, shortcuts);
     EXPECT_EQ(resolve(open->command_id), "Ctrl+O");
+    EXPECT_EQ(quit->command_id, "app.quit");
     EXPECT_EQ(resolve(quit->command_id), "Ctrl+Q");
+    EXPECT_EQ(registry.find("px4.app.quit"), nullptr);
 
     EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
     EXPECT_EQ(chooser_calls, 1);
+    ASSERT_TRUE(pump_until_loaded(shell));
     EXPECT_TRUE(shell.reader().is_open());
 
     EXPECT_FALSE(shell.shutdown_requested());
@@ -925,7 +1150,7 @@ TEST(Px4AppShellTest, ForgetCommandsAfterTheWindowContextIsGone)
     shell.forget_commands();
     const auto& resolve = shell.menu_bar().shortcut_resolver();
     EXPECT_EQ(resolve("px4.file.open_ulog"), "");
-    shell.run_command("px4.app.quit");   // no registry: a no-op
+    shell.run_command("app.quit");   // no registry: a no-op
     EXPECT_FALSE(shell.shutdown_requested());
     shell.unregister_commands();   // nothing left to unregister
 }
@@ -964,7 +1189,7 @@ TEST(Px4AppShellTest, FieldsGoToTheActiveFigureAndClosedFiguresDropTheirPlots)
     shell.set_canvas_figure(fig1);
     shell.set_figure_source(&registry, [&active]() { return active; });
 
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.close_all_plots();   // the fixture has no auto-plot topics
     shell.plot_manager().add_field("vehicle_attitude", "roll");
     shell.poll();
@@ -1037,7 +1262,7 @@ TEST(Px4AppShellTest, DroppedFieldsAndTopicsArePlottedWhereTheyLand)
     Px4AppShell shell(Px4AppConfig{});
     shell.set_canvas_figure(fig1);
     shell.set_figure_source(&registry, [id1]() { return id1; });
-    ASSERT_TRUE(shell.open_ulog(path));   // auto-plots the Battery group into fig1
+    ASSERT_TRUE(shell.open_ulog_blocking(path));   // auto-plots the Battery group into fig1
     shell.poll();
     ASSERT_EQ(fig1->axes().size(), 2u);   // battery voltage, battery current
     ASSERT_EQ(fig1->axes()[0]->series().size(), 1u);
@@ -1096,7 +1321,7 @@ TEST(Px4AppShellTest, OpeningAnotherLogRefreshesAutoPlotsInOtherFigures)
     shell.set_canvas_figure(fig1);
     shell.set_figure_source(&registry, [&active]() { return active; });
 
-    ASSERT_TRUE(shell.open_ulog(first));   // auto-plots the Battery group into fig1
+    ASSERT_TRUE(shell.open_ulog_blocking(first));   // auto-plots the Battery group into fig1
     shell.poll();
     ASSERT_EQ(fig1->axes().size(), 2u);   // battery voltage and current
     ASSERT_FALSE(fig1->axes()[0]->series().empty());
@@ -1107,7 +1332,7 @@ TEST(Px4AppShellTest, OpeningAnotherLogRefreshesAutoPlotsInOtherFigures)
 
     active = id2;
     shell.poll();
-    ASSERT_TRUE(shell.open_ulog(second));
+    ASSERT_TRUE(shell.open_ulog_blocking(second));
     shell.poll();
 
     ASSERT_EQ(fig1->axes().size(), 2u);
@@ -1176,7 +1401,7 @@ TEST(Px4AppShellTest, AutoPlotConvertsAttitudeSetpointToDegrees)
     Px4AppShell       shell(Px4AppConfig{});
     spectra::Figure   fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     const auto* roll = find_line(fig, "roll sp");
     ASSERT_NE(roll, nullptr);
@@ -1191,7 +1416,7 @@ TEST(Px4AppShellTest, AutoPlotAltitudeIsNegatedNedZ)
     Px4AppShell       shell(Px4AppConfig{});
     spectra::Figure   fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     const auto* alt = find_line(fig, "altitude (−z)");
     ASSERT_NE(alt, nullptr);
@@ -1207,7 +1432,7 @@ TEST(Px4AppShellTest, AutoPlotSplitsBatteryVoltageAndCurrent)
     Px4AppShell       shell(Px4AppConfig{});
     spectra::Figure   fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
 
     const auto* v = find_line(fig, "voltage (V)");
     const auto* a = find_line(fig, "current (A)");
@@ -1234,7 +1459,7 @@ TEST(Px4AppShellTest, AutoPlotAxesAreXLinkedUntilToggledOff)
     Px4AppShell       shell(Px4AppConfig{});
     spectra::Figure   fig({.width = 800, .height = 1200});
     shell.set_canvas_figure(&fig);
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     shell.poll();
 
     ASSERT_GE(fig.axes().size(), 2u);
@@ -1252,10 +1477,181 @@ TEST(Px4AppShellTest, AutoPlotAxesAreXLinkedUntilToggledOff)
     std::remove(path.c_str());
 }
 
+// ---------------------------------------------------------------------------
+// Subplot groups: the shell tracks the series it created (WO-15).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// battery_status (an Auto Plot preset, two groups) plus vehicle_attitude.
+std::string write_groups_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format("vehicle_attitude:uint64_t timestamp;float roll;float pitch");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_attitude");
+    for (uint64_t i = 1; i <= 3; ++i)
+    {
+        const float bat[2] = {12.0f, 5.0f};
+        const float att[2] = {0.1f * static_cast<float>(i), 0.2f};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, i * 1000000, reinterpret_cast<const uint8_t*>(att), sizeof(att));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+std::vector<std::string> series_labels(const spectra::Figure& fig)
+{
+    std::vector<std::string> out;
+    for (const auto& ax : fig.axes())
+        if (ax)
+            for (const auto& s : ax->series())
+                out.push_back(s->label());
+    return out;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, DoubleClickAddsANewGroupAndKeepsTheFirstUnchanged)
+{
+    const std::string path = write_groups_ulog("groups_add");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    const size_t groups_before = fig.axes().size();
+    ASSERT_GE(groups_before, 1u);
+    const auto first_before = series_labels(fig);
+    const auto first_count  = fig.axes()[0]->series().size();
+    const auto first_title  = fig.axes()[0]->title();
+
+    // The double-click path: no subplot under the cursor.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), groups_before + 1);
+    EXPECT_EQ(fig.axes()[0]->series().size(), first_count);
+    EXPECT_EQ(fig.axes()[0]->title(), first_title);
+    ASSERT_EQ(fig.axes().back()->series().size(), 1u);
+    EXPECT_EQ(fig.axes().back()->series()[0]->label(), "vehicle_attitude.roll");
+
+    // A field that is already plotted is not added twice.
+    EXPECT_FALSE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+    shell.poll();
+    EXPECT_EQ(fig.axes().size(), groups_before + 1);
+
+    // The labels of the earlier groups are still there, in order.
+    const auto after = series_labels(fig);
+    ASSERT_EQ(after.size(), first_before.size() + 1);
+    for (size_t i = 0; i < first_before.size(); ++i)
+        EXPECT_EQ(after[i], first_before[i]);
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, ForeignSeriesSurvivesSyncFrames)
+{
+    const std::string path = write_groups_ulog("groups_foreign");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    spectra::Axes&            ax    = *fig.axes()[0];
+    const size_t              owned = ax.series().size();
+    auto&                     mine  = ax.line();
+    const std::vector<double> x{0.0, 1.0};
+    const std::vector<float>  y{1.0f, 2.0f};
+    mine.set_x(std::span<const double>(x));
+    mine.set_y(std::span<const float>(y));
+    mine.label("transform result");
+    const spectra::Series* mine_ptr = &mine;
+
+    shell.poll();
+    shell.poll();
+
+    ASSERT_EQ(fig.axes()[0]->series().size(), owned + 1);
+    bool found = false;
+    for (const auto& s : fig.axes()[0]->series())
+        found = found || s.get() == mine_ptr;
+    EXPECT_TRUE(found);
+
+    // A new group (grid change) keeps it too.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "pitch")));
+    shell.poll();
+    found = false;
+    for (const auto& s : fig.axes()[0]->series())
+        found = found || s.get() == mine_ptr;
+    EXPECT_TRUE(found);
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, CloseAllThenAutoPlotMatchesAFreshOpenAndKeepsManualGroups)
+{
+    const std::string path = write_groups_ulog("groups_close_auto");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    const auto fresh      = series_labels(fig);
+    const auto fresh_axes = fig.axes().size();
+    ASSERT_FALSE(fresh.empty());
+
+    shell.close_all_plots();
+    shell.poll();
+    EXPECT_TRUE(series_labels(fig).empty());
+
+    shell.auto_plot_ulog();
+    shell.poll();
+    EXPECT_EQ(series_labels(fig), fresh);
+    EXPECT_EQ(fig.axes().size(), fresh_axes);
+
+    // Auto Plot again adds nothing: every preset field is already plotted.
+    shell.auto_plot_ulog();
+    shell.poll();
+    EXPECT_EQ(series_labels(fig), fresh);
+
+    // A manual group survives Auto Plot after Close All.
+    shell.close_all_plots();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("vehicle_attitude", "roll")));
+    shell.auto_plot_ulog();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), fresh_axes + 1);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series()[0]->label(), "vehicle_attitude.roll");
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AxesTitleChangedAfterCreationSurvivesSyncFrames)
+{
+    const std::string path = write_groups_ulog("groups_title");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+
+    fig.axes()[0]->title("my title");
+    fig.axes()[0]->grid(false);
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(fig.axes()[0]->title(), "my title");
+    EXPECT_FALSE(fig.axes()[0]->grid_enabled());
+
+    std::remove(path.c_str());
+}
+
 TEST(Px4AppShellTest, FailedOpenQueuesOneErrorToastAndLeavesNoStatusError)
 {
     Px4AppShell shell(Px4AppConfig{});
-    EXPECT_FALSE(shell.open_ulog("/tmp/this_file_should_not_exist_ulog.ulg"));
+    EXPECT_FALSE(shell.open_ulog_blocking("/tmp/this_file_should_not_exist_ulog.ulg"));
     EXPECT_TRUE(shell.last_open_error().empty());
     ASSERT_EQ(shell.toasts().size(), 1u);
     EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Error);
@@ -1265,9 +1661,246 @@ TEST(Px4AppShellTest, SuccessfulOpenQueuesOpenedToast)
 {
     const std::string path = write_units_ulog("toast_ok");
     Px4AppShell       shell(Px4AppConfig{});
-    ASSERT_TRUE(shell.open_ulog(path));
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
     ASSERT_EQ(shell.toasts().size(), 1u);
     EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Success);
     EXPECT_NE(shell.toasts().toasts().front().title.find("Opened"), std::string::npos);
+    std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Removing / restyling a series the shell created (WO-16).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// One topic Auto Plot has no preset for, so every plotted field is manual.
+std::string write_custom_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("my_topic:uint64_t timestamp;float a;float b;float c");
+    builder.add_subscription(0, 1, "my_topic");
+    for (uint64_t i = 1; i <= 3; ++i)
+    {
+        const float v[3] = {1.0f * static_cast<float>(i), 2.0f, 3.0f};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+size_t total_series(const spectra::Figure& fig)
+{
+    size_t n = 0;
+    for (const auto& ax : fig.axes())
+        if (ax)
+            n += ax->series().size();
+    return n;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, RemovedSeriesIsForgottenAndNotRecreated)
+{
+    const std::string path = write_custom_ulog("remove_writeback");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+
+    // Groups: [a] (through the plot manager) and [b, c] (c dropped on b's subplot).
+    shell.plot_manager().add_field("my_topic", "a");
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "b")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "c"), nullptr, 1));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 2u);
+    ASSERT_EQ(shell.plot_manager().field_count(), 1u);
+
+    // Remove b (the way the axes menu does): the field goes, c stays, the
+    // subplot stays, and later frames do not bring b back.
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[1]->series()[0]->label(), "my_topic.c");
+
+    // Removing the only field of a group drops the subplot count by one.
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(shell.plot_manager().field_count(), 1u);
+
+    // A field that lives in the plot manager leaves it as well.
+    ASSERT_TRUE(fig.axes()[0]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    EXPECT_EQ(shell.plot_manager().field_count(), 0u);
+    EXPECT_EQ(total_series(fig), 0u);
+    EXPECT_EQ(fig.axes().size(), 1u);   // the empty placeholder subplot
+
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, RemovingAMiddleGroupKeepsTheOthersSeriesAndStyling)
+{
+    const std::string path = write_custom_ulog("remove_middle");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "a")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "b")));
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("my_topic", "c")));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 3u);
+
+    spectra::Series* c_series = fig.axes()[2]->series()[0].get();
+    c_series->label("my c");
+
+    ASSERT_TRUE(fig.axes()[1]->remove_series(0));
+    shell.poll();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    ASSERT_EQ(fig.axes()[1]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[1]->series()[0].get(), c_series);   // not re-created
+    EXPECT_EQ(c_series->label(), "my c");
+
+    std::remove(path.c_str());
+}
+
+namespace
+{
+
+uint16_t live_x25(const uint8_t* d, size_t n, uint8_t extra)
+{
+    uint16_t crc = 0xFFFF;
+    auto     acc = [&crc](uint8_t b)
+    {
+        uint8_t t = static_cast<uint8_t>(b ^ (crc & 0xFF));
+        t         = static_cast<uint8_t>(t ^ (t << 4));
+        crc       = static_cast<uint16_t>((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4));
+    };
+    for (size_t i = 0; i < n; ++i)
+        acc(d[i]);
+    acc(extra);
+    return crc;
+}
+
+// MAVLink v1 ATTITUDE (id 30, CRC_EXTRA 39) with time_boot_ms and roll.
+std::vector<uint8_t> live_attitude_frame(uint32_t time_boot_ms, float roll, uint8_t seq)
+{
+    std::vector<uint8_t> f(8 + 28, 0);
+    f[0] = 0xFE;
+    f[1] = 28;
+    f[2] = seq;
+    f[3] = 1;
+    f[4] = 1;
+    f[5] = 30;
+    std::memcpy(f.data() + 6, &time_boot_ms, sizeof(time_boot_ms));
+    std::memcpy(f.data() + 10, &roll, sizeof(roll));
+    const uint16_t crc = live_x25(f.data() + 1, 5 + 28, 39);
+    f[6 + 28]          = static_cast<uint8_t>(crc & 0xFF);
+    f[7 + 28]          = static_cast<uint8_t>(crc >> 8);
+    return f;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, LiveSeriesGrowsByAppendKeepsTheWindowAndTheUsersView)
+{
+    double      now = 0.0;
+    Px4AppShell shell(Px4AppConfig{});
+    shell.bridge().set_clock([&now]() { return now; });
+    shell.bridge().begin_listening();
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    shell.plot_manager().set_bridge(&shell.bridge());
+    shell.plot_manager().set_time_window(2.0);
+
+    uint32_t next = 0;
+    auto     run  = [&](uint32_t count)
+    {
+        const uint32_t end = next + count;
+        for (; next < end; ++next)
+        {
+            now        = 0.01 * next;   // 100 Hz
+            auto frame = live_attitude_frame(5000 + 10 * next,
+                                             static_cast<float>(next),
+                                             static_cast<uint8_t>(next));
+            shell.bridge().process_datagram(frame.data(), frame.size());
+            if (next % 5 == 4)
+                shell.poll();
+        }
+        shell.poll();
+    };
+
+    run(50);   // 0.5 s of data before anything is plotted
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("ATTITUDE", "roll", -1, true)));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    auto* line = dynamic_cast<spectra::LineSeries*>(fig.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(line->point_count(), 50u);   // backfilled from the bridge's ring
+    EXPECT_TRUE(shell.follow_live());
+
+    // New samples are appended to the same series; only the window is kept.
+    run(500);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), line);
+    EXPECT_GE(line->point_count(), 200u);
+    EXPECT_LE(line->point_count(), 202u);
+    const double newest = 0.01 * 549;
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, newest, 1e-6);
+    EXPECT_NEAR(fig.axes()[0]->x_limits().min, newest - 2.0, 0.011);   // first kept sample
+    EXPECT_TRUE(shell.follow_live());
+
+    // The user zooms: the view stays put while data keeps coming.
+    fig.axes()[0]->xlim(1.0, 1.5);
+    run(100);
+    EXPECT_FALSE(shell.follow_live());
+    EXPECT_DOUBLE_EQ(fig.axes()[0]->x_limits().min, 1.0);
+    EXPECT_DOUBLE_EQ(fig.axes()[0]->x_limits().max, 1.5);
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), line);   // and the series is the same one
+
+    // Following again snaps back to the newest sample.
+    shell.set_follow_live(true);
+    shell.poll();
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, 0.01 * 649, 1e-6);
+}
+
+TEST(Px4AppShellTest, RenamedHiddenAndRecolouredSeriesSurviveSyncFrames)
+{
+    const std::string path = write_groups_ulog("restyle_survives");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    ASSERT_FALSE(fig.axes()[0]->series().empty());
+
+    spectra::Series* s = fig.axes()[0]->series()[0].get();
+    s->label("my name");
+    s->color(spectra::Color(0.9f, 0.1f, 0.2f, 1.0f));
+    s->visible(false);
+
+    shell.poll();
+    shell.poll();
+
+    ASSERT_FALSE(fig.axes()[0]->series().empty());
+    EXPECT_EQ(fig.axes()[0]->series()[0].get(), s);
+    EXPECT_EQ(s->label(), "my name");
+    EXPECT_FLOAT_EQ(s->color().r, 0.9f);
+    EXPECT_FLOAT_EQ(s->color().g, 0.1f);
+    EXPECT_FLOAT_EQ(s->color().b, 0.2f);
+    EXPECT_FALSE(s->visible());
+
     std::remove(path.c_str());
 }

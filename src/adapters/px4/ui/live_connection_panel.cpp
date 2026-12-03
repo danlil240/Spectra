@@ -173,10 +173,17 @@ void LiveConnectionPanel::draw_status()
     auto state = bridge_.state();
     if (state == BridgeState::Listening)
         ImGui::Text("Listening on :%u - no packets", static_cast<unsigned>(bridge_.port()));
+    else if (state == BridgeState::LinkLost)
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "Link lost - no packets for %.0f s",
+                           Px4Bridge::kLinkTimeoutS);
     else
         ImGui::Text("State: %s", bridge_state_name(state));
     ImGui::Text("Messages: %lu", static_cast<unsigned long>(bridge_.total_messages()));
     ImGui::Text("Rate: %.1f msg/s", bridge_.message_rate());
+    ImGui::Text("Lost: %lu packets (%.1f%%)",
+                static_cast<unsigned long>(bridge_.packets_lost()),
+                bridge_.loss_percent());
 
     if (!bridge_.last_error().empty())
         ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),

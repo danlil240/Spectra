@@ -11,7 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
+
 ### Fixed
+
+- spectra-px4: "Exit" no longer appears twice in the File menu and the command palette. The app's own quit command (Ctrl+Q) closes the window.
 
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the
   Expression Editor panel, "Plot in new window", "Connection settings", the statistics "Browse
@@ -30,6 +36,11 @@ summarise the main changes rather than listing every commit.
 - `pip install spectra-plot` from source no longer fails on machines with ROS 2 installed (`ModuleNotFoundError: No module named 'ament_package'`). The wheel build now leaves the ROS 2 and PX4 adapters out, since neither is part of the Python package.
 - `spectra-ros`: the topic tree now lists topics under deeply nested namespaces, with and without a search term.
 - `spectra-ros`: per-topic Hz/bandwidth samples no longer grow without bound while the topic list or statistics panel is hidden.
+- spectra-px4: the plot area is one list of subplot groups. Double-clicking a field adds a new subplot instead of joining the first one, Plots > Auto Plot appends its groups without wiping fields you added (and skips fields already plotted), Close All Plots clears the list, and a series you or a transform added to an axes is no longer deleted on the next frame. Subplot titles you change stay changed.
+- spectra-px4: right-clicking a plot now opens the axes context menu, so a series can be removed. A removed series is forgotten (it is not re-created on the next frame, and a subplot left without series is dropped), and a series you rename, recolour or hide keeps those changes. New `ImGuiIntegration::set_axes_context_menu_enabled()` keeps the menu available when an adapter hides the canvas; other apps are unchanged.
+- spectra-px4: opening a ULog parses it on a worker thread, so a large log no longer freezes the window. The status bar shows "Loading name.ulg 42 %", opening another log cancels the one in flight, and a log that fails to open leaves the previous log loaded and plotted (before, it was closed first).
+- spectra-px4: live plots no longer snap back while you zoom or pan, and X no longer shifts when the buffer wraps. Each frame only the new samples are appended and points older than the history window (default 60 s, `--window-s`) are dropped; X is the message's own boot time on one session time base. Each channel keeps `rate x window` messages (1,000 to 100,000), the Live panel shows lost MAVLink packets (from the sequence numbers) and a LinkLost state after 3 s without a frame, the msg/s figure drops to 0 when packets stop, and the UDP receive buffer is 1 MiB. Plots > Follow Live Data turns off when you pan or zoom and snaps back when turned on.
+- spectra-px4: the plots you set up are no longer lost when the app closes. The groups, Plots > Link X Axes, the live history window and the last log are saved to `px4_session.json` (beside `px4_recent.json`) on exit and at most every 2 s while the groups change, and restored at the next launch (the last log is reopened only if it still exists; a file given on the command line is used instead and gets the saved groups). Fields a log does not have are dropped with a "N of M signals not in this log" toast. Plots > Save Layout as Preset... stores the current groups under a name you type in a small popup, and Plots > Apply Preset replaces the groups with a saved one. A corrupt or newer-version session file is ignored with a message. Live fields are saved with a `live` marker and re-added once a MAVLink link is connected.
 
 ## [0.4.2] - 2026-11-27
 

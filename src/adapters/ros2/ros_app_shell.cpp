@@ -2864,8 +2864,12 @@ void RosAppShell::draw_subplot_legend(int slot)
         if (!y_data.empty())
         {
             // With a bag open the number is the value at the playhead.
-            float last_val = y_data.back();
-            if (bag_player_ && bag_player_->is_open() && subplot_mgr_->bag_mode())
+            float       last_val   = y_data.back();
+            const auto* slot_entry = subplot_mgr_->slot_entry_pub(slot);
+            const bool  time_x     = slot_entry && slot_entry->axis_mode == AxisMode::TimeSeries;
+            if (playhead_readout_applies(bag_player_ && bag_player_->is_open(),
+                                         subplot_mgr_->bag_mode(),
+                                         time_x))
             {
                 // Stored x values are offsets from x_offset().
                 const auto at_playhead = series_value_at(

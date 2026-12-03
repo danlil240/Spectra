@@ -31,4 +31,13 @@ inline std::optional<float> series_value_at(std::span<const float> x,
     return y[static_cast<std::size_t>(std::distance(x.begin(), it)) - 1];
 }
 
+// Whether a series readout shows the value at the bag playhead.  Only a plot
+// whose X axis is time qualifies: with a custom X field the stored x values
+// are that field's samples (not timestamps, and not necessarily sorted), so
+// the playhead cannot be looked up in them and the last sample is shown.
+inline bool playhead_readout_applies(bool bag_open, bool bag_mode, bool time_x_axis)
+{
+    return bag_open && bag_mode && time_x_axis;
+}
+
 }   // namespace spectra::adapters::ros2

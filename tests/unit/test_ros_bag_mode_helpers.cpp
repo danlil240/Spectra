@@ -137,6 +137,15 @@ TEST(SeriesValueAt, ClampsToTheEnds)
     EXPECT_FLOAT_EQ(*series_value_at(x, y, 99.0), 6.0f);
 }
 
+TEST(SeriesValueAt, PlayheadReadoutNeedsABagAndATimeAxis)
+{
+    EXPECT_TRUE(playhead_readout_applies(true, true, true));
+    // A custom X field is not time: the playhead cannot be looked up in it.
+    EXPECT_FALSE(playhead_readout_applies(true, true, false));
+    EXPECT_FALSE(playhead_readout_applies(false, true, true));
+    EXPECT_FALSE(playhead_readout_applies(true, false, true));
+}
+
 TEST(SeriesValueAt, EmptyOrMismatchedDataHasNoValue)
 {
     const std::vector<float> none;

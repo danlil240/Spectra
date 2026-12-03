@@ -618,8 +618,8 @@ TEST(ULogReaderTest, ColumnarStorageTwoInterleavedSubscriptions)
     constexpr int N = 1000;
     for (int i = 0; i < N; ++i)
     {
-        uint8_t      a[8];
-        const float  x = static_cast<float>(i) * 0.5f;
+        uint8_t       a[8];
+        const float   x = static_cast<float>(i) * 0.5f;
         const int32_t n = i - 500;
         std::memcpy(a, &x, 4);
         std::memcpy(a + 4, &n, 4);

@@ -507,7 +507,7 @@ class ULogReader
     // Parsed content.
     std::unordered_map<std::string, ULogMessageFormat> formats_;
     std::vector<ULogSubscription>                      subscriptions_;
-    std::map<std::string, ULogTimeSeries> data_;
+    std::map<std::string, ULogTimeSeries>              data_;
 
     // msg_id → series (nullptr when unsubscribed); points into data_ nodes.
     std::vector<ULogTimeSeries*> by_msg_id_;

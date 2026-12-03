@@ -49,9 +49,12 @@ using HasFieldFn =
 // was the default "topic.field" follows), and its alternatives are cleared.  A
 // field none of them satisfies is removed when `drop_missing`, else left as
 // the first source.  Groups left empty are removed.  Live fields are not
-// touched.  Returns how many log fields were settled.
+// touched.  A field of the comparison log (log_id 1) is looked up with
+// `has_field_comparison` (empty: with `has_field`).  Returns how many log
+// fields were settled.
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const HasFieldFn&          has_field,
-                             bool                       drop_missing);
+                             bool                       drop_missing,
+                             const HasFieldFn&          has_field_comparison = {});
 
 }   // namespace spectra::adapters::px4

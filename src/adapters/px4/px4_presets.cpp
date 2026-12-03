@@ -784,7 +784,8 @@ const char* default_preset_name()
 
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const HasFieldFn&          has_field,
-                             bool                       drop_missing)
+                             bool                       drop_missing,
+                             const HasFieldFn&          has_field_comparison)
 {
     size_t settled = 0;
     for (auto& group : groups)
@@ -797,13 +798,15 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                 kept.push_back(std::move(f));
                 continue;
             }
+            const HasFieldFn& lookup =
+                (f.log_id == 1 && has_field_comparison) ? has_field_comparison : has_field;
             const std::string first_default = f.topic + "." + f.field;
-            bool              found         = has_field(f.topic, f.multi_id, f.key().path());
+            bool              found         = lookup(f.topic, f.multi_id, f.key().path());
             if (!found)
             {
                 for (const auto& alt : f.alternatives)
                 {
-                    if (!has_field(alt.topic, alt.multi_id, alt.field))
+                    if (!lookup(alt.topic, alt.multi_id, alt.field))
                         continue;
                     if (f.label == first_default)
                         f.label = alt.topic + "." + alt.field;

@@ -541,3 +541,74 @@ TEST(Px4UlogBindingTest, BadUrisFailCleanlyAndLeaveTheSeriesEmpty)
     EXPECT_EQ(bare.resolve("ulog://vehicle_local_position.vz", line, 0, 0).status,
               spectra::BindingStatus::Unresolved);
 }
+
+// ---------------------------------------------------------------------------
+// Review fixes: comparison-log fields, and fields moved between Y axes
+// ---------------------------------------------------------------------------
+
+TEST(Px4PresetsTest, APresetOfComparisonLogFieldsResolvesAgainstTheComparisonLog)
+{
+    TempDir    dir("cmp");
+    const auto primary    = write_acceleration_log(dir.path("a.ulg"));   // no battery_status
+    const auto comparison = write_basic_log(dir.path("b.ulg"));
+    auto       cfg        = Px4AppConfig{};
+    cfg.presets_dir       = dir.path("presets");
+    fs::create_directories(cfg.presets_dir);
+    {
+        std::ofstream f(fs::path(cfg.presets_dir) / "cmp.json");
+        f << R"({"version":1,"groups":[{"title":"B battery","fields":[
+            {"topic":"battery_status","field":"voltage_v","log":1,"label":"B: v"}]}]})";
+    }
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(primary));
+
+    // Without the comparison log the preset has nothing to plot.
+    EXPECT_FALSE(shell.apply_preset("cmp"));
+
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(comparison));
+    ASSERT_TRUE(shell.apply_preset("cmp"));
+    const auto groups = shell.capture_session().groups;
+    ASSERT_EQ(groups.size(), 1u);
+    ASSERT_EQ(groups[0].fields.size(), 1u);
+    EXPECT_EQ(groups[0].fields[0].log_id, 1);
+    EXPECT_EQ(shell.last_layout_result().missing, 0u);
+}
+
+TEST(Px4PresetsTest, AReusedSeriesMovesToTheYAxisTheNextPresetAsksFor)
+{
+    TempDir    dir("moveaxis");
+    const auto log = write_basic_log(dir.path("flight.ulg"));
+    auto       cfg = Px4AppConfig{};
+    cfg.presets_dir = dir.path("presets");
+    fs::create_directories(cfg.presets_dir);
+    {
+        std::ofstream f(fs::path(cfg.presets_dir) / "both_left.json");
+        f << R"({"version":1,"groups":[{"title":"Battery voltage and current","fields":[
+            {"topic":"battery_status","field":"voltage_v","label":"voltage (V)"},
+            {"topic":"battery_status","field":"current_a","label":"current (A)"}]}]})";
+    }
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
+    ASSERT_EQ(fig.axes()[0]->twin()->series().size(), 1u);
+
+    ASSERT_TRUE(shell.apply_preset("both_left"));
+    shell.poll();
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    const spectra::Axes* ax = fig.axes()[0].get();
+    EXPECT_EQ(ax->series().size(), 2u);
+    EXPECT_TRUE(ax->twin() == nullptr || ax->twin()->series().empty());
+    std::set<std::string> labels;
+    for (const auto& s : ax->series())
+        labels.insert(s->label());
+    EXPECT_TRUE(labels.count("voltage (V)") && labels.count("current (A)"));
+}

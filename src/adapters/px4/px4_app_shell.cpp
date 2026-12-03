@@ -905,17 +905,17 @@ void Px4AppShell::set_file_chooser(std::function<std::string()> chooser)
 // Answers "does the open log hold this field?" for resolve_preset_fields().
 // topic_fields() lists every field of a topic, so it is asked once per topic.
 std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell::log_field_lookup(
-    FigurePlots& fp) const
+    const Px4PlotManager& mgr) const
 {
     using Cache = std::map<std::pair<std::string, uint8_t>, std::vector<std::string>>;
     auto cache  = std::make_shared<Cache>();
-    return [&fp, cache](const std::string& topic, uint8_t multi_id, const std::string& path)
+    return [&mgr, cache](const std::string& topic, uint8_t multi_id, const std::string& path)
     {
         auto it = cache->find({topic, multi_id});
         if (it == cache->end())
             it =
                 cache
-                    ->emplace(std::make_pair(topic, multi_id), fp.mgr.topic_fields(topic, multi_id))
+                    ->emplace(std::make_pair(topic, multi_id), mgr.topic_fields(topic, multi_id))
                     .first;
         return std::find(it->second.begin(), it->second.end(), path) != it->second.end();
     };
@@ -938,7 +938,7 @@ bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
         return false;
     }
     groups = std::move(session.groups);
-    resolve_preset_fields(groups, log_field_lookup(fp), /*drop_missing=*/true);
+    resolve_preset_fields(groups, log_field_lookup(fp.mgr), /*drop_missing=*/true);
     return true;
 }
 
@@ -1526,7 +1526,15 @@ bool Px4AppShell::apply_preset(const std::string& name)
         FigurePlots& fp = active_plots();
         if (!fp.mgr.has_ulog_data())
             fp.mgr.load_ulog(reader_);
-        if (resolve_preset_fields(s.groups, log_field_lookup(fp), /*drop_missing=*/false) == 0)
+        // Each field is looked up in the log it is read from.
+        const bool has_comparison = comparison_open();
+        if (resolve_preset_fields(s.groups,
+                                  log_field_lookup(fp.mgr),
+                                  /*drop_missing=*/false,
+                                  has_comparison ? log_field_lookup(comparison_mgr_)
+                                                 : HasFieldFn([](const std::string&, uint8_t, const std::string&)
+                                                              { return false; }))
+            == 0)
         {
             toasts_->warning("Preset " + clean + ": no signals in this log",
                              "None of its signals are in the open log; the plots are unchanged.");
@@ -2217,7 +2225,28 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                                    fp.owned.end(),
                                    [&](const OwnedSeries& o) { return o.key == key; });
             spectra::Series* s   = it != fp.owned.end() ? it->series : nullptr;
-            if (s && !axes_hold(ax, s))
+            // A series reused on the other Y axis of its subplot (a preset moved
+            // the field between left and right) is rebuilt on the right one and
+            // keeps the label, colour and visibility it had.
+            struct KeptStyle
+            {
+                std::string     label;
+                spectra::Color  color;
+                bool            fixed_color{false};
+                bool            visible{true};
+            };
+            std::optional<KeptStyle> kept;
+            if (s && axes_hold(ax, s))
+            {
+                const bool on_twin = ax.twin() && axes_hold(*ax.twin(), s);
+                if (on_twin != f.right_axis)
+                {
+                    kept = KeptStyle{s->label(), s->color(), !s->has_auto_color(), s->visible()};
+                    remove_series_anywhere(*fig, s);
+                    s = nullptr;
+                }
+            }
+            else if (s)
             {
                 remove_series_anywhere(*fig, s);   // moved to another subplot, or gone
                 s = nullptr;
@@ -2283,6 +2312,13 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                     s->set_auto_color_index(std::max(
                         0,
                         s->auto_color_index() - static_cast<int>(decor_series_on(fp, ax))));
+                if (kept)
+                {
+                    s->label(kept->label);
+                    if (kept->fixed_color)
+                        s->color(kept->color);
+                    s->visible(kept->visible);
+                }
                 if (it != fp.owned.end())
                     it->series = s;
                 else

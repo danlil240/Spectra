@@ -615,7 +615,7 @@ class Px4AppShell
     void report_layout(const LayoutResult& r);
     // "Does the open log hold topic / multi_id / field path?" over `fp`'s manager.
     std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
-        FigurePlots& fp) const;
+        const Px4PlotManager& mgr) const;
     // The groups of built-in preset `name`, settled against the open log.
     bool        resolve_builtin(FigurePlots&               fp,
                                 const std::string&         name,

@@ -605,3 +605,143 @@ TEST(ULogReaderTest, EnsureGenerationAboveOrdersAfterReplacedReader)
     reader.ensure_generation_above(0);
     EXPECT_EQ(reader.generation(), cur);
 }
+
+TEST(ULogReaderTest, ColumnarStorageTwoInterleavedSubscriptions)
+{
+    // "sa" records are 16 bytes (ts, float, int32); "sb" are 19 (ts, double, uint16, uint8).
+    ULogBuilder builder;
+    builder.add_format("sa:uint64_t timestamp;float x;int32_t n");
+    builder.add_format("sb:uint64_t timestamp;double d;uint16_t k;uint8_t flag");
+    builder.add_subscription(0, 1, "sa");
+    builder.add_subscription(0, 2, "sb");
+
+    constexpr int N = 1000;
+    for (int i = 0; i < N; ++i)
+    {
+        uint8_t       a[8];
+        const float   x = static_cast<float>(i) * 0.5f;
+        const int32_t n = i - 500;
+        std::memcpy(a, &x, 4);
+        std::memcpy(a + 4, &n, 4);
+        builder.add_data(1, 1000 + static_cast<uint64_t>(i) * 10, a, sizeof(a));
+
+        uint8_t        b[11];
+        const double   d    = static_cast<double>(i) * 0.25;
+        const uint16_t k    = static_cast<uint16_t>(i);
+        const uint8_t  flag = static_cast<uint8_t>(i & 1);
+        std::memcpy(b, &d, 8);
+        std::memcpy(b + 8, &k, 2);
+        b[10] = flag;
+        builder.add_data(2, 1005 + static_cast<uint64_t>(i) * 10, b, sizeof(b));
+    }
+    const std::string path = builder.write_to_file(temp_ulog_path("columnar"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    EXPECT_EQ(reader.metadata().message_count, 2u * N);
+    EXPECT_EQ(reader.unknown_msg_id_count(), 0u);
+
+    const auto* sa = reader.data_for("sa");
+    const auto* sb = reader.data_for("sb");
+    ASSERT_NE(sa, nullptr);
+    ASSERT_NE(sb, nullptr);
+    ASSERT_EQ(sa->rows.size(), static_cast<size_t>(N));
+    ASSERT_EQ(sb->rows.size(), static_cast<size_t>(N));
+    EXPECT_EQ(sa->rows.stride(), 16u);
+    EXPECT_EQ(sb->rows.stride(), 19u);
+    EXPECT_EQ(sa->rows.timestamps().size(), static_cast<size_t>(N));
+
+    for (int i = 0; i < N; ++i)
+    {
+        const auto ra = sa->rows[static_cast<size_t>(i)];
+        EXPECT_EQ(ra.timestamp_us, 1000u + static_cast<uint64_t>(i) * 10);
+        EXPECT_EQ(ra.payload.size(), 16u);
+        EXPECT_EQ(ra.field_at<uint64_t>(0), ra.timestamp_us);
+        EXPECT_FLOAT_EQ(ra.field_at<float>(8), static_cast<float>(i) * 0.5f);
+        EXPECT_EQ(ra.field_at<int32_t>(12), i - 500);
+
+        const auto rb = sb->rows[static_cast<size_t>(i)];
+        EXPECT_EQ(rb.timestamp_us, 1005u + static_cast<uint64_t>(i) * 10);
+        EXPECT_EQ(rb.payload.size(), 19u);
+        EXPECT_DOUBLE_EQ(rb.field_at<double>(8), static_cast<double>(i) * 0.25);
+        EXPECT_EQ(rb.field_at<uint16_t>(16), static_cast<uint16_t>(i));
+        EXPECT_EQ(rb.field_at<uint8_t>(18), static_cast<uint8_t>(i & 1));
+    }
+
+    // Range-for visits the same rows as indexing.
+    size_t visited = 0;
+    for (const auto row : sa->rows)
+    {
+        EXPECT_EQ(row.timestamp_us, sa->rows[visited].timestamp_us);
+        ++visited;
+    }
+    EXPECT_EQ(visited, static_cast<size_t>(N));
+
+    auto [t, n] = sa->extract_field("n");
+    ASSERT_EQ(n.size(), static_cast<size_t>(N));
+    EXPECT_FLOAT_EQ(n.front(), -500.0f);
+    EXPECT_FLOAT_EQ(n.back(), 499.0f);
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, TrimmedRecordIsZeroPaddedToTheFormatSize)
+{
+    ULogBuilder builder;
+    builder.add_format("sh:uint64_t timestamp;float a;float b");
+    builder.add_subscription(0, 1, "sh");
+
+    const float full[2] = {1.5f, 2.5f};
+    builder.add_data(1, 100, reinterpret_cast<const uint8_t*>(full), sizeof(full));
+    const float a_only = 7.0f;   // the log trimmed the trailing float
+    builder.add_data(1, 200, reinterpret_cast<const uint8_t*>(&a_only), sizeof(a_only));
+    builder.add_data(1, 300, nullptr, 0);   // only the timestamp survived
+    const std::string path = builder.write_to_file(temp_ulog_path("trimmed"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    const auto* ts = reader.data_for("sh");
+    ASSERT_NE(ts, nullptr);
+    ASSERT_EQ(ts->rows.size(), 3u);
+    EXPECT_EQ(ts->rows.stride(), 16u);
+
+    EXPECT_FLOAT_EQ(ts->rows[0].field_at<float>(8), 1.5f);
+    EXPECT_FLOAT_EQ(ts->rows[0].field_at<float>(12), 2.5f);
+
+    EXPECT_EQ(ts->rows[1].payload.size(), 16u);
+    EXPECT_FLOAT_EQ(ts->rows[1].field_at<float>(8), 7.0f);
+    EXPECT_FLOAT_EQ(ts->rows[1].field_at<float>(12), 0.0f);
+
+    EXPECT_EQ(ts->rows[2].timestamp_us, 300u);
+    EXPECT_FLOAT_EQ(ts->rows[2].field_at<float>(8), 0.0f);
+    EXPECT_FLOAT_EQ(ts->rows[2].field_at<float>(12), 0.0f);
+
+    std::remove(path.c_str());
+}
+
+TEST(ULogReaderTest, DataRecordWithUnknownMsgIdIsSkippedAndCounted)
+{
+    ULogBuilder builder;
+    builder.add_format("known:uint64_t timestamp;float v");
+    builder.add_subscription(0, 3, "known");
+    const float v = 4.0f;
+    builder.add_data(3, 100, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    builder.add_data(9, 150, reinterpret_cast<const uint8_t*>(&v), sizeof(v));       // never added
+    builder.add_data(60000, 160, reinterpret_cast<const uint8_t*>(&v), sizeof(v));   // far id
+    builder.add_data(3, 200, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+    const std::string path = builder.write_to_file(temp_ulog_path("unknown_id"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+    EXPECT_EQ(reader.unknown_msg_id_count(), 2u);
+    const auto* ts = reader.data_for("known");
+    ASSERT_NE(ts, nullptr);
+    EXPECT_EQ(ts->rows.size(), 2u);
+    EXPECT_EQ(reader.metadata().message_count, 2u);
+
+    // The count describes the last open() only.
+    reader.close();
+    EXPECT_EQ(reader.unknown_msg_id_count(), 0u);
+
+    std::remove(path.c_str());
+}

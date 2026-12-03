@@ -63,7 +63,7 @@ inline std::vector<BatteryFrame> extract_battery(const ULogTimeSeries& ts)
     if (!f_current)
         f_current = find_field("current_filtered_a");
 
-    for (auto& row : ts.rows)
+    for (const auto row : ts.rows)
     {
         BatteryFrame bf;
         bf.timestamp_sec = static_cast<double>(row.timestamp_us) * 1e-6;

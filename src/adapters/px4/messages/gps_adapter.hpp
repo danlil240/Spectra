@@ -64,7 +64,7 @@ inline std::vector<GpsFrame> extract_gps(const ULogTimeSeries& ts)
     auto* f_fix   = find_field("fix_type");
     auto* f_sat   = find_field("satellites_used");
 
-    for (auto& row : ts.rows)
+    for (const auto row : ts.rows)
     {
         GpsFrame gf;
         gf.timestamp_sec = static_cast<double>(row.timestamp_us) * 1e-6;

@@ -913,10 +913,8 @@ std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell
     {
         auto it = cache->find({topic, multi_id});
         if (it == cache->end())
-            it =
-                cache
-                    ->emplace(std::make_pair(topic, multi_id), mgr.topic_fields(topic, multi_id))
-                    .first;
+            it = cache->emplace(std::make_pair(topic, multi_id), mgr.topic_fields(topic, multi_id))
+                     .first;
         return std::find(it->second.begin(), it->second.end(), path) != it->second.end();
     };
 }
@@ -1528,12 +1526,13 @@ bool Px4AppShell::apply_preset(const std::string& name)
             fp.mgr.load_ulog(reader_);
         // Each field is looked up in the log it is read from.
         const bool has_comparison = comparison_open();
-        if (resolve_preset_fields(s.groups,
-                                  log_field_lookup(fp.mgr),
-                                  /*drop_missing=*/false,
-                                  has_comparison ? log_field_lookup(comparison_mgr_)
-                                                 : HasFieldFn([](const std::string&, uint8_t, const std::string&)
-                                                              { return false; }))
+        if (resolve_preset_fields(
+                s.groups,
+                log_field_lookup(fp.mgr),
+                /*drop_missing=*/false,
+                has_comparison ? log_field_lookup(comparison_mgr_)
+                               : HasFieldFn([](const std::string&, uint8_t, const std::string&)
+                                            { return false; }))
             == 0)
         {
             toasts_->warning("Preset " + clean + ": no signals in this log",
@@ -2230,10 +2229,10 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             // keeps the label, colour and visibility it had.
             struct KeptStyle
             {
-                std::string     label;
-                spectra::Color  color;
-                bool            fixed_color{false};
-                bool            visible{true};
+                std::string    label;
+                spectra::Color color;
+                bool           fixed_color{false};
+                bool           visible{true};
             };
             std::optional<KeptStyle> kept;
             if (s && axes_hold(ax, s))

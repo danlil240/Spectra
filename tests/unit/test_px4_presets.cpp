@@ -579,8 +579,8 @@ TEST(Px4PresetsTest, APresetOfComparisonLogFieldsResolvesAgainstTheComparisonLog
 TEST(Px4PresetsTest, AReusedSeriesMovesToTheYAxisTheNextPresetAsksFor)
 {
     TempDir    dir("moveaxis");
-    const auto log = write_basic_log(dir.path("flight.ulg"));
-    auto       cfg = Px4AppConfig{};
+    const auto log  = write_basic_log(dir.path("flight.ulg"));
+    auto       cfg  = Px4AppConfig{};
     cfg.presets_dir = dir.path("presets");
     fs::create_directories(cfg.presets_dir);
     {

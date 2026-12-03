@@ -139,6 +139,10 @@ struct AutoPlotField
 
 struct SubplotGroup
 {
+    // Identity of a group that was split while its live fields wait for a
+    // bridge: the log part and the deferred live part share it, so the live
+    // fields rejoin the same subplot.  0 = none.
+    uint64_t                   id{0};
     std::string                title;
     std::string                ylabel;
     std::vector<AutoPlotField> fields;
@@ -287,10 +291,26 @@ class Px4AppShell
     // The timeline of the open log (empty without a log), built when it loaded.
     const Px4Timeline& timeline() const { return timeline_; }
 
-    // Centre every subplot on time `t` (log seconds), keeping its X span.
-    // Returns false when there is no subplot to move.  A click on a row of the
-    // Log tab calls it.
+    // Centre every subplot on time `t` (log seconds since boot, whatever the
+    // time origin), keeping its X span.  Returns false when there is no subplot
+    // to move.  A click on a row of the Log tab calls it.
     bool center_plots_on(double t);
+
+    // Plots > Time Origin: what X = 0 means on the plots of the open log.  The
+    // log series, the flight-mode bands, the event lines and the Log tab times
+    // are all shifted by origin_offset(); live series are not.  Plotted X is
+    // boot seconds minus origin_offset().
+    TimeOrigin time_origin() const { return time_origin_; }
+    double     origin_offset() const { return origin_offset_; }
+    // The offset `origin` would have for the open log; nothing when the log
+    // cannot provide it.
+    std::optional<double> origin_offset_for(TimeOrigin origin) const;
+    // Why `origin` is not available ("" when it is); the menu tooltip.
+    std::string time_origin_unavailable_reason(TimeOrigin origin) const;
+    // Switches the origin, keeping the data in view: every log subplot's X
+    // range moves by the same amount as the data.  False (with a warning toast)
+    // when the open log cannot provide it; nothing changes then.
+    bool set_time_origin(TimeOrigin origin);
 
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
@@ -486,7 +506,11 @@ class Px4AppShell
     static bool has_key(const FigurePlots& fp, const SeriesKey& key);
     void        rebuild_figure_axes(FigurePlots& fp, int rows, int cols);
     // Draw (or remove) the timeline on the subplots of `fp`'s groups.
-    void   apply_timeline(FigurePlots& fp);
+    void apply_timeline(FigurePlots& fp);
+    // The X axis label of a subplot group under the current time origin.
+    std::string x_label_for(const SubplotGroup& group) const;
+    // Re-evaluates the origin against the log that just loaded.
+    void   refresh_time_origin();
     size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
     void   unlink_axes(FigurePlots& fp);
     void   apply_axis_links(FigurePlots& fp);
@@ -541,13 +565,16 @@ class Px4AppShell
     bool                      show_modes_{true};
     bool                      show_events_{true};
     Px4Timeline               timeline_;
-    uint64_t decor_generation_{1};   // bumped when the timeline or a toggle changes
+    TimeOrigin                time_origin_{TimeOrigin::Boot};
+    double                    origin_offset_{0.0};   // boot seconds at the origin
+    uint64_t decor_generation_{1};                   // bumped when the timeline or a toggle changes
 
     // Session state.  A restored layout waits in pending_layout_ for the log
     // (applied by finish_load, which then skips the automatic auto-plot);
     // live fields wait in pending_live_ for a connected bridge.
     std::optional<std::vector<SubplotGroup>> pending_layout_;
     std::vector<SubplotGroup>                pending_live_;
+    uint64_t                                 next_group_id_{1};
     LayoutResult                             last_layout_;
     std::string                              last_session_error_;
     std::string                              last_file_;     // the log open now, for the session

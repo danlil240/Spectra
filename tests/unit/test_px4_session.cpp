@@ -244,6 +244,28 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     EXPECT_EQ(s.to_json_text().find("\"times\""), std::string::npos);
 }
 
+TEST(Px4SessionTest, TimeOriginRoundTripsAndAnUnknownOrDefaultValueIsBoot)
+{
+    for (const TimeOrigin origin :
+         {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+    {
+        Px4Session s;
+        s.time_origin = origin;
+        Px4Session  back;
+        std::string err;
+        ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
+        EXPECT_EQ(back.time_origin, origin);
+    }
+
+    // A session from before the origin existed, or with an unknown name.
+    Px4Session  back;
+    std::string err;
+    ASSERT_TRUE(back.from_json_text("{\"version\": 1}", err)) << err;
+    EXPECT_EQ(back.time_origin, TimeOrigin::Boot);
+    ASSERT_TRUE(back.from_json_text("{\"version\": 1, \"time_origin\": \"mars\"}", err)) << err;
+    EXPECT_EQ(back.time_origin, TimeOrigin::Boot);
+}
+
 TEST(Px4SessionTest, SaveAndLoadThroughAFile)
 {
     TempDir    dir("file");
@@ -503,6 +525,81 @@ TEST(Px4SessionShellTest, ApplyingGroupsToALogMissingATopicKeepsTheRestAndCounts
     ASSERT_EQ(fig.axes().size(), 1u);
     ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
     EXPECT_EQ(fig.axes()[0]->series()[0]->label(), "voltage");
+}
+
+namespace
+{
+
+SubplotGroup mixed_log_and_live_group()
+{
+    SubplotGroup g;
+    g.title = "Mixed";
+    AutoPlotField logged;
+    logged.topic = "battery_status";
+    logged.field = "voltage_v";
+    logged.label = "voltage";
+    AutoPlotField live;
+    live.topic = "ATTITUDE";
+    live.field = "roll";
+    live.label = "roll";
+    live.live  = true;
+    g.fields.push_back(logged);
+    g.fields.push_back(live);
+    return g;
+}
+
+}   // namespace
+
+TEST(Px4SessionShellTest, MixedLogAndLiveSubplotKeepsItsGroupWhileTheBridgeIsDown)
+{
+    TempDir    dir("mixed_deferred");
+    const auto log = write_log(dir.path("a.ulg"), false);
+
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    shell.apply_groups({mixed_log_and_live_group()});
+    shell.poll();
+    ASSERT_FALSE(shell.bridge().is_connected());
+
+    // The saved layout still has one subplot holding both fields.
+    auto saved = shell.capture_session().groups;
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_EQ(saved[0].fields.size(), 2u);
+    EXPECT_EQ(fig.axes().size(), 1u);
+
+    // Connecting rejoins the live field to that subplot instead of adding one.
+    shell.connect_live(0);
+    shell.poll();
+    saved = shell.capture_session().groups;
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_EQ(saved[0].fields.size(), 2u);
+    EXPECT_EQ(fig.axes().size(), 1u);
+    shell.disconnect_live();
+}
+
+TEST(Px4SessionShellTest, MixedLogAndLiveSubplotRejoinsAtOnceWhenAlreadyConnected)
+{
+    TempDir    dir("mixed_connected");
+    const auto log = write_log(dir.path("a.ulg"), false);
+
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 600});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    shell.connect_live(0);
+    ASSERT_TRUE(shell.bridge().is_connected());
+
+    shell.apply_groups({mixed_log_and_live_group()});
+    shell.poll();
+
+    const auto saved = shell.capture_session().groups;
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_EQ(saved[0].fields.size(), 2u);
+    EXPECT_EQ(fig.axes().size(), 1u);
+    shell.disconnect_live();
 }
 
 TEST(Px4SessionShellTest, RestoreToastsHowManySignalsAreNotInTheLog)

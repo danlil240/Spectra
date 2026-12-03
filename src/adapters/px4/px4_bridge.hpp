@@ -161,7 +161,7 @@ class Px4Bridge
     bool init(const std::string& host = "127.0.0.1", uint16_t port = 14540);
 
     // Start the background receive thread.  The session time origin is taken
-    // here.
+    // by the first start() and kept by later ones.
     bool start();
 
     // Stop the receive thread and close the socket.
@@ -251,6 +251,11 @@ class Px4Bridge
     // thread; public so tests can exercise the link logic without a socket.
     void begin_listening();
 
+    // A new connection (called by start(); public for tests).  The first one
+    // takes the time origin; later ones keep it, so time never goes backwards
+    // across a reconnect and the retained histories stay valid.
+    void begin_session();
+
     static constexpr double kLinkTimeoutS = 3.0;
 
     // ------------------------------------------------------------------
@@ -270,7 +275,7 @@ class Px4Bridge
     void   receive_thread_func();
     void   set_state(BridgeState s);
     double now_s() const;
-    void   reset_session();
+    void   reset_session(bool keep_origin);
     void   track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq);
     double map_time(const TelemetryMessage& msg, double now_rel);
 
@@ -300,6 +305,7 @@ class Px4Bridge
     // start()/set_clock() before the receive thread exists.
     ClockFn clock_;
     double  origin_s_{0.0};
+    bool    session_started_{false};
 
     // Written by the receive thread (process_datagram / tick) only.
     std::atomic<double> last_frame_s_{0.0};

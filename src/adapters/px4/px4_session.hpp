@@ -28,6 +28,7 @@ struct Px4Session
     std::vector<SubplotGroup> groups;
     bool                      link_x{true};
     double                    history_window_s{60.0};
+    TimeOrigin                time_origin{TimeOrigin::Boot};   // X = 0 of the log plots
 
     // Writes the session to `path` (parent directories are created).  Returns
     // false and fills `error` on failure.

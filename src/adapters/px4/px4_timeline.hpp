@@ -7,6 +7,7 @@
 
 #include "ulog_reader.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,5 +67,35 @@ int px4_event_color_slot(Px4EventKind kind);
 // and logged warnings.  A log without vehicle_status has no spans and no
 // arming / failsafe events.  Never fails: a missing piece is just absent.
 Px4Timeline build_px4_timeline(const ULogReader& reader);
+
+// ---------------------------------------------------------------------------
+// Time origin: what X = 0 means on the log's plots.
+// ---------------------------------------------------------------------------
+
+enum class TimeOrigin
+{
+    Boot,       // seconds since boot, as logged
+    LogStart,   // seconds since the first data timestamp of the log
+    Arming,     // seconds since the first arming
+    Utc         // UTC seconds of day, from the first valid GPS sample
+};
+
+// Plotted X = boot seconds - origin_offset_s(...).  Boot is 0; LogStart is the
+// log's first data timestamp; Arming is the first Armed event of `timeline`;
+// Utc maps boot time to UTC seconds of day through the first GPS sample with
+// a valid UTC time (vehicle_gps_position, else sensor_gps).  Nothing when the
+// log cannot provide the origin.
+std::optional<double> origin_offset_s(const ULogReader&  reader,
+                                      const Px4Timeline& timeline,
+                                      TimeOrigin         origin);
+
+// "Boot", "Log start", "Arming", "UTC" (menu text) and the X axis label
+// ("Time since arming [s]").
+const char* time_origin_name(TimeOrigin origin);
+const char* time_origin_axis_label(TimeOrigin origin);
+// Stable identifier for the saved session ("boot", "log_start", "arming",
+// "utc"); an unknown text parses to Boot.
+const char* time_origin_key(TimeOrigin origin);
+TimeOrigin  time_origin_from_key(const std::string& key);
 
 }   // namespace spectra::adapters::px4

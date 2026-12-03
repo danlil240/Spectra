@@ -20,12 +20,14 @@ struct MenuAction
     // Command-registry id this item runs; used only for the shortcut lookup.
     std::string command_id{};
     // ui::Icon codepoint drawn in the icon column (0 = none).
-    uint16_t                icon = 0;
-    std::function<void()>   on_click{};
-    std::function<bool()>   enabled{};
-    std::function<bool()>   checked{};
-    bool                    separator = false;
-    std::vector<MenuAction> submenu{};
+    uint16_t              icon = 0;
+    std::function<void()> on_click{};
+    std::function<bool()> enabled{};
+    std::function<bool()> checked{};
+    // Hover text, also shown while the item is disabled (why it is).
+    std::function<std::string()> tooltip{};
+    bool                         separator = false;
+    std::vector<MenuAction>      submenu{};
     // Command bar: draw `submenu` as a cascading menu that opens on hover
     // ("Export ▸").  Without it the submenu is flattened into a section.
     bool cascade = false;

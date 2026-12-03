@@ -35,12 +35,15 @@ using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
-constexpr const char* kCmdOpenUlog     = "px4.file.open_ulog";
-constexpr const char* kCmdShowModes    = "px4.plots.show_flight_modes";
-constexpr const char* kCmdShowEvents   = "px4.plots.show_events";
-constexpr const char* kOpenRecentMenu  = "Open Recent";
-constexpr const char* kApplyPresetMenu = "Apply Preset";
-constexpr const char* kSavePresetPopup = "Save Layout as Preset";
+constexpr const char* kCmdOpenUlog        = "px4.file.open_ulog";
+constexpr const char* kCmdOpenComparison  = "px4.file.open_comparison_ulog";
+constexpr const char* kCmdCloseComparison = "px4.file.close_comparison_ulog";
+constexpr const char* kCmdAlignLogs       = "px4.plots.align_logs_at_arming";
+constexpr const char* kCmdShowModes       = "px4.plots.show_flight_modes";
+constexpr const char* kCmdShowEvents      = "px4.plots.show_events";
+constexpr const char* kOpenRecentMenu     = "Open Recent";
+constexpr const char* kApplyPresetMenu    = "Apply Preset";
+constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
 
 std::string file_display_name(const std::string& path)
 {
@@ -216,6 +219,15 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
               .command_id = kCmdOpenUlog,
               .icon       = static_cast<uint16_t>(Icon::FolderOpen),
               .on_click   = [this]() { open_ulog_with_dialog(); }});
+    file.add({.label      = "Open Comparison Log...",
+              .command_id = kCmdOpenComparison,
+              .icon       = static_cast<uint16_t>(Icon::FolderOpen),
+              .on_click   = [this]() { open_comparison_with_dialog(); },
+              .enabled    = [this]() { return reader_.is_open(); }});
+    file.add({.label      = "Close Comparison Log",
+              .command_id = kCmdCloseComparison,
+              .on_click   = [this]() { close_comparison_ulog(); },
+              .enabled    = [this]() { return comparison_open(); }});
     file.add({.label = kOpenRecentMenu});
     recent_menu_dirty_ = true;
     file.add_separator();
@@ -264,6 +276,16 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             origin_menu.submenu.push_back(std::move(item));
         }
         plots.add(std::move(origin_menu));
+    }
+    {
+        // Both logs get the Arming origin, so the two flights line up.
+        spectra::ui::shell::MenuAction align;
+        align.label      = "Align Logs at Arming";
+        align.command_id = kCmdAlignLogs;
+        align.on_click   = [this]() { align_logs_at_arming(); };
+        align.enabled    = [this]() { return comparison_open() && reader_.is_open(); };
+        align.tooltip    = [this]() { return align_logs_unavailable_reason(); };
+        plots.add(std::move(align));
     }
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
@@ -483,6 +505,26 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+O"), kCmdOpenUlog);
 
     registry.register_command(
+        kCmdOpenComparison,
+        "Open Comparison Log...",
+        [this]() { open_comparison_with_dialog(); },
+        "",
+        "File",
+        static_cast<uint16_t>(Icon::FolderOpen));
+    registry.register_command(
+        kCmdCloseComparison,
+        "Close Comparison Log",
+        [this]() { close_comparison_ulog(); },
+        "",
+        "File");
+    registry.register_command(
+        kCmdAlignLogs,
+        "Align Logs at Arming",
+        [this]() { align_logs_at_arming(); },
+        "",
+        "Plots");
+
+    registry.register_command(
         kCmdShowModes,
         "Show Flight Modes",
         [this]() { set_show_flight_modes(!show_modes_); },
@@ -503,6 +545,9 @@ void Px4AppShell::unregister_commands()
     if (cmd_registry_)
     {
         cmd_registry_->unregister_command(kCmdOpenUlog);
+        cmd_registry_->unregister_command(kCmdOpenComparison);
+        cmd_registry_->unregister_command(kCmdCloseComparison);
+        cmd_registry_->unregister_command(kCmdAlignLogs);
         cmd_registry_->unregister_command(kCmdShowModes);
         cmd_registry_->unregister_command(kCmdShowEvents);
     }

@@ -83,6 +83,10 @@ struct Px4AppConfig
     // True when --window-s was given: the session's history window then does
     // not override it.
     bool window_from_cli{false};
+
+    // Prefix of the labels of comparison-log series, so two flights can be
+    // told apart on one axes.
+    std::string comparison_label_prefix{"B: "};
 };
 
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
@@ -90,8 +94,10 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 struct Px4Session;
 
 // ---------------------------------------------------------------------------
-// SeriesKey — identity of a plotted field: topic, instance and field path.
-// "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// SeriesKey — identity of a plotted field: log, topic, instance and field
+// path.  "q" with array_idx 2 and "q[2]" with array_idx -1 are the same key.
+// `log_id` is 0 for the primary log (and for live fields), 1 for the comparison
+// log; the same field of the two logs has two keys.
 // ---------------------------------------------------------------------------
 
 struct SeriesKey
@@ -100,6 +106,7 @@ struct SeriesKey
     std::string field;
     int         array_idx{-1};
     uint8_t     multi_id{0};
+    uint8_t     log_id{0};
 
     std::string path() const
     {
@@ -107,7 +114,8 @@ struct SeriesKey
     }
     bool operator==(const SeriesKey& o) const
     {
-        return multi_id == o.multi_id && topic == o.topic && path() == o.path();
+        return log_id == o.log_id && multi_id == o.multi_id && topic == o.topic
+               && path() == o.path();
     }
 };
 
@@ -121,6 +129,7 @@ struct AutoPlotField
     std::string field;
     int         array_idx{-1};
     uint8_t     multi_id{0};
+    uint8_t     log_id{0};   // 0 primary log, 1 comparison log (see SeriesKey)
     std::string label;
     float       scale{1.0f};   // applied to the extracted values (unit conversion)
     bool        live{false};   // samples come from the plot manager's live feed
@@ -128,7 +137,7 @@ struct AutoPlotField
     std::vector<double> times;
     std::vector<float>  values;
 
-    SeriesKey key() const { return {topic, field, array_idx, multi_id}; }
+    SeriesKey key() const { return {topic, field, array_idx, multi_id, log_id}; }
 };
 
 // ---------------------------------------------------------------------------
@@ -312,6 +321,40 @@ class Px4AppShell
     // when the open log cannot provide it; nothing changes then.
     bool set_time_origin(TimeOrigin origin);
 
+    // ---- Comparison log -------------------------------------------------
+    // A second flight shown beside the primary log (File > Open Comparison
+    // Log).  Fields of it are identified by SeriesKey::log_id == 1, labelled
+    // with config().comparison_label_prefix and drawn dashed.  It keeps its
+    // own time origin; flight-mode bands and events are the primary log's only.
+    //
+    // Loads on the worker thread like open_ulog() (and, like it, cancels an
+    // open in flight).  Opening a new primary log keeps the comparison log;
+    // close_ulog() closes both.
+    bool open_comparison_ulog(const std::string& path);
+    bool open_comparison_ulog_blocking(const std::string& path);
+    // Closes the comparison log and removes its series; the primary log and
+    // its series stay.
+    void close_comparison_ulog();
+    // Closes the primary log and the comparison log, and removes every logged
+    // series (live series stay).
+    void               close_ulog();
+    bool               comparison_open() const { return comparison_reader_.is_open(); }
+    const std::string& comparison_file() const { return comparison_file_; }
+    // Reader of log `log_id` (0 primary, 1 comparison); null when not open.
+    // This is the handle a `ulog://` resolver reads signals through.
+    const ULogReader* log_reader(uint8_t log_id) const;
+    // X = 0 of the comparison log's series (see time_origin()).
+    TimeOrigin comparison_time_origin() const { return comparison_origin_; }
+    double     comparison_origin_offset() const { return comparison_offset_; }
+    // Sets the comparison log's own origin; false (warning toast, nothing
+    // changed) when it cannot provide it.
+    bool set_comparison_time_origin(TimeOrigin origin);
+    // Plots > Align Logs at Arming: both logs get the Arming origin.  When
+    // either log has no arming event a toast says so and nothing changes.
+    bool align_logs_at_arming();
+    // Why align_logs_at_arming() would refuse ("" when it can run).
+    std::string align_logs_unavailable_reason() const;
+
     // Message for the last failed open / rejected drop (empty after a success).
     const std::string& last_open_error() const { return last_open_error_; }
 
@@ -478,6 +521,7 @@ class Px4AppShell
     struct LoadJob
     {
         std::string           path;
+        uint8_t               log_id{0};   // 0 primary, 1 comparison
         ULogReader            reader;
         std::atomic<uint64_t> bytes_parsed{0};
         std::atomic<uint64_t> bytes_total{0};
@@ -495,10 +539,33 @@ class Px4AppShell
     void finish_load(LoadJob& job);
 
     bool open_ulog_with_dialog();
+    bool open_comparison_with_dialog();
     void sync_canvas_figure(bool force = false);
     void sync_figure(FigurePlots& fp, bool force);
     void sync_groups(FigurePlots& fp, bool force);
-    void reload_groups(FigurePlots& fp);
+    // Re-extracts the fields read from log `log_id`; fields of the other log
+    // are left as they are.
+    void reload_groups(FigurePlots& fp, uint8_t log_id = 0);
+    // Samples of a logged field from its log.
+    bool extract_group_field(const FigurePlots&   fp,
+                             const AutoPlotField& f,
+                             std::vector<double>& times,
+                             std::vector<float>&  values) const;
+    // Plotted X is boot seconds minus this (the origin of the field's log).
+    double offset_for_log(uint8_t log_id) const;
+    // The origin offset the X view of a subplot with these fields follows.
+    double view_offset_for(const std::vector<AutoPlotField>& fields) const;
+    // Applies new origins to both logs, moving the data and the views.
+    void apply_origins(TimeOrigin primary,
+                       double     primary_offset,
+                       TimeOrigin comparison,
+                       double     comparison_offset);
+    void finish_comparison_load(LoadJob& job);
+    // The restored layout (or the automatic auto-plot) once the logs it needs are in.
+    void apply_pending_layout();
+    // Removes the fields of `log_id` from every figure's groups.
+    void remove_log_fields(uint8_t log_id);
+    bool start_load(const std::string& path, uint8_t log_id);
     // Fields added straight to the plot manager (live panel, tests) become
     // groups of their own.
     void        adopt_manager_fields(FigurePlots& fp);
@@ -536,6 +603,21 @@ class Px4AppShell
 
     ULogReader reader_;
     Px4Bridge  bridge_;
+
+    // The comparison log.  `comparison_mgr_` only extracts samples and lists
+    // topics for it (it holds no plotted fields).
+    ULogReader     comparison_reader_;
+    Px4PlotManager comparison_mgr_;
+    Px4Timeline    comparison_timeline_;
+    TimeOrigin     comparison_origin_{TimeOrigin::Boot};
+    double         comparison_offset_{0.0};
+    std::string    comparison_file_;
+    // From a restored session: opened once the primary log is in.
+    std::string pending_comparison_path_;
+    TimeOrigin  pending_comparison_origin_{TimeOrigin::Boot};
+    // A restored comparison file that was not there; reported once when its
+    // series are skipped.
+    std::string missing_comparison_path_;
 
     // One plot set per figure; [0] is the canvas figure's and always exists.
     std::vector<std::unique_ptr<FigurePlots>>      plots_;

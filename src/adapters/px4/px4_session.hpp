@@ -29,6 +29,10 @@ struct Px4Session
     bool                      link_x{true};
     double                    history_window_s{60.0};
     TimeOrigin                time_origin{TimeOrigin::Boot};   // X = 0 of the log plots
+    // The comparison log (second flight) and its own X = 0.  Empty when none
+    // was open; a field's `log_id` says which of the two it is read from.
+    std::string comparison_file;
+    TimeOrigin  comparison_time_origin{TimeOrigin::Boot};
 
     // Writes the session to `path` (parent directories are created).  Returns
     // false and fills `error` on failure.

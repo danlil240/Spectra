@@ -56,6 +56,8 @@ json field_to_json(const AutoPlotField& f)
     j["label"]    = f.label;
     j["scale"]    = static_cast<double>(f.scale);
     j["live"]     = f.live;
+    if (f.log_id != 0)
+        j["log"] = static_cast<int>(f.log_id);   // absent means the primary log
     return j;
 }
 
@@ -73,8 +75,9 @@ bool field_from_json(const json& j, AutoPlotField& out)
     out.label          = get_string(j, "label");
     if (out.label.empty())
         out.label = out.topic + "." + out.field;
-    out.scale = static_cast<float>(get_number(j, "scale", 1.0));
-    out.live  = get_bool(j, "live", false);
+    out.scale  = static_cast<float>(get_number(j, "scale", 1.0));
+    out.live   = get_bool(j, "live", false);
+    out.log_id = get_number(j, "log", 0.0) >= 1.0 ? 1 : 0;
     return true;
 }
 
@@ -100,6 +103,11 @@ std::string Px4Session::to_json_text() const
     root["link_x"]           = link_x;
     root["history_window_s"] = history_window_s;
     root["time_origin"]      = time_origin_key(time_origin);
+    if (!comparison_file.empty())
+    {
+        root["comparison_file"]        = comparison_file;
+        root["comparison_time_origin"] = time_origin_key(comparison_time_origin);
+    }
 
     json groups_json = json::array();
     for (const auto& g : groups)
@@ -151,7 +159,9 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     s.history_window_s = get_number(root, "history_window_s", 60.0);
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
-    s.time_origin = time_origin_from_key(get_string(root, "time_origin"));
+    s.time_origin            = time_origin_from_key(get_string(root, "time_origin"));
+    s.comparison_file        = get_string(root, "comparison_file");
+    s.comparison_time_origin = time_origin_from_key(get_string(root, "comparison_time_origin"));
 
     const auto groups_it = root.find("groups");
     if (groups_it != root.end())

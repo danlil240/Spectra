@@ -584,7 +584,10 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
     }
 
     ImGui::PopStyleVar(2);
-    ImGui::SetCursorScreenPos(ImVec2(bar_min.x, bar_max.y + tokens::SPACE_2));
+    // Park the cursor below the bar. The empty item keeps ImGui from reporting a cursor move that
+    // no item follows (the caller may end the window right after the toolbar).
+    ImGui::SetCursorScreenPos(ImVec2(bar_min.x, bar_max.y));
+    ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, tokens::SPACE_2 - ImGui::GetStyle().ItemSpacing.y)));
     return toolbar_h + tokens::SPACE_2;
 }
 

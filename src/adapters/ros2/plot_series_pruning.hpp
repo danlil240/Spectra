@@ -8,6 +8,7 @@
 // the stored samples and the series grows without bound.
 //
 // Live-follow mode trims relative to max(newest sample X, scroll right edge).
+// A frozen (paused) view only trims samples older than the view; newer ones are kept.
 
 #include <algorithm>
 #include <cmath>
@@ -51,9 +52,12 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
     }
     else
     {
+        // Frozen or user-set view (paused, panned, zoomed): trim only what is older than the view
+        // plus the history buffer. Samples newer than the view's right edge are the ones that
+        // arrived while the view was frozen; they must stay so that resuming shows an unbroken
+        // series up to "now".
         const auto xlim = axes.x_limits();
         ls.erase_before(static_cast<float>(xlim.min - prune_buffer_s));
-        ls.erase_after(static_cast<float>(xlim.max + prune_buffer_s));
     }
 
     // Memory cap only; the time-based erase above defines the retained span.

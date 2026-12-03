@@ -29,7 +29,7 @@ TEST(PlotSeriesPruning, LiveFollowAnchorsToNewestSampleWhenWallClockSkewed)
     EXPECT_GT(series.x_data().front(), 3600.0f);
 }
 
-TEST(PlotSeriesPruning, PausedViewTrimsBothSidesOfFrozenXlim)
+TEST(PlotSeriesPruning, PausedViewTrimsOnlyOlderThanFrozenXlim)
 {
     Figure fig;
     auto&  ax = fig.subplot(1, 1, 1);
@@ -43,8 +43,49 @@ TEST(PlotSeriesPruning, PausedViewTrimsBothSidesOfFrozenXlim)
     prune_time_series(series, ax, 10.0, true);
 
     EXPECT_GE(series.x_data().front(), 90.0f);
-    EXPECT_LE(series.x_data().back(), 140.0f);
-    EXPECT_LT(series.point_count(), 200u);
+    // Newer samples are kept: they arrived while the view was frozen.
+    EXPECT_EQ(series.x_data().back(), 999.0f);
+}
+
+TEST(PlotSeriesPruning, PauseThenResumeKeepsEverySampleReceivedWhilePaused)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.presented_buffer(30.0f);
+
+    LineSeries   series;
+    const double dt       = 0.01;   // 100 Hz
+    size_t       appended = 0;
+    double       t        = 0.0;
+    const auto   feed_for = [&](double seconds)
+    {
+        const int n = static_cast<int>(seconds / dt);
+        for (int i = 0; i < n; ++i, ++appended)
+        {
+            series.append(static_cast<float>(t), static_cast<float>(appended));
+            t += dt;
+            ax.set_presented_buffer_right_edge(t);
+            prune_time_series(series, ax, 20.0, true);
+        }
+    };
+
+    feed_for(10.0);                                  // live
+    ax.xlim(ax.x_limits().min, ax.x_limits().max);   // pause: freeze the view
+    ASSERT_FALSE(ax.is_presented_buffer_following());
+    const size_t before_pause = series.point_count();
+
+    feed_for(25.0);   // paused: data keeps arriving (more than the 20 s buffer)
+    EXPECT_EQ(series.point_count(), before_pause + 2500u);
+
+    ax.resume_follow();
+    prune_time_series(series, ax, 20.0, true);
+
+    // Everything is inside window (30 s) + buffer (20 s) of the newest sample, so nothing may
+    // be dropped, and the series must be contiguous up to the newest sample.
+    EXPECT_EQ(series.point_count(), appended);
+    const auto xs = series.x_data();
+    for (size_t i = 1; i < xs.size(); ++i)
+        ASSERT_LT(xs[i] - xs[i - 1], static_cast<float>(dt * 1.5)) << "gap at index " << i;
 }
 
 TEST(PlotSeriesPruning, ThreadSafeErasesApplySameFrame)

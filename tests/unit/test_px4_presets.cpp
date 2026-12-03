@@ -612,3 +612,101 @@ TEST(Px4PresetsTest, AReusedSeriesMovesToTheYAxisTheNextPresetAsksFor)
         labels.insert(s->label());
     EXPECT_TRUE(labels.count("voltage (V)") && labels.count("current (A)"));
 }
+
+// ---------------------------------------------------------------------------
+// Instance choice of presets without an explicit instance
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+AutoPlotField make_field(const std::string& topic,
+                         const std::string& field,
+                         uint8_t            multi_id,
+                         bool               auto_instance)
+{
+    AutoPlotField f;
+    f.topic         = topic;
+    f.field         = field;
+    f.multi_id      = multi_id;
+    f.auto_instance = auto_instance;
+    f.label         = topic + "." + field;
+    return f;
+}
+
+}   // namespace
+
+TEST(Px4PresetsTest, JsonWithoutAnInstanceIsAutomaticAndWithOneIsExplicit)
+{
+    Px4Session  s;
+    std::string err;
+    ASSERT_TRUE(s.from_json_text(
+        R"({"version":1,"groups":[{"title":"P","fields":[
+            {"topic":"battery_status","field":"voltage_v"},
+            {"topic":"battery_status","multi_id":0,"field":"current_a"},
+            {"any_of":[{"topic":"a"},{"topic":"b","multi_id":2}],"field":"x"}]}]})",
+        err))
+        << err;
+    const auto& f = s.groups[0].fields;
+    ASSERT_EQ(f.size(), 3u);
+    EXPECT_TRUE(f[0].auto_instance);
+    EXPECT_FALSE(f[1].auto_instance);   // multi_id 0 given: honoured
+    EXPECT_TRUE(f[2].auto_instance);
+    ASSERT_EQ(f[2].alternatives.size(), 1u);
+    EXPECT_FALSE(f[2].alternatives[0].auto_instance);
+
+    // Saved sessions always name the instance.
+    Px4Session again;
+    ASSERT_TRUE(again.from_json_text(s.to_json_text(), err)) << err;
+    EXPECT_FALSE(again.groups[0].fields[0].auto_instance);
+}
+
+TEST(Px4PresetsTest, AutomaticFieldReadsTheBestInstanceAndExplicitOneKeepsItsOwn)
+{
+    std::vector<SubplotGroup> groups(1);
+    groups[0].fields.push_back(make_field("battery_status", "voltage_v", 0, true));
+    groups[0].fields.push_back(make_field("battery_status", "current_a", 0, false));
+
+    const HasFieldFn has = [](const std::string& topic, uint8_t, const std::string&)
+    { return topic == "battery_status"; };
+    const BestInstanceFn best = [](const std::string&) { return uint8_t{1}; };
+
+    EXPECT_EQ(resolve_preset_fields(groups, has, true, {}, best), 2u);
+    ASSERT_EQ(groups[0].fields.size(), 2u);
+    EXPECT_EQ(groups[0].fields[0].multi_id, 1);
+    EXPECT_EQ(groups[0].fields[0].label, "battery_status[1].voltage_v");
+    EXPECT_FALSE(groups[0].fields[0].auto_instance);
+    EXPECT_EQ(groups[0].fields[1].multi_id, 0);   // explicit instance 0 is honoured
+    EXPECT_EQ(groups[0].fields[1].label, "battery_status.current_a");
+}
+
+TEST(Px4PresetsTest, AutomaticFieldFallsBackToInstanceZeroWhenTheBestLacksTheField)
+{
+    std::vector<SubplotGroup> groups(1);
+    groups[0].fields.push_back(make_field("battery_status", "voltage_v", 0, true));
+
+    const HasFieldFn has = [](const std::string&, uint8_t multi_id, const std::string&)
+    { return multi_id == 0; };
+    const BestInstanceFn best = [](const std::string&) { return uint8_t{3}; };
+
+    EXPECT_EQ(resolve_preset_fields(groups, has, true, {}, best), 1u);
+    EXPECT_EQ(groups[0].fields[0].multi_id, 0);
+    EXPECT_EQ(groups[0].fields[0].label, "battery_status.voltage_v");
+}
+
+TEST(Px4PresetsTest, AutomaticAlternativeReadsTheBestInstanceToo)
+{
+    AutoPlotField f = make_field("sensor_gps", "eph", 0, true);
+    f.alternatives.push_back({"vehicle_gps_position", "eph", 0, true});
+    std::vector<SubplotGroup> groups(1);
+    groups[0].fields.push_back(f);
+
+    const HasFieldFn has = [](const std::string& topic, uint8_t, const std::string&)
+    { return topic == "vehicle_gps_position"; };
+    const BestInstanceFn best = [](const std::string&) { return uint8_t{1}; };
+
+    EXPECT_EQ(resolve_preset_fields(groups, has, true, {}, best), 1u);
+    EXPECT_EQ(groups[0].fields[0].topic, "vehicle_gps_position");
+    EXPECT_EQ(groups[0].fields[0].multi_id, 1);
+    EXPECT_EQ(groups[0].fields[0].label, "vehicle_gps_position[1].eph");
+}

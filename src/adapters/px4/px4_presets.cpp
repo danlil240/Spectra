@@ -1,5 +1,7 @@
 #include "px4_presets.hpp"
 
+#include "px4_plot_manager.hpp"
+
 #include <algorithm>
 #include <iterator>
 
@@ -785,7 +787,9 @@ const char* default_preset_name()
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const HasFieldFn&          has_field,
                              bool                       drop_missing,
-                             const HasFieldFn&          has_field_comparison)
+                             const HasFieldFn&          has_field_comparison,
+                             const BestInstanceFn&      best_instance,
+                             const BestInstanceFn&      best_instance_comparison)
 {
     size_t settled = 0;
     for (auto& group : groups)
@@ -800,24 +804,55 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
             }
             const HasFieldFn& lookup =
                 (f.log_id == 1 && has_field_comparison) ? has_field_comparison : has_field;
-            const std::string first_default = f.topic + "." + f.field;
-            bool              found         = lookup(f.topic, f.multi_id, f.key().path());
-            if (!found)
+            const BestInstanceFn& best = (f.log_id == 1 && best_instance_comparison)
+                                             ? best_instance_comparison
+                                             : best_instance;
+            // Instance a source is read from: the best one for a source that named
+            // none (when it holds the field), else the instance it names.
+            auto instance_for = [&](const std::string& topic,
+                                    const std::string& path,
+                                    uint8_t            multi_id,
+                                    bool               automatic)
+            {
+                if (automatic && best)
+                {
+                    const uint8_t id = best(topic);
+                    if (id != multi_id && lookup(topic, id, path))
+                        return id;
+                }
+                return multi_id;
+            };
+
+            const std::string first_default =
+                px4_default_field_label(f.topic, f.key().path(), f.multi_id);
+            const uint8_t first_id =
+                instance_for(f.topic, f.key().path(), f.multi_id, f.auto_instance);
+            bool found = lookup(f.topic, first_id, f.key().path());
+            if (found)
+            {
+                f.multi_id = first_id;
+                if (f.label == first_default)
+                    f.label = px4_default_field_label(f.topic, f.key().path(), f.multi_id);
+            }
+            else
             {
                 for (const auto& alt : f.alternatives)
                 {
-                    if (!lookup(alt.topic, alt.multi_id, alt.field))
+                    const uint8_t id =
+                        instance_for(alt.topic, alt.field, alt.multi_id, alt.auto_instance);
+                    if (!lookup(alt.topic, id, alt.field))
                         continue;
                     if (f.label == first_default)
-                        f.label = alt.topic + "." + alt.field;
+                        f.label = px4_default_field_label(alt.topic, alt.field, id);
                     f.topic     = alt.topic;
                     f.field     = alt.field;
                     f.array_idx = -1;
-                    f.multi_id  = alt.multi_id;
+                    f.multi_id  = id;
                     found       = true;
                     break;
                 }
             }
+            f.auto_instance = false;
             f.alternatives.clear();
             if (found)
                 ++settled;

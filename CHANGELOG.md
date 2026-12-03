@@ -34,6 +34,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- spectra-px4: Auto Plot and presets no longer always read instance 0 of a multi-instance topic. A field that names no instance reads the instance with the most messages (for `battery_status`, one that is connected for most of its samples), so the battery and actuator plots show the real data; an instance named in a preset or session is kept. A series from instance N is labelled `topic[N].field`.
 - spectra-px4: flight-mode bands always fill the full height of their plot and stay rectangles. They used to be built with a huge fixed height, which left them covering only part of the plot after a resize and skewed them into triangles when zooming in X; they now follow the plot's visible Y range.
 - spectra-px4: event markers no longer cover the plots. Logging dropouts are not drawn as markers (a 40 s flight had hundreds per plot), and logged messages show only warnings and worse, with identical consecutive ones merged and at most 30 per plot (the most severe first, then the earliest).
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.

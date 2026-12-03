@@ -937,7 +937,12 @@ bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
         return false;
     }
     groups = std::move(session.groups);
-    resolve_preset_fields(groups, log_field_lookup(fp.mgr), /*drop_missing=*/true);
+    resolve_preset_fields(groups,
+                          log_field_lookup(fp.mgr),
+                          /*drop_missing=*/true,
+                          {},
+                          [&mgr = fp.mgr](const std::string& topic)
+                          { return mgr.best_instance(topic); });
     return true;
 }
 
@@ -1533,7 +1538,10 @@ bool Px4AppShell::apply_preset(const std::string& name)
                 /*drop_missing=*/false,
                 has_comparison ? log_field_lookup(comparison_mgr_)
                                : HasFieldFn([](const std::string&, uint8_t, const std::string&)
-                                            { return false; }))
+                                            { return false; }),
+                [&mgr = fp.mgr](const std::string& topic) { return mgr.best_instance(topic); },
+                [this](const std::string& topic)
+                { return comparison_open() ? comparison_mgr_.best_instance(topic) : uint8_t{0}; })
             == 0)
         {
             toasts_->warning("Preset " + clean + ": no signals in this log",
@@ -1735,8 +1743,11 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         apf.multi_id  = payload.multi_id;
         apf.live      = payload.live;
         apf.log_id    = log_id;
-        apf.label     = label_prefix + topic + "." + k.name
-                    + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : "");
+        apf.label     = label_prefix
+                    + px4_default_field_label(
+                        topic,
+                        k.name + (k.array_idx >= 0 ? "[" + std::to_string(k.array_idx) + "]" : ""),
+                        payload.live ? uint8_t{0} : payload.multi_id);
         if (has_key(*fp, apf.key()))
         {
             already_plotted = true;

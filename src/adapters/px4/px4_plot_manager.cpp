@@ -182,6 +182,36 @@ bool Px4PlotManager::live_x_extent(double& lo, double& hi) const
     return any;
 }
 
+std::string px4_default_field_label(const std::string& topic,
+                                    const std::string& field_path,
+                                    uint8_t            multi_id)
+{
+    return (multi_id == 0 ? topic : topic + "[" + std::to_string(multi_id) + "]") + "."
+           + field_path;
+}
+
+uint8_t px4_choose_instance(const std::string& topic, std::span<const Px4TopicInstance> instances)
+{
+    if (instances.empty())
+        return 0;
+    // Most messages wins, the lowest id on a tie.
+    auto better = [](const Px4TopicInstance& a, const Px4TopicInstance& b)
+    { return a.messages > b.messages || (a.messages == b.messages && a.multi_id < b.multi_id); };
+
+    const Px4TopicInstance* best = nullptr;
+    if (topic == "battery_status")
+    {
+        for (const auto& in : instances)
+            if (in.connected_fraction > 0.5 && in.messages > 0 && (!best || better(in, *best)))
+                best = &in;
+    }
+    if (!best)
+        for (const auto& in : instances)
+            if (!best || better(in, *best))
+                best = &in;
+    return best->multi_id;
+}
+
 // ---------------------------------------------------------------------------
 // add_field
 // ---------------------------------------------------------------------------
@@ -206,9 +236,7 @@ size_t Px4PlotManager::add_field(const std::string& topic,
     pf.multi_id  = multi_id;
 
     // Generate label.
-    pf.label = topic + "." + field_path(field, array_idx);
-    if (multi_id > 0)
-        pf.label += " (" + std::to_string(multi_id) + ")";
+    pf.label = px4_default_field_label(topic, field_path(field, array_idx), multi_id);
 
     // Fill data if ULog is loaded.
     if (ulog_)
@@ -306,6 +334,46 @@ std::pair<std::string, uint8_t> Px4PlotManager::split_topic_key(const std::strin
             return {key.substr(0, open), static_cast<uint8_t>(id)};
     }
     return {key, 0};
+}
+
+std::vector<Px4TopicInstance> Px4PlotManager::topic_instances(const std::string& topic) const
+{
+    std::vector<Px4TopicInstance> result;
+    if (!ulog_ || !ulog_->is_open())
+        return result;
+    for (const auto& [key, series] : ulog_->all_data())
+    {
+        if (series.message_name != topic)
+            continue;
+        Px4TopicInstance in;
+        in.multi_id = series.multi_id;
+        in.messages = series.rows.size();
+        if (topic == "battery_status" && index_ && in.messages > 0)
+        {
+            logs::LogSeries connected;
+            const auto      idx = index_->find_field(ulog_key(topic, series.multi_id), "connected");
+            if (idx && index_->read(*idx, connected) && !connected.values.empty())
+            {
+                size_t on = 0;
+                for (float v : connected.values)
+                    on += v != 0.0f ? 1 : 0;
+                in.connected_fraction =
+                    static_cast<double>(on) / static_cast<double>(connected.values.size());
+            }
+        }
+        result.push_back(in);
+    }
+    std::sort(result.begin(),
+              result.end(),
+              [](const Px4TopicInstance& a, const Px4TopicInstance& b)
+              { return a.multi_id < b.multi_id; });
+    return result;
+}
+
+uint8_t Px4PlotManager::best_instance(const std::string& topic) const
+{
+    const auto instances = topic_instances(topic);
+    return px4_choose_instance(topic, instances);
 }
 
 std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic,

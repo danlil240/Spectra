@@ -3044,6 +3044,7 @@ void RosAppShell::draw_plot_selection_overlay()
     const auto&  th           = spectra::ui::theme();
     ImDrawList*  dl           = ImGui::GetWindowDrawList();
     const ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
+    bool         moved_cursor = false;
 
     // 2 px ring in the accent colour around the selected plot.
     const int selected = selected_slot();
@@ -3078,6 +3079,7 @@ void RosAppShell::draw_plot_selection_overlay()
 
         ImGui::PushID(s);
         ImGui::SetCursorScreenPos(pos);
+        moved_cursor       = true;
         const bool clicked = ImGui::InvisibleButton("##resume_chip", size);
         const bool hovered = ImGui::IsItemHovered();
         dl->AddRectFilled(
@@ -3099,7 +3101,13 @@ void RosAppShell::draw_plot_selection_overlay()
             subplot_mgr_->resume_scroll(s);
     }
 
-    ImGui::SetCursorScreenPos(saved_cursor);
+    if (moved_cursor)
+    {
+        // Put the cursor back, then submit an empty item: ImGui reports an error box when the
+        // last thing a window does is a cursor move that no item follows.
+        ImGui::SetCursorScreenPos(saved_cursor);
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    }
 #endif
 }
 

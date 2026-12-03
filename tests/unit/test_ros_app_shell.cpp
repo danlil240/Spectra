@@ -14,10 +14,12 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1677,7 +1679,14 @@ class RosBagOpenTest : public RosSessionAutosaveTest
         shell.plot_mgr_   = std::make_unique<RosPlotManager>(*shell.bridge_, *shell.intr_);
         shell.bag_info_   = std::make_unique<BagInfoPanel>();
         shell.bag_player_ = std::make_unique<BagPlayer>(*shell.plot_mgr_, *shell.intr_);
-        shell.bag_player_->set_subplot_manager(shell.subplot_mgr_.get());
+    }
+
+    // Wait for the series loader and apply what it delivered, as poll() does.
+    static void finish_bag_load(RosAppShell& shell)
+    {
+        ASSERT_NE(shell.bag_series_loader(), nullptr);
+        shell.bag_series_loader()->wait_idle();
+        shell.poll_bag_series();
     }
 };
 
@@ -1764,6 +1773,90 @@ TEST_F(RosBagOpenTest, OpeningASecondBagReplacesTheFirst)
     EXPECT_EQ(recent[1], a);
 }
 
+TEST_F(RosBagOpenTest, OpenLoadsThePlottedFieldAndPlaybackNeverChangesTheSampleCount)
+{
+    const std::string bag = write_bag("bag_bulk");
+    RosAppShell       shell(make_test_cfg("wo35_bulk"));
+    init_bag_shell(shell);
+    auto plot = shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(plot.valid());
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    finish_bag_load(shell);
+
+    // The whole series is there before any advance().
+    EXPECT_TRUE(shell.subplot_mgr_->bag_mode());
+    EXPECT_FALSE(plot.axes->has_presented_buffer());
+    EXPECT_TRUE(shell.subplot_mgr_->slot_entry_pub(1)->subscriber == nullptr);
+    ASSERT_EQ(plot.series->point_count(), 10u);
+    EXPECT_NEAR(plot.series->x_data()[9], 0.9, 1e-5);
+    EXPECT_FLOAT_EQ(plot.series->y_data()[9], 9.0f);
+
+    // Seeking back and forth keeps the data.
+    shell.bag_player_->seek(0.5);
+    shell.bag_player_->seek(0.1);
+    EXPECT_EQ(plot.series->point_count(), 10u);
+
+    // Playing moves the playhead and appends nothing.
+    shell.bag_player_->play();
+    shell.bag_player_->advance(0.4);
+    shell.subplot_mgr_->poll();
+    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.5, 1e-9);
+    EXPECT_EQ(plot.series->point_count(), 10u);
+}
+
+TEST_F(RosBagOpenTest, AddingAFieldWhileTheBagIsOpenLoadsOnlyThatField)
+{
+    const std::string bag = write_bag("bag_add_field");
+    RosAppShell       shell(make_test_cfg("wo35_add"));
+    init_bag_shell(shell);
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64").valid());
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    finish_bag_load(shell);
+    ASSERT_EQ(shell.bag_series_loader()->request_log().size(), 1u);
+
+    const int  second_slot = shell.subplot_mgr_->add_row();
+    const auto second =
+        shell.subplot_mgr_->add_plot(second_slot, "/wo33/bag", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(second.valid());
+    finish_bag_load(shell);
+
+    // One more request, for the new series only.
+    const auto log = shell.bag_series_loader()->request_log();
+    ASSERT_EQ(log.size(), 2u);
+    EXPECT_EQ(log[1].topic, "/wo33/bag");
+    EXPECT_EQ(log[1].field_path, "data");
+    EXPECT_EQ(second.series->point_count(), 10u);
+}
+
+TEST_F(RosBagOpenTest, SeekAndKeyboardStepsMoveThePlayhead)
+{
+    const std::string bag = write_bag("bag_seek");
+    RosAppShell       shell(make_test_cfg("wo35_seek"));
+    init_bag_shell(shell);
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64").valid());
+    ASSERT_TRUE(shell.open_bag(bag));
+
+    shell.seek_bag(0.3);
+    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), 0.3);
+
+    // The plot has not been drawn, so the step is 1 % of the whole bag.
+    const double duration = shell.bag_player_->duration_sec();
+    shell.step_bag(1);
+    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.3 + 0.01 * duration, 1e-9);
+    shell.step_bag(-2);
+    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.3 - 0.01 * duration, 1e-9);
+
+    // Past either end it stops at the end.
+    shell.seek_bag(1e9);
+    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), duration);
+    shell.seek_bag(-5.0);
+    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), 0.0);
+}
+
 TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages)
 {
     const std::string bag = write_bag("bag_close");
@@ -1786,24 +1879,31 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
     EXPECT_EQ(shell.active_plot_count(), 1);                    // the plot itself stays
     shell.close_bag();                                          // closing twice is harmless
 
-    // Live plotting works again without a restart.
+    // Live plotting works again without a restart: a new plot, and the plot the bag
+    // was shown on, which has its live subscription back.
     ASSERT_TRUE(shell.bridge_->start_spin());
-    auto live = shell.subplot_mgr_->add_plot(2, "/wo33/live", "data", "std_msgs/msg/Float64");
+    const int live_slot = shell.subplot_mgr_->add_row();
+    auto       live =
+        shell.subplot_mgr_->add_plot(live_slot, "/wo33/live", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(live.valid());
 
     auto pub_node = std::make_shared<rclcpp::Node>("wo33_live_pub");
     auto pub      = pub_node->create_publisher<std_msgs::msg::Float64>("/wo33/live", 10);
+    auto bag_pub  = pub_node->create_publisher<std_msgs::msg::Float64>("/wo33/bag", 10);
 
     std_msgs::msg::Float64 msg;
     const auto             deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (live.series->point_count() == 0 && std::chrono::steady_clock::now() < deadline)
+    while ((live.series->point_count() == 0 || bag_plot.series->point_count() == 0)
+           && std::chrono::steady_clock::now() < deadline)
     {
         msg.data = 4.2;
         pub->publish(msg);
+        bag_pub->publish(msg);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         shell.subplot_mgr_->poll();
     }
     EXPECT_GT(live.series->point_count(), 0u);
+    EXPECT_GT(bag_plot.series->point_count(), 0u);
 }
 
 TEST_F(RosBagOpenTest, CloseBagWithNothingOpenIsANoOp)
@@ -1843,6 +1943,9 @@ const std::vector<std::string> kRosCommandIds = {
     "ros.panel.service_caller",
     "ros.live_pause",
     "ros.plot.resume_all",
+    "ros.bag.step_back",
+    "ros.bag.step_forward",
+    "ros.bag.seek_end",
     "ros.plot.autofit",
     "ros.plot.reset",
     "ros.plot.toggle_grid",

@@ -36,6 +36,7 @@
     #include <imgui.h>
     #include "ui/imgui/widgets.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/canvas_overlay_layer.hpp"
     #include "ui/shell/app_shell.hpp"
     #include "ui/shell/canvas_host.hpp"
     #include "ui/theme/glass_draw.hpp"
@@ -616,7 +617,6 @@ bool RosAppShell::init(int argc, char** argv)
 
     bag_player_       = std::make_unique<BagPlayer>(*plot_mgr_, *intr_);
     bag_display_sync_ = std::make_unique<BagDisplaySync>();
-    bag_player_->set_subplot_manager(subplot_mgr_.get());
     bag_playback_panel_ = std::make_unique<BagPlaybackPanel>(bag_player_.get());
     bag_playback_panel_->set_title("Bag Playback");
 
@@ -869,6 +869,7 @@ void RosAppShell::shutdown()
     display_activation_state_.clear();
     displays_.clear();
     scene_manager_.clear();
+    bag_loader_.reset();   // joins the worker before the plots go
     subplot_mgr_.reset();
     plot_mgr_.reset();
     topic_echo_.reset();
@@ -1078,6 +1079,8 @@ void RosAppShell::poll()
 
     if (plot_mgr_)
         plot_mgr_->poll();
+
+    poll_bag_series();
 
     if (subplot_mgr_)
         subplot_mgr_->poll();
@@ -1342,8 +1345,11 @@ void RosAppShell::unregister_commands()
 //   R             ros.plot.reset         view.reset
 //   A             ros.plot.autofit       view.autofit
 //   G             ros.plot.toggle_grid   view.toggle_grid
-//   Space         ros.live_pause         anim.toggle_play
-//   Home          ros.plot.resume_all    view.home
+//   Space         ros.live_pause         anim.toggle_play   (plays / pauses an open bag)
+//   Home          ros.plot.resume_all    view.home          (bag start with a bag open)
+//   Left / Right  ros.bag.step_back /    view.pan_left /    (1 % of the visible span;
+//                 ros.bag.step_forward   view.pan_right      only with a bag open)
+//   End           ros.bag.seek_end       view.follow_live   (bag end; only with a bag open)
 //   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
 //   Ctrl+Shift+S  ros.screenshot         file.save_as
 //   Ctrl+Shift+W  ros.session.save       (none)
@@ -1388,7 +1394,19 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
     registry.register_command(
         "ros.live_pause",
         "Toggle Pause/Live",
-        [this]() { toggle_target_live(); },
+        [this]()
+        {
+            // With a bag open the key plays and pauses the bag.
+            if (bag_player_ && bag_player_->is_open())
+            {
+                if (bag_player_->is_playing())
+                    bag_player_->pause();
+                else
+                    bag_player_->play();
+                return;
+            }
+            toggle_target_live();
+        },
         "Space",
         "Plot");
     registry.register_command(
@@ -1396,11 +1414,39 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Resume All Plots",
         [this]()
         {
+            // With a bag open the key goes to the bag start.
+            if (bag_player_ && bag_player_->is_open())
+            {
+                seek_bag(0.0);
+                return;
+            }
             if (subplot_mgr_)
                 subplot_mgr_->resume_all_scroll();
         },
         "Home",
         "Plot");
+    registry.register_command(
+        "ros.bag.step_back",
+        "Bag: Step Back",
+        [this]() { step_bag(-1); },
+        "Left",
+        "Bag");
+    registry.register_command(
+        "ros.bag.step_forward",
+        "Bag: Step Forward",
+        [this]() { step_bag(1); },
+        "Right",
+        "Bag");
+    registry.register_command(
+        "ros.bag.seek_end",
+        "Bag: Go to End",
+        [this]()
+        {
+            if (bag_player_ && bag_player_->is_open())
+                seek_bag(bag_player_->duration_sec());
+        },
+        "End",
+        "Bag");
     registry.register_command(
         "ros.plot.autofit",
         "Auto-Fit Y (Selected Plot or All)",
@@ -2366,6 +2412,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
         plot_canvas_top_    = canvas_top;
         plot_canvas_bottom_ = canvas_bottom;
         draw_plot_selection_overlay();
+        draw_bag_playhead();
 
         // Forward mouse/scroll events to the core InputHandler which provides
         // animated zoom, inertial pan, box zoom, undo, axis linking, and more.
@@ -2829,6 +2876,9 @@ bool RosAppShell::slot_scrollable(int slot) const
 {
     if (!subplot_mgr_ || !subplot_mgr_->has_plot(slot))
         return false;
+    // Bag plots hold the whole recording: there is no live edge to follow or pause.
+    if (subplot_mgr_->bag_mode())
+        return false;
     const auto* se = subplot_mgr_->slot_entry_pub(slot);
     return se && se->axes && se->axis_mode == AxisMode::TimeSeries;
 }
@@ -3053,6 +3103,43 @@ void RosAppShell::draw_plot_selection_overlay()
 #endif
 }
 
+void RosAppShell::draw_bag_playhead()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!subplot_mgr_ || !subplot_mgr_->bag_mode() || !bag_player_ || !bag_player_->is_open())
+        return;
+
+    const auto&    th       = spectra::ui::theme();
+    const ImU32    color    = ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.accent));
+    ImDrawList*    dl       = spectra::ui::canvas_overlay_draw_list();
+    const double   playhead = bag_player_->playhead_sec();
+    const ImGuiIO& io       = ImGui::GetIO();
+
+    for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+    {
+        const auto* se = subplot_mgr_->slot_entry_pub(s);
+        if (!se || !se->active() || se->axis_mode != AxisMode::TimeSeries
+            || se->series_count() == 0)
+            continue;
+
+        const PlotXAxis axis = plot_x_axis(s);
+        if (!playhead_visible(axis, playhead))
+            continue;
+
+        const auto& vp          = se->axes->viewport();
+        const float x           = static_cast<float>(playhead_pixel_x(axis, playhead));
+        const bool  on_plot_row = io.MousePos.y >= vp.y && io.MousePos.y <= vp.y + vp.h;
+        const bool  grabbable =
+            on_plot_row && playhead_hit(axis, playhead, static_cast<double>(io.MousePos.x));
+        const bool active = grabbable || playhead_scrub_slot_ == s;
+        if (active)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+        dl->AddLine(ImVec2(x, vp.y), ImVec2(x, vp.y + vp.h), color, active ? 2.5f : 1.5f);
+    }
+#endif
+}
+
 void RosAppShell::bridge_imgui_to_input_handler()
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -3083,6 +3170,9 @@ void RosAppShell::bridge_imgui_to_input_handler()
         mods |= MOD_CTRL;
     if (io.KeyShift)
         mods |= MOD_SHIFT;
+
+    // Plots of an open bag have a playhead: a click seeks, a drag on the line scrubs.
+    const bool bag_open = bag_player_ && bag_player_->is_open() && subplot_mgr_->bag_mode();
 
     const auto sync_input_handler_slot = [&](int slot)
     {
@@ -3186,13 +3276,23 @@ void RosAppShell::bridge_imgui_to_input_handler()
         else if (slot > 0)
         {
             press_slot_ = slot;
-            begin_manual_y_tracking(slot);
-            sync_input_handler_slot(slot);
-            input_handler_.on_mouse_button(BTN_LEFT,
-                                           ACTION_PRESS,
-                                           mods,
-                                           static_cast<double>(mx),
-                                           static_cast<double>(my));
+            if (bag_open && playhead_hit(plot_x_axis(slot),
+                                         bag_player_->playhead_sec(),
+                                         static_cast<double>(mx)))
+            {
+                // The press grabbed the playhead line: the drag scrubs, it does not pan.
+                playhead_scrub_slot_ = slot;
+            }
+            else
+            {
+                begin_manual_y_tracking(slot);
+                sync_input_handler_slot(slot);
+                input_handler_.on_mouse_button(BTN_LEFT,
+                                               ACTION_PRESS,
+                                               mods,
+                                               static_cast<double>(mx),
+                                               static_cast<double>(my));
+            }
         }
         else if (y_drag_slot <= 0 && plot_window_hovered && !ImGui::IsAnyItemHovered()
                  && my >= plot_canvas_top_ && my <= plot_canvas_bottom_)
@@ -3203,22 +3303,32 @@ void RosAppShell::bridge_imgui_to_input_handler()
     else if (!left_down && prev_mouse_left_)
     {
         // Release
-        input_handler_.on_mouse_button(BTN_LEFT,
-                                       ACTION_RELEASE,
-                                       mods,
-                                       static_cast<double>(mx),
-                                       static_cast<double>(my));
-        finish_manual_y_tracking(-1);
+        if (playhead_scrub_slot_ < 1)
+        {
+            input_handler_.on_mouse_button(BTN_LEFT,
+                                           ACTION_RELEASE,
+                                           mods,
+                                           static_cast<double>(mx),
+                                           static_cast<double>(my));
+            finish_manual_y_tracking(-1);
+        }
 
         // A click (no drag) selects the plot under it, or clears the selection
-        // on the empty Plot Area.
+        // on the empty Plot Area.  With a bag open it also moves the playhead there.
         if (!press_is_drag_)
         {
             if (press_slot_ > 0)
+            {
+                if (bag_open && playhead_scrub_slot_ < 1)
+                    seek_bag_to_pixel(press_slot_, press_x_);
                 select_plot_slot(press_slot_);
+            }
             else if (press_on_background_)
+            {
                 clear_plot_selection();
+            }
         }
+        playhead_scrub_slot_ = -1;
         press_slot_          = -1;
         press_on_background_ = false;
         press_is_drag_       = false;
@@ -3274,6 +3384,10 @@ void RosAppShell::bridge_imgui_to_input_handler()
             begin_plot_drag(press_slot_);
         }
     }
+
+    // Dragging the playhead line scrubs the bag.
+    if (left_down && playhead_scrub_slot_ > 0 && bag_open && io.MouseDelta.x != 0.0f)
+        seek_bag_to_pixel(playhead_scrub_slot_, mx);
 
     if (interaction_slot > 0 || prev_mouse_left_ || prev_mouse_right_)
     {
@@ -4408,6 +4522,16 @@ void RosAppShell::draw_session_merge_dialog()
 
 std::string RosAppShell::detect_topic_type(const std::string& topic) const
 {
+    // An open bag knows the type of its own topics, whether or not they are live.
+    if (bag_player_ && bag_player_->is_open())
+    {
+        for (const auto& info : bag_player_->metadata().topics)
+        {
+            if (info.name == topic && !info.type.empty())
+                return info.type;
+        }
+    }
+
     if (discovery_ && discovery_->has_topic(topic))
     {
         const TopicInfo ti = discovery_->topic(topic);

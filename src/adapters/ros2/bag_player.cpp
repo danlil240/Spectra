@@ -15,7 +15,6 @@
 #include "cdr_field_decoder.hpp"
 #include "message_introspector.hpp"
 #include "ros_plot_manager.hpp"
-#include "subplot_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -502,12 +501,6 @@ uint64_t BagPlayer::total_decode_failures() const noexcept
     return total_decode_failures_;
 }
 
-void BagPlayer::set_subplot_manager(SubplotManager* mgr)
-{
-    std::lock_guard<std::mutex> lk(mutex_);
-    subplot_mgr_ = mgr;
-}
-
 // ---------------------------------------------------------------------------
 // Private: inject_until
 // ---------------------------------------------------------------------------
@@ -568,7 +561,7 @@ void BagPlayer::inject_message(const BagMessage& msg)
         pending_events_.push_back([cb = on_raw_message_, m = msg] { cb(m); });
 
     // Nothing consumes decoded values: skip the deserialization.
-    if (!subplot_mgr_ && !on_message_)
+    if (!on_message_)
         return;
 
     // Lazy-build the decoder and the accessors for this topic's numeric fields.
@@ -618,51 +611,12 @@ void BagPlayer::inject_message(const BagMessage& msg)
 
     for (size_t fi = 0; fi < tf.paths.size(); ++fi)
     {
-        const std::string& field_path = tf.paths[fi];
-        const double       value      = tf.values[fi];
+        const double value = tf.values[fi];
         if (std::isnan(value))
             continue;
 
-        // Inject into SubplotManager series that match this topic + field.
-        if (subplot_mgr_)
-        {
-            const int cap = subplot_mgr_->capacity();
-            for (int s = 1; s <= cap; ++s)
-            {
-                auto* se = subplot_mgr_->slot_entry_pub(s);
-                if (!se || !se->active())
-                    continue;
-
-                // Check primary series.
-                if (se->topic == msg.topic && se->field_path == field_path && se->series)
-                {
-                    if (se->transform)
-                        se->transform->append(*se->series, static_cast<float>(bag_time_sec), value);
-                    else
-                        se->series->append(static_cast<float>(bag_time_sec),
-                                           static_cast<float>(value));
-                }
-
-                // Check extra series in this slot.
-                for (auto& es : se->extra_series)
-                {
-                    if (es->topic == msg.topic && es->field_path == field_path && es->series)
-                    {
-                        if (es->transform)
-                            es->transform->append(*es->series,
-                                                  static_cast<float>(bag_time_sec),
-                                                  value);
-                        else
-                            es->series->append(static_cast<float>(bag_time_sec),
-                                               static_cast<float>(value));
-                    }
-                }
-            }
-        }
-
-        if (on_message_)
-            pending_events_.push_back([cb = on_message_, topic = msg.topic, bag_time_sec, value]
-                                      { cb(topic, bag_time_sec, value); });
+        pending_events_.push_back([cb = on_message_, topic = msg.topic, bag_time_sec, value]
+                                  { cb(topic, bag_time_sec, value); });
     }
 #endif   // SPECTRA_ROS2_BAG
 }

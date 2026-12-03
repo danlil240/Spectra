@@ -23,6 +23,21 @@
 
 #include <gtest/gtest.h>
 
+#ifdef SPECTRA_ROS2_BAG
+    #include <chrono>
+    #include <cstring>
+    #include <thread>
+
+    #include <rclcpp/rclcpp.hpp>
+    #include <rosbag2_cpp/writer.hpp>
+    #include <rosbag2_storage/serialized_bag_message.hpp>
+    #include <rosbag2_storage/storage_options.hpp>
+    #include <rosbag2_storage/topic_metadata.hpp>
+    #include <std_msgs/msg/float64.hpp>
+
+    #include "bag_message_compat.hpp"
+#endif
+
 #define private public
 #include "ros_app_shell.hpp"
 #undef private
@@ -592,6 +607,66 @@ TEST(ParseArgs, RestoreIsTheDefault)
     std::string              err;
     auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
     EXPECT_FALSE(cfg.no_restore);
+}
+
+TEST(ParseArgs, PositionalBagPathOpensAsBag)
+{
+    for (const char* path : {"my.mcap", "/data/run1/run1_0.db3", "RUN.MCAP"})
+    {
+        std::vector<std::string> args = {"spectra-ros", path};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        const auto               cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_TRUE(err.empty());
+        EXPECT_EQ(cfg.bag_file, path);
+    }
+}
+
+TEST(ParseArgs, PositionalAndBagFlagGiveTheSameConfig)
+{
+    std::vector<std::string> positional_args = {"spectra-ros", "my.mcap", "--rate", "2"};
+    auto                     positional_ptrs = make_argv(positional_args);
+    std::string              err;
+    const auto               positional =
+        parse_args(static_cast<int>(positional_ptrs.size()), positional_ptrs.data(), err);
+
+    std::vector<std::string> flag_args = {"spectra-ros", "--bag", "my.mcap", "--rate", "2"};
+    auto                     flag_ptrs = make_argv(flag_args);
+    const auto flag = parse_args(static_cast<int>(flag_ptrs.size()), flag_ptrs.data(), err);
+
+    EXPECT_EQ(positional.bag_file, "my.mcap");
+    EXPECT_EQ(positional.bag_file, flag.bag_file);
+    EXPECT_DOUBLE_EQ(positional.bag_rate, flag.bag_rate);
+    EXPECT_EQ(positional.initial_topics, flag.initial_topics);
+}
+
+TEST(ParseArgs, BagFlagWinsOverPositionalInEitherOrder)
+{
+    {
+        std::vector<std::string> args = {"spectra-ros", "pos.mcap", "--bag", "flag.mcap"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        const auto               cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_EQ(cfg.bag_file, "flag.mcap");
+    }
+    {
+        std::vector<std::string> args = {"spectra-ros", "--bag", "flag.mcap", "pos.mcap"};
+        auto                     ptrs = make_argv(args);
+        std::string              err;
+        const auto               cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+        EXPECT_EQ(cfg.bag_file, "flag.mcap");
+    }
+}
+
+TEST(ParseArgs, PositionalThatIsNotABagIsIgnored)
+{
+    std::vector<std::string> args = {"spectra-ros", "notes.txt", "--topics", "/a", "b.mcap"};
+    auto                     ptrs = make_argv(args);
+    std::string              err;
+    const auto               cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+    EXPECT_TRUE(cfg.bag_file == "b.mcap");   // the bag after --topics is not eaten as a topic
+    ASSERT_EQ(cfg.initial_topics.size(), 1u);
+    EXPECT_EQ(cfg.initial_topics.front(), "/a");
 }
 
 TEST(ParseArgs, MultipleOptions)
@@ -1503,6 +1578,245 @@ TEST_F(RosSessionAutosaveTest, UnknownTypePlotKeepsItsStyleUntilItResolves)
     EXPECT_EQ(slot->series->label(), "waiting");
 }
 
+// ---------------------------------------------------------------------------
+// Suite: recent bags
+// ---------------------------------------------------------------------------
+
+TEST_F(RosSessionAutosaveTest, RecentBagsPutTheNewestFirstWithoutDuplicates)
+{
+    RosSessionManager mgr;
+    EXPECT_TRUE(mgr.load_recent_bags().empty());
+
+    mgr.push_recent_bag("/bags/a");
+    mgr.push_recent_bag("/bags/b");
+    mgr.push_recent_bag("/bags/a");
+
+    const auto bags = mgr.load_recent_bags();
+    ASSERT_EQ(bags.size(), 2u);
+    EXPECT_EQ(bags[0], "/bags/a");
+    EXPECT_EQ(bags[1], "/bags/b");
+}
+
+TEST_F(RosSessionAutosaveTest, RecentBagsAreCappedAtTen)
+{
+    RosSessionManager mgr;
+    for (int i = 0; i < 14; ++i)
+        mgr.push_recent_bag("/bags/b" + std::to_string(i));
+
+    const auto bags = mgr.load_recent_bags();
+    ASSERT_EQ(bags.size(), 10u);
+    EXPECT_EQ(bags.front(), "/bags/b13");
+    EXPECT_EQ(bags.back(), "/bags/b4");
+
+    mgr.clear_recent_bags();
+    EXPECT_TRUE(mgr.load_recent_bags().empty());
+}
+
+TEST_F(RosSessionAutosaveTest, RecentBagsLiveNextToTheRecentSessions)
+{
+    EXPECT_EQ(std::filesystem::path(RosSessionManager::default_recent_bags_path()).parent_path(),
+              std::filesystem::path(RosSessionManager::default_recent_path()).parent_path());
+    EXPECT_EQ(std::filesystem::path(RosSessionManager::default_recent_bags_path()).parent_path(),
+              dir_);
+}
+
+// ---------------------------------------------------------------------------
+// Suite: open_bag / close_bag (a real bag on disk, no dialog)
+// ---------------------------------------------------------------------------
+
+#ifdef SPECTRA_ROS2_BAG
+
+namespace
+{
+
+class RosBagOpenTest : public RosSessionAutosaveTest
+{
+   protected:
+    // A bag directory with ten Float64 messages on /wo33/bag.
+    std::string write_bag(const std::string& name) const
+    {
+        const std::string               path = (dir_ / name).string();
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = path;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.name                 = "/wo33/bag";
+        meta.type                 = "std_msgs/msg/Float64";
+        meta.serialization_format = "cdr";
+        writer.create_topic(meta);
+
+        for (int i = 0; i < 10; ++i)
+        {
+            const double         value = static_cast<double>(i);
+            std::vector<uint8_t> cdr(12, 0);
+            cdr[1] = 0x01;
+            std::memcpy(cdr.data() + 4, &value, sizeof(double));
+
+            auto msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
+            msg->topic_name = "/wo33/bag";
+            bag_compat::set_bag_message_timestamp(*msg,
+                                                  static_cast<int64_t>((1000.0 + 0.1 * i) * 1e9));
+            msg->serialized_data                  = std::make_shared<rcutils_uint8_array_t>();
+            msg->serialized_data->allocator       = rcutils_get_default_allocator();
+            msg->serialized_data->buffer_length   = cdr.size();
+            msg->serialized_data->buffer_capacity = cdr.size();
+            msg->serialized_data->buffer          = new uint8_t[cdr.size()];
+            std::memcpy(msg->serialized_data->buffer, cdr.data(), cdr.size());
+            writer.write(msg);
+        }
+        return path;
+    }
+
+    // The parts of init() that bag handling touches.
+    static void init_bag_shell(RosAppShell& shell)
+    {
+        init_shell_subplot_state(shell);
+        shell.plot_mgr_   = std::make_unique<RosPlotManager>(*shell.bridge_, *shell.intr_);
+        shell.bag_info_   = std::make_unique<BagInfoPanel>();
+        shell.bag_player_ = std::make_unique<BagPlayer>(*shell.plot_mgr_, *shell.intr_);
+        shell.bag_player_->set_subplot_manager(shell.subplot_mgr_.get());
+    }
+};
+
+}   // namespace
+
+TEST_F(RosBagOpenTest, OpenBagOpensThePlayerAndTheInfoPanelAndRemembersThePath)
+{
+    const std::string bag = write_bag("bag_open");
+    RosAppShell       shell(make_test_cfg("wo33_open"));
+    init_bag_shell(shell);
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_TRUE(shell.bag_player_->is_open());
+    EXPECT_TRUE(shell.bag_info_->is_open());
+    EXPECT_TRUE(shell.workspace_state_.clock.is_bag_mode());
+
+    const auto recent = shell.session_manager().load_recent_bags();
+    ASSERT_FALSE(recent.empty());
+    EXPECT_EQ(recent.front(), bag);
+}
+
+TEST_F(RosBagOpenTest, OpeningABagWithAnEmptyLayoutAddsNoPlot)
+{
+    const std::string bag = write_bag("bag_empty_layout");
+    RosAppShell       shell(make_test_cfg("wo33_empty"));
+    init_bag_shell(shell);
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_EQ(shell.active_plot_count(), 0);
+    EXPECT_TRUE(shell.bag_needs_fields());
+    EXPECT_EQ(shell.current_preset(), RosAppShell::LayoutPreset::BagReview);
+}
+
+TEST_F(RosBagOpenTest, OpeningABagKeepsThePlotsAlreadyOnScreen)
+{
+    const std::string bag = write_bag("bag_keep_plots");
+    RosAppShell       shell(make_test_cfg("wo33_keep"));
+    init_bag_shell(shell);
+    ASSERT_TRUE(
+        shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64").valid());
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_EQ(shell.active_plot_count(), 1);
+    EXPECT_FALSE(shell.bag_needs_fields());
+    EXPECT_NE(shell.current_preset(), RosAppShell::LayoutPreset::BagReview);
+}
+
+TEST_F(RosBagOpenTest, SessionRestoreOpensTheBagWithoutChangingTheLayout)
+{
+    const std::string bag = write_bag("bag_restore");
+    RosAppShell       shell(make_test_cfg("wo33_restore"));
+    init_bag_shell(shell);
+
+    ASSERT_TRUE(shell.open_bag(bag, /*switch_layout=*/false));
+    EXPECT_NE(shell.current_preset(), RosAppShell::LayoutPreset::BagReview);
+}
+
+TEST_F(RosBagOpenTest, OpeningAMissingBagFailsAndLeavesNothingOpen)
+{
+    RosAppShell shell(make_test_cfg("wo33_missing"));
+    init_bag_shell(shell);
+
+    EXPECT_FALSE(shell.open_bag((dir_ / "no_such_bag").string()));
+    EXPECT_FALSE(shell.bag_player_->is_open());
+    EXPECT_FALSE(shell.bag_info_->is_open());
+    EXPECT_EQ(shell.session_status_severity_, StatusSeverity::Error);
+    EXPECT_TRUE(shell.session_manager().load_recent_bags().empty());
+}
+
+TEST_F(RosBagOpenTest, OpeningASecondBagReplacesTheFirst)
+{
+    const std::string a = write_bag("bag_a");
+    const std::string b = write_bag("bag_b");
+    RosAppShell       shell(make_test_cfg("wo33_second"));
+    init_bag_shell(shell);
+
+    ASSERT_TRUE(shell.open_bag(a));
+    ASSERT_TRUE(shell.open_bag(b));
+    EXPECT_EQ(shell.bag_player_->bag_path(), b);
+
+    const auto recent = shell.session_manager().load_recent_bags();
+    ASSERT_EQ(recent.size(), 2u);
+    EXPECT_EQ(recent[0], b);
+    EXPECT_EQ(recent[1], a);
+}
+
+TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages)
+{
+    const std::string bag = write_bag("bag_close");
+    RosAppShell       shell(make_test_cfg("wo33_close"));
+    init_bag_shell(shell);
+
+    auto bag_plot = shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(bag_plot.valid());
+    ASSERT_TRUE(shell.open_bag(bag));
+    bag_plot.series->append(1.0f, 1.0f);
+    ASSERT_GT(bag_plot.series->point_count(), 0u);
+
+    shell.close_bag();
+
+    EXPECT_FALSE(shell.bag_player_->is_open());
+    EXPECT_FALSE(shell.bag_info_->is_open());
+    EXPECT_TRUE(shell.bag_player_->is_stopped());
+    EXPECT_FALSE(shell.workspace_state_.clock.is_bag_mode());   // on_bag_closed() ran
+    EXPECT_EQ(bag_plot.series->point_count(), 0u);              // plotted bag data is gone
+    EXPECT_EQ(shell.active_plot_count(), 1);                    // the plot itself stays
+    shell.close_bag();                                          // closing twice is harmless
+
+    // Live plotting works again without a restart.
+    ASSERT_TRUE(shell.bridge_->start_spin());
+    auto live = shell.subplot_mgr_->add_plot(2, "/wo33/live", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(live.valid());
+
+    auto pub_node = std::make_shared<rclcpp::Node>("wo33_live_pub");
+    auto pub      = pub_node->create_publisher<std_msgs::msg::Float64>("/wo33/live", 10);
+
+    std_msgs::msg::Float64 msg;
+    const auto             deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (live.series->point_count() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        msg.data = 4.2;
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        shell.subplot_mgr_->poll();
+    }
+    EXPECT_GT(live.series->point_count(), 0u);
+}
+
+TEST_F(RosBagOpenTest, CloseBagWithNothingOpenIsANoOp)
+{
+    RosAppShell shell(make_test_cfg("wo33_noop"));
+    init_bag_shell(shell);
+    shell.close_bag();
+    EXPECT_FALSE(shell.bag_needs_fields());
+    EXPECT_FALSE(shell.workspace_state_.clock.is_bag_mode());
+}
+
+#endif   // SPECTRA_ROS2_BAG
+
 #ifdef SPECTRA_USE_IMGUI
 
 namespace
@@ -1538,6 +1852,8 @@ const std::vector<std::string> kRosCommandIds = {
     "ros.session.save",
     "ros.session.load",
     "ros.session.merge",
+    "ros.bag.open",
+    "ros.bag.close",
     "ros.echo",
     "ros.refresh_graph",
     "ros.time_window",

@@ -11,8 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- `spectra-ros`: File > Open Bag..., Open Bag Folder..., Recent Bags (last 10; moved or deleted bags are greyed out) and Close Bag (commands `ros.bag.open`, `ros.bag.close`). `spectra-ros my.mcap` opens a bag given as a plain argument (`--bag` still works and wins if both are given).
+
 ### Changed
 
+- `spectra-ros`: Close Bag really closes: it stops playback, clears the plotted bag data and puts the clock back to live, so live plotting works again without a restart. Opening a bag no longer auto-plots the first four topics: your plots stay, and an empty layout shows "Pick fields to plot" with the Bag Review layout. The bag transport bar at the bottom of the window is gone; the Bag Playback panel is the only transport control.
 - spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
 
 ### Fixed

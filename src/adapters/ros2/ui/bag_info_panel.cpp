@@ -316,12 +316,15 @@ void BagInfoPanel::draw_metadata_section()
 
     // Close button.
     ImGui::Spacing();
-    // close_bag() only blanks this panel; it does not return the app to live mode.
-    ImGui::BeginDisabled();
-    ImGui::SmallButton("Close Bag");
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Restart to return to live mode");
+    // The owner closes the bag everywhere (player, plots, clock); this panel
+    // only blanks itself when it is used on its own.
+    if (ImGui::SmallButton("Close Bag"))
+    {
+        if (close_cb_)
+            close_cb_();
+        else
+            close_bag();
+    }
 #endif
 }
 

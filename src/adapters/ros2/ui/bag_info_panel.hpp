@@ -97,6 +97,10 @@ using BagTopicPlotCallback = std::function<void(const std::string&, const std::s
 // Argument: bag path
 using BagOpenedCallback = std::function<void(const std::string&)>;
 
+// Called when the user presses "Close Bag" in the panel.  The owner closes the
+// bag everywhere (player, plots, clock); the panel only reports the request.
+using BagCloseRequestCallback = std::function<void()>;
+
 // ---------------------------------------------------------------------------
 // BagInfoPanel
 // ---------------------------------------------------------------------------
@@ -155,6 +159,7 @@ class BagInfoPanel
     void set_topic_select_callback(BagTopicSelectCallback cb) { select_cb_ = std::move(cb); }
     void set_topic_plot_callback(BagTopicPlotCallback cb) { plot_cb_ = std::move(cb); }
     void set_bag_opened_callback(BagOpenedCallback cb) { opened_cb_ = std::move(cb); }
+    void set_bag_close_callback(BagCloseRequestCallback cb) { close_cb_ = std::move(cb); }
 
     const BagTopicSelectCallback& topic_select_callback() const { return select_cb_; }
     const BagTopicPlotCallback&   topic_plot_callback() const { return plot_cb_; }
@@ -213,9 +218,10 @@ class BagInfoPanel
     std::string title_{"Bag Info"};
     int         selected_index_{-1};
 
-    BagTopicSelectCallback select_cb_;
-    BagTopicPlotCallback   plot_cb_;
-    BagOpenedCallback      opened_cb_;
+    BagTopicSelectCallback  select_cb_;
+    BagTopicPlotCallback    plot_cb_;
+    BagOpenedCallback       opened_cb_;
+    BagCloseRequestCallback close_cb_;
 };
 
 }   // namespace spectra::adapters::ros2

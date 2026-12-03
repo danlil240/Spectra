@@ -284,23 +284,27 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
     RosAppConfig cfg;
     error_out.clear();
 
+    // A bag given without a flag (`spectra-ros my.mcap`); --bag takes precedence.
+    std::string positional_bag;
+
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg(argv[i]);
 
         if (arg == "--help" || arg == "-h")
         {
-            error_out = "Usage: spectra-ros [--topics TOPIC[:FIELD] ...] [--bag BAG_FILE] "
-                        "[--session FILE.spectra-ros-session] [--no-restore] "
-                        "[--layout default|plot-only|monitor|rviz|rviz-plot] [--window-s SECONDS] "
-                        "[--rate R] [--loop true|false] [--sim-time] "
-                        "[--node-name NAME] [--rows N] [--cols N]\n";
+            error_out =
+                "Usage: spectra-ros [BAG_PATH] [--topics TOPIC[:FIELD] ...] [--bag BAG_FILE] "
+                "[--session FILE.spectra-ros-session] [--no-restore] "
+                "[--layout default|plot-only|monitor|rviz|rviz-plot] [--window-s SECONDS] "
+                "[--rate R] [--loop true|false] [--sim-time] "
+                "[--node-name NAME] [--rows N] [--cols N]\n";
             return cfg;
         }
 
         if (arg == "--topics" || arg == "-t")
         {
-            while (i + 1 < argc && argv[i + 1][0] != '-')
+            while (i + 1 < argc && argv[i + 1][0] != '-' && !BagInfoPanel::is_bag_path(argv[i + 1]))
             {
                 ++i;
                 cfg.initial_topics.emplace_back(argv[i]);
@@ -359,6 +363,13 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
             continue;
         }
 
+        if (!arg.empty() && arg.front() != '-' && positional_bag.empty()
+            && BagInfoPanel::is_bag_path(arg))
+        {
+            positional_bag = arg;
+            continue;
+        }
+
         if ((arg == "--window-s" || arg == "-w") && i + 1 < argc)
         {
             try
@@ -407,6 +418,9 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
             continue;
         }
     }
+
+    if (cfg.bag_file.empty())
+        cfg.bag_file = positional_bag;
 
     if (cfg.subplot_rows < 1)
         cfg.subplot_rows = 1;
@@ -655,36 +669,8 @@ bool RosAppShell::init(int argc, char** argv)
         });
     bag_info_->set_topic_plot_callback([this](const std::string& topic, const std::string& type)
                                        { add_topic_plot(topic, type); });
-    bag_info_->set_bag_opened_callback(
-        [this](const std::string& path)
-        {
-            if (bag_player_ && bag_player_->open(path))
-            {
-                on_bag_opened(path);
-
-                // Auto-create subplots for the first few bag topics so the
-                // user sees data immediately when pressing play.
-                if (bag_info_)
-                {
-                    const auto&      topics   = bag_info_->topics();
-                    constexpr size_t MAX_AUTO = 4;
-                    size_t           added    = 0;
-                    for (const auto& row : topics)
-                    {
-                        if (added >= MAX_AUTO)
-                            break;
-                        if (add_topic_plot(row.name, row.type))
-                            ++added;
-                    }
-                }
-            }
-            else if (bag_player_)
-            {
-                set_status(std::string("Bag open failed: ") + bag_player_->last_error(),
-                           3.0f,
-                           StatusSeverity::Error);
-            }
-        });
+    // The bag is opened through open_bag(); the panel's own callback stays unset.
+    bag_info_->set_bag_close_callback([this]() { close_bag(); });
 
     topic_list_->set_topic_discovery(discovery_.get());
 
@@ -754,12 +740,7 @@ bool RosAppShell::init(int argc, char** argv)
     subscribe_initial_topics();
 
     if (!cfg_.bag_file.empty())
-    {
-        bag_info_->open_bag(cfg_.bag_file);
-        set_panel_visible("ros.bag_info", true);
-        if (bag_player_ && bag_player_->open(cfg_.bag_file))
-            on_bag_opened(cfg_.bag_file);
-    }
+        open_bag(cfg_.bag_file);
 
     restore_startup_session();
     autosave_enabled_ = true;
@@ -1184,9 +1165,6 @@ void RosAppShell::draw()
             static_cast<RosCanvasHost*>(ros_canvas_host_)->set_plot_canvas_rect({}, false);
     }
     plot_area_was_visible_ = plot_visible;
-
-    if (bag_player_ && bag_player_->is_open())
-        draw_unified_transport_bar();
 
     if (drag_drop_)
     {
@@ -2304,22 +2282,34 @@ void RosAppShell::draw_plot_area(bool* p_open)
                                           ImGuiChildFlags_None,
                                           ImGuiWindowFlags_NoBackground);
                         ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, remaining * 0.18f)));
+                        const bool bag_prompt                                  = bag_needs_fields();
                         const spectra::ui::widgets::EmptyStateAction actions[] = {
-                            {.label = "Browse topics", .id = "browse", .primary = true},
+                            {.label   = bag_prompt ? "Browse bag topics" : "Browse topics",
+                             .id      = "browse",
+                             .primary = true},
                             {.label = "Load session", .id = "load", .primary = false},
                         };
                         const int action = spectra::ui::widgets::empty_state(
                             spectra::ui::Icon::ChartLine,
-                            "Drop numeric ROS fields here",
-                            "Select a topic, drag a numeric field, or load a saved ROS plotting "
-                            "session.",
+                            bag_prompt ? "Pick fields to plot" : "Drop numeric ROS fields here",
+                            bag_prompt ? "Double-click a topic in Bag Info, or drag a numeric "
+                                         "field, to plot it from the bag."
+                                       : "Select a topic, drag a numeric field, or load a saved "
+                                         "ROS plotting session.",
                             actions);
                         draw_pending_plot_notes();
                         if (action == 0)
                         {
-                            set_panel_visible("ros.topic_list", true);
-                            if (topic_list_)
-                                topic_list_->focus_search();
+                            if (bag_prompt)
+                            {
+                                set_panel_visible("ros.bag_info", true);
+                            }
+                            else
+                            {
+                                set_panel_visible("ros.topic_list", true);
+                                if (topic_list_)
+                                    topic_list_->focus_search();
+                            }
                         }
                         else if (action == 1)
                         {
@@ -4153,10 +4143,8 @@ void RosAppShell::apply_session(const RosSession& session)
     if (!session.bag_path.empty() && bag_player_ && !bag_player_->is_open()
         && std::filesystem::exists(session.bag_path, bag_ec))
     {
-        if (bag_info_)
-            bag_info_->open_bag(session.bag_path);
-        if (bag_player_->open(session.bag_path))
-            on_bag_opened(session.bag_path);
+        // The saved layout stays as it is; only the bag comes back.
+        open_bag(session.bag_path, /*switch_layout=*/false);
     }
 
     DisplayContext context;

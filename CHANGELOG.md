@@ -35,6 +35,8 @@ summarise the main changes rather than listing every commit.
 ### Fixed
 
 - spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
+- `spectra-ros`: a plot added in the first moments after start-up could stay empty, because the
+  ROS bridge reported itself ready only once its spin thread was running.
 - `spectra-ros`: bag plots and `spectra-ros-analyze` read field values from the wrong bytes in any
   message that has a string or sequence before the field (every stamped message, for example
   `sensor_msgs/Imu` angular velocity). Messages are now deserialized through the type support, as live

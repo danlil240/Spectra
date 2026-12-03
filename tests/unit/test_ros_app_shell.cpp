@@ -1862,6 +1862,7 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
     const std::string bag = write_bag("bag_close");
     RosAppShell       shell(make_test_cfg("wo33_close"));
     init_bag_shell(shell);
+    ASSERT_TRUE(shell.bridge_->start_spin());
 
     auto bag_plot = shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(bag_plot.valid());
@@ -1881,8 +1882,7 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
 
     // Live plotting works again without a restart: a new plot, and the plot the bag
     // was shown on, which has its live subscription back.
-    ASSERT_TRUE(shell.bridge_->start_spin());
-    const int live_slot = shell.subplot_mgr_->add_row();
+    const int live_slot = 2;
     auto      live =
         shell.subplot_mgr_->add_plot(live_slot, "/wo33/live", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(live.valid());

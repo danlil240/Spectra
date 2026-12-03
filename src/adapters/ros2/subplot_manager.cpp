@@ -606,6 +606,10 @@ void SubplotManager::restart_live_subscriptions(SlotEntry& se)
     if (!se.series || se.topic.empty())
         return;
 
+    // A plot made by add_plot() names its field only in field_path.
+    if (se.axis_mode == AxisMode::TimeSeries && se.y_field_path.empty())
+        se.y_field_path = se.field_path;
+
     // The primary series first: extra series on the same topic share it.
     std::string error;
     rebuild_primary_slot_subscription(se, se.buffer_depth, &error);

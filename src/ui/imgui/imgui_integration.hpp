@@ -114,6 +114,8 @@ class ImGuiIntegration
         std::function<bool()> checked;             // set = checkable; returns the current state
         uint16_t              icon      = 0;       // ui::Icon codepoint (0 = none)
         bool                  keep_open = false;   // clicking does not close the menu
+        // Optional hover text, also shown on a disabled item (the reason).
+        std::function<std::string()> tooltip;
         // Non-empty: a cascading submenu ("Export ▸") that opens on hover.
         std::vector<MenuItem> children;
         MenuItem(const std::string& l, std::function<void()> cb = nullptr) : label(l), callback(cb)

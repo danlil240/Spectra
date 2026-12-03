@@ -54,6 +54,10 @@ class ULogFilePanel
     // timestamp; the shell centres its plots on it.
     using SeekCallback = std::function<void(double)>;
     void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
+    // Seconds subtracted from the times in the Log tab (the plots' time
+    // origin).  The seek callback still receives the logged boot time.
+    void   set_time_offset(double seconds) { time_offset_s_ = seconds; }
+    double time_offset() const { return time_offset_s_; }
 
     // Last opened file path.
     const std::string& current_file() const { return current_file_; }
@@ -115,6 +119,7 @@ class ULogFilePanel
     FieldCallback field_cb_;
     FileCallback  file_cb_;
     SeekCallback  seek_cb_;
+    double        time_offset_s_{0.0};
 };
 
 }   // namespace spectra::adapters::px4

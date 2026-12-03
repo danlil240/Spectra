@@ -46,6 +46,15 @@ class TimelineLog
         data(1, t_us, f, sizeof(f));
     }
 
+    // vehicle_gps_position (msg id 3): UTC time and fix type.
+    void gps(uint64_t t_us, uint64_t utc_us, uint8_t fix)
+    {
+        char f[9];
+        std::memcpy(f, &utc_us, 8);
+        f[8] = static_cast<char>(fix);
+        data(3, t_us, f, sizeof(f));
+    }
+
     void other(uint64_t t_us)
     {
         const float v = 1.0f;
@@ -262,4 +271,55 @@ TEST(Px4TimelineTest, ClosedReaderGivesAnEmptyTimeline)
 {
     ULogReader reader;
     EXPECT_TRUE(build_px4_timeline(reader).empty());
+}
+
+TEST(Px4TimelineTest, EveryOriginOnALogThatHasIt)
+{
+    TimelineLog log;
+    log.format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    log.format("sensor_x:uint64_t timestamp;float x");
+    log.format("vehicle_gps_position:uint64_t timestamp;uint64_t time_utc_usec;uint8_t fix_type");
+    log.subscribe(1, "vehicle_status");
+    log.subscribe(2, "sensor_x");
+    log.subscribe(3, "vehicle_gps_position");
+    log.status(1000000, 0, 1, false);
+    log.status(3000000, 2, 2, false);   // armed at 3 s
+    log.gps(2000000, 0, 0);             // no fix yet: skipped
+    // 05:00:00.5 UTC on some day, seen at boot time 4 s.
+    const uint64_t utc_us = 19000ull * 86400ull * 1000000ull + 18000500000ull;
+    log.gps(4000000, utc_us, 3);
+    log.gps(5000000, utc_us + 1000000, 3);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("origins"), reader, tl);
+
+    EXPECT_EQ(origin_offset_s(reader, tl, TimeOrigin::Boot), 0.0);
+    ASSERT_TRUE(origin_offset_s(reader, tl, TimeOrigin::LogStart));
+    EXPECT_NEAR(*origin_offset_s(reader, tl, TimeOrigin::LogStart), 1.0, 1e-9);
+    ASSERT_TRUE(origin_offset_s(reader, tl, TimeOrigin::Arming));
+    EXPECT_NEAR(*origin_offset_s(reader, tl, TimeOrigin::Arming), 3.0, 1e-9);
+    // Plotted X = boot - offset must be the UTC second of day at the GPS sample.
+    ASSERT_TRUE(origin_offset_s(reader, tl, TimeOrigin::Utc));
+    EXPECT_NEAR(4.0 - *origin_offset_s(reader, tl, TimeOrigin::Utc), 18000.5, 1e-6);
+}
+
+TEST(Px4TimelineTest, ArmingAndUtcAreMissingOnALogWithoutThem)
+{
+    TimelineLog log;
+    define_topics(log);
+    log.status(1000000, 0, 1, false);   // never armed
+    log.status(2000000, 2, 1, false);
+
+    ULogReader  reader;
+    Px4Timeline tl;
+    timeline_of(log.write("no_origins"), reader, tl);
+
+    EXPECT_EQ(origin_offset_s(reader, tl, TimeOrigin::Boot), 0.0);
+    EXPECT_TRUE(origin_offset_s(reader, tl, TimeOrigin::LogStart).has_value());
+    EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Arming).has_value());
+    EXPECT_FALSE(origin_offset_s(reader, tl, TimeOrigin::Utc).has_value());
+    EXPECT_STREQ(time_origin_axis_label(TimeOrigin::Arming), "Time since arming [s]");
+    EXPECT_EQ(time_origin_from_key(time_origin_key(TimeOrigin::Utc)), TimeOrigin::Utc);
 }

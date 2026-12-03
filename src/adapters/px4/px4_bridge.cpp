@@ -478,7 +478,7 @@ double Px4Bridge::now_s() const
 
 void Px4Bridge::set_clock(ClockFn clock)
 {
-    clock_ = std::move(clock);
+    clock_           = std::move(clock);
     session_started_ = false;
     reset_session(false);
 }

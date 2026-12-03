@@ -99,6 +99,7 @@ std::string Px4Session::to_json_text() const
     root["last_file"]        = last_file;
     root["link_x"]           = link_x;
     root["history_window_s"] = history_window_s;
+    root["time_origin"]      = time_origin_key(time_origin);
 
     json groups_json = json::array();
     for (const auto& g : groups)
@@ -150,6 +151,7 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     s.history_window_s = get_number(root, "history_window_s", 60.0);
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
+    s.time_origin = time_origin_from_key(get_string(root, "time_origin"));
 
     const auto groups_it = root.find("groups");
     if (groups_it != root.end())

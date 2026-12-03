@@ -253,4 +253,129 @@ Px4Timeline build_px4_timeline(const ULogReader& reader)
     return tl;
 }
 
+namespace
+{
+
+constexpr uint64_t kUsPerDay = 86400ull * 1000000ull;
+
+const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* name)
+{
+    for (const ULogField& f : fmt.fields)
+        if (f.name == name && f.array_size == 1)
+            return &f;
+    return nullptr;
+}
+
+// Offset (boot seconds minus UTC seconds of day) from the first sample of
+// `topic` that carries a UTC time.
+std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+{
+    const ULogTimeSeries* ts = reader.data_for(topic);
+    if (!ts || !ts->format)
+        return std::nullopt;
+    const ULogField* utc = find_scalar_field(*ts->format, "time_utc_usec");
+    if (!utc || utc->base_type != ULogFieldType::UInt64)
+        return std::nullopt;
+    const ULogField* fix = find_scalar_field(*ts->format, "fix_type");
+
+    for (size_t i = 0; i < ts->rows.size(); ++i)
+    {
+        const ULogDataRow row    = ts->rows[i];
+        const uint64_t    utc_us = row.field_at<uint64_t>(utc->offset);
+        if (utc_us == 0)
+            continue;
+        if (fix && fix->base_type == ULogFieldType::UInt8 && row.field_at<uint8_t>(fix->offset) < 2)
+            continue;
+        const int64_t boot_us = static_cast<int64_t>(row.timestamp_us);
+        const int64_t tod_us  = static_cast<int64_t>(utc_us % kUsPerDay);
+        return static_cast<double>(boot_us - tod_us) * 1e-6;
+    }
+    return std::nullopt;
+}
+
+}   // namespace
+
+std::optional<double> origin_offset_s(const ULogReader&  reader,
+                                      const Px4Timeline& timeline,
+                                      TimeOrigin         origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return 0.0;
+        case TimeOrigin::LogStart:
+            if (!reader.is_open())
+                return std::nullopt;
+            return reader.metadata().start_time_sec();
+        case TimeOrigin::Arming:
+            for (const Px4Event& ev : timeline.events)
+                if (ev.kind == Px4EventKind::Armed)
+                    return ev.t;
+            return std::nullopt;
+        case TimeOrigin::Utc:
+            if (!reader.is_open())
+                return std::nullopt;
+            if (auto off = utc_offset_from(reader, "vehicle_gps_position"))
+                return off;
+            return utc_offset_from(reader, "sensor_gps");
+    }
+    return std::nullopt;
+}
+
+const char* time_origin_name(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "Boot";
+        case TimeOrigin::LogStart:
+            return "Log start";
+        case TimeOrigin::Arming:
+            return "Arming";
+        case TimeOrigin::Utc:
+            return "UTC";
+    }
+    return "Boot";
+}
+
+const char* time_origin_axis_label(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "Time since boot [s]";
+        case TimeOrigin::LogStart:
+            return "Time since log start [s]";
+        case TimeOrigin::Arming:
+            return "Time since arming [s]";
+        case TimeOrigin::Utc:
+            return "UTC time of day [s]";
+    }
+    return "Time since boot [s]";
+}
+
+const char* time_origin_key(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "boot";
+        case TimeOrigin::LogStart:
+            return "log_start";
+        case TimeOrigin::Arming:
+            return "arming";
+        case TimeOrigin::Utc:
+            return "utc";
+    }
+    return "boot";
+}
+
+TimeOrigin time_origin_from_key(const std::string& key)
+{
+    for (const TimeOrigin o : {TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        if (key == time_origin_key(o))
+            return o;
+    return TimeOrigin::Boot;
+}
+
 }   // namespace spectra::adapters::px4

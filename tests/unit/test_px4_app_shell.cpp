@@ -13,6 +13,7 @@
 
 #include "core/layout.hpp"
 #include "px4_recent_files.hpp"
+#include "px4_session.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
@@ -2083,4 +2084,173 @@ TEST(Px4AppShellTest, CenterPlotsOnKeepsTheXSpan)
     EXPECT_NEAR(xl.min, 9.0, 1e-9);
     EXPECT_NEAR(xl.max, 11.0, 1e-9);
     std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Time origin
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// First X of the first field line of `ax`, in logical (offset included) terms.
+double first_field_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* line = dynamic_cast<const spectra::LineSeries*>(s.get());
+            line && !line->is_reference_line() && !line->x_data().empty())
+            return line->x_offset() + static_cast<double>(line->x_data()[0]);
+    return -1.0e30;
+}
+
+double first_band_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* band = dynamic_cast<const spectra::BandSeries*>(s.get());
+            band && !band->x_values().empty())
+            return band->x_offset() + static_cast<double>(band->x_values()[0]);
+    return -1.0e30;
+}
+
+double first_event_line_x(const spectra::Axes& ax)
+{
+    for (const auto& s : ax.series())
+        if (auto* line = dynamic_cast<const spectra::LineSeries*>(s.get());
+            line && line->is_reference_line() && !line->x_data().empty())
+            return line->x_offset() + static_cast<double>(line->x_data()[0]);
+    return -1.0e30;
+}
+
+}   // namespace
+
+TEST(Px4AppShellTest, SwitchingTheTimeOriginShiftsSeriesBandsAndViewAndBackIsExact)
+{
+    const std::string path = write_modes_ulog("origin_switch");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    spectra::Axes& ax = *fig.axes()[0];
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+
+    const double x0     = first_field_x(ax);
+    const double band0  = first_band_x(ax);
+    const double event0 = first_event_line_x(ax);
+    EXPECT_NEAR(x0, 1.0, 1e-9);
+    EXPECT_NEAR(event0, 3.0, 1e-9);   // armed
+    ax.xlim(1.0, 3.0);
+
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::LogStart));
+    shell.poll();
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::LogStart);
+    EXPECT_NEAR(shell.origin_offset(), 1.0, 1e-9);
+    EXPECT_NEAR(first_field_x(ax), 0.0, 1e-9);
+    EXPECT_NEAR(first_band_x(ax), band0 - 1.0, 1e-9);
+    EXPECT_NEAR(first_event_line_x(ax), event0 - 1.0, 1e-9);
+    // The user keeps looking at the same data.
+    EXPECT_NEAR(ax.x_limits().min, 0.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().max, 2.0, 1e-9);
+    EXPECT_EQ(ax.xlabel(), "Time since log start [s]");
+
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Arming));
+    shell.poll();
+    EXPECT_NEAR(first_field_x(ax), -2.0, 1e-9);
+    EXPECT_NEAR(first_event_line_x(ax), 0.0, 1e-9);
+    EXPECT_EQ(ax.xlabel(), "Time since arming [s]");
+
+    // Back to Boot after several shifts: the original values, exactly.
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Boot));
+    shell.poll();
+    EXPECT_EQ(first_field_x(ax), x0);
+    EXPECT_EQ(first_band_x(ax), band0);
+    EXPECT_EQ(first_event_line_x(ax), event0);
+    EXPECT_EQ(ax.x_limits().min, 1.0);
+    EXPECT_EQ(ax.x_limits().max, 3.0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, AnUnavailableTimeOriginIsRefusedAndChangesNothing)
+{
+    const std::string path = write_modes_ulog("origin_refused");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    const double x0 = first_field_x(*fig.axes()[0]);
+
+    EXPECT_FALSE(shell.origin_offset_for(TimeOrigin::Utc).has_value());
+    EXPECT_FALSE(shell.time_origin_unavailable_reason(TimeOrigin::Utc).empty());
+    EXPECT_TRUE(shell.time_origin_unavailable_reason(TimeOrigin::Arming).empty());
+    EXPECT_FALSE(shell.set_time_origin(TimeOrigin::Utc));
+    shell.poll();
+    EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+    EXPECT_EQ(first_field_x(*fig.axes()[0]), x0);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, CenterPlotsOnTakesLogBootSecondsUnderAnotherOrigin)
+{
+    const std::string path = write_modes_ulog("origin_center");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.poll();
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::Arming));   // offset 3 s
+    shell.poll();
+    fig.axes()[0]->xlim(-1.0, 1.0);
+
+    EXPECT_TRUE(shell.center_plots_on(4.0));   // boot 4 s = 1 s after arming
+
+    EXPECT_NEAR(fig.axes()[0]->x_limits().min, 0.0, 1e-9);
+    EXPECT_NEAR(fig.axes()[0]->x_limits().max, 2.0, 1e-9);
+    std::remove(path.c_str());
+}
+
+TEST(Px4AppShellTest, SessionKeepsTheOriginAndFallsBackToBootWhenTheLogLacksIt)
+{
+    const std::string log = write_modes_ulog("origin_session");
+    const std::string session =
+        std::filesystem::temp_directory_path().string() + "/spectra_px4_origin_session.json";
+    Px4AppConfig cfg;
+    cfg.session_path      = session;
+    cfg.recent_files_path = session + ".recent";
+
+    {
+        Px4Session s;
+        s.time_origin = TimeOrigin::Arming;
+        std::string err;
+        ASSERT_TRUE(s.save(session, err)) << err;
+        Px4AppShell     shell(cfg);
+        spectra::Figure fig({.width = 800, .height = 1200});
+        shell.set_canvas_figure(&fig);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        shell.poll();
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Arming);
+        EXPECT_NEAR(shell.origin_offset(), 3.0, 1e-9);
+        EXPECT_EQ(shell.capture_session().time_origin, TimeOrigin::Arming);
+    }
+    {
+        // A log without a GPS UTC time: a saved UTC origin falls back to Boot.
+        Px4Session s;
+        s.time_origin = TimeOrigin::Utc;
+        std::string err;
+        ASSERT_TRUE(s.save(session, err)) << err;
+        Px4AppShell     shell(cfg);
+        spectra::Figure fig({.width = 800, .height = 1200});
+        shell.set_canvas_figure(&fig);
+        ASSERT_TRUE(shell.init());
+        ASSERT_TRUE(shell.open_ulog_blocking(log));
+        shell.poll();
+        EXPECT_EQ(shell.time_origin(), TimeOrigin::Boot);
+        EXPECT_EQ(shell.origin_offset(), 0.0);
+    }
+    std::remove(log.c_str());
+    std::remove(session.c_str());
+    std::remove((session + ".recent").c_str());
 }

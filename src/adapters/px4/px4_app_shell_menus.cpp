@@ -247,6 +247,24 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                .command_id = kCmdShowEvents,
                .on_click   = [this]() { set_show_events(!show_events_); },
                .checked    = [this]() { return show_events_; }});
+    {
+        // Plots > Time Origin: what X = 0 means on the log plots.
+        spectra::ui::shell::MenuAction origin_menu;
+        origin_menu.label = "Time Origin";
+        for (const TimeOrigin origin :
+             {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        {
+            spectra::ui::shell::MenuAction item;
+            item.label    = time_origin_name(origin);
+            item.on_click = [this, origin]() { set_time_origin(origin); };
+            item.enabled  = [this, origin]()
+            { return origin == TimeOrigin::Boot || origin_offset_for(origin).has_value(); };
+            item.checked = [this, origin]() { return time_origin_ == origin; };
+            item.tooltip = [this, origin]() { return time_origin_unavailable_reason(origin); };
+            origin_menu.submenu.push_back(std::move(item));
+        }
+        plots.add(std::move(origin_menu));
+    }
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },

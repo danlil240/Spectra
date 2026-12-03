@@ -244,6 +244,28 @@ TEST(Px4SessionTest, JsonRoundTripKeepsKeysLabelsScaleAndLiveFlag)
     EXPECT_EQ(s.to_json_text().find("\"times\""), std::string::npos);
 }
 
+TEST(Px4SessionTest, TimeOriginRoundTripsAndAnUnknownOrDefaultValueIsBoot)
+{
+    for (const TimeOrigin origin :
+         {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+    {
+        Px4Session s;
+        s.time_origin = origin;
+        Px4Session  back;
+        std::string err;
+        ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
+        EXPECT_EQ(back.time_origin, origin);
+    }
+
+    // A session from before the origin existed, or with an unknown name.
+    Px4Session  back;
+    std::string err;
+    ASSERT_TRUE(back.from_json_text("{\"version\": 1}", err)) << err;
+    EXPECT_EQ(back.time_origin, TimeOrigin::Boot);
+    ASSERT_TRUE(back.from_json_text("{\"version\": 1, \"time_origin\": \"mars\"}", err)) << err;
+    EXPECT_EQ(back.time_origin, TimeOrigin::Boot);
+}
+
 TEST(Px4SessionTest, SaveAndLoadThroughAFile)
 {
     TempDir    dir("file");

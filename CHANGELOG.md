@@ -14,6 +14,7 @@ summarise the main changes rather than listing every commit.
 ### Added
 
 - spectra-px4: the plots of a log show the flight mode as coloured bands and mark arming and disarming, failsafe, parameter changes, dropouts and warnings with vertical lines (Plots > Show Flight Modes / Show Events, both on by default). Clicking a row of the Log tab centres the plots on that time.
+- spectra-px4: Plots > Time Origin chooses what X = 0 means on the log plots: boot (as logged), log start, first arming, or UTC time of day from the GPS. The X axis label names the origin, the bands, event lines and Log tab times follow it, the current view stays on the same data, and the choice is saved in the session. An origin the log cannot provide is disabled with the reason in its tooltip (menu items can now carry a tooltip).
 
 ### Changed
 
@@ -22,6 +23,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- spectra-px4: reconnecting to a live source no longer restarts the time axis near zero (the time origin is kept for the whole run, so plotted samples stay in order), and a saved subplot that mixes log and live fields keeps them together when the live link comes up instead of splitting them into two subplots.
 - spectra-px4: "Exit" no longer appears twice in the File menu and the command palette. The app's own quit command (Ctrl+Q) closes the window.
 
 - `spectra-ros`: controls that did nothing are removed or disabled (Service Caller "Call", the

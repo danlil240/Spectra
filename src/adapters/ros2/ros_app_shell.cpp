@@ -1458,6 +1458,15 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Escape",
         "Plot");
 
+    // ── Bag commands ──
+    registry.register_command(
+        "ros.bag.open",
+        "Open Bag...",
+        [this]() { open_bag_with_dialog(false); },
+        "",
+        "Bag");
+    registry.register_command("ros.bag.close", "Close Bag", [this]() { close_bag(); }, "", "Bag");
+
     // ── Session commands ──
     registry.register_command(
         "ros.session.save",

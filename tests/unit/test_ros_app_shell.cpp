@@ -1673,7 +1673,7 @@ class RosBagOpenTest : public RosSessionAutosaveTest
     // The parts of init() that bag handling touches.
     static void init_bag_shell(RosAppShell& shell)
     {
-        init_shell_subplot_state(shell);
+        init_shell_subplot_state(shell, 2, 1);
         shell.plot_mgr_   = std::make_unique<RosPlotManager>(*shell.bridge_, *shell.intr_);
         shell.bag_info_   = std::make_unique<BagInfoPanel>();
         shell.bag_player_ = std::make_unique<BagPlayer>(*shell.plot_mgr_, *shell.intr_);

@@ -50,6 +50,11 @@ class ULogFilePanel
     using FileCallback = std::function<void(const std::string& path)>;
     void set_file_callback(FileCallback cb) { file_cb_ = std::move(cb); }
 
+    // Called with the log time (seconds) of a clicked Log-tab row that has a
+    // timestamp; the shell centres its plots on it.
+    using SeekCallback = std::function<void(double)>;
+    void set_seek_callback(SeekCallback cb) { seek_cb_ = std::move(cb); }
+
     // Last opened file path.
     const std::string& current_file() const { return current_file_; }
 
@@ -109,6 +114,7 @@ class ULogFilePanel
 
     FieldCallback field_cb_;
     FileCallback  file_cb_;
+    SeekCallback  seek_cb_;
 };
 
 }   // namespace spectra::adapters::px4

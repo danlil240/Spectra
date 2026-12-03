@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 #include <format>
 #include <cstring>
 
@@ -454,7 +455,13 @@ void ULogFilePanel::draw_log_messages()
         {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", static_cast<double>(log.timestamp_us) * 1e-6);
+            const double t = static_cast<double>(log.timestamp_us) * 1e-6;
+            char         label[48];
+            std::snprintf(label, sizeof(label), "%.3f##log%p", t, static_cast<const void*>(&log));
+            // A row with a timestamp seeks the plots when clicked.
+            if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
+                && log.timestamp_us > 0 && seek_cb_)
+                seek_cb_(t);
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(log.level_name());
             ImGui::TableNextColumn();

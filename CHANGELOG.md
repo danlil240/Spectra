@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- spectra-px4: the plots of a log show the flight mode as coloured bands and mark arming and disarming, failsafe, parameter changes, dropouts and warnings with vertical lines (Plots > Show Flight Modes / Show Events, both on by default). Clicking a row of the Log tab centres the plots on that time.
+
 ### Changed
 
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).

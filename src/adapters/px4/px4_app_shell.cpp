@@ -7,6 +7,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
 
 #include "ui/window/window_manager.hpp"
 
@@ -318,6 +319,9 @@ bool Px4AppShell::init()
             // Same path as a drop: on an auto-plot it joins the first subplot.
             drop_field(make_field_drag_payload(topic, field, array_idx, false, multi_id));
         });
+
+    // A click on a row of the Log tab centres the plots on that time.
+    file_panel_->set_seek_callback([this](double t) { center_plots_on(t); });
 
     // Load the recent-files list before the launch file is pushed onto it.
     recent_.set_path(cfg_.recent_files_path);
@@ -725,6 +729,10 @@ void Px4AppShell::finish_load(LoadJob& job)
     reader_.ensure_generation_above(old_generation);
     last_load_ok_ = true;
     last_load_error_.clear();
+    // The old log's bands and lines go with its timeline; every figure
+    // re-applies the new one when it syncs below.
+    timeline_ = build_px4_timeline(reader_);
+    ++decor_generation_;
 
     for (auto& fp : plots_)
     {
@@ -1684,6 +1692,7 @@ void Px4AppShell::rebuild_figure_axes(FigurePlots& fp, int rows, int cols)
     fig->axes_mut().clear();
     fig->set_grid(rows, cols);
     fp.owned.clear();   // the series went with the axes
+    fp.decor.clear();
     fp.placeholder_styled = false;
     fp.last_revision      = static_cast<uint64_t>(-1);
 }
@@ -1855,6 +1864,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         }
         fig->legend().visible = false;
         fp.last_revision      = revision;
+        apply_timeline(fp);   // no groups: strips what was drawn
         return;
     }
     fp.placeholder_styled = false;
@@ -1957,6 +1967,12 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                     ls.label(f.label);
                     s = &ls;
                 }
+                // Timeline bands and lines sit in the axes' series list; they
+                // must not shift the colour slot of the field.
+                if (s->has_auto_color())
+                    s->set_auto_color_index(std::max(
+                        0,
+                        s->auto_color_index() - static_cast<int>(decor_series_on(fp, ax))));
                 if (it != fp.owned.end())
                     it->series = s;
                 else
@@ -2041,6 +2057,201 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     fp.last_revision      = revision;
     if (!fp.link_group)
         apply_axis_links(fp);
+    apply_timeline(fp);
+}
+
+// ---------------------------------------------------------------------------
+// Timeline: flight-mode bands and event lines
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// Bands and lines span "all of Y": far beyond any data, and excluded from
+// autoscale so they never move the view.
+constexpr float kTimelineSpanY      = 1.0e9f;
+constexpr float kModeBandOpacity    = 0.14f;
+constexpr float kDropoutBandOpacity = 0.30f;
+constexpr float kEventLineOpacity   = 0.75f;
+
+void style_decor(spectra::Series& s, int color_slot, const std::string& label)
+{
+    s.set_auto_color_index(color_slot);   // resolved against the theme at draw time
+    s.label(label);
+    s.set_excluded_from_autoscale(true);
+    s.set_show_in_legend(false);
+    s.set_reference_line(true);
+}
+
+spectra::Series* add_band(spectra::Axes&     ax,
+                          double             t0,
+                          double             t1,
+                          int                slot,
+                          const std::string& label,
+                          float              opacity)
+{
+    const float xs[]    = {static_cast<float>(t0), static_cast<float>(t1)};
+    const float lower[] = {-kTimelineSpanY, -kTimelineSpanY};
+    const float upper[] = {kTimelineSpanY, kTimelineSpanY};
+    auto&       band    = ax.band(xs, lower, upper);
+    band.fill_opacity(opacity);
+    band.show_edges(false);
+    style_decor(band, slot, label);
+    return &band;
+}
+
+spectra::Series* add_event_line(spectra::Axes& ax, double t, int slot, const std::string& label)
+{
+    auto& line = ax.vline(t, "--");
+    line.opacity(kEventLineOpacity);
+    style_decor(line, slot, label);
+    return &line;
+}
+
+}   // namespace
+
+size_t Px4AppShell::decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const
+{
+    for (const auto& d : fp.decor)
+    {
+        if (d.axes != &ax)
+            continue;
+        size_t held = 0;
+        for (const spectra::Series* s : d.series)
+            if (axes_hold(ax, s))
+                ++held;
+        return held;
+    }
+    return 0;
+}
+
+void Px4AppShell::apply_timeline(FigurePlots& fp)
+{
+    spectra::Figure* fig = fp.figure;
+    if (!fig)
+        return;
+
+    auto in_figure = [&](const spectra::Axes* a)
+    {
+        for (const auto& axp : fig->axes())
+            if (axp.get() == a)
+                return true;
+        return false;
+    };
+    // Removes the series this decoration added (those still on the axes).
+    auto strip = [&](FigurePlots::Decor& d)
+    {
+        for (spectra::Series* s : d.series)
+        {
+            const auto& sv = d.axes->series();
+            for (size_t j = 0; j < sv.size(); ++j)
+                if (sv[j].get() == s)
+                {
+                    d.axes->remove_series(j);
+                    break;
+                }
+        }
+        d.series.clear();
+        d.series_count = d.axes->series().size();
+    };
+
+    // Axes that went away took their decorations with them.
+    std::erase_if(fp.decor, [&](const FigurePlots::Decor& d) { return !in_figure(d.axes); });
+
+    const bool want_modes  = show_modes_ && !timeline_.spans.empty();
+    const bool want_events = show_events_ && !timeline_.events.empty();
+
+    // The subplots of the groups; with no groups there is nothing to draw on.
+    std::vector<spectra::Axes*> targets;
+    for (size_t i = 0; i < fp.groups.size() && i < fig->axes().size(); ++i)
+        if (fig->axes()[i])
+            targets.push_back(fig->axes()[i].get());
+
+    for (size_t i = fp.decor.size(); i-- > 0;)
+        if (std::find(targets.begin(), targets.end(), fp.decor[i].axes) == targets.end())
+        {
+            strip(fp.decor[i]);
+            fp.decor.erase(fp.decor.begin() + static_cast<ptrdiff_t>(i));
+        }
+
+    for (spectra::Axes* ax : targets)
+    {
+        auto it = std::find_if(fp.decor.begin(),
+                               fp.decor.end(),
+                               [&](const FigurePlots::Decor& d) { return d.axes == ax; });
+        if (it == fp.decor.end())
+        {
+            if (!want_modes && !want_events)
+                continue;
+            fp.decor.push_back({ax, {}, 0, ax->series().size()});
+            it = fp.decor.end() - 1;
+        }
+        else if (it->generation == decor_generation_ && it->series_count == ax->series().size())
+            continue;   // nothing changed on this subplot
+
+        strip(*it);
+        if (want_modes)
+            for (const Px4ModeSpan& span : timeline_.spans)
+                it->series.push_back(add_band(*ax,
+                                              span.t0,
+                                              span.t1,
+                                              px4_mode_color_slot(span.nav_state),
+                                              span.name,
+                                              kModeBandOpacity));
+        if (want_events)
+            for (const Px4Event& ev : timeline_.events)
+            {
+                const int slot = px4_event_color_slot(ev.kind);
+                if (ev.kind == Px4EventKind::Dropout)
+                    it->series.push_back(
+                        add_band(*ax, ev.t, ev.t1, slot, ev.text, kDropoutBandOpacity));
+                else
+                    it->series.push_back(add_event_line(*ax, ev.t, slot, ev.text));
+            }
+        it->generation   = decor_generation_;
+        it->series_count = ax->series().size();
+        if (it->series.empty())
+            fp.decor.erase(it);
+    }
+}
+
+void Px4AppShell::set_show_flight_modes(bool on)
+{
+    show_modes_ = on;
+    ++decor_generation_;
+    for (auto& fp : plots_)
+        apply_timeline(*fp);
+}
+
+void Px4AppShell::set_show_events(bool on)
+{
+    show_events_ = on;
+    ++decor_generation_;
+    for (auto& fp : plots_)
+        apply_timeline(*fp);
+}
+
+bool Px4AppShell::center_plots_on(double t)
+{
+    bool moved = false;
+    for (auto& fp : plots_)
+    {
+        if (!fp->figure)
+            continue;
+        const auto& axes = fp->figure->axes();
+        for (size_t i = 0; i < fp->groups.size() && i < axes.size(); ++i)
+        {
+            if (!axes[i])
+                continue;
+            const spectra::AxisLimits xl   = axes[i]->x_limits();
+            double                    span = xl.max - xl.min;
+            if (!(span > 0.0))
+                span = fp->mgr.time_window();
+            axes[i]->xlim(t - 0.5 * span, t + 0.5 * span);
+            moved = true;
+        }
+    }
+    return moved;
 }
 
 void Px4AppShell::draw_field_drop_target()

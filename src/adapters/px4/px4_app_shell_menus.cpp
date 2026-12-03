@@ -36,6 +36,8 @@ using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 
 constexpr const char* kCmdOpenUlog     = "px4.file.open_ulog";
+constexpr const char* kCmdShowModes    = "px4.plots.show_flight_modes";
+constexpr const char* kCmdShowEvents   = "px4.plots.show_events";
 constexpr const char* kOpenRecentMenu  = "Open Recent";
 constexpr const char* kApplyPresetMenu = "Apply Preset";
 constexpr const char* kSavePresetPopup = "Save Layout as Preset";
@@ -237,6 +239,14 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     plots.add({.label    = "Follow Live Data",
                .on_click = [this]() { set_follow_live(!follow_live_); },
                .checked  = [this]() { return follow_live_; }});
+    plots.add({.label      = "Show Flight Modes",
+               .command_id = kCmdShowModes,
+               .on_click   = [this]() { set_show_flight_modes(!show_modes_); },
+               .checked    = [this]() { return show_modes_; }});
+    plots.add({.label      = "Show Events",
+               .command_id = kCmdShowEvents,
+               .on_click   = [this]() { set_show_events(!show_events_); },
+               .checked    = [this]() { return show_events_; }});
     plots.add_separator();
     plots.add({.label    = "Close All Plots",
                .on_click = [this]() { close_all_plots(); },
@@ -453,6 +463,19 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         static_cast<uint16_t>(Icon::FolderOpen));
 
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+O"), kCmdOpenUlog);
+
+    registry.register_command(
+        kCmdShowModes,
+        "Show Flight Modes",
+        [this]() { set_show_flight_modes(!show_modes_); },
+        "",
+        "Plots");
+    registry.register_command(
+        kCmdShowEvents,
+        "Show Events",
+        [this]() { set_show_events(!show_events_); },
+        "",
+        "Plots");
 }
 
 void Px4AppShell::unregister_commands()
@@ -460,7 +483,11 @@ void Px4AppShell::unregister_commands()
     if (shortcut_mgr_)
         shortcut_mgr_->unbind_command(kCmdOpenUlog);
     if (cmd_registry_)
+    {
         cmd_registry_->unregister_command(kCmdOpenUlog);
+        cmd_registry_->unregister_command(kCmdShowModes);
+        cmd_registry_->unregister_command(kCmdShowEvents);
+    }
     shortcut_mgr_ = nullptr;
     cmd_registry_ = nullptr;
 }

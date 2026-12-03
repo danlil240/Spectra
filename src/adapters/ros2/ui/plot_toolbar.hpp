@@ -16,8 +16,9 @@ struct PlotToolbarState
     bool        x_links_enabled{true};
     bool        pruning_enabled{true};
     float       prune_buffer_s{60.0f};
-    int         active_slot{1};   // selected plot (1-based); < 1 when none is selected
-    std::string target_label;     // what the buttons act on: "all plots" / "plot 2"
+    int         active_slot{1};    // selected plot (1-based); < 1 when none is selected
+    std::string target_label;      // what the buttons act on: "all plots" / "plot 2"
+    bool        bag_mode{false};   // a bag is open: no live edge, no scrolling window
 };
 
 struct PlotToolbarActions

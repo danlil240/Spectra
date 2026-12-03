@@ -182,6 +182,7 @@ SubplotManager::SubplotManager(Ros2Bridge&          bridge,
         style.subplot_hgap       = 20.0f;
         style.subplot_vgap       = 24.0f;
         style.min_subplot_height = 100.0f;
+        hide_figure_legend();
         // Night-theme bg_canvas fallback until apply_plot_theme() runs on first draw.
         style.background = spectra::Color(0.075f, 0.125f, 0.196f, 1.0f);
     }
@@ -208,6 +209,18 @@ SubplotManager::SubplotManager(Ros2Bridge&          bridge,
     }
 }
 
+void SubplotManager::hide_figure_legend()
+{
+    // The series rows in each plot's header are the legend (name, value, range, visibility,
+    // colour).  A second one inside the axes would sit on top of the header text and, when it
+    // does not fit, take a strip from the right of some plots only, so that plots of one column
+    // end up with different widths and their time axes do not line up.
+    if (!figure_)
+        return;
+    figure_->legend().visible  = false;
+    figure_->legend().position = spectra::LegendPosition::None;
+}
+
 void SubplotManager::apply_plot_theme()
 {
     if (!figure_)
@@ -222,6 +235,7 @@ void SubplotManager::apply_plot_theme()
     style.subplot_hgap       = 20.0f;
     style.subplot_vgap       = 24.0f;
     style.min_subplot_height = 100.0f;
+    hide_figure_legend();
 
 #ifdef SPECTRA_USE_IMGUI
     const auto& th   = ui::theme();

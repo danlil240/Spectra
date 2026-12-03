@@ -470,6 +470,9 @@ class RosAppShell
     void wire_panel_callbacks();
     void on_bag_opened(const std::string& path);
     void on_bag_closed();
+    // Puts back the layout that was active before open_bag() switched to Bag
+    // Review, unless the user has picked another layout since.
+    void restore_layout_after_bag();
 
     // Bag mode of the plots (see SubplotManager::set_bag_mode()): live
     // subscriptions off, every plotted field queued on the loader.
@@ -546,7 +549,9 @@ class RosAppShell
     // Selection ring and a "PAUSED" chip on every paused plot (Plot Area window).
     void draw_plot_selection_overlay();
 
-    void begin_manual_y_tracking(int slot);
+    // `pan_gesture`: a left-button drag of the plot; its Y change counts only when the pointer
+    // travelled vertically (see plot_y_autofit_rule.hpp).
+    void begin_manual_y_tracking(int slot, bool pan_gesture = false);
     void finish_manual_y_tracking(int slot);
 
     // Bridge ImGui mouse/scroll events to the core InputHandler.
@@ -687,10 +692,19 @@ class RosAppShell
     // when the user actually changed Y.
     int                 tracked_manual_y_slot_ = -1;
     spectra::AxisLimits tracked_manual_y_limits_{};
-    bool                tracked_manual_y_valid_ = false;
+    bool                tracked_manual_y_valid_   = false;
+    bool                tracked_manual_y_pan_     = false;   // a pan gesture, not a Y-axis drag
+    float               tracked_manual_y_press_y_ = 0.0f;    // pointer y when the gesture began
+    bool                tracked_manual_y_moved_   = false;   // the pointer travelled vertically
+
+    // Plot slot layout, measured while the slots are drawn (see plot_slot_layout.hpp): the
+    // tallest slot header seen last frame, which every header is padded to.
+    float plot_header_target_h_ = 0.0f;
 
     // Active layout preset.
     LayoutPreset current_preset_ = LayoutPreset::Default;
+    // Layout that was active when open_bag() switched to Bag Review.
+    std::optional<LayoutPreset> layout_before_bag_;
 
     // For per-frame dt in poll()
     double last_poll_time_s_ = 0.0;

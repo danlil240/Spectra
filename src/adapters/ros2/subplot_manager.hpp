@@ -281,6 +281,9 @@ class SubplotManager
     // destroyed (e.g. spectra-ros window close) before ~SubplotManager().
     void detach_external_figure();
 
+    // Turn off the figure's own in-axes legend: each plot's header lists its series instead.
+    void hide_figure_legend();
+
     // Is slot active (has at least one subscription)?
     bool has_plot(int slot) const;
 

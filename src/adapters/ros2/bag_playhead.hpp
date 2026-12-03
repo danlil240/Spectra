@@ -29,7 +29,7 @@ struct PlotXAxis
 };
 
 // A mouse press within this many pixels of the playhead line grabs it.
-inline constexpr double PLAYHEAD_GRAB_PX = 5.0;
+inline constexpr double PLAYHEAD_GRAB_PX = 8.0;
 
 // Pixel column of bag time `t_sec`.  Not clipped: the result can lie outside the
 // plot when `t_sec` is outside the visible range.  NaN for an invalid axis.

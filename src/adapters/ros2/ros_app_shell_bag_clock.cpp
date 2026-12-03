@@ -74,6 +74,14 @@ void RosAppShell::on_bag_opened(const std::string& path)
         bag_player_->set_loop(cfg_.bag_loop);
     }
 
+    // The TF tree shows the bag's frames, not the live graph's: the live /tf
+    // subscription pauses while the bag is open.
+    if (tf_tree_panel_)
+    {
+        tf_tree_panel_->stop();
+        tf_tree_panel_->clear();
+    }
+
     if (bag_display_sync_)
         bag_display_sync_->open(path);
 
@@ -117,6 +125,16 @@ void RosAppShell::on_bag_closed()
         subplot_mgr_->set_bag_mode(false);
         subplot_mgr_->set_now(now_s);
         subplot_mgr_->resume_all_scroll();
+        // The bag's Y range does not fit live data: fit again.
+        for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+            subplot_mgr_->auto_fit_slot_y(s);
+    }
+
+    // The live /tf subscription comes back; the buffer starts from live data.
+    if (tf_tree_panel_)
+    {
+        tf_tree_panel_->clear();
+        tf_tree_panel_->start();
     }
 }
 
@@ -283,25 +301,35 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
     }
 
     // One bag at a time; the old one is closed (and its plots cleared) first.
+    // Opening another bag keeps the layout remembered from before the first one.
+    const auto layout_before = layout_before_bag_;
+    layout_before_bag_.reset();
     close_bag();
+    layout_before_bag_ = layout_before;
 
     if (!bag_info_->open_bag(path))
     {
         set_status("Bag open failed: " + bag_info_->summary().last_error,
                    4.0f,
                    StatusSeverity::Error);
+        restore_layout_after_bag();
         return false;
     }
     if (!bag_player_->open(path))
     {
         set_status("Bag open failed: " + bag_player_->last_error(), 4.0f, StatusSeverity::Error);
         bag_info_->close_bag();
+        restore_layout_after_bag();
         return false;
     }
 
     // An empty layout gets the review layout; plots the user already has stay.
     if (switch_layout && active_plot_count() == 0)
+    {
+        if (!layout_before_bag_)
+            layout_before_bag_ = current_preset_;
         apply_layout_preset(LayoutPreset::BagReview);
+    }
 
     on_bag_opened(path);
     set_panel_visible("ros.bag_info", true);
@@ -333,6 +361,16 @@ void RosAppShell::close_bag()
 
     on_bag_closed();
     set_panel_visible("ros.bag_playback", false);
+    restore_layout_after_bag();
+}
+
+void RosAppShell::restore_layout_after_bag()
+{
+    const auto before = layout_before_bag_;
+    layout_before_bag_.reset();
+    // A layout the user chose while the bag was open stays.
+    if (before && *before != LayoutPreset::BagReview && current_preset_ == LayoutPreset::BagReview)
+        apply_layout_preset(*before);
 }
 
 bool RosAppShell::bag_needs_fields() const

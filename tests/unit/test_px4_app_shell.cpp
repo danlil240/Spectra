@@ -50,7 +50,7 @@ class ULogBuilder
     ULogBuilder()
     {
         static constexpr uint8_t magic[] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35};
-        buf_.insert(buf_.end(), magic, magic + sizeof(magic));
+        buf_.insert(buf_.end(), std::begin(magic), std::end(magic));
         buf_.push_back(1);
         write_u64(1000);
     }

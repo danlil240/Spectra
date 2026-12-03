@@ -23,7 +23,7 @@ class TimelineLog
     TimelineLog()
     {
         static constexpr uint8_t magic[] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35, 1};
-        buf_.insert(buf_.end(), magic, magic + sizeof(magic));
+        buf_.insert(buf_.end(), std::begin(magic), std::end(magic));
         const uint64_t zero = 1000;
         uint8_t        bytes[8];
         std::memcpy(bytes, &zero, 8);

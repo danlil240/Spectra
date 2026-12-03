@@ -12,11 +12,14 @@
     #include <string>
 
     #include <gtest/gtest.h>
+    #include <rclcpp/serialization.hpp>
+    #include <rclcpp/serialized_message.hpp>
     #include <rcutils/allocator.h>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/serialized_bag_message.hpp>
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
+    #include <sensor_msgs/msg/imu.hpp>
 
     #include "bag_message_compat.hpp"
 
@@ -65,6 +68,77 @@ std::string write_float64_bag(const std::filesystem::path& dir, int n_msgs)
     return dir.string();
 }
 
+// Imu bag: one message per frame_id length, with known angular velocity and
+// linear acceleration.  The frame_id length shifts every later field in the
+// serialized bytes, so a reader that assumes a fixed layout gets wrong numbers.
+std::string write_imu_bag(const std::filesystem::path& dir, const std::vector<size_t>& id_lens)
+{
+    rosbag2_storage::StorageOptions opts;
+    opts.uri        = dir.string();
+    opts.storage_id = "sqlite3";
+
+    rosbag2_cpp::Writer writer;
+    writer.open(opts);
+
+    rosbag2_storage::TopicMetadata meta;
+    meta.name                 = "/qa/imu";
+    meta.type                 = "sensor_msgs/msg/Imu";
+    meta.serialization_format = "cdr";
+    writer.create_topic(meta);
+
+    rclcpp::Serialization<sensor_msgs::msg::Imu> serializer;
+    for (size_t i = 0; i < id_lens.size(); ++i)
+    {
+        sensor_msgs::msg::Imu imu;
+        imu.header.stamp.sec      = 5;
+        imu.header.stamp.nanosec  = 7;
+        imu.header.frame_id       = std::string(id_lens[i], 'f');
+        imu.orientation.w         = 1.0;
+        imu.angular_velocity.x    = 1.25 + static_cast<double>(i);
+        imu.angular_velocity.y    = -2.5 - static_cast<double>(i);
+        imu.angular_velocity.z    = 3.75 + static_cast<double>(i);
+        imu.linear_acceleration.x = 9.5 + static_cast<double>(i);
+        imu.linear_acceleration.y = -8.25 - static_cast<double>(i);
+        imu.linear_acceleration.z = 0.125 + static_cast<double>(i);
+        const int64_t t_ns        = 1'000'000'000'000LL + static_cast<int64_t>(i) * 100'000'000LL;
+
+        rclcpp::SerializedMessage ser;
+        serializer.serialize_message(&imu, &ser);
+        const auto& rcl = ser.get_rcl_serialized_message();
+
+        auto msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
+        msg->topic_name = "/qa/imu";
+        bag_compat::set_bag_message_timestamp(*msg, t_ns);
+        msg->serialized_data                  = std::make_shared<rcutils_uint8_array_t>();
+        msg->serialized_data->allocator       = rcutils_get_default_allocator();
+        msg->serialized_data->buffer_length   = rcl.buffer_length;
+        msg->serialized_data->buffer_capacity = rcl.buffer_length;
+        msg->serialized_data->buffer          = new uint8_t[rcl.buffer_length];
+        std::memcpy(msg->serialized_data->buffer, rcl.buffer, rcl.buffer_length);
+        writer.write(msg);
+    }
+    return dir.string();
+}
+
+// CSV rows after the header, each as a list of numbers.
+std::vector<std::vector<double>> read_csv_rows(const std::string& path)
+{
+    std::ifstream                    in(path);
+    std::vector<std::vector<double>> rows;
+    std::string                      line;
+    std::getline(in, line);   // header
+    while (std::getline(in, line))
+    {
+        std::vector<double> row;
+        std::stringstream   ss(line);
+        std::string         cell;
+        while (std::getline(ss, cell, ','))
+            row.push_back(cell.empty() ? std::nan("") : std::stod(cell));
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 size_t count_csv_lines(const std::string& path)
 {
     std::ifstream in(path);
@@ -96,6 +170,46 @@ TEST(RosBagAnalyze, ExportsFloat64Bag)
     ASSERT_TRUE(result) << result.error;
     EXPECT_EQ(result.row_count, static_cast<size_t>(kMsgs));
     EXPECT_EQ(count_csv_lines(csv_path), kMsgs + 1);   // header + rows
+}
+
+TEST(RosBagAnalyze, StampedMessageFieldsMatchForEveryFrameIdLength)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_bag_analyze_imu_test";
+    std::filesystem::remove_all(dir);
+    const std::vector<size_t> lens = {0, 1, 7, 40};
+    const std::string         bag  = write_imu_bag(dir, lens);
+
+    const auto csv_path =
+        (std::filesystem::temp_directory_path() / "spectra_analyze_imu_out.csv").string();
+
+    BagAnalyzeConfig cfg;
+    cfg.bag_path = bag;
+    cfg.fields   = {"/qa/imu:angular_velocity.x",
+                    "/qa/imu:angular_velocity.y",
+                    "/qa/imu:angular_velocity.z",
+                    "/qa/imu:linear_acceleration.x",
+                    "/qa/imu:linear_acceleration.y",
+                    "/qa/imu:linear_acceleration.z"};
+    cfg.csv_path = csv_path;
+
+    const auto result = analyze_bag_to_csv(cfg);
+    ASSERT_TRUE(result) << result.error;
+    ASSERT_EQ(result.row_count, lens.size());
+
+    // Columns: timestamp_sec, timestamp_nsec, bag_time_sec, then the six fields.
+    const auto rows = read_csv_rows(csv_path);
+    ASSERT_EQ(rows.size(), lens.size());
+    for (size_t i = 0; i < lens.size(); ++i)
+    {
+        const double k = static_cast<double>(i);
+        ASSERT_EQ(rows[i].size(), 9u) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][3], 1.25 + k) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][4], -2.5 - k) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][5], 3.75 + k) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][6], 9.5 + k) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][7], -8.25 - k) << "frame_id length " << lens[i];
+        EXPECT_DOUBLE_EQ(rows[i][8], 0.125 + k) << "frame_id length " << lens[i];
+    }
 }
 
 TEST(RosBagAnalyze, MissingBagFails)

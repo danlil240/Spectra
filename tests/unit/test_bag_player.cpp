@@ -31,10 +31,13 @@
 #ifdef SPECTRA_ROS2_BAG
     #include <filesystem>
     #include <rclcpp/rclcpp.hpp>
+    #include <rclcpp/serialization.hpp>
+    #include <rclcpp/serialized_message.hpp>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/serialized_bag_message.hpp>
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
+    #include <sensor_msgs/msg/imu.hpp>
 
     #include "bag_message_compat.hpp"
 namespace fs = std::filesystem;
@@ -1092,6 +1095,109 @@ TEST_F(BagPlayerBagTest, AdvanceFiresRawMessagesBeforePlayhead)
     EXPECT_EQ(events.back(), 'p');
     EXPECT_EQ(events.front(), 'r');
     EXPECT_EQ(std::count(events.begin(), events.end(), 'p'), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Field decoding of stamped messages (frame_id string before the data fields)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// Imu bag on /imu: messages 0..n-1 carry frame_id of length (i * 3) % 11 and
+// angular_velocity.x == 10 + i.  Message `truncated_index` (if >= 0) is cut in
+// half so it cannot be decoded.
+static std::string write_imu_bag(const std::string& name, int n_msgs, int truncated_index)
+{
+    const std::string dir = make_temp_bag_dir(name);
+    try
+    {
+        rosbag2_storage::StorageOptions opts;
+        opts.uri        = dir;
+        opts.storage_id = "sqlite3";
+        rosbag2_cpp::Writer writer;
+        writer.open(opts);
+
+        rosbag2_storage::TopicMetadata meta;
+        meta.name                 = "/imu";
+        meta.type                 = "sensor_msgs/msg/Imu";
+        meta.serialization_format = "cdr";
+        writer.create_topic(meta);
+
+        rclcpp::Serialization<sensor_msgs::msg::Imu> serializer;
+        for (int i = 0; i < n_msgs; ++i)
+        {
+            sensor_msgs::msg::Imu imu;
+            imu.header.frame_id    = std::string(static_cast<size_t>((i * 3) % 11), 'f');
+            imu.angular_velocity.x = 10.0 + i;
+
+            rclcpp::SerializedMessage ser;
+            serializer.serialize_message(&imu, &ser);
+            const auto&  rcl = ser.get_rcl_serialized_message();
+            const size_t len = (i == truncated_index) ? rcl.buffer_length / 2 : rcl.buffer_length;
+
+            auto msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
+            msg->topic_name = "/imu";
+            bag_compat::set_bag_message_timestamp(*msg,
+                                                  static_cast<int64_t>((1000.0 + i * 0.1) * 1e9));
+            msg->serialized_data                  = std::make_shared<rcutils_uint8_array_t>();
+            msg->serialized_data->allocator       = rcutils_get_default_allocator();
+            msg->serialized_data->buffer_length   = len;
+            msg->serialized_data->buffer_capacity = len;
+            msg->serialized_data->buffer          = new uint8_t[len];
+            std::memcpy(msg->serialized_data->buffer, rcl.buffer, len);
+            writer.write(msg);
+        }
+    }
+    catch (...)
+    {
+        return {};
+    }
+    return dir;
+}
+
+}   // anonymous namespace
+
+TEST_F(BagPlayerBagTest, StampedMessageValuesSurviveVaryingFrameIdLength)
+{
+    bag_dir_ = write_imu_bag("imu_values", 8, -1);
+    ASSERT_FALSE(bag_dir_.empty());
+    ASSERT_TRUE(player_->open(bag_dir_));
+
+    std::vector<double> values;
+    player_->set_on_message(
+        [&](const std::string& topic, double, double v)
+        {
+            if (topic == "/imu")
+                values.push_back(v);
+        });
+    // Collect angular_velocity.x only: it is the only non-zero numeric field.
+    std::vector<double> got;
+    player_->play();
+    player_->advance(player_->duration_sec() + 0.1);
+
+    for (double v : values)
+        if (v != 0.0 && v != 1.0)
+            got.push_back(v);
+    ASSERT_EQ(got.size(), 8u);
+    for (size_t i = 0; i < got.size(); ++i)
+        EXPECT_DOUBLE_EQ(got[i], 10.0 + static_cast<double>(i));
+    EXPECT_EQ(player_->total_decode_failures(), 0u);
+}
+
+TEST_F(BagPlayerBagTest, UndecodableMessageIsSkippedAndCounted)
+{
+    bag_dir_ = write_imu_bag("imu_truncated", 6, 2);
+    ASSERT_FALSE(bag_dir_.empty());
+    ASSERT_TRUE(player_->open(bag_dir_));
+
+    size_t calls = 0;
+    player_->set_on_message([&](const std::string&, double, double) { ++calls; });
+    player_->play();
+    player_->advance(player_->duration_sec() + 0.1);
+
+    EXPECT_EQ(player_->total_decode_failures(), 1u);
+    EXPECT_GT(calls, 0u);   // the other five messages still produced values
 }
 
 #endif   // SPECTRA_ROS2_BAG

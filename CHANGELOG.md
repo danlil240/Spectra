@@ -17,6 +17,10 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: bag plots and `spectra-ros-analyze` read field values from the wrong bytes in any
+  message that has a string or sequence before the field (every stamped message, for example
+  `sensor_msgs/Imu` angular velocity). Messages are now deserialized through the type support, as live
+  subscriptions do; messages that cannot be decoded are skipped, counted and logged once per topic.
 - `spectra-ros`: adding or removing a field on a live subscription, stopping a subscription and
   removing a plot are now safe while messages are arriving (they could write into freed memory).
 - `spectra-ros`: the Topic Monitor's field tree comes from the message type's schema, so idle and

@@ -156,6 +156,44 @@ class ULogBuilder
         add_message('O', payload, 2);
     }
 
+    // Add a SYNC message (the magic a reader resynchronises on).
+    void add_sync()
+    {
+        static constexpr uint8_t magic[] = {0x2F, 0x73, 0x13, 0x20, 0x25, 0x0C, 0xBB, 0x12};
+        add_message('S', magic, sizeof(magic));
+    }
+
+    // Add a FLAG_BITS message; must come first.  Offsets can be set later with
+    // set_appended_offset().
+    void add_flag_bits(uint8_t incompat0, uint8_t incompat1 = 0)
+    {
+        uint8_t payload[40] = {};
+        payload[8]          = incompat0;
+        payload[9]          = incompat1;
+        add_message('B', payload, sizeof(payload));
+    }
+
+    // Writes appended_offsets[index] of the flag bits at the start of the log.
+    void set_appended_offset(size_t index, uint64_t offset)
+    {
+        std::memcpy(buf_.data() + 16 + 3 + 16 + 8 * index, &offset, 8);
+    }
+
+    // Any message type with any content.
+    void add_raw_message(uint8_t type, const std::vector<uint8_t>& payload)
+    {
+        add_message(type, payload.data(), static_cast<uint16_t>(payload.size()));
+    }
+
+    // Bytes that are not a message.
+    void add_bytes(const std::vector<uint8_t>& bytes)
+    {
+        buf_.insert(buf_.end(), bytes.begin(), bytes.end());
+    }
+
+    // Cut the last `n` bytes off.
+    void cut(size_t n) { buf_.resize(buf_.size() - n); }
+
     // Write to file and return path.
     std::string write_to_file(const std::string& path) const
     {
@@ -167,6 +205,7 @@ class ULogBuilder
     }
 
     const std::vector<uint8_t>& buffer() const { return buf_; }
+    std::vector<uint8_t>&       buffer() { return buf_; }
 
    private:
     void add_message(uint8_t type, const uint8_t* payload, uint16_t len)

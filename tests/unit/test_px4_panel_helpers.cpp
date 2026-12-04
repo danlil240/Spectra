@@ -172,6 +172,18 @@ TEST(Px4PanelHelpers, LiveChannelLabelIdIsIndependentOfFieldCount)
     EXPECT_EQ(b.substr(0, b.find("###")), "ATTITUDE (7 fields)");
 }
 
+TEST(Px4PanelHelpers, LiveLabelsShowRateAndUnit)
+{
+    const std::string ch = live_channel_label("ATTITUDE@2:1", 7, 49.96);
+    EXPECT_EQ(id_part(ch), "ATTITUDE@2:1");
+    EXPECT_NE(ch.find("50"), std::string::npos) << ch;
+    EXPECT_NE(ch.find("Hz"), std::string::npos) << ch;
+
+    const std::string f = live_field_label("voltage_battery", 16.2, "V");
+    EXPECT_EQ(id_part(f), "voltage_battery");
+    EXPECT_EQ(f.substr(0, f.find("###")), "voltage_battery = 16.2000 V");
+}
+
 TEST(Px4PanelHelpers, StableLabelFormat)
 {
     EXPECT_EQ(stable_label("shown", "id"), "shown###id");

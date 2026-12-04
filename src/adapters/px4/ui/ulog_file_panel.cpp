@@ -212,6 +212,14 @@ void ULogFilePanel::draw_metadata()
 
     auto& meta = reader_.metadata();
 
+    if (meta.damaged())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
+        ImGui::TextWrapped("%s.", meta.damage_summary().c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+    }
+
     ImGui::Text("ULog Version: %d", meta.version);
     // The span of the logged data (last minus first timestamp), not the last timestamp.
     const auto span = px4_log_time_span(reader_);
@@ -219,6 +227,13 @@ void ULogFilePanel::draw_metadata()
     ImGui::Text("Messages: %zu", meta.message_count);
     ImGui::Text("Topics: %zu", reader_.topic_count());
     ImGui::Text("Dropouts: %zu (total %u ms)", meta.dropout_count, meta.total_dropout_ms);
+    if (meta.corrupt_bytes > 0)
+        ImGui::Text("Corrupt bytes: %llu", static_cast<unsigned long long>(meta.corrupt_bytes));
+    if (meta.truncated_bytes > 0)
+        ImGui::Text("Unfinished last record: %llu bytes",
+                    static_cast<unsigned long long>(meta.truncated_bytes));
+    if (!meta.appended_offsets.empty())
+        ImGui::Text("Appended sections: %zu", meta.appended_offsets.size());
     ImGui::Text("Start: %.3f s", span ? span->first_s : meta.start_time_sec());
     ImGui::Text("End: %.3f s", span ? span->last_s : meta.end_time_sec());
 

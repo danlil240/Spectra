@@ -405,7 +405,7 @@ std::vector<std::string> Px4PlotManager::topic_fields(const std::string& topic,
         if (latest)
         {
             for (auto& tf : latest->fields)
-                result.push_back(tf.name);
+                result.emplace_back(tf.name);
         }
     }
 

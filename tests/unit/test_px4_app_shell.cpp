@@ -86,6 +86,11 @@ class ULogBuilder
         add_message('D', payload.data(), static_cast<uint16_t>(payload.size()));
     }
 
+    void add_bytes(const std::vector<uint8_t>& bytes)
+    {
+        buf_.insert(buf_.end(), bytes.begin(), bytes.end());
+    }
+
     std::string write_to_file(const std::string& path) const
     {
         std::ofstream ofs(path, std::ios::binary);
@@ -144,6 +149,60 @@ TEST(Px4AppShellTest, ParseArgsAcceptsUlogAndConnectOptions)
     EXPECT_EQ(cfg.port, 14550);
     EXPECT_TRUE(cfg.auto_connect);
     EXPECT_DOUBLE_EQ(cfg.time_window_s, 45.5);
+}
+
+TEST(Px4AppShellTest, ParseArgsLink)
+{
+    std::string err;
+    const char* argv[] = {"spectra-px4",
+                          "--link",
+                          "tcp:127.0.0.1:5760",
+                          "--no-heartbeat",
+                          "--no-rate-requests"};
+    auto cfg = parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+    EXPECT_TRUE(err.empty()) << err;
+    ASSERT_TRUE(cfg.link.has_value());
+    EXPECT_EQ(cfg.link->to_string(), "tcp://127.0.0.1:5760");
+    EXPECT_TRUE(cfg.auto_connect);
+    EXPECT_FALSE(cfg.send_heartbeat);
+    EXPECT_FALSE(cfg.rate_requests);
+
+    const char* plain[] = {"spectra-px4"};
+    cfg                 = parse_px4_args(1, const_cast<char**>(plain), err);
+    EXPECT_FALSE(cfg.link.has_value());
+    EXPECT_FALSE(cfg.send_heartbeat);   // only on request: it holds off a failsafe
+    EXPECT_TRUE(cfg.rate_requests);
+
+    const char* with_heartbeat[] = {"spectra-px4", "--heartbeat"};
+    cfg                          = parse_px4_args(2, const_cast<char**>(with_heartbeat), err);
+    EXPECT_TRUE(cfg.send_heartbeat);
+    EXPECT_TRUE(cfg.send_heartbeat_from_cli);
+
+    const char* bad[] = {"spectra-px4", "--link", "tcp://nowhere"};
+    parse_px4_args(3, const_cast<char**>(bad), err);
+    EXPECT_NE(err.find("tcp://nowhere"), std::string::npos) << err;
+}
+
+TEST(Px4AppShellTest, PanelConnectsToTheTypedLinkAndKeepsTheSwitches)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    EXPECT_FALSE(shell.bridge().send_heartbeat());
+    EXPECT_TRUE(shell.bridge().rate_requests_allowed());
+
+    auto& panel = *shell.live_panel();
+    panel.set_link_text("udpp://:14540");
+    panel.request_connect();
+    EXPECT_FALSE(shell.bridge().is_active());
+    EXPECT_NE(panel.link_error().find("udpp://:14540"), std::string::npos);
+
+    panel.set_link_text("udp://127.0.0.1:0");
+    panel.request_connect();
+    EXPECT_TRUE(shell.bridge().is_connected());
+    EXPECT_TRUE(panel.link_error().empty());
+    EXPECT_EQ(shell.plot_manager().bridge(), &shell.bridge());
+    panel.request_disconnect();
+    shell.shutdown();
 }
 
 TEST(Px4AppShellTest, ParseArgsAcceptsChunkedAndBudget)
@@ -1703,6 +1762,38 @@ size_t total_series(const spectra::Figure& fig)
 }
 
 }   // namespace
+
+// A log given on the command line is opened before the window exists.
+TEST(Px4AppShellTest, DamagedLogNoticeReachesTheWindowThatOpensLater)
+{
+    ULogBuilder b;
+    b.add_format("att:uint64_t timestamp;float roll;");
+    b.add_subscription(0, 0, "att");
+    const float v = 1.0f;
+    for (uint64_t i = 1; i <= 40; ++i)
+    {
+        b.add_data(0, 1000 * i, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+        if (i == 20)
+            b.add_bytes(std::vector<uint8_t>(500, 0xFF));
+    }
+    const std::string path = b.write_to_file(
+        (std::filesystem::temp_directory_path() / "spectra_px4_damaged_notice.ulg").string());
+
+    Px4AppConfig cfg;
+    cfg.ulog_file = path;
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+
+    spectra::ui::ToastQueue window;
+    shell.set_toast_queue(&window);
+    ASSERT_EQ(window.size(), 2u);
+    EXPECT_EQ(window.toasts()[1].kind, spectra::ui::ToastKind::Warning);
+    EXPECT_NE(window.toasts()[1].title.find("damaged"), std::string::npos);
+    EXPECT_NE(window.toasts()[1].detail.find("bytes"), std::string::npos);
+    shell.set_toast_queue(nullptr);
+    EXPECT_TRUE(shell.toasts().empty());
+    std::filesystem::remove(path);
+}
 
 TEST(Px4AppShellTest, RemovedSeriesIsForgottenAndNotRecreated)
 {

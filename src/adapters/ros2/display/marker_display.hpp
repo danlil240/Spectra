@@ -11,6 +11,7 @@
 
 #include "display_plugin.hpp"
 #include "subscribe_retry.hpp"
+#include "mesh/mesh_library.hpp"
 #include "messages/marker_adapter.hpp"
 #include "scene/scene_manager.hpp"
 
@@ -68,6 +69,9 @@ class MarkerDisplay : public DisplayPlugin
         std::shared_ptr<SharedPose>  frame;
         SceneResourceId              id;
         uint64_t                     expires_steady_ns{0};
+        // Mesh resources only; the entity gets its mesh when the file is loaded.
+        std::shared_ptr<const MeshAsset> mesh;
+        bool                             mesh_colors{false};
     };
     using MarkerKey = std::pair<std::string, int32_t>;    // namespace, id
     using PoseKey   = std::pair<std::string, uint64_t>;   // frame, stamp
@@ -75,6 +79,7 @@ class MarkerDisplay : public DisplayPlugin
     void ensure_subscription();
     void sweep_expired_markers();
     void resolve_poses();
+    void update_meshes();
     void handle_marker(const MarkerData& marker);
 
     SubscribeRetry        subscribe_retry_;
@@ -88,6 +93,7 @@ class MarkerDisplay : public DisplayPlugin
     std::map<MarkerKey, StoredMarker>              markers_;         // ordered: stable drawing
     std::map<PoseKey, std::shared_ptr<SharedPose>> poses_;
     uint64_t                                       expired_count_{0};
+    std::string                                    mesh_problem_;   // UI thread only
 
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr                                               node_;

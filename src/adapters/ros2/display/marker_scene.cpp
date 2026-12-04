@@ -159,6 +159,13 @@ std::shared_ptr<SceneEntity> build_marker_entity(const MarkerData&  marker,
                 entity->color = white;
             break;
 
+        case MarkerPrimitive::MeshResource:
+            // The colour tints the materials of the file, unless it is not set.
+            if (marker.mesh_use_embedded_materials && marker.color.r == 0.0f
+                && marker.color.g == 0.0f && marker.color.b == 0.0f && marker.color.a == 0.0f)
+                entity->color = white;
+            break;
+
         case MarkerPrimitive::Unknown:
             break;
     }
@@ -178,6 +185,8 @@ std::shared_ptr<SceneEntity> build_marker_entity(const MarkerData&  marker,
     };
     if (!marker.text.empty())
         entity->properties.push_back({"text", marker.text});
+    if (!marker.mesh_resource.empty())
+        entity->properties.push_back({"mesh", marker.mesh_resource});
     return entity;
 }
 

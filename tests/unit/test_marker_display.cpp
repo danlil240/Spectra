@@ -1,6 +1,9 @@
 // Phase 2 display tests — TF and marker scene submission.
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -9,6 +12,7 @@
 #include "display/marker_display.hpp"
 #include "display/marker_scene.hpp"
 #include "display/tf_display.hpp"
+#include "mesh/mesh_library.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 
@@ -922,4 +926,84 @@ TEST(MarkerDisplay, RepublishedMarkerKeepsItsKey)
     display.submit_renderables(scene);
     EXPECT_EQ(scene.entities()[0].point_set->id.key, first.key);
     EXPECT_GT(scene.entities()[0].point_set->id.generation, first.generation);
+}
+
+TEST(MarkerAdapter, ReadsMeshResources)
+{
+    visualization_msgs::msg::Marker msg;
+    msg.type                        = visualization_msgs::msg::Marker::MESH_RESOURCE;
+    msg.mesh_resource               = "package://robot/part.dae";
+    msg.mesh_use_embedded_materials = true;
+    const auto marker               = adapt_marker_message(msg, "/markers");
+    ASSERT_TRUE(marker.has_value());
+    EXPECT_EQ(marker->primitive, MarkerPrimitive::MeshResource);
+    EXPECT_EQ(marker->mesh_resource, "package://robot/part.dae");
+    EXPECT_TRUE(marker->mesh_use_embedded_materials);
+}
+
+TEST(MarkerDisplay, MeshResourcesAreLoadedAndColoured)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir =
+        fs::temp_directory_path()
+        / ("spectra_marker_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "m.mtl") << "newmtl m\nKd 0 1 0\n";
+    std::ofstream(dir / "a.obj") << "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n";
+
+    MeshLibrary    meshes;
+    MarkerDisplay  display;
+    DisplayContext context;
+    context.fixed_frame = "world";
+    context.meshes      = &meshes;
+    display.on_enable(context);
+
+    MarkerData marker;
+    marker.primitive     = MarkerPrimitive::MeshResource;
+    marker.frame_id      = "world";
+    marker.mesh_resource = "file://" + (dir / "a.obj").string();
+    marker.scale         = {2.0, 2.0, 2.0};
+    marker.color         = {1.0f, 0.0f, 0.0f, 0.5f};
+    display.ingest_marker_data(marker);   // id 0: the marker's colour
+    marker.id                          = 1;
+    marker.mesh_use_embedded_materials = true;
+    marker.color                       = {0.0f, 0.0f, 0.0f, 0.0f};
+    display.ingest_marker_data(marker);   // id 1: the file's
+
+    SceneManager scene;
+    for (int i = 0; i < 500; ++i)
+    {
+        display.on_update(0.016f);
+        scene.clear();
+        display.submit_renderables(scene);
+        ASSERT_EQ(scene.entity_count(), 2u);
+        if (scene.entities()[0].mesh && scene.entities()[1].mesh)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const SceneEntity& plain    = scene.entities()[0];
+    const SceneEntity& embedded = scene.entities()[1];
+    ASSERT_TRUE(plain.mesh && embedded.mesh);
+    EXPECT_EQ(plain.mesh->data->vertices[0].rgba, 0xFFFFFFFFu);
+    EXPECT_FLOAT_EQ(plain.color.r, 1.0f);
+    EXPECT_FLOAT_EQ(plain.color.a, 0.5f);
+    EXPECT_DOUBLE_EQ(plain.scale.x, 2.0);
+    EXPECT_EQ(embedded.mesh->data->vertices[0].rgba, 0xFF00FF00u);
+    EXPECT_FLOAT_EQ(embedded.color.a, 1.0f);
+    EXPECT_EQ(display.status(), DisplayStatus::Ok);
+
+    marker.id            = 2;
+    marker.mesh_resource = "https://example.com/a.stl";
+    display.ingest_marker_data(marker);
+    for (int i = 0; i < 500 && display.status() == DisplayStatus::Ok; ++i)
+    {
+        display.on_update(0.016f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_EQ(display.status(), DisplayStatus::Warn);
+    EXPECT_NE(display.status_text().find("https"), std::string::npos);
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

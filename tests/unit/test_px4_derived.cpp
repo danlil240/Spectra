@@ -870,7 +870,9 @@ TEST(Px4DerivedPreset, AttitudeTrackingUsesTheDerivedEulerSignals)
     for (const auto& g : s.groups)
         for (const auto& f : g.fields)
             if (f.key().path().ends_with("_deg"))
+            {
                 EXPECT_FLOAT_EQ(f.scale, 1.0f) << "derived angles are already in degrees";
+            }
 }
 
 TEST(Px4DerivedPreset, AttitudeTrackingPlotsOnALogWithOnlyQuaternions)

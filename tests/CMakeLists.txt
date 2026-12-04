@@ -111,6 +111,7 @@ set(SPECTRA_UNIT_TESTS
     test_bugfix_app_topic
     test_bugfix_core_axes
     test_axis_scale
+    test_float_scan
     test_crosshair_mapping
     test_series_probe
     test_log_overlays

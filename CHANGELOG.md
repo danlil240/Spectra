@@ -32,6 +32,8 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-ros`: one subscription per topic. Plots, expressions, Topic Echo and the topic statistics of a topic share one subscription and one deserialization per message, on a thread of their own, so heavy plot traffic no longer delays services, parameters and graph updates. The subscription follows the QoS the publishers offer, also when a publisher starts later or restarts with another QoS
+- `spectra-ros`: the app no longer subscribes to every topic in the graph. The Topic Monitor measures the rows on screen (at most 64 topics; a row keeps its subscription for 3 s after it leaves the screen) and the topics already in use. Images, point clouds and maps are received only after Measure in the Topic Monitor or Receive messages in Topic Echo. A topic that is not measured shows "-" and a hollow dot; a measured, silent one shows 0
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
@@ -44,6 +46,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: a plot or Topic Echo opened on a latched topic (for example `/robot_description`) gets its last message, also when something else subscribed to the topic earlier.
+- `spectra-ros`: removing a plot while its topic delivers data could freeze the app.
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

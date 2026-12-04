@@ -763,13 +763,16 @@ std::string ServiceCaller::record_to_json(const CallRecord& rec)
     const std::string& error    = settled ? rec.error_message : empty;
     const double       latency  = settled ? rec.latency_ms : 0.0;
     std::ostringstream oss;
-    oss << "{" << "\"id\": " << rec.id << ", " << R"("service": ")" << json_escape(rec.service_name)
-        << "\", " << R"("type": ")" << json_escape(rec.service_type) << "\", "
-        << "\"request\": " << (rec.request_json.empty() ? "{}" : rec.request_json) << ", "
-        << "\"response\": " << (response.empty() ? "{}" : response) << ", "
-        << R"("state": ")" << json_escape(state_str) << "\", "
-        << "\"latency_ms\": " << latency << ", " << "\"call_time\": " << rec.call_time_s << ", "
-        << R"("error": ")" << json_escape(error) << "\"" << "}";
+    // One statement per field: clang-format releases wrap a single long chain differently.
+    oss << "{\"id\": " << rec.id;
+    oss << ", \"service\": \"" << json_escape(rec.service_name) << "\"";
+    oss << ", \"type\": \"" << json_escape(rec.service_type) << "\"";
+    oss << ", \"request\": " << (rec.request_json.empty() ? "{}" : rec.request_json);
+    oss << ", \"response\": " << (response.empty() ? "{}" : response);
+    oss << ", \"state\": \"" << json_escape(state_str) << "\"";
+    oss << ", \"latency_ms\": " << latency;
+    oss << ", \"call_time\": " << rec.call_time_s;
+    oss << ", \"error\": \"" << json_escape(error) << "\"}";
     return oss.str();
 }
 

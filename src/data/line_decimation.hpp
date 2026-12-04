@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <spectra/plot_style.hpp>
 #include <vector>
@@ -80,6 +81,17 @@ inline bool should_m4_decimate(size_t visible_points, size_t columns)
 {
     return columns > 0 && visible_points > columns * M4_MIN_POINTS_PER_COLUMN;
 }
+
+// First index of the lowest and of the highest value of y[begin, end), and
+// whether every value there is finite.  When `finite` is false, `lo` and `hi`
+// are unspecified.  The range must not be empty.  SIMD on x86-64 and arm64.
+struct M4Extrema
+{
+    uint32_t lo     = 0;
+    uint32_t hi     = 0;
+    bool     finite = true;
+};
+M4Extrema m4_extrema(std::span<const float> y, size_t begin, size_t end);
 
 // M4 decimation of points [begin, end) of a line whose x is sorted.
 // `column_of(i)` returns point i's pixel column as a double (any value; NaN
@@ -154,6 +166,126 @@ void m4_decimate(std::span<const float> y,
             hi = idx;
     }
     flush();
+}
+
+// m4_decimate() for a `column_of` that is monotonic over [begin, end), which a
+// sorted, NaN-free x gives for every axis scale (so a non-finite column can
+// only sit at the ends).  Same result, several times faster on long lines:
+// the points of one column are then one contiguous run, found with a few
+// `column_of` calls instead of one per point, and the run's extrema come from
+// m4_extrema().  The renderer uses this one.
+template <typename ColumnOf>
+void m4_decimate_sorted(std::span<const float> y,
+                        size_t                 begin,
+                        size_t                 end,
+                        size_t                 columns,
+                        ColumnOf&&             column_of,
+                        std::vector<uint32_t>& out)
+{
+    end = std::min(end, y.size());
+    if (begin >= end)
+        return;
+    const double      max_col = static_cast<double>(columns);
+    constexpr int64_t GAP     = std::numeric_limits<int64_t>::min();   // non-finite column
+
+    auto column = [&](size_t i) -> int64_t
+    {
+        const double c = column_of(i);
+        if (!std::isfinite(c))
+            return GAP;
+        return c < 0.0 ? -1
+                       : (c >= max_col ? static_cast<int64_t>(columns) : static_cast<int64_t>(c));
+    };
+    auto keep = [&](uint32_t first, uint32_t lo, uint32_t hi, uint32_t last)
+    {
+        const uint32_t a = std::min(lo, hi);
+        const uint32_t b = std::max(lo, hi);
+        out.push_back(first);
+        if (a != first)
+            out.push_back(a);
+        if (b != a && b != first)
+            out.push_back(b);
+        if (last != b && last != first)
+            out.push_back(last);
+    };
+
+    size_t i = begin;
+    while (i < end)
+    {
+        // The run [i, run_end) of points in point i's column: gallop to a
+        // point outside it, then bisect.
+        const int64_t col  = column(i);
+        size_t        in   = i;     // last point known to be in the column
+        size_t        past = end;   // first point known to be outside it (or end)
+        for (size_t step = 1; in + step < end; step *= 2)
+        {
+            if (column(in + step) != col)
+            {
+                past = in + step;
+                break;
+            }
+            in += step;
+        }
+        while (past - in > 1)
+        {
+            const size_t mid = in + (past - in) / 2;
+            if (column(mid) == col)
+                in = mid;
+            else
+                past = mid;
+        }
+        const size_t run_end = past;
+
+        if (col == GAP)
+        {
+            // NaN and +/-inf x break the line (line.vert draws neither): kept
+            // as gap markers.
+            for (size_t k = i; k < run_end; ++k)
+                out.push_back(static_cast<uint32_t>(k));
+            i = run_end;
+            continue;
+        }
+
+        const M4Extrema e = m4_extrema(y, i, run_end);
+        if (e.finite)
+        {
+            keep(static_cast<uint32_t>(i), e.lo, e.hi, static_cast<uint32_t>(run_end - 1));
+        }
+        else
+        {
+            // A non-finite y ends the group and is kept as a gap marker, never
+            // as an extremum; the points after it start a new group.
+            bool     open  = false;
+            uint32_t first = 0, last = 0, lo = 0, hi = 0;
+            for (size_t k = i; k < run_end; ++k)
+            {
+                const auto  idx = static_cast<uint32_t>(k);
+                const float yk  = y[k];
+                if (!std::isfinite(yk))
+                {
+                    if (open)
+                        keep(first, lo, hi, last);
+                    open = false;
+                    out.push_back(idx);   // gap marker
+                    continue;
+                }
+                if (!open)
+                {
+                    open  = true;
+                    first = last = lo = hi = idx;
+                    continue;
+                }
+                last = idx;
+                if (yk < y[lo])
+                    lo = idx;
+                if (yk > y[hi])
+                    hi = idx;
+            }
+            if (open)
+                keep(first, lo, hi, last);
+        }
+        i = run_end;
+    }
 }
 
 // ─── Density mode ───────────────────────────────────────────────────────────

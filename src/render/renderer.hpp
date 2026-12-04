@@ -599,6 +599,10 @@ class Renderer
         ScaleType upload_yscale = ScaleType::Linear;
         // Upload skip optimisation (WS-5.2)
         uint64_t data_generation = 0;   // Monotonic counter; incremented when data changes
+        // 3D series: centroid (data space) for the back-to-front order, and the
+        // Series::change_generation() it was computed from (0: never).
+        vec3     centroid{0.0f, 0.0f, 0.0f};
+        uint64_t centroid_generation = 0;
         // ImageSeries: value (or RGBA) texture and colormap lookup table.
         // Replaced via destroy_texture (deferred by the backend) and freed by
         // destroy_series_buffers on the render thread.

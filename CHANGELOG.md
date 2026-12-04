@@ -32,6 +32,7 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- Live updates of very long lines are several times faster. Replacing the data of a dense line used to walk every point twice on one core, once to recompute the autoscale range and once to pick the first / lowest / highest / last point of each pixel column; both passes now use SIMD (SSE2 on x86-64, NEON on arm64), a sorted X reads its range from its ends without scanning, and the column pass finds each column's points with a few lookups instead of one per point. The points kept and the limits computed are unchanged. In `tools/bench_compare` the 10M-point "stream" update went from 114 ms to 35 ms on a 4-core cloud VM with a software Vulkan driver.
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
@@ -45,6 +46,10 @@ summarise the main changes rather than listing every commit.
 ### Fixed
 
 - `spectra-ros` builds on ROS 2 Lyrical (Ubuntu 26.04, GCC 15).
+- 3D axes without explicit limits no longer scan all their data about 34 times per frame: the automatic limits are computed once per data change. Orbiting or hovering large 3D plots was slow because of it.
+- Hovering a 3D scatter or line plot no longer rebuilds the projection for every point. With automatic limits the cost grew with the square of the point count.
+- Live plots (`presented_buffer()`) no longer rescan the whole series each time their X or Y limits are read, which happened many times per frame.
+- Assigning one series to another (`a = b`) always marks the target as changed, so it is uploaded again even when the source was already drawn.
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

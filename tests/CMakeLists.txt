@@ -110,7 +110,9 @@ set(SPECTRA_UNIT_TESTS
     test_window_export_extent
     test_bugfix_app_topic
     test_bugfix_core_axes
+    test_axes_limit_cache
     test_axis_scale
+    test_float_scan
     test_crosshair_mapping
     test_series_probe
     test_log_overlays
@@ -1037,6 +1039,7 @@ if(SPECTRA_BUILD_BENCHMARKS)
 
     add_spectra_bench(bench_decimation)
     add_spectra_bench(bench_render)
+    add_spectra_bench(bench_frame_flow)
     add_spectra_bench(bench_ui)
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_phase2.cpp)

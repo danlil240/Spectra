@@ -1,7 +1,25 @@
 #include "data/line_decimation.hpp"
 
+#include "data/float_scan.hpp"
+
 namespace spectra::data
 {
+
+M4Extrema m4_extrema(std::span<const float> y, size_t begin, size_t end)
+{
+    M4Extrema  e;
+    const auto run = y.subspan(begin, end - begin);
+    float      mn = 0.0f, mx = 0.0f;
+    e.finite = finite_min_max(run, mn, mx);
+    if (!e.finite)
+        return e;
+    // The run is small enough to still be in cache for this second look.
+    size_t at_mn = 0, at_mx = 0;
+    first_index_of(run, mn, mx, at_mn, at_mx);
+    e.lo = static_cast<uint32_t>(begin + at_mn);
+    e.hi = static_cast<uint32_t>(begin + at_mx);
+    return e;
+}
 
 void expand_steps(std::span<const float> x,
                   std::span<const float> y,

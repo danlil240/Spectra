@@ -227,7 +227,8 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
         // images and pipelines are replaced rarely: flush once some are pending.
         ++frame_counter_;
         note_all_submissions_completed();
-        if (!pending_texture_frees_.empty() || !pending_pipeline_frees_.empty())
+        if (!pending_texture_frees_.empty() || !pending_upload_frees_.empty()
+            || !pending_pipeline_frees_.empty())
             flush_pending_buffer_frees();
         return;
     }
@@ -558,6 +559,20 @@ void VulkanBackend::draw_instanced(uint32_t vertex_count,
 void VulkanBackend::draw_indexed(uint32_t index_count, uint32_t first_index, int32_t vertex_offset)
 {
     vkCmdDrawIndexed(active_window_->current_cmd, index_count, 1, first_index, vertex_offset, 0);
+}
+
+void VulkanBackend::draw_indexed_instanced(uint32_t index_count,
+                                           uint32_t instance_count,
+                                           uint32_t first_index,
+                                           int32_t  vertex_offset,
+                                           uint32_t first_instance)
+{
+    vkCmdDrawIndexed(active_window_->current_cmd,
+                     index_count,
+                     instance_count,
+                     first_index,
+                     vertex_offset,
+                     first_instance);
 }
 
 uint32_t VulkanBackend::swapchain_width() const

@@ -31,9 +31,13 @@
 #include "ros_session.hpp"
 #include "ros_time_clock.hpp"
 #include "service_caller.hpp"
+#include "mesh/mesh_library.hpp"
+#include "scene/scene_gpu_cache.hpp"
 #include "scene/scene_manager.hpp"
 #include "subplot_manager.hpp"
 #include "topic_discovery.hpp"
+#include "topic_monitor_policy.hpp"
+#include "topic_subscription_hub.hpp"
 #include "ui/expression_editor.hpp"
 
 #include <ui/input/input.hpp>
@@ -446,7 +450,8 @@ class RosAppShell
     const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const { return displays_; }
     const std::string& fixed_frame() const { return workspace_state_.fixed_frame; }
     void set_fixed_frame(const std::string& frame_id) { workspace_state_.fixed_frame = frame_id; }
-    SceneManager& scene_manager() { return scene_manager_; }
+    SceneManager&    scene_manager() { return scene_manager_; }
+    SceneImageStore& scene_images() { return scene_images_; }
 
 #ifdef SPECTRA_USE_IMGUI
    protected:
@@ -514,12 +519,13 @@ class RosAppShell
         session_status_timer_    = seconds;
         session_status_severity_ = severity;
     }
-    void setup_layout_visibility();
-    void register_builtin_displays();
-    void seed_default_rviz_displays_if_needed();
-    void refresh_scene_displays(float dt);
-    void draw_display_auxiliary_windows();
-    void draw_ros_shell_popups();
+    void           setup_layout_visibility();
+    void           register_builtin_displays();
+    void           seed_default_rviz_displays_if_needed();
+    DisplayContext display_context();
+    void           refresh_scene_displays(float dt);
+    void           draw_display_auxiliary_windows();
+    void           draw_ros_shell_popups();
 
     void draw_session_save_dialog();
     void draw_session_load_dialog();
@@ -578,10 +584,18 @@ class RosAppShell
     std::string detect_topic_type(const std::string& topic) const;
     std::string default_numeric_field(const std::string& topic, const std::string& type_hint) const;
 
-    // Per-topic monitor subs are created/destroyed on the app thread only.
-    void drain_pending_monitor_subs();
-    void apply_monitor_sub_change(const TopicInfo& info, bool added);
-    void clear_monitor_subs();
+    // Topics that appeared or left since the last poll (app thread).
+    void drain_pending_topic_events();
+
+    // Rates in the Topic Monitor.  The hub reports every message of every topic that is
+    // subscribed, whoever asked for it; update_topic_monitors() subscribes the topics on
+    // screen that nobody uses otherwise.
+    void           wire_topic_statistics();
+    void           update_topic_monitors(double now_s);
+    TopicRateState topic_rate_state(const std::string& topic, const std::string& type) const;
+
+    // Subscribe the echoed topic only while its messages are on screen (app thread).
+    void update_echo_subscription(double now_s);
 
     RosAppConfig cfg_;
 
@@ -664,11 +678,13 @@ class RosAppShell
     // Optional external render figure for subplot manager integration.
     spectra::Figure* canvas_figure_ = nullptr;
 
-    // Lightweight per-topic subscriptions for Topic Monitor Hz/BW columns.
-    std::mutex                              pending_monitor_subs_mutex_;
-    std::vector<std::pair<TopicInfo, bool>> pending_monitor_subs_;
-    std::mutex                              monitor_subs_mutex_;
-    std::unordered_map<std::string, rclcpp::GenericSubscription::SharedPtr> monitor_subs_;
+    std::mutex                              pending_topic_events_mutex_;
+    std::vector<std::pair<TopicInfo, bool>> pending_topic_events_;   // (topic, added)
+
+    // Subscriptions that only measure the rate of a topic on screen (app thread).
+    TopicMonitorPolicy                             monitor_policy_;
+    std::unordered_map<std::string, TopicConsumer> topic_monitors_;
+    double                                         echo_last_shown_s_{-1.0};
 
     std::atomic<uint64_t> total_messages_{0};
 
@@ -677,9 +693,10 @@ class RosAppShell
 
     DisplayRegistry                             display_registry_;
     SceneManager                                scene_manager_;
+    SceneImageStore                             scene_images_;
+    MeshLibrary                                 scene_meshes_;
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
-    std::string                                 last_display_context_fixed_frame_;
 
     int next_replace_slot_ = 1;
 
@@ -737,11 +754,12 @@ class RosAppShell
 #ifdef SPECTRA_USE_IMGUI
     spectra::ui::shell::CanvasHost* ros_canvas_host_ = nullptr;
 
-    spectra::CommandRegistry* cmd_registry_         = nullptr;   // window-owned
-    spectra::ShortcutManager* shortcut_mgr_         = nullptr;   // window-owned
-    bool                      plot_area_focused_    = false;
-    bool                      open_about_popup_     = false;
-    bool                      open_shortcuts_popup_ = false;
+    spectra::CommandRegistry* cmd_registry_           = nullptr;   // window-owned
+    spectra::ShortcutManager* shortcut_mgr_           = nullptr;   // window-owned
+    bool                      plot_area_focused_      = false;
+    bool                      open_about_popup_       = false;
+    bool                      open_shortcuts_popup_   = false;
+    bool                      open_fixed_frame_popup_ = false;
 #endif
 };
 

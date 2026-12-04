@@ -2,7 +2,7 @@
 // read numeric fields with the introspection accessors.
 
 #include "cdr_field_decoder.hpp"
-#include "typesupport_compat.hpp"
+#include "generic_subscription_compat.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -69,11 +69,12 @@ std::unique_ptr<CdrMessageDecoder> CdrMessageDecoder::create(const std::string& 
     {
         d.intro_lib =
             rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_introspection_cpp");
-        intro_ts  = detail::get_message_ts_handle(type_name,
-                                                 "rosidl_typesupport_introspection_cpp",
-                                                 *d.intro_lib);
+        intro_ts  = sub_compat::message_typesupport_handle(type_name,
+                                                          "rosidl_typesupport_introspection_cpp",
+                                                          *d.intro_lib);
         d.cpp_lib = rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_cpp");
-        cpp_ts    = detail::get_message_ts_handle(type_name, "rosidl_typesupport_cpp", *d.cpp_lib);
+        cpp_ts =
+            sub_compat::message_typesupport_handle(type_name, "rosidl_typesupport_cpp", *d.cpp_lib);
         if (!intro_ts || !cpp_ts)
             return nullptr;
 

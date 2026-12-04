@@ -3,6 +3,8 @@
 #include <cmath>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include <tinyxml2.h>
@@ -29,11 +31,37 @@ bool parse_vec3_attr(const char* text, spectra::vec3& out)
     double             x = 0.0;
     double             y = 0.0;
     double             z = 0.0;
-    if (!(stream >> x >> y >> z))
+    if (!(stream >> x >> y >> z) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
         return false;
 
     out = {x, y, z};
     return true;
+}
+
+bool parse_size_attr(const XMLElement* element, const char* name, double& out)
+{
+    return element->QueryDoubleAttribute(name, &out) == tinyxml2::XML_SUCCESS && std::isfinite(out)
+           && out >= 0.0;
+}
+
+using Materials = std::unordered_map<std::string, spectra::Color>;
+
+// The colour of a <material> that has one; named colours are kept for other
+// visuals.
+std::optional<spectra::Color> parse_material(const XMLElement* material, Materials& materials)
+{
+    const XMLElement* element = material->FirstChildElement("color");
+    const char*       text    = element != nullptr ? element->Attribute("rgba") : nullptr;
+    if (text == nullptr)
+        return std::nullopt;
+    std::istringstream stream(text);
+    spectra::Color     color;
+    if (!(stream >> color.r >> color.g >> color.b >> color.a)
+        || !std::isfinite(color.r + color.g + color.b + color.a))
+        return std::nullopt;
+    if (const char* name = material->Attribute("name"); name != nullptr && name[0] != '\0')
+        materials.emplace(name, color);
+    return color;
 }
 
 spectra::quat quat_from_rpy(double roll, double pitch, double yaw)
@@ -107,8 +135,8 @@ UrdfGeometry parse_geometry(const XMLElement* geometry_element, std::vector<std:
     {
         double radius = 0.0;
         double length = 0.0;
-        if (cylinder->QueryDoubleAttribute("radius", &radius) != tinyxml2::XML_SUCCESS
-            || cylinder->QueryDoubleAttribute("length", &length) != tinyxml2::XML_SUCCESS)
+        if (!parse_size_attr(cylinder, "radius", radius)
+            || !parse_size_attr(cylinder, "length", length))
         {
             warnings.emplace_back("Ignoring <cylinder> geometry with invalid radius/length");
         }
@@ -124,7 +152,7 @@ UrdfGeometry parse_geometry(const XMLElement* geometry_element, std::vector<std:
     if (const XMLElement* sphere = geometry_element->FirstChildElement("sphere"))
     {
         double radius = 0.0;
-        if (sphere->QueryDoubleAttribute("radius", &radius) != tinyxml2::XML_SUCCESS)
+        if (!parse_size_attr(sphere, "radius", radius))
         {
             warnings.emplace_back("Ignoring <sphere> geometry with invalid radius");
         }
@@ -138,9 +166,20 @@ UrdfGeometry parse_geometry(const XMLElement* geometry_element, std::vector<std:
 
     if (const XMLElement* mesh = geometry_element->FirstChildElement("mesh"))
     {
-        geometry.type          = UrdfGeometryType::Unsupported;
-        geometry.mesh_filename = mesh->Attribute("filename") ? mesh->Attribute("filename") : "";
-        warnings.emplace_back("Ignoring unsupported <mesh> geometry");
+        const char* filename = mesh->Attribute("filename");
+        if (filename == nullptr || filename[0] == '\0')
+        {
+            warnings.emplace_back("Ignoring <mesh> geometry without a filename");
+            return geometry;
+        }
+        const char* scale = mesh->Attribute("scale");
+        if (scale != nullptr && !parse_vec3_attr(scale, geometry.mesh_scale))
+        {
+            geometry.mesh_scale = {1.0, 1.0, 1.0};
+            warnings.push_back("Invalid scale of mesh " + std::string(filename));
+        }
+        geometry.type          = UrdfGeometryType::Mesh;
+        geometry.mesh_filename = filename;
         return geometry;
     }
 
@@ -161,11 +200,16 @@ UrdfJointType parse_joint_type(const char* type_text)
         return UrdfJointType::Prismatic;
     if (type == "continuous")
         return UrdfJointType::Continuous;
+    if (type == "floating")
+        return UrdfJointType::Floating;
+    if (type == "planar")
+        return UrdfJointType::Planar;
     return UrdfJointType::Unknown;
 }
 
 bool parse_link(const XMLElement*         link_element,
                 RobotDescription&         robot,
+                Materials&                materials,
                 std::vector<std::string>& warnings,
                 std::string&              error)
 {
@@ -179,29 +223,37 @@ bool parse_link(const XMLElement*         link_element,
     UrdfLink link;
     link.name = name_attr;
 
-    for (const XMLElement* collision = link_element->FirstChildElement("collision");
-         collision != nullptr;
-         collision = collision->NextSiblingElement("collision"))
+    const auto parse_shapes = [&](const char* tag, std::vector<UrdfShape>& out)
     {
-        UrdfCollision parsed_collision;
-        if (const char* collision_name = collision->Attribute("name"))
-            parsed_collision.name = collision_name;
-        parsed_collision.origin = parse_origin(collision, warnings);
-
-        const XMLElement* geometry_element = collision->FirstChildElement("geometry");
-        if (!geometry_element)
+        for (const XMLElement* element = link_element->FirstChildElement(tag); element != nullptr;
+             element                   = element->NextSiblingElement(tag))
         {
-            warnings.push_back("Ignoring <collision> on link '" + link.name
-                               + "' with no <geometry>");
-            continue;
+            UrdfShape shape;
+            if (const char* name = element->Attribute("name"))
+                shape.name = name;
+            shape.origin = parse_origin(element, warnings);
+
+            const XMLElement* geometry = element->FirstChildElement("geometry");
+            if (!geometry)
+            {
+                warnings.push_back("Ignoring <" + std::string(tag) + "> on link '" + link.name
+                                   + "' with no <geometry>");
+                continue;
+            }
+            shape.geometry = parse_geometry(geometry, warnings);
+            if (shape.geometry.type == UrdfGeometryType::Unsupported)
+                continue;
+
+            if (const XMLElement* material = element->FirstChildElement("material"))
+            {
+                shape.material = material->Attribute("name") ? material->Attribute("name") : "";
+                shape.color    = parse_material(material, materials);
+            }
+            out.push_back(std::move(shape));
         }
-
-        parsed_collision.geometry = parse_geometry(geometry_element, warnings);
-        if (parsed_collision.geometry.type == UrdfGeometryType::Unsupported)
-            continue;
-
-        link.collisions.push_back(std::move(parsed_collision));
-    }
+    };
+    parse_shapes("visual", link.visuals);
+    parse_shapes("collision", link.collisions);
 
     robot.links.push_back(std::move(link));
     return true;
@@ -265,13 +317,27 @@ bool parse_joint(const XMLElement*         joint_element,
         limit->QueryDoubleAttribute("velocity", &joint.limits.velocity);
     }
 
+    if (const XMLElement* mimic = joint_element->FirstChildElement("mimic"))
+    {
+        UrdfMimic parsed;
+        parsed.joint = mimic->Attribute("joint") ? mimic->Attribute("joint") : "";
+        mimic->QueryDoubleAttribute("multiplier", &parsed.multiplier);
+        mimic->QueryDoubleAttribute("offset", &parsed.offset);
+        if (parsed.joint.empty() || !std::isfinite(parsed.multiplier)
+            || !std::isfinite(parsed.offset))
+            warnings.push_back("Invalid <mimic> of joint '" + joint.name + "'");
+        else
+            joint.mimic = std::move(parsed);
+    }
+
     robot.joints.push_back(std::move(joint));
     return true;
 }
 
 UrdfParseResult parse_document(XMLDocument& document)
 {
-    UrdfParseResult result;
+    constexpr size_t kMaxLinks = UrdfParser::kMaxLinks;
+    UrdfParseResult  result;
 
     const XMLElement* robot_element = document.FirstChildElement("robot");
     if (!robot_element)
@@ -288,19 +354,48 @@ UrdfParseResult parse_document(XMLDocument& document)
     }
     result.robot.name = robot_name;
 
+    Materials materials;
+    for (const XMLElement* material = robot_element->FirstChildElement("material");
+         material != nullptr;
+         material = material->NextSiblingElement("material"))
+        parse_material(material, materials);
+
+    std::unordered_set<std::string> link_names;
+
     for (const XMLElement* child = robot_element->FirstChildElement(); child != nullptr;
          child                   = child->NextSiblingElement())
     {
         const std::string tag = element_name(child);
         if (tag == "link")
         {
-            if (!parse_link(child, result.robot, result.warnings, result.error))
+            if (result.robot.links.size() >= kMaxLinks)
+            {
+                result.error = "More than " + std::to_string(kMaxLinks) + " links";
                 return result;
+            }
+            if (!parse_link(child, result.robot, materials, result.warnings, result.error))
+                return result;
+            if (!link_names.insert(result.robot.links.back().name).second)
+            {
+                result.error = "Link '" + result.robot.links.back().name + "' appears twice";
+                return result;
+            }
         }
         else if (tag == "joint")
         {
             if (!parse_joint(child, result.robot, result.warnings, result.error))
                 return result;
+        }
+    }
+
+    // A visual may name a material that a later link defines.
+    for (auto& link : result.robot.links)
+    {
+        for (auto& visual : link.visuals)
+        {
+            const auto it = materials.find(visual.material);
+            if (!visual.color && it != materials.end())
+                visual.color = it->second;
         }
     }
 
@@ -331,6 +426,13 @@ const UrdfJoint* RobotDescription::find_joint(const std::string& joint_name) con
 
 UrdfParseResult UrdfParser::parse_string(const std::string& xml)
 {
+    if (xml.size() > kMaxBytes)
+    {
+        UrdfParseResult result;
+        result.error = "The robot description is larger than 16 MiB";
+        return result;
+    }
+
     XMLDocument              document;
     const tinyxml2::XMLError err = document.Parse(xml.c_str(), xml.size());
     if (err != tinyxml2::XML_SUCCESS)

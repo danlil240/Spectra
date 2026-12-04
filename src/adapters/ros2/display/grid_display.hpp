@@ -1,6 +1,7 @@
 #pragma once
 
 #include "display_plugin.hpp"
+#include "scene/scene_geometry.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -30,6 +31,14 @@ class GridDisplay : public DisplayPlugin
     float       color_[3]{0.45f, 0.45f, 0.45f};
     float       alpha_{0.6f};
     float       offset_[3]{0.0f, 0.0f, 0.0f};
+
+    // Lines of the last size, count and plane.
+    void                                  rebuild_lines();
+    SceneResourceId                       lines_id_{next_scene_key(), 0};
+    std::shared_ptr<const ScenePointData> lines_;
+    float                                 lines_cell_size_{0.0f};
+    int                                   lines_cell_count_{0};
+    std::string                           lines_plane_;
 };
 
 }   // namespace spectra::adapters::ros2

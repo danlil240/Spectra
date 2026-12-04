@@ -2,12 +2,15 @@
 
 #include <array>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "display_plugin.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/laserscan_adapter.hpp"
+#include "scene/scene_manager.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <rclcpp/rclcpp.hpp>
@@ -55,29 +58,45 @@ class LaserScanDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void   ingest_scan_frame(const LaserScanFrame& frame);
+    void   ingest_scan_frame(LaserScanFrame frame);
     void   clear_scan_history();
     size_t scan_count() const;
 
    private:
+    // One scan of the trail and what was made of it.
+    struct Scan
+    {
+        std::shared_ptr<const LaserScanFrame> frame;
+        FramePose                             pose;
+        SceneResourceId                       id;
+        std::shared_ptr<SceneEntity>          entity;   // built when first submitted
+    };
+
     void               ensure_subscription();
+    void               trim_unlocked(size_t room_for);
+    void               rebuild_entity(Scan& scan);
     static const char* render_style_name(RenderStyle style);
     static const char* color_mode_name(ColorMode mode);
 
-    const TfBuffer*            tf_buffer_{nullptr};
-    TopicDiscovery*            topic_discovery_{nullptr};
-    std::string                fixed_frame_;
-    SubscribeRetry             subscribe_retry_;
-    std::string                subscribed_topic_;
-    bool                       use_message_stamp_{true};
-    RenderStyle                render_style_{RenderStyle::Points};
-    ColorMode                  color_mode_{ColorMode::Flat};
-    int                        trail_size_{1};
-    float                      min_range_filter_{0.0f};
-    float                      max_range_filter_{100.0f};
-    std::array<char, 256>      topic_input_{};
-    mutable std::mutex         scans_mutex_;
-    std::deque<LaserScanFrame> scans_;
+    SubscribeRetry        subscribe_retry_;
+    std::string           subscribed_topic_;
+    bool                  use_message_stamp_{true};
+    RenderStyle           render_style_{RenderStyle::Points};
+    ColorMode             color_mode_{ColorMode::Flat};
+    int                   trail_size_{1};
+    float                 min_range_filter_{0.0f};
+    float                 max_range_filter_{100.0f};
+    std::array<char, 256> topic_input_{};
+
+    mutable std::mutex scans_mutex_;   // scans_, spare_keys_
+    std::deque<Scan>   scans_;         // oldest first
+    // Scene keys of dropped scans, taken by new ones: the renderer then reuses
+    // the buffers instead of allocating some for every scan.
+    std::vector<SceneResourceId> spare_keys_;
+
+    // Settings the scans' entities were built with.
+    RenderStyle built_style_{RenderStyle::Points};
+    ColorMode   built_color_mode_{ColorMode::Flat};
 
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr                                      node_;

@@ -236,38 +236,22 @@ TfTreeSnapshot TfBuffer::snapshot() const
     return snapshot;
 }
 
-TransformResult TfBuffer::lookup_transform(const std::string& source_frame,
-                                           const std::string& target_frame,
-                                           uint64_t           lookup_time_ns) const
+template <typename Sample>
+bool TfBuffer::compose_chain_unlocked(const std::string&  source,
+                                      const std::string&  target,
+                                      const Sample&       sample,
+                                      spectra::Transform& out,
+                                      std::string&        error) const
 {
-    TransformResult result;
-
-    const std::string source = normalize_frame_id(source_frame);
-    const std::string target = normalize_frame_id(target_frame);
-    if (source.empty() || target.empty())
-    {
-        result.error = "source and target frames must be non-empty";
-        return result;
-    }
-
-    if (source == target)
-    {
-        result.ok = true;
-        result.qw = 1.0;
-        return result;
-    }
-
-    std::lock_guard<std::mutex> lock(mutex_);
-
     if (frames_.find(source) == frames_.end())
     {
-        result.error = "Unknown source frame: " + source;
-        return result;
+        error = "Unknown source frame: " + source;
+        return false;
     }
     if (frames_.find(target) == frames_.end())
     {
-        result.error = "Unknown target frame: " + target;
-        return result;
+        error = "Unknown target frame: " + target;
+        return false;
     }
 
     const auto source_chain = chain_to_root_unlocked(source);
@@ -291,8 +275,8 @@ TransformResult TfBuffer::lookup_transform(const std::string& source_frame,
 
     if (lca.empty())
     {
-        result.error = "No common ancestor between '" + source + "' and '" + target + "'";
-        return result;
+        error = "No common ancestor between '" + source + "' and '" + target + "'";
+        return false;
     }
 
     const size_t       source_lca_index = source_index[lca];
@@ -300,11 +284,11 @@ TransformResult TfBuffer::lookup_transform(const std::string& source_frame,
     for (size_t i = 0; i < source_lca_index; ++i)
     {
         const std::string& child_frame = source_chain[i];
-        const auto         sampled     = sample_edge_unlocked(child_frame, lookup_time_ns);
+        const auto         sampled     = sample(child_frame);
         if (!sampled.has_value())
         {
-            result.error = "No transform sample available for '" + child_frame + "'";
-            return result;
+            error = "No transform sample available for '" + child_frame + "'";
+            return false;
         }
         source_to_lca = source_to_lca.compose(sampled->transform.inverse());
     }
@@ -313,16 +297,99 @@ TransformResult TfBuffer::lookup_transform(const std::string& source_frame,
     for (size_t i = target_lca_index; i > 0; --i)
     {
         const std::string& child_frame = target_chain[i - 1];
-        const auto         sampled     = sample_edge_unlocked(child_frame, lookup_time_ns);
+        const auto         sampled     = sample(child_frame);
         if (!sampled.has_value())
         {
-            result.error = "No transform sample available for '" + child_frame + "'";
-            return result;
+            error = "No transform sample available for '" + child_frame + "'";
+            return false;
         }
         lca_to_target = lca_to_target.compose(sampled->transform);
     }
 
-    return to_result(source_to_lca.compose(lca_to_target));
+    out = source_to_lca.compose(lca_to_target);
+    return true;
+}
+
+TransformResult TfBuffer::lookup_transform(const std::string& source_frame,
+                                           const std::string& target_frame,
+                                           uint64_t           lookup_time_ns) const
+{
+    TransformResult result;
+
+    const std::string source = normalize_frame_id(source_frame);
+    const std::string target = normalize_frame_id(target_frame);
+    if (source.empty() || target.empty())
+    {
+        result.error = "source and target frames must be non-empty";
+        return result;
+    }
+
+    if (source == target)
+    {
+        result.ok = true;
+        result.qw = 1.0;
+        return result;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    spectra::Transform          transform;
+    if (!compose_chain_unlocked(
+            source,
+            target,
+            [&](const std::string& child) { return sample_edge_unlocked(child, lookup_time_ns); },
+            transform,
+            result.error))
+        return result;
+    return to_result(transform);
+}
+
+NearestTransform TfBuffer::lookup_nearest(const std::string& source_frame,
+                                          const std::string& target_frame,
+                                          uint64_t           lookup_time_ns) const
+{
+    NearestTransform result;
+
+    const std::string source = normalize_frame_id(source_frame);
+    const std::string target = normalize_frame_id(target_frame);
+    if (source.empty() || target.empty())
+    {
+        result.error = "source and target frames must be non-empty";
+        return result;
+    }
+    if (source == target)
+    {
+        result.ok = true;
+        return result;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto sample = [&](const std::string& child) -> std::optional<TimedTransform>
+    {
+        const auto it = history_by_child_.find(child);
+        if (it == history_by_child_.end() || it->second.empty())
+            return std::nullopt;
+
+        // Static and unstamped transforms hold for any time.
+        const auto& history = it->second;
+        const auto& newest  = history.back();
+        if (lookup_time_ns == 0 || newest.is_static || newest.stamp_ns == 0)
+            return newest;
+        if (lookup_time_ns > newest.stamp_ns)
+        {
+            result.time_error_ns = std::max(result.time_error_ns, lookup_time_ns - newest.stamp_ns);
+            result.can_improve   = true;
+            return newest;
+        }
+        if (lookup_time_ns < history.front().stamp_ns)
+        {
+            result.time_error_ns =
+                std::max(result.time_error_ns, history.front().stamp_ns - lookup_time_ns);
+            return history.front();
+        }
+        return sample_edge_unlocked(child, lookup_time_ns);
+    };
+    result.ok = compose_chain_unlocked(source, target, sample, result.transform, result.error);
+    return result;
 }
 
 bool TfBuffer::can_transform(const std::string& source_frame,

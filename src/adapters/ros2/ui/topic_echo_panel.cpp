@@ -1,6 +1,7 @@
 #include "ui/topic_echo_panel.hpp"
 #include "ui/field_drag_drop.hpp"
-#include "typesupport_compat.hpp"
+
+#include "large_message_types.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -39,6 +40,7 @@ namespace spectra::adapters::ros2
     return duration_cast<duration<double>>(steady_clock::now().time_since_epoch()).count();
 }
 
+#ifdef SPECTRA_ROS2_BAG
 namespace
 {
 
@@ -58,12 +60,14 @@ std::optional<RosMessageTypeSupport> resolve_message_typesupport(const std::stri
     {
         out.intro_lib =
             rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_introspection_cpp");
-        out.intro_ts = detail::get_message_ts_handle(type_name,
-                                                     "rosidl_typesupport_introspection_cpp",
-                                                     *out.intro_lib);
-        out.cpp_lib  = rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_cpp");
-        out.cpp_ts =
-            detail::get_message_ts_handle(type_name, "rosidl_typesupport_cpp", *out.cpp_lib);
+        out.intro_ts =
+            sub_compat::message_typesupport_handle(type_name,
+                                                   "rosidl_typesupport_introspection_cpp",
+                                                   *out.intro_lib);
+        out.cpp_lib = rclcpp::get_typesupport_library(type_name, "rosidl_typesupport_cpp");
+        out.cpp_ts  = sub_compat::message_typesupport_handle(type_name,
+                                                            "rosidl_typesupport_cpp",
+                                                            *out.cpp_lib);
     }
     catch (const std::exception&)
     {
@@ -82,21 +86,23 @@ std::optional<RosMessageTypeSupport> resolve_message_typesupport(const std::stri
 }
 
 }   // namespace
+#endif   // SPECTRA_ROS2_BAG
 
 // ---------------------------------------------------------------------------
 // Construction / Destruction
 // ---------------------------------------------------------------------------
 
-TopicEchoPanel::TopicEchoPanel(rclcpp::Node::SharedPtr node, MessageIntrospector& intr)
-    : node_(std::move(node)), intr_(intr)
+TopicEchoPanel::TopicEchoPanel(rclcpp::Node::SharedPtr node,
+                               MessageIntrospector&    intr,
+                               TopicSubscriptionHub*   hub)
+    : node_(std::move(node)), intr_(intr), hub_(hub)
 {
     ring_.reserve(max_messages_);
 }
 
 TopicEchoPanel::~TopicEchoPanel()
 {
-    std::lock_guard<std::mutex> lk(sub_mutex_);
-    subscription_.reset();
+    consumer_.detach();
 }
 
 // ---------------------------------------------------------------------------
@@ -105,30 +111,67 @@ TopicEchoPanel::~TopicEchoPanel()
 
 void TopicEchoPanel::set_topic(const std::string& topic_name, const std::string& type_name)
 {
-    std::lock_guard<std::mutex> lk(sub_mutex_);
+    if (topic_name == topic_name_ && type_name == type_name_)
+    {
+        update_subscription();
+        return;
+    }
 
-    // Unsubscribe from old topic.
-    subscription_.reset();
-    schema_.reset();
+    // Waits for a running callback, so none reads the members changed below.
+    consumer_.detach();
+    topic_name_    = topic_name;
+    type_name_     = type_name;
+    large_allowed_ = false;
+    attach_failed_ = false;
+    update_subscription();
+}
 
-    topic_name_ = topic_name;
-    type_name_  = type_name;
+void TopicEchoPanel::set_wanted(bool wanted)
+{
+    wanted_ = wanted;
+    update_subscription();
+}
 
-    if (topic_name.empty() || type_name.empty())
+void TopicEchoPanel::allow_large()
+{
+    large_allowed_ = true;
+    update_subscription();
+}
+
+bool TopicEchoPanel::waits_for_permission() const
+{
+    return ask_before_large_ && !large_allowed_ && !consumer_.valid()
+           && is_large_message_type(type_name_) && !(hub_ && hub_->has_subscription(topic_name_));
+}
+
+void TopicEchoPanel::update_subscription()
+{
+    if (!wanted_ || topic_name_.empty() || type_name_.empty())
+    {
+        consumer_.detach();
+        return;
+    }
+    if (consumer_.valid() || attach_failed_ || waits_for_permission())
         return;
 
-    // Introspect schema.
-    schema_ = intr_.introspect(type_name);
-    if (!schema_)
+    attach_failed_ = true;   // until the end of this function
+    EchoSource source;
+    source.topic  = topic_name_;
+    source.schema = intr_.introspect(type_name_);
+    if (!source.schema)
         return;
+    source.stamp_sec  = intr_.make_accessor(*source.schema, "header.stamp.sec");
+    source.stamp_nsec = intr_.make_accessor(*source.schema, "header.stamp.nanosec");
 
-    // Create generic subscription.
-    auto qos      = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort();
-    subscription_ = node_->create_generic_subscription(
-        topic_name,
-        type_name,
-        qos,
-        [this](sub_compat::SerializedMessageCallbackArg raw_msg) { on_message(raw_msg); });
+    auto callback  = [this, source](const HubMessage& msg) { on_message(source, msg); };
+    consumer_      = hub_ ? hub_->attach(topic_name_, type_name_, {}, std::move(callback))
+                          : TopicSubscription::attach_private(node_,
+                                                         topic_name_,
+                                                         type_name_,
+                                                         /*queue_depth=*/10,
+                                                              {},
+                                                         std::move(callback));
+    attach_failed_ = !consumer_.valid();
 }
 
 // ---------------------------------------------------------------------------
@@ -332,65 +375,20 @@ void TopicEchoPanel::inject_message(EchoMessage msg)
 // Message reception (executor thread)
 // ---------------------------------------------------------------------------
 
-void TopicEchoPanel::on_message(sub_compat::SerializedMessageCallbackArg raw_msg)
+void TopicEchoPanel::on_message(const EchoSource& source, const HubMessage& msg)
 {
-    if (paused_.load(std::memory_order_acquire))
+    if (paused_.load(std::memory_order_acquire) || !msg.data)
         return;
 
-    // Snapshot schema/type under sub_mutex_ to avoid TOCTOU with set_topic().
-    std::shared_ptr<const MessageSchema> schema_snap;
-    std::string                          type_snap;
-    {
-        std::lock_guard<std::mutex> lk(sub_mutex_);
-        schema_snap = schema_;
-        type_snap   = type_name_;
-    }
-    if (!schema_snap || type_snap.empty())
-        return;
-
-    const auto ts = resolve_message_typesupport(type_snap);
-    if (!ts)
-        return;
-
-    const auto* members = ts->members;
-
-    // Allocate and deserialize message.
-    std::vector<uint8_t> buf(members->size_of_);
-    members->init_function(buf.data(), rosidl_runtime_cpp::MessageInitialization::ALL);
-
-    rclcpp::SerializationBase serializer(ts->cpp_ts);
-    try
-    {
-        serializer.deserialize_message(raw_msg.get(), buf.data());
-    }
-    catch (...)
-    {
-        members->fini_function(buf.data());
-        return;
-    }
-
-    // Extract timestamp from header if present.
+    // The header stamp if the message has one, the time of arrival otherwise.
     int64_t ts_ns = 0;
+    if (source.stamp_sec.valid() && source.stamp_nsec.valid())
     {
-        const auto* hdr_fd = schema_snap->find_field("header.stamp.sec");
-        if (hdr_fd)
-        {
-            // Try to read sec + nanosec.
-            FieldAccessor acc_sec  = intr_.make_accessor(*schema_snap, "header.stamp.sec");
-            FieldAccessor acc_nsec = intr_.make_accessor(*schema_snap, "header.stamp.nanosec");
-            if (acc_sec.valid() && acc_nsec.valid())
-            {
-                const int64_t sec  = acc_sec.extract_int64(buf.data());
-                const int64_t nsec = acc_nsec.extract_int64(buf.data());
-                ts_ns              = sec * 1'000'000'000LL + nsec;
-            }
-        }
-        if (ts_ns == 0)
-        {
-            using namespace std::chrono;
-            ts_ns = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
-        }
+        ts_ns = source.stamp_sec.extract_int64(msg.data) * 1'000'000'000LL
+                + source.stamp_nsec.extract_int64(msg.data);
     }
+    if (ts_ns == 0)
+        ts_ns = msg.receive_ns;
 
     uint64_t seq = 0;
     {
@@ -398,8 +396,7 @@ void TopicEchoPanel::on_message(sub_compat::SerializedMessageCallbackArg raw_msg
         seq = next_seq_++;
     }
 
-    EchoMessage msg = build_echo_message(buf.data(), *schema_snap, seq, ts_ns, wall_time_s_now());
-    members->fini_function(buf.data());
+    EchoMessage echo = build_echo_message(msg.data, *source.schema, seq, ts_ns, wall_time_s_now());
 
     {
         std::lock_guard<std::mutex> lk(ring_mutex_);
@@ -407,17 +404,14 @@ void TopicEchoPanel::on_message(sub_compat::SerializedMessageCallbackArg raw_msg
         {
             ring_.erase(ring_.begin());
         }
-        ring_.push_back(std::move(msg));
+        ring_.push_back(std::move(echo));
     }
 
     total_received_.fetch_add(1, std::memory_order_relaxed);
 
     // Notify external listeners (e.g. topic stats) about the received message.
     if (message_cb_)
-    {
-        const size_t msg_bytes = raw_msg ? raw_msg->size() : members->size_of_;
-        message_cb_(topic_name_, msg_bytes);
-    }
+        message_cb_(source.topic, msg.bytes());
 }
 
 // ---------------------------------------------------------------------------
@@ -956,6 +950,7 @@ void TopicEchoPanel::draw(bool* p_open)
         return;
     }
 
+    note_shown();
     draw_controls();
     draw_view_mode_bar();
 
@@ -975,6 +970,16 @@ void TopicEchoPanel::draw(bool* p_open)
     {
         std::lock_guard<std::mutex> lk(ring_mutex_);
         snap = ring_;
+    }
+
+    if (waits_for_permission())
+    {
+        ImGui::TextWrapped("%s messages are large. They are received only if you ask for them.",
+                           type_name_.c_str());
+        if (ImGui::Button("Receive messages"))
+            allow_large();
+        spectra::ui::shell::end_panel();
+        return;
     }
 
     if (snap.empty())

@@ -2,13 +2,17 @@
 //
 // Modes:
 //   1. Offline: load a .ulg file, browse topics, plot fields
-//   2. Real-time: connect via MAVLink UDP, live telemetry plotting
+//   2. Real-time: connect via MAVLink (UDP, TCP, serial), live telemetry plotting
 //
 // CLI:
 //   --ulog FILE       open a ULog file on launch
-//   --host HOST       MAVLink UDP host (default 127.0.0.1)
-//   --port PORT       MAVLink UDP port (default 14540)
+//   --port PORT       MAVLink UDP listen port (default 14540)
 //   --connect         auto-connect to MAVLink on launch
+//   --link LINK       connect to udp://:PORT, udpout://HOST:PORT, tcp://HOST:PORT or
+//                     serial://DEVICE:BAUD on launch
+//   --heartbeat       send a ground station heartbeat (off by default)
+//   --no-heartbeat    do not send it, whatever the last session did
+//   --no-rate-requests  do not offer message rate requests
 //   --window-s SEC    real-time time window (default 30)
 //   --export-csv OUT  write fields of the log to a CSV file and exit (no window):
 //                     --topics topic.field ... [--t0 S] [--t1 S] [--resample HZ] [--boot-time]
@@ -16,6 +20,7 @@
 // Examples:
 //   spectra-px4 flight.ulg                    # open log file
 //   spectra-px4 --connect --port 14540        # live SITL inspection
+//   spectra-px4 --link serial:///dev/ttyACM0:115200
 //   spectra-px4 --ulog log.ulg --connect      # both modes simultaneously
 //   spectra-px4 --export-csv att.csv --topics vehicle_attitude.q[0] --resample 50 log.ulg
 

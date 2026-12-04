@@ -508,6 +508,36 @@ TEST(Px4SessionShellTest, UnknownVersionLoadsNothingAndReportsIt)
     EXPECT_TRUE(shell.capture_session().groups.empty());
 }
 
+TEST(Px4SessionShellTest, LinkAndSendSwitchesComeBackUnlessGivenOnTheCommandLine)
+{
+    TempDir dir("link");
+    auto    cfg = make_config(dir);
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        shell.live_panel()->set_link_text("udp://127.0.0.1:0");
+        shell.live_panel()->request_connect();
+        ASSERT_TRUE(shell.bridge().is_connected());
+        shell.bridge().set_send_heartbeat(true);
+        shell.bridge().set_rate_requests_allowed(false);
+        EXPECT_EQ(shell.capture_session().link, "udp://127.0.0.1:0");
+        shell.shutdown();
+    }
+    {
+        Px4AppShell shell(cfg);
+        ASSERT_TRUE(shell.init());
+        EXPECT_FALSE(shell.bridge().is_active());   // shown, not connected
+        EXPECT_EQ(shell.live_panel()->link_text(), "udp://127.0.0.1:0");
+        EXPECT_TRUE(shell.bridge().send_heartbeat());
+        EXPECT_FALSE(shell.bridge().rate_requests_allowed());
+    }
+    std::string error;
+    cfg.link = parse_mavlink_endpoint("tcp://127.0.0.1:5760", error);
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(shell.live_panel()->link_text(), "tcp://127.0.0.1:5760");
+}
+
 TEST(Px4SessionShellTest, SessionHistoryWindowAppliesUnlessGivenOnTheCommandLine)
 {
     TempDir dir("window");

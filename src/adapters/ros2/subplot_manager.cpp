@@ -263,17 +263,6 @@ void SubplotManager::detach_external_figure()
     if (owned_figure_)
         return;
 
-    // Deactivate every context first: extra series can share the primary
-    // subscriber, which is stopped before they are visited.
-    for (auto& se : slots_)
-    {
-        for (auto& es : se.extra_series)
-        {
-            if (es->direct_ctx)
-                es->direct_ctx->active.store(false, std::memory_order_release);
-        }
-    }
-
     for (auto& se : slots_)
     {
         if (se.direct_ctx)
@@ -501,46 +490,20 @@ bool SubplotManager::start_live_extra(SlotEntry& se, SeriesEntry& entry, size_t 
     if (!live_enabled())
         return true;
 
-    // Reuse the primary subscription when the topic and type match so we
-    // deserialize each message only once.
-    GenericSubscriber* shared = nullptr;
-    if (se.subscriber && se.subscriber->is_running() && se.topic == entry.topic
-        && se.type_name == entry.type_name)
-    {
-        shared = se.subscriber.get();
-    }
+    auto      sub = std::make_unique<GenericSubscriber>(*bridge_.hub(),
+                                                   entry.topic,
+                                                   entry.type_name,
+                                                   intr_,
+                                                   buffer_depth);
+    const int eid = sub->add_field(entry.field_path);
+    if (eid < 0)
+        return false;
+    sub->set_field_time_source(eid, se.time_source);
 
-    int eid = -1;
-    if (shared)
-    {
-        eid = shared->add_field(entry.field_path);
-        if (eid < 0)
-            return false;
-        shared->set_field_time_source(eid, se.time_source);
-    }
-    else
-    {
-        auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
-                                                       entry.topic,
-                                                       entry.type_name,
-                                                       intr_,
-                                                       buffer_depth);
-        eid      = sub->add_field(entry.field_path);
-        if (eid < 0)
-            return false;
-        sub->set_field_time_source(eid, se.time_source);
-        if (!sub->start())
-            return false;
-        entry.subscriber      = std::move(sub);
-        entry.owns_subscriber = true;
-        entry.drain_buf.reserve(std::min(buffer_depth, MAX_DRAIN_PER_POLL));
-    }
-
-    // Enable thread-safe series + direct-write callback.
+    // Thread-safe series + direct-write callback.
     entry.series->set_thread_safe(true);
-    entry.direct_ctx      = std::make_unique<DirectWriteContext>();
-    entry.extractor_id    = eid;
-    entry.owns_subscriber = (shared == nullptr);
+    entry.direct_ctx   = std::make_unique<DirectWriteContext>();
+    entry.extractor_id = eid;
 
     auto*      ctx     = entry.direct_ctx.get();
     auto*      origin  = &shared_time_origin_;
@@ -549,34 +512,40 @@ bool SubplotManager::start_live_extra(SlotEntry& se, SeriesEntry& entry, size_t 
     auto*      data_cb = &on_data_cb_;
     const int  slot_id = se.slot;
     const auto xf      = entry.transform;
-    const auto cb = [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
-    {
-        if (!ctx->active.load(std::memory_order_acquire))
-            return;
-        if (!*has_o)
+    sub->set_field_callback(
+        eid,
+        [ctx, origin, has_o, series, xf, data_cb, slot_id](double t_sec, double val)
         {
-            *origin = t_sec;
-            *has_o  = true;
-        }
-        const double t_rel = t_sec - *origin;
-        xf->append(*series, static_cast<float>(t_rel), val);
-        ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
+            if (!ctx->active.load(std::memory_order_acquire))
+                return;
+            if (!*has_o)
+            {
+                *origin = t_sec;
+                *has_o  = true;
+            }
+            const double t_rel = t_sec - *origin;
+            xf->append(*series, static_cast<float>(t_rel), val);
+            ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
 
-        if (*data_cb)
-            (*data_cb)(slot_id, t_sec, val);
-    };
+            if (*data_cb)
+                (*data_cb)(slot_id, t_sec, val);
+        });
 
-    if (shared)
-        shared->set_field_callback(eid, cb);
-    else
-        entry.subscriber->set_field_callback(eid, cb);
+    // Started last: the hub may deliver the kept message of a latched topic at once.
+    if (!sub->start())
+    {
+        entry.direct_ctx.reset();
+        entry.extractor_id = -1;
+        entry.series->set_thread_safe(false);
+        return false;
+    }
+    entry.subscriber = std::move(sub);
     return true;
 }
 
 void SubplotManager::stop_live_subscriptions(SlotEntry& se)
 {
-    // Silence every executor-thread callback first: extra series can share the
-    // primary subscriber, which is stopped before they are visited.
+    // Silence every executor-thread callback first, then stop them one by one.
     for (auto& es : se.extra_series)
     {
         if (es->direct_ctx)
@@ -612,8 +581,7 @@ void SubplotManager::stop_live_subscriptions(SlotEntry& se)
     for (auto& es : se.extra_series)
     {
         es->direct_ctx.reset();
-        es->extractor_id    = -1;
-        es->owns_subscriber = true;
+        es->extractor_id = -1;
         if (es->series)
             es->series->set_thread_safe(false);
     }
@@ -628,7 +596,6 @@ void SubplotManager::restart_live_subscriptions(SlotEntry& se)
         if (se.axis_mode == AxisMode::TimeSeries && se.y_field_path.empty())
             se.y_field_path = se.field_path;
 
-        // The primary series first: extra series on the same topic share it.
         std::string error;
         rebuild_primary_slot_subscription(se, se.buffer_depth, &error);
     }
@@ -854,7 +821,7 @@ bool SubplotManager::start_expression_inputs(SlotEntry&   se,
             src             = &rt.sources.back();
             src->topic      = in.topic;
             src->type_name  = type;
-            src->subscriber = std::make_unique<GenericSubscriber>(bridge_.node(),
+            src->subscriber = std::make_unique<GenericSubscriber>(*bridge_.hub(),
                                                                   in.topic,
                                                                   type,
                                                                   intr_,
@@ -1119,8 +1086,7 @@ bool SubplotManager::remove_plot(int slot)
     if (!se.active() || (se.topic.empty() && se.extra_series.empty()))
         return false;
 
-    // Stop every producer before releasing contexts or series.  The primary
-    // subscriber also feeds the extra series that share its topic.
+    // Stop every producer before releasing contexts or series.
     if (se.subscriber)
     {
         se.subscriber->stop();
@@ -1189,14 +1155,10 @@ bool SubplotManager::remove_series_from_slot(int                slot,
                 (*it)->direct_ctx->active.store(false, std::memory_order_release);
             if ((*it)->expression)
                 stop_expression_inputs(**it);
-            if ((*it)->owns_subscriber && (*it)->subscriber)
+            if ((*it)->subscriber)
             {
                 (*it)->subscriber->stop();
                 (*it)->subscriber.reset();
-            }
-            else if (!(*it)->owns_subscriber && se.subscriber && (*it)->extractor_id >= 0)
-            {
-                se.subscriber->remove_field((*it)->extractor_id);
             }
             // Remove the LineSeries from axes.
             const auto& all_series = se.axes->series();
@@ -1266,12 +1228,12 @@ bool SubplotManager::remove_series_from_slot(int                slot,
         if (first_field != se.extra_series.begin())
             std::rotate(se.extra_series.begin(), first_field, first_field + 1);
 
-        // Promote first extra to primary.  remove_field() waits for an in-flight
-        // callback, so the series can be released afterwards.
+        // Promote first extra to primary.  stop() waits for an in-flight callback, so
+        // the series can be released afterwards.
         if (se.direct_ctx)
             se.direct_ctx->active.store(false, std::memory_order_release);
-        if (se.subscriber && se.extractor_id >= 0)
-            se.subscriber->remove_field(se.extractor_id);
+        if (se.subscriber)
+            se.subscriber->stop();
 
         // Remove the primary LineSeries from axes.
         const auto& all_series = se.axes->series();
@@ -1284,13 +1246,12 @@ bool SubplotManager::remove_series_from_slot(int                slot,
             }
         }
 
-        auto& first   = se.extra_series.front();
-        se.topic      = first->topic;
-        se.field_path = first->field_path;
-        se.type_name  = first->type_name;
-        se.series     = first->series;
-        if (first->owns_subscriber)
-            se.subscriber = std::move(first->subscriber);
+        auto& first         = se.extra_series.front();
+        se.topic            = first->topic;
+        se.field_path       = first->field_path;
+        se.type_name        = first->type_name;
+        se.series           = first->series;
+        se.subscriber       = std::move(first->subscriber);
         se.extractor_id     = first->extractor_id;
         se.x_extractor_id   = -1;
         se.y_extractor_id   = first->extractor_id;
@@ -2043,10 +2004,8 @@ void SubplotManager::set_slot_time_source(int slot, TimeSource source)
             }
             continue;
         }
-        // An extra series on the primary topic shares the primary subscriber.
-        GenericSubscriber* sub = es->subscriber ? es->subscriber.get() : se->subscriber.get();
-        if (sub)
-            sub->set_field_time_source(es->extractor_id, source);
+        if (es->subscriber)
+            es->subscriber->set_field_time_source(es->extractor_id, source);
     }
 
     // A bag plot is reloaded: its X values were placed by the old source.
@@ -2645,7 +2604,7 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
 
     if (live_enabled())
     {
-        auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
+        auto sub = std::make_unique<GenericSubscriber>(*bridge_.hub(),
                                                        se.topic,
                                                        se.type_name,
                                                        intr_,
@@ -2716,8 +2675,15 @@ bool SubplotManager::rebuild_primary_slot_subscription(SlotEntry&   se,
             disable_thread_safe = true;
         }
 
+        // Both subscribers share the hub's subscription, so the old one is silenced
+        // before the new one starts (or a message would be plotted twice) and is let
+        // go only afterwards (or the subscription would be made again).
+        if (se.direct_ctx)
+            se.direct_ctx->active.store(false, std::memory_order_release);
         if (!sub->start())
         {
+            if (se.direct_ctx)
+                se.direct_ctx->active.store(true, std::memory_order_release);
             if (error_out)
                 *error_out = "Failed to rebuild the live subscription for this slot.";
             return false;

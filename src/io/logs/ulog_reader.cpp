@@ -40,6 +40,19 @@ static constexpr uint8_t MSG_FLAG_BITS      = 'B';
 // Message header: 2-byte size + 1-byte type.
 static constexpr size_t MSG_HEADER_SIZE = 3;
 
+// Content of every sync record; the place to resume after damage.
+static constexpr uint8_t k_sync_magic[] = {0x2F, 0x73, 0x13, 0x20, 0x25, 0x0C, 0xBB, 0x12};
+
+// Flag Bits: the only incompatible feature defined so far.
+static constexpr uint8_t INCOMPAT_DATA_APPENDED = 0x01;
+
+// Strong records that must follow each other before bytes after a damaged
+// block are trusted again.
+static constexpr int RESYNC_CHAIN = 3;
+
+// Longest run of Weak records framed() looks through in one go.
+static constexpr int WEAK_CHAIN = 64;
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -154,6 +167,23 @@ ULogFieldType parse_ulog_type(const std::string& type_str, int& array_size)
 
     // Anything else is a nested type reference.
     return ULogFieldType::Nested;
+}
+
+// ---------------------------------------------------------------------------
+// ULogMetadata
+// ---------------------------------------------------------------------------
+
+std::string ULogMetadata::damage_summary() const
+{
+    std::string text;
+    if (corrupt_bytes > 0)
+        text = "This log is damaged: " + std::to_string(corrupt_bytes) + " bytes in "
+               + std::to_string(corrupt_blocks) + (corrupt_blocks == 1 ? " place" : " places")
+               + " could not be read and were skipped";
+    if (appended_offsets_invalid)
+        text += text.empty() ? "This log is damaged: the data appended to it is missing"
+                             : "; the data appended to it is missing";
+    return text;
 }
 
 // ---------------------------------------------------------------------------
@@ -454,9 +484,30 @@ bool ULogReader::open_impl(const std::string& file_path)
     for (auto& [name, fmt] : formats_)
         resolve_field_offsets(fmt);
 
-    // Parse data section.
-    if (!parse_data_section(file_data, file_size, data_offset))
+    // Parse the data section, then the sections appended to the log.  The
+    // last record before an appended section may be cut short, so each section
+    // is parsed on its own.
+    std::vector<uint64_t> offsets;
+    for (uint64_t at : metadata_.appended_offsets)
+    {
+        if (at >= file_size || at < data_offset || (!offsets.empty() && at <= offsets.back()))
+            metadata_.appended_offsets_invalid = true;
+        else
+            offsets.push_back(at);
+    }
+    metadata_.appended_offsets = std::move(offsets);
+
+    size_t begin = data_offset;
+    for (uint64_t at : metadata_.appended_offsets)
+    {
+        if (!parse_data_section(file_data, static_cast<size_t>(at), begin))
+            return false;
+        begin = static_cast<size_t>(at);
+    }
+    if (!parse_data_section(file_data, file_size, begin))
         return false;
+    if (progress_)
+        progress_->store(file_size, std::memory_order_relaxed);
 
     // Compute metadata summary.
     metadata_.message_count = 0;
@@ -522,6 +573,7 @@ void ULogReader::close()
     log_messages_.clear();
     parameter_defaults_.clear();
     last_data_timestamp_us_ = 0;
+    framed_until_           = 0;
     open_                   = false;
     last_error_.clear();
     ++generation_;
@@ -667,128 +719,371 @@ bool ULogReader::parse_header(const uint8_t* data, size_t size)
 }
 
 // ---------------------------------------------------------------------------
+// parse_flag_bits ('B')
+// ---------------------------------------------------------------------------
+
+bool ULogReader::parse_flag_bits(const uint8_t* payload, uint16_t len)
+{
+    // compat_flags (8) + incompat_flags (8) + appended_offsets (3 x uint64);
+    // later versions of the format may add fields after these.
+    if (len < 40)
+        return true;
+
+    std::memcpy(metadata_.compat_flags.data(), payload, 8);
+    std::memcpy(metadata_.incompat_flags.data(), payload + 8, 8);
+
+    auto unknown = metadata_.incompat_flags;
+    unknown[0]   = static_cast<uint8_t>(unknown[0] & ~INCOMPAT_DATA_APPENDED);
+    if (std::any_of(unknown.begin(), unknown.end(), [](uint8_t b) { return b != 0; }))
+    {
+        static constexpr char k_hex[] = "0123456789abcdef";
+        std::string           hex;
+        for (uint8_t b : metadata_.incompat_flags)
+        {
+            hex += k_hex[b >> 4];
+            hex += k_hex[b & 0x0F];
+        }
+        last_error_ = "ULogReader: this log uses ULog features Spectra does not support "
+                      "(incompatible flag bits "
+                      + hex + ")";
+        return false;
+    }
+
+    if (metadata_.incompat_flags[0] & INCOMPAT_DATA_APPENDED)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            const uint64_t at = read_u64(payload + 16 + 8 * i);
+            if (at != 0)
+                metadata_.appended_offsets.push_back(at);
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Record framing
+// ---------------------------------------------------------------------------
+
+static bool is_name_char(uint8_t c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+           || c == '-' || c == '/';
+}
+
+// "type name" or "type[len] name", the key of I, M, P and Q records.
+static bool is_typed_key(const uint8_t* p, size_t len)
+{
+    size_t i = 0;
+    while (i < len && (is_name_char(p[i]) || p[i] == '[' || p[i] == ']'))
+        ++i;
+    if (i == 0 || i + 1 >= len || p[i] != ' ')
+        return false;
+    for (++i; i < len; ++i)
+        if (!is_name_char(p[i]) && p[i] != '[' && p[i] != ']')
+            return false;
+    return true;
+}
+
+static bool is_known_type(uint8_t type)
+{
+    switch (type)
+    {
+        case MSG_FORMAT:
+        case MSG_DATA:
+        case MSG_INFO:
+        case MSG_INFO_MULTIPLE:
+        case MSG_PARAMETER:
+        case MSG_PARAMETER_DEF:
+        case MSG_ADD_LOGGED_MSG:
+        case MSG_REMOVE_LOGGED:
+        case MSG_SYNC:
+        case MSG_DROPOUT:
+        case MSG_LOGGING:
+        case MSG_LOGGING_TAGGED:
+        case MSG_FLAG_BITS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Text of a log message: no control characters, except line ends, tabs, colour
+// codes and zeros at the end.
+static bool is_message_text(const uint8_t* p, size_t len)
+{
+    while (len > 0 && p[len - 1] == 0)
+        --len;
+    return std::all_of(
+        p,
+        p + len,
+        [](uint8_t c)
+        { return (c >= 0x20 && c != 0x7F) || c == '\n' || c == '\r' || c == '\t' || c == 0x1B; });
+}
+
+// Every byte of a format definition ("name:type field;...").
+static bool is_format_text(const uint8_t* p, size_t len)
+{
+    return std::all_of(
+        p,
+        p + len,
+        [](uint8_t c)
+        { return is_name_char(c) || c == ':' || c == ';' || c == ' ' || c == '[' || c == ']'; });
+}
+
+// True when a record header with `avail` bytes of its body behind it can be all
+// that is left of the last record of a log.  With more than that its type's own
+// rules would have recognised it.
+static bool is_cut_record(uint8_t type, size_t avail)
+{
+    constexpr size_t longest_key = 2 + 255;
+    return is_known_type(type) && avail < (type == MSG_DATA ? 2 : longest_key);
+}
+
+ULogReader::Framing ULogReader::classify_record(const uint8_t* data,
+                                                size_t         offset,
+                                                size_t         limit) const
+{
+    const size_t   size  = read_u16(data + offset);
+    const uint8_t  type  = data[offset + 2];
+    const uint8_t* body  = data + offset + MSG_HEADER_SIZE;
+    const size_t   avail = std::min(size, limit - offset - MSG_HEADER_SIZE);
+
+    auto strong_if = [](bool ok) { return ok ? Framing::Strong : Framing::Weak; };
+    // Key of `key_len` bytes whose length byte is at `at`.
+    auto typed_key = [&](size_t at)
+    {
+        if (avail <= at)
+            return false;
+        const size_t key_len = body[at];
+        return at + 1 + key_len <= avail && is_typed_key(body + at + 1, key_len);
+    };
+
+    switch (type)
+    {
+        case MSG_DATA:
+        {
+            if (avail < 2)
+                return Framing::Weak;
+            const uint16_t        id = read_u16(body);
+            const ULogTimeSeries* ts = id < by_msg_id_.size() ? by_msg_id_[id] : nullptr;
+            if (!ts || !ts->format || ts->format->byte_size == 0)
+                return Framing::Weak;
+            return strong_if(size - 2 <= ts->format->byte_size
+                             && size - 2 >= ts->format->min_byte_size);
+        }
+        case MSG_SYNC:
+            return strong_if(size == sizeof(k_sync_magic) && avail == size
+                             && std::memcmp(body, k_sync_magic, sizeof(k_sync_magic)) == 0);
+        case MSG_DROPOUT:
+        case MSG_REMOVE_LOGGED:
+            return strong_if(size == 2);
+        case MSG_LOGGING:
+            return strong_if(size >= 9 && avail >= 9 && body[0] >= '0' && body[0] <= '7'
+                             && is_message_text(body + 9, avail - 9));
+        case MSG_LOGGING_TAGGED:
+            return strong_if(size >= 11 && avail >= 11 && body[0] >= '0' && body[0] <= '7'
+                             && is_message_text(body + 11, avail - 11));
+        case MSG_INFO:
+        case MSG_PARAMETER:
+            return strong_if(typed_key(0));
+        case MSG_INFO_MULTIPLE:
+        case MSG_PARAMETER_DEF:
+            return strong_if(typed_key(1));
+        case MSG_FLAG_BITS:
+            return strong_if(size >= 40 && offset == k_header_size);
+        case MSG_FORMAT:
+        {
+            size_t i = 0;
+            while (i < avail && is_name_char(body[i]))
+                ++i;
+            return strong_if(i > 0 && i < avail && body[i] == ':' && is_format_text(body, avail));
+        }
+        case MSG_ADD_LOGGED_MSG:
+        {
+            if (size < 4 || size > 3 + 255 || avail != size)
+                return Framing::Weak;
+            std::string name(reinterpret_cast<const char*>(body + 3), size - 3);
+            while (!name.empty() && name.back() == '\0')
+                name.pop_back();
+            return strong_if(formats_.contains(name));
+        }
+        default:
+            // Record types added later must be skipped, not rejected.
+            return (type >= 'A' && type <= 'Z') || (type >= 'a' && type <= 'z')
+                           || (type >= '0' && type <= '9')
+                       ? Framing::Weak
+                       : Framing::Bad;
+    }
+}
+
+bool ULogReader::framed(const uint8_t* data, size_t offset, size_t limit)
+{
+    if (offset <= framed_until_)
+        return true;
+
+    size_t at = offset;
+    for (int i = 0; i < WEAK_CHAIN; ++i)
+    {
+        if (at + MSG_HEADER_SIZE > limit)
+            break;
+        const Framing f = classify_record(data, at, limit);
+        if (f == Framing::Bad)
+            return false;
+        if (f == Framing::Strong)
+            break;
+        const size_t end = at + MSG_HEADER_SIZE + read_u16(data + at);
+        if (end > limit)
+        {
+            if (!is_cut_record(data[at + 2], limit - at - MSG_HEADER_SIZE))
+                return false;
+            break;   // the log ends inside this record
+        }
+        at = end;
+    }
+    framed_until_ = at;
+    return true;
+}
+
+size_t ULogReader::find_next_record(const uint8_t* data, size_t from, size_t limit) const
+{
+    auto chain_at = [&](size_t at)
+    {
+        for (int i = 0; i < RESYNC_CHAIN; ++i)
+        {
+            if (at + MSG_HEADER_SIZE > limit)
+                return i > 0;
+            if (classify_record(data, at, limit) != Framing::Strong)
+                return false;
+            if (data[at + 2] == MSG_SYNC)
+                return true;   // the magic is proof enough
+            const size_t end = at + MSG_HEADER_SIZE + read_u16(data + at);
+            if (end > limit)
+                return i > 0;
+            at = end;
+        }
+        return true;
+    };
+
+    for (size_t at = from; at + MSG_HEADER_SIZE <= limit; ++at)
+    {
+        if ((at & 0xFFFFF) == 0 && cancel_ && cancel_->load(std::memory_order_relaxed))
+            return limit;   // the caller notices
+
+        // A sync magic whose record header is damaged: resume behind it.
+        if (data[at] == k_sync_magic[0] && at + sizeof(k_sync_magic) <= limit
+            && std::memcmp(data + at, k_sync_magic, sizeof(k_sync_magic)) == 0)
+        {
+            const size_t next = at + sizeof(k_sync_magic);
+            if (next + MSG_HEADER_SIZE > limit
+                || classify_record(data, next, limit) != Framing::Bad)
+                return next;
+        }
+
+        if (is_known_type(data[at + 2]) && chain_at(at))
+            return at;
+    }
+    return limit;
+}
+
+size_t ULogReader::skip_damage(const uint8_t* data, size_t offset, size_t limit)
+{
+    const size_t next = find_next_record(data, offset + 1, limit);
+
+    // A last record that is fine except that the log stops inside it.
+    if (next >= limit && offset + MSG_HEADER_SIZE <= limit && is_known_type(data[offset + 2])
+        && offset + MSG_HEADER_SIZE + read_u16(data + offset) > limit)
+    {
+        metadata_.truncated_bytes += limit - offset;
+        return limit;
+    }
+
+    metadata_.corrupt_bytes += next - offset;
+    ++metadata_.corrupt_blocks;
+    framed_until_ = 0;
+    return next;
+}
+
+bool ULogReader::cancelled()
+{
+    if (!cancel_ || !cancel_->load(std::memory_order_relaxed))
+        return false;
+    last_error_ = "ULogReader: cancelled";
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // parse_definitions
 // ---------------------------------------------------------------------------
 
 bool ULogReader::parse_definitions(const uint8_t* data, size_t size, size_t& offset)
 {
-    // The definitions section contains FLAG_BITS, FORMAT, INFO, INFO_MULTIPLE,
-    // and PARAMETER messages.  It ends when we hit a DATA, ADD_LOGGED_MSG,
-    // or any other data-section message type.
-    while (offset + MSG_HEADER_SIZE <= size)
+    // Flag bits come first, at a fixed place.  They decide whether the rest can
+    // be read at all.
+    if (offset + MSG_HEADER_SIZE <= size && data[offset + 2] == MSG_FLAG_BITS)
     {
-        uint16_t msg_size = read_u16(data + offset);
-        uint8_t  msg_type = data[offset + 2];
-
-        if (offset + MSG_HEADER_SIZE + msg_size > size)
-        {
-            last_error_ = "ULogReader: truncated message in definitions section";
+        const uint16_t len = read_u16(data + offset);
+        if (offset + MSG_HEADER_SIZE + len <= size
+            && !parse_flag_bits(data + offset + MSG_HEADER_SIZE, len))
             return false;
-        }
-
-        const uint8_t* payload = data + offset + MSG_HEADER_SIZE;
-
-        switch (msg_type)
-        {
-            case MSG_FLAG_BITS:
-                // Skip flag bits for now (v2 feature).
-                break;
-
-            case MSG_FORMAT:
-                if (!parse_format_message(payload, msg_size))
-                    return false;
-                break;
-
-            case MSG_INFO:
-                if (!parse_info_message(payload, msg_size))
-                    return false;
-                break;
-
-            case MSG_INFO_MULTIPLE:
-                if (!parse_multi_info_message(payload, msg_size))
-                    return false;
-                break;
-
-            case MSG_PARAMETER:
-                if (!parse_parameter_message(payload, msg_size, true))
-                    return false;
-                break;
-
-            case MSG_PARAMETER_DEF:
-                parse_parameter_default_message(payload, msg_size);
-                break;
-
-            default:
-                // Non-definition message — data section starts here.
-                return true;
-        }
-
-        offset += MSG_HEADER_SIZE + msg_size;
     }
 
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// parse_data_section
-// ---------------------------------------------------------------------------
-
-bool ULogReader::parse_data_section(const uint8_t* data, size_t size, size_t offset)
-{
+    // The definitions section contains FLAG_BITS, FORMAT, INFO, INFO_MULTIPLE,
+    // PARAMETER and PARAMETER_DEFAULT records.  It ends at the first record
+    // that belongs to the data section.
     while (offset + MSG_HEADER_SIZE <= size)
     {
-        if (cancel_ && cancel_->load(std::memory_order_relaxed))
-        {
-            last_error_ = "ULogReader: cancelled";
+        if (cancelled())
             return false;
+
+        const uint16_t msg_size = read_u16(data + offset);
+        const uint8_t  msg_type = data[offset + 2];
+        const uint8_t* payload  = data + offset + MSG_HEADER_SIZE;
+        const size_t   end      = offset + MSG_HEADER_SIZE + msg_size;
+
+        const bool good = framed(data, offset, size);
+        if (good)
+        {
+            switch (msg_type)
+            {
+                case MSG_ADD_LOGGED_MSG:
+                case MSG_REMOVE_LOGGED:
+                case MSG_DATA:
+                case MSG_LOGGING:
+                case MSG_LOGGING_TAGGED:
+                case MSG_SYNC:
+                case MSG_DROPOUT:
+                    return true;
+                default:
+                    break;
+            }
         }
-        if (progress_)
-            progress_->store(offset, std::memory_order_relaxed);
 
-        uint16_t msg_size = read_u16(data + offset);
-        uint8_t  msg_type = data[offset + 2];
+        // What follows a format can depend on it, so a format that is sound by
+        // itself is read before looking ahead.
+        const bool proven = good && msg_type == MSG_FORMAT && end <= size
+                            && classify_record(data, offset, size) == Framing::Strong;
 
-        if (offset + MSG_HEADER_SIZE + msg_size > size)
-            break;   // truncated message at EOF is tolerated
-
-        const uint8_t* payload = data + offset + MSG_HEADER_SIZE;
+        if (!good || end > size || (!proven && !framed(data, end, size)))
+        {
+            const uint64_t truncated = metadata_.truncated_bytes;
+            offset                   = skip_damage(data, offset, size);
+            if (metadata_.truncated_bytes != truncated)
+            {
+                last_error_ = "ULogReader: the log ends inside its definitions section";
+                return false;
+            }
+            continue;
+        }
 
         switch (msg_type)
         {
-            case MSG_ADD_LOGGED_MSG:
-                parse_subscription_message(payload, msg_size);
-                break;
-
-            case MSG_REMOVE_LOGGED:
-                parse_unsubscription_message(payload, msg_size);
-                break;
-
-            case MSG_DATA:
-                parse_data_message(payload, msg_size);
-                break;
-
-            case MSG_LOGGING:
-                parse_logging_message(payload, msg_size);
-                break;
-
-            case MSG_LOGGING_TAGGED:
-                parse_logging_tagged_message(payload, msg_size);
-                break;
-
-            case MSG_PARAMETER_DEF:
-                parse_parameter_default_message(payload, msg_size);
-                break;
-
-            case MSG_DROPOUT:
-                parse_dropout_message(payload, msg_size);
-                break;
-
-            case MSG_SYNC:
-                parse_sync_message(payload, msg_size);
-                break;
-
-            case MSG_PARAMETER:
-                parse_parameter_message(payload, msg_size, false);
+            case MSG_FORMAT:
+                if (!parse_format_message(payload, msg_size))
+                {
+                    metadata_.corrupt_bytes += MSG_HEADER_SIZE + msg_size;
+                    ++metadata_.corrupt_blocks;
+                }
                 break;
 
             case MSG_INFO:
@@ -799,17 +1094,119 @@ bool ULogReader::parse_data_section(const uint8_t* data, size_t size, size_t off
                 parse_multi_info_message(payload, msg_size);
                 break;
 
-            default:
-                // Unknown message type — skip.
+            case MSG_PARAMETER:
+                parse_parameter_message(payload, msg_size, true);
                 break;
+
+            case MSG_PARAMETER_DEF:
+                parse_parameter_default_message(payload, msg_size);
+                break;
+
+            default:
+                break;   // flag bits (read above) or a record type added later
         }
 
-        offset += MSG_HEADER_SIZE + msg_size;
+        offset = end;
     }
 
-    if (progress_)
-        progress_->store(size, std::memory_order_relaxed);
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// parse_data_section
+// ---------------------------------------------------------------------------
+
+bool ULogReader::parse_data_section(const uint8_t* data, size_t limit, size_t offset)
+{
+    framed_until_ = 0;
+    while (offset + MSG_HEADER_SIZE <= limit)
+    {
+        if (cancelled())
+            return false;
+        if (progress_)
+            progress_->store(offset, std::memory_order_relaxed);
+
+        const uint16_t msg_size = read_u16(data + offset);
+        const uint8_t  msg_type = data[offset + 2];
+        const uint8_t* payload  = data + offset + MSG_HEADER_SIZE;
+        const size_t   end      = offset + MSG_HEADER_SIZE + msg_size;
+
+        if (end > limit || !framed(data, offset, limit))
+        {
+            offset = skip_damage(data, offset, limit);
+            continue;
+        }
+
+        // These carry their own proof, and a subscription decides how the data
+        // records behind it look: handle them before looking ahead.
+        const bool proven = (msg_type == MSG_SYNC || msg_type == MSG_ADD_LOGGED_MSG)
+                            && classify_record(data, offset, limit) == Framing::Strong;
+
+        // Nothing sensible behind this record: part of it is probably missing
+        // or overwritten, so its content cannot be trusted either.
+        if (!proven && !framed(data, end, limit))
+        {
+            offset = skip_damage(data, offset, limit);
+            continue;
+        }
+
+        dispatch_data_record(msg_type, payload, msg_size);
+        offset = end;
+    }
+
+    if (offset < limit)
+        metadata_.truncated_bytes += limit - offset;   // not even a whole header
+    return true;
+}
+
+void ULogReader::dispatch_data_record(uint8_t type, const uint8_t* payload, uint16_t len)
+{
+    switch (type)
+    {
+        case MSG_ADD_LOGGED_MSG:
+            parse_subscription_message(payload, len);
+            break;
+
+        case MSG_REMOVE_LOGGED:
+            parse_unsubscription_message(payload, len);
+            break;
+
+        case MSG_DATA:
+            parse_data_message(payload, len);
+            break;
+
+        case MSG_LOGGING:
+            parse_logging_message(payload, len);
+            break;
+
+        case MSG_LOGGING_TAGGED:
+            parse_logging_tagged_message(payload, len);
+            break;
+
+        case MSG_PARAMETER_DEF:
+            parse_parameter_default_message(payload, len);
+            break;
+
+        case MSG_DROPOUT:
+            parse_dropout_message(payload, len);
+            break;
+
+        case MSG_PARAMETER:
+            parse_parameter_message(payload, len, false);
+            break;
+
+        case MSG_INFO:
+            parse_info_message(payload, len);
+            break;
+
+        case MSG_INFO_MULTIPLE:
+            parse_multi_info_message(payload, len);
+            break;
+
+        default:
+            // Sync records only matter after damage; unknown types are skipped.
+            break;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1265,22 +1662,13 @@ bool ULogReader::parse_logging_tagged_message(const uint8_t* payload, uint16_t l
 }
 
 // ---------------------------------------------------------------------------
-// parse_sync_message
-// ---------------------------------------------------------------------------
-
-bool ULogReader::parse_sync_message(const uint8_t* /*payload*/, uint16_t /*len*/)
-{
-    // Sync messages are used for seeking — no processing needed for read-only.
-    return true;
-}
-
-// ---------------------------------------------------------------------------
 // resolve_field_offsets
 // ---------------------------------------------------------------------------
 
 void ULogReader::resolve_field_offsets(ULogMessageFormat& fmt, int depth)
 {
     size_t offset = 0;
+    size_t used   = 0;   // end of the last field that is not padding
     for (auto& f : fmt.fields)
     {
         f.offset = offset;
@@ -1302,8 +1690,11 @@ void ULogReader::resolve_field_offsets(ULogMessageFormat& fmt, int depth)
         {
             offset += ulog_field_size(f.base_type) * static_cast<size_t>(f.array_size);
         }
+        if (!f.name.starts_with("_padding"))
+            used = offset;
     }
-    fmt.byte_size = offset;
+    fmt.byte_size     = offset;
+    fmt.min_byte_size = used;
 }
 
 // ---------------------------------------------------------------------------

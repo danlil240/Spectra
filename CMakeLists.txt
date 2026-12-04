@@ -923,6 +923,9 @@ endif()
 # No external dependencies beyond POSIX sockets — always buildable.
 if(SPECTRA_USE_PX4)
     add_library(spectra_px4_adapter
+        src/adapters/px4/mavlink_codec.cpp
+        src/adapters/px4/mavlink_dialect.cpp
+        src/adapters/px4/mavlink_transport.cpp
         src/adapters/px4/px4_adapter.cpp
         src/adapters/px4/px4_bridge.cpp
         src/adapters/px4/px4_csv_export.cpp

@@ -14,6 +14,166 @@
 namespace spectra
 {
 
+void VulkanBackend::record_texture_upload(VkCommandBuffer     cmd,
+                                          const TextureEntry& tex,
+                                          VkBuffer            staging,
+                                          bool                in_use)
+{
+    // An image that earlier frames sample must not be overwritten before their
+    // fragment shaders have finished.
+    const VkPipelineStageFlags src_stage =
+        in_use ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+
+    // Transition: UNDEFINED → TRANSFER_DST_OPTIMAL (old contents are replaced)
+    VkImageMemoryBarrier barrier{};
+    barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout                       = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image                           = tex.image;
+    barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.baseMipLevel   = 0;
+    barrier.subresourceRange.levelCount     = 1;
+    barrier.subresourceRange.baseArrayLayer = 0;
+    barrier.subresourceRange.layerCount     = 1;
+    barrier.srcAccessMask                   = 0;
+    barrier.dstAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+    vkCmdPipelineBarrier(cmd,
+                         src_stage,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0,
+                         0,
+                         nullptr,
+                         0,
+                         nullptr,
+                         1,
+                         &barrier);
+
+    // Copy buffer to image
+    VkBufferImageCopy region{};
+    region.bufferOffset      = 0;
+    region.bufferRowLength   = 0;
+    region.bufferImageHeight = 0;
+    region.imageSubresource  = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageOffset       = {0, 0, 0};
+    region.imageExtent       = {tex.width, tex.height, 1};
+
+    vkCmdCopyBufferToImage(cmd,
+                           staging,
+                           tex.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1,
+                           &region);
+
+    // ── Generate mipmaps via repeated vkCmdBlitImage ──
+    auto mip_w = static_cast<int32_t>(tex.width);
+    auto mip_h = static_cast<int32_t>(tex.height);
+
+    for (uint32_t i = 1; i < tex.mip_levels; ++i)
+    {
+        // Transition level i-1: TRANSFER_DST → TRANSFER_SRC
+        barrier.subresourceRange.baseMipLevel = i - 1;
+        barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout                     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask                 = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0,
+                             0,
+                             nullptr,
+                             0,
+                             nullptr,
+                             1,
+                             &barrier);
+
+        // Transition level i: UNDEFINED → TRANSFER_DST
+        VkImageMemoryBarrier dst_barrier          = barrier;
+        dst_barrier.subresourceRange.baseMipLevel = i;
+        dst_barrier.oldLayout                     = VK_IMAGE_LAYOUT_UNDEFINED;
+        dst_barrier.newLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        dst_barrier.srcAccessMask                 = 0;
+        dst_barrier.dstAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             src_stage | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0,
+                             0,
+                             nullptr,
+                             0,
+                             nullptr,
+                             1,
+                             &dst_barrier);
+
+        int32_t next_w = mip_w > 1 ? mip_w / 2 : 1;
+        int32_t next_h = mip_h > 1 ? mip_h / 2 : 1;
+
+        VkImageBlit blit{};
+        blit.srcOffsets[0]                 = {0, 0, 0};
+        blit.srcOffsets[1]                 = {mip_w, mip_h, 1};
+        blit.srcSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.srcSubresource.mipLevel       = i - 1;
+        blit.srcSubresource.baseArrayLayer = 0;
+        blit.srcSubresource.layerCount     = 1;
+        blit.dstOffsets[0]                 = {0, 0, 0};
+        blit.dstOffsets[1]                 = {next_w, next_h, 1};
+        blit.dstSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.dstSubresource.mipLevel       = i;
+        blit.dstSubresource.baseArrayLayer = 0;
+        blit.dstSubresource.layerCount     = 1;
+
+        vkCmdBlitImage(cmd,
+                       tex.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       tex.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       1,
+                       &blit,
+                       VK_FILTER_LINEAR);
+
+        // Transition level i-1: TRANSFER_SRC → SHADER_READ_ONLY
+        barrier.subresourceRange.baseMipLevel = i - 1;
+        barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_READ_BIT;
+        barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0,
+                             0,
+                             nullptr,
+                             0,
+                             nullptr,
+                             1,
+                             &barrier);
+
+        mip_w = next_w;
+        mip_h = next_h;
+    }
+
+    // Transition last mip level: TRANSFER_DST → SHADER_READ_ONLY
+    barrier.subresourceRange.baseMipLevel = tex.mip_levels - 1;
+    barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
+
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0,
+                         0,
+                         nullptr,
+                         0,
+                         nullptr,
+                         1,
+                         &barrier);
+}
+
 TextureHandle VulkanBackend::create_texture(uint32_t       width,
                                             uint32_t       height,
                                             const uint8_t* rgba_data)
@@ -28,6 +188,10 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
     uint32_t mip_levels =
         static_cast<uint32_t>(std::floor(std::log2(static_cast<double>(std::max(width, height)))))
         + 1;
+
+    tex.width      = width;
+    tex.height     = height;
+    tex.mip_levels = mip_levels;
 
     // Create VkImage
     VkImageCreateInfo image_info{};
@@ -111,154 +275,7 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(cmd, &begin);
 
-        // Transition: UNDEFINED → TRANSFER_DST_OPTIMAL
-        VkImageMemoryBarrier barrier{};
-        barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-        barrier.newLayout                       = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image                           = tex.image;
-        barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-        barrier.subresourceRange.baseMipLevel   = 0;
-        barrier.subresourceRange.levelCount     = 1;
-        barrier.subresourceRange.baseArrayLayer = 0;
-        barrier.subresourceRange.layerCount     = 1;
-        barrier.srcAccessMask                   = 0;
-        barrier.dstAccessMask                   = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-        vkCmdPipelineBarrier(cmd,
-                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             0,
-                             0,
-                             nullptr,
-                             0,
-                             nullptr,
-                             1,
-                             &barrier);
-
-        // Copy buffer to image
-        VkBufferImageCopy region{};
-        region.bufferOffset      = 0;
-        region.bufferRowLength   = 0;
-        region.bufferImageHeight = 0;
-        region.imageSubresource  = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageOffset       = {0, 0, 0};
-        region.imageExtent       = {width, height, 1};
-
-        vkCmdCopyBufferToImage(cmd,
-                               staging.buffer(),
-                               tex.image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               1,
-                               &region);
-
-        // ── Generate mipmaps via repeated vkCmdBlitImage ──
-        auto mip_w = static_cast<int32_t>(width);
-        auto mip_h = static_cast<int32_t>(height);
-
-        for (uint32_t i = 1; i < mip_levels; ++i)
-        {
-            // Transition level i-1: TRANSFER_DST → TRANSFER_SRC
-            barrier.subresourceRange.baseMipLevel = i - 1;
-            barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            barrier.newLayout                     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
-            barrier.dstAccessMask                 = VK_ACCESS_TRANSFER_READ_BIT;
-            vkCmdPipelineBarrier(cmd,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 0,
-                                 0,
-                                 nullptr,
-                                 0,
-                                 nullptr,
-                                 1,
-                                 &barrier);
-
-            // Transition level i: UNDEFINED → TRANSFER_DST
-            VkImageMemoryBarrier dst_barrier          = barrier;
-            dst_barrier.subresourceRange.baseMipLevel = i;
-            dst_barrier.oldLayout                     = VK_IMAGE_LAYOUT_UNDEFINED;
-            dst_barrier.newLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            dst_barrier.srcAccessMask                 = 0;
-            dst_barrier.dstAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
-            vkCmdPipelineBarrier(cmd,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 0,
-                                 0,
-                                 nullptr,
-                                 0,
-                                 nullptr,
-                                 1,
-                                 &dst_barrier);
-
-            int32_t next_w = mip_w > 1 ? mip_w / 2 : 1;
-            int32_t next_h = mip_h > 1 ? mip_h / 2 : 1;
-
-            VkImageBlit blit{};
-            blit.srcOffsets[0]                 = {0, 0, 0};
-            blit.srcOffsets[1]                 = {mip_w, mip_h, 1};
-            blit.srcSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-            blit.srcSubresource.mipLevel       = i - 1;
-            blit.srcSubresource.baseArrayLayer = 0;
-            blit.srcSubresource.layerCount     = 1;
-            blit.dstOffsets[0]                 = {0, 0, 0};
-            blit.dstOffsets[1]                 = {next_w, next_h, 1};
-            blit.dstSubresource.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-            blit.dstSubresource.mipLevel       = i;
-            blit.dstSubresource.baseArrayLayer = 0;
-            blit.dstSubresource.layerCount     = 1;
-
-            vkCmdBlitImage(cmd,
-                           tex.image,
-                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           tex.image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           1,
-                           &blit,
-                           VK_FILTER_LINEAR);
-
-            // Transition level i-1: TRANSFER_SRC → SHADER_READ_ONLY
-            barrier.subresourceRange.baseMipLevel = i - 1;
-            barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_READ_BIT;
-            barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
-            vkCmdPipelineBarrier(cmd,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                 0,
-                                 0,
-                                 nullptr,
-                                 0,
-                                 nullptr,
-                                 1,
-                                 &barrier);
-
-            mip_w = next_w;
-            mip_h = next_h;
-        }
-
-        // Transition last mip level: TRANSFER_DST → SHADER_READ_ONLY
-        barrier.subresourceRange.baseMipLevel = mip_levels - 1;
-        barrier.oldLayout                     = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout                     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        barrier.srcAccessMask                 = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask                 = VK_ACCESS_SHADER_READ_BIT;
-
-        vkCmdPipelineBarrier(cmd,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                             0,
-                             0,
-                             nullptr,
-                             0,
-                             nullptr,
-                             1,
-                             &barrier);
+        record_texture_upload(cmd, tex, staging.buffer(), /*in_use=*/false);
 
         vkEndCommandBuffer(cmd);
 
@@ -335,6 +352,87 @@ TextureHandle VulkanBackend::create_texture(uint32_t       width,
 
     textures_[h.id] = tex;
     return h;
+}
+
+bool VulkanBackend::update_texture(TextureHandle  handle,
+                                   uint32_t       width,
+                                   uint32_t       height,
+                                   const uint8_t* rgba_data)
+{
+    const auto it = textures_.find(handle.id);
+    if (it == textures_.end() || rgba_data == nullptr || it->second.image == VK_NULL_HANDLE
+        || it->second.mip_levels == 0 || it->second.width != width || it->second.height != height)
+    {
+        return false;
+    }
+
+    const VkDeviceSize image_size = static_cast<VkDeviceSize>(width) * height * 4;
+    VkCommandBuffer    cmd        = VK_NULL_HANDLE;
+    vk::GpuBuffer      staging;
+    try
+    {
+        staging = vk::GpuBuffer::create(
+            ctx_.device,
+            ctx_.physical_device,
+            image_size,
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        staging.upload(rgba_data, image_size);
+    }
+    catch (const std::exception& e)
+    {
+        SPECTRA_LOG_ERROR("vulkan", std::string("update_texture: ") + e.what());
+        staging.destroy();
+        return false;
+    }
+
+    VkCommandBufferAllocateInfo cmd_alloc{};
+    cmd_alloc.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmd_alloc.commandPool        = command_pool_;
+    cmd_alloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmd_alloc.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(ctx_.device, &cmd_alloc, &cmd) != VK_SUCCESS)
+    {
+        staging.destroy();
+        return false;
+    }
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(cmd, &begin);
+    record_texture_upload(cmd, it->second, staging.buffer(), /*in_use=*/true);
+    vkEndCommandBuffer(cmd);
+
+    // Submitted ahead of the frame being recorded, whose draws therefore see
+    // the new pixels.  Nothing waits: the barriers order it on the queue.
+    VkSubmitInfo submit{};
+    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers    = &cmd;
+    const VkResult result     = vkQueueSubmit(ctx_.graphics_queue, 1, &submit, VK_NULL_HANDLE);
+    if (result != VK_SUCCESS)
+    {
+        if (result == VK_ERROR_DEVICE_LOST)
+            device_lost_ = true;
+        SPECTRA_LOG_ERROR("vulkan",
+                          "update_texture: submit failed with result "
+                              + std::to_string(static_cast<int>(result)));
+        vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &cmd);
+        staging.destroy();
+        return false;
+    }
+    pending_upload_frees_.push_back({cmd, std::move(staging), frame_counter_});
+    return true;
+}
+
+uint64_t VulkanBackend::imgui_texture_id(TextureHandle handle) const
+{
+    // texture_desc_layout_ is the layout ImGui's Vulkan backend uses (one
+    // combined image sampler at binding 0 for the fragment stage), so the
+    // texture's own descriptor set can be bound by ImGui directly.
+    const auto it = textures_.find(handle.id);
+    return it == textures_.end() ? 0 : (uint64_t)it->second.descriptor_set;
 }
 
 TextureHandle VulkanBackend::create_data_texture(uint32_t     width,

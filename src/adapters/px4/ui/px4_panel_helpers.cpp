@@ -83,14 +83,18 @@ std::string stable_label(std::string_view display, std::string_view id)
     return std::format("{}###{}", display, id);
 }
 
-std::string live_channel_label(std::string_view channel, size_t field_count)
+std::string live_channel_label(std::string_view channel, size_t field_count, double rate_hz)
 {
-    return stable_label(std::format("{} ({} fields)", channel, field_count), channel);
+    if (rate_hz < 0.0)
+        return stable_label(std::format("{} ({} fields)", channel, field_count), channel);
+    return stable_label(std::format("{} ({} fields, {:.1f} Hz)", channel, field_count, rate_hz),
+                        channel);
 }
 
-std::string live_field_label(std::string_view field, double value)
+std::string live_field_label(std::string_view field, double value, std::string_view unit)
 {
-    return stable_label(std::format("{} = {:.4f}", field, value), field);
+    return stable_label(std::format("{} = {:.4f}{}{}", field, value, unit.empty() ? "" : " ", unit),
+                        field);
 }
 
 Px4FieldDragPayload make_field_drag_payload(std::string_view topic,

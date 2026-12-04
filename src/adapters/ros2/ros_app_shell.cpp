@@ -28,12 +28,17 @@
 #include "display/laserscan_display.hpp"
 #include "display/marker_display.hpp"
 #include "display/occupancy_grid_display.hpp"
+#include "display/odometry_display.hpp"
 #include "display/path_display.hpp"
+#include "display/polygon_display.hpp"
+#include "display/pose_array_display.hpp"
+#include "display/pose_covariance_display.hpp"
 #include "display/pointcloud_display.hpp"
+#include "display/range_display.hpp"
 #include "display/pose_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
-#include "generic_subscription_compat.hpp"
+#include "display/vector_display.hpp"
 #include "ui/docking/split_view.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/floating_window_placement.hpp"
@@ -661,12 +666,13 @@ bool RosAppShell::init(int argc, char** argv)
 
     topic_list_  = std::make_unique<TopicListPanel>();
     topic_stats_ = std::make_unique<TopicStatsOverlay>();
-    topic_echo_  = std::make_unique<TopicEchoPanel>(bridge_->node(), *intr_);
+    topic_echo_  = std::make_unique<TopicEchoPanel>(bridge_->node(), *intr_, bridge_->hub());
 
     topic_list_->set_title("Topic Monitor");
     topic_stats_->set_title("Topic Statistics");
     topic_stats_->set_subplot_manager(subplot_mgr_.get());
     topic_echo_->set_title("Topic Echo");
+    topic_echo_->set_ask_before_large(true);
 
     bag_info_ = std::make_unique<BagInfoPanel>();
     bag_info_->set_title("Bag Info");
@@ -736,52 +742,13 @@ bool RosAppShell::init(int argc, char** argv)
     discovery_->set_topic_callback(
         [this](const TopicInfo& info, bool added)
         {
-            std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-            pending_monitor_subs_.emplace_back(info, added);
+            std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
+            pending_topic_events_.emplace_back(info, added);
         });
+    // A publisher that appears later, or restarts, may offer another QoS.
+    discovery_->set_refresh_done_callback([hub = bridge_->hub()]() { hub->update_qos(); });
 
-    plot_mgr_->set_on_data(
-        [this](int id, double /*t*/, double /*v*/)
-        {
-            const PlotHandle h = plot_mgr_->handle(id);
-            if (!h.valid())
-                return;
-            bool has_monitor = false;
-            {
-                std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-                has_monitor = monitor_subs_.contains(h.topic);
-            }
-            if (!has_monitor)
-            {
-                ++total_messages_;
-                if (topic_list_)
-                    topic_list_->notify_message(h.topic, sizeof(double));
-                if (topic_stats_)
-                    topic_stats_->notify_message(h.topic, sizeof(double), -1);
-            }
-        });
-
-    subplot_mgr_->set_on_data(
-        [this](int slot, double /*t*/, double /*v*/)
-        {
-            const SubplotHandle h = subplot_mgr_->handle(slot);
-            if (!h.valid())
-                return;
-            bool has_monitor = false;
-            {
-                std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-                has_monitor = monitor_subs_.contains(h.topic);
-            }
-            if (!has_monitor)
-            {
-                ++total_messages_;
-                if (topic_list_)
-                    topic_list_->notify_message(h.topic, sizeof(double));
-                if (topic_stats_)
-                    topic_stats_->notify_message(h.topic, sizeof(double), -1);
-            }
-        });
-
+    wire_topic_statistics();
     wire_panel_callbacks();
     wire_bag_time_clock();
 
@@ -909,6 +876,7 @@ void RosAppShell::shutdown()
     if (discovery_)
     {
         discovery_->set_topic_callback(nullptr);
+        discovery_->set_refresh_done_callback(nullptr);
         discovery_->stop();
     }
 
@@ -917,7 +885,9 @@ void RosAppShell::shutdown()
         export_ctl_->unbind();
 
     // Tear down ROS subscriptions while the executor is still running.
-    clear_monitor_subs();
+    if (bridge_->hub())
+        bridge_->hub()->set_arrival_observer(nullptr);
+    topic_monitors_.clear();
     if (diag_panel_)
         diag_panel_->stop();
     if (tf_tree_panel_)
@@ -966,18 +936,22 @@ void RosAppShell::shutdown()
     intr_.reset();
 }
 
-void RosAppShell::drain_pending_monitor_subs()
+void RosAppShell::drain_pending_topic_events()
 {
     std::vector<std::pair<TopicInfo, bool>> pending;
     {
-        std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-        pending.swap(pending_monitor_subs_);
+        std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
+        pending.swap(pending_topic_events_);
     }
 
     for (const auto& [info, added] : pending)
     {
-        apply_monitor_sub_change(info, added);
-        if (added && !info.types.empty())
+        if (!added)
+        {
+            monitor_policy_.forget(info.name);
+            topic_monitors_.erase(info.name);
+        }
+        else if (!info.types.empty())
             retry_pending_plots(info.name, info.types.front());
     }
     if (!pending.empty() && !pending_expression_entries_.empty())
@@ -1030,92 +1004,96 @@ void RosAppShell::draw_pending_plot_notes() const
 #endif
 }
 
-void RosAppShell::apply_monitor_sub_change(const TopicInfo& info, bool added)
+void RosAppShell::wire_topic_statistics()
 {
-    if (added)
-    {
-        if (info.types.empty())
-            return;
-
-        auto node = bridge_->node();
-        if (!node)
-            return;
-
-        auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().durability_volatile();
-        const std::string topic = info.name;
-        const std::string type  = info.types.front();
-
-        // A stamped type (it starts with a std_msgs/Header) gets its latency from the stamp.
-        bool stamped = false;
-        if (intr_)
+    // Runs on the hub thread.
+    bridge_->hub()->set_arrival_observer(
+        [this, stamped_types = std::unordered_map<std::string, bool>{}](
+            const TopicArrival& arrival) mutable
         {
-            const auto schema = intr_->introspect(type);
-            stamped           = schema && schema_starts_with_header_stamp(*schema);
-        }
-        try
-        {
-            auto sub = node->create_generic_subscription(
-                info.name,
-                type,
-                qos,
-                [this, topic, stamped](sub_compat::SerializedMessageCallbackArg msg)
+            const size_t bytes = arrival.message.size();
+            ++total_messages_;
+            topic_list_->notify_message(arrival.topic, bytes);
+
+            // A stamped type (it starts with a std_msgs/Header) gets its latency from the
+            // stamp.
+            auto it = stamped_types.find(arrival.type);
+            if (it == stamped_types.end())
+            {
+                const auto schema  = intr_->introspect(arrival.type);
+                const bool stamped = schema && schema_starts_with_header_stamp(*schema);
+                it                 = stamped_types.emplace(arrival.type, stamped).first;
+            }
+            int64_t latency_us = -1;
+            if (it->second)
+            {
+                const auto& rcl      = arrival.message.get_rcl_serialized_message();
+                const auto  stamp_ns = cdr_leading_header_stamp_ns(
+                    std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
+                if (stamp_ns)
                 {
-                    const size_t bytes = msg ? msg->size() : 0;
-                    ++total_messages_;
-                    if (topic_list_)
-                        topic_list_->notify_message(topic, bytes);
-                    if (topic_stats_)
-                    {
-                        int64_t latency_us = -1;
-                        if (stamped && msg)
-                        {
-                            const auto& rcl      = msg->get_rcl_serialized_message();
-                            const auto  stamp_ns = cdr_leading_header_stamp_ns(
-                                std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
-                            if (stamp_ns)
-                            {
-                                const int64_t now_ns =
-                                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::system_clock::now().time_since_epoch())
-                                        .count();
-                                latency_us = header_latency_us(now_ns, *stamp_ns);
-                            }
-                        }
-                        topic_stats_->notify_message(topic, bytes, latency_us);
-                    }
-                });
-            std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-            monitor_subs_[info.name] = std::move(sub);
-        }
-        catch (const std::exception&)
-        {
-        }
-    }
-    else
+                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::system_clock::now().time_since_epoch())
+                                               .count();
+                    latency_us = header_latency_us(now_ns, *stamp_ns);
+                }
+            }
+            topic_stats_->notify_message(arrival.topic, bytes, latency_us);
+        });
+
+    topic_list_->set_rate_state_callback(
+        [this](const TopicInfo& info) {
+            return topic_rate_state(info.name,
+                                    info.types.empty() ? std::string{} : info.types.front());
+        });
+    topic_list_->set_measure_callback([this](const std::string& topic, bool measure)
+                                      { monitor_policy_.set_requested(topic, measure); });
+    topic_stats_->set_rate_state_callback(
+        [this](const std::string& topic)
+        { return topic_rate_state(topic, detect_topic_type(topic)); });
+    topic_stats_->set_measure_callback([this](const std::string& topic)
+                                       { monitor_policy_.set_requested(topic, true); });
+}
+
+TopicRateState RosAppShell::topic_rate_state(const std::string& topic,
+                                             const std::string& type) const
+{
+    const TopicSubscriptionHub* hub = bridge_ ? bridge_->hub() : nullptr;
+    return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
+}
+
+void RosAppShell::update_topic_monitors(double now_s)
+{
+    std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
+    if (topic_stats_->take_shown())
     {
-        std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-        monitor_subs_.erase(info.name);
+        // The selected topic is the one being looked at most closely.
+        const std::string topic = topic_stats_->topic();
+        const TopicInfo   info  = topic.empty() ? TopicInfo{} : discovery_->topic(topic);
+        if (!info.types.empty())
+            shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
+    }
+
+    const TopicMonitorPolicy::Changes changes = monitor_policy_.update(now_s, shown);
+    for (const std::string& topic : changes.stop)
+        topic_monitors_.erase(topic);
+    for (const MonitoredTopic& t : changes.start)
+    {
+        // The handle only keeps the subscription alive: the arrival observer does the counting.
+        TopicConsumer monitor = bridge_->hub()->attach(t.topic, t.type, {.decode = false}, {});
+        if (monitor.valid())
+            topic_monitors_[t.topic] = std::move(monitor);
+        else
+            monitor_policy_.start_failed(t.topic);
     }
 }
 
-void RosAppShell::clear_monitor_subs()
+void RosAppShell::update_echo_subscription(double now_s)
 {
-    {
-        std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-        pending_monitor_subs_.clear();
-    }
-
-    std::vector<rclcpp::GenericSubscription::SharedPtr> subs;
-    {
-        std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-        subs.reserve(monitor_subs_.size());
-        for (auto& [_, sub] : monitor_subs_)
-            subs.push_back(std::move(sub));
-        monitor_subs_.clear();
-    }
-
-    for (auto& sub : subs)
-        sub.reset();
+    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
+    if (topic_echo_->take_shown())
+        echo_last_shown_s_ = now_s;
+    topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
 }
 
 void RosAppShell::poll()
@@ -1129,7 +1107,7 @@ void RosAppShell::poll()
         return;
     }
 
-    drain_pending_monitor_subs();
+    drain_pending_topic_events();
 
     const double now_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1142,6 +1120,11 @@ void RosAppShell::poll()
     if (last_poll_time_s_ > 0.0)
         dt = std::clamp(now_s - last_poll_time_s_, 1.0 / 300.0, 0.25);
     last_poll_time_s_ = now_s;
+
+    if (topic_list_ && topic_stats_)
+        update_topic_monitors(now_s);
+    if (topic_echo_)
+        update_echo_subscription(now_s);
 
     if (subplot_mgr_)
     {
@@ -4043,13 +4026,7 @@ void RosAppShell::draw_displays_panel(bool* p_open)
 #ifdef SPECTRA_USE_IMGUI
     if (displays_panel_)
     {
-        DisplayContext context;
-        context.fixed_frame     = workspace_state_.fixed_frame;
-        context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-        context.topic_discovery = discovery_.get();
-    #ifdef SPECTRA_USE_ROS2
-        context.node = bridge_ ? bridge_->node() : nullptr;
-    #endif
+        const DisplayContext context = display_context();
         displays_panel_->draw(p_open, display_registry_, context, displays_);
     }
 #else
@@ -4258,6 +4235,20 @@ void RosAppShell::subscribe_initial_topics()
         add_topic_plot(t);
 }
 
+DisplayContext RosAppShell::display_context()
+{
+    DisplayContext context;
+    context.fixed_frame     = workspace_state_.fixed_frame;
+    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
+    context.topic_discovery = discovery_.get();
+    context.images          = &scene_images_;
+    context.meshes          = &scene_meshes_;
+#ifdef SPECTRA_USE_ROS2
+    context.node = bridge_ ? bridge_->node() : nullptr;
+#endif
+    return context;
+}
+
 void RosAppShell::refresh_scene_displays(float dt)
 {
     scene_manager_.clear();
@@ -4271,17 +4262,14 @@ void RosAppShell::refresh_scene_displays(float dt)
             workspace_state_.fixed_frame = snapshot.frames.front().frame_id;
     }
 
-    const bool fixed_frame_changed =
-        workspace_state_.fixed_frame != last_display_context_fixed_frame_;
-    DisplayContext context;
-    context.fixed_frame      = workspace_state_.fixed_frame;
-    context.tf_buffer        = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery  = discovery_.get();
+    // Entities are for the 3D view only, so nothing is submitted while it is hidden.
+    const spectra::Rect canvas = scene_viewport_ ? scene_viewport_->canvas_rect() : spectra::Rect{};
+    const bool          scene_on_screen =
+        panel_visible("ros.scene_viewport") && canvas.w >= 1.0f && canvas.h >= 1.0f;
+
+    DisplayContext context   = display_context();
     context.bag_mode         = workspace_state_.clock.is_bag_mode();
     context.bag_playhead_sec = workspace_state_.clock.playhead_sec;
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
 
     if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open()
         && tf_tree_panel_)
@@ -4316,11 +4304,8 @@ void RosAppShell::refresh_scene_displays(float dt)
         auto it     = display_activation_state_.find(display.get());
         bool active = (it != display_activation_state_.end()) ? it->second : display->enabled();
 
-        if (fixed_frame_changed && active)
-        {
-            display->on_disable();
-            active = false;
-        }
+        // A new fixed frame keeps the subscriptions: displays resolve their poses again.
+        display->update_context(context);
 
         if (display->enabled() && !active)
         {
@@ -4336,14 +4321,14 @@ void RosAppShell::refresh_scene_displays(float dt)
         if (display->enabled())
         {
             display->on_update(dt);
-            display->submit_renderables(scene_manager_);
+            if (scene_on_screen)
+                display->submit_renderables(scene_manager_);
         }
 
         next_activation_state[display.get()] = active;
     }
 
     display_activation_state_.swap(next_activation_state);
-    last_display_context_fixed_frame_ = workspace_state_.fixed_frame;
 }
 
 void RosAppShell::draw_display_auxiliary_windows()
@@ -4392,6 +4377,13 @@ void RosAppShell::register_builtin_displays()
     display_registry_.register_display<PoseDisplay>();
     display_registry_.register_display<RobotModelDisplay>();
     display_registry_.register_display<OccupancyGridDisplay>();
+    display_registry_.register_display<OdometryDisplay>();
+    display_registry_.register_display<PoseArrayDisplay>();
+    display_registry_.register_display<PoseCovarianceDisplay>();
+    display_registry_.register_display<PolygonDisplay>();
+    display_registry_.register_display<TwistDisplay>();
+    display_registry_.register_display<WrenchDisplay>();
+    display_registry_.register_display<RangeDisplay>();
 }
 
 void RosAppShell::seed_default_rviz_displays_if_needed()
@@ -4403,13 +4395,7 @@ void RosAppShell::seed_default_rviz_displays_if_needed()
     if (!grid)
         return;
 
-    DisplayContext context;
-    context.fixed_frame     = workspace_state_.fixed_frame;
-    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery = discovery_.get();
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
+    const DisplayContext context = display_context();
 
     if (grid->enabled())
     {
@@ -4936,13 +4922,7 @@ void RosAppShell::apply_session(const RosSession& session)
         open_bag(session.bag_path, /*switch_layout=*/false);
     }
 
-    DisplayContext context;
-    context.fixed_frame     = workspace_state_.fixed_frame;
-    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery = discovery_.get();
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
+    const DisplayContext context = display_context();
     for (const auto& e : session.displays)
     {
         auto display = display_registry_.create(e.type_id);
@@ -4958,8 +4938,6 @@ void RosAppShell::apply_session(const RosSession& session)
         }
         displays_.push_back(std::move(display));
     }
-
-    last_display_context_fixed_frame_ = workspace_state_.fixed_frame;
 }
 
 SaveResult RosAppShell::save_session(const std::string& path)

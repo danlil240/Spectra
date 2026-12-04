@@ -1,11 +1,13 @@
 #include "display/pointcloud_display.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <utility>
+#include <vector>
 
+#include "display/display_colors.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -19,96 +21,6 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-uint32_t pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{
-    return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8)
-           | (static_cast<uint32_t>(b) << 16) | (static_cast<uint32_t>(a) << 24);
-}
-
-std::array<float, 4> unpack_rgba(uint32_t rgba)
-{
-    return {
-        static_cast<float>((rgba >> 0) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 8) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 16) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 24) & 0xFFu) / 255.0f,
-    };
-}
-
-uint32_t gradient_color(float t, uint8_t alpha = 0xFFu)
-{
-    t = std::clamp(t, 0.0f, 1.0f);
-
-    const auto lerp = [](float a, float b, float u) { return a + (b - a) * u; };
-    const auto lerp_color =
-        [&](const std::array<float, 3>& a, const std::array<float, 3>& b, float u)
-    {
-        return std::array<uint8_t, 3>{
-            static_cast<uint8_t>(std::clamp(lerp(a[0], b[0], u), 0.0f, 1.0f) * 255.0f),
-            static_cast<uint8_t>(std::clamp(lerp(a[1], b[1], u), 0.0f, 1.0f) * 255.0f),
-            static_cast<uint8_t>(std::clamp(lerp(a[2], b[2], u), 0.0f, 1.0f) * 255.0f),
-        };
-    };
-
-    constexpr std::array<float, 3> kBlue{0.15f, 0.35f, 0.95f};
-    constexpr std::array<float, 3> kCyan{0.10f, 0.85f, 0.95f};
-    constexpr std::array<float, 3> kGreen{0.20f, 0.82f, 0.28f};
-    constexpr std::array<float, 3> kYellow{0.96f, 0.86f, 0.22f};
-    constexpr std::array<float, 3> kRed{0.95f, 0.26f, 0.16f};
-
-    std::array<uint8_t, 3> rgb{};
-    if (t < 0.25f)
-        rgb = lerp_color(kBlue, kCyan, t / 0.25f);
-    else if (t < 0.5f)
-        rgb = lerp_color(kCyan, kGreen, (t - 0.25f) / 0.25f);
-    else if (t < 0.75f)
-        rgb = lerp_color(kGreen, kYellow, (t - 0.5f) / 0.25f);
-    else
-        rgb = lerp_color(kYellow, kRed, (t - 0.75f) / 0.25f);
-
-    return pack_rgba(rgb[0], rgb[1], rgb[2], alpha);
-}
-
-float normalize_range(float value, float min_value, float max_value)
-{
-    const float denom = max_value - min_value;
-    if (!std::isfinite(value) || denom <= 1e-6f)
-        return 0.5f;
-    return std::clamp((value - min_value) / denom, 0.0f, 1.0f);
-}
-
-spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
-                                           const std::string& fixed_frame,
-                                           const std::string& frame_id,
-                                           uint64_t           stamp_ns,
-                                           bool               use_message_stamp,
-                                           bool&              ok_out,
-                                           std::string&       error_out)
-{
-    ok_out = true;
-    spectra::Transform transform{};
-    if (!tf_buffer || fixed_frame.empty() || frame_id.empty() || frame_id == fixed_frame)
-        return transform;
-
-    const TransformResult result =
-        tf_buffer->lookup_transform(fixed_frame, frame_id, use_message_stamp ? stamp_ns : 0);
-    if (!result.ok)
-    {
-        ok_out    = false;
-        error_out = result.error;
-        return transform;
-    }
-
-    transform.translation = {result.tx, result.ty, result.tz};
-    transform.rotation    = {
-        static_cast<float>(result.qx),
-        static_cast<float>(result.qy),
-        static_cast<float>(result.qz),
-        static_cast<float>(result.qw),
-    };
-    return transform;
-}
-
 uint32_t pointcloud_default_color(PointCloudDisplay::ColorMode mode)
 {
     switch (mode)
@@ -124,6 +36,58 @@ uint32_t pointcloud_default_color(PointCloudDisplay::ColorMode mode)
     }
     return pack_rgba(132, 206, 255, 255);
 }
+
+bool has_point_colors(const PointCloudFrame& frame, PointCloudDisplay::ColorMode mode)
+{
+    switch (mode)
+    {
+        case PointCloudDisplay::ColorMode::Flat:
+            return false;
+        case PointCloudDisplay::ColorMode::Intensity:
+            return frame.has_intensity;
+        case PointCloudDisplay::ColorMode::Height:
+            return true;
+        case PointCloudDisplay::ColorMode::RGB:
+            return frame.has_rgb;
+    }
+    return false;
+}
+
+// The cloud relative to its centroid, coloured for one mode.
+std::shared_ptr<const ScenePointData> build_points(const PointCloudFrame&       frame,
+                                                   PointCloudDisplay::ColorMode mode)
+{
+    const uint32_t default_rgba = pointcloud_default_color(mode);
+    const bool     colored      = has_point_colors(frame, mode);
+    const auto     min_z        = static_cast<float>(frame.min_bounds.z);
+    const auto     max_z        = static_cast<float>(frame.max_bounds.z);
+
+    std::vector<spectra::ScenePointGpu> points;
+    points.reserve(frame.points.size());
+    for (const auto& point : frame.points)
+    {
+        uint32_t rgba = default_rgba;
+        if (colored && mode == PointCloudDisplay::ColorMode::RGB && point.has_rgb)
+        {
+            rgba = point.rgba | 0xFF000000u;   // drivers leave the alpha byte unset
+        }
+        else if (colored && mode == PointCloudDisplay::ColorMode::Intensity && point.has_intensity)
+        {
+            rgba = gradient_color(
+                normalize_range(point.intensity, frame.min_intensity, frame.max_intensity));
+        }
+        else if (colored && mode == PointCloudDisplay::ColorMode::Height)
+        {
+            rgba =
+                gradient_color(normalize_range(static_cast<float>(point.position.z), min_z, max_z));
+        }
+        points.push_back({static_cast<float>(point.position.x - frame.centroid.x),
+                          static_cast<float>(point.position.y - frame.centroid.y),
+                          static_cast<float>(point.position.z - frame.centroid.z),
+                          rgba});
+    }
+    return make_scene_points(std::move(points));
+}
 }   // namespace
 
 PointCloudDisplay::PointCloudDisplay()
@@ -133,14 +97,11 @@ PointCloudDisplay::PointCloudDisplay()
 
 void PointCloudDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
     subscribe_retry_.request();
-    clear_transform_error();
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for point cloud topic";
 }
@@ -160,18 +121,23 @@ void PointCloudDisplay::on_destroy()
 {
     on_disable();
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_.reset();
+    cloud_ = {};
 }
 
 void PointCloudDisplay::on_update(float)
 {
     ensure_subscription();
 
-    const auto frame = latest_frame();
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (cloud_.frame)
+        cloud_.pose.resolve(tf_buffer_,
+                            fixed_frame_,
+                            cloud_.frame->frame_id,
+                            use_message_stamp_ ? cloud_.frame->stamp_ns : 0);
     if (status_ == DisplayStatus::Disabled)
         return;
 
-    if (!frame.has_value())
+    if (!cloud_.frame)
     {
         status_      = DisplayStatus::Warn;
         status_text_ = subscribed_topic_.empty() ? "Waiting for point cloud topic"
@@ -180,109 +146,89 @@ void PointCloudDisplay::on_update(float)
     }
 
     status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(frame->point_count) + " pts";
+    status_text_ = std::to_string(cloud_.frame->point_count) + " pts";
     if (frames_decimated_ > 0)
     {
         status_text_ += " (dropped " + std::to_string(points_dropped_total_) + " pts in "
                         + std::to_string(frames_decimated_) + " frames)";
     }
-    apply_transform_error();
+    apply_pose_problem(cloud_.pose.problem());
 }
 
 void PointCloudDisplay::submit_renderables(SceneManager& scene)
 {
-    clear_transform_error();
     if (!enabled_)
         return;
 
-    const auto frame = latest_frame();
-    if (!frame.has_value())
-        return;
-
-    bool                     tf_ok = true;
-    std::string              tf_error;
-    const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
-                                                                       fixed_frame_,
-                                                                       frame->frame_id,
-                                                                       frame->stamp_ns,
-                                                                       use_message_stamp_,
-                                                                       tf_ok,
-                                                                       tf_error);
-    if (!tf_ok)
+    Cloud cloud;
     {
-        set_transform_error(frame->frame_id, fixed_frame_, tf_error);
-        return;
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (!cloud_.frame || !cloud_.pose.valid())
+            return;
+        if (!cloud_.points || cloud_.color_mode != color_mode_)
+        {
+            cloud_.points     = build_points(*cloud_.frame, color_mode_);
+            cloud_.color_mode = color_mode_;
+            cloud_.generation = ++generation_;
+        }
+        cloud = cloud_;
     }
 
-    SceneEntity entity;
-    entity.type                  = "pointcloud";
-    entity.label                 = topic_.empty() ? display_name() : topic_;
-    entity.display_name          = display_name();
-    entity.topic                 = frame->topic;
-    entity.frame_id              = frame->frame_id;
-    entity.transform             = frame_transform;
-    entity.transform.translation = frame_transform.transform_point(frame->centroid);
-    entity.scale                 = frame->max_bounds - frame->min_bounds;
-    entity.stamp_ns              = frame->stamp_ns;
+    const std::string& label = topic_.empty() ? cloud.frame->topic : topic_;
+    if (!entity_ || entity_generation_ != cloud.generation || entity_point_size_ != point_size_
+        || entity_label_ != label)
+    {
+        entity_label_ = label;
+        rebuild_entity(cloud);
+    }
+    entity_->transform             = cloud.pose.transform();
+    entity_->transform.translation = entity_->transform.transform_point(cloud.frame->centroid);
+    scene.add_entity(entity_);
+}
 
-    const bool want_intensity      = color_mode_ == ColorMode::Intensity && frame->has_intensity;
-    const bool want_height         = color_mode_ == ColorMode::Height;
-    const bool want_rgb            = color_mode_ == ColorMode::RGB && frame->has_rgb;
-    const bool use_per_point_color = want_intensity || want_height || want_rgb;
+void PointCloudDisplay::rebuild_entity(const Cloud& cloud)
+{
+    const PointCloudFrame& frame = *cloud.frame;
 
+    entity_               = std::make_shared<SceneEntity>();
+    entity_generation_    = cloud.generation;
+    entity_point_size_    = point_size_;
+    entity_->type         = "pointcloud";
+    entity_->label        = entity_label_.empty() ? display_name() : entity_label_;
+    entity_->display_name = display_name();
+    entity_->topic        = frame.topic;
+    entity_->frame_id     = frame.frame_id;
+    entity_->scale        = frame.max_bounds - frame.min_bounds;
+    entity_->stamp_ns     = frame.stamp_ns;
+
+    const bool    colored = has_point_colors(frame, cloud.color_mode);
     ScenePointSet point_set;
-    point_set.point_size          = point_size_;
-    point_set.default_rgba        = pointcloud_default_color(color_mode_);
-    point_set.use_per_point_color = use_per_point_color;
-    point_set.points.reserve(frame->points.size());
+    point_set.id              = {scene_key_, cloud.generation};
+    point_set.data            = cloud.points;
+    point_set.point_size      = point_size_;
+    point_set.per_point_color = colored;
+    entity_->point_set        = std::move(point_set);
 
-    for (const auto& point : frame->points)
-    {
-        ScenePoint scene_point;
-        scene_point.position = point.position - frame->centroid;
+    const spectra::Color default_color =
+        unpack_scene_rgba(pointcloud_default_color(cloud.color_mode));
+    if (!colored)
+        entity_->color = default_color;
 
-        if (want_rgb && point.has_rgb)
-        {
-            scene_point.rgba = point.rgba;
-        }
-        else if (want_intensity && point.has_intensity)
-        {
-            scene_point.rgba = gradient_color(
-                normalize_range(point.intensity, frame->min_intensity, frame->max_intensity));
-        }
-        else if (want_height)
-        {
-            scene_point.rgba =
-                gradient_color(normalize_range(static_cast<float>(point.position.z),
-                                               static_cast<float>(frame->min_bounds.z),
-                                               static_cast<float>(frame->max_bounds.z)));
-        }
-        else
-        {
-            scene_point.rgba = point_set.default_rgba;
-        }
-
-        point_set.points.push_back(scene_point);
-    }
-    entity.point_set = std::move(point_set);
-
-    const std::array<float, 4> default_color = unpack_rgba(entity.point_set->default_rgba);
-    const std::string          color_str     = std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}",
-                                              default_color[0],
-                                              default_color[1],
-                                              default_color[2],
-                                              default_color[3]);
-
-    entity.properties.push_back({"points", std::to_string(frame->point_count)});
-    entity.properties.push_back({"input_points", std::to_string(frame->original_point_count)});
-    entity.properties.push_back({"color_mode", color_mode_name(color_mode_)});
-    entity.properties.push_back({"gpu_color_mode", use_per_point_color ? "per-point" : "flat"});
-    entity.properties.push_back({"point_size", std::to_string(point_size_)});
-    entity.properties.push_back({"has_rgb", frame->has_rgb ? "true" : "false"});
-    entity.properties.push_back({"has_intensity", frame->has_intensity ? "true" : "false"});
-    entity.properties.push_back({"fixed_frame", fixed_frame_.empty() ? "(unset)" : fixed_frame_});
-    entity.properties.push_back({"color", color_str});
-    scene.add_entity(std::move(entity));
+    entity_->properties = {
+        {"points", std::to_string(frame.point_count)},
+        {"input_points", std::to_string(frame.original_point_count)},
+        {"color_mode", color_mode_name(cloud.color_mode)},
+        {"gpu_color_mode", colored ? "per-point" : "flat"},
+        {"point_size", std::to_string(point_size_)},
+        {"has_rgb", frame.has_rgb ? "true" : "false"},
+        {"has_intensity", frame.has_intensity ? "true" : "false"},
+        {"color",
+         std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}",
+                     default_color.r,
+                     default_color.g,
+                     default_color.b,
+                     default_color.a)},
+    };
 }
 
 void PointCloudDisplay::draw_inspector_ui()
@@ -294,14 +240,17 @@ void PointCloudDisplay::draw_inspector_ui()
     const char* modes[]      = {"Flat", "Intensity", "Height", "RGB"};
     int         current_mode = static_cast<int>(color_mode_);
     if (ImGui::Combo("Color Mode", &current_mode, modes, 4))
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
         color_mode_ = static_cast<ColorMode>(current_mode);
+    }
 
     ImGui::SliderFloat("Point Size", &point_size_, 1.0f, 10.0f, "%.1f");
     ImGui::SliderInt("Max Points", &max_points_, 1'000, 500'000);
     ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
 
     const auto frame = latest_frame();
-    if (frame.has_value())
+    if (frame)
     {
         ImGui::Text("Latest points: %zu / %zu", frame->point_count, frame->original_point_count);
         ImGui::Text("Frame: %s", frame->frame_id.empty() ? "(none)" : frame->frame_id.c_str());
@@ -352,7 +301,10 @@ void PointCloudDisplay::deserialize_config_blob(const std::string& blob)
         >= 1)
     {
         set_topic(topic);
-        color_mode_ = static_cast<ColorMode>(std::clamp(color_mode, 0, 3));
+        {
+            std::lock_guard<std::mutex> lock(frame_mutex_);
+            color_mode_ = static_cast<ColorMode>(std::clamp(color_mode, 0, 3));
+        }
         if (point_size > 0.0f)
             point_size_ = point_size;
         if (max_points > 0)
@@ -361,27 +313,43 @@ void PointCloudDisplay::deserialize_config_blob(const std::string& blob)
     }
 }
 
-void PointCloudDisplay::ingest_pointcloud_frame(const PointCloudFrame& frame)
+void PointCloudDisplay::ingest_pointcloud_frame(PointCloudFrame frame)
 {
-    std::lock_guard<std::mutex> lock(frame_mutex_);
-    if (frame.original_point_count > frame.point_count)
+    Cloud cloud;
     {
-        points_dropped_total_ += frame.original_point_count - frame.point_count;
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        cloud.color_mode = color_mode_;
+    }
+    // Colour the points here, on the thread that received the message.
+    cloud.points = build_points(frame, cloud.color_mode);
+    cloud.frame  = std::make_shared<const PointCloudFrame>(std::move(frame));
+
+    const FrameContext context = message_frame_context();
+    cloud.pose.resolve(context.tf_buffer,
+                       context.fixed_frame,
+                       cloud.frame->frame_id,
+                       use_message_stamp_ ? cloud.frame->stamp_ns : 0);
+
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (cloud.frame->original_point_count > cloud.frame->point_count)
+    {
+        points_dropped_total_ += cloud.frame->original_point_count - cloud.frame->point_count;
         ++frames_decimated_;
     }
-    latest_frame_ = frame;
+    cloud.generation = ++generation_;
+    cloud_           = std::move(cloud);
 }
 
 void PointCloudDisplay::clear_playback_frame()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_.reset();
+    cloud_ = {};
 }
 
-std::optional<PointCloudFrame> PointCloudDisplay::latest_frame() const
+std::shared_ptr<const PointCloudFrame> PointCloudDisplay::latest_frame() const
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    return latest_frame_;
+    return cloud_.frame;
 }
 
 void PointCloudDisplay::ensure_subscription()
@@ -415,12 +383,11 @@ void PointCloudDisplay::ensure_subscription()
         rclcpp::QoS(rclcpp::KeepLast(4)).best_effort(),
         [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg)
         {
-            const auto frame =
-                adapt_pointcloud_message(*msg,
-                                         topic_,
-                                         static_cast<size_t>(std::max(1, max_points_)));
+            auto frame = adapt_pointcloud_message(*msg,
+                                                  topic_,
+                                                  static_cast<size_t>(std::max(1, max_points_)));
             if (frame.has_value())
-                ingest_pointcloud_frame(*frame);
+                ingest_pointcloud_frame(std::move(*frame));
         });
 
     subscribe_retry_.done();

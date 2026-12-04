@@ -1,6 +1,8 @@
 #include "resources/ros_package_resolver.hpp"
 
+#include <charconv>
 #include <filesystem>
+#include <system_error>
 
 #ifdef SPECTRA_USE_ROS2
     #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -8,6 +10,39 @@
 
 namespace spectra::adapters::ros2
 {
+
+namespace
+{
+// %XX sequences of a file URI.
+std::string decode_percent(const std::string& text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        unsigned char value = 0;
+        if (text[i] == '%' && i + 2 < text.size())
+        {
+            const char* digits = text.data() + i + 1;
+            const auto  parsed = std::from_chars(digits, digits + 2, value, 16);
+            if (parsed.ec == std::errc{} && parsed.ptr == digits + 2 && value != 0)
+            {
+                out += static_cast<char>(value);
+                i += 2;
+                continue;
+            }
+        }
+        out += text[i];
+    }
+    return out;
+}
+
+bool exists(const std::string& path)
+{
+    std::error_code ec;   // a name that is too long is an error, not "missing"
+    return std::filesystem::exists(path, ec) && !ec;
+}
+}   // namespace
 
 PackageResolveResult resolve_ros_resource_uri(const std::string& uri)
 {
@@ -20,8 +55,8 @@ PackageResolveResult resolve_ros_resource_uri(const std::string& uri)
 
     if (uri.rfind("file://", 0) == 0)
     {
-        result.path = uri.substr(7);
-        result.ok   = std::filesystem::exists(result.path);
+        result.path = decode_percent(uri.substr(7));
+        result.ok   = exists(result.path);
         if (!result.ok)
             result.error = "File not found: " + result.path;
         return result;
@@ -29,8 +64,14 @@ PackageResolveResult resolve_ros_resource_uri(const std::string& uri)
 
     if (uri.rfind("package://", 0) != 0)
     {
+        if (const auto scheme = uri.find("://"); scheme != std::string::npos)
+        {
+            result.error = "Unsupported URI scheme '" + uri.substr(0, scheme)
+                           + "' (package:// and file:// are supported)";
+            return result;
+        }
         result.path = uri;
-        result.ok   = std::filesystem::exists(result.path);
+        result.ok   = exists(result.path);
         if (!result.ok)
             result.error = "Path not found: " + uri;
         return result;
@@ -51,7 +92,7 @@ PackageResolveResult resolve_ros_resource_uri(const std::string& uri)
     {
         const std::string share = ament_index_cpp::get_package_share_directory(package);
         result.path             = (std::filesystem::path(share) / rel).string();
-        result.ok               = std::filesystem::exists(result.path);
+        result.ok               = exists(result.path);
         if (!result.ok)
             result.error = "Resolved path missing: " + result.path;
     }

@@ -222,7 +222,7 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 
     view.add(make_menu_action(
         "Fixed Frame...",
-        [this]() { ImGui::OpenPopup("##ros_fixed_frame_menu_popup"); },
+        [this]() { open_fixed_frame_popup_ = true; },
         {},
         [this]()
         {
@@ -774,6 +774,17 @@ void RosAppShell::draw_ros_shell_popups()
         ImGui::EndPopup();
     }
 
+    // Opened here so the popup ids match, whoever asked (menu or palette).
+    if (open_about_popup_)
+        ImGui::OpenPopup("##ros_about_popup");
+    if (open_shortcuts_popup_)
+        ImGui::OpenPopup("##ros_shortcuts_popup");
+    if (open_fixed_frame_popup_)
+        ImGui::OpenPopup("##ros_fixed_frame_menu_popup");
+    open_about_popup_       = false;
+    open_shortcuts_popup_   = false;
+    open_fixed_frame_popup_ = false;
+
     if (ImGui::BeginPopup("##ros_fixed_frame_menu_popup"))
     {
         const std::vector<std::string> frames =
@@ -791,14 +802,6 @@ void RosAppShell::draw_ros_shell_popups()
         }
         ImGui::EndPopup();
     }
-
-    // Opened here so the popup ids match, whoever asked (menu or palette).
-    if (open_about_popup_)
-        ImGui::OpenPopup("##ros_about_popup");
-    if (open_shortcuts_popup_)
-        ImGui::OpenPopup("##ros_shortcuts_popup");
-    open_about_popup_     = false;
-    open_shortcuts_popup_ = false;
 
     ImGui::SetNextWindowSize(ImVec2(420, 0), ImGuiCond_FirstUseEver);
     if (ImGui::BeginPopupModal("##ros_about_popup", nullptr, ImGuiWindowFlags_AlwaysAutoResize))

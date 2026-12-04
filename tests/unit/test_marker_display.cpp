@@ -1,13 +1,18 @@
 // Phase 2 display tests — TF and marker scene submission.
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
 #include <visualization_msgs/msg/marker.hpp>
 
 #include "display/marker_display.hpp"
+#include "display/marker_scene.hpp"
 #include "display/tf_display.hpp"
+#include "mesh/mesh_library.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 
@@ -178,13 +183,13 @@ TEST(MarkerDisplay, LineStripMarkerCreatesPolylineEntity)
     ASSERT_EQ(scene.entity_count(), 1u);
     const SceneEntity& entity = scene.entities()[0];
     ASSERT_TRUE(entity.polyline.has_value());
-    EXPECT_EQ(entity.polyline->points.size(), 3u);
-    EXPECT_DOUBLE_EQ(entity.polyline->points[0].x, 0.0);
-    EXPECT_DOUBLE_EQ(entity.polyline->points[1].x, 1.0);
-    EXPECT_DOUBLE_EQ(entity.polyline->points[2].y, 1.0);
+    EXPECT_EQ(entity.polyline->data->points.size(), 3u);
+    EXPECT_FLOAT_EQ(entity.polyline->data->points[0].x, 0.0);
+    EXPECT_FLOAT_EQ(entity.polyline->data->points[1].x, 1.0);
+    EXPECT_FLOAT_EQ(entity.polyline->data->points[2].y, 1.0);
 }
 
-TEST(MarkerDisplay, LineListMarkerCreatesPolylineEntities)
+TEST(MarkerDisplay, LineListMarkerCreatesOneSegmentEntity)
 {
     MarkerDisplay  display;
     DisplayContext context;
@@ -208,19 +213,16 @@ TEST(MarkerDisplay, LineListMarkerCreatesPolylineEntities)
     SceneManager scene;
     display.submit_renderables(scene);
 
-    // 4 points = 2 line segments = 2 entities
-    ASSERT_EQ(scene.entity_count(), 2u);
-    for (const auto& entity : scene.entities())
-    {
-        ASSERT_TRUE(entity.polyline.has_value());
-        EXPECT_EQ(entity.polyline->points.size(), 2u);
-    }
-    // First segment: (0,0,0) -> (1,0,0)
-    EXPECT_DOUBLE_EQ(scene.entities()[0].polyline->points[0].x, 0.0);
-    EXPECT_DOUBLE_EQ(scene.entities()[0].polyline->points[1].x, 1.0);
-    // Second segment: (0,1,0) -> (1,1,0)
-    EXPECT_DOUBLE_EQ(scene.entities()[1].polyline->points[0].y, 1.0);
-    EXPECT_DOUBLE_EQ(scene.entities()[1].polyline->points[1].y, 1.0);
+    // One entity with independent segments, whatever their number.
+    ASSERT_EQ(scene.entity_count(), 1u);
+    const SceneEntity& entity = scene.entities()[0];
+    ASSERT_TRUE(entity.polyline.has_value());
+    EXPECT_TRUE(entity.polyline->segments);
+    EXPECT_TRUE(entity.polyline->width_in_metres);
+    EXPECT_FLOAT_EQ(entity.polyline->width, 0.02f);
+    ASSERT_EQ(entity.polyline->point_count(), 4u);
+    EXPECT_FLOAT_EQ(entity.polyline->data->points[1].x, 1.0f);
+    EXPECT_FLOAT_EQ(entity.polyline->data->points[2].y, 1.0f);
 }
 
 TEST(MarkerDisplay, PointsMarkerCreatesPointSetEntity)
@@ -250,11 +252,12 @@ TEST(MarkerDisplay, PointsMarkerCreatesPointSetEntity)
     ASSERT_EQ(scene.entity_count(), 1u);
     const SceneEntity& entity = scene.entities()[0];
     ASSERT_TRUE(entity.point_set.has_value());
-    EXPECT_EQ(entity.point_set->points.size(), 3u);
-    EXPECT_TRUE(entity.point_set->transparent);
-    EXPECT_DOUBLE_EQ(entity.point_set->points[0].position.x, 1.0);
-    EXPECT_DOUBLE_EQ(entity.point_set->points[1].position.x, 4.0);
-    EXPECT_DOUBLE_EQ(entity.point_set->points[2].position.x, 7.0);
+    EXPECT_EQ(entity.point_set->data->points.size(), 3u);
+    EXPECT_FLOAT_EQ(entity.color.a, 0.8f);
+    EXPECT_TRUE(entity.point_set->size_in_metres);
+    EXPECT_FLOAT_EQ(entity.point_set->data->points[0].x, 1.0);
+    EXPECT_FLOAT_EQ(entity.point_set->data->points[1].x, 4.0);
+    EXPECT_FLOAT_EQ(entity.point_set->data->points[2].x, 7.0);
 }
 
 TEST(MarkerDisplay, TextViewFacingMarkerSubmitsEntity)
@@ -284,14 +287,7 @@ TEST(MarkerDisplay, TextViewFacingMarkerSubmitsEntity)
     ASSERT_EQ(scene.entity_count(), 1u);
     const SceneEntity& entity = scene.entities()[0];
     EXPECT_EQ(entity.type, "marker");
-    // Check that the text property is preserved
-    bool has_text = false;
-    for (const auto& prop : entity.properties)
-    {
-        if (prop.key == "text" && prop.value == "Hello")
-            has_text = true;
-    }
-    EXPECT_TRUE(has_text);
+    EXPECT_EQ(entity.text, "Hello");
 }
 
 // --- Phase 6 expanded coverage ---
@@ -756,7 +752,7 @@ TEST(MarkerDisplay, PointsMarkerTransparentWhenAlphaLow)
 
     ASSERT_EQ(scene.entity_count(), 1u);
     ASSERT_TRUE(scene.entities()[0].point_set.has_value());
-    EXPECT_TRUE(scene.entities()[0].point_set->transparent);
+    EXPECT_FLOAT_EQ(scene.entities()[0].color.a, 0.5f);
 }
 
 TEST(MarkerDisplay, LineStripEmptyPointsNoEntity)
@@ -785,6 +781,229 @@ TEST(MarkerDisplay, LineStripEmptyPointsNoEntity)
     // or may skip the entity entirely — either is acceptable
     if (scene.entity_count() > 0 && scene.entities()[0].polyline.has_value())
     {
-        EXPECT_EQ(scene.entities()[0].polyline->points.size(), 0u);
+        EXPECT_EQ(scene.entities()[0].polyline->data->points.size(), 0u);
     }
+}
+
+// --- Conversion of list markers ---
+
+namespace
+{
+std::shared_ptr<SceneEntity> convert(const MarkerData& marker)
+{
+    return build_marker_entity(marker, {next_scene_key(), 1}, "Marker");
+}
+}   // namespace
+
+TEST(MarkerScene, CubeAndSphereListsBecomeInstances)
+{
+    MarkerData marker;
+    marker.primitive = MarkerPrimitive::CubeList;
+    marker.scale     = {0.1, 0.2, 0.3};
+    marker.color     = {1.0f, 0.0f, 0.0f, 1.0f};
+    marker.points    = {{1.0, 0.0, 0.0}, {2.0, 0.0, 0.0}};
+
+    auto entity = convert(marker);
+    EXPECT_EQ(entity->primitive, ScenePrimitive::Cube);
+    ASSERT_TRUE(entity->instances.has_value());
+    const auto& items = entity->instances->data->instances;
+    ASSERT_EQ(items.size(), 2u);
+    EXPECT_FLOAT_EQ(items[1].rows[3], 2.0f);
+    EXPECT_FLOAT_EQ(items[1].rows[5], 0.2f);
+    EXPECT_EQ(items[0].rgba, 0xFF0000FFu);
+    EXPECT_FALSE(entity->instances->data->transparent);
+
+    marker.primitive = MarkerPrimitive::SphereList;
+    marker.colors    = {{0.0f, 1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 0.5f}};
+    entity           = convert(marker);
+    EXPECT_EQ(entity->primitive, ScenePrimitive::Sphere);
+    EXPECT_EQ(entity->instances->data->instances[0].rgba, 0xFF00FF00u);
+    EXPECT_TRUE(entity->instances->data->transparent);
+}
+
+TEST(MarkerScene, TriangleListBecomesAMesh)
+{
+    MarkerData marker;
+    marker.primitive = MarkerPrimitive::TriangleList;
+    marker.scale     = {2.0, 1.0, 1.0};
+    marker.color     = {0.0f, 1.0f, 0.0f, 0.5f};
+    marker.points    = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
+
+    auto entity = convert(marker);
+    ASSERT_TRUE(entity->mesh.has_value());
+    ASSERT_EQ(entity->mesh->data->vertices.size(), 3u);
+    EXPECT_FLOAT_EQ(entity->mesh->data->vertices[1].position[0], 2.0f);
+    EXPECT_FLOAT_EQ(entity->color.g, 1.0f);
+    EXPECT_FLOAT_EQ(entity->color.a, 0.5f);
+
+    marker.colors = {{1.0f, 0.0f, 0.0f, 1.0f}};   // one per triangle
+    entity        = convert(marker);
+    EXPECT_EQ(entity->mesh->data->vertices[2].rgba, 0xFF0000FFu);
+    EXPECT_FLOAT_EQ(entity->color.a, 1.0f);
+}
+
+TEST(MarkerScene, PointAndLineColoursReplaceTheMarkerColour)
+{
+    MarkerData marker;
+    marker.primitive = MarkerPrimitive::Points;
+    marker.color     = {0.0f, 0.0f, 0.0f, 0.0f};
+    marker.points    = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+    marker.colors    = {{1.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 1.0f}};
+
+    auto entity = convert(marker);
+    ASSERT_TRUE(entity->point_set.has_value());
+    EXPECT_TRUE(entity->point_set->per_point_color);
+    EXPECT_EQ(entity->point_set->data->points[1].rgba, 0xFFFF0000u);
+    EXPECT_FLOAT_EQ(entity->color.a, 1.0f);
+
+    marker.primitive = MarkerPrimitive::LineStrip;
+    entity           = convert(marker);
+    EXPECT_TRUE(entity->polyline->per_point_color);
+
+    marker.colors.pop_back();   // does not match the points: use the marker's
+    entity = convert(marker);
+    EXPECT_FALSE(entity->polyline->per_point_color);
+}
+
+TEST(MarkerScene, ArrowFromTwoPointsEndsAtTheSecond)
+{
+    MarkerData marker;
+    marker.primitive = MarkerPrimitive::Arrow;
+    marker.scale     = {0.1, 0.2, 0.5};   // shaft diameter, head diameter, head length
+    marker.points    = {{1.0, 0.0, 0.0}, {1.0, 0.0, 3.0}};
+
+    const auto entity = convert(marker);
+    ASSERT_TRUE(entity->arrow.has_value());
+    EXPECT_NEAR(entity->arrow->origin.x, 1.0, 1e-9);
+    EXPECT_NEAR(entity->arrow->shaft_length, 2.5, 1e-9);
+    EXPECT_NEAR(entity->arrow->head_length, 0.5, 1e-9);
+}
+
+TEST(MarkerAdapter, ReadsListTypesAndColours)
+{
+    visualization_msgs::msg::Marker msg;
+    msg.header.frame_id = "map";
+    msg.type            = visualization_msgs::msg::Marker::CUBE_LIST;
+    msg.points.resize(2);
+    msg.colors.resize(2);
+    msg.colors[1].g = 1.0f;
+    msg.colors[1].a = 1.0f;
+    // The all-zero quaternion that many publishers leave is taken as identity.
+    msg.pose.orientation.w = 0.0;
+
+    const auto marker = adapt_marker_message(msg, "/markers");
+    ASSERT_TRUE(marker.has_value());
+    EXPECT_EQ(marker->primitive, MarkerPrimitive::CubeList);
+    ASSERT_EQ(marker->colors.size(), 2u);
+    EXPECT_FLOAT_EQ(marker->colors[1].g, 1.0f);
+    EXPECT_FLOAT_EQ(marker->pose.rotation.w, 1.0f);
+}
+
+TEST(MarkerDisplay, RepublishedMarkerKeepsItsKey)
+{
+    MarkerDisplay  display;
+    DisplayContext context;
+    context.fixed_frame = "world";
+    display.on_enable(context);
+
+    MarkerData marker;
+    marker.primitive = MarkerPrimitive::Points;
+    marker.frame_id  = "world";
+    marker.points    = {{0.0, 0.0, 0.0}};
+    display.ingest_marker_data(marker);
+    display.on_update(0.016f);
+    SceneManager scene;
+    display.submit_renderables(scene);
+    const SceneResourceId first = scene.entities()[0].point_set->id;
+
+    // Unchanged between messages, a new generation after one.
+    scene.clear();
+    display.submit_renderables(scene);
+    EXPECT_EQ(scene.entities()[0].point_set->id, first);
+    display.ingest_marker_data(marker);
+    display.on_update(0.016f);
+    scene.clear();
+    display.submit_renderables(scene);
+    EXPECT_EQ(scene.entities()[0].point_set->id.key, first.key);
+    EXPECT_GT(scene.entities()[0].point_set->id.generation, first.generation);
+}
+
+TEST(MarkerAdapter, ReadsMeshResources)
+{
+    visualization_msgs::msg::Marker msg;
+    msg.type                        = visualization_msgs::msg::Marker::MESH_RESOURCE;
+    msg.mesh_resource               = "package://robot/part.dae";
+    msg.mesh_use_embedded_materials = true;
+    const auto marker               = adapt_marker_message(msg, "/markers");
+    ASSERT_TRUE(marker.has_value());
+    EXPECT_EQ(marker->primitive, MarkerPrimitive::MeshResource);
+    EXPECT_EQ(marker->mesh_resource, "package://robot/part.dae");
+    EXPECT_TRUE(marker->mesh_use_embedded_materials);
+}
+
+TEST(MarkerDisplay, MeshResourcesAreLoadedAndColoured)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir =
+        fs::temp_directory_path()
+        / ("spectra_marker_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "m.mtl") << "newmtl m\nKd 0 1 0\n";
+    std::ofstream(dir / "a.obj") << "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n";
+
+    MeshLibrary    meshes;
+    MarkerDisplay  display;
+    DisplayContext context;
+    context.fixed_frame = "world";
+    context.meshes      = &meshes;
+    display.on_enable(context);
+
+    MarkerData marker;
+    marker.primitive     = MarkerPrimitive::MeshResource;
+    marker.frame_id      = "world";
+    marker.mesh_resource = "file://" + (dir / "a.obj").string();
+    marker.scale         = {2.0, 2.0, 2.0};
+    marker.color         = {1.0f, 0.0f, 0.0f, 0.5f};
+    display.ingest_marker_data(marker);   // id 0: the marker's colour
+    marker.id                          = 1;
+    marker.mesh_use_embedded_materials = true;
+    marker.color                       = {0.0f, 0.0f, 0.0f, 0.0f};
+    display.ingest_marker_data(marker);   // id 1: the file's
+
+    SceneManager scene;
+    for (int i = 0; i < 500; ++i)
+    {
+        display.on_update(0.016f);
+        scene.clear();
+        display.submit_renderables(scene);
+        ASSERT_EQ(scene.entity_count(), 2u);
+        if (scene.entities()[0].mesh && scene.entities()[1].mesh)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const SceneEntity& plain    = scene.entities()[0];
+    const SceneEntity& embedded = scene.entities()[1];
+    ASSERT_TRUE(plain.mesh && embedded.mesh);
+    EXPECT_EQ(plain.mesh->data->vertices[0].rgba, 0xFFFFFFFFu);
+    EXPECT_FLOAT_EQ(plain.color.r, 1.0f);
+    EXPECT_FLOAT_EQ(plain.color.a, 0.5f);
+    EXPECT_DOUBLE_EQ(plain.scale.x, 2.0);
+    EXPECT_EQ(embedded.mesh->data->vertices[0].rgba, 0xFF00FF00u);
+    EXPECT_FLOAT_EQ(embedded.color.a, 1.0f);
+    EXPECT_EQ(display.status(), DisplayStatus::Ok);
+
+    marker.id            = 2;
+    marker.mesh_resource = "https://example.com/a.stl";
+    display.ingest_marker_data(marker);
+    for (int i = 0; i < 500 && display.status() == DisplayStatus::Ok; ++i)
+    {
+        display.on_update(0.016f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_EQ(display.status(), DisplayStatus::Warn);
+    EXPECT_NE(display.status_text().find("https"), std::string::npos);
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }

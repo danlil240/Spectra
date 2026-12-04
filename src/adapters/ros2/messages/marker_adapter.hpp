@@ -26,7 +26,11 @@ enum class MarkerPrimitive
     LineStrip,
     LineList,
     Points,
+    CubeList,
+    SphereList,
+    TriangleList,
     TextViewFacing,
+    MeshResource,
 };
 
 struct MarkerData
@@ -45,6 +49,10 @@ struct MarkerData
     spectra::Color             color{1.0f, 1.0f, 1.0f, 1.0f};
     std::string                text;
     std::vector<spectra::vec3> points;
+    // One per point, or empty.  Triangle lists may also have one per triangle.
+    std::vector<spectra::Color> colors;
+    std::string                 mesh_resource;   // a URI
+    bool                        mesh_use_embedded_materials{false};
 };
 
 inline const char* marker_primitive_name(MarkerPrimitive primitive)
@@ -65,8 +73,16 @@ inline const char* marker_primitive_name(MarkerPrimitive primitive)
             return "line_list";
         case MarkerPrimitive::Points:
             return "points";
+        case MarkerPrimitive::CubeList:
+            return "cube_list";
+        case MarkerPrimitive::SphereList:
+            return "sphere_list";
+        case MarkerPrimitive::TriangleList:
+            return "triangle_list";
         case MarkerPrimitive::TextViewFacing:
             return "text_view_facing";
+        case MarkerPrimitive::MeshResource:
+            return "mesh_resource";
         case MarkerPrimitive::Unknown:
             break;
     }
@@ -98,8 +114,16 @@ inline MarkerPrimitive marker_primitive_from_ros_type(int32_t type)
             return MarkerPrimitive::LineList;
         case visualization_msgs::msg::Marker::POINTS:
             return MarkerPrimitive::Points;
+        case visualization_msgs::msg::Marker::CUBE_LIST:
+            return MarkerPrimitive::CubeList;
+        case visualization_msgs::msg::Marker::SPHERE_LIST:
+            return MarkerPrimitive::SphereList;
+        case visualization_msgs::msg::Marker::TRIANGLE_LIST:
+            return MarkerPrimitive::TriangleList;
         case visualization_msgs::msg::Marker::TEXT_VIEW_FACING:
             return MarkerPrimitive::TextViewFacing;
+        case visualization_msgs::msg::Marker::MESH_RESOURCE:
+            return MarkerPrimitive::MeshResource;
         default:
             return MarkerPrimitive::Unknown;
     }
@@ -130,6 +154,11 @@ inline std::optional<MarkerData> adapt_marker_message(const visualization_msgs::
         static_cast<float>(marker.pose.orientation.z),
         static_cast<float>(marker.pose.orientation.w),
     };
+    // Many publishers leave the orientation at zero; that means "none".
+    if (spectra::quat_length(data.pose.rotation) < 1e-3)
+        data.pose.rotation = spectra::quat_identity();
+    else
+        data.pose.rotation = spectra::quat_normalize(data.pose.rotation);
     data.scale = {marker.scale.x, marker.scale.y, marker.scale.z};
     data.color = {
         marker.color.r,
@@ -137,10 +166,15 @@ inline std::optional<MarkerData> adapt_marker_message(const visualization_msgs::
         marker.color.b,
         marker.color.a,
     };
-    data.text = marker.text;
+    data.text                        = marker.text;
+    data.mesh_resource               = marker.mesh_resource;
+    data.mesh_use_embedded_materials = marker.mesh_use_embedded_materials;
     data.points.reserve(marker.points.size());
     for (const auto& point : marker.points)
         data.points.push_back({point.x, point.y, point.z});
+    data.colors.reserve(marker.colors.size());
+    for (const auto& color : marker.colors)
+        data.colors.push_back({color.r, color.g, color.b, color.a});
     return data;
 }
 

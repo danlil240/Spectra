@@ -49,11 +49,12 @@ std::vector<size_t> sorted_parameter_indices(std::span<const ULogParameter> para
 // visible text changes.
 std::string stable_label(std::string_view display, std::string_view id);
 
-// Tree-node label for a live telemetry channel, e.g. "ATTITUDE (7 fields)".
-std::string live_channel_label(std::string_view channel, size_t field_count);
+// Tree-node label for a live telemetry channel, e.g. "ATTITUDE (7 fields)", or
+// with a rate >= 0 "ATTITUDE (7 fields, 49.9 Hz)".
+std::string live_channel_label(std::string_view channel, size_t field_count, double rate_hz = -1.0);
 
-// Selectable label for a live telemetry field, e.g. "roll = 0.1234".
-std::string live_field_label(std::string_view field, double value);
+// Selectable label for a live telemetry field, e.g. "roll = 0.1234 rad".
+std::string live_field_label(std::string_view field, double value, std::string_view unit = {});
 
 // ---------------------------------------------------------------------------
 // Status bar line

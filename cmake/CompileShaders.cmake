@@ -46,6 +46,8 @@ set(SHADER_SOURCES
     ${SHADER_SOURCE_DIR}/mesh3d.vert
     ${SHADER_SOURCE_DIR}/pointcloud.frag
     ${SHADER_SOURCE_DIR}/pointcloud.vert
+    ${SHADER_SOURCE_DIR}/scene_line3d.frag
+    ${SHADER_SOURCE_DIR}/scene_line3d.vert
     ${SHADER_SOURCE_DIR}/scatter.frag
     ${SHADER_SOURCE_DIR}/scatter.vert
     ${SHADER_SOURCE_DIR}/scatter_colormap.vert

@@ -12,6 +12,12 @@ void main() {
     float dist_sq = dot(coord, coord);
     if (dist_sq > 1.0) discard;
 
+    // Opaque points write depth: a soft edge would hide the points behind it.
+    if (v_color.a > 0.999) {
+        out_color = v_color;
+        return;
+    }
+
     // Soft edge anti-aliasing
     float alpha = v_color.a * smoothstep(1.0, 0.8, dist_sq);
     out_color = vec4(v_color.rgb, alpha);

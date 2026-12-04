@@ -1,8 +1,8 @@
 #include "display/occupancy_grid_display.hpp"
 
-#include <cmath>
 #include <cstdio>
 #include <format>
+#include <utility>
 
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
@@ -15,37 +15,6 @@
 namespace spectra::adapters::ros2
 {
 
-namespace
-{
-spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
-                                           const std::string& fixed_frame,
-                                           const std::string& frame_id,
-                                           uint64_t           stamp_ns,
-                                           bool&              ok_out)
-{
-    ok_out = true;
-    spectra::Transform transform{};
-    if (!tf_buffer || fixed_frame.empty() || frame_id.empty() || frame_id == fixed_frame)
-        return transform;
-
-    const TransformResult result = tf_buffer->lookup_transform(fixed_frame, frame_id, stamp_ns);
-    if (!result.ok)
-    {
-        ok_out = false;
-        return transform;
-    }
-
-    transform.translation = {result.tx, result.ty, result.tz};
-    transform.rotation    = {
-        static_cast<float>(result.qx),
-        static_cast<float>(result.qy),
-        static_cast<float>(result.qz),
-        static_cast<float>(result.qw),
-    };
-    return transform;
-}
-}   // namespace
-
 OccupancyGridDisplay::OccupancyGridDisplay()
 {
     set_topic("/map");
@@ -53,15 +22,13 @@ OccupancyGridDisplay::OccupancyGridDisplay()
 
 void OccupancyGridDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
-    resubscribe_requested_ = true;
-    status_                = DisplayStatus::Warn;
-    status_text_           = "Waiting for map topic";
+    subscribe_retry_.request();
+    status_      = DisplayStatus::Warn;
+    status_text_ = "Waiting for map topic";
 }
 
 void OccupancyGridDisplay::on_disable()
@@ -80,15 +47,19 @@ void OccupancyGridDisplay::on_destroy()
     on_disable();
     std::lock_guard<std::mutex> lock(frame_mutex_);
     frame_.reset();
+    pose_.reset();
 }
 
 void OccupancyGridDisplay::on_update(float)
 {
     ensure_subscription();
-    const auto frame = latest_frame();
+
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (frame_)
+        pose_.resolve(tf_buffer_, fixed_frame_, frame_->frame_id, frame_->stamp_ns);
     if (status_ == DisplayStatus::Disabled)
         return;
-    if (!frame.has_value())
+    if (!frame_)
     {
         status_      = DisplayStatus::Warn;
         status_text_ = subscribed_topic_.empty() ? "Waiting for map topic" : "Subscribed, no map";
@@ -96,50 +67,72 @@ void OccupancyGridDisplay::on_update(float)
     }
     status_      = DisplayStatus::Ok;
     status_text_ = "OK";
+    apply_pose_problem(pose_.problem());
 }
 
 void OccupancyGridDisplay::submit_renderables(SceneManager& scene)
 {
-    const auto frame = latest_frame();
-    if (!frame.has_value() || frame->rgba.empty() || frame->width == 0 || frame->height == 0)
+    if (!enabled_)
         return;
 
-    bool                     tf_ok = true;
-    const spectra::Transform tf =
-        resolve_frame_transform(tf_buffer_, fixed_frame_, frame->frame_id, frame->stamp_ns, tf_ok);
-    if (!tf_ok)
+    std::shared_ptr<const OccupancyGridFrame> frame;
+    spectra::Transform                        transform;
     {
-        status_      = DisplayStatus::Warn;
-        status_text_ = "TF error";
-        return;
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (!frame_ || !frame_->image || !pose_.valid())
+            return;
+        frame     = frame_;
+        transform = pose_.transform();
     }
 
-    const double map_w = static_cast<double>(frame->width) * frame->resolution;
-    const double map_h = static_cast<double>(frame->height) * frame->resolution;
+    if (frame != built_frame_ || topic_ != built_topic_)
+    {
+        built_frame_ = frame;
+        built_topic_ = topic_;
+        rebuild_entity(*frame);
+    }
 
-    SceneEntity entity;
-    entity.type         = "occupancy_grid";
-    entity.label        = topic_.empty() ? display_name() : topic_;
-    entity.display_name = display_name();
-    entity.topic        = frame->topic;
-    entity.frame_id     = frame->frame_id;
-    entity.transform    = tf;
-    entity.scale        = {map_w, map_h, 1.0};
-    entity.stamp_ns     = frame->stamp_ns;
-    entity.billboard    = SceneBillboard{map_w, map_h};
+    // The message gives the pose of the lower left corner; the picture is
+    // placed by its centre.
+    const spectra::Transform centre{{entity_->scale.x * 0.5, entity_->scale.y * 0.5, 0.0},
+                                    spectra::quat_identity()};
+    entity_->transform = transform.compose(frame->origin).compose(centre);
+    entity_->color.a   = alpha_;
+    scene.add_entity(entity_);
+}
 
-    SceneImage img;
-    img.width        = frame->width;
-    img.height       = frame->height;
-    img.rgba_data    = frame->rgba;
-    img.texture_id   = reinterpret_cast<uint64_t>(this);
-    img.needs_upload = true;
-    entity.image     = std::move(img);
+void OccupancyGridDisplay::rebuild_entity(const OccupancyGridFrame& frame)
+{
+    const double map_w = static_cast<double>(frame.width) * frame.resolution;
+    const double map_h = static_cast<double>(frame.height) * frame.resolution;
 
-    entity.properties.push_back({"resolution", std::to_string(frame->resolution)});
-    entity.properties.push_back(
-        {"size", std::to_string(frame->width) + "x" + std::to_string(frame->height)});
-    scene.add_entity(std::move(entity));
+    entity_               = std::make_shared<SceneEntity>();
+    entity_->type         = "occupancy_grid";
+    entity_->label        = topic_.empty() ? display_name() : topic_;
+    entity_->display_name = display_name();
+    entity_->topic        = frame.topic;
+    entity_->frame_id     = frame.frame_id;
+    entity_->scale        = {map_w, map_h, 1.0};
+    entity_->stamp_ns     = frame.stamp_ns;
+    entity_->billboard    = SceneBillboard{map_w, map_h};
+
+    ++image_id_.generation;
+    SceneImage image;
+    image.id       = image_id_;
+    image.data     = frame.image;
+    image.flip_v   = true;   // row 0 is at the origin
+    entity_->image = std::move(image);
+
+    entity_->properties = {
+        {"resolution", std::to_string(frame.resolution)},
+        {"size", std::to_string(frame.width) + "x" + std::to_string(frame.height)},
+    };
+}
+
+void OccupancyGridDisplay::set_topic(const std::string& topic)
+{
+    topic_ = topic;
+    subscribe_retry_.request();
 }
 
 void OccupancyGridDisplay::draw_inspector_ui()
@@ -147,7 +140,7 @@ void OccupancyGridDisplay::draw_inspector_ui()
 #ifdef SPECTRA_USE_IMGUI
     ImGui::SliderFloat("Alpha", &alpha_, 0.1f, 1.0f);
     const auto frame = latest_frame();
-    if (frame.has_value())
+    if (frame)
     {
         ImGui::Text("Resolution: %.3f m/px", frame->resolution);
         ImGui::Text("Size: %ux%u", frame->width, frame->height);
@@ -170,7 +163,19 @@ void OccupancyGridDisplay::deserialize_config_blob(const std::string& blob)
         alpha_ = a;
 }
 
-std::optional<OccupancyGridFrame> OccupancyGridDisplay::latest_frame() const
+void OccupancyGridDisplay::ingest_grid_frame(OccupancyGridFrame frame)
+{
+    auto               shared  = std::make_shared<const OccupancyGridFrame>(std::move(frame));
+    const FrameContext context = message_frame_context();
+    FramePose          pose;
+    pose.resolve(context.tf_buffer, context.fixed_frame, shared->frame_id, shared->stamp_ns);
+
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    frame_ = std::move(shared);
+    pose_  = std::move(pose);
+}
+
+std::shared_ptr<const OccupancyGridFrame> OccupancyGridDisplay::latest_frame() const
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     return frame_;
@@ -179,32 +184,41 @@ std::optional<OccupancyGridFrame> OccupancyGridDisplay::latest_frame() const
 void OccupancyGridDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
-    if (!node_ || !enabled_)
-        return;
-    if (!resubscribe_requested_ && !subscribed_topic_.empty())
+    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
+    if (!subscribe_retry_.due())
         return;
 
     subscription_.reset();
     subscribed_topic_.clear();
-    resubscribe_requested_ = false;
 
-    if (topic_.empty())
+    if (!node_ || !topic_discovery_ || topic_.empty())
         return;
+
+    const TopicInfo info = topic_discovery_->topic(topic_);
+    if (info.name.empty() || info.types.empty())
+    {
+        status_      = DisplayStatus::Warn;
+        status_text_ = "Topic not discovered yet";
+        return;
+    }
+    if (info.types.front() != "nav_msgs/msg/OccupancyGrid")
+    {
+        status_      = DisplayStatus::Error;
+        status_text_ = "Incompatible topic type: " + info.types.front();
+        return;
+    }
 
     subscription_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
         topic_,
-        rclcpp::QoS(1).reliable(),
+        subscription_qos_.choose(*node_, topic_, 1),
         [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
-        {
-            if (!msg)
-                return;
-            auto                        frame = decode_occupancy_grid(*msg, topic_, alpha_);
-            std::lock_guard<std::mutex> lock(frame_mutex_);
-            frame_ = std::move(frame);
-        });
+        { ingest_grid_frame(decode_occupancy_grid(*msg, topic_)); });
+
+    subscribe_retry_.done();
     subscribed_topic_ = topic_;
-#else
-    (void)topic_discovery_;
+    status_           = DisplayStatus::Ok;
+    status_text_      = "Subscribed to " + topic_;
 #endif
 }
 

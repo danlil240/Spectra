@@ -12,7 +12,8 @@ struct PackageResolveResult
     std::string error;
 };
 
-// Resolve package://pkg/share/path and file:// absolute paths.
+// Resolve package://pkg/path (below the package's share directory), file:// URIs and
+// plain paths.  Other schemes are refused: nothing is fetched.
 PackageResolveResult resolve_ros_resource_uri(const std::string& uri);
 
 }   // namespace spectra::adapters::ros2

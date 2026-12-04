@@ -16,6 +16,7 @@
 
 #include <gtest/gtest.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 #include <rclcpp/serialized_message.hpp>
@@ -23,12 +24,16 @@
 #include <rosbag2_storage/serialized_bag_message.hpp>
 #include <rosbag2_storage/storage_options.hpp>
 #include <rosbag2_storage/topic_metadata.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 
 #include "bag_display_sync.hpp"
 #include "bag_message_compat.hpp"
 #include "bag_player.hpp"
+#include "display/odometry_display.hpp"
+#include "display/robot_model_display.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"
@@ -91,7 +96,8 @@ std::string make_bag_dir(const std::string& name)
 }
 
 // /tf_static: base -> sensor (x = 1) at the start. /tf: map -> base (x = time in
-// seconds) every 0.1 s. /other: a Float64 every 0.1 s.
+// seconds) every 0.1 s. /other: a Float64 every 0.1 s. /odom: the same motion as
+// /tf. /robot_description at the start, /joint_states every 0.1 s.
 std::string write_tf_bag(const std::string& name)
 {
     const std::string dir = make_bag_dir(name);
@@ -113,6 +119,21 @@ std::string write_tf_bag(const std::string& name)
         meta.name = "/other";
         meta.type = "std_msgs/msg/Float64";
         writer.create_topic(meta);
+        meta.name = "/odom";
+        meta.type = "nav_msgs/msg/Odometry";
+        writer.create_topic(meta);
+        meta.name = "/robot_description";
+        meta.type = "std_msgs/msg/String";
+        writer.create_topic(meta);
+        meta.name = "/joint_states";
+        meta.type = "sensor_msgs/msg/JointState";
+        writer.create_topic(meta);
+
+        std_msgs::msg::String description;
+        description.data = "<robot name='r'><link name='base'/><link name='arm'/>"
+                           "<joint name='j' type='prismatic'><parent link='base'/>"
+                           "<child link='arm'/><axis xyz='0 0 1'/></joint></robot>";
+        write_message(writer, "/robot_description", kStartNs, description);
 
         tf2_msgs::msg::TFMessage static_msg;
         static_msg.transforms.push_back(make_transform("base", "sensor", kStartNs, 1.0));
@@ -131,6 +152,17 @@ std::string write_tf_bag(const std::string& name)
                 std_msgs::msg::Float64 other;
                 other.data = static_cast<double>(i);
                 write_message(writer, "/other", t_ns, other);
+
+                nav_msgs::msg::Odometry odometry;
+                odometry.header               = tf_msg.transforms.front().header;
+                odometry.child_frame_id       = "base";
+                odometry.pose.pose.position.x = static_cast<double>(i) * 0.1;
+                write_message(writer, "/odom", t_ns, odometry);
+
+                sensor_msgs::msg::JointState joints;
+                joints.name     = {"j"};
+                joints.position = {static_cast<double>(i)};
+                write_message(writer, "/joint_states", t_ns, joints);
             }
         }
     }
@@ -291,6 +323,37 @@ TEST_F(BagDisplaySyncTest, StaticTransformSurvivesBackwardSeek)
     // Read once per open(), not once per seek.
     EXPECT_EQ(sync_.static_messages_read(), 1u);
     EXPECT_EQ(sync_.reader_open_count(), 1u);
+}
+
+TEST_F(BagDisplaySyncTest, FeedsOdometryAndRobotModel)
+{
+    ASSERT_TRUE(sync_.open(bag_dir_));
+    DisplayContext context;
+    context.fixed_frame = "map";
+    context.tf_buffer   = &tf_;
+    OdometryDisplay odometry;
+    odometry.set_topic("/odom");
+    odometry.on_enable(context);
+    RobotModelDisplay robot;
+    robot.on_enable(context);
+
+    const auto play_to = [&](double seconds)
+    {
+        sync_.sync_to_playhead(seconds, kStartNs, tf_, {&odometry, &robot}, false);
+        odometry.on_update(0.0f);
+        robot.on_update(0.0f);
+    };
+    play_to(5.0);
+    EXPECT_NEAR(odometry.trail().back().x, 5.0, 1e-9);
+    EXPECT_NEAR(static_cast<double>(odometry.trail().size()), 51.0, 1.0);
+    EXPECT_EQ(robot.robot_description().links.size(), 2u);
+    EXPECT_NEAR(robot.link_transform("arm").translation.x, 5.0, 1e-9);    // base from /tf
+    EXPECT_NEAR(robot.link_transform("arm").translation.z, 50.0, 1e-9);   // /joint_states
+
+    play_to(1.0);   // back: no trail from the future
+    EXPECT_NEAR(odometry.trail().back().x, 1.0, 1e-9);
+    EXPECT_NEAR(static_cast<double>(odometry.trail().size()), 11.0, 1.0);
+    EXPECT_NEAR(robot.link_transform("arm").translation.z, 10.0, 1e-9);
 }
 
 TEST_F(BagDisplaySyncTest, ReopenReadsStaticAgain)

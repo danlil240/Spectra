@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <optional>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include <spectra/math3d.hpp>
+
+#include "scene/scene_geometry.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <nav_msgs/msg/occupancy_grid.hpp>
@@ -15,19 +19,49 @@ namespace spectra::adapters::ros2
 
 struct OccupancyGridFrame
 {
-    std::string          topic;
-    std::string          frame_id;
-    uint64_t             stamp_ns{0};
-    uint32_t             width{0};
-    uint32_t             height{0};
-    double               resolution{0.05};
-    double               origin_x{0.0};
-    double               origin_y{0.0};
-    double               origin_yaw{0.0};
-    std::vector<int8_t>  data;
-    std::vector<uint8_t> rgba;
-    float                alpha{0.85f};
+    std::string        topic;
+    std::string        frame_id;
+    uint64_t           stamp_ns{0};
+    uint32_t           width{0};
+    uint32_t           height{0};
+    double             resolution{0.05};
+    spectra::Transform origin{};   // of cell (0, 0)'s outer corner in the message frame
+    std::shared_ptr<const SceneImageData> image;   // null for an empty map
 };
+
+// Cells (-1 unknown, 0 free .. 100 occupied) as a picture.  Missing cells are
+// unknown.
+inline std::shared_ptr<const SceneImageData> colorize_occupancy(const std::vector<int8_t>& cells,
+                                                                uint32_t                   width,
+                                                                uint32_t                   height)
+{
+    if (width == 0 || height == 0 || cells.empty())
+        return nullptr;
+
+    auto image    = std::make_shared<SceneImageData>();
+    image->width  = width;
+    image->height = height;
+    image->rgba.resize(static_cast<size_t>(width) * height * 4u);
+    for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i)
+    {
+        const int8_t value = i < cells.size() ? cells[i] : int8_t{-1};
+        uint8_t*     out   = &image->rgba[i * 4u];
+        if (value < 0)
+        {
+            out[0] = 80;
+            out[1] = 80;
+            out[2] = 100;
+            out[3] = 180;
+            continue;
+        }
+        const float free = 1.0f - std::min(1.0f, static_cast<float>(value) / 100.0f);
+        out[0]           = static_cast<uint8_t>(240.0f * free);
+        out[1]           = static_cast<uint8_t>(240.0f * free);
+        out[2]           = static_cast<uint8_t>(240.0f * free + 255.0f * (1.0f - free));
+        out[3]           = 255;
+    }
+    return image;
+}
 
 #ifdef SPECTRA_USE_ROS2
 inline uint64_t occupancy_stamp_ns(const builtin_interfaces::msg::Time& stamp)
@@ -37,59 +71,26 @@ inline uint64_t occupancy_stamp_ns(const builtin_interfaces::msg::Time& stamp)
 }
 
 inline OccupancyGridFrame decode_occupancy_grid(const nav_msgs::msg::OccupancyGrid& msg,
-                                                const std::string&                  topic,
-                                                float                               alpha = 0.85f)
+                                                const std::string&                  topic)
 {
+    const auto& position    = msg.info.origin.position;
+    const auto& orientation = msg.info.origin.orientation;
+
     OccupancyGridFrame frame;
-    frame.topic      = topic;
-    frame.frame_id   = msg.header.frame_id;
-    frame.stamp_ns   = occupancy_stamp_ns(msg.header.stamp);
-    frame.width      = msg.info.width;
-    frame.height     = msg.info.height;
-    frame.resolution = msg.info.resolution;
-    frame.origin_x   = msg.info.origin.position.x;
-    frame.origin_y   = msg.info.origin.position.y;
-    frame.origin_yaw = 0.0;
-    frame.alpha      = alpha;
-    frame.data       = msg.data;
-
-    if (frame.width == 0 || frame.height == 0 || frame.data.empty())
-        return frame;
-
-    frame.rgba.resize(static_cast<size_t>(frame.width) * frame.height * 4u);
-    for (size_t i = 0; i < frame.data.size() && i < frame.width * frame.height; ++i)
-    {
-        const int8_t v = frame.data[i];
-        uint8_t      r = 128;
-        uint8_t      g = 128;
-        uint8_t      b = 128;
-        uint8_t      a = static_cast<uint8_t>(alpha * 255.0f);
-        if (v < 0)
-        {
-            r = 80;
-            g = 80;
-            b = 100;
-            a = static_cast<uint8_t>(alpha * 180.0f);
-        }
-        else if (v == 0)
-        {
-            r = 240;
-            g = 240;
-            b = 240;
-        }
-        else
-        {
-            const float t = std::min(1.0f, static_cast<float>(v) / 100.0f);
-            r             = static_cast<uint8_t>(240.0f * (1.0f - t));
-            g             = static_cast<uint8_t>(240.0f * (1.0f - t));
-            b             = static_cast<uint8_t>(240.0f * (1.0f - t) + 255.0f * t);
-        }
-        const size_t o    = i * 4u;
-        frame.rgba[o + 0] = r;
-        frame.rgba[o + 1] = g;
-        frame.rgba[o + 2] = b;
-        frame.rgba[o + 3] = a;
-    }
+    frame.topic              = topic;
+    frame.frame_id           = msg.header.frame_id;
+    frame.stamp_ns           = occupancy_stamp_ns(msg.header.stamp);
+    frame.width              = msg.info.width;
+    frame.height             = msg.info.height;
+    frame.resolution         = msg.info.resolution;
+    frame.origin.translation = {position.x, position.y, position.z};
+    const spectra::quat rotation{static_cast<float>(orientation.x),
+                                 static_cast<float>(orientation.y),
+                                 static_cast<float>(orientation.z),
+                                 static_cast<float>(orientation.w)};
+    if (spectra::quat_length(rotation) > 1e-3)   // all zero in a map without one
+        frame.origin.rotation = spectra::quat_normalize(rotation);
+    frame.image = colorize_occupancy(msg.data, frame.width, frame.height);
     return frame;
 }
 #endif

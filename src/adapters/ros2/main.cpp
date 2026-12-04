@@ -425,17 +425,23 @@ int main(int argc, char** argv)
         ui_ctx->imgui_ui->set_scene_render_callback(
             [&shell, scene_renderer](spectra::Renderer& renderer)
             {
-                auto* sv = shell.scene_viewport();
-                if (!sv || !shell.panel_visible("ros.scene_viewport"))
-                    return;
-                auto rect = sv->canvas_rect();
+                auto*         sv = shell.scene_viewport();
+                spectra::Rect rect{};
+                if (sv && shell.panel_visible("ros.scene_viewport"))
+                    rect = sv->canvas_rect();
                 if (rect.w < 1.0f || rect.h < 1.0f)
+                {
+                    // Image panels still need their textures.
+                    shell.scene_images().sync(renderer.backend());
+                    scene_renderer->idle(renderer.backend());
                     return;
+                }
                 scene_renderer->render(renderer,
                                        shell.scene_manager(),
                                        sv->camera(),
                                        rect,
-                                       sv->background_rgba());
+                                       sv->background_rgba(),
+                                       shell.scene_images());
             });
         // The GPU renderer now owns the canvas: stop the software preview from
         // painting over it.

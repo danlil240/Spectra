@@ -12,58 +12,54 @@ layout(set = 0, binding = 0) uniform FrameUBO {
     float near_plane;
     vec3 light_dir;
     float far_plane;
+    vec2 viewport_origin;
+    float pixel_scale;
+    float _pad1;
 };
 
-// Per-series push constant — must match SeriesPushConstants
-layout(push_constant) uniform SeriesPC {
+// Push constants of the scene pipelines: SeriesPushConstants as filled by
+// scene_push_constants() in render/scene_pipelines.hpp.
+layout(push_constant) uniform ScenePC {
     vec4  color;
     float line_width;
     float point_size;
-    float data_offset_x;
-    float data_offset_y;
-    uint  line_style;
-    uint  marker_type;
-    float marker_size;
+    float _unused0;
+    float _unused1;
+    uint  flags;
+    uint  first_point;
+    float highlight;
     float opacity;
-    float dash_pattern[8];
-    float dash_total;
-    int   dash_count;
-    float _pad2[2];
+    vec4  model_row0;
+    vec4  model_row1;
+    vec4  model_row2;
 };
+
+const uint FLAG_PER_POINT_COLOR = 1u;
+const uint FLAG_SIZE_IN_METRES  = 2u;
+const uint FLAG_SEGMENTS        = 4u;
+const uint FLAG_BUTT_CAPS       = 8u;
+const uint FLAG_FLIP_V          = 16u;
 
 layout(location = 0) in vec3 v_world_pos;
 layout(location = 1) in vec3 v_normal;
-layout(location = 2) in vec3 v_view_dir;
+layout(location = 2) in vec4 v_color;
 
 layout(location = 0) out vec4 out_color;
 
 void main() {
     vec3 N = normalize(v_normal);
-    vec3 V = normalize(v_view_dir);
+    vec3 V = normalize(camera_pos - v_world_pos);
+    if (dot(N, V) < 0.0)
+        N = -N;   // two-sided
 
-    if (dot(N, V) < 0.0) {
-        N = -N;
-    }
-
-    float ambient_strength  = 0.2;
-    float specular_strength = 0.3;
-
-    vec3 L = light_dir;
-    if (dot(L, L) < 0.001) {
-        L = vec3(0.5, 0.7, 1.0);
-    }
-    L = normalize(mat3(model) * L);
-
-    float ambient = ambient_strength;
-    float NdotL = max(dot(N, L), 0.0);
-    float diffuse = NdotL * 0.65;
-
-    float shininess = 32.0;
+    vec3 L = dot(light_dir, light_dir) > 1e-6 ? normalize(light_dir)
+                                              : normalize(vec3(0.5, 0.7, 1.0));
     vec3 H = normalize(L + V);
-    float NdotH = max(dot(N, H), 0.0);
-    float specular = pow(NdotH, shininess) * specular_strength;
 
-    float intensity = min(ambient + diffuse + specular, 1.0);
+    float ambient  = 0.35;
+    float diffuse  = max(dot(N, L), 0.0) * 0.5 + max(dot(N, V), 0.0) * 0.15;
+    float specular = pow(max(dot(N, H), 0.0), 32.0) * 0.2;
 
-    out_color = vec4(color.rgb * intensity, color.a * opacity);
+    vec3 base = mix(v_color.rgb, vec3(1.0, 0.9, 0.3), highlight);
+    out_color = vec4(base * min(ambient + diffuse, 1.0) + vec3(specular), v_color.a * opacity);
 }

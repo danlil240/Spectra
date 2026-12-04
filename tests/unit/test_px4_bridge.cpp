@@ -7,6 +7,7 @@
 
 #include "px4_bridge.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -670,4 +671,178 @@ TEST(TelemetryChannelTest, ReadSinceSkipsOverwrittenAndResizeKeepsNewest)
     snap = ch.snapshot();
     ASSERT_EQ(snap.size(), 3u);
     EXPECT_EQ(snap[0].timestamp_us, 9u);
+}
+
+// ---------------------------------------------------------------------------
+// Several vehicles and components on one link
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::vector<uint8_t> attitude_of(uint8_t  sysid,
+                                 uint8_t  compid,
+                                 float    roll,
+                                 uint8_t  seq          = 1,
+                                 uint32_t time_boot_ms = 1000)
+{
+    std::vector<uint8_t> p(28, 0);
+    put<uint32_t>(p, 0, time_boot_ms);
+    put<float>(p, 4, roll);
+    return make_frame(true, 30, 39, p, seq, sysid, compid);
+}
+
+std::vector<uint8_t> heartbeat_of(uint8_t sysid, uint8_t compid)
+{
+    std::vector<uint8_t> p(9, 0);
+    p[8] = 3;
+    return make_frame(true, 0, 50, p, 1, sysid, compid);
+}
+
+double latest_roll(const Px4Bridge& b, const std::string& channel)
+{
+    const auto m = b.channel_latest(channel);
+    if (!m)
+    {
+        ADD_FAILURE() << "no channel " << channel;
+        return std::nan("");
+    }
+    return field(*m, "roll");
+}
+
+using Names = std::vector<std::string>;
+
+}   // namespace
+
+TEST(Px4BridgeSources, TwoVehiclesHaveTheirOwnChannels)
+{
+    Px4Bridge bridge;
+    bridge.begin_session();
+    feed(bridge, attitude_of(1, 1, 0.25f));
+    EXPECT_EQ(bridge.channel_names(), Names{"ATTITUDE"});
+
+    feed(bridge, attitude_of(2, 1, 0.5f));
+    feed(bridge, attitude_of(2, 1, 0.75f, 2));
+    EXPECT_EQ(bridge.channel_names(), (Names{"ATTITUDE@1:1", "ATTITUDE@2:1"}));
+    EXPECT_EQ(bridge.channel_snapshot("ATTITUDE@1:1").size(), 1u);
+    EXPECT_EQ(bridge.channel_snapshot("ATTITUDE@2:1").size(), 2u);
+    EXPECT_DOUBLE_EQ(latest_roll(bridge, "ATTITUDE@2:1"), 0.75);
+
+    // A plot made when there was one vehicle goes on showing that one.
+    EXPECT_DOUBLE_EQ(latest_roll(bridge, "ATTITUDE"), 0.25);
+
+    const auto infos = bridge.channel_infos();
+    ASSERT_EQ(infos.size(), 2u);
+    EXPECT_EQ(infos[1].name, "ATTITUDE@2:1");
+    EXPECT_EQ(infos[1].message, "ATTITUDE");
+    EXPECT_EQ(infos[1].sysid, 2);
+    EXPECT_EQ(infos[1].count, 2u);
+
+    for (const char* bad : {"ATTITUDE@3:1", "ATTITUDE@1", "ATTITUDE@1:", "ATTITUDE@1:1x", "@1:1"})
+        EXPECT_FALSE(bridge.channel_latest(bad).has_value()) << bad;
+}
+
+TEST(Px4BridgeSources, AutopilotHasThePlainNameWhoeverComesFirst)
+{
+    Px4Bridge bridge;
+    bridge.begin_session();
+    feed(bridge, heartbeat_of(255, 190));   // a ground station on the same network
+    feed(bridge, heartbeat_of(1, 1));
+    feed(bridge, heartbeat_of(1, 154));   // the gimbal
+    const auto m = bridge.channel_latest("HEARTBEAT");
+    ASSERT_TRUE(m.has_value());
+    EXPECT_EQ(m->sysid, 1);
+    EXPECT_EQ(m->compid, 1);
+}
+
+// A layout saved with one vehicle works with another one, and after
+// reconnecting to a vehicle of another id.
+TEST(Px4BridgeSources, PlainNameFollowsTheVehicleAcrossConnections)
+{
+    Px4Bridge bridge;
+    bridge.begin_session();
+    feed(bridge, attitude_of(1, 1, 0.25f));
+    uint64_t                      cursor = 0;
+    std::vector<TelemetryMessage> got;
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, got), 1u);
+
+    bridge.begin_session();
+    feed(bridge, attitude_of(7, 1, 0.5f));
+    EXPECT_EQ(bridge.channel_names(), Names{"ATTITUDE"});
+    EXPECT_DOUBLE_EQ(latest_roll(bridge, "ATTITUDE"), 0.5);
+
+    // A reader goes on with what the new one sends from now on.
+    EXPECT_EQ(bridge.channel_read_since("ATTITUDE", cursor, got), 0u);
+    feed(bridge, attitude_of(7, 1, 0.75f, 2));
+    got.clear();
+    ASSERT_EQ(bridge.channel_read_since("ATTITUDE", cursor, got), 1u);
+    EXPECT_EQ(got[0].sysid, 7);
+
+    // The first vehicle comes back and gets its name back.
+    bridge.begin_session();
+    feed(bridge, attitude_of(7, 1, 0.5f));
+    feed(bridge, attitude_of(1, 1, 1.0f));
+    EXPECT_DOUBLE_EQ(latest_roll(bridge, "ATTITUDE"), 1.0);
+    EXPECT_EQ(bridge.channel_names(), (Names{"ATTITUDE@1:1", "ATTITUDE@7:1"}));
+}
+
+TEST(Px4BridgeSources, VehiclesWithDifferentBootTimesShareTheTimeAxis)
+{
+    double    now = 100.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_session();
+    now = 101.0;
+    feed(bridge, attitude_of(1, 1, 0.0f, 1, 5000));
+    feed(bridge, attitude_of(2, 1, 0.0f, 1, 9000000));
+    EXPECT_NEAR(bridge.channel_latest("ATTITUDE@1:1")->time_s, 1.0, 1e-9);
+    EXPECT_NEAR(bridge.channel_latest("ATTITUDE@2:1")->time_s, 1.0, 1e-9);
+}
+
+TEST(Px4BridgeSources, RatePerChannel)
+{
+    double    now = 0.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_session();
+    bridge.begin_listening();
+    for (int i = 0; i <= 300; ++i)   // 3 s: vehicle 1 at 100 Hz, vehicle 2 at 10 Hz
+    {
+        now = 0.01 * i;
+        feed(bridge, attitude_of(1, 1, 0.0f, static_cast<uint8_t>(i)));
+        if (i % 10 == 0)
+            feed(bridge, attitude_of(2, 1, 0.0f, static_cast<uint8_t>(i / 10)));
+        bridge.tick();
+    }
+    auto infos = bridge.channel_infos();
+    ASSERT_EQ(infos.size(), 2u);
+    EXPECT_NEAR(infos[0].rate_hz, 100.0, 2.0);
+    EXPECT_NEAR(infos[1].rate_hz, 10.0, 1.0);
+
+    now += Px4Bridge::kLinkTimeoutS;
+    bridge.tick();
+    EXPECT_EQ(bridge.channel_infos()[0].rate_hz, 0.0);
+}
+
+// Frames that arrive in pieces of any size, with noise between them.
+TEST(Px4BridgeStream, EverySplitGivesTheSameFrames)
+{
+    std::vector<uint8_t> bytes;
+    for (uint8_t i = 0; i < 4; ++i)
+    {
+        const auto f = attitude_of(1, 1, 0.25f * static_cast<float>(i), i, 1000u + i);
+        bytes.insert(bytes.end(), {0x00, 0x55});
+        bytes.insert(bytes.end(), f.begin(), f.end());
+    }
+    for (size_t piece = 1; piece <= bytes.size(); ++piece)
+    {
+        Px4Bridge bridge;
+        size_t    frames = 0;
+        for (size_t at = 0; at < bytes.size(); at += piece)
+            frames +=
+                bridge.process_stream(bytes.data() + at, (std::min)(piece, bytes.size() - at));
+        EXPECT_EQ(frames, 4u) << "pieces of " << piece;
+        EXPECT_EQ(bridge.total_messages(), 4u);
+        EXPECT_EQ(bridge.packets_lost(), 0u);
+    }
 }

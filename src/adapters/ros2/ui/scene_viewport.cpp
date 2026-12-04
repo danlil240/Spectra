@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <format>
-#include <limits>
 #include <optional>
 
 #include <spectra/series.hpp>
@@ -50,28 +49,6 @@ void SceneViewport::invalidate_canvas_rect()
 #ifdef SPECTRA_USE_IMGUI
 namespace
 {
-struct SceneBounds
-{
-    spectra::vec3 min{
-        std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),
-    };
-    spectra::vec3 max{
-        -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(),
-    };
-    bool valid{false};
-
-    void include(const spectra::vec3& point)
-    {
-        min   = spectra::vec3_min(min, point);
-        max   = spectra::vec3_max(max, point);
-        valid = true;
-    }
-};
-
 struct CameraBasis
 {
     spectra::vec3 forward;
@@ -110,65 +87,15 @@ ImU32 color_from_rgba(const std::array<float, 4>& rgba)
                     static_cast<int>(std::clamp(rgba[3], 0.0f, 1.0f) * 255.0f));
 }
 
-ImU32 entity_color(const SceneEntity& entity, bool selected)
+ImU32 color_from_rgba(const spectra::Color& color)
 {
-    if (selected)
-        return IM_COL32(255, 220, 90, 255);
-    if (entity.type == "path")
-        return IM_COL32(80, 200, 255, 255);
-    if (entity.type == "pose")
-        return IM_COL32(255, 140, 80, 255);
-    if (entity.type == "image")
-        return IM_COL32(150, 235, 120, 255);
-    if (entity.type == "tf_frame")
-        return IM_COL32(210, 210, 210, 255);
-    if (entity.type == "grid")
-        return IM_COL32(120, 120, 120, 255);
-    return IM_COL32(180, 180, 255, 255);
+    return color_from_rgba(std::array<float, 4>{color.r, color.g, color.b, color.a});
 }
 
-void include_entity_bounds(const SceneEntity& entity, SceneBounds& bounds)
+ImU32 entity_color(const SceneEntity& entity, bool selected)
 {
-    bounds.include(entity.transform.translation);
-
-    const spectra::vec3 half_scale{
-        std::max(0.025, std::abs(entity.scale.x) * 0.5),
-        std::max(0.025, std::abs(entity.scale.y) * 0.5),
-        std::max(0.025, std::abs(entity.scale.z) * 0.5),
-    };
-    bounds.include(entity.transform.translation - half_scale);
-    bounds.include(entity.transform.translation + half_scale);
-
-    if (entity.polyline.has_value())
-    {
-        for (const auto& point : entity.polyline->points)
-            bounds.include(entity.transform.transform_point(point));
-    }
-
-    if (entity.arrow.has_value())
-    {
-        const auto&         arrow  = *entity.arrow;
-        const spectra::vec3 origin = entity.transform.transform_point(arrow.origin);
-        const spectra::vec3 direction =
-            spectra::vec3_normalize(entity.transform.transform_vector(arrow.direction));
-        const spectra::vec3 tip = origin + direction * arrow.shaft_length;
-        bounds.include(origin);
-        bounds.include(tip);
-    }
-
-    if (entity.billboard.has_value())
-    {
-        const double half_w = entity.billboard->width * 0.5;
-        const double half_h = entity.billboard->height * 0.5;
-        bounds.include(entity.transform.translation + spectra::vec3{-half_w, -half_h, 0.0});
-        bounds.include(entity.transform.translation + spectra::vec3{half_w, half_h, 0.0});
-    }
-
-    if (entity.point_set.has_value())
-    {
-        for (const auto& point : entity.point_set->points)
-            bounds.include(entity.transform.transform_point(point.position));
-    }
+    return selected ? spectra::ui::to_imu32(spectra::ui::theme().warning)
+                    : color_from_rgba(entity.color);
 }
 
 bool fit_camera_to_bounds(const SceneBounds& bounds, spectra::Camera& camera)
@@ -184,7 +111,7 @@ bool fit_camera_to_scene(const SceneManager& scene, spectra::Camera& camera)
 {
     SceneBounds bounds;
     for (const auto& entity : scene.entities())
-        include_entity_bounds(entity, bounds);
+        bounds.include(scene_entity_bounds(entity));
     return fit_camera_to_bounds(bounds, camera);
 }
 
@@ -311,6 +238,11 @@ std::optional<spectra::vec3> intersect_ground_plane(const spectra::Ray& ray, dou
     return ray.origin + ray.direction * static_cast<float>(t);
 }
 
+spectra::vec3 point_position(const spectra::ScenePointGpu& point)
+{
+    return {point.x, point.y, point.z};
+}
+
 // Software preview of the scene (axes and entity approximations).  Only used
 // when no GPU scene renderer draws the canvas.
 void draw_scene_preview(ImDrawList*            draw_list,
@@ -352,30 +284,26 @@ void draw_scene_preview(ImDrawList*            draw_list,
         const bool center_visible =
             project_point(camera, entity.transform.translation, origin, size, center);
 
-        if (entity.polyline.has_value() && entity.polyline->points.size() >= 2)
+        if (entity.polyline.has_value() && entity.polyline->point_count() >= 2)
         {
-            for (size_t p = 1; p < entity.polyline->points.size(); ++p)
+            const auto&  points = entity.polyline->data->points;
+            const size_t step   = entity.polyline->segments ? 2 : 1;
+            for (size_t p = 1; p < points.size(); p += step)
             {
-                ImVec2     a{};
-                ImVec2     b{};
-                const bool a_ok =
-                    project_point(camera,
-                                  entity.transform.transform_point(entity.polyline->points[p - 1]),
-                                  origin,
-                                  size,
-                                  a);
-                const bool b_ok =
-                    project_point(camera,
-                                  entity.transform.transform_point(entity.polyline->points[p]),
-                                  origin,
-                                  size,
-                                  b);
-                if (!a_ok || !b_ok)
-                    continue;
-                draw_list->AddLine(a, b, color, thickness);
+                ImVec2 a{};
+                ImVec2 b{};
+                if (project_line_clipped(
+                        camera,
+                        entity.transform.transform_point(point_position(points[p - 1])),
+                        entity.transform.transform_point(point_position(points[p])),
+                        origin,
+                        size,
+                        a,
+                        b))
+                {
+                    draw_list->AddLine(a, b, color, thickness);
+                }
             }
-            if (center_visible)
-                draw_list->AddCircleFilled(center, selected ? 5.0f : 4.0f, color);
         }
         else if (entity.arrow.has_value())
         {
@@ -383,9 +311,10 @@ void draw_scene_preview(ImDrawList*            draw_list,
             const spectra::vec3 world_origin = entity.transform.transform_point(arrow.origin);
             const spectra::vec3 world_dir =
                 spectra::vec3_normalize(entity.transform.transform_vector(arrow.direction));
-            const spectra::vec3 world_tip = world_origin + world_dir * arrow.shaft_length;
-            ImVec2              shaft_a{};
-            ImVec2              shaft_b{};
+            const spectra::vec3 world_tip =
+                world_origin + world_dir * (arrow.shaft_length + arrow.head_length);
+            ImVec2 shaft_a{};
+            ImVec2 shaft_b{};
             if (!project_point(camera, world_origin, origin, size, shaft_a)
                 || !project_point(camera, world_tip, origin, size, shaft_b))
             {
@@ -430,104 +359,24 @@ void draw_scene_preview(ImDrawList*            draw_list,
                                color,
                                1.0f);
         }
-        else if (entity.type == "grid")
+        else if (entity.point_set.has_value() && entity.point_set->point_count() > 0)
         {
-            const float cell_size  = static_cast<float>(std::max(0.05, std::abs(entity.scale.x)));
-            const int   cell_count = static_cast<int>(std::max(1.0, std::abs(entity.scale.z)));
-            const float half       = cell_size * static_cast<float>(cell_count) * 0.5f;
-
-            // Determine which plane from entity properties
-            std::string plane = "xy";
-            for (const auto& prop : entity.properties)
-            {
-                if (prop.key == "plane")
-                {
-                    plane = prop.value;
-                    break;
-                }
-            }
-
-            // Parse grid color from properties
-            ImU32 grid_color = IM_COL32(120, 120, 120, 100);
-            for (const auto& prop : entity.properties)
-            {
-                if (prop.key == "color")
-                {
-                    float r = 0.45f;
-                    float g = 0.45f;
-                    float b = 0.45f;
-                    float a = 0.6f;
-                    std::sscanf(prop.value.c_str(), "%f, %f, %f, %f", &r, &g, &b, &a);
-                    grid_color = IM_COL32(static_cast<int>(std::clamp(r, 0.0f, 1.0f) * 255.0f),
-                                          static_cast<int>(std::clamp(g, 0.0f, 1.0f) * 255.0f),
-                                          static_cast<int>(std::clamp(b, 0.0f, 1.0f) * 255.0f),
-                                          static_cast<int>(std::clamp(a, 0.0f, 1.0f) * 255.0f));
-                    break;
-                }
-            }
-
-            const spectra::vec3 offset = entity.transform.translation;
-
-            for (int line = 0; line <= cell_count; ++line)
-            {
-                const float   t = -half + cell_size * static_cast<float>(line);
-                spectra::vec3 a_world{};
-                spectra::vec3 b_world{};
-                spectra::vec3 c_world{};
-                spectra::vec3 d_world{};
-                if (plane == "xy")
-                {
-                    a_world = {offset.x - half, offset.y + t, offset.z};
-                    b_world = {offset.x + half, offset.y + t, offset.z};
-                    c_world = {offset.x + t, offset.y - half, offset.z};
-                    d_world = {offset.x + t, offset.y + half, offset.z};
-                }
-                else if (plane == "yz")
-                {
-                    a_world = {offset.x, offset.y - half, offset.z + t};
-                    b_world = {offset.x, offset.y + half, offset.z + t};
-                    c_world = {offset.x, offset.y + t, offset.z - half};
-                    d_world = {offset.x, offset.y + t, offset.z + half};
-                }
-                else   // xz
-                {
-                    a_world = {offset.x - half, offset.y, offset.z + t};
-                    b_world = {offset.x + half, offset.y, offset.z + t};
-                    c_world = {offset.x + t, offset.y, offset.z - half};
-                    d_world = {offset.x + t, offset.y, offset.z + half};
-                }
-
-                ImVec2 sa{};
-                ImVec2 sb{};
-                ImVec2 sc{};
-                ImVec2 sd{};
-                if (project_line_clipped(camera, a_world, b_world, origin, size, sa, sb))
-                {
-                    draw_list->AddLine(sa, sb, grid_color, 1.0f);
-                }
-                if (project_line_clipped(camera, c_world, d_world, origin, size, sc, sd))
-                {
-                    draw_list->AddLine(sc, sd, grid_color, 1.0f);
-                }
-            }
-        }
-        else if (entity.point_set.has_value() && !entity.point_set->points.empty())
-        {
-            const auto& point_set       = *entity.point_set;
-            const bool  per_point_color = point_set.use_per_point_color;
-            const float radius          = std::max(1.0f, point_set.point_size * 0.5f);
+            const auto& point_set = *entity.point_set;
+            const auto& points    = point_set.data->points;
+            const float radius =
+                point_set.size_in_metres ? 1.5f : std::max(1.0f, point_set.point_size * 0.5f);
 
             // Stride-based sampling to cap ImGui draw cost
             constexpr size_t kMaxPreviewPoints = 4000;
-            const size_t     stride            = std::max<size_t>(
-                1,
-                (point_set.points.size() + kMaxPreviewPoints - 1) / kMaxPreviewPoints);
+            const size_t     stride =
+                std::max<size_t>(1, (points.size() + kMaxPreviewPoints - 1) / kMaxPreviewPoints);
 
-            for (size_t p = 0; p < point_set.points.size(); p += stride)
+            for (size_t p = 0; p < points.size(); p += stride)
             {
-                const auto&         pt        = point_set.points[p];
-                const spectra::vec3 world_pos = entity.transform.transform_point(pt.position);
-                ImVec2              screen{};
+                const auto&         pt = points[p];
+                const spectra::vec3 world_pos =
+                    entity.transform.transform_point(point_position(pt));
+                ImVec2 screen{};
                 if (!project_point(camera, world_pos, origin, size, screen))
                     continue;
                 // Clip to canvas bounds
@@ -536,13 +385,8 @@ void draw_scene_preview(ImDrawList*            draw_list,
                     continue;
 
                 ImU32 pt_color = color;
-                if (per_point_color)
-                {
-                    pt_color = IM_COL32((pt.rgba >> 0) & 0xFF,
-                                        (pt.rgba >> 8) & 0xFF,
-                                        (pt.rgba >> 16) & 0xFF,
-                                        (pt.rgba >> 24) & 0xFF);
-                }
+                if (point_set.per_point_color)
+                    pt_color = color_from_rgba(unpack_scene_rgba(pt.rgba));
                 draw_list->AddCircleFilled(screen, radius, pt_color, 6);
             }
             if (center_visible)
@@ -612,7 +456,7 @@ SceneCanvasResult draw_scene_canvas(SceneManager&               scene,
 
     SceneBounds bounds;
     for (const auto& entity : scene.entities())
-        include_entity_bounds(entity, bounds);
+        bounds.include(scene_entity_bounds(entity));
 
     if (!camera_initialized && bounds.valid)
         camera_initialized = fit_camera_to_bounds(bounds, camera);
@@ -824,14 +668,20 @@ void SceneViewport::draw(bool*              p_open,
         }
         else
         {
-            for (size_t i = 0; i < scene.entities().size(); ++i)
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(scene.entities().size()));
+            while (clipper.Step())
             {
-                const auto& entity   = scene.entities()[i];
-                const bool  selected = selected_index.has_value() && *selected_index == i;
-                std::string label    = entity.label.empty() ? entity.type : entity.label;
-                label += "##entity_" + std::to_string(i);
-                if (ImGui::Selectable(label.c_str(), selected))
-                    scene.set_selected_index(i);
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+                {
+                    const auto  i        = static_cast<size_t>(row);
+                    const auto& entity   = scene.entities()[i];
+                    const bool  selected = selected_index.has_value() && *selected_index == i;
+                    std::string label    = entity.label.empty() ? entity.type : entity.label;
+                    label += "##entity_" + std::to_string(i);
+                    if (ImGui::Selectable(label.c_str(), selected))
+                        scene.set_selected_index(i);
+                }
             }
         }
     }

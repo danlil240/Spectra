@@ -59,7 +59,7 @@ void InspectorPanel::draw(bool*              p_open,
                     entity->transform.translation.z);
         ImGui::Text("Scale: (%.3f, %.3f, %.3f)", entity->scale.x, entity->scale.y, entity->scale.z);
         if (entity->polyline.has_value())
-            ImGui::Text("Polyline points: %zu", entity->polyline->points.size());
+            ImGui::Text("Polyline points: %zu", entity->polyline->point_count());
         if (entity->arrow.has_value())
             ImGui::Text("Arrow length: %.2f", entity->arrow->shaft_length);
         if (entity->billboard.has_value())

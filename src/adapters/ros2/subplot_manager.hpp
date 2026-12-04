@@ -188,7 +188,6 @@ struct SeriesEntry
 
     spectra::LineSeries*               series{nullptr};
     std::unique_ptr<GenericSubscriber> subscriber;
-    bool                               owns_subscriber{true};
     int                                extractor_id{-1};
     size_t                             samples_received{0};
     bool                               auto_fitted{false};
@@ -478,8 +477,8 @@ class SubplotManager
     // Set a shared time origin for all slots.  New subplots inherit this
     // origin so their X-axis is synchronized with existing ones.
     void   set_shared_time_origin(double epoch_seconds);
-    double shared_time_origin() const { return shared_time_origin_; }
-    bool   has_shared_time_origin() const { return has_shared_origin_; }
+    double shared_time_origin() const { return shared_time_origin_.load(); }
+    bool   has_shared_time_origin() const { return has_shared_origin_.load(); }
 
     // -----------------------------------------------------------------
     // Auto-scroll (C2)
@@ -847,8 +846,9 @@ class SubplotManager
     size_t                                   auto_fit_samples_ = AUTO_FIT_SAMPLES;
 
     // Shared time origin across all slots.
-    double                shared_time_origin_{0.0};
-    bool                  has_shared_origin_{false};
+    // Set by the UI thread, or by the first sample on the hub thread.
+    std::atomic<double>   shared_time_origin_{0.0};
+    std::atomic<bool>     has_shared_origin_{false};
     std::optional<double> explicit_now_s_;
 
     OnDataCallback    on_data_cb_;

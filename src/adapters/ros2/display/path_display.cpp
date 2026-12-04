@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <format>
+#include <utility>
+#include <vector>
 
+#include "display/config_blob.hpp"
+#include "display/pose_shape.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -15,41 +19,6 @@
 namespace spectra::adapters::ros2
 {
 
-namespace
-{
-spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
-                                           const std::string& fixed_frame,
-                                           const std::string& frame_id,
-                                           uint64_t           stamp_ns,
-                                           bool               use_message_stamp,
-                                           bool&              ok_out,
-                                           std::string&       error_out)
-{
-    ok_out = true;
-    spectra::Transform transform{};
-    if (!tf_buffer || fixed_frame.empty() || frame_id.empty() || frame_id == fixed_frame)
-        return transform;
-
-    const TransformResult result =
-        tf_buffer->lookup_transform(fixed_frame, frame_id, use_message_stamp ? stamp_ns : 0);
-    if (!result.ok)
-    {
-        ok_out    = false;
-        error_out = result.error;
-        return transform;
-    }
-
-    transform.translation = {result.tx, result.ty, result.tz};
-    transform.rotation    = {
-        static_cast<float>(result.qx),
-        static_cast<float>(result.qy),
-        static_cast<float>(result.qz),
-        static_cast<float>(result.qw),
-    };
-    return transform;
-}
-}   // namespace
-
 PathDisplay::PathDisplay()
 {
     set_topic("/plan");
@@ -57,14 +26,11 @@ PathDisplay::PathDisplay()
 
 void PathDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
     subscribe_retry_.request();
-    clear_transform_error();
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for path topic";
 }
@@ -91,11 +57,16 @@ void PathDisplay::on_update(float)
 {
     ensure_subscription();
 
-    const auto frame = latest_frame();
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (latest_frame_)
+        pose_.resolve(tf_buffer_,
+                      fixed_frame_,
+                      latest_frame_->frame_id,
+                      use_message_stamp_ ? latest_frame_->stamp_ns : 0);
     if (status_ == DisplayStatus::Disabled)
         return;
 
-    if (!frame.has_value())
+    if (!latest_frame_)
     {
         status_ = DisplayStatus::Warn;
         status_text_ =
@@ -104,56 +75,100 @@ void PathDisplay::on_update(float)
     }
 
     status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(frame->pose_count) + " poses";
-    apply_transform_error();
+    status_text_ = std::to_string(latest_frame_->pose_count) + " poses";
+    apply_pose_problem(pose_.problem());
 }
 
 void PathDisplay::submit_renderables(SceneManager& scene)
 {
-    clear_transform_error();
     if (!enabled_)
         return;
 
-    const auto frame = latest_frame();
-    if (!frame.has_value())
-        return;
-
-    bool                     tf_ok = true;
-    std::string              tf_error;
-    const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
-                                                                       fixed_frame_,
-                                                                       frame->frame_id,
-                                                                       frame->stamp_ns,
-                                                                       use_message_stamp_,
-                                                                       tf_ok,
-                                                                       tf_error);
-    if (!tf_ok)
+    std::shared_ptr<const PathFrame> frame;
+    spectra::Transform               transform;
     {
-        set_transform_error(frame->frame_id, fixed_frame_, tf_error);
-        return;
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (!latest_frame_ || !pose_.valid())
+            return;
+        frame     = latest_frame_;
+        transform = pose_.transform();
     }
 
-    SceneEntity entity;
-    entity.type                  = "path";
-    entity.label                 = topic_.empty() ? display_name() : topic_;
-    entity.display_name          = display_name();
-    entity.topic                 = frame->topic;
-    entity.frame_id              = frame->frame_id;
-    entity.transform             = frame_transform;
-    entity.transform.translation = frame_transform.transform_point(frame->centroid);
-    entity.scale                 = frame->max_bounds - frame->min_bounds;
-    entity.stamp_ns              = frame->stamp_ns;
+    if (frame != built_frame_ || topic_ != built_label_)
+    {
+        built_frame_ = frame;
+        built_label_ = topic_;
+        rebuild_entity(*frame);
+    }
+    entity_->color           = color_;
+    entity_->color.a         = alpha_;
+    entity_->polyline->width = line_width_;
+    arrows_->color           = entity_->color;
+
+    transform.translation = transform.transform_point(frame->centroid);
+    entity_->transform    = transform;
+    scene.add_entity(entity_);
+    if (show_pose_arrows_ && !frame->orientations.empty())
+    {
+        arrows_->transform = transform;
+        scene.add_entity(arrows_);
+    }
+}
+
+void PathDisplay::rebuild_entity(const PathFrame& frame)
+{
+    std::vector<spectra::ScenePointGpu> points;
+    points.reserve(frame.points.size());
+    for (const auto& point : frame.points)
+    {
+        const spectra::vec3 local = point - frame.centroid;
+        points.push_back({static_cast<float>(local.x),
+                          static_cast<float>(local.y),
+                          static_cast<float>(local.z),
+                          0xFFFFFFFFu});
+    }
+
+    entity_               = std::make_shared<SceneEntity>();
+    entity_->type         = "path";
+    entity_->label        = topic_.empty() ? display_name() : topic_;
+    entity_->display_name = display_name();
+    entity_->topic        = frame.topic;
+    entity_->frame_id     = frame.frame_id;
+    entity_->scale        = frame.max_bounds - frame.min_bounds;
+    entity_->stamp_ns     = frame.stamp_ns;
+
+    ++line_id_.generation;
     ScenePolyline polyline;
-    polyline.points.reserve(frame->points.size());
-    for (const auto& point : frame->points)
-        polyline.points.push_back(point - frame->centroid);
-    entity.polyline = std::move(polyline);
-    entity.properties.push_back({"poses", std::to_string(frame->pose_count)});
-    entity.properties.push_back({"length_m", std::to_string(frame->path_length_m)});
-    entity.properties.push_back({"line_width", std::to_string(line_width_)});
-    entity.properties.push_back({"alpha", std::to_string(alpha_)});
-    entity.properties.push_back({"pose_arrows", show_pose_arrows_ ? "true" : "false"});
-    scene.add_entity(std::move(entity));
+    polyline.id       = line_id_;
+    polyline.data     = make_scene_points(std::move(points));
+    polyline.width    = line_width_;
+    entity_->polyline = std::move(polyline);
+
+    entity_->properties = {
+        {"poses", std::to_string(frame.pose_count)},
+        {"length_m", std::to_string(frame.path_length_m)},
+        {"pose_arrows", show_pose_arrows_ ? "true" : "false"},
+    };
+
+    // A cone along +X of every pose, about as long as the poses are apart.
+    const double spacing = frame.pose_count > 1
+                               ? frame.path_length_m / static_cast<double>(frame.pose_count - 1)
+                               : 0.3;
+    const double length  = std::clamp(spacing * 0.8, 0.05, 0.5);
+
+    std::vector<spectra::Transform> poses;
+    poses.reserve(frame.orientations.size());
+    for (size_t i = 0; i < frame.orientations.size() && i < frame.points.size(); ++i)
+        poses.push_back({frame.points[i], frame.orientations[i]});
+    auto instances = make_pose_instances(poses, frame.centroid, 0.0, length, length * 0.35);
+
+    ++arrows_id_.generation;
+    arrows_            = std::make_shared<SceneEntity>(*entity_);
+    arrows_->type      = "path_poses";
+    arrows_->label     = entity_->label + " poses";
+    arrows_->polyline  = std::nullopt;
+    arrows_->primitive = ScenePrimitive::Cone;
+    arrows_->instances = SceneInstances{arrows_id_, std::move(instances)};
 }
 
 void PathDisplay::draw_inspector_ui()
@@ -163,12 +178,13 @@ void PathDisplay::draw_inspector_ui()
         return;
 
     ImGui::SliderFloat("Line Width", &line_width_, 1.0f, 8.0f, "%.1f");
+    edit_color("Color", color_, false);
     ImGui::SliderFloat("Alpha", &alpha_, 0.1f, 1.0f, "%.2f");
     ImGui::Checkbox("Pose Arrows", &show_pose_arrows_);
     ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
 
     const auto frame = latest_frame();
-    if (frame.has_value())
+    if (frame)
     {
         ImGui::Text("Poses: %zu", frame->pose_count);
         ImGui::Text("Length: %.2f m", frame->path_length_m);
@@ -188,56 +204,52 @@ void PathDisplay::set_topic(const std::string& topic)
 
 std::string PathDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};line_width={:.2f};alpha={:.2f};pose_arrows={};use_message_stamp={}",
-        topic_,
-        line_width_,
-        alpha_,
-        show_pose_arrows_ ? 1 : 0,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("line_width", line_width_);
+    out.set("alpha", alpha_);
+    out.set("pose_arrows", show_pose_arrows_);
+    out.set("use_message_stamp", use_message_stamp_);
+    out.set("color", color_);
+    return out.text();
 }
 
 void PathDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
-
-    char  topic[256]        = {};
-    float line_width        = line_width_;
-    float alpha             = alpha_;
-    int   pose_arrows       = show_pose_arrows_ ? 1 : 0;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];line_width=%f;alpha=%f;pose_arrows=%d;use_message_stamp=%d",
-                    topic,
-                    &line_width,
-                    &alpha,
-                    &pose_arrows,
-                    &use_message_stamp)
-        >= 1)
-    {
+    const ConfigReader in(blob);
+    std::string        topic;
+    if (in.get("topic", topic))
         set_topic(topic);
-        if (line_width > 0.0f)
-            line_width_ = line_width;
-        alpha_             = std::clamp(alpha, 0.1f, 1.0f);
-        show_pose_arrows_  = pose_arrows != 0;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    in.get("line_width", line_width_, 0.5f, 100.0f);
+    in.get("alpha", alpha_, 0.1f, 1.0f);
+    in.get("pose_arrows", show_pose_arrows_);
+    in.get("use_message_stamp", use_message_stamp_);
+    in.get("color", color_);
 }
 
-void PathDisplay::ingest_path_frame(const PathFrame& frame)
+void PathDisplay::ingest_path_frame(PathFrame frame)
 {
+    auto               shared  = std::make_shared<const PathFrame>(std::move(frame));
+    const FrameContext context = message_frame_context();
+    FramePose          pose;
+    pose.resolve(context.tf_buffer,
+                 context.fixed_frame,
+                 shared->frame_id,
+                 use_message_stamp_ ? shared->stamp_ns : 0);
+
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_ = frame;
+    latest_frame_ = std::move(shared);
+    pose_         = std::move(pose);
 }
 
 void PathDisplay::clear_playback_frame()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
+    pose_.reset();
 }
 
-std::optional<PathFrame> PathDisplay::latest_frame() const
+std::shared_ptr<const PathFrame> PathDisplay::latest_frame() const
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     return latest_frame_;
@@ -246,6 +258,8 @@ std::optional<PathFrame> PathDisplay::latest_frame() const
 void PathDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
+    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
     if (!subscribe_retry_.due())
         return;
 
@@ -271,12 +285,12 @@ void PathDisplay::ensure_subscription()
 
     subscription_ = node_->create_subscription<nav_msgs::msg::Path>(
         topic_,
-        rclcpp::QoS(rclcpp::KeepLast(4)).best_effort(),
+        subscription_qos_.choose(*node_, topic_, 4),
         [this](const nav_msgs::msg::Path::SharedPtr msg)
         {
-            const auto frame = adapt_path_message(*msg, topic_);
+            auto frame = adapt_path_message(*msg, topic_);
             if (frame.has_value())
-                ingest_path_frame(*frame);
+                ingest_path_frame(std::move(*frame));
         });
 
     subscribe_retry_.done();

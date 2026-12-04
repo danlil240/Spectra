@@ -45,8 +45,6 @@ class TfDisplay : public DisplayPlugin
         bool               stale{false};
     };
 
-    const TfBuffer*          tf_buffer_{nullptr};
-    std::string              fixed_frame_;
     std::vector<FrameVisual> frames_;
     bool                     show_labels_{true};
     float                    axis_scale_{0.25f};

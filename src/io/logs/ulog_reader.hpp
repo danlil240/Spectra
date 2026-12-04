@@ -26,6 +26,7 @@
 // Thread-safety:
 //   NOT thread-safe.  All methods must be called from the same thread.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -94,6 +95,7 @@ struct ULogMessageFormat
     std::string            name;   // e.g. "vehicle_attitude"
     std::vector<ULogField> fields;
     size_t                 byte_size{0};   // total size of one record (excluding timestamp)
+    size_t min_byte_size{0};   // byte_size without trailing padding, which writers may omit
 };
 
 // ---------------------------------------------------------------------------
@@ -338,6 +340,29 @@ struct ULogMetadata
     size_t   dropout_count{0};      // number of dropout events
     uint32_t total_dropout_ms{0};   // cumulative dropout time
 
+    // Flag Bits record ('B'); all zero when the log has none.
+    std::array<uint8_t, 8> compat_flags{};
+    std::array<uint8_t, 8> incompat_flags{};
+
+    // File offsets where appended data (a crash dump, say) starts; empty for
+    // most logs.
+    std::vector<uint64_t> appended_offsets;
+    bool                  appended_offsets_invalid{false};   // some pointed outside the file
+
+    // Bytes skipped because they are not valid ULog records, and the number of
+    // separate places.  The record next to a damaged block is skipped with it.
+    uint64_t corrupt_bytes{0};
+    size_t   corrupt_blocks{0};
+
+    // Unfinished last record of the log (or of a section before appended data).
+    // Normal for a log that stopped with the power, so not damage.
+    uint64_t truncated_bytes{0};
+
+    bool damaged() const noexcept { return corrupt_bytes > 0 || appended_offsets_invalid; }
+
+    // One sentence on the damage for the user; empty when !damaged().
+    std::string damage_summary() const;
+
     double duration_sec() const noexcept { return static_cast<double>(duration_us) * 1e-6; }
 
     double start_time_sec() const noexcept { return static_cast<double>(start_time_us) * 1e-6; }
@@ -479,8 +504,44 @@ class ULogReader
 
     // Internal parsing stages.
     bool parse_header(const uint8_t* data, size_t size);
+    bool parse_flag_bits(const uint8_t* payload, uint16_t len);
     bool parse_definitions(const uint8_t* data, size_t size, size_t& offset);
-    bool parse_data_section(const uint8_t* data, size_t size, size_t offset);
+
+    // Parses the data records in [offset, limit).  False only when cancelled.
+    bool parse_data_section(const uint8_t* data, size_t limit, size_t offset);
+    void dispatch_data_record(uint8_t type, const uint8_t* payload, uint16_t len);
+
+    // ── Record framing (damaged logs) ──
+    //
+    // ULog records have no checksum, so a record is taken as real when the
+    // headers from it onwards make sense.  Strong: the type's own rules hold
+    // (known msg_id with the exact record size, a key in the right form, the
+    // sync magic, ...).  Weak: possible, e.g. an unknown record type, which a
+    // reader must accept.  Bad: cannot be a record.
+    enum class Framing : uint8_t
+    {
+        Bad,
+        Weak,
+        Strong,
+    };
+
+    Framing classify_record(const uint8_t* data, size_t offset, size_t limit) const;
+
+    // True when the records from `offset` lead to a Strong one (or to the end)
+    // without meeting a Bad one.  The chain walked is remembered, so calling
+    // this for every record stays linear.
+    bool framed(const uint8_t* data, size_t offset, size_t limit);
+
+    // First offset >= from where records start again: at or after a sync
+    // magic, or where several Strong records follow each other.  `limit` when
+    // there is none.  One pass over the bytes.
+    size_t find_next_record(const uint8_t* data, size_t from, size_t limit) const;
+
+    // Handles damage at `offset`: finds where records start again, counts the
+    // bytes skipped and returns the new offset (`limit` when nothing follows).
+    size_t skip_damage(const uint8_t* data, size_t offset, size_t limit);
+
+    bool cancelled();
 
     bool parse_format_message(const uint8_t* payload, uint16_t len);
     bool parse_info_message(const uint8_t* payload, uint16_t len);
@@ -493,7 +554,6 @@ class ULogReader
     bool parse_data_message(const uint8_t* payload, uint16_t len);
     bool parse_logging_message(const uint8_t* payload, uint16_t len);
     bool parse_dropout_message(const uint8_t* payload, uint16_t len);
-    bool parse_sync_message(const uint8_t* payload, uint16_t len);
 
     // Resolve field offsets for a message format after all formats are parsed
     // (nested formats first; `depth` bounds the recursion).
@@ -521,6 +581,7 @@ class ULogReader
 
     std::unordered_map<std::string, ULogParameterDefault> parameter_defaults_;
     uint64_t                                              last_data_timestamp_us_{0};
+    size_t framed_until_{0};   // framed() has accepted the chain up to here
 
     std::atomic<uint64_t>*   progress_{nullptr};   // see set_load_hooks()
     const std::atomic<bool>* cancel_{nullptr};

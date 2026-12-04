@@ -12,7 +12,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -771,4 +773,438 @@ TEST(ULogReaderTest, DataRecordWithUnknownMsgIdIsSkippedAndCounted)
     EXPECT_EQ(reader.unknown_msg_id_count(), 0u);
 
     std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// Damaged logs: flag bits, appended data, corrupt blocks
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+std::string damaged_log_path(const std::string& name)
+{
+    return (std::filesystem::temp_directory_path() / ("spectra_ulog_damage_" + name + ".ulg"))
+        .string();
+}
+
+// A log of topic "att" (one float) at msg_id 0 and "pos" (three floats) at 1.
+ULogBuilder definitions(bool flag_bits = false, uint8_t incompat0 = 0, uint8_t incompat1 = 0)
+{
+    ULogBuilder b;
+    if (flag_bits)
+        b.add_flag_bits(incompat0, incompat1);
+    b.add_format("att:uint64_t timestamp;float roll;");
+    b.add_format("pos:uint64_t timestamp;float x;float y;float z;");
+    b.add_info_string("sys_name", "PX4");
+    return b;
+}
+
+void subscribe(ULogBuilder& b)
+{
+    b.add_subscription(0, 0, "att");
+    b.add_subscription(0, 1, "pos");
+}
+
+// Record i: att.roll = i; every fourth also pos = (i, -i, 2i); a sync every 50.
+void add_samples(ULogBuilder& b, int first, int count)
+{
+    for (int i = first; i < first + count; ++i)
+    {
+        const float    v  = static_cast<float>(i);
+        const uint64_t ts = 10000u + 1000u * static_cast<uint64_t>(i);
+        b.add_data(0, ts, reinterpret_cast<const uint8_t*>(&v), sizeof(v));
+        if (i % 4 == 0)
+        {
+            const float p[3] = {v, -v, 2.0f * v};
+            b.add_data(1, ts, reinterpret_cast<const uint8_t*>(p), sizeof(p));
+        }
+        if (i % 50 == 49)
+            b.add_sync();
+    }
+}
+
+std::vector<uint8_t> random_bytes(size_t n, uint32_t seed)
+{
+    std::mt19937         rng(seed);
+    std::vector<uint8_t> out(n);
+    for (auto& b : out)
+        b = static_cast<uint8_t>(rng() & 0xFF);
+    return out;
+}
+
+// Every stored record is one add_samples() wrote: nothing invented, in order.
+void expect_only_real_samples(const ULogReader& r)
+{
+    uint64_t last = 0;
+    for (const auto row : r.data_for("att")->rows)
+    {
+        const float v = row.field_at<float>(8);
+        EXPECT_EQ(row.timestamp_us, 10000u + 1000u * static_cast<uint64_t>(v));
+        EXPECT_GT(row.timestamp_us, last);
+        last = row.timestamp_us;
+    }
+    for (const auto row : r.data_for("pos")->rows)
+    {
+        const float x = row.field_at<float>(8);
+        EXPECT_FLOAT_EQ(row.field_at<float>(12), -x);
+        EXPECT_FLOAT_EQ(row.field_at<float>(16), 2.0f * x);
+    }
+}
+
+}   // namespace
+
+TEST(ULogDamage, IntactLogReportsNoDamage)
+{
+    ULogBuilder b = definitions(true);
+    subscribe(b);
+    add_samples(b, 0, 200);
+    const std::string path = b.write_to_file(damaged_log_path("intact"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_EQ(r.data_for("att")->rows.size(), 200u);
+    EXPECT_EQ(r.data_for("pos")->rows.size(), 50u);
+    EXPECT_FALSE(r.metadata().damaged());
+    EXPECT_EQ(r.metadata().corrupt_bytes, 0u);
+    EXPECT_EQ(r.metadata().truncated_bytes, 0u);
+    EXPECT_TRUE(r.metadata().damage_summary().empty());
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, UnknownIncompatibleFlagIsRefused)
+{
+    for (const auto& [b0, b1] : {std::pair<uint8_t, uint8_t>{0x02, 0}, {0x01, 0x80}})
+    {
+        ULogBuilder b = definitions(true, b0, b1);
+        subscribe(b);
+        add_samples(b, 0, 10);
+        const std::string path = b.write_to_file(damaged_log_path("incompat"));
+
+        ULogReader r;
+        EXPECT_FALSE(r.open(path));
+        EXPECT_FALSE(r.is_open());
+        EXPECT_NE(r.last_error().find("does not support"), std::string::npos) << r.last_error();
+        std::filesystem::remove(path);
+    }
+}
+
+TEST(ULogDamage, UnknownCompatibleFlagIsIgnored)
+{
+    ULogBuilder b = definitions(true);
+    subscribe(b);
+    add_samples(b, 0, 10);
+    b.buffer()[16 + 3]     = 0xFF;   // compat_flags[0]
+    const std::string path = b.write_to_file(damaged_log_path("compat"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_EQ(r.metadata().compat_flags[0], 0xFF);
+    EXPECT_EQ(r.data_for("att")->rows.size(), 10u);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, TruncatedLastRecordIsDroppedAndIsNotDamage)
+{
+    ULogBuilder b = definitions();
+    subscribe(b);
+    add_samples(b, 0, 100);
+    b.add_log_message('6', 1, "a long text message that is cut in the middle");
+    b.cut(30);
+    const std::string path = b.write_to_file(damaged_log_path("truncated"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_EQ(r.data_for("att")->rows.size(), 100u);
+    EXPECT_TRUE(r.log_messages().empty());
+    EXPECT_FALSE(r.metadata().damaged());
+    EXPECT_GT(r.metadata().truncated_bytes, 0u);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, AppendedDataAfterACutRecordIsRead)
+{
+    ULogBuilder b = definitions(true, 0x01);
+    subscribe(b);
+    add_samples(b, 0, 101);   // the last record is a "pos"
+    b.cut(7);                 // the logger died in the middle of it
+    const size_t first = b.buffer().size();
+    b.set_appended_offset(0, first);
+    b.add_log_message('2', 555, "hardfault at 0x08001234");
+    b.add_info_multi("char[5] hardfault_plain", "stack", false);
+    const size_t second = b.buffer().size();
+    b.set_appended_offset(1, second);
+    b.add_log_message('3', 556, "second crash dump");
+    const std::string path = b.write_to_file(damaged_log_path("appended"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_EQ(r.data_for("att")->rows.size(), 101u);
+    EXPECT_EQ(r.data_for("pos")->rows.size(), 25u);   // 26 written, the last one cut
+    ASSERT_EQ(r.log_messages().size(), 2u);
+    EXPECT_EQ(r.log_messages()[0].message, "hardfault at 0x08001234");
+    EXPECT_EQ(r.log_messages()[1].message, "second crash dump");
+    EXPECT_EQ(r.info_string("hardfault_plain"), "stack");
+    EXPECT_EQ(r.metadata().appended_offsets, (std::vector<uint64_t>{first, second}));
+    EXPECT_FALSE(r.metadata().damaged());
+    EXPECT_GT(r.metadata().truncated_bytes, 0u);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, AppendedOffsetBehindTheFileIsDamage)
+{
+    ULogBuilder b = definitions(true, 0x01);
+    subscribe(b);
+    add_samples(b, 0, 20);
+    b.set_appended_offset(0, b.buffer().size() + 1000);
+    const std::string path = b.write_to_file(damaged_log_path("appended_bad"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_EQ(r.data_for("att")->rows.size(), 20u);
+    EXPECT_TRUE(r.metadata().appended_offsets.empty());
+    EXPECT_TRUE(r.metadata().damaged());
+    EXPECT_NE(r.metadata().damage_summary().find("appended"), std::string::npos);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, GarbageBlockBetweenRecordsIsSkipped)
+{
+    for (uint32_t seed = 1; seed <= 20; ++seed)
+    {
+        ULogBuilder b = definitions();
+        subscribe(b);
+        add_samples(b, 0, 120);   // ends with a "att" record
+        b.add_bytes(random_bytes(4096, seed));
+        add_samples(b, 120, 120);
+        const std::string path = b.write_to_file(damaged_log_path("garbage"));
+
+        ULogReader r;
+        ASSERT_TRUE(r.open(path)) << r.last_error();
+        EXPECT_TRUE(r.metadata().damaged());
+        EXPECT_EQ(r.metadata().corrupt_blocks, 1u);
+        // The garbage, plus at most the record before it.
+        EXPECT_GE(r.metadata().corrupt_bytes, 4096u);
+        EXPECT_LE(r.metadata().corrupt_bytes, 4096u + 17u);
+        EXPECT_GE(r.data_for("att")->rows.size(), 239u);
+        EXPECT_EQ(r.data_for("pos")->rows.size(), 60u);
+        expect_only_real_samples(r);
+        EXPECT_NE(r.metadata().damage_summary().find(std::to_string(r.metadata().corrupt_bytes)),
+                  std::string::npos);
+        std::filesystem::remove(path);
+    }
+}
+
+TEST(ULogDamage, OverwrittenBlockResumesWithinAFewRecords)
+{
+    const std::vector<std::vector<uint8_t>> blocks = {std::vector<uint8_t>(512, 0x00),
+                                                      std::vector<uint8_t>(512, 0xFF),
+                                                      std::vector<uint8_t>(512, 'D'),
+                                                      random_bytes(512, 7),
+                                                      random_bytes(512, 8)};
+    for (const auto& block : blocks)
+    {
+        ULogBuilder b = definitions();
+        subscribe(b);
+        add_samples(b, 0, 400);
+        // Sector-sized damage at a place that is not a record boundary.
+        std::copy(block.begin(), block.end(), b.buffer().begin() + 4096);
+        const std::string path = b.write_to_file(damaged_log_path("overwritten"));
+
+        ULogReader r;
+        ASSERT_TRUE(r.open(path)) << r.last_error();
+        EXPECT_TRUE(r.metadata().damaged());
+        EXPECT_GE(r.metadata().corrupt_bytes, 512u);
+        EXPECT_LE(r.metadata().corrupt_bytes, 512u + 64u);
+        EXPECT_GE(r.data_for("att")->rows.size(), 370u);
+        EXPECT_LT(r.data_for("att")->rows.size(), 400u);
+        EXPECT_FLOAT_EQ(r.data_for("att")->rows.back().field_at<float>(8), 399.0f);
+        expect_only_real_samples(r);
+        std::filesystem::remove(path);
+    }
+}
+
+// Random bytes contain headers that look right by themselves (a 'B' or 'L' with
+// any size).  Following one would skip good data behind the block.
+TEST(ULogDamage, BigRandomBlockCostsNoGoodData)
+{
+    for (uint32_t seed = 1; seed <= 20; ++seed)
+    {
+        ULogBuilder b = definitions();
+        subscribe(b);
+        add_samples(b, 0, 120);
+        // The block itself does not start like a record of a type added later,
+        // which a reader has to accept.
+        auto block = random_bytes(65536, seed);
+        block[2]   = 0;
+        b.add_bytes(block);
+        add_samples(b, 120, 8000);
+        const std::string path = b.write_to_file(damaged_log_path("big_random"));
+
+        ULogReader r;
+        ASSERT_TRUE(r.open(path)) << r.last_error();
+        EXPECT_GE(r.metadata().corrupt_bytes, 65536u);
+        EXPECT_LE(r.metadata().corrupt_bytes, 65536u + 17u);
+        EXPECT_GE(r.data_for("att")->rows.size(), 8119u);
+        EXPECT_TRUE(r.log_messages().empty());
+        std::filesystem::remove(path);
+    }
+}
+
+TEST(ULogDamage, MissingBlockIsDetected)
+{
+    ULogBuilder b = definitions();
+    subscribe(b);
+    add_samples(b, 0, 400);
+    auto& buf = b.buffer();
+    buf.erase(buf.begin() + 3001, buf.begin() + 3001 + 777);
+    const std::string path = b.write_to_file(damaged_log_path("missing"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_TRUE(r.metadata().damaged());
+    EXPECT_LE(r.metadata().corrupt_bytes, 64u);   // only the torn records are in the file
+    EXPECT_GE(r.data_for("att")->rows.size(), 350u);
+    expect_only_real_samples(r);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, GarbageUpToTheEndKeepsWhatCameBefore)
+{
+    ULogBuilder b = definitions();
+    subscribe(b);
+    add_samples(b, 0, 100);
+    b.add_bytes(std::vector<uint8_t>(100000, 0xFF));
+    const std::string path = b.write_to_file(damaged_log_path("garbage_tail"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_GE(r.data_for("att")->rows.size(), 99u);
+    EXPECT_GE(r.metadata().corrupt_bytes, 100000u);
+    expect_only_real_samples(r);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, SyncMagicRecoversWhenSubscriptionsAreLost)
+{
+    // "pos" data only, and its subscription is overwritten: no data record can
+    // be recognised, so only the sync records bring the reader back.
+    ULogBuilder b = definitions();
+    b.add_subscription(0, 0, "att");
+    const size_t damaged = b.buffer().size();
+    b.add_subscription(0, 1, "pos");
+    for (int i = 0; i < 10; ++i)
+    {
+        const float p[3] = {1.0f, 2.0f, 3.0f};
+        b.add_data(1, 10000u, reinterpret_cast<const uint8_t*>(p), sizeof(p));
+    }
+    b.add_sync();
+    add_samples(b, 0, 40);
+    for (size_t i = 0; i < 12; ++i)
+        b.buffer()[damaged + i] = 0xFF;
+    const std::string path = b.write_to_file(damaged_log_path("sync"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_TRUE(r.metadata().damaged());
+    EXPECT_EQ(r.data_for("att")->rows.size(), 40u);
+    EXPECT_EQ(r.data_for("pos"), nullptr);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, DamageInTheDefinitionsKeepsTheOtherTopics)
+{
+    ULogBuilder  b     = definitions();
+    const size_t start = b.buffer().size();
+    b.add_format("gone:uint64_t timestamp;float a;");
+    const size_t end = b.buffer().size();
+    b.add_param_float("P_A", 1.0f);
+    b.add_param_float("P_B", 2.0f);
+    b.add_param_float("P_C", 3.0f);
+    subscribe(b);
+    add_samples(b, 0, 50);
+    for (size_t i = start; i < end; ++i)
+        b.buffer()[i] = 0x00;
+    const std::string path = b.write_to_file(damaged_log_path("definitions"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_TRUE(r.metadata().damaged());
+    EXPECT_EQ(r.format("gone"), nullptr);
+    EXPECT_EQ(r.parameters().size(), 3u);
+    EXPECT_EQ(r.data_for("att")->rows.size(), 50u);
+    expect_only_real_samples(r);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, UnknownRecordTypesAreNotDamage)
+{
+    ULogBuilder b = definitions();
+    b.add_raw_message('Z', {1, 2, 3});   // in the definitions too
+    b.add_format("late:uint64_t timestamp;float a;");
+    subscribe(b);
+    for (int i = 0; i < 100; ++i)
+    {
+        add_samples(b, i, 1);
+        b.add_raw_message('Y', std::vector<uint8_t>(static_cast<size_t>(i), 0xFF));
+        b.add_raw_message('y', {});
+    }
+    const std::string path = b.write_to_file(damaged_log_path("unknown_types"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_FALSE(r.metadata().damaged()) << r.metadata().damage_summary();
+    EXPECT_NE(r.format("late"), nullptr);
+    EXPECT_EQ(r.data_for("att")->rows.size(), 100u);
+    std::filesystem::remove(path);
+}
+
+TEST(ULogDamage, TrailingPaddingLeftOutByTheWriterIsNotDamage)
+{
+    ULogBuilder b;
+    b.add_format("pad:uint64_t timestamp;float v;uint8_t[4] _padding0;");
+    b.add_subscription(0, 0, "pad");
+    for (int i = 0; i < 20; ++i)
+    {
+        const float v = static_cast<float>(i);
+        b.add_data(0, 1000u + static_cast<uint64_t>(i), reinterpret_cast<const uint8_t*>(&v), 4);
+    }
+    b.add_bytes(random_bytes(300, 3));
+    for (int i = 20; i < 40; ++i)
+    {
+        const float v = static_cast<float>(i);
+        b.add_data(0, 1000u + static_cast<uint64_t>(i), reinterpret_cast<const uint8_t*>(&v), 4);
+    }
+    const std::string path = b.write_to_file(damaged_log_path("padding"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_LE(r.metadata().corrupt_bytes, 300u + 17u);
+    EXPECT_GE(r.data_for("pad")->rows.size(), 39u);
+    std::filesystem::remove(path);
+}
+
+// A big block that looks like record headers everywhere must not make the
+// search quadratic: 16 MiB finish quickly.
+TEST(ULogDamage, SearchIsLinearInTheSizeOfTheDamage)
+{
+    ULogBuilder b = definitions();
+    subscribe(b);
+    add_samples(b, 0, 10);
+    std::vector<uint8_t> evil(size_t{16} << 20);
+    for (size_t i = 0; i + 3 <= evil.size(); i += 3)
+    {
+        evil[i]     = 2;
+        evil[i + 1] = 0;
+        evil[i + 2] = 'D';   // size 2, unknown content
+    }
+    b.add_bytes(evil);
+    add_samples(b, 10, 100);
+    const std::string path = b.write_to_file(damaged_log_path("linear"));
+
+    ULogReader r;
+    ASSERT_TRUE(r.open(path)) << r.last_error();
+    EXPECT_TRUE(r.metadata().damaged());
+    EXPECT_FLOAT_EQ(r.data_for("att")->rows.back().field_at<float>(8), 109.0f);
+    std::filesystem::remove(path);
 }

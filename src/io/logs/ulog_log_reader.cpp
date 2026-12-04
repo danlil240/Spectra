@@ -120,6 +120,9 @@ void ULogLogReader::attach(const ULogReader& source)
 
 void ULogLogReader::index_source()
 {
+    if (source_->metadata().damaged())
+        warnings_.push_back(source_->metadata().damage_summary());
+
     // all_data() is a std::map, so topics come out sorted by name.
     for (const auto& [key, series] : source_->all_data())
     {

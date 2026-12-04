@@ -131,6 +131,47 @@ class ServiceCallTest : public ::testing::Test
 // Codec (no server, no GenericClient: works on Humble too)
 // ===========================================================================
 
+// A value outside the field's type used to wrap (256 in a uint8 became 0) and was sent.
+TEST(ServiceCodec, NumbersOutsideTheFieldTypeAreRejected)
+{
+    const auto fill = [](const std::string& json, std::string& error)
+    {
+        const auto* ts =
+            codec::load_introspection_type_support("rcl_interfaces/msg/ParameterValue");
+        if (!ts)
+        {
+            error = "no type support";
+            return false;
+        }
+        codec::MessageBuffer msg(ts);
+        return codec::fill_message(ts, msg.data(), json, error);
+    };
+    const char* good[] = {R"({"type": 0})",
+                          R"({"type": 255})",
+                          R"({"type": "255"})",
+                          R"({"byte_array_value": [0, 255]})",
+                          R"({"integer_value": -9223372036854775808})",
+                          R"({"integer_value": "9223372036854775807"})"};
+    for (const char* json : good)
+    {
+        std::string error;
+        EXPECT_TRUE(fill(json, error)) << json << ": " << error;
+    }
+    const char* bad[] = {R"({"type": 256})",
+                         R"({"type": -1})",
+                         R"({"type": "256"})",
+                         R"({"type": 255.6})",
+                         R"({"byte_array_value": [1, 256]})",
+                         R"({"integer_value": 9223372036854775808})",
+                         R"({"integer_value": 1e30})"};
+    for (const char* json : bad)
+    {
+        std::string error;
+        EXPECT_FALSE(fill(json, error)) << json;
+        EXPECT_NE(error.find("fit"), std::string::npos) << json << ": " << error;
+    }
+}
+
 TEST(ServiceCodec, LoadsServiceHalves)
 {
     EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Request"), nullptr);

@@ -119,16 +119,20 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
 {
     std::lock_guard<std::mutex> life(lifecycle_mutex_);
 
+    // Checked before the writer thread is touched: the running recording needs it.
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (state_ == RecordingState::Recording)
+        {
+            last_error_ = "BagRecorder::start() called while already recording";
+            return false;
+        }
+    }
+
     // A writer thread left over from a recording that ended on a write failure.
     shutdown_writer_thread();
 
     std::lock_guard<std::mutex> lk(mutex_);
-
-    if (state_ == RecordingState::Recording)
-    {
-        last_error_ = "BagRecorder::start() called while already recording";
-        return false;
-    }
     if (!node_)
     {
         last_error_ = "BagRecorder::start() called with null node";

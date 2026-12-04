@@ -247,6 +247,16 @@ TEST_F(BagRecorderTest, DoubleStartFails)
     EXPECT_FALSE(rec.start(path, {"/rec_topic"}));
     EXPECT_FALSE(rec.last_error().empty());
 
+    // ... and leave the first recording running.
+    EXPECT_TRUE(rec.is_recording());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (rec.recorded_message_count() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        pub->publish(std_msgs::msg::Float64());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_GT(rec.recorded_message_count(), 0u);
+
     rec.stop();
 }
 

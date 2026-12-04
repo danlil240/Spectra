@@ -78,10 +78,40 @@ CompileResult ExpressionSeries::compile(const std::string& expression)
     pending_.clear();
     held_.assign(result.ok ? engine_.variables().size() : 0,
                  std::numeric_limits<double>::quiet_NaN());
-    seen_.assign(held_.size(), false);
-    seen_count_ = 0;
-    has_last_   = false;
+    history_.assign(held_.size(), {});
+    has_last_ = false;
     return result;
+}
+
+// Append a sample of a held variable.  Samples at or after `t` are superseded: the
+// variable's clock restarted, or the message was sent twice.
+void ExpressionSeries::hold(size_t var, double t, double value)
+{
+    auto& h = history_[var];
+    while (!h.empty() && h.back().t >= t)
+        h.pop_back();
+    h.push_back(Sample{t, value});
+    while (h.size() > 1 && h[1].t < t - kMaxSkewSeconds)
+        h.pop_front();
+}
+
+// The value of a variable for a driving sample at `t`; false when it has none yet.
+bool ExpressionSeries::value_at(size_t var, double t, double& out)
+{
+    auto& h = history_[var];
+    while (h.size() > 1 && h[1].t <= t)
+        h.pop_front();
+    if (h.empty())
+        return false;
+    if (h.front().t <= t)
+    {
+        out = h.front().value;
+        return true;
+    }
+    if (h.back().t <= t + kMaxSkewSeconds)
+        return false;   // its first sample is later than this one
+    out = h.back().value;
+    return true;
 }
 
 void ExpressionSeries::push(size_t var, double t, double value)
@@ -96,9 +126,9 @@ void ExpressionSeries::reset()
     pending_.clear();
     engine_.reset_state();
     std::fill(held_.begin(), held_.end(), std::numeric_limits<double>::quiet_NaN());
-    std::fill(seen_.begin(), seen_.end(), false);
-    seen_count_ = 0;
-    has_last_   = false;
+    for (auto& h : history_)
+        h.clear();
+    has_last_ = false;
 }
 
 void ExpressionSeries::evaluate_pending(std::vector<ExpressionPoint>& out)
@@ -123,18 +153,34 @@ void ExpressionSeries::evaluate_pending(std::vector<ExpressionPoint>& out)
         for (; j < pending_.size() && pending_[j].t == t; ++j)
         {
             const Event& e = pending_[j];
-            held_[e.var]   = e.value;
-            if (!seen_[e.var])
-            {
-                seen_[e.var] = true;
-                ++seen_count_;
-            }
             if (e.var == 0)
-                driving = true;
+            {
+                held_[0] = e.value;
+                driving  = true;
+            }
+            else
+            {
+                hold(e.var, e.t, e.value);
+            }
         }
         i = j;
 
-        if (!driving || seen_count_ < held_.size())
+        if (!driving)
+            continue;
+
+        // The driving clock restarted: the others keep their newest value until they send
+        // again on the new clock.
+        if (has_last_ && t < last_t_ - kMaxSkewSeconds)
+        {
+            for (auto& h : history_)
+                if (!h.empty() && h.back().t > t)
+                    h = {Sample{-std::numeric_limits<double>::infinity(), h.back().value}};
+        }
+
+        bool complete = true;
+        for (size_t v = 1; v < held_.size(); ++v)
+            complete = value_at(v, t, held_[v]) && complete;
+        if (!complete)
             continue;
 
         // The driving clock went backwards: what deriv / integ / lowpass

@@ -3,10 +3,12 @@
 #include "service_message_codec.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
 
@@ -79,17 +81,42 @@ bool json_to_double(const json& v, double& out)
     return false;
 }
 
+// An integer typed as text, without the rounding of a detour through double.
+template <typename T>
+bool text_to_integer(const json& v, T& out)
+{
+    if (!v.is_string())
+        return false;
+    const std::string& s  = v.get_ref<const std::string&>();
+    const auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return err == std::errc() && end == s.data() + s.size() && !s.empty();
+}
+
+// Both conversions fail on a value outside the 64-bit range instead of wrapping.
 bool json_to_int(const json& v, int64_t& out)
 {
+    if (v.is_number_unsigned())
+    {
+        const uint64_t u = v.get<uint64_t>();
+        if (u > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+            return false;
+        out = static_cast<int64_t>(u);
+        return true;
+    }
     if (v.is_number_integer())
     {
         out = v.get<int64_t>();
         return true;
     }
+    if (text_to_integer(v, out))
+        return true;
     double d = 0.0;
     if (!json_to_double(v, d) || !std::isfinite(d))
         return false;
-    out = static_cast<int64_t>(std::llround(d));
+    d = std::round(d);
+    if (d < -0x1p63 || d >= 0x1p63)
+        return false;
+    out = static_cast<int64_t>(d);
     return true;
 }
 
@@ -100,11 +127,51 @@ bool json_to_uint(const json& v, uint64_t& out)
         out = v.get<uint64_t>();
         return true;
     }
-    int64_t i = 0;
-    if (!json_to_int(v, i) || i < 0)
+    if (text_to_integer(v, out))
+        return true;
+    if (v.is_number_integer())
+        return false;   // negative: the others are unsigned numbers
+    double d = 0.0;
+    if (!json_to_double(v, d) || !std::isfinite(d))
         return false;
-    out = static_cast<uint64_t>(i);
+    d = std::round(d);
+    if (d < 0.0 || d >= 0x1p64)
+        return false;
+    out = static_cast<uint64_t>(d);
     return true;
+}
+
+template <typename T, typename V>
+bool fits(V value)
+{
+    return value >= std::numeric_limits<T>::min() && value <= std::numeric_limits<T>::max();
+}
+
+// The value is in the range of the field's own type, so storing it does not change it.
+bool in_range(uint8_t type_id, int64_t i, uint64_t u, double d)
+{
+    switch (type_id)
+    {
+        case intro::ROS_TYPE_BYTE:
+        case intro::ROS_TYPE_CHAR:
+        case intro::ROS_TYPE_UINT8:
+            return u <= std::numeric_limits<uint8_t>::max();
+        case intro::ROS_TYPE_UINT16:
+            return u <= std::numeric_limits<uint16_t>::max();
+        case intro::ROS_TYPE_UINT32:
+            return u <= std::numeric_limits<uint32_t>::max();
+        case intro::ROS_TYPE_INT8:
+            return fits<int8_t>(i);
+        case intro::ROS_TYPE_INT16:
+            return fits<int16_t>(i);
+        case intro::ROS_TYPE_INT32:
+            return fits<int32_t>(i);
+        case intro::ROS_TYPE_FLOAT:
+            return !std::isfinite(d)
+                   || std::abs(d) <= static_cast<double>(std::numeric_limits<float>::max());
+        default:
+            return true;
+    }
 }
 
 bool json_to_bool(const json& v, bool& out)
@@ -153,7 +220,7 @@ bool convert_scalar(uint8_t type_id, const json& v, ScalarValue& out)
     if (type_id == intro::ROS_TYPE_BOOL)
         return json_to_bool(v, out.b);
     if (type_id == intro::ROS_TYPE_FLOAT || type_id == intro::ROS_TYPE_DOUBLE)
-        return json_to_double(v, out.d);
+        return json_to_double(v, out.d) && in_range(type_id, 0, 0, out.d);
     if (type_id == intro::ROS_TYPE_STRING)
     {
         out.s = v.is_string() ? v.get<std::string>() : v.dump();
@@ -168,8 +235,8 @@ bool convert_scalar(uint8_t type_id, const json& v, ScalarValue& out)
         return true;
     }
     if (is_unsigned_type(type_id))
-        return json_to_uint(v, out.u);
-    return json_to_int(v, out.i);
+        return json_to_uint(v, out.u) && in_range(type_id, 0, out.u, 0.0);
+    return json_to_int(v, out.i) && in_range(type_id, out.i, 0, 0.0);
 }
 
 // Write a converted scalar into `dst` (points at a value of the field's C++ type).

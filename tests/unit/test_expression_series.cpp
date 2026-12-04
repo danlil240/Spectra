@@ -233,6 +233,68 @@ TEST(ExpressionSeries, StreamingInPiecesEqualsOneBatch)
     }
 }
 
+TEST(ExpressionSeries, ALateDrivingSampleMeetsTheValuesOfItsOwnTime)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("$a - $b").ok);
+    s.push(0, 0.0, 0.0);
+    s.push(1, 0.0, 0.0);
+    s.push(1, 2.0, 20.0);
+    ASSERT_EQ(run(s).size(), 1u);
+
+    s.push(0, 1.0, 10.0);   // arrives a poll later than $b of t=2
+    s.push(0, 2.0, 30.0);
+    const auto out = run(s);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_DOUBLE_EQ(out[0].value, 10.0);   // with $b of t=0
+    EXPECT_DOUBLE_EQ(out[1].value, 10.0);   // with $b of t=2
+}
+
+TEST(ExpressionSeries, NoPointBeforeTheFirstSampleOfAnInputWhateverTheBatches)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("$a + $b").ok);
+    s.push(1, 2.0, 5.0);
+    EXPECT_TRUE(run(s).empty());
+    s.push(0, 1.0, 1.0);
+    EXPECT_TRUE(run(s).empty());
+    s.push(0, 2.0, 1.0);
+    ASSERT_EQ(run(s).size(), 1u);
+}
+
+TEST(ExpressionSeries, AnInputOnAnotherClockIsHeldAtItsNewestValue)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("$a + $b").ok);
+    s.push(1, 1.0e9, 100.0);   // receive time, while $a carries a header stamp
+    run(s);
+    s.push(0, 1.0, 1.0);
+    auto out = run(s);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_DOUBLE_EQ(out[0].value, 101.0);
+
+    s.push(1, 1.0e9 + 1.0, 200.0);
+    run(s);
+    s.push(0, 2.0, 1.0);
+    out = run(s);
+    ASSERT_EQ(out.size(), 1u);
+    EXPECT_DOUBLE_EQ(out[0].value, 201.0);
+}
+
+TEST(ExpressionSeries, AHeldValueSurvivesARestartOfTheDrivingClock)
+{
+    ExpressionSeries s;
+    ASSERT_TRUE(s.compile("$a + $b").ok);
+    s.push(1, 99.0, 5.0);   // sent once
+    s.push(0, 100.0, 1.0);
+    ASSERT_EQ(run(s).size(), 1u);
+    for (double t = 0.0; t < 120.0; t += 1.0)
+        s.push(0, t, 1.0);
+    const auto out = run(s);
+    ASSERT_EQ(out.size(), 120u);
+    EXPECT_DOUBLE_EQ(out[95].value, 6.0);
+}
+
 TEST(ExpressionSeries, EvaluateSeriesMatchesAHandComputedBag)
 {
     ExpressionSeries s;

@@ -6,7 +6,6 @@
 #include <utility>
 
 #include "display/config_blob.hpp"
-#include "display/display_qos.hpp"
 #include "display/serialized_message.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -773,6 +772,10 @@ void RobotModelDisplay::change_source()
 void RobotModelDisplay::ensure_description()
 {
 #ifdef SPECTRA_USE_ROS2
+    // The description at hand stays valid when only the publisher's QoS changed.
+    const bool refresh = node_ && description_sub_ && description_qos_.outdated(*node_, topic_);
+    if (refresh)
+        description_retry_.request();
     if (!description_retry_.due())
         return;
     description_sub_.reset();
@@ -796,14 +799,15 @@ void RobotModelDisplay::ensure_description()
     {
         description_sub_ = node_->create_subscription<std_msgs::msg::String>(
             topic_,
-            latched_display_qos(*node_, topic_, 1),
+            description_qos_.choose(*node_, topic_, 1),
             [inbox = inbox_](const std_msgs::msg::String::SharedPtr msg)
             {
                 std::lock_guard<std::mutex> lock(inbox->mutex);
                 inbox->description = msg->data;
             });
         description_retry_.done();
-        source_status_ = "Subscribed to " + topic_ + ", no description received";
+        if (!refresh)
+            source_status_ = "Subscribed to " + topic_ + ", no description received";
     }
     catch (const std::exception& ex)
     {
@@ -905,6 +909,8 @@ void RobotModelDisplay::ensure_parameter()
 void RobotModelDisplay::ensure_joint_states()
 {
 #ifdef SPECTRA_USE_ROS2
+    if (node_ && joint_sub_ && joint_qos_.outdated(*node_, joint_state_topic_))
+        joint_retry_.request();
     if (!joint_retry_.due())
         return;
     joint_sub_.reset();
@@ -917,7 +923,7 @@ void RobotModelDisplay::ensure_joint_states()
     {
         joint_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
             joint_state_topic_,
-            latched_display_qos(*node_, joint_state_topic_, 10),
+            joint_qos_.choose(*node_, joint_state_topic_, 10),
             [inbox = inbox_](const sensor_msgs::msg::JointState::SharedPtr msg)
             {
                 const JointStateFrame       frame = adapt_joint_state(*msg);

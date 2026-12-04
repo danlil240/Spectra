@@ -15,6 +15,7 @@
 #include <rosidl_runtime_cpp/traits.hpp>
 
 #include "display/config_blob.hpp"
+#include "display/display_qos.hpp"
 #include "display/display_plugin.hpp"
 #include "display/serialized_message.hpp"
 #include "display/subscribe_retry.hpp"
@@ -110,6 +111,7 @@ class MessageDisplayBase : public DisplayPlugin
 
     rclcpp::Node::SharedPtr             node_;
     rclcpp::SubscriptionBase::SharedPtr subscription_;
+    DisplayQos                          subscription_qos_;
 };
 
 // Adapt: MessageFramePtr(const MsgT&, const std::string& topic).

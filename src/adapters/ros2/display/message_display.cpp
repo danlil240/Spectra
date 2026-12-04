@@ -2,7 +2,6 @@
 
 #include <algorithm>
 
-#include "display/display_qos.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -182,6 +181,8 @@ void MessageDisplayBase::deserialize_config_blob(const std::string& blob)
 
 void MessageDisplayBase::ensure_subscription()
 {
+    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
     if (!subscribe_retry_.due())
         return;
 
@@ -203,7 +204,7 @@ void MessageDisplayBase::ensure_subscription()
     try
     {
         subscription_ =
-            create_subscription(*node_, latched_display_qos(*node_, topic_, history_), inbox_);
+            create_subscription(*node_, subscription_qos_.choose(*node_, topic_, history_), inbox_);
         subscription_status_ = "Subscribed, no message received";
         subscribe_retry_.done();
     }

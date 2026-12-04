@@ -4,7 +4,6 @@
 #include <format>
 #include <utility>
 
-#include "display/display_qos.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -185,6 +184,8 @@ std::shared_ptr<const OccupancyGridFrame> OccupancyGridDisplay::latest_frame() c
 void OccupancyGridDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
+    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
     if (!subscribe_retry_.due())
         return;
 
@@ -210,7 +211,7 @@ void OccupancyGridDisplay::ensure_subscription()
 
     subscription_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
         topic_,
-        latched_display_qos(*node_, topic_, 1),
+        subscription_qos_.choose(*node_, topic_, 1),
         [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
         { ingest_grid_frame(decode_occupancy_grid(*msg, topic_)); });
 

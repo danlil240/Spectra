@@ -6,6 +6,7 @@
 #include <string>
 
 #include "display_plugin.hpp"
+#include "display_qos.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/path_adapter.hpp"
 #include "scene/scene_manager.hpp"
@@ -73,6 +74,7 @@ class PathDisplay : public DisplayPlugin
     std::shared_ptr<SceneEntity>     arrows_;   // one cone per pose, "Pose Arrows"
 
 #ifdef SPECTRA_USE_ROS2
+    DisplayQos                                           subscription_qos_;
     rclcpp::Node::SharedPtr                              node_;
     rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr subscription_;
 #endif

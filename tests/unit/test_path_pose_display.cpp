@@ -1,14 +1,20 @@
 // Phase 4 path + pose adapter/display tests.
 
+#include <chrono>
+#include <memory>
+#include <thread>
+
 #include <gtest/gtest.h>
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
+#include <rclcpp/rclcpp.hpp>
 
 #include "display/path_display.hpp"
 #include "display/pose_display.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
+#include "topic_discovery.hpp"
 
 using namespace spectra::adapters::ros2;
 
@@ -248,4 +254,68 @@ TEST(PathDisplay, ChosenColourIsDrawn)
     EXPECT_FLOAT_EQ(scene.entities()[0].color.r, 1.0f);
     EXPECT_FLOAT_EQ(scene.entities()[0].color.g, 0.0f);
     EXPECT_FLOAT_EQ(scene.entities()[0].color.a, 0.5f);
+}
+
+// A planner that restarts with another QoS must not leave the old plan on screen.
+TEST(PathDisplay, FollowsAPublisherThatComesBackWithAnotherQos)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+    {
+        auto           node = std::make_shared<rclcpp::Node>("path_qos_display_test");
+        TopicDiscovery discovery(node);
+        TfBuffer       buffer;
+
+        const auto latched = rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local();
+        const auto plain   = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+
+        rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr publisher;
+
+        PathDisplay display;
+        display.set_topic("/qos_plan");
+        DisplayContext context;
+        context.node            = node;
+        context.topic_discovery = &discovery;
+        context.tf_buffer       = &buffer;
+        context.fixed_frame     = "map";
+        display.on_enable(context);
+
+        // Runs the display until it shows a path with `poses` poses.
+        const auto shows = [&](size_t poses, bool publish)
+        {
+            nav_msgs::msg::Path msg = make_path();
+            msg.poses.resize(poses);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline)
+            {
+                if (publish)
+                    publisher->publish(msg);
+                discovery.refresh();
+                display.on_update(0.016f);
+                rclcpp::spin_some(node);
+                const auto frame = display.latest_frame();
+                if (frame && frame->points.size() == poses)
+                    return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return false;
+        };
+
+        publisher = node->create_publisher<nav_msgs::msg::Path>("/qos_plan", latched);
+        ASSERT_TRUE(shows(3, true));
+
+        // Weaker than what the display asked for: the two do not match.
+        publisher = node->create_publisher<nav_msgs::msg::Path>("/qos_plan", plain);
+        EXPECT_TRUE(shows(4, true));
+
+        // Latched again, with its only message sent before the display looks.
+        publisher = node->create_publisher<nav_msgs::msg::Path>("/qos_plan", latched);
+        nav_msgs::msg::Path last = make_path();
+        last.poses.resize(5);
+        publisher->publish(last);
+        EXPECT_TRUE(shows(5, false));
+
+        display.on_disable();
+    }
+    rclcpp::shutdown();
 }

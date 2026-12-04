@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "display_plugin.hpp"
+#include "display_qos.hpp"
 #include "subscribe_retry.hpp"
 #include "mesh/mesh_library.hpp"
 #include "messages/marker_adapter.hpp"
@@ -96,6 +97,7 @@ class MarkerDisplay : public DisplayPlugin
     std::string                                    mesh_problem_;   // UI thread only
 
 #ifdef SPECTRA_USE_ROS2
+    DisplayQos                                                            subscription_qos_;
     rclcpp::Node::SharedPtr                                               node_;
     rclcpp::Subscription<visualization_msgs::msg::Marker>::SharedPtr      marker_sub_;
     rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr marker_array_sub_;

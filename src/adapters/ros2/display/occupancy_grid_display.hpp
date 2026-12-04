@@ -5,6 +5,7 @@
 #include <string>
 
 #include "display_plugin.hpp"
+#include "display_qos.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/occupancy_grid_adapter.hpp"
 #include "scene/scene_manager.hpp"
@@ -62,6 +63,7 @@ class OccupancyGridDisplay : public DisplayPlugin
     std::shared_ptr<SceneEntity>              entity_;
 
 #ifdef SPECTRA_USE_ROS2
+    DisplayQos                                                    subscription_qos_;
     rclcpp::Node::SharedPtr                                       node_;
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr subscription_;
 #endif

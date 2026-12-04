@@ -14,6 +14,7 @@
 #include "mesh/mesh_library.hpp"
 #include "messages/joint_state_adapter.hpp"
 #include "scene/scene_manager.hpp"
+#include "display_qos.hpp"
 #include "subscribe_retry.hpp"
 #include "urdf/robot_kinematics.hpp"
 #include "urdf/urdf_parser.hpp"
@@ -157,6 +158,8 @@ class RobotModelDisplay : public DisplayPlugin
     std::string    source_status_;   // why there is no description yet
 
 #ifdef SPECTRA_USE_ROS2
+    DisplayQos                                                           description_qos_;
+    DisplayQos                                                           joint_qos_;
     rclcpp::Node::SharedPtr                                              node_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr               description_sub_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr        joint_sub_;

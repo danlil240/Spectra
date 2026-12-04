@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "display/config_blob.hpp"
-#include "display/display_qos.hpp"
 #include "display/pose_shape.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
@@ -259,6 +258,8 @@ std::shared_ptr<const PathFrame> PathDisplay::latest_frame() const
 void PathDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
+    if (node_ && subscription_ && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
     if (!subscribe_retry_.due())
         return;
 
@@ -284,7 +285,7 @@ void PathDisplay::ensure_subscription()
 
     subscription_ = node_->create_subscription<nav_msgs::msg::Path>(
         topic_,
-        latched_display_qos(*node_, topic_, 4),
+        subscription_qos_.choose(*node_, topic_, 4),
         [this](const nav_msgs::msg::Path::SharedPtr msg)
         {
             auto frame = adapt_path_message(*msg, topic_);

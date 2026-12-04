@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <format>
 
-#include "display/display_qos.hpp"
 #include "display/marker_scene.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
@@ -224,6 +223,8 @@ size_t MarkerDisplay::marker_count() const
 void MarkerDisplay::ensure_subscription()
 {
 #ifdef SPECTRA_USE_ROS2
+    if (node_ && (marker_sub_ || marker_array_sub_) && subscription_qos_.outdated(*node_, topic_))
+        subscribe_retry_.request();
     if (!subscribe_retry_.due())
         return;
 
@@ -248,7 +249,7 @@ void MarkerDisplay::ensure_subscription()
     {
         marker_sub_ = node_->create_subscription<visualization_msgs::msg::Marker>(
             topic_,
-            latched_display_qos(*node_, topic_, 100),
+            subscription_qos_.choose(*node_, topic_, 100),
             [this](const visualization_msgs::msg::Marker::SharedPtr msg)
             {
                 auto marker = adapt_marker_message(*msg, topic_);
@@ -260,7 +261,7 @@ void MarkerDisplay::ensure_subscription()
     {
         marker_array_sub_ = node_->create_subscription<visualization_msgs::msg::MarkerArray>(
             topic_,
-            latched_display_qos(*node_, topic_, 100),
+            subscription_qos_.choose(*node_, topic_, 100),
             [this](const visualization_msgs::msg::MarkerArray::SharedPtr msg)
             {
                 for (const MarkerData& marker : adapt_marker_array_message(*msg, topic_))

@@ -155,7 +155,7 @@ class TextRenderer
 
     // Reset flush slot cursors for the current in-flight frame. Call once per
     // render pass before any flush() (e.g. from Renderer::begin_render_pass).
-    // flight_index: backend.current_flight_frame() (0 or 1 with double-buffering).
+    // flight_index: backend.current_flight_frame().
     void begin_frame_recording(uint32_t flight_index);
 
     // Returns true if init() succeeded
@@ -277,7 +277,7 @@ class TextRenderer
     // overwrite draws still in the same submission.  Slots are NOT reused until
     // the matching flight frame completes (see begin_frame_recording).
     static constexpr uint32_t MAX_TEXT_FLUSHES_PER_FRAME = 20;   // 10 panes × 2 flushes
-    static constexpr uint32_t TEXT_FLIGHT_FRAMES         = 2;
+    static constexpr uint32_t TEXT_FLIGHT_FRAMES         = MAX_FRAMES_IN_FLIGHT;
     static constexpr uint32_t TEXT_BUFFER_SLOTS = MAX_TEXT_FLUSHES_PER_FRAME * TEXT_FLIGHT_FRAMES;
     BufferHandle              vertex_buffer_[TEXT_BUFFER_SLOTS];
     size_t                    vertex_buffer_capacity_[TEXT_BUFFER_SLOTS] = {};

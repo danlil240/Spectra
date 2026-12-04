@@ -273,7 +273,7 @@ TEST_F(WindowManagerTest, WindowContextDefaultFields)
 
 TEST_F(WindowManagerTest, WindowContextMaxFramesInFlight)
 {
-    EXPECT_EQ(WindowContext::MAX_FRAMES_IN_FLIGHT, 2u);
+    EXPECT_EQ(MAX_FRAMES_IN_FLIGHT, 2u);
 }
 
 // ─── VulkanBackend Multi-Window Methods ─────────────────────────────────────

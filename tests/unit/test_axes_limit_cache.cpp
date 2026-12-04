@@ -132,30 +132,25 @@ TEST(AxesLimitCache, Auto3DLimitsFollowCopyAssignedSeries)
 
 // ─── 3D hover pick ──────────────────────────────────────────────────────────
 
-TEST(AxesLimitCache, HoverPickDoesNotRebuildTheProjectionPerPoint)
+// The pick projects all points with one projection; it must be the one a single
+// point gets.  Its cost is measured by BM_HoverPick3D in bench_frame_flow.
+TEST(AxesLimitCache, HoverPicksThePointDrawnUnderTheCursor)
 {
-    const auto v = ramp(50'000, -1.0f, 1.0f);
+    const auto v = ramp(5, -1.0f, 1.0f);
     Axes3D     ax;
     ax.scatter3d(v, v, v);
-    ax.xlim(-2.0, 2.0);
-    ax.ylim(-2.0, 2.0);
-    ax.zlim(-2.0, 2.0);
     ax.set_viewport(Rect{0.0f, 0.0f, 800.0f, 600.0f});
 
-    bool         found = false;
-    const double pick =
-        best_seconds([] {}, [&] { found = find_nearest_3d_in_axes(ax, 400.0f, 300.0f).found; });
-    float        sink = 0.0f;
-    const double per_point =
-        best_seconds([] {},
-                     [&]
-                     {
-                         for (float p : v)
-                             sink += project_axes3d_data_point(ax, {p, p, p}).screen_x;
-                     });
-    EXPECT_TRUE(found);
-    EXPECT_GT(sink, 0.0f);
-    EXPECT_LT(pick, per_point * 0.5);
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto at = project_axes3d_data_point(ax, {v[i], v[i], v[i]});
+        ASSERT_TRUE(at.visible);
+        const auto pick = find_nearest_3d_in_axes(ax, at.screen_x, at.screen_y);
+        ASSERT_TRUE(pick.found);
+        EXPECT_EQ(pick.point_index, i);
+        EXPECT_NEAR(pick.distance_px, 0.0f, 0.01f);
+    }
 }
 
 // ─── Live window (presented_buffer) ─────────────────────────────────────────

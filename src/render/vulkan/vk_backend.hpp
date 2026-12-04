@@ -276,8 +276,6 @@ class VulkanBackend : public Backend
 
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
 
-    static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-
     // Descriptor management
     VkDescriptorPool      descriptor_pool_      = VK_NULL_HANDLE;
     VkDescriptorSetLayout frame_desc_layout_    = VK_NULL_HANDLE;
@@ -298,13 +296,32 @@ class VulkanBackend : public Backend
     uint64_t next_pipeline_id_ = 1;
     uint64_t next_texture_id_  = 1;
 
-    struct BufferEntry
+    struct BufferMemory
     {
         vk::GpuBuffer    gpu_buffer;
         VkDescriptorSet  descriptor_set  = VK_NULL_HANDLE;
         VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;   // pool the set came from
-        BufferUsage      usage           = BufferUsage::Vertex;
+        // Submission index that last bound this memory (0 = never).
+        uint64_t last_use = 0;
+        // Bytes from here on are the same as in the buffer's current memory.
+        VkDeviceSize stale_end = 0;
     };
+    // The memory a buffer handle currently refers to, plus copies that earlier
+    // draws may still read.  Static buffers have none; one that is rewritten
+    // every frame settles at about one per frame in flight.
+    struct BufferEntry : BufferMemory
+    {
+        BufferUsage               usage   = BufferUsage::Vertex;
+        VkDeviceSize              written = 0;   // end of the bytes written so far
+        std::vector<BufferMemory> spares;
+    };
+    // Creates the buffer and its descriptor set.  Throws when out of memory.
+    BufferMemory create_buffer_memory(BufferUsage usage, VkDeviceSize size_bytes);
+    void         free_buffer_memory(BufferMemory& mem);
+    // Make `entry`'s current memory safe to write: when a recorded or in-flight
+    // command buffer may still read it, continue in a spare with the same
+    // contents outside [offset, offset + size).
+    void prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset, VkDeviceSize size);
     std::unordered_map<uint64_t, BufferEntry>      buffers_;
     std::unordered_map<uint64_t, VkPipeline>       pipelines_;
     std::unordered_map<uint64_t, PipelineType>     pipeline_types_;
@@ -324,7 +341,6 @@ class VulkanBackend : public Backend
     uint64_t                        frame_counter_ = 0;   // number of successful submissions
     // Highest submission index known to have completed on the GPU.
     uint64_t completed_submit_ = 0;
-    uint32_t flight_count_     = 2;   // updated from in_flight_fences.size()
     // Frees deferred buffers AND textures whose last possible use completed.
     void flush_pending_buffer_frees(bool force_all = false);
 

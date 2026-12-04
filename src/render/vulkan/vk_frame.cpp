@@ -405,7 +405,8 @@ void VulkanBackend::bind_buffer(BufferHandle handle, uint32_t binding)
     if (it == buffers_.end())
         return;
 
-    auto& entry = it->second;
+    auto& entry    = it->second;
+    entry.last_use = frame_counter_ + 1;   // the submission being recorded
 
     VkPipelineLayout layout =
         current_pipeline_layout_ ? current_pipeline_layout_ : pipeline_layout_;
@@ -448,7 +449,8 @@ void VulkanBackend::bind_index_buffer(BufferHandle handle)
     if (it == buffers_.end())
         return;
 
-    auto& entry = it->second;
+    auto& entry    = it->second;
+    entry.last_use = frame_counter_ + 1;
     vkCmdBindIndexBuffer(active_window_->current_cmd,
                          entry.gpu_buffer.buffer(),
                          0,

@@ -45,6 +45,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Live and panned plots could show a frame with shifted or mixed-up lines, grid or text on a fast display loop: new data was written into GPU buffers that the previous frame was still drawing. Such a write now goes to a second copy of the buffer.
+- Windows keep at most two frames in flight, as the renderer expects, instead of one per swapchain image.
+- Missing wait between successive frames that share the depth and MSAA images.
 - 3D axes without explicit limits no longer scan all their data about 34 times per frame: the automatic limits are computed once per data change. Orbiting or hovering large 3D plots was slow because of it.
 - Hovering a 3D scatter or line plot no longer rebuilds the projection for every point. With automatic limits the cost grew with the square of the point count.
 - Live plots (`presented_buffer()`) no longer rescan the whole series each time their X or Y limits are read, which happened many times per frame.

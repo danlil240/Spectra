@@ -76,7 +76,9 @@
             <article class="card">
               <h3>Live MAVLink Telemetry</h3>
               <ul>
-                <li>UDP connection to PX4 SITL or hardware autopilot</li>
+                <li>UDP, TCP and serial links to PX4 SITL or hardware autopilots</li>
+                <li>Every message of MAVLink's common and development definitions</li>
+                <li>Several vehicles on one link, each with its own channels</li>
                 <li>Real-time scrolling plots with configurable time window</li>
                 <li>Auto-plot groups for IMU, attitude, GPS, control outputs</li>
                 <li>Side-by-side with replayed log data</li>
@@ -95,7 +97,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
 ./build/spectra-px4 --help</code></pre>
           <div class="callout">
             Set <code>-DSPECTRA_USE_PX4=OFF</code> to skip building the adapter and its
-            bundled ULog reader / MAVLink message definitions.
+            bundled MAVLink message table.
           </div>
         </div>
       </section>
@@ -107,9 +109,12 @@ cmake --build build --target spectra-px4 -j$(nproc)
             <thead><tr><th>Flag</th><th>Description</th><th>Default</th></tr></thead>
             <tbody>
               <tr><td><code>--ulog FILE</code></td><td>Open a ULog file on launch</td><td>—</td></tr>
-              <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (the link listens on all interfaces)</td><td>—</td></tr>
+              <tr><td><code>--host HOST</code></td><td>Unused, accepted for compatibility (use <code>--link</code>)</td><td>—</td></tr>
               <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
               <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
+              <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
+              <tr><td><code>--no-heartbeat</code></td><td>Do not send a ground station heartbeat</td><td>sent</td></tr>
+              <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
               <tr><td><code>--window-s SEC</code></td><td>Real-time scrolling window length</td><td><code>30</code></td></tr>
               <tr><td><code>--chunked</code></td><td>Use chunked line series (large logs)</td><td>off</td></tr>
               <tr><td><code>--budget BYTES</code></td><td>Memory budget for chunked series (0 = unlimited)</td><td><code>0</code></td></tr>
@@ -133,7 +138,10 @@ cmake --build build --target spectra-px4 -j$(nproc)
 ./build/spectra-px4 --connect --port 14540
 
 # Listen for a GCS-style stream (e.g. a vehicle sending to this PC)
-./build/spectra-px4 --connect --port 14550</code></pre>
+./build/spectra-px4 --connect --port 14550
+
+# Flight controller on USB
+./build/spectra-px4 --link serial:///dev/ttyACM0:115200</code></pre>
 
           <h3>Mixed mode — log + live</h3>
           <pre><code># Open a reference log and connect live for comparison
@@ -142,6 +150,54 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <h3>CSV export without a window</h3>
           <pre><code># Logged fields and derived signals, on a uniform 50 Hz grid
 ./build/spectra-px4 --export-csv out.csv     --topics vehicle_attitude.roll_deg vehicle_local_position.speed_h     --resample 50 flight.ulg</code></pre>
+        </div>
+      </section>
+
+      <section class="section" id="live-links">
+        <div class="container">
+          <h2>Live Links</h2>
+          <p>The Live Connection panel and <code>--link</code> take the same connection strings.</p>
+          <table>
+            <thead><tr><th>Link</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>udp://:14540</code></td><td>Listen for UDP on a port (also <code>udpin://</code>, or just the number). With an address in front of the port, listen on that local address only</td></tr>
+              <tr><td><code>udpout://192.168.1.10:14550</code></td><td>Send to a UDP address and receive from it</td></tr>
+              <tr><td><code>tcp://127.0.0.1:5760</code></td><td>TCP client</td></tr>
+              <tr><td><code>serial:///dev/ttyACM0:115200</code></td><td>Serial port, 57600 baud when no rate is given (also <code>/dev/ttyACM0,115200</code>)</td></tr>
+              <tr><td><code>serial://COM3:57600</code></td><td>The same on Windows (also <code>COM3</code>)</td></tr>
+            </tbody>
+          </table>
+          <p>A link that breaks, or a vehicle that is not there yet, is tried again
+          every second until you disconnect.</p>
+          <h3>Several vehicles</h3>
+          <p>Every sender has its own channels. While one sender has a message it is
+          called by its plain name, for example <code>ATTITUDE</code>. When several
+          send it, the panel lists <code>ATTITUDE@1:1</code> and
+          <code>ATTITUDE@2:1</code> (system and component id). A plot or preset that
+          uses the plain name stays with the first vehicle.</p>
+          <h3>What Spectra sends</h3>
+          <p>Two messages, and nothing else: a ground station
+          <code>HEARTBEAT</code> once per second, because many links send telemetry
+          only after they see one, and <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> when
+          you press <em>Request</em> under <em>Message Rate</em>. Each has a switch in
+          the panel and a command-line flag.</p>
+          <div class="callout">
+            A vehicle takes the heartbeat as a sign that its data link works. While
+            Spectra is connected and sends it, losing your real ground station does
+            not trigger the data-link-loss failsafe. Switch the heartbeat off if you
+            only watch a flight.
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="container">
+          <h2>Damaged Logs</h2>
+          <p>A log with a damaged block (a bad SD card, a power cut) still opens.
+          Spectra skips the bytes it cannot read, goes on at the next valid record
+          and says so: the Metadata tab shows that the log is damaged and how many
+          bytes were skipped in how many places. An unfinished last record is normal
+          after a power cut and is listed there without a warning.</p>
         </div>
       </section>
 
@@ -156,8 +212,9 @@ cmake --build build --target spectra-px4 -j$(nproc)
             </article>
             <article class="card">
               <h3>Live Connection Panel</h3>
-              <p>Manage the MAVLink UDP link — connect, disconnect, choose the
-              listen port, and see the link state and overall message rate.</p>
+              <p>Choose the MAVLink link, connect and disconnect, see the link
+              state, packet loss and the rate of every message, and ask a
+              vehicle for another rate of one message.</p>
             </article>
             <article class="card">
               <h3>Auto-Plot Groups</h3>

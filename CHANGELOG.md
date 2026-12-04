@@ -13,6 +13,12 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- spectra-px4: the live link decodes every message of MAVLink's common, standard, minimal and development definitions (250 messages instead of 11), MAVLink 1 and 2, with extension fields, arrays and text. Values are shown in plain units (V, A, m, m/s, deg) with the unit next to them.
+- spectra-px4: live telemetry over UDP (listening or sending to an address), TCP and a serial port. One connection string picks the link, in the Live Connection panel and with `--link`: `udp://:14540`, `udpout://HOST:14550`, `tcp://HOST:5760`, `serial:///dev/ttyACM0:115200`, `serial://COM3:57600`. A link that breaks is opened again by itself. `--port` and `--connect` work as before, and the session remembers the link.
+- spectra-px4: several vehicles and components on one link have separate channels. A message that more than one of them sends is listed per sender, for example `ATTITUDE@2:1` (system 2, component 1); with one vehicle the names are as before, so saved sessions and presets keep working. The panel groups channels by sender and shows each message's rate.
+- spectra-px4: the live link sends a ground station heartbeat once per second, which many links wait for before they send telemetry, and Message Rate in the Live Connection panel asks a vehicle for another rate of one message (`SET_MESSAGE_INTERVAL`). Nothing else is ever sent. Both can be switched off in the panel or with `--no-heartbeat` and `--no-rate-requests`. Note that a vehicle takes the heartbeat as a working data link, so its data-link-loss failsafe does not trigger while Spectra is connected.
+- Damaged ULog files: the reader skips unreadable blocks and goes on at the next valid record instead of stopping or reading garbage. spectra-px4 shows "This log is damaged" with the number of bytes skipped in the Metadata tab and as a notification; the main app's log browser lists it as a warning.
+- ULog: data appended to a log (PX4 writes a crash dump this way) is read.
 - `spectra-ros`: the Expression Editor plots what you type ("fx" in the plot toolbar). An expression over topic fields, for example `norm($/imu.linear_acceleration.x, $/imu.linear_acceleration.y)`, becomes a series of the plot you choose: one point per message of its first variable, the others held at their latest value. With a bag open it covers the whole bag. New functions: `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion (radians). Expressions are saved with the session.
 - `spectra-ros`: array elements can be plotted: `/joint_states:position[3]`, `pose.covariance[35]` and `points[2].x` work in the field tree, `--topics`, bags, expressions and `spectra-ros-analyze`. An element a message does not have gives no sample.
 - `spectra-ros`: the Service Caller really calls services (ROS 2 Jazzy or later). Calls run in the background with a timeout, and the history shows request, response and duration. On Humble the Call button stays disabled and says why.
@@ -32,6 +38,8 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- spectra-px4: live `GPS_RAW_INT` values are in plain units like the other messages: `vel` in m/s, `cog` in degrees, `eph` and `epv` as HDOP and VDOP. They were the raw integers before.
+- ULog files that use a format feature Spectra does not know are refused with a message saying so, as the format demands.
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
@@ -44,6 +52,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- spectra-px4: notifications about a log given on the command line (opened, not found, damaged) are shown. They were lost because the log is opened before the window.
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

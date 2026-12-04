@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,7 @@
 namespace spectra::adapters::ros2
 {
 
+class MeshLibrary;
 class SceneImageStore;
 class SceneManager;
 class TfBuffer;
@@ -33,6 +36,7 @@ struct DisplayContext
     TfBuffer*        tf_buffer{nullptr};
     TopicDiscovery*  topic_discovery{nullptr};
     SceneImageStore* images{nullptr};   // textures of image panels
+    MeshLibrary*     meshes{nullptr};   // mesh files of robots and markers
     bool             bag_mode{false};
     double           bag_playhead_sec{0.0};
     uint64_t         bag_lookup_time_ns{0};
@@ -65,11 +69,13 @@ class DisplayPlugin
     {
         topic_discovery_ = context.topic_discovery;
         images_          = context.images;
-        if (tf_buffer_ == context.tf_buffer && fixed_frame_ == context.fixed_frame)
+        if (tf_buffer_ == context.tf_buffer && fixed_frame_ == context.fixed_frame
+            && meshes_ == context.meshes)
             return;
         std::lock_guard<std::mutex> lock(context_mutex_);
         tf_buffer_   = context.tf_buffer;
         fixed_frame_ = context.fixed_frame;
+        meshes_      = context.meshes;
     }
 
     virtual void on_enable(const DisplayContext&) {}
@@ -86,6 +92,16 @@ class DisplayPlugin
     virtual std::string              topic() const { return topic_; }
     virtual std::vector<std::string> compatible_message_types() const = 0;
 
+    // Bag playback: the topics to read, and their messages up to the playhead in
+    // order.  clear_playback() comes before playback starts over.
+    virtual std::vector<std::string> playback_topics() const { return {topic()}; }
+    virtual void                     ingest_playback_message(const std::string& /*topic*/,
+                                                             const std::string& /*type*/,
+                                                             std::span<const uint8_t> /*cdr*/)
+    {
+    }
+    virtual void clear_playback() {}
+
     virtual std::string serialize_config_blob() const                    = 0;
     virtual void        deserialize_config_blob(const std::string& blob) = 0;
 
@@ -101,11 +117,12 @@ class DisplayPlugin
     {
         const TfBuffer* tf_buffer{nullptr};
         std::string     fixed_frame;
+        MeshLibrary*    meshes{nullptr};
     };
     FrameContext message_frame_context() const
     {
         std::lock_guard<std::mutex> lock(context_mutex_);
-        return {tf_buffer_, fixed_frame_};
+        return {tf_buffer_, fixed_frame_, meshes_};
     }
 
     // Shows a FramePose::problem() in place of an Ok status.
@@ -122,6 +139,7 @@ class DisplayPlugin
     std::string      fixed_frame_;
     TopicDiscovery*  topic_discovery_{nullptr};
     SceneImageStore* images_{nullptr};
+    MeshLibrary*     meshes_{nullptr};
 
     bool          enabled_{true};
     DisplayStatus status_{DisplayStatus::Disabled};

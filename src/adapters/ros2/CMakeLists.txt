@@ -206,6 +206,7 @@ add_library(spectra_ros2_adapter
     scene/mesh_primitives.cpp
     scene/scene_renderer.cpp
     tf/tf_buffer.cpp
+    urdf/robot_kinematics.cpp
     urdf/urdf_parser.cpp
     ui/displays_panel.cpp
     ui/inspector_panel.cpp
@@ -249,6 +250,7 @@ target_link_libraries(spectra_ros2_adapter PUBLIC
 )
 
 target_link_libraries(spectra_ros2_adapter PUBLIC
+    ${rcl_interfaces_TARGETS}
     ${std_msgs_TARGETS}
     ${geometry_msgs_TARGETS}
     ${nav_msgs_TARGETS}

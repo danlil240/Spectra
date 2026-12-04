@@ -2,12 +2,30 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "display/robot_model_display.hpp"
+#include "mesh/mesh_library.hpp"
 #include "scene/scene_manager.hpp"
+#include "tf/tf_buffer.hpp"
+#include "urdf/robot_kinematics.hpp"
 
 using namespace spectra::adapters::ros2;
+
+namespace
+{
+void show_collisions(RobotModelDisplay& display)
+{
+    display.deserialize_config_blob(
+        "topic=/robot_description;show_visuals=0;show_collision_shapes=1");
+}
+}   // namespace
 
 TEST(RobotModelDisplay, ConfigBlobRoundTrip)
 {
@@ -25,8 +43,9 @@ TEST(RobotModelDisplay, CollisionEntitiesExposeJointMetadataForPicking)
     DisplayContext    context;
     SceneManager      scene;
 
+    show_collisions(display);
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(R"(
+    display.set_robot_description(R"(
 <robot name="demo">
   <link name="base"/>
   <link name="arm">
@@ -40,7 +59,7 @@ TEST(RobotModelDisplay, CollisionEntitiesExposeJointMetadataForPicking)
     <axis xyz="0 0 1"/>
   </joint>
 </robot>)");
-    display.set_joint_positions_for_test({{"arm_joint", 0.42}});
+    display.set_joint_positions({{"arm_joint", 0.42}});
     display.on_update(0.016f);
     display.submit_renderables(scene);
 
@@ -69,8 +88,9 @@ TEST(RobotModelDisplay, ParsesUrdfAndSubmitsCollisionEntities)
     DisplayContext    context;
     SceneManager      scene;
 
+    show_collisions(display);
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(R"(
+    display.set_robot_description(R"(
 <robot name="demo">
   <link name="base">
     <collision name="base_box">
@@ -108,7 +128,7 @@ TEST(RobotModelDisplay, InvalidUrdfSetsErrorState)
     SceneManager      scene;
 
     display.on_enable(context);
-    display.set_robot_description_xml_for_test("<robot><link></robot>");
+    display.set_robot_description("<robot><link></robot>");
     display.on_update(0.016f);
     EXPECT_EQ(display.status(), DisplayStatus::Error);
     EXPECT_TRUE(display.robot_description().links.empty());
@@ -151,7 +171,7 @@ TEST(RobotModelDisplay, FkIdentityWhenZeroJoints)
     DisplayContext    context;
 
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(FK_URDF);
+    display.set_robot_description(FK_URDF);
     display.on_update(0.016f);
 
     // With zero joint positions, link1 should be at (0,0,1) from origin.
@@ -173,11 +193,11 @@ TEST(RobotModelDisplay, FkRevoluteRotatesChild)
     DisplayContext    context;
 
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(FK_URDF);
+    display.set_robot_description(FK_URDF);
     display.on_update(0.016f);
 
     // Rotate joint1 by 90 degrees around Z axis.
-    display.set_joint_positions_for_test({{"joint1", M_PI / 2.0}});
+    display.set_joint_positions({{"joint1", M_PI / 2.0}});
     display.on_update(0.016f);
 
     // link1 is at joint1 origin (0,0,1) — rotation doesn't move the child link origin.
@@ -216,10 +236,10 @@ TEST(RobotModelDisplay, FkPrismaticTranslatesChild)
     DisplayContext    context;
 
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(prismatic_urdf);
+    display.set_robot_description(prismatic_urdf);
     display.on_update(0.016f);
 
-    display.set_joint_positions_for_test({{"slide", 1.5}});
+    display.set_joint_positions({{"slide", 1.5}});
     display.on_update(0.016f);
 
     spectra::Transform slider_tf = display.link_transform("slider");
@@ -234,8 +254,9 @@ TEST(RobotModelDisplay, FkSubmitRenderablesUsesTransform)
     DisplayContext    context;
     SceneManager      scene;
 
+    show_collisions(display);
     display.on_enable(context);
-    display.set_robot_description_xml_for_test(FK_URDF);
+    display.set_robot_description(FK_URDF);
     display.on_update(0.016f);
     display.submit_renderables(scene);
 
@@ -258,4 +279,266 @@ TEST(RobotModelDisplay, ConfigBlobRoundTripWithJointTopic)
 
     const std::string blob = display.serialize_config_blob();
     EXPECT_NE(blob.find("joint_topic=/joint_states"), std::string::npos);
+}
+
+// --- Visuals, collisions, TF and meshes ---
+
+namespace
+{
+void add_tf(TfBuffer& buffer, const std::string& parent, const std::string& child, double x)
+{
+    TransformStamp stamp;
+    stamp.parent_frame = parent;
+    stamp.child_frame  = child;
+    stamp.tx           = x;
+    stamp.qw           = 1.0;
+    stamp.recv_ns      = 1000;
+    stamp.stamp_ns     = 1000;
+    buffer.inject_transform(stamp);
+}
+
+// base -(wheel_joint, at x = 1)-> wheel -(fixed, at x = 1)-> cap
+constexpr const char* kCart = R"(
+<robot name="cart">
+  <link name="base">
+    <visual><geometry><box size="1 1 1"/></geometry>
+      <material name="m"><color rgba="1 0 0 1"/></material></visual>
+    <collision><geometry><sphere radius="1"/></geometry></collision>
+  </link>
+  <link name="wheel"><visual><origin xyz="0 0 0.5"/>
+    <geometry><cylinder radius="0.5" length="0.1"/></geometry></visual></link>
+  <link name="cap"><visual><geometry><sphere radius="0.1"/></geometry></visual></link>
+  <joint name="wheel_joint" type="continuous">
+    <parent link="base"/><child link="wheel"/><origin xyz="1 0 0"/><axis xyz="0 0 1"/></joint>
+  <joint name="cap_joint" type="fixed">
+    <parent link="wheel"/><child link="cap"/><origin xyz="1 0 0"/></joint>
+</robot>)";
+
+struct Cart
+{
+    TfBuffer          buffer;
+    MeshLibrary       meshes;
+    DisplayContext    context;
+    SceneManager      scene;
+    RobotModelDisplay display;
+
+    explicit Cart(const std::string& urdf = kCart)
+    {
+        context.fixed_frame = "map";
+        context.tf_buffer   = &buffer;
+        context.meshes      = &meshes;
+        display.on_enable(context);
+        display.set_robot_description(urdf);
+    }
+    void draw()
+    {
+        display.update_context(context);
+        display.on_update(0.016f);
+        scene.clear();
+        display.submit_renderables(scene);
+    }
+    void draw_loaded()
+    {
+        for (int i = 0; i < 500; ++i)
+        {
+            draw();
+            if (display.status_text().find("Loading") == std::string::npos)
+                return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+};
+}   // namespace
+
+TEST(RobotModelDisplay, ShowsVisualsOrCollisionsWithAlpha)
+{
+    Cart cart;
+    add_tf(cart.buffer, "map", "base", 0.0);
+    cart.display.set_joint_positions({{"wheel_joint", 0.0}});
+    cart.draw();
+    EXPECT_EQ(cart.display.visual_count(), 3u);
+    EXPECT_EQ(cart.display.collision_count(), 1u);
+    ASSERT_EQ(cart.scene.entity_count(), 3u);
+    EXPECT_FLOAT_EQ(cart.scene.entities()[0].color.r, 1.0f);
+    EXPECT_FLOAT_EQ(cart.scene.entities()[0].color.g, 0.0f);
+    EXPECT_DOUBLE_EQ(cart.scene.entities()[1].transform.translation.z, 0.5);   // visual origin
+    EXPECT_EQ(cart.display.status(), DisplayStatus::Ok) << cart.display.status_text();
+
+    cart.display.deserialize_config_blob(
+        "topic=/robot_description;show_visuals=0;show_collision_shapes=1;alpha=0.5");
+    cart.draw();
+    ASSERT_EQ(cart.scene.entity_count(), 1u);
+    EXPECT_EQ(cart.scene.entities()[0].type, "robot_sphere");
+    EXPECT_FLOAT_EQ(cart.scene.entities()[0].color.a, 0.5f);
+}
+
+TEST(RobotModelDisplay, TfWinsAndJointStatesFillTheGaps)
+{
+    Cart cart;
+    add_tf(cart.buffer, "map", "base", 5.0);
+    cart.display.set_joint_positions({{"wheel_joint", M_PI / 2.0}});
+    cart.draw();
+    EXPECT_EQ(cart.display.link_pose_source("base"), LinkPoseSource::Tf);
+    EXPECT_EQ(cart.display.link_pose_source("wheel"), LinkPoseSource::Joints);
+    EXPECT_EQ(cart.display.link_pose_source("cap"), LinkPoseSource::Joints);
+    EXPECT_NEAR(cart.display.link_transform("wheel").translation.x, 6.0, 1e-9);
+    EXPECT_NEAR(cart.display.link_transform("cap").translation.x, 6.0, 1e-9);
+    EXPECT_NEAR(cart.display.link_transform("cap").translation.y, 1.0, 1e-9);
+
+    // TF has the wheel now, somewhere else than the joint says.
+    add_tf(cart.buffer, "base", "wheel", 3.0);
+    cart.draw();
+    EXPECT_EQ(cart.display.link_pose_source("wheel"), LinkPoseSource::Tf);
+    EXPECT_NEAR(cart.display.link_transform("wheel").translation.x, 8.0, 1e-9);
+    EXPECT_NEAR(cart.display.link_transform("cap").translation.x, 9.0, 1e-9);
+
+    // The fixed frame may be a link itself.
+    cart.context.fixed_frame = "base";
+    cart.draw();
+    EXPECT_NEAR(cart.display.link_transform("base").translation.x, 0.0, 1e-9);
+    EXPECT_NEAR(cart.display.link_transform("wheel").translation.x, 3.0, 1e-9);
+}
+
+TEST(RobotModelDisplay, MissingTransformsAreReported)
+{
+    Cart cart;
+    cart.draw();   // no TF at all
+    EXPECT_EQ(cart.display.status(), DisplayStatus::Warn);
+    EXPECT_NE(cart.display.status_text().find("3 of 3 links"), std::string::npos)
+        << cart.display.status_text();
+
+    add_tf(cart.buffer, "map", "base", 0.0);   // but no joint states
+    cart.draw();
+    EXPECT_EQ(cart.display.link_pose_source("wheel"), LinkPoseSource::Missing);
+    EXPECT_NE(cart.display.status_text().find("2 of 3 links, first wheel"), std::string::npos)
+        << cart.display.status_text();
+    EXPECT_EQ(cart.scene.entity_count(), 3u);
+}
+
+TEST(RobotModelDisplay, TfPrefixIsPutBeforeTheLinkNames)
+{
+    Cart cart;
+    cart.draw();
+    add_tf(cart.buffer, "map", "r1/base", 7.0);
+    cart.display.deserialize_config_blob("topic=/r1/robot_description;tf_prefix=r1/");
+    cart.draw();
+    EXPECT_EQ(cart.display.link_pose_source("base"), LinkPoseSource::Tf);
+    EXPECT_NEAR(cart.display.link_transform("base").translation.x, 7.0, 1e-9);
+}
+
+TEST(RobotModelDisplay, NewDescriptionReplacesTheOldOne)
+{
+    Cart cart;
+    cart.draw();
+    ASSERT_EQ(cart.display.robot_description().links.size(), 3u);
+    cart.display.set_robot_description(R"(<robot name="b"><link name="only"/></robot>)");
+    cart.draw();
+    EXPECT_EQ(cart.display.robot_description().links.size(), 1u);
+    cart.display.set_robot_description("<robot name='c'><link/></robot>");
+    cart.draw();
+    EXPECT_EQ(cart.display.status(), DisplayStatus::Error);
+    EXPECT_EQ(cart.scene.entity_count(), 0u);
+    cart.display.set_robot_description(kCart);
+    cart.draw();
+    EXPECT_EQ(cart.display.robot_description().links.size(), 3u);
+}
+
+TEST(RobotModelDisplay, MeshesAreSharedScaledAndReportedWhenMissing)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir =
+        fs::temp_directory_path()
+        / ("spectra_robot_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "a.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+
+    const std::string uri = "file://" + (dir / "a.obj").string();
+    Cart              cart(R"(<robot name="m">
+<link name="a"><visual><geometry><mesh filename=")"
+              + uri + R"(" scale="2 3 4"/></geometry>
+  <material name="m"><color rgba="0 0 1 1"/></material></visual></link>
+<link name="b"><visual><geometry><mesh filename=")"
+              + uri + R"("/></geometry></visual>
+  <visual><geometry><mesh filename="http://example.com/b.stl"/></geometry></visual></link>
+</robot>)");
+    add_tf(cart.buffer, "map", "a", 1.0);
+    add_tf(cart.buffer, "map", "b", 2.0);
+    cart.draw_loaded();
+
+    ASSERT_EQ(cart.scene.entity_count(), 2u);
+    const SceneEntity& a = cart.scene.entities()[0];
+    const SceneEntity& b = cart.scene.entities()[1];
+    EXPECT_EQ(a.type, "robot_mesh");
+    EXPECT_DOUBLE_EQ(a.scale.y, 3.0);
+    EXPECT_FLOAT_EQ(a.color.b, 1.0f);
+    EXPECT_FLOAT_EQ(a.color.r, 0.0f);
+    EXPECT_EQ(a.mesh->id, b.mesh->id);   // one buffer for both
+    EXPECT_EQ(cart.display.status(), DisplayStatus::Warn);
+    EXPECT_NE(cart.display.status_text().find("1 meshes not loaded"), std::string::npos);
+    EXPECT_NE(cart.display.status_text().find("http"), std::string::npos);
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST(RobotModelDisplay, SettingsSurviveARoundTrip)
+{
+    RobotModelDisplay first;
+    EXPECT_EQ(first.topic(), "/robot_description");
+    first.deserialize_config_blob(
+        "topic=/arm/description;source=parameter;node=/arm/rsp;parameter=urdf;joint_topic=/arm/js;"
+        "tf_prefix=arm/;show_visuals=0;show_collision_shapes=1;show_frame_axes=1;show_joint_axes=1;"
+        "ignore_up_axis=1;alpha=0.25");
+    RobotModelDisplay second;
+    second.deserialize_config_blob(first.serialize_config_blob());
+    EXPECT_EQ(second.serialize_config_blob(), first.serialize_config_blob());
+    EXPECT_EQ(second.topic(), "/arm/description");
+    EXPECT_EQ(second.source(), RobotModelDisplay::Source::Parameter);
+    EXPECT_EQ(second.playback_topics(), (std::vector<std::string>{"/arm/description", "/arm/js"}));
+    EXPECT_NE(second.serialize_config_blob().find("alpha=0.25"), std::string::npos);
+}
+
+TEST(RobotModelDisplay, SessionsFromBeforeTheTopicSourceGetTheDefaultTopic)
+{
+    RobotModelDisplay display;
+    display.set_topic("");   // what the session restores first
+    display.deserialize_config_blob(
+        "parameter=robot_description;show_collision_shapes=1;joint_topic=/js");
+    EXPECT_EQ(display.topic(), "/robot_description");
+    EXPECT_EQ(display.source(), RobotModelDisplay::Source::Topic);
+    EXPECT_NE(display.serialize_config_blob().find("show_visuals=1;show_collision_shapes=0"),
+              std::string::npos);
+}
+
+TEST(RobotKinematics, MimicJointsFollowTheOther)
+{
+    const auto parsed = UrdfParser::parse_string(R"(
+<robot name="g"><link name="a"/><link name="l"/><link name="r"/>
+  <joint name="left" type="prismatic"><parent link="a"/><child link="l"/><axis xyz="1 0 0"/></joint>
+  <joint name="right" type="prismatic"><parent link="a"/><child link="r"/><axis xyz="1 0 0"/>
+    <mimic joint="left" multiplier="-2" offset="0.5"/></joint>
+</robot>)");
+    ASSERT_TRUE(parsed) << parsed.error;
+    const auto poses = RobotKinematics(parsed.robot).resolve({{"left", 0.25}}, {});
+    EXPECT_DOUBLE_EQ(poses[1].pose.translation.x, 0.25);
+    EXPECT_DOUBLE_EQ(poses[2].pose.translation.x, 0.0);
+    EXPECT_EQ(poses[2].source, LinkPoseSource::Joints);
+}
+
+TEST(RobotKinematics, LoopsAndSecondParentsAreIgnored)
+{
+    const auto parsed = UrdfParser::parse_string(R"(
+<robot name="loop"><link name="a"/><link name="b"/><link name="c"/>
+  <joint name="ab" type="fixed"><parent link="a"/><child link="b"/><origin xyz="1 0 0"/>
+    <mimic joint="ab"/></joint>
+  <joint name="ba" type="fixed"><parent link="b"/><child link="a"/><origin xyz="1 0 0"/></joint>
+  <joint name="ca" type="fixed"><parent link="c"/><child link="a"/></joint>
+  <joint name="cc" type="fixed"><parent link="c"/><child link="c"/></joint>
+  <joint name="xx" type="fixed"><parent link="c"/><child link="nowhere"/></joint>
+</robot>)");
+    ASSERT_TRUE(parsed) << parsed.error;
+    const RobotKinematics kinematics(parsed.robot);
+    EXPECT_EQ(kinematics.resolve({}, {}).size(), 3u);
+    EXPECT_GE(kinematics.ignored_joints(), 3u);
 }

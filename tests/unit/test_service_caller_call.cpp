@@ -90,19 +90,28 @@ class ServiceCallTest : public ::testing::Test
 
         server_exec_.add_node(server_);
         client_exec_.add_node(client_);
-        server_thread_ = std::thread([this] { server_exec_.spin(); });
-        client_thread_ = std::thread([this] { client_exec_.spin(); });
+        // Not spin(): a cancel() that comes before the thread has entered it is lost, and a
+        // test that ends at once (Humble) would then hang in join().
+        server_thread_ = std::thread([this] { spin_until_stopped(server_exec_); });
+        client_thread_ = std::thread([this] { spin_until_stopped(client_exec_); });
     }
 
     void TearDown() override
     {
         caller_.reset();   // joins workers before the executors go away
+        stop_spin_.store(true);
         server_exec_.cancel();
         client_exec_.cancel();
         if (server_thread_.joinable())
             server_thread_.join();
         if (client_thread_.joinable())
             client_thread_.join();
+    }
+
+    void spin_until_stopped(rclcpp::executors::SingleThreadedExecutor& exec)
+    {
+        while (rclcpp::ok() && !stop_spin_.load())
+            exec.spin_once(10ms);
     }
 
     void make_caller()
@@ -121,6 +130,7 @@ class ServiceCallTest : public ::testing::Test
     rclcpp::executors::SingleThreadedExecutor                      client_exec_;
     std::thread                                                    server_thread_;
     std::thread                                                    client_thread_;
+    std::atomic<bool>                                              stop_spin_{false};
     std::atomic<bool>                                              slow_replied_{false};
     std::unique_ptr<ServiceCaller>                                 caller_;
 };

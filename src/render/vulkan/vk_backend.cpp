@@ -645,17 +645,17 @@ bool VulkanBackend::recreate_swapchain(uint32_t width, uint32_t height)
     try
     {
         // Recreate sync objects and command buffers if the image count changed
-        // (rare during resize).  Both are indexed by flight frame, whose
-        // range is the number of fences, so they must stay the same size.
+        // (rare during resize) or a failed recreation left them empty.
         const size_t image_count = active_window_->swapchain.images.size();
-        if (active_window_->in_flight_fences.size() != image_count
-            || active_window_->command_buffers.size() != image_count)
+        if (active_window_->render_finished_semaphores.size() != image_count
+            || active_window_->in_flight_fences.empty() || active_window_->command_buffers.empty())
         {
-            SPECTRA_LOG_DEBUG("vulkan",
-                              "Image count changed "
-                                  + std::to_string(active_window_->in_flight_fences.size()) + " -> "
-                                  + std::to_string(image_count)
-                                  + ", recreating sync objects and command buffers");
+            SPECTRA_LOG_DEBUG(
+                "vulkan",
+                "Image count changed "
+                    + std::to_string(active_window_->render_finished_semaphores.size()) + " -> "
+                    + std::to_string(image_count)
+                    + ", recreating sync objects and command buffers");
             destroy_sync_objects_for(*active_window_);
             create_sync_objects();
             create_command_buffers();
@@ -1220,7 +1220,8 @@ void VulkanBackend::ensure_pipelines()
     }
 }
 
-BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
+VulkanBackend::BufferMemory VulkanBackend::create_buffer_memory(BufferUsage  usage,
+                                                                VkDeviceSize size_bytes)
 {
     VkBufferUsageFlags    vk_usage  = 0;
     VkMemoryPropertyFlags mem_props = 0;
@@ -1239,7 +1240,7 @@ BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
             vk_usage  = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
             mem_props = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             // Allocate enough room for UBO_MAX_SLOTS dynamic slots
-            size_bytes = static_cast<size_t>(ubo_slot_alignment_) * UBO_MAX_SLOTS;
+            size_bytes = ubo_slot_alignment_ * UBO_MAX_SLOTS;
             break;
         case BufferUsage::Storage:
             vk_usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -1251,41 +1252,45 @@ BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
             break;
     }
 
-    auto buf = vk::GpuBuffer::create(ctx_.device,
-                                     ctx_.physical_device,
-                                     static_cast<VkDeviceSize>(size_bytes),
-                                     vk_usage,
-                                     mem_props);
-
-    BufferHandle h;
-    h.id = next_buffer_id_++;
-
-    BufferEntry entry;
-    entry.gpu_buffer = std::move(buf);
-    entry.usage      = usage;
+    BufferMemory mem;
+    mem.gpu_buffer =
+        vk::GpuBuffer::create(ctx_.device, ctx_.physical_device, size_bytes, vk_usage, mem_props);
 
     // Allocate descriptor set for UBO or SSBO buffers
     if (usage == BufferUsage::Uniform)
     {
-        entry.descriptor_set = allocate_descriptor_set(frame_desc_layout_, &entry.descriptor_pool);
-        if (entry.descriptor_set != VK_NULL_HANDLE)
+        mem.descriptor_set = allocate_descriptor_set(frame_desc_layout_, &mem.descriptor_pool);
+        if (mem.descriptor_set != VK_NULL_HANDLE)
         {
             // Descriptor range = one aligned slot (dynamic offset selects the slot)
-            update_ubo_descriptor(entry.descriptor_set,
-                                  entry.gpu_buffer.buffer(),
-                                  ubo_slot_alignment_);
+            update_ubo_descriptor(mem.descriptor_set, mem.gpu_buffer.buffer(), ubo_slot_alignment_);
         }
     }
     else if (usage == BufferUsage::Storage)
     {
-        entry.descriptor_set = allocate_descriptor_set(series_desc_layout_, &entry.descriptor_pool);
-        if (entry.descriptor_set != VK_NULL_HANDLE)
-        {
-            update_ssbo_descriptor(entry.descriptor_set,
-                                   entry.gpu_buffer.buffer(),
-                                   static_cast<VkDeviceSize>(size_bytes));
-        }
+        mem.descriptor_set = allocate_descriptor_set(series_desc_layout_, &mem.descriptor_pool);
+        if (mem.descriptor_set != VK_NULL_HANDLE)
+            update_ssbo_descriptor(mem.descriptor_set, mem.gpu_buffer.buffer(), size_bytes);
     }
+    return mem;
+}
+
+void VulkanBackend::free_buffer_memory(BufferMemory& mem)
+{
+    // Free the descriptor set first (it references the buffer)
+    free_descriptor_set(mem.descriptor_pool, mem.descriptor_set);
+    mem.descriptor_set = VK_NULL_HANDLE;
+    mem.gpu_buffer.destroy();
+}
+
+BufferHandle VulkanBackend::create_buffer(BufferUsage usage, size_t size_bytes)
+{
+    BufferEntry entry;
+    static_cast<BufferMemory&>(entry) = create_buffer_memory(usage, size_bytes);
+    entry.usage                       = usage;
+
+    BufferHandle h;
+    h.id = next_buffer_id_++;
 
     if ((usage == BufferUsage::Uniform || usage == BufferUsage::Storage)
         && entry.descriptor_set == VK_NULL_HANDLE)
@@ -1306,7 +1311,7 @@ void VulkanBackend::destroy_buffer(BufferHandle handle)
     {
         // Defer both the VkBuffer destruction and descriptor set free.
         // The entry is stamped with the current frame counter and will only
-        // be freed once flight_count_ frames have elapsed, guaranteeing
+        // be freed once a later submission has completed, guaranteeing
         // every in-flight command buffer has completed.
         // VUID-vkDestroyBuffer-buffer-00922 / VUID-vkFreeDescriptorSets-00309
         pending_buffer_frees_.push_back({std::move(it->second), frame_counter_});
@@ -1326,11 +1331,10 @@ void VulkanBackend::flush_pending_buffer_frees(bool force_all)
             auto& d = pending_buffer_frees_[read];
             if (force_all || vk::deferred_free_is_safe(d.frame_destroyed, completed_submit_))
             {
-                // Free descriptor set first (it references the buffer)
-                free_descriptor_set(d.entry.descriptor_pool, d.entry.descriptor_set);
-                d.entry.descriptor_set = VK_NULL_HANDLE;
                 // Destroy the buffer now; the slot may be overwritten later.
-                d.entry.gpu_buffer.destroy();
+                free_buffer_memory(d.entry);
+                for (auto& spare : d.entry.spares)
+                    free_buffer_memory(spare);
             }
             else
             {
@@ -1369,6 +1373,61 @@ void VulkanBackend::advance_deferred_deletion()
     // Progress is driven by successful GPU submissions in end_frame().
     // This call is kept as a lightweight periodic flush hook.
     flush_pending_buffer_frees();
+}
+
+void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset, VkDeviceSize size)
+{
+    const VkDeviceSize end = offset + size;
+    if (entry.last_use > completed_submit_)
+    {
+        auto spare =
+            std::find_if(entry.spares.begin(),
+                         entry.spares.end(),
+                         [&](const BufferMemory& m) { return m.last_use <= completed_submit_; });
+        if (spare == entry.spares.end())
+        {
+            try
+            {
+                BufferMemory mem = create_buffer_memory(entry.usage, entry.gpu_buffer.size());
+                mem.stale_end    = entry.written;
+                if (entry.descriptor_set == VK_NULL_HANDLE || mem.descriptor_set != VK_NULL_HANDLE)
+                {
+                    entry.spares.push_back(std::move(mem));
+                    spare = entry.spares.end() - 1;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                SPECTRA_LOG_ERROR(
+                    "vulkan",
+                    "upload_buffer: no memory for a second copy: " + std::string(e.what()));
+            }
+        }
+        if (spare != entry.spares.end())
+        {
+            // Bring the spare up to date where this write does not.
+            auto copy = [&](VkDeviceSize from, VkDeviceSize to)
+            {
+                if (from < to)
+                    spare->gpu_buffer.upload(
+                        static_cast<const char*>(entry.gpu_buffer.mapped_data()) + from,
+                        to - from,
+                        from);
+            };
+            copy(0, std::min(offset, spare->stale_end));
+            copy(end, spare->stale_end);
+            spare->stale_end = 0;
+            std::swap(static_cast<BufferMemory&>(entry), *spare);
+        }
+        else if (vkQueueWaitIdle(ctx_.graphics_queue) == VK_SUCCESS)
+        {
+            // Out of memory: at least let the submitted frames finish.
+            note_all_submissions_completed();
+        }
+    }
+    for (auto& spare : entry.spares)
+        spare.stale_end = std::max(spare.stale_end, end);
+    entry.written = std::max(entry.written, end);
 }
 
 void VulkanBackend::upload_buffer(BufferHandle handle,
@@ -1430,6 +1489,8 @@ void VulkanBackend::upload_buffer(BufferHandle handle,
         return;
     }
 
+    prepare_buffer_write(entry, offset, size_bytes);
+
     // For host-visible buffers, direct upload
     try
     {
@@ -1469,81 +1530,13 @@ void VulkanBackend::create_command_pool()
 
 void VulkanBackend::create_command_buffers()
 {
-    // Free existing command buffers before allocating new ones (prevents leak on resize)
-    if (!active_window_->command_buffers.empty() && command_pool_ != VK_NULL_HANDLE)
-    {
-        vkFreeCommandBuffers(ctx_.device,
-                             command_pool_,
-                             static_cast<uint32_t>(active_window_->command_buffers.size()),
-                             active_window_->command_buffers.data());
-    }
-    // Never keep freed handles around: if allocation below fails they would
-    // be freed a second time by the next recreate or by window teardown.
-    active_window_->command_buffers.clear();
-    active_window_->current_cmd = VK_NULL_HANDLE;
-
-    uint32_t count = headless_ ? 1 : static_cast<uint32_t>(active_window_->swapchain.images.size());
-    active_window_->command_buffers.resize(count);
-
-    VkCommandBufferAllocateInfo info{};
-    info.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    info.commandPool        = command_pool_;
-    info.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    info.commandBufferCount = count;
-
-    if (vkAllocateCommandBuffers(ctx_.device, &info, active_window_->command_buffers.data())
-        != VK_SUCCESS)
-    {
-        active_window_->command_buffers.clear();
-        throw std::runtime_error("Failed to allocate command buffers");
-    }
+    create_command_buffers_for(*active_window_);
 }
 
 void VulkanBackend::create_sync_objects()
 {
-    if (headless_)
-        return;
-
-    // Use one set of sync objects per swapchain image to prevent
-    // semaphore reuse while the presentation engine still holds them.
-    auto count = static_cast<uint32_t>(active_window_->swapchain.images.size());
-    active_window_->image_available_semaphores.resize(count);
-    active_window_->render_finished_semaphores.resize(count);
-    active_window_->in_flight_fences.resize(count);
-    active_window_->fence_submit_index.assign(count, 0);
-
-    // Track actual flight frame count for deferred deletion
-    if (count > flight_count_)
-        flight_count_ = count;
-
-    VkSemaphoreCreateInfo sem_info{};
-    sem_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-
-    VkFenceCreateInfo fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        if (vkCreateSemaphore(ctx_.device,
-                              &sem_info,
-                              nullptr,
-                              &active_window_->image_available_semaphores[i])
-                != VK_SUCCESS
-            || vkCreateSemaphore(ctx_.device,
-                                 &sem_info,
-                                 nullptr,
-                                 &active_window_->render_finished_semaphores[i])
-                   != VK_SUCCESS
-            || vkCreateFence(ctx_.device,
-                             &fence_info,
-                             nullptr,
-                             &active_window_->in_flight_fences[i])
-                   != VK_SUCCESS)
-        {
-            throw std::runtime_error("Failed to create sync objects");
-        }
-    }
+    if (!headless_)
+        create_sync_objects_for(*active_window_);
 }
 
 void VulkanBackend::create_descriptor_pool()

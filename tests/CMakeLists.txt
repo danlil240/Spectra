@@ -238,6 +238,7 @@ set(SPECTRA_UNIT_TESTS
     test_live_measure
     test_ui_shell_welcome_gpu
     test_imgui_descriptor_pool_gpu
+    test_in_flight_buffers_gpu
     test_plugin_api
     test_workspace_v3
     test_layout_bindings
@@ -535,6 +536,7 @@ set(SPECTRA_GPU_TESTS
     test_embed_annotations_c
     test_ui_shell_welcome_gpu
     test_imgui_descriptor_pool_gpu
+    test_in_flight_buffers_gpu
     test_window_export_extent
     test_figure_export_gpu
     test_offscreen_export_gpu

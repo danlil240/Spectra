@@ -361,7 +361,7 @@ void VulkanBackend::create_command_buffers_for(WindowContext& wctx)
     wctx.command_buffers.clear();
     wctx.current_cmd = VK_NULL_HANDLE;
 
-    auto count = static_cast<uint32_t>(wctx.swapchain.images.size());
+    const uint32_t count = headless_ ? 1 : MAX_FRAMES_IN_FLIGHT;
     wctx.command_buffers.resize(count);
 
     VkCommandBufferAllocateInfo info{};
@@ -380,15 +380,10 @@ void VulkanBackend::create_command_buffers_for(WindowContext& wctx)
 
 void VulkanBackend::create_sync_objects_for(WindowContext& wctx)
 {
-    auto count = static_cast<uint32_t>(wctx.swapchain.images.size());
-    wctx.image_available_semaphores.resize(count);
-    wctx.render_finished_semaphores.resize(count);
-    wctx.in_flight_fences.resize(count);
-    wctx.fence_submit_index.assign(count, 0);
-
-    // Track actual flight frame count for deferred deletion
-    if (count > flight_count_)
-        flight_count_ = count;
+    wctx.image_available_semaphores.resize(MAX_FRAMES_IN_FLIGHT);
+    wctx.in_flight_fences.resize(MAX_FRAMES_IN_FLIGHT);
+    wctx.fence_submit_index.assign(MAX_FRAMES_IN_FLIGHT, 0);
+    wctx.render_finished_semaphores.resize(wctx.swapchain.images.size());
 
     VkSemaphoreCreateInfo sem_info{};
     sem_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -397,22 +392,16 @@ void VulkanBackend::create_sync_objects_for(WindowContext& wctx)
     fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        if (vkCreateSemaphore(ctx_.device, &sem_info, nullptr, &wctx.image_available_semaphores[i])
-                != VK_SUCCESS
-            || vkCreateSemaphore(ctx_.device,
-                                 &sem_info,
-                                 nullptr,
-                                 &wctx.render_finished_semaphores[i])
-                   != VK_SUCCESS
-            || vkCreateFence(ctx_.device, &fence_info, nullptr, &wctx.in_flight_fences[i])
-                   != VK_SUCCESS)
-        {
-            throw std::runtime_error("Failed to create sync objects for window "
-                                     + std::to_string(wctx.id));
-        }
-    }
+    bool ok = true;
+    for (auto& sem : wctx.image_available_semaphores)
+        ok = ok && vkCreateSemaphore(ctx_.device, &sem_info, nullptr, &sem) == VK_SUCCESS;
+    for (auto& sem : wctx.render_finished_semaphores)
+        ok = ok && vkCreateSemaphore(ctx_.device, &sem_info, nullptr, &sem) == VK_SUCCESS;
+    for (auto& fence : wctx.in_flight_fences)
+        ok = ok && vkCreateFence(ctx_.device, &fence_info, nullptr, &fence) == VK_SUCCESS;
+    if (!ok)
+        throw std::runtime_error("Failed to create sync objects for window "
+                                 + std::to_string(wctx.id));
 }
 
 }   // namespace spectra

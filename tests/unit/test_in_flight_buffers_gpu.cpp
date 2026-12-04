@@ -1,0 +1,265 @@
+// A buffer may be written again while an earlier draw that reads it has not run
+// yet: a later draw of the same frame, the previous frame, or a frame of another
+// window.  That earlier draw must still see the data it was recorded with.
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <gtest/gtest.h>
+#include <memory>
+#include <set>
+#include <spectra/app.hpp>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <vector>
+
+#include "render/backend.hpp"
+#include "render/vulkan/vk_backend.hpp"
+#include "ui/app/session_runtime.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+constexpr uint32_t W = 64;
+constexpr uint32_t H = 32;
+
+// Two triangles covering x in [x0, x1) over the full height, in pixels.
+std::array<float, 12> quad(float x0, float x1)
+{
+    const float h = static_cast<float>(H);
+    return {x0, 0.0f, x1, 0.0f, x1, h, x0, 0.0f, x1, h, x0, h};
+}
+
+class InFlightBuffers : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        auto vk = std::make_unique<VulkanBackend>();
+        if (!vk->init(true) || !vk->create_offscreen_framebuffer(W, H))
+            GTEST_SKIP() << "No Vulkan device";
+        pipeline_ = vk->create_pipeline(PipelineType::Overlay);
+        ubo_      = vk->create_buffer(BufferUsage::Uniform, sizeof(FrameUBO));
+        vk->ensure_pipelines();
+        backend_ = std::move(vk);
+    }
+
+    void TearDown() override
+    {
+        if (backend_)
+        {
+            backend_->wait_idle();
+            backend_->shutdown();
+        }
+    }
+
+    bool begin()
+    {
+        if (!backend_->begin_frame())
+            return false;
+        backend_->begin_render_pass(Color(0.0f, 0.0f, 0.0f, 1.0f));
+        const float w = static_cast<float>(W);
+        const float h = static_cast<float>(H);
+        backend_->set_viewport(0.0f, 0.0f, w, h);
+        backend_->set_scissor(0, 0, W, H);
+        backend_->set_line_width(1.0f);
+
+        FrameUBO ubo{};   // pixels, y down
+        ubo.projection[0]  = 2.0f / w;
+        ubo.projection[5]  = 2.0f / h;
+        ubo.projection[10] = -1.0f;
+        ubo.projection[12] = -1.0f;
+        ubo.projection[13] = -1.0f;
+        ubo.projection[15] = 1.0f;
+        for (int i : {0, 5, 10, 15})
+            ubo.view[i] = ubo.model[i] = 1.0f;
+        ubo.viewport_width  = w;
+        ubo.viewport_height = h;
+        backend_->upload_buffer(ubo_, &ubo, sizeof(ubo));
+        backend_->bind_pipeline(pipeline_);
+        backend_->bind_buffer(ubo_, 0);
+
+        SeriesPushConstants pc{};
+        for (float& c : pc.color)
+            c = 1.0f;
+        pc.opacity = 1.0f;
+        backend_->push_constants(pc);
+        return true;
+    }
+
+    void end()
+    {
+        backend_->end_render_pass();
+        backend_->end_frame();
+        pixels_.assign(static_cast<size_t>(W) * H * 4, 0);
+        ASSERT_TRUE(backend_->readback_framebuffer(pixels_.data(), W, H));
+    }
+
+    // Whether the pixel column is covered by a quad.
+    bool lit(uint32_t x) const { return pixels_[(static_cast<size_t>(H / 2) * W + x) * 4] > 128; }
+
+    std::unique_ptr<Backend> backend_;
+    PipelineHandle           pipeline_;
+    BufferHandle             ubo_;
+    std::vector<uint8_t>     pixels_;
+};
+
+}   // namespace
+
+TEST_F(InFlightBuffers, EarlierDrawKeepsItsVertices)
+{
+    const BufferHandle vb = backend_->create_buffer(BufferUsage::Vertex, sizeof(quad(0, 0)));
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        SCOPED_TRACE(frame);
+        ASSERT_TRUE(begin());
+        for (float x0 : {0.0f, 16.0f, 32.0f})   // three draws, one buffer
+        {
+            const auto verts = quad(x0, x0 + 8.0f);
+            backend_->upload_buffer(vb, verts.data(), sizeof(verts));
+            backend_->bind_buffer(vb, 0);
+            backend_->draw(6);
+        }
+        end();
+        EXPECT_TRUE(lit(4));
+        EXPECT_FALSE(lit(12));
+        EXPECT_TRUE(lit(20));
+        EXPECT_FALSE(lit(28));
+        EXPECT_TRUE(lit(36));
+        EXPECT_FALSE(lit(44));
+    }
+}
+
+TEST_F(InFlightBuffers, EarlierDrawKeepsItsIndices)
+{
+    // Vertices of two quads; the index buffer selects one.
+    std::vector<float> verts;
+    for (float x0 : {0.0f, 32.0f})
+    {
+        const auto q = quad(x0, x0 + 8.0f);
+        verts.insert(verts.end(), q.begin(), q.end());
+    }
+    const size_t       vert_bytes = verts.size() * sizeof(float);
+    const BufferHandle vb         = backend_->create_buffer(BufferUsage::Vertex, vert_bytes);
+    backend_->upload_buffer(vb, verts.data(), vert_bytes);
+
+    std::array<uint32_t, 6> indices{};
+    const BufferHandle      ib = backend_->create_buffer(BufferUsage::Index, sizeof(indices));
+
+    ASSERT_TRUE(begin());
+    backend_->bind_buffer(vb, 0);
+    for (uint32_t first : {0u, 6u})
+    {
+        for (uint32_t i = 0; i < 6; ++i)
+            indices[i] = first + i;
+        backend_->upload_buffer(ib, indices.data(), sizeof(indices));
+        backend_->bind_index_buffer(ib);
+        backend_->draw_indexed(6);
+    }
+    end();
+    EXPECT_TRUE(lit(4));
+    EXPECT_TRUE(lit(36));
+}
+
+TEST_F(InFlightBuffers, EarlierDrawKeepsItsSeriesPoints)
+{
+    const BufferHandle points  = backend_->create_buffer(BufferUsage::Storage, 2 * sizeof(float));
+    const auto         scatter = backend_->create_pipeline(PipelineType::Scatter);
+
+    ASSERT_TRUE(begin());
+    backend_->bind_pipeline(scatter);
+    SeriesPushConstants pc{};
+    for (float& c : pc.color)
+        c = 1.0f;
+    pc.point_size  = 12.0f;
+    pc.marker_size = 12.0f;
+    pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledSquare);
+    for (float x : {8.0f, 40.0f})
+    {
+        const std::array<float, 2> p{x, static_cast<float>(H) / 2};
+        backend_->upload_buffer(points, p.data(), sizeof(p));
+        backend_->bind_buffer(points, 0);
+        backend_->push_constants(pc);
+        backend_->draw_instanced(6, 1);
+    }
+    end();
+    EXPECT_TRUE(lit(8));
+    EXPECT_FALSE(lit(24));
+    EXPECT_TRUE(lit(40));
+}
+
+// Writing part of a buffer that is in use keeps the rest of its contents, also
+// when the writes alternate between several parts.
+TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
+{
+    constexpr size_t   BYTES = sizeof(quad(0, 0));
+    const BufferHandle vb    = backend_->create_buffer(BufferUsage::Vertex, 3 * BYTES);
+    // Part i holds a quad in the i-th third of the width, at one of 2 places.
+    auto write = [&](size_t part, int place)
+    {
+        const float x0    = static_cast<float>(part) * 20.0f + static_cast<float>(place) * 10.0f;
+        const auto  verts = quad(x0, x0 + 8.0f);
+        backend_->upload_buffer(vb, verts.data(), BYTES, part * BYTES);
+    };
+    std::array<int, 3> place{0, 0, 0};
+    for (size_t part = 0; part < 3; ++part)
+        write(part, 0);
+
+    // Move one part per step.  Each frame draws the buffer after its last move;
+    // the bind before every move makes the memory in use.
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        SCOPED_TRACE(frame);
+        ASSERT_TRUE(begin());
+        for (size_t part : {size_t{1}, size_t{0}, size_t{2}, size_t{0}, size_t{1}, size_t{1}})
+        {
+            backend_->bind_buffer(vb, 0);
+            place[part] ^= 1;
+            write(part, place[part]);
+        }
+        backend_->bind_buffer(vb, 0);
+        backend_->draw(18);
+        end();
+        for (uint32_t part = 0; part < 3; ++part)
+        {
+            EXPECT_EQ(lit(part * 20 + 4), place[part] == 0) << "part " << part;
+            EXPECT_EQ(lit(part * 20 + 14), place[part] == 1) << "part " << part;
+        }
+    }
+}
+
+// Renderers pick per-frame buffers by current_flight_frame(), so a window must
+// not have more frames in flight than max_frames_in_flight() promises, however
+// many images its swapchain has.
+TEST(InFlightFrames, WindowStaysWithinMaxFramesInFlight)
+{
+    const char* x11     = std::getenv("DISPLAY");
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    if (!(x11 && *x11) && !(wayland && *wayland))
+        GTEST_SKIP() << "No display (run under xvfb-run)";
+
+    App                      app(AppConfig{.headless = false, .socket_path = ""});
+    auto&                    fig = app.figure({.width = 800, .height = 600});
+    const std::vector<float> x{0.0f, 1.0f, 2.0f};
+    const std::vector<float> y{0.0f, 1.0f, 0.0f};
+    auto&                    line = fig.subplot(1, 1, 1).line(x, y);
+    app.init_runtime();
+    Backend* backend = app.backend();
+    if (!backend || backend->swapchain_width() == 0 || !app.session())
+        GTEST_SKIP() << "No windowed Vulkan backend";
+
+    std::set<uint32_t> flights;
+    for (int i = 0; i < 30; ++i)
+    {
+        line.append(3.0f + static_cast<float>(i), 1.0f);
+        app.session()->redraw_tracker().mark_dirty("test");
+        app.step();
+        flights.insert(backend->current_flight_frame());
+    }
+    EXPECT_GT(flights.size(), 1u) << "no frames were submitted";
+    EXPECT_LT(*flights.rbegin(), backend->max_frames_in_flight());
+    app.shutdown_runtime();
+}

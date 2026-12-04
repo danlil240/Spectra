@@ -181,7 +181,10 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
         return false;
 
     constexpr size_t stride = 2;
-    if (!gpu.ssbo || gpu.ssbo_capacity < total || gpu.ssbo_stride_floats != stride)
+    // A decimated line needs far less than the raw data it replaces: do not keep
+    // rewriting (and, while the GPU reads it, duplicating) the large buffer.
+    const bool oversized = gpu.ssbo_capacity / 16 > total;
+    if (!gpu.ssbo || gpu.ssbo_capacity < total || gpu.ssbo_stride_floats != stride || oversized)
     {
         if (gpu.ssbo)
             backend_.destroy_buffer(gpu.ssbo);

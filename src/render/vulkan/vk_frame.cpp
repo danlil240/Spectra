@@ -223,11 +223,11 @@ void VulkanBackend::end_frame(FrameProfiler* profiler)
         // One completed submission; safe-point progression for deferred frees.
         // Keep headless deletion conservative: defer actual descriptor frees
         // to shutdown/explicit flush points to avoid per-frame free churn on
-        // software Vulkan drivers used in CI golden tests.  Textures are the
-        // exception: they hold large images, so flush once some are pending.
+        // software Vulkan drivers used in CI golden tests.  Textures hold large
+        // images and pipelines are replaced rarely: flush once some are pending.
         ++frame_counter_;
         note_all_submissions_completed();
-        if (!pending_texture_frees_.empty())
+        if (!pending_texture_frees_.empty() || !pending_pipeline_frees_.empty())
             flush_pending_buffer_frees();
         return;
     }

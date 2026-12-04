@@ -17,6 +17,34 @@
 #include "render/backend.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include "ui/app/session_runtime.hpp"
+#include "ui/window/window_manager.hpp"
+
+#ifdef __linux__
+    #include <dlfcn.h>
+
+// Calls the code under test makes into the Vulkan loader.  These definitions
+// take precedence over the loader's, count the call and forward it.
+static int g_queue_waits         = 0;
+static int g_destroyed_pipelines = 0;
+
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkQueueWaitIdle>(dlsym(RTLD_NEXT, "vkQueueWaitIdle"));
+    ++g_queue_waits;
+    return next(queue);
+}
+
+extern "C" VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(VkDevice                     device,
+                                                        VkPipeline                   pipeline,
+                                                        const VkAllocationCallbacks* allocator)
+{
+    static const auto next =
+        reinterpret_cast<PFN_vkDestroyPipeline>(dlsym(RTLD_NEXT, "vkDestroyPipeline"));
+    ++g_destroyed_pipelines;
+    next(device, pipeline, allocator);
+}
+#endif
 
 using namespace spectra;
 
@@ -106,6 +134,13 @@ class InFlightBuffers : public ::testing::Test
     BufferHandle             ubo_;
     std::vector<uint8_t>     pixels_;
 };
+
+bool has_display()
+{
+    const char* x11     = std::getenv("DISPLAY");
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    return (x11 && *x11) || (wayland && *wayland);
+}
 
 }   // namespace
 
@@ -236,9 +271,7 @@ TEST_F(InFlightBuffers, PartialWriteKeepsTheRestOfTheBuffer)
 // many images its swapchain has.
 TEST(InFlightFrames, WindowStaysWithinMaxFramesInFlight)
 {
-    const char* x11     = std::getenv("DISPLAY");
-    const char* wayland = std::getenv("WAYLAND_DISPLAY");
-    if (!(x11 && *x11) && !(wayland && *wayland))
+    if (!has_display())
         GTEST_SKIP() << "No display (run under xvfb-run)";
 
     App                      app(AppConfig{.headless = false, .socket_path = ""});
@@ -263,3 +296,57 @@ TEST(InFlightFrames, WindowStaysWithinMaxFramesInFlight)
     EXPECT_LT(*flights.rbegin(), backend->max_frames_in_flight());
     app.shutdown_runtime();
 }
+
+#ifdef __linux__
+// A pipeline may be destroyed while a recorded or running frame, possibly of
+// another window, still uses it.
+TEST_F(InFlightBuffers, PipelineOutlivesTheFrameThatUsesIt)
+{
+    const PipelineHandle retired = backend_->create_pipeline(PipelineType::Scatter);
+    ASSERT_TRUE(begin());
+    backend_->bind_pipeline(retired);
+
+    const int before = g_destroyed_pipelines;
+    backend_->destroy_pipeline(retired);
+    EXPECT_EQ(g_destroyed_pipelines, before) << "destroyed while the frame is being recorded";
+    end();
+    EXPECT_EQ(g_destroyed_pipelines, before + 1) << "not destroyed after the frame completed";
+}
+
+// Windows share the renderer, but none may wait until the GPU has finished the
+// frame of another one: that makes every extra window cost a full GPU frame.
+TEST(InFlightFrames, WindowsDoNotWaitForEachOther)
+{
+    if (!has_display())
+        GTEST_SKIP() << "No display (run under xvfb-run)";
+
+    App                      app(AppConfig{.headless = false, .socket_path = ""});
+    const std::vector<float> x{0.0f, 1.0f, 2.0f};
+    const std::vector<float> y{0.0f, 1.0f, 0.0f};
+    std::vector<LineSeries*> lines;
+    for (int i = 0; i < 3; ++i)   // each figure opens in its own window
+        lines.push_back(&app.figure({.width = 640, .height = 480}).subplot(1, 1, 1).line(x, y));
+    app.init_runtime();
+    WindowManager* windows = app.window_manager();
+    if (!app.session() || !windows || windows->windows().empty())
+        GTEST_SKIP() << "No windowed Vulkan backend";
+
+    ASSERT_NE(windows->create_panel_window(320, 240, "panel", [] {}), nullptr);
+
+    constexpr int STEPS             = 60;
+    int           steps_with_a_wait = 0;
+    for (int i = 0; i < STEPS; ++i)
+    {
+        g_queue_waits = 0;
+        for (auto* line : lines)
+            line->append(3.0f + static_cast<float>(i), 1.0f);
+        app.session()->redraw_tracker().mark_dirty("test");
+        app.step();
+        steps_with_a_wait += g_queue_waits > 0 ? 1 : 0;
+    }
+    // ImGui waits when it uploads new glyphs, which only a few steps do.
+    EXPECT_LT(steps_with_a_wait, STEPS / 2);
+    EXPECT_EQ(windows->windows().size(), 4u);
+    app.shutdown_runtime();
+}
+#endif

@@ -1,7 +1,10 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <limits>
 #include <numeric>
+#include <random>
 #include <vector>
 
 #include "math/data_transform.hpp"
@@ -1164,4 +1167,204 @@ TEST_F(OwnedTransformFixture, RevokedXYTransformKeepsShapeQueries)
     EXPECT_FALSE(t.is_elementwise());
     EXPECT_EQ(run(t), y);
     EXPECT_EQ(calls, 0);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Welch PSD / spectrogram
+// ═══════════════════════════════════════════════════════════════════════════
+
+namespace
+{
+
+struct Sampled
+{
+    std::vector<double> t;
+    std::vector<float>  y;
+};
+
+template <class Fn>
+Sampled sample_signal(double fs, size_t n, Fn&& fn, double t0 = 1000.0)
+{
+    Sampled s;
+    s.t.resize(n);
+    s.y.resize(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        s.t[i] = t0 + static_cast<double>(i) / fs;
+        s.y[i] = static_cast<float>(fn(static_cast<double>(i) / fs));
+    }
+    return s;
+}
+
+double integrated_power(const PsdResult& r)
+{
+    double sum = 0.0;
+    for (size_t k = 0; k < r.psd.size(); ++k)
+        sum += r.psd[k];
+    return sum * r.sample_rate_hz / static_cast<double>(r.nfft);
+}
+
+size_t argmax(const std::vector<double>& v)
+{
+    return static_cast<size_t>(std::max_element(v.begin(), v.end()) - v.begin());
+}
+
+}   // namespace
+
+TEST(WelchPsd, SineHasPeakAtItsFrequencyAndParsevalPower)
+{
+    constexpr double fs = 200.0;
+    constexpr double f0 = 13.3;   // not on a bin
+    constexpr double A  = 2.0;
+    const auto       s =
+        sample_signal(fs, 8192, [&](double x) { return A * std::sin(2.0 * M_PI * f0 * x); });
+
+    const PsdResult r = welch_psd(s.t, s.y, 256, 0.5);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_NEAR(r.sample_rate_hz, fs, 1e-6);
+    EXPECT_EQ(r.nfft, 256u);
+    EXPECT_EQ(r.frequency_hz.size(), 129u);
+    EXPECT_NEAR(r.frequency_hz.back(), fs / 2.0, 1e-9);
+
+    const double df = fs / static_cast<double>(r.nfft);
+    EXPECT_NEAR(r.frequency_hz[argmax(r.psd)], f0, df);
+    // Variance of A sin = A^2 / 2.
+    EXPECT_NEAR(integrated_power(r), A * A / 2.0, 0.03 * A * A / 2.0);
+}
+
+TEST(WelchPsd, WhiteNoiseGivesFlatKnownLevel)
+{
+    constexpr double                 fs    = 100.0;
+    constexpr double                 sigma = 2.0;
+    std::mt19937                     rng(12345);
+    std::normal_distribution<double> dist(0.0, sigma);
+    const auto s = sample_signal(fs, 1 << 16, [&](double) { return dist(rng); });
+
+    const PsdResult r = welch_psd(s.t, s.y, 256, 0.5);
+    ASSERT_TRUE(r.ok()) << r.error;
+    // One-sided level 2 sigma^2 / fs, away from DC and Nyquist.
+    const double expected = 2.0 * sigma * sigma / fs;
+    double       mean     = 0.0;
+    size_t       n        = 0;
+    for (size_t k = 4; k + 4 < r.psd.size(); ++k, ++n)
+        mean += r.psd[k];
+    mean /= static_cast<double>(n);
+    EXPECT_NEAR(mean, expected, 0.05 * expected);
+    EXPECT_NEAR(integrated_power(r), sigma * sigma, 0.05 * sigma * sigma);
+}
+
+TEST(WelchPsd, ResolvesTwoTones)
+{
+    constexpr double fs = 200.0;
+    const auto       s  = sample_signal(
+        fs,
+        16384,
+        [](double x)
+        { return std::sin(2.0 * M_PI * 20.0 * x) + 0.5 * std::sin(2.0 * M_PI * 35.0 * x); });
+
+    const PsdResult r = welch_psd(s.t, s.y, 512, 0.5);
+    ASSERT_TRUE(r.ok()) << r.error;
+    const double df = fs / static_cast<double>(r.nfft);
+    auto         at = [&](double f) { return r.psd[static_cast<size_t>(std::lround(f / df))]; };
+    EXPECT_GT(at(20.0), 100.0 * at(27.5));
+    EXPECT_GT(at(35.0), 100.0 * at(27.5));
+    EXPECT_GT(at(20.0), at(35.0));   // amplitude ratio 2 -> power ratio 4
+    EXPECT_NEAR(at(20.0) / at(35.0), 4.0, 1.5);
+}
+
+TEST(WelchPsd, NonPowerOfTwoSegmentIsZeroPaddedAndKeepsPower)
+{
+    constexpr double fs = 100.0;
+    const auto       s =
+        sample_signal(fs, 6000, [](double x) { return 3.0 * std::sin(2.0 * M_PI * 7.0 * x); });
+
+    const PsdResult r = welch_psd(s.t, s.y, 200, 0.5, SpectralWindow::Hamming);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_EQ(r.nperseg, 200u);
+    EXPECT_EQ(r.nfft, 256u);
+    EXPECT_EQ(r.psd.size(), 129u);
+    EXPECT_NEAR(integrated_power(r), 4.5, 0.15);
+}
+
+TEST(WelchPsd, SampleRateIsTheMedianStep)
+{
+    // 250 Hz with a few dropouts: the mean dt would be off, the median is not.
+    Sampled s = sample_signal(250.0, 2048, [](double x) { return std::sin(x); });
+    for (size_t i = 1000; i < s.t.size(); i += 100)
+        for (size_t j = i; j < s.t.size(); ++j)
+            s.t[j] += 0.05;
+    const PsdResult r = welch_psd(s.t, s.y, 128);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_NEAR(r.sample_rate_hz, 250.0, 1e-6);
+    EXPECT_TRUE(r.irregular_sampling);
+}
+
+TEST(WelchPsd, RefusesShortOrBadInput)
+{
+    const auto s = sample_signal(100.0, 100, [](double x) { return x; });
+
+    PsdResult r = welch_psd(s.t, s.y, 256);
+    EXPECT_FALSE(r.ok());
+    EXPECT_FALSE(r.error.empty());
+    EXPECT_TRUE(r.psd.empty());
+    EXPECT_TRUE(r.frequency_hz.empty());
+
+    EXPECT_FALSE(welch_psd(s.t, s.y, 4).ok());   // below the minimum segment
+
+    std::vector<float> shorter(s.y.begin(), s.y.begin() + 50);
+    EXPECT_FALSE(welch_psd(s.t, shorter, 32).ok());   // length mismatch
+
+    std::vector<double> flat(100, 5.0);   // no time progress
+    EXPECT_FALSE(welch_psd(flat, s.y, 32).ok());
+
+    EXPECT_FALSE(welch_psd({}, {}, 32).ok());
+    EXPECT_FALSE(spectrogram(s.t, s.y, 256).ok());
+}
+
+TEST(WelchPsd, SkipsSegmentsWithNonFiniteSamples)
+{
+    Sampled s =
+        sample_signal(100.0, 2048, [](double x) { return std::sin(2.0 * M_PI * 10.0 * x); });
+    s.y[300]          = std::numeric_limits<float>::quiet_NaN();
+    const PsdResult r = welch_psd(s.t, s.y, 128, 0.0);
+    ASSERT_TRUE(r.ok()) << r.error;
+    EXPECT_EQ(r.segments, 15u);   // 16 segments, one holds the NaN
+    for (double v : r.psd)
+        EXPECT_TRUE(std::isfinite(v));
+
+    std::vector<float> all_nan(2048, std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FALSE(welch_psd(s.t, all_nan, 128).ok());
+}
+
+TEST(Spectrogram, FollowsAFrequencyStep)
+{
+    constexpr double fs = 200.0;
+    // 10 Hz for the first 10 s, 40 Hz for the next 10 s.
+    const auto s =
+        sample_signal(fs,
+                      4000,
+                      [](double x) { return std::sin(2.0 * M_PI * (x < 10.0 ? 10.0 : 40.0) * x); });
+
+    const SpectrogramResult g = spectrogram(s.t, s.y, 256, 0.5);
+    ASSERT_TRUE(g.ok()) << g.error;
+    EXPECT_EQ(g.rows, 129u);
+    EXPECT_EQ(g.cols, g.time_s.size());
+    EXPECT_EQ(g.db.size(), g.rows * g.cols);
+    EXPECT_EQ(g.frequency_hz.size(), g.rows);
+    EXPECT_NEAR(g.frequency_hz.front(), fs / 2.0, 1e-9);   // row 0 = highest frequency
+    EXPECT_NEAR(g.frequency_hz.back(), 0.0, 1e-12);
+    EXPECT_TRUE(std::is_sorted(g.time_s.begin(), g.time_s.end()));
+    EXPECT_GT(g.time_s.front(), s.t.front());
+    EXPECT_LT(g.time_s.back(), s.t.back());
+
+    auto peak_freq = [&](size_t col)
+    {
+        size_t best = 0;
+        for (size_t r = 1; r < g.rows; ++r)
+            if (g.db[r * g.cols + col] > g.db[best * g.cols + col])
+                best = r;
+        return g.frequency_hz[best];
+    };
+    EXPECT_NEAR(peak_freq(0), 10.0, 1.6);
+    EXPECT_NEAR(peak_freq(g.cols - 1), 40.0, 1.6);
 }

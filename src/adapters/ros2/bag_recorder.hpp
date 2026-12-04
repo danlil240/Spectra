@@ -13,6 +13,10 @@
 //     recorded_bytes(), elapsed_seconds()
 //   - Thread-safe: all public methods are safe to call from any thread
 //   - Split callback: fires each time a new split file is started
+//   - Disk writes happen on a dedicated writer thread fed by a bounded queue:
+//     the executor thread only copies each message into the queue.  When the
+//     queue is full (message count or bytes) the message is dropped and counted
+//     (dropped_message_count()); stop() drains the queue before it closes the bag.
 //
 // Gated behind SPECTRA_ROS2_BAG — if that define is absent the entire header
 // compiles to empty stubs so callers can #include it unconditionally.
@@ -29,8 +33,8 @@
 //
 // Thread-safety:
 //   All public methods lock an internal mutex.  start() and stop() are safe
-//   to call from any thread.  Callbacks are invoked with the mutex held —
-//   keep them short.
+//   to call from any thread.  Callbacks are invoked from the writer thread with
+//   the mutex held — keep them short.
 //
 // Error handling:
 //   start() returns false and sets last_error() on failure.
@@ -41,11 +45,14 @@
 
     #include <atomic>
     #include <chrono>
+    #include <condition_variable>
     #include <cstdint>
+    #include <deque>
     #include <functional>
     #include <memory>
     #include <mutex>
     #include <string>
+    #include <thread>
     #include <unordered_map>
     #include <vector>
 
@@ -122,6 +129,14 @@ class BagRecorder
     void set_reliable_qos(bool reliable) noexcept;
     bool reliable_qos() const noexcept;
 
+    // Bounds of the queue between the subscriptions and the writer thread.  A message
+    // that would exceed either bound is dropped and counted.  Defaults: 20000 messages,
+    // 128 MiB.  Takes effect immediately (also while recording).
+    void        set_max_queue_messages(std::size_t n) noexcept;
+    std::size_t max_queue_messages() const noexcept;
+    void        set_max_queue_bytes(uint64_t bytes) noexcept;
+    uint64_t    max_queue_bytes() const noexcept;
+
     // ------------------------------------------------------------------
     // Lifecycle
     // ------------------------------------------------------------------
@@ -176,6 +191,25 @@ class BagRecorder
     // Topics currently being recorded (empty if not recording).
     std::vector<std::string> recorded_topics() const;
 
+    // Messages dropped since start() because the queue was full or the bag could
+    // no longer be written.
+    uint64_t dropped_message_count() const noexcept;
+
+    // Messages waiting for the writer thread right now.
+    std::size_t queued_message_count() const noexcept;
+
+    // Hand one serialized message to the writer queue, as the subscriptions do.
+    // Returns false when the message was dropped (queue full) or the recorder is
+    // not accepting messages.  `stamp_ns` is the receive time stored in the bag.
+    bool enqueue_message(const std::string& topic,
+                         int64_t            stamp_ns,
+                         const uint8_t*     data,
+                         std::size_t        size);
+
+    // Hold the writer thread (queue keeps filling) — lets tests fill the queue
+    // deterministically.  stop() ignores the hold and drains.
+    void set_writer_paused_for_test(bool paused);
+
     // ------------------------------------------------------------------
     // Callbacks
     // ------------------------------------------------------------------
@@ -199,10 +233,27 @@ class BagRecorder
     // Create subscriptions for each topic in topics_.
     bool subscribe_topics();
 
-    // Message callback for all subscriptions (executor thread).
+    // Message callback for all subscriptions (executor thread): copies into the queue.
     void on_message(const std::string&                       topic_name,
                     const std::string&                       message_type,
                     sub_compat::SerializedMessageCallbackArg msg);
+
+    // One queued message.
+    struct QueuedMessage
+    {
+        std::string          topic;
+        int64_t              stamp_ns{0};
+        std::vector<uint8_t> bytes;
+    };
+
+    // Writer thread body: pops the queue and writes until stopped and drained.
+    void writer_loop();
+
+    // Write one message to the bag (takes mutex_).
+    void write_message(const QueuedMessage& m);
+
+    // Stop and join the writer thread after it drained the queue.
+    void shutdown_writer_thread();
 
     // Check auto-split conditions and perform split if needed.
     // Caller must hold mutex_.
@@ -233,6 +284,7 @@ class BagRecorder
 
     rclcpp::Node::SharedPtr node_;
     mutable std::mutex      mutex_;
+    std::mutex              lifecycle_mutex_;   // serializes start() / stop()
 
     // Configuration (immutable after start())
     uint64_t    max_size_bytes_{0};
@@ -269,12 +321,26 @@ class BagRecorder
 
     // Last error string
     std::string last_error_;
+
+    // Writer thread and its bounded queue.
+    std::thread               writer_thread_;
+    mutable std::mutex        queue_mutex_;
+    std::condition_variable   queue_cv_;
+    std::deque<QueuedMessage> queue_;
+    uint64_t                  queued_bytes_{0};   // guarded by queue_mutex_
+    bool                      writer_stop_{false};
+    bool                      writer_paused_{false};
+    std::atomic<bool>         accepting_{false};
+    std::atomic<uint64_t>     dropped_{0};
+    std::atomic<std::size_t>  max_queue_messages_{20000};
+    std::atomic<uint64_t>     max_queue_bytes_{128ull * 1024 * 1024};
 };
 
 }   // namespace spectra::adapters::ros2
 
 #else   // SPECTRA_ROS2_BAG not defined — empty stubs so headers compile cleanly.
 
+    #include <cstddef>
     #include <cstdint>
     #include <functional>
     #include <string>
@@ -326,6 +392,15 @@ class BagRecorder
     double                   elapsed_seconds() const noexcept { return 0.0; }
     uint32_t                 split_index() const noexcept { return 0; }
     std::vector<std::string> recorded_topics() const { return {}; }
+
+    void        set_max_queue_messages(std::size_t) noexcept {}
+    std::size_t max_queue_messages() const noexcept { return 0; }
+    void        set_max_queue_bytes(uint64_t) noexcept {}
+    uint64_t    max_queue_bytes() const noexcept { return 0; }
+    uint64_t    dropped_message_count() const noexcept { return 0; }
+    std::size_t queued_message_count() const noexcept { return 0; }
+    bool enqueue_message(const std::string&, int64_t, const uint8_t*, std::size_t) { return false; }
+    void set_writer_paused_for_test(bool) {}
 
     using SplitCallback = std::function<void(const RecordingSplitInfo&)>;
     using ErrorCallback = std::function<void(const std::string&)>;

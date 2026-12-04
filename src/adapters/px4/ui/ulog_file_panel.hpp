@@ -8,6 +8,7 @@
 
 #include "../px4_plot_manager.hpp"
 #include "../ulog_reader.hpp"
+#include "px4_panel_helpers.hpp"
 
 #include <ui/panel/panel_detach_controller.hpp>
 
@@ -76,6 +77,20 @@ class ULogFilePanel
     void   set_time_offset(double seconds) { time_offset_s_ = seconds; }
     double time_offset() const { return time_offset_s_; }
 
+    // The Parameters table's filters (non-default / changed / differences /
+    // name text); the visible rows follow them.
+    const ParamFilter& parameter_filter() const { return param_filter_; }
+    void               set_parameter_filter(const ParamFilter& f) { param_filter_ = f; }
+
+    // Rows of the Parameters table as last built (one per reader.parameters()).
+    const std::vector<ParamRow>& parameter_rows() const { return param_rows_; }
+
+    // Writes the parameters the table currently shows (its filters and sort
+    // applied; file order when the table was never drawn) as a QGroundControl
+    // .params file.  False and a message in
+    // `error` when the file cannot be written.
+    bool export_shown_parameters(const std::string& path, std::string& error);
+
     // Last opened file path.
     const std::string& current_file() const { return current_file_; }
 
@@ -116,6 +131,9 @@ class ULogFilePanel
                          const std::string&    filter);
     void draw_info_table();
     void draw_params_table();
+    // Refreshes param_rows_ when the log, the comparison log or the filters
+    // changed; true when the visible row order must be rebuilt.
+    bool refresh_param_rows();
     void draw_log_messages();
 
     spectra::PanelDetachController detach_ctrl_;
@@ -142,6 +160,19 @@ class ULogFilePanel
     // the file changed re-sorts too).
     std::vector<size_t> param_order_;
     uint64_t            param_order_generation_{static_cast<uint64_t>(-1)};
+
+    // Row model of the table (defaults, changes, comparison values) and the
+    // state it was built for.
+    std::vector<ParamRow> param_rows_;
+    uint64_t              param_rows_generation_{static_cast<uint64_t>(-1)};
+    const ULogReader*     param_rows_other_{nullptr};
+    uint64_t              param_rows_other_generation_{static_cast<uint64_t>(-1)};
+    ParamFilter           param_filter_;
+    ParamFilter           param_filter_applied_;
+    char                  param_text_buf_[96]{};
+    char                  param_export_path_[512]{};
+    std::string           param_export_status_;
+    std::string           param_export_dir_;
 
     FieldCallback field_cb_;
     FileCallback  file_cb_;

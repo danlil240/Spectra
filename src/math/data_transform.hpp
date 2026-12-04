@@ -390,4 +390,80 @@ void transform_xy(std::span<const float> x_in,
 // Get the human-readable name for a transform type
 const char* transform_type_name(TransformType type);
 
+// ─── Spectral estimation (Welch PSD, spectrogram) ───────────────────────────
+
+enum class SpectralWindow
+{
+    Hann,   // periodic Hann: 0.5 - 0.5 cos(2 pi i / L)
+    Hamming,
+    Rectangular,
+};
+
+// Welch power spectral density estimate.
+//
+// One-sided, in units^2/Hz.  Every segment has its mean removed, is multiplied
+// by the window and scaled by 1 / (fs * sum(w^2)), so integrating the PSD over
+// frequency gives the signal variance (Parseval).  Segments of `nperseg`
+// samples overlap by `overlap` (a fraction, clamped to [0, 0.95]).  Each
+// segment is zero padded up to the next power of two (`nfft`) for the FFT; the
+// window and its power stay `nperseg` long, so padding only interpolates the
+// spectrum and does not change the integrated power.  Frequency resolution
+// (bin spacing) is sample_rate_hz / nfft.
+//
+// The sample rate is 1 / median(dt) of the timestamps `t` (seconds), computed
+// in double.  The samples are assumed evenly spaced; irregular_sampling is set
+// when some dt deviates from the median by more than 20 %.  Segments holding a
+// non-finite sample are skipped.
+struct PsdResult
+{
+    std::vector<double> frequency_hz;   // nfft / 2 + 1 bins, DC to Nyquist
+    std::vector<double> psd;            // units^2/Hz, same length
+    double              sample_rate_hz{0.0};
+    size_t              nperseg{0};    // window length used
+    size_t              nfft{0};       // FFT length (next power of two >= nperseg)
+    size_t              segments{0};   // segments averaged
+    bool                irregular_sampling{false};
+    std::string         error;   // empty on success
+
+    bool ok() const noexcept { return error.empty() && !psd.empty(); }
+};
+
+// Smallest accepted `nperseg`.
+inline constexpr size_t kMinSpectralSegment = 8;
+
+[[nodiscard]] PsdResult welch_psd(std::span<const double> t,
+                                  std::span<const float>  y,
+                                  size_t                  nperseg,
+                                  double                  overlap = 0.5,
+                                  SpectralWindow          window  = SpectralWindow::Hann);
+
+// Short-time PSD in dB (10 log10(PSD), floored at -300 dB) laid out for
+// Axes::imshow(db, cols, rows): row-major, `cols` = time_s.size() segments,
+// `rows` = frequency_hz.size() bins.  Row 0 is the HIGHEST frequency (imshow
+// draws row 0 at the top, so frequency grows upward); frequency_hz is listed
+// in the same row order, so frequency_hz[r] belongs to row r.  time_s holds the
+// segment centres in the timebase of `t`.  Scaling and sampling-rate rules are
+// those of welch_psd(); each segment is one periodogram (no averaging).
+struct SpectrogramResult
+{
+    std::vector<double> time_s;         // segment centres, ascending
+    std::vector<double> frequency_hz;   // per row, descending (row 0 = Nyquist)
+    std::vector<float>  db;             // row-major rows x cols
+    size_t              cols{0};
+    size_t              rows{0};
+    double              sample_rate_hz{0.0};
+    size_t              nperseg{0};
+    size_t              nfft{0};
+    bool                irregular_sampling{false};
+    std::string         error;
+
+    bool ok() const noexcept { return error.empty() && !db.empty(); }
+};
+
+[[nodiscard]] SpectrogramResult spectrogram(std::span<const double> t,
+                                            std::span<const float>  y,
+                                            size_t                  nperseg,
+                                            double                  overlap = 0.5,
+                                            SpectralWindow          window  = SpectralWindow::Hann);
+
 }   // namespace spectra

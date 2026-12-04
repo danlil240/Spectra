@@ -10,11 +10,14 @@
 //   --port PORT       MAVLink UDP port (default 14540)
 //   --connect         auto-connect to MAVLink on launch
 //   --window-s SEC    real-time time window (default 30)
+//   --export-csv OUT  write fields of the log to a CSV file and exit (no window):
+//                     --topics topic.field ... [--t0 S] [--t1 S] [--resample HZ] [--boot-time]
 //
 // Examples:
 //   spectra-px4 flight.ulg                    # open log file
 //   spectra-px4 --connect --port 14540        # live SITL inspection
 //   spectra-px4 --ulog log.ulg --connect      # both modes simultaneously
+//   spectra-px4 --export-csv att.csv --topics vehicle_attitude.q[0] --resample 50 log.ulg
 
 #include "px4_adapter.hpp"
 #include "px4_app_shell.hpp"
@@ -32,6 +35,7 @@
 
 #include <csignal>
 #include <cstdio>
+#include <iostream>
 #include <string>
 
 // ---------------------------------------------------------------------------
@@ -71,6 +75,10 @@ int main(int argc, char** argv)
         std::fputc('\n', is_help ? stdout : stderr);
         return is_help ? 0 : 1;
     }
+
+    // --export-csv: write the file and exit before any window, GPU or UI exists.
+    if (!cfg.export_csv_path.empty())
+        return px4_export_csv_file(cfg.ulog_file, cfg.export_csv_path, cfg.export_csv, std::cerr);
 
     spectra::setup_dual_logging(spectra::default_console_log_level(spectra::LogLevel::Info),
                                 spectra::default_file_log_level());
@@ -115,6 +123,11 @@ int main(int argc, char** argv)
     auto* ui_ctx = app.ui_context();
     // The shell's commands live in this window's context; see shutdown below.
     auto* const commands_ctx = ui_ctx;
+    // The window is not a .spectra document: the shell keeps its own session
+    // file, so closing must not ask to save "Untitled" and no crash-recovery
+    // copy of the figure is written.
+    if (ui_ctx)
+        ui_ctx->document.set_document_enabled(false);
     if (ui_ctx && ui_ctx->imgui_ui)
     {
         ui_ctx->imgui_ui->enable_docking();
@@ -128,6 +141,16 @@ int main(int argc, char** argv)
         ui_ctx->imgui_ui->set_pane_chrome_visible(true);
         // Right-click on a plot: remove series, link axes, export.
         ui_ctx->imgui_ui->set_axes_context_menu_enabled(true);
+        // Right-click on a line or a legend entry: Hide/Show, Rename, Remove for that series.
+        // Only the series of plotted fields qualify, never the flight-mode bands or event lines.
+        ui_ctx->imgui_ui->set_series_context_menu([&shell](const spectra::Series* s)
+                                                  { return shell.is_field_series(s); });
+        ui_ctx->imgui_ui->add_series_context_action("Show Spectrum",
+                                                    [&shell](const spectra::Series* s)
+                                                    { shell.show_spectrum_for_series(s); });
+        // Long legend labels keep both the start and the end of the field name.
+        if (ui_ctx->data_interaction)
+            ui_ctx->data_interaction->legend().set_elide_middle(true);
         ui_ctx->imgui_ui->set_render_figure_enabled(true);
         ui_ctx->imgui_ui->set_command_bar_visible(false);
         ui_ctx->imgui_ui->set_status_bar_visible(false);
@@ -160,6 +183,12 @@ int main(int argc, char** argv)
         // the menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
         // app's app.quit: it closes the windows and ends the loop below.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
+        // The app has no inspector: these would open an empty panel beside its own.
+        for (const char* id : {"view.fullscreen", "panel.toggle_inspector"})
+        {
+            ui_ctx->shortcut_mgr.unbind_command(id);
+            ui_ctx->cmd_registry.unregister_command(id);
+        }
         // Open results and rejected drops show as the window's toasts; the
         // auto-plot subplots link X through the window's axis link manager.
         shell.set_toast_queue(&ui_ctx->toasts);

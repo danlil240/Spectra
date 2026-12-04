@@ -29,6 +29,7 @@
 //   LineSeries x_data()/y_data() spans are NOT thread-safe against concurrent
 //   poll() — do not call copy while poll() is running.
 
+#include "ros_csv_export.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -59,6 +60,10 @@ struct ClipboardExportConfig
     // String written when a series has no data at a given timestamp row.
     // Default "" (empty cell — standard spreadsheet convention).
     std::string missing_value;
+
+    // Seconds added to every plot X value before it is written as a timestamp
+    // (plots keep X relative to a time origin).  Default 0.
+    double time_origin_s = 0.0;
 
     // If true, write a header row.  Default true.
     bool write_header = true;
@@ -100,7 +105,12 @@ class RosClipboardExport
         Range,   // Copy only samples with X in [x_min, x_max]
     };
 
+    // Copy plots owned by `mgr` (copy_plot / copy_plots).
     explicit RosClipboardExport(RosPlotManager& mgr);
+
+    // No plot manager: only copy_series() works.  For callers whose series live
+    // elsewhere (the spectra-ros shell keeps them in its SubplotManager).
+    RosClipboardExport() = default;
 
     // Non-copyable.
     RosClipboardExport(const RosClipboardExport&)            = delete;
@@ -136,6 +146,15 @@ class RosClipboardExport
                                    double                  x_min = 0.0,
                                    double                  x_max = 0.0);
 
+    // One type for both exporters, so a collected set of series feeds either.
+    using SeriesData = RosCsvExport::SeriesData;
+
+    // Copy series the caller collected itself (X sorted ascending).
+    ClipboardCopyResult copy_series(const std::vector<SeriesData>& series,
+                                    SelectionRange                 mode  = SelectionRange::Full,
+                                    double                         x_min = 0.0,
+                                    double                         x_max = 0.0);
+
     // ---------- keyboard helper ------------------------------------------
 
     // Returns true if the Ctrl+C keyboard shortcut should trigger a copy.
@@ -157,14 +176,6 @@ class RosClipboardExport
     // Build a TSV string from pre-collected series data.
     // Equivalent to CsvExportResult::to_string() but tab-separated.
     // ns_data may be empty (falls back to float decomposition of timestamp_s).
-    struct SeriesData
-    {
-        std::string          column_name;
-        std::vector<float>   x;    // timestamp_s (from LineSeries::x_data())
-        std::vector<float>   y;    // value (from LineSeries::y_data())
-        std::vector<int64_t> ns;   // timestamp_ns per sample (may be empty)
-    };
-
     std::string build_tsv(const std::vector<SeriesData>& series,
                           SelectionRange                 mode,
                           double                         x_min,
@@ -196,7 +207,7 @@ class RosClipboardExport
     // Write text to the system clipboard (or internal buffer when no ImGui).
     void set_clipboard(const std::string& text);
 
-    RosPlotManager&       mgr_;
+    RosPlotManager*       mgr_{nullptr};
     ClipboardExportConfig config_;
     std::string           last_text_;   // last text placed on clipboard
 };

@@ -150,7 +150,8 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     m.separator();
 
     // ── Properties ───────────────────────────────────────────────────────
-    m.action(AxesMenuItemKind::AxesProperties, "Axes Properties...");
+    if (state.has_inspector)
+        m.action(AxesMenuItemKind::AxesProperties, "Axes Properties...");
 
     return m.finish();
 }

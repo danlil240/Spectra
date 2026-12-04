@@ -1,0 +1,166 @@
+// Unit tests for the Spectrum and Trajectory subplot kinds of spectra-px4: the
+// pure data step (px4_plot_kinds.hpp) and the kind <-> text helpers.
+
+#include <gtest/gtest.h>
+
+#include "px4_plot_kinds.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+using namespace spectra::adapters::px4;
+
+namespace
+{
+
+constexpr double kPi = 3.14159265358979323846;
+
+}   // namespace
+
+TEST(Px4PlotKindsTest, SpectrumOfASineSampledAtOneKilohertzPeaksAtItsFrequency)
+{
+    constexpr size_t    n  = 4096;
+    constexpr double    hz = 50.0;
+    std::vector<double> t(n);
+    std::vector<float>  v(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        t[i] = static_cast<double>(i) * 1e-3;
+        v[i] = static_cast<float>(std::sin(2.0 * kPi * hz * t[i]));
+    }
+
+    const SpectrumSeries sp = spectrum_series(t, v);
+    ASSERT_TRUE(sp.ok()) << sp.error;
+    ASSERT_EQ(sp.frequency_hz.size(), sp.db.size());
+    ASSERT_GT(sp.db.size(), 2u);
+
+    const size_t peak =
+        static_cast<size_t>(std::max_element(sp.db.begin(), sp.db.end()) - sp.db.begin());
+    const double bin_hz = sp.frequency_hz[1] - sp.frequency_hz[0];
+    EXPECT_LE(std::abs(sp.frequency_hz[peak] - hz), bin_hz);
+    EXPECT_LE(sp.frequency_hz.back(), 500.0 + 1e-9);   // Nyquist
+
+    // In dB: the tone stands well above the floor of the other bins, and nothing is NaN.
+    EXPECT_GT(sp.db[peak], -100.0f);
+    EXPECT_GT(sp.db[peak] - sp.db.back(), 20.0f);
+    for (float d : sp.db)
+        EXPECT_TRUE(std::isfinite(d));
+}
+
+TEST(Px4PlotKindsTest, SpectrumOfATooShortSeriesIsAnErrorWithNoData)
+{
+    std::vector<double> t(10);
+    std::vector<float>  v(10, 1.0f);
+    for (size_t i = 0; i < t.size(); ++i)
+        t[i] = static_cast<double>(i) * 1e-3;
+
+    const SpectrumSeries sp = spectrum_series(t, v);
+    EXPECT_FALSE(sp.ok());
+    EXPECT_FALSE(sp.error.empty());
+    EXPECT_TRUE(sp.db.empty());
+    EXPECT_TRUE(sp.frequency_hz.empty());
+}
+
+TEST(Px4PlotKindsTest, SpectrumOfAnEmptySeriesIsAnError)
+{
+    const SpectrumSeries sp = spectrum_series({}, {});
+    EXPECT_FALSE(sp.ok());
+    EXPECT_FALSE(sp.error.empty());
+}
+
+TEST(Px4PlotKindsTest, TrajectoryPairsYOntoTheTimesOfX)
+{
+    // X is sampled at 1 s, Y at half-second offsets; y(t) = 2 t.
+    std::vector<double> tx;
+    std::vector<float>  x;
+    for (int i = 0; i <= 9; ++i)
+    {
+        tx.push_back(static_cast<double>(i));
+        x.push_back(static_cast<float>(10 * i));
+    }
+    std::vector<double> ty;
+    std::vector<float>  y;
+    for (int i = 0; i <= 8; ++i)
+    {
+        const double t = 0.5 + static_cast<double>(i);
+        ty.push_back(t);
+        y.push_back(static_cast<float>(2.0 * t));
+    }
+
+    const TrajectorySeries tr = trajectory_series(tx, x, ty, y);
+    // Only the times inside Y's range [0.5, 8.5] have a partner: t = 1 .. 8.
+    ASSERT_EQ(tr.x.size(), 8u);
+    ASSERT_EQ(tr.y.size(), 8u);
+    for (size_t k = 0; k < tr.x.size(); ++k)
+    {
+        const double t = static_cast<double>(k + 1);
+        EXPECT_DOUBLE_EQ(tr.x[k], 10.0 * t);
+        EXPECT_NEAR(tr.y[k], 2.0 * t, 1e-5);
+    }
+}
+
+TEST(Px4PlotKindsTest, TrajectoryOfNonOverlappingRangesIsEmpty)
+{
+    const std::vector<double> tx{0.0, 1.0, 2.0};
+    const std::vector<float>  x{1.0f, 2.0f, 3.0f};
+    const std::vector<double> ty{10.0, 11.0, 12.0};
+    const std::vector<float>  y{1.0f, 2.0f, 3.0f};
+    const TrajectorySeries    tr = trajectory_series(tx, x, ty, y);
+    EXPECT_TRUE(tr.x.empty());
+    EXPECT_TRUE(tr.y.empty());
+}
+
+TEST(Px4PlotKindsTest, TrajectoryWithAnEmptyInputIsEmpty)
+{
+    const std::vector<double> t{0.0, 1.0};
+    const std::vector<float>  v{1.0f, 2.0f};
+    const std::vector<double> none_t;
+    const std::vector<float>  none_v;
+    EXPECT_TRUE(trajectory_series(none_t, none_v, t, v).x.empty());
+    EXPECT_TRUE(trajectory_series(t, v, none_t, none_v).x.empty());
+    EXPECT_TRUE(trajectory_series(none_t, none_v, none_t, none_v).x.empty());
+}
+
+TEST(Px4PlotKindsTest, KindNamesRoundTripAndUnknownTextIsTime)
+{
+    for (SubplotKind k : {SubplotKind::Time, SubplotKind::Spectrum, SubplotKind::Trajectory})
+        EXPECT_EQ(subplot_kind_from_name(subplot_kind_name(k)), k);
+    EXPECT_STREQ(subplot_kind_name(SubplotKind::Spectrum), "spectrum");
+    EXPECT_STREQ(subplot_kind_name(SubplotKind::Trajectory), "trajectory");
+    EXPECT_EQ(subplot_kind_from_name(""), SubplotKind::Time);
+    EXPECT_EQ(subplot_kind_from_name("waterfall"), SubplotKind::Time);
+    EXPECT_EQ(subplot_kind_from_name("Spectrum"), SubplotKind::Time);   // exact match only
+}
+
+TEST(Px4PlotKindsTest, KeepCompletePairsDropsAnOrphanedPartnerAndAnOddLeftover)
+{
+    std::vector<std::string> items{"x1", "x2", "y2", "x3"};
+    std::vector<size_t>      orig{0, 2, 3, 4};   // field 1 (the Y of track 1) was dropped
+    keep_complete_pairs(items, orig);
+    ASSERT_EQ(items.size(), 2u);
+    EXPECT_EQ(items[0], "x2");
+    EXPECT_EQ(items[1], "y2");
+    EXPECT_EQ(orig, (std::vector<size_t>{2, 3}));
+}
+
+TEST(Px4PlotKinds, EqualScaleLimitsWidenTheAxisWithRoom)
+{
+    // A 10 x 10 m box in a 400 x 200 px plot: Y fills, X shows 20 m around the centre.
+    const auto [x, y] = equal_scale_limits({0.0, 10.0}, {-5.0, 5.0}, 400.0f, 200.0f);
+    EXPECT_DOUBLE_EQ(x.min, -5.0);
+    EXPECT_DOUBLE_EQ(x.max, 15.0);
+    EXPECT_DOUBLE_EQ(y.min, -5.0);
+    EXPECT_DOUBLE_EQ(y.max, 5.0);
+    EXPECT_DOUBLE_EQ((x.max - x.min) / 400.0, (y.max - y.min) / 200.0);
+}
+
+TEST(Px4PlotKinds, EqualScaleLimitsOfAPointAreUsable)
+{
+    const auto [x, y] = equal_scale_limits({3.0, 3.0}, {4.0, 4.0}, 0.0f, 0.0f);
+    EXPECT_LT(x.min, 3.0);
+    EXPECT_GT(x.max, 3.0);
+    EXPECT_LT(y.min, y.max);
+}

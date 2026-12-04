@@ -332,6 +332,35 @@ TEST(BagInfoPanelTryOpenFile, McapExtensionAttemptsOpen)
     EXPECT_FALSE(result);   // stub always fails
 }
 
+TEST(BagInfoPanelTryOpenFile, OpenRequestGoesToTheOwnerInsteadOfOpeningLocally)
+{
+    BagInfoPanel             panel;
+    std::vector<std::string> requested;
+    panel.set_bag_open_request_callback(
+        [&](const std::string& path)
+        {
+            requested.push_back(path);
+            return true;
+        });
+
+    // The owner (the shell) opens the bag everywhere; the panel only forwards.
+    EXPECT_TRUE(panel.try_open_file("/path/to/some.db3"));
+    ASSERT_EQ(requested.size(), 1u);
+    EXPECT_EQ(requested.front(), "/path/to/some.db3");
+    EXPECT_FALSE(panel.is_open());
+
+    // A path that is not a bag never reaches the owner.
+    EXPECT_FALSE(panel.try_open_file("/path/to/video.mp4"));
+    EXPECT_EQ(requested.size(), 1u);
+}
+
+TEST(BagInfoPanelTryOpenFile, OpenRequestResultIsReturned)
+{
+    BagInfoPanel panel;
+    panel.set_bag_open_request_callback([](const std::string&) { return false; });
+    EXPECT_FALSE(panel.try_open_file("/path/to/some.mcap"));
+}
+
 TEST(BagInfoPanelTryOpenFile, EmptyPathReturnsFalse)
 {
     BagInfoPanel panel;

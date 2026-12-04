@@ -11,11 +11,20 @@
 // deserialized from JSON strings for clipboard import/export.
 //
 // Thread model:
-//   - service_call() dispatches the async call onto the ROS2 executor thread
-//     and returns a CallHandle immediately.
-//   - The response callback fires on the executor thread; it updates the
-//     CallRecord atomically so the render thread can poll it safely.
+//   - call() returns a CallHandle immediately; the request is built, sent and
+//     awaited on a short-lived worker thread, never on the caller's thread.
+//   - The node's own executor (the bridge's spin thread) delivers the response;
+//     the worker only waits on the response future, so it never spins a node
+//     that another executor already spins.
+//   - A worker fills the CallRecord and then publishes its final state with a
+//     release store, so the render thread can poll the state and read the other
+//     fields only once it is no longer Pending.
+//   - A response that arrives after the timeout is dropped.
 //   - All history mutations are protected by history_mutex_.
+//
+// Generic (type-erased) service calls need rclcpp::GenericClient, which exists
+// from ROS 2 Jazzy (rclcpp 28) on.  On Humble generic_calls_supported() is false
+// and every call ends in an explanatory Error.
 //
 // Typical usage:
 //   ServiceCaller caller(node, &introspector, &discovery);
@@ -32,10 +41,12 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp/version.h>
 
 #include "message_introspector.hpp"
 #include "topic_discovery.hpp"
@@ -66,16 +77,17 @@ struct ServiceFieldValue
     std::string path;           // dot-separated path, e.g. "data" or "pose.position.x"
     std::string display_name;   // leaf name
     FieldType   type{FieldType::Unknown};
-    int         depth{0};   // nesting level for indentation
+    int         depth{0};          // nesting level for indentation
+    bool        is_array{false};   // value_str is a list, see msg_codec::list_text_to_json()
 
     // Editable value (all stored as string; converted on call).
     std::string value_str{"0"};
 
     // For bool fields: treat value_str as "true"/"false".
-    bool is_bool() const { return type == FieldType::Bool; }
+    bool is_bool() const { return type == FieldType::Bool && !is_array; }
 
     // For nested struct heads: no editable value, just a label.
-    bool is_struct_head() const { return type == FieldType::Message; }
+    bool is_struct_head() const { return type == FieldType::Message && !is_array; }
 };
 
 // ---------------------------------------------------------------------------
@@ -142,6 +154,7 @@ class ServiceCaller
     explicit ServiceCaller(rclcpp::Node::SharedPtr node,
                            MessageIntrospector*    introspector = nullptr,
                            TopicDiscovery*         discovery    = nullptr);
+    // Cancels pending calls (they end in Error) and joins the worker threads.
     ~ServiceCaller();
 
     ServiceCaller(const ServiceCaller&)            = delete;
@@ -175,12 +188,28 @@ class ServiceCaller
     // Returns flat list of ServiceFieldValue ordered depth-first.
     static std::vector<ServiceFieldValue> fields_from_schema(const MessageSchema& schema);
 
+    // Register (or replace) a service entry by hand, e.g. for a service that
+    // discovery has not listed yet.  Thread-safe.
+    void add_service(const std::string& name, const std::string& type);
+
     // ---------- call dispatch ----------------------------------------------
 
+    // True when this build can send generic service calls (ROS 2 Jazzy or later).
+    static constexpr bool generic_calls_supported()
+    {
+#if defined(RCLCPP_VERSION_MAJOR) && RCLCPP_VERSION_MAJOR >= 28
+        return true;
+#else
+        return false;
+#endif
+    }
+
     // Dispatch an async service call.  request_json is a flat JSON object
-    // mapping field paths to values (strings for all types).
-    // Returns a CallHandle that can be used to poll the result.
-    // Returns INVALID_CALL_HANDLE if the service is not found / node null.
+    // mapping field paths to values (see fields_to_json); nested objects work too.
+    // Returns a CallHandle that can be used to poll the result.  The record ends
+    // in Done (response_json set), TimedOut (service not available or no response
+    // within timeout_s) or Error (bad request, unsupported distro, cancelled).
+    // Returns INVALID_CALL_HANDLE if the node is null.
     CallHandle call(const std::string& service_name,
                     const std::string& request_json,
                     double             timeout_s = 5.0);
@@ -248,10 +277,22 @@ class ServiceCaller
     void set_call_done_callback(CallDoneCallback cb);
 
    private:
-    // Internal: actually dispatch a generic service call.
-    // Runs on the calling thread; the response fires the done callback on
-    // the executor thread.
+    // Internal: start the worker for a recorded call (or finish it at once when
+    // generic calls are unsupported).
     void dispatch_call(const std::shared_ptr<CallRecord>& rec);
+
+    // Worker body: build request, send, wait, decode, publish the final state.
+    void run_call(const std::shared_ptr<CallRecord>& rec);
+
+    // Publish the final state of a record and fire the done callback.
+    void finish_call(const std::shared_ptr<CallRecord>& rec,
+                     CallState                          state,
+                     std::string                        error,
+                     std::string                        response_json,
+                     double                             elapsed_ms);
+
+    // Join workers that have finished (called under workers_mutex_).
+    void reap_workers_locked();
 
     // Query services directly from the node (fallback if no discovery).
     std::vector<ServiceEntry> query_services_from_node() const;
@@ -284,6 +325,21 @@ class ServiceCaller
 
     CallDoneCallback   done_cb_;
     mutable std::mutex cb_mutex_;
+
+    // Worker threads, one per in-flight call.
+    struct Worker
+    {
+        std::thread                        thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex          workers_mutex_;
+    std::vector<Worker> workers_;
+    std::atomic<bool>   stopping_{false};
+
+    // Cached rclcpp::GenericClient per "<service>|<type>" (type-erased so this
+    // header needs no generic_client include).
+    std::mutex                                             clients_mutex_;
+    std::unordered_map<std::string, std::shared_ptr<void>> clients_;
 };
 
 }   // namespace spectra::adapters::ros2

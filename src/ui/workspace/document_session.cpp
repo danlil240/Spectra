@@ -235,9 +235,16 @@ void DocumentSession::mark_modified()
     autosave_.mark_dirty();
 }
 
+void DocumentSession::set_document_enabled(bool enabled)
+{
+    document_enabled_ = enabled;
+    if (!enabled)
+        discard_autosave();
+}
+
 bool DocumentSession::confirm_close_window(std::function<void()> close_again)
 {
-    if (close_confirmed_ || !tracker_.is_modified())
+    if (!document_enabled_ || close_confirmed_ || !tracker_.is_modified())
         return true;
     prompt_.request(UnsavedChangesPrompt::Reason::Quit,
                     true,
@@ -317,7 +324,7 @@ void DocumentSession::enable_autosave(const std::string& dir)
 
 void DocumentSession::tick_autosave()
 {
-    if (!autosave_enabled_ || !tracker_.is_modified())
+    if (!document_enabled_ || !autosave_enabled_ || !tracker_.is_modified())
         return;
     autosave_.tick();
 }
@@ -409,7 +416,7 @@ std::vector<std::string> DocumentSession::find_orphan_autosaves(
 
 bool DocumentSession::check_recovery()
 {
-    if (recovery_checked_ || !autosave_enabled_)
+    if (recovery_checked_ || !autosave_enabled_ || !document_enabled_)
         return recovery_pending();
     recovery_checked_ = true;
 

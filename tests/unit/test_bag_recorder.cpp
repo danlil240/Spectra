@@ -247,6 +247,16 @@ TEST_F(BagRecorderTest, DoubleStartFails)
     EXPECT_FALSE(rec.start(path, {"/rec_topic"}));
     EXPECT_FALSE(rec.last_error().empty());
 
+    // ... and leave the first recording running.
+    EXPECT_TRUE(rec.is_recording());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (rec.recorded_message_count() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        pub->publish(std_msgs::msg::Float64());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_GT(rec.recorded_message_count(), 0u);
+
     rec.stop();
 }
 
@@ -816,6 +826,126 @@ TEST_F(BagRecorderTest, StateEnum_IdleAfterStop)
 }
 
 // ===========================================================================
+// Suite 12b: Writer queue (bounded, drop-and-count)
+// ===========================================================================
+
+TEST_F(BagRecorderTest, Queue_DefaultBounds)
+{
+    BagRecorder rec(node_);
+    EXPECT_GT(rec.max_queue_messages(), 0u);
+    EXPECT_GT(rec.max_queue_bytes(), 0u);
+    EXPECT_EQ(rec.dropped_message_count(), 0u);
+    EXPECT_EQ(rec.queued_message_count(), 0u);
+}
+
+TEST_F(BagRecorderTest, Queue_NotAcceptingWhenIdle)
+{
+    BagRecorder   rec(node_);
+    const uint8_t bytes[8] = {0};
+    EXPECT_FALSE(rec.enqueue_message("/rec_idle", 1, bytes, sizeof(bytes)));
+    EXPECT_EQ(rec.queued_message_count(), 0u);
+}
+
+TEST_F(BagRecorderTest, Queue_OverflowDropsAndCounts)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_overflow", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    BagRecorder rec(node_);
+    rec.set_max_queue_messages(3);
+    ASSERT_TRUE(rec.start(make_tmp_dir("overflow") + "/out.db3", {"/rec_overflow"}))
+        << rec.last_error();
+    rec.set_writer_paused_for_test(true);
+
+    const uint8_t bytes[8] = {0};
+    int           accepted = 0;
+    for (int i = 0; i < 10; ++i)
+        if (rec.enqueue_message("/rec_overflow", 1000 + i, bytes, sizeof(bytes)))
+            ++accepted;
+
+    EXPECT_EQ(accepted, 3);
+    EXPECT_EQ(rec.queued_message_count(), 3u);
+    EXPECT_EQ(rec.dropped_message_count(), 7u);
+
+    rec.set_writer_paused_for_test(false);
+    rec.stop();
+    EXPECT_EQ(rec.queued_message_count(), 0u);
+}
+
+TEST_F(BagRecorderTest, Queue_ByteBoundDrops)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_byte_bound", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    BagRecorder rec(node_);
+    rec.set_max_queue_bytes(20);
+    ASSERT_TRUE(rec.start(make_tmp_dir("byte_bound") + "/out.db3", {"/rec_byte_bound"}))
+        << rec.last_error();
+    rec.set_writer_paused_for_test(true);
+
+    const uint8_t bytes[8] = {0};
+    int           accepted = 0;
+    for (int i = 0; i < 5; ++i)
+        if (rec.enqueue_message("/rec_byte_bound", i, bytes, sizeof(bytes)))
+            ++accepted;
+
+    EXPECT_GE(accepted, 1);
+    EXPECT_LT(accepted, 5);
+    EXPECT_EQ(rec.dropped_message_count(), static_cast<uint64_t>(5 - accepted));
+
+    rec.set_writer_paused_for_test(false);
+    rec.stop();
+}
+
+TEST_F(BagRecorderTest, Queue_StopFlushesWithoutDrops)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_flush", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    BagRecorder rec(node_);
+    ASSERT_TRUE(rec.start(make_tmp_dir("flush") + "/out.db3", {"/rec_flush"})) << rec.last_error();
+    rec.set_writer_paused_for_test(true);
+
+    for (int i = 0; i < 5; ++i)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = static_cast<double>(i);
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_GE(rec.queued_message_count(), 1u);   // held back by the paused writer
+
+    rec.stop();   // drains the queue even though the writer was held
+    EXPECT_EQ(rec.queued_message_count(), 0u);
+    EXPECT_EQ(rec.dropped_message_count(), 0u);
+}
+
+TEST_F(BagRecorderTest, Queue_DropCountResetsOnStart)
+{
+    auto pub = node_->create_publisher<std_msgs::msg::Float64>("/rec_drop_reset", 10);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    BagRecorder rec(node_);
+    rec.set_max_queue_messages(1);
+    ASSERT_TRUE(rec.start(make_tmp_dir("drop_reset1") + "/out.db3", {"/rec_drop_reset"}))
+        << rec.last_error();
+    rec.set_writer_paused_for_test(true);
+    const uint8_t bytes[4] = {0};
+    for (int i = 0; i < 4; ++i)
+        rec.enqueue_message("/rec_drop_reset", i, bytes, sizeof(bytes));
+    EXPECT_EQ(rec.dropped_message_count(), 3u);
+    rec.set_writer_paused_for_test(false);
+    rec.stop();
+
+    ASSERT_TRUE(rec.start(make_tmp_dir("drop_reset2") + "/out.db3", {"/rec_drop_reset"}))
+        << rec.last_error();
+    EXPECT_EQ(rec.dropped_message_count(), 0u);
+    EXPECT_EQ(rec.queued_message_count(), 0u);
+    rec.stop();
+}
+
+// ===========================================================================
 // Suite 13: RecordingSplitInfo struct
 // ===========================================================================
 
@@ -916,6 +1046,18 @@ TEST(BagRecorderStub, CallbacksAccepted)
     BagRecorder rec(nullptr);
     EXPECT_NO_THROW(rec.set_split_callback([](const RecordingSplitInfo&) {}));
     EXPECT_NO_THROW(rec.set_error_callback([](const std::string&) {}));
+}
+
+TEST(BagRecorderStub, QueueApiIsInert)
+{
+    BagRecorder   rec(nullptr);
+    const uint8_t bytes[4] = {0};
+    rec.set_max_queue_messages(5);
+    rec.set_max_queue_bytes(100);
+    rec.set_writer_paused_for_test(true);
+    EXPECT_FALSE(rec.enqueue_message("/t", 1, bytes, sizeof(bytes)));
+    EXPECT_EQ(rec.dropped_message_count(), 0u);
+    EXPECT_EQ(rec.queued_message_count(), 0u);
 }
 
 TEST(BagRecorderStub, ConfigGettersSetters)

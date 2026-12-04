@@ -67,6 +67,12 @@ std::vector<spectra::ImGuiIntegration::MenuItem> to_imgui_menu_items(
             // Without `cascade` a submenu becomes its own separated section of
             // the parent menu.
             append_separator(out);
+            if (action.section_heading)
+            {
+                ImGuiMenuItem caption(action.label, nullptr);
+                caption.heading = true;
+                out.push_back(std::move(caption));
+            }
             for (const MenuAction& sub : action.submenu)
                 append_item(out, sub, resolve_shortcut);
             append_separator(out);

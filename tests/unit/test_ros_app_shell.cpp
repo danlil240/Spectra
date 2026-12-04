@@ -1734,6 +1734,21 @@ TEST_F(RosBagOpenTest, OpeningABagKeepsThePlotsAlreadyOnScreen)
     EXPECT_NE(shell.current_preset(), RosAppShell::LayoutPreset::BagReview);
 }
 
+// --topics is applied before the bag opens and nobody publishes the topic.
+TEST_F(RosBagOpenTest, PlotsWaitingForATopicAreResolvedByTheBag)
+{
+    const std::string bag = write_bag("bag_pending");
+    RosAppShell       shell(make_test_cfg("bag_pending"));
+    init_bag_shell(shell);
+    EXPECT_FALSE(shell.add_topic_plot("/wo33/bag:data"));
+    EXPECT_FALSE(shell.add_topic_plot("/not/in/the/bag:data"));
+    ASSERT_EQ(shell.active_plot_count(), 0);
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_EQ(shell.active_plot_count(), 1);
+    EXPECT_EQ(shell.pending_plot_requests_.size(), 1u);
+}
+
 TEST_F(RosBagOpenTest, SessionRestoreOpensTheBagWithoutChangingTheLayout)
 {
     const std::string bag = write_bag("bag_restore");
@@ -1973,6 +1988,14 @@ const std::vector<std::string> kRosCommandIds = {
     "ros.template.multi_axis",
     "ros.template.diagnostics",
     "ros.template.rate_monitor",
+    "ros.export.csv",
+    "ros.export.csv_all",
+    "ros.export.csv_quick",
+    "ros.export.csv_all_quick",
+    "ros.export.copy_tsv",
+    "ros.export.copy_tsv_all",
+    "ros.record.toggle",
+    "ros.record.quick",
 };
 
 }   // namespace
@@ -2024,6 +2047,12 @@ TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)
     EXPECT_FALSE(ros_shortcut_allowed(plain, false, false));
     EXPECT_TRUE(ros_shortcut_allowed(modified, true, false));
     EXPECT_TRUE(ros_shortcut_allowed(escape, true, false));
+
+    // Ctrl+C copies the plot data only from a focused plot area, never from a text field.
+    const spectra::Shortcut copy{67, spectra::KeyMod::Control};
+    EXPECT_TRUE(ros_shortcut_allowed(copy, false, true));
+    EXPECT_FALSE(ros_shortcut_allowed(copy, true, true));
+    EXPECT_FALSE(ros_shortcut_allowed(copy, false, false));
 }
 
 TEST(RosShortcuts, GatedKeyIsSwallowedWithoutRunningTheCommand)

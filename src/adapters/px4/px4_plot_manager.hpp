@@ -16,6 +16,7 @@
 //   mgr.poll();                  // per-frame update
 
 #include "px4_bridge.hpp"
+#include "px4_derived.hpp"
 #include "ulog_reader.hpp"
 
 #include <cstdint>
@@ -226,6 +227,20 @@ class Px4PlotManager
                             uint8_t              multi_id,
                             std::vector<double>& times,
                             std::vector<float>&  values) const;
+
+    // Does the loaded log hold this field?  True for a logged field, for a
+    // derived signal whose inputs are in the log (px4_derived.hpp) and, for the
+    // pseudo topic kFormulaTopic with the expression as `path`, for a formula
+    // all of whose fields are in the log.
+    bool has_ulog_field(const std::string& topic, uint8_t multi_id, const std::string& path) const;
+
+    // Evaluates a user formula against the loaded log: times in seconds and
+    // the values.  False with `error` set when the formula does not parse, a
+    // field is missing or no sample is valid.
+    bool evaluate_formula_text(const std::string&   text,
+                               std::vector<double>& times,
+                               std::vector<float>&  values,
+                               std::string&         error) const;
 
     bool is_live_mode() const { return bridge_ != nullptr; }
     bool has_ulog_data() const { return ulog_ != nullptr; }

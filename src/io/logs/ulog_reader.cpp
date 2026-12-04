@@ -482,6 +482,14 @@ bool ULogReader::open_impl(const std::string& file_path)
     if (metadata_.end_time_us == 0)
         metadata_.end_time_us = metadata_.start_time_us;
 
+    // A topic published once before logging started (a latched status, say) is
+    // logged with its old timestamp, which can be many seconds before the first
+    // live sample.  The header holds the time logging started, so the log does
+    // not start before that.
+    if (metadata_.timestamp_us > metadata_.start_time_us
+        && metadata_.timestamp_us <= metadata_.end_time_us)
+        metadata_.start_time_us = metadata_.timestamp_us;
+
     metadata_.duration_us      = metadata_.end_time_us - metadata_.start_time_us;
     metadata_.dropout_count    = dropouts_.size();
     metadata_.total_dropout_ms = 0;

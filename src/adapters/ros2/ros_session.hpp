@@ -152,11 +152,16 @@ struct ExpressionEntry
         std::string variable;   // "$imu.linear_acceleration.x"
         std::string topic;
         std::string field_path;
+        std::string type_name;   // optional; empty = look it up on restore
     };
     std::vector<VarBinding> bindings;
 
     // 0 = standalone; >0 = SubplotManager slot.
     int subplot_slot{0};
+
+    // Which clock places the input samples, and the look of the series.
+    TimeSource       time_source{TimeSource::Receive};
+    SeriesStyleEntry style;
 };
 
 // ---------------------------------------------------------------------------

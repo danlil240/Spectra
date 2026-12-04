@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <format>
 #include <cstring>
+#include <exception>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,14 @@ namespace spectra::adapters::ros2
 namespace
 {
 using json = nlohmann::json;
+
+// Strings that come from outside (paths, topic names, message text, UI layout
+// text) are not always valid UTF-8; bad bytes become U+FFFD instead of making
+// dump() throw.
+std::string dump_json(const json& j, int indent = -1)
+{
+    return j.dump(indent, ' ', false, json::error_handler_t::replace);
+}
 
 std::string panel_legacy_key_to_id_impl(std::string_view legacy_key)
 {
@@ -144,6 +153,7 @@ json to_json(const ExpressionEntry::VarBinding& binding)
         {"variable", binding.variable},
         {"topic", binding.topic},
         {"field_path", binding.field_path},
+        {"type_name", binding.type_name},
     };
 }
 
@@ -157,6 +167,8 @@ json to_json(const ExpressionEntry& entry)
         {"expression", entry.expression},
         {"label", entry.label},
         {"subplot_slot", entry.subplot_slot},
+        {"time_source", time_source_name(entry.time_source)},
+        {"style", to_json(entry.style)},
         {"bindings", std::move(bindings)},
     };
 }
@@ -444,6 +456,10 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.expression   = item.value("expression", std::string{});
             entry.label        = item.value("label", std::string{});
             entry.subplot_slot = item.value("subplot_slot", 0);
+            entry.time_source =
+                time_source_from_name(item.value("time_source", std::string{"receive"}));
+            if (const auto style_it = item.find("style"); style_it != item.end())
+                entry.style = series_style_from_json(*style_it);
             if (const auto bindings_it = item.find("bindings");
                 bindings_it != item.end() && bindings_it->is_array())
             {
@@ -455,6 +471,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
                     binding.variable   = binding_item.value("variable", std::string{});
                     binding.topic      = binding_item.value("topic", std::string{});
                     binding.field_path = binding_item.value("field_path", std::string{});
+                    binding.type_name  = binding_item.value("type_name", std::string{});
                     if (!binding.variable.empty())
                         entry.bindings.push_back(std::move(binding));
                 }
@@ -556,7 +573,16 @@ SaveResult RosSessionManager::write_session(const RosSession& session, const std
         return result;
     }
 
-    std::string json = serialize(session);
+    std::string json;
+    try
+    {
+        json = serialize(session);
+    }
+    catch (const std::exception& e)
+    {
+        result.error = std::string("failed to serialize session: ") + e.what();
+        return result;
+    }
     if (!write_file(path, json))
     {
         result.error = "failed to write session file: " + path;
@@ -769,14 +795,14 @@ void RosSessionManager::push_recent_bag(const std::string& path)
     json out = json::array();
     for (const auto& b : bags)
         out.push_back(b);
-    write_file(default_recent_bags_path(), out.dump(2));
+    write_file(default_recent_bags_path(), dump_json(out, 2));
 }
 
 void RosSessionManager::clear_recent_bags()
 {
     if (!ensure_directory(default_recent_bags_path()))
         return;
-    write_file(default_recent_bags_path(), json::array().dump());
+    write_file(default_recent_bags_path(), dump_json(json::array()));
 }
 
 std::vector<std::string> RosSessionManager::load_favorites()
@@ -821,7 +847,7 @@ bool RosSessionManager::save_favorites(const std::vector<std::string>& topics)
         if (!topic.empty())
             out.push_back(topic);
     }
-    return write_file(default_favorites_path(), out.dump(2));
+    return write_file(default_favorites_path(), dump_json(out, 2));
 }
 
 bool RosSessionManager::toggle_favorite(const std::string& topic)
@@ -1228,7 +1254,7 @@ std::string RosSessionManager::serialize_display(const DisplaySessionEntry& e)
 
 std::string RosSessionManager::serialize_panels(const PanelVisibility& p)
 {
-    return to_json(p).dump();
+    return dump_json(to_json(p));
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,7 +1265,7 @@ std::string RosSessionManager::serialize(const RosSession& session)
 {
     RosSession normalized = session;
     normalized.version    = SESSION_FORMAT_VERSION;
-    return serialize_session_v2_json(normalized).dump(2) + "\n";
+    return dump_json(serialize_session_v2_json(normalized), 2) + "\n";
 }
 
 // ===========================================================================

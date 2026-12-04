@@ -9,6 +9,9 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <optional>
+
+#include "field_path.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
@@ -46,6 +49,20 @@ static std::string lowercase_copy(std::string text)
 }
 
 #ifdef SPECTRA_USE_IMGUI
+// A copy of `field` and its children with the path prefix `from` replaced by
+// `to`: the fields of one element of an array of messages.
+static FieldDescriptor with_path_prefix(const FieldDescriptor& field,
+                                        const std::string&     from,
+                                        const std::string&     to)
+{
+    FieldDescriptor copy = field;
+    if (copy.full_path.compare(0, from.size(), from) == 0)
+        copy.full_path = to + copy.full_path.substr(from.size());
+    for (auto& child : copy.children)
+        child = with_path_prefix(child, from, to);
+    return copy;
+}
+
 static std::string fit_text(std::string text, float max_width)
 {
     if (ImGui::CalcTextSize(text.c_str()).x <= max_width)
@@ -861,7 +878,8 @@ void TopicListPanel::draw(bool* p_open)
     // --- Window ---
     if (!ImGui::GetCurrentContext())
         return;
-    ImGui::SetNextWindowSize(ImVec2(640, 480), ImGuiCond_FirstUseEver);
+    // Tall enough for the search box, the filter chips and a screenful of topic rows.
+    ImGui::SetNextWindowSize(ImVec2(720, 640), ImGuiCond_FirstUseEver);
     if (focus_search_)
         ImGui::SetNextWindowFocus();
     if (!spectra::ui::shell::begin_panel(title_.c_str(), p_open))
@@ -987,10 +1005,20 @@ void TopicListPanel::draw(bool* p_open)
         ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY
         | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
 
-    // Count visible optional columns: always Topic + optionally Type/Hz/Pubs/Subs/BW.
-    const int n_cols = 2 + (col_show_type_ ? 1 : 0) + (col_show_hz_ ? 1 : 0)
-                       + (col_show_pubs_ ? 1 : 0) + (col_show_subs_ ? 1 : 0)
-                       + (col_show_bw_ ? 1 : 0) + (col_show_age_ ? 1 : 0);
+    // The topic column keeps a readable width; the other columns are dropped, least useful first,
+    // when the panel is too narrow for them.
+    col_plan_ = plan_topic_columns(ImGui::GetContentRegionAvail().x,
+                                   TopicColumnWants{.type = col_show_type_,
+                                                    .hz   = col_show_hz_,
+                                                    .pubs = col_show_pubs_,
+                                                    .subs = col_show_subs_,
+                                                    .bw   = col_show_bw_,
+                                                    .age  = col_show_age_});
+
+    // Topic plus the optional columns that fit.
+    const int n_cols = 1 + (col_plan_.type ? 1 : 0) + (col_plan_.hz ? 1 : 0)
+                       + (col_plan_.pubs ? 1 : 0) + (col_plan_.subs ? 1 : 0)
+                       + (col_plan_.bw ? 1 : 0) + (col_plan_.age ? 1 : 0);
 
     spectra::ui::shell::push_data_table_style();
     if (!ImGui::BeginTable("##topics", n_cols, kTableFlags, table_sz))
@@ -1001,19 +1029,22 @@ void TopicListPanel::draw(bool* p_open)
     }
 
     ImGui::TableSetupScrollFreeze(0, 1);   // freeze header row
-    ImGui::TableSetupColumn("Topic", ImGuiTableColumnFlags_WidthStretch, 5.0f);
-    if (col_show_type_)
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-    if (col_show_hz_)
-        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-    if (col_show_pubs_)
-        ImGui::TableSetupColumn("Pubs", ImGuiTableColumnFlags_WidthFixed, 38.0f);
-    if (col_show_subs_)
-        ImGui::TableSetupColumn("Subs", ImGuiTableColumnFlags_WidthFixed, 38.0f);
-    if (col_show_bw_)
-        ImGui::TableSetupColumn("BW", ImGuiTableColumnFlags_WidthFixed, 72.0f);
-    if (col_show_age_)
-        ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, 72.0f);
+    // The name column is the only stretching one, so it takes everything the fixed columns leave.
+    ImGui::TableSetupColumn("Topic",
+                            ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide,
+                            1.0f);
+    if (col_plan_.type)
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, kTopicColTypeW - 10.0f);
+    if (col_plan_.hz)
+        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, kTopicColHzW - 10.0f);
+    if (col_plan_.pubs)
+        ImGui::TableSetupColumn("Pubs", ImGuiTableColumnFlags_WidthFixed, kTopicColPubsW - 10.0f);
+    if (col_plan_.subs)
+        ImGui::TableSetupColumn("Subs", ImGuiTableColumnFlags_WidthFixed, kTopicColSubsW - 10.0f);
+    if (col_plan_.bw)
+        ImGui::TableSetupColumn("BW", ImGuiTableColumnFlags_WidthFixed, kTopicColBwW - 10.0f);
+    if (col_plan_.age)
+        ImGui::TableSetupColumn("Age", ImGuiTableColumnFlags_WidthFixed, kTopicColAgeW - 10.0f);
     ImGui::TableHeadersRow();
 
     // --- Rows (already holding topics_mutex_) ---
@@ -1409,8 +1440,10 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
                                ImGui::ColorConvertFloat4ToU32(kColorSelected));
     }
 
-    const int button_count =
-        (plot_cb_ ? 1 : 0) + (echo_panel_ ? 1 : 0) + (toggle_favorite_cb_ ? 1 : 0);
+    // The icon buttons share the name cell; a narrow panel leaves the whole cell to the name.
+    const int       button_count   = col_plan_.actions ? (plot_cb_ ? 1 : 0) + (echo_panel_ ? 1 : 0)
+                                                     + (toggle_favorite_cb_ ? 1 : 0)
+                                                       : 0;
     constexpr float kActionBtnSize = 24.0f;
     constexpr float kActionBtnGap  = 2.0f;
     const float     actions_w      = button_count > 0
@@ -1548,7 +1581,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
 
     // Column 1: Type (first type, abbreviated + colored).
     int next_col = 1;
-    if (col_show_type_)
+    if (col_plan_.type)
     {
         ImGui::TableSetColumnIndex(next_col++);
         if (!info.types.empty())
@@ -1568,7 +1601,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     }
 
     // Column: Hz + sparkline.
-    if (col_show_hz_)
+    if (col_plan_.hz)
     {
         ImGui::TableSetColumnIndex(next_col++);
         const float       col_w   = ImGui::GetContentRegionAvail().x;
@@ -1587,7 +1620,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     }
 
     // Column: Pubs.
-    if (col_show_pubs_)
+    if (col_plan_.pubs)
     {
         ImGui::TableSetColumnIndex(next_col++);
         ImGui::Text("%d",
@@ -1595,7 +1628,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     }
 
     // Column: Subs.
-    if (col_show_subs_)
+    if (col_plan_.subs)
     {
         ImGui::TableSetColumnIndex(next_col++);
         ImGui::Text("%d",
@@ -1603,7 +1636,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     }
 
     // Column: BW.
-    if (col_show_bw_)
+    if (col_plan_.bw)
     {
         ImGui::TableSetColumnIndex(next_col++);
         const std::string bw_str = format_bw(stats.bandwidth_bps);
@@ -1613,7 +1646,7 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
             ImGui::TextDisabled("%s", bw_str.c_str());
     }
 
-    if (col_show_age_)
+    if (col_plan_.age)
     {
         ImGui::TableSetColumnIndex(next_col++);
         const std::string age_str = format_age(now_ns(), stats.last_msg_ns);
@@ -1704,17 +1737,103 @@ void TopicListPanel::draw_schema_field(
     if (field.is_array)
     {
         // Fixed arrays know their length; dynamic ones only once a message arrived.
-        std::string length;
+        std::optional<size_t> known_length;
+        if (field.is_dynamic_array && value && value->kind == EchoFieldValue::Kind::ArrayHead)
+            known_length = static_cast<size_t>(std::max(value->array_len, 0));
+
+        std::string length = "?";
         if (!field.is_dynamic_array)
             length = std::to_string(field.array_size);
-        else if (value && value->kind == EchoFieldValue::Kind::ArrayHead)
-            length = std::to_string(value->array_len);
-        ImGui::BeginDisabled();
-        ImGui::TextColored(kEchoArray,
-                           "%s  [%s] not plottable yet",
-                           field.name.c_str(),
-                           length.c_str());
-        ImGui::EndDisabled();
+        else if (known_length)
+            length = std::to_string(*known_length);
+
+        const bool message_elements = field.type == FieldType::Message && !field.children.empty();
+        const bool numeric_elements = field.children.empty() && is_numeric(field.type);
+
+        if (!message_elements && !numeric_elements)
+        {
+            // Strings and the like: nothing to plot.
+            ImGui::BeginDisabled();
+            ImGui::TextColored(kEchoArray,
+                               "%s  [%s] %s",
+                               field.name.c_str(),
+                               length.c_str(),
+                               field_type_name(field.type));
+            ImGui::EndDisabled();
+        }
+        else
+        {
+            // One row per element: "position[3]" plots like any other number.
+            const ArrayElementPlan plan = plan_array_elements(
+                field.is_dynamic_array,
+                field.array_size,
+                known_length,
+                message_elements ? kMaxTreeMessageArrayElements : kMaxTreeArrayElements);
+
+            ImGui::PushStyleColor(ImGuiCol_Text, kEchoArray);
+            const bool open = ImGui::TreeNodeEx("##array",
+                                                ImGuiTreeNodeFlags_SpanFullWidth,
+                                                "%s  [%s]",
+                                                field.name.c_str(),
+                                                length.c_str());
+            ImGui::PopStyleColor();
+            if (open)
+            {
+                for (size_t i = 0; i < plan.count; ++i)
+                {
+                    const std::string element_path = array_element_path(field.full_path, i);
+                    if (numeric_elements)
+                    {
+                        FieldDescriptor element  = field;
+                        element.name             = "[" + std::to_string(i) + "]";
+                        element.full_path        = element_path;
+                        element.is_array         = false;
+                        element.is_dynamic_array = false;
+                        element.array_size       = 0;
+                        draw_schema_field(topic_name, type_name, element, values);
+                    }
+                    else
+                    {
+                        ImGui::PushID(static_cast<int>(i));
+                        ImGui::PushStyleColor(ImGuiCol_Text, kEchoNested);
+                        const bool element_open =
+                            ImGui::TreeNodeEx("##element",
+                                              ImGuiTreeNodeFlags_SpanFullWidth,
+                                              "[%zu]",
+                                              i);
+                        ImGui::PopStyleColor();
+                        if (element_open)
+                        {
+                            for (const auto& child : field.children)
+                            {
+                                draw_schema_field(topic_name,
+                                                  type_name,
+                                                  with_path_prefix(child,
+                                                                   field.full_path + ".",
+                                                                   element_path + "."),
+                                                  values);
+                            }
+                            ImGui::TreePop();
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                if (plan.truncated)
+                {
+                    ImGui::TextDisabled("... %zu more (write the index by hand: %s[%zu])",
+                                        plan.total - plan.count,
+                                        field.full_path.c_str(),
+                                        plan.count);
+                }
+                else if (!plan.length_known)
+                {
+                    ImGui::TextDisabled("first %zu shown; the length is known once a message "
+                                        "arrives",
+                                        plan.count);
+                }
+                ImGui::TreePop();
+            }
+        }
     }
     else if (!field.children.empty())
     {
@@ -1772,7 +1891,9 @@ void TopicListPanel::draw_schema_field(
         ImGui::SameLine();
         ImGui::TextDisabled("%s", field_type_name(field.type));
 
-        if (value && value->kind == EchoFieldValue::Kind::Numeric)
+        if (value
+            && (value->kind == EchoFieldValue::Kind::Numeric
+                || value->kind == EchoFieldValue::Kind::ArrayElement))
         {
             ImGui::SameLine();
             ImGui::TextColored(kEchoNumeric,

@@ -153,8 +153,9 @@ size_t count_csv_lines(const std::string& path)
 
 TEST(RosBagAnalyze, ExportsFloat64Bag)
 {
-    const auto        dir   = std::filesystem::temp_directory_path() / "spectra_bag_analyze_test";
-    constexpr int     kMsgs = 8;
+    const auto dir = std::filesystem::temp_directory_path() / "spectra_bag_analyze_test";
+    std::filesystem::remove_all(dir);   // left by an earlier run
+    constexpr int     kMsgs    = 8;
     const std::string bag_path = write_float64_bag(dir, kMsgs);
     ASSERT_FALSE(bag_path.empty());
 

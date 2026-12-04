@@ -296,7 +296,12 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tokens::SPACE_1, 0.0f));
     ImGui::SetCursorScreenPos(ImVec2(bar_min.x + tokens::SPACE_2, bar_min.y + 6.0f));
 
-    if (live_button(state.live))
+    if (state.bag_mode)
+    {
+        // A bag plot holds the whole recording: nothing to follow or pause.
+        draw_value_pill("Bag");
+    }
+    else if (live_button(state.live))
     {
         state.live = !state.live;
         if (actions.set_live)
@@ -311,7 +316,7 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
 
     toolbar_separator(32.0f);
 
-    if (tight)
+    if (tight && !state.bag_mode)
     {
         const float slider_w_tight =
             std::max(72.0f, avail_w - tokens::ICON_BUTTON_HITBOX - tokens::SPACE_8);
@@ -344,78 +349,84 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
         ImGui::SetCursorScreenPos(ImVec2(bar_min.x + tokens::SPACE_2, bar_min.y + 38.0f));
     }
 
-    ImGui::AlignTextToFramePadding();
-    toolbar_label(Icon::Clock, "Range");
-    ImGui::SameLine(0.0f, tokens::SPACE_2);
-
-    static const struct
+    // The live time window and its presets do not apply to a bag plot.
+    if (!state.bag_mode)
     {
-        const char* label;
-        float       sec;
-    } kPresets[] = {{"10s", 10.f}, {"30s", 30.f}, {"60s", 60.f}, {"5m", 300.f}};
+        ImGui::AlignTextToFramePadding();
+        toolbar_label(Icon::Clock, "Range");
+        ImGui::SameLine(0.0f, tokens::SPACE_2);
 
-    const float preset_right = ImGui::GetWindowContentRegionMax().x - 2.0f;
-    for (size_t i = 0; i < std::size(kPresets); ++i)
-    {
-        const auto& p        = kPresets[i];
-        const float preset_w = labeled_icon_button_width(p.label);
-        if (i > 0)
+        static const struct
         {
-            const float next_x = ImGui::GetCursorPosX() + tokens::SPACE_1 + preset_w;
-            if (next_x <= preset_right)
-                ImGui::SameLine(0.0f, tokens::SPACE_1);
-        }
-        if (time_preset_button(p.label, p.sec, state.time_window_s))
-        {
-            state.time_window_s = p.sec;
-            if (actions.set_time_window)
-                actions.set_time_window(state.time_window_s);
-        }
-    }
+            const char* label;
+            float       sec;
+        } kPresets[] = {{"10s", 10.f}, {"30s", 30.f}, {"60s", 60.f}, {"5m", 300.f}};
 
-    if (!tight)
-    {
-        const float slider_w = std::clamp(avail_w * (compact ? 0.11f : 0.18f),
-                                          compact ? 88.0f : 112.0f,
-                                          compact ? 132.0f : 220.0f);
-        ImGui::SameLine(0.0f, tokens::SPACE_1);
-        ImGui::SetNextItemWidth(slider_w);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
-        ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
-        ImGui::PushStyleColor(
-            ImGuiCol_FrameBg,
-            ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.72f));
-        ImGui::PushStyleColor(
-            ImGuiCol_FrameBgHovered,
-            ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.88f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab,
-                              ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.95f));
-        ImGui::PushStyleColor(
-            ImGuiCol_SliderGrabActive,
-            ImVec4(colors.accent_hover.r, colors.accent_hover.g, colors.accent_hover.b, 1.0f));
-        if (ImGui::SliderFloat("##plot_tw",
-                               &state.time_window_s,
-                               1.0f,
-                               3600.0f,
-                               "%.0fs",
-                               ImGuiSliderFlags_Logarithmic))
+        const float preset_right = ImGui::GetWindowContentRegionMax().x - 2.0f;
+        for (size_t i = 0; i < std::size(kPresets); ++i)
         {
-            if (actions.set_time_window)
-                actions.set_time_window(state.time_window_s);
+            const auto& p        = kPresets[i];
+            const float preset_w = labeled_icon_button_width(p.label);
+            if (i > 0)
+            {
+                const float next_x = ImGui::GetCursorPosX() + tokens::SPACE_1 + preset_w;
+                if (next_x <= preset_right)
+                    ImGui::SameLine(0.0f, tokens::SPACE_1);
+            }
+            if (time_preset_button(p.label, p.sec, state.time_window_s))
+            {
+                state.time_window_s = p.sec;
+                if (actions.set_time_window)
+                    actions.set_time_window(state.time_window_s);
+            }
         }
-        ImGui::PopStyleColor(4);
-        ImGui::PopStyleVar(2);
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-            ImGui::SetTooltip("Visible time window (seconds)");
-        if (!compact && avail_w >= 780.0f)
+
+        if (!tight)
         {
+            const float slider_w = std::clamp(avail_w * (compact ? 0.11f : 0.18f),
+                                              compact ? 88.0f : 112.0f,
+                                              compact ? 132.0f : 220.0f);
             ImGui::SameLine(0.0f, tokens::SPACE_1);
-            draw_value_pill(format_window_value(state.time_window_s));
+            ImGui::SetNextItemWidth(slider_w);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
+            ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
+            ImGui::PushStyleColor(
+                ImGuiCol_FrameBg,
+                ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.72f));
+            ImGui::PushStyleColor(
+                ImGuiCol_FrameBgHovered,
+                ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 0.88f));
+            ImGui::PushStyleColor(ImGuiCol_SliderGrab,
+                                  ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.95f));
+            ImGui::PushStyleColor(
+                ImGuiCol_SliderGrabActive,
+                ImVec4(colors.accent_hover.r, colors.accent_hover.g, colors.accent_hover.b, 1.0f));
+            if (ImGui::SliderFloat("##plot_tw",
+                                   &state.time_window_s,
+                                   1.0f,
+                                   3600.0f,
+                                   "%.0fs",
+                                   ImGuiSliderFlags_Logarithmic))
+            {
+                if (actions.set_time_window)
+                    actions.set_time_window(state.time_window_s);
+            }
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar(2);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("Visible time window (seconds)");
+            if (!compact && avail_w >= 780.0f)
+            {
+                ImGui::SameLine(0.0f, tokens::SPACE_1);
+                draw_value_pill(format_window_value(state.time_window_s));
+            }
         }
     }
 
     if (compact)
     {
+        // End the first row: after the separator the next item would still be laid out on it.
+        ImGui::NewLine();
         ImGui::SetCursorScreenPos(ImVec2(bar_min.x + tokens::SPACE_2, tools_row_y));
     }
     else
@@ -507,6 +518,50 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
                   if (actions.set_x_links)
                       actions.set_x_links(state.x_links_enabled);
               });
+    draw_tool("plot.expression",
+              Icon::Function,
+              "fx",
+              "fx",
+              "Add a computed series (expression) to the selected plot",
+              false,
+              [&]()
+              {
+                  if (actions.open_expression_editor)
+                      actions.open_expression_editor();
+              });
+
+    // Bag recording is live-only: the button is hidden while a bag is open, unless a
+    // recording is still running (so it can always be stopped).
+    if (state.recording || (state.record_available && !state.bag_mode))
+    {
+        draw_tool("plot.record",
+                  state.recording ? Icon::Stop : Icon::Circle,
+                  "Rec",
+                  state.recording ? "Stop" : "Record",
+                  state.recording ? "Stop recording and close the bag" : "Record topics to a bag",
+                  state.recording,
+                  [&]()
+                  {
+                      if (actions.toggle_record)
+                          actions.toggle_record();
+                  });
+        // The export and settings buttons sit at the right end of this row.
+        const float text_end_x =
+            ImGui::GetCursorPosX() + ImGui::CalcTextSize(state.record_text.c_str()).x;
+        const float text_max_x =
+            ImGui::GetWindowContentRegionMax().x - compact_cluster_w - tokens::SPACE_2;
+        if (state.recording && !tight && !state.record_text.empty() && text_end_x < text_max_x)
+        {
+            if (state.record_dropped)
+                ImGui::TextColored(
+                    ImVec4(colors.error.r, colors.error.g, colors.error.b, colors.error.a),
+                    "%s",
+                    state.record_text.c_str());
+            else
+                ImGui::TextUnformatted(state.record_text.c_str());
+            ImGui::SameLine(0.0f, tokens::TOOLBAR_BUTTON_GAP);
+        }
+    }
 
     const float settings_w       = tokens::ICON_BUTTON_HITBOX;
     const float export_label_w   = labeled_icon_button_width("Export");
@@ -550,6 +605,22 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
         {
             if (actions.export_video)
                 actions.export_video();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("CSV..."))
+        {
+            if (actions.export_csv)
+                actions.export_csv();
+        }
+        if (ImGui::MenuItem("CSV (all plots)..."))
+        {
+            if (actions.export_csv_all)
+                actions.export_csv_all();
+        }
+        if (ImGui::MenuItem("Copy as TSV"))
+        {
+            if (actions.copy_tsv)
+                actions.copy_tsv();
         }
         ImGui::EndPopup();
     }

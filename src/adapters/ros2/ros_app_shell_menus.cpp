@@ -7,7 +7,9 @@
 #include <unordered_set>
 #include <vector>
 
+#include "bag_status_text.hpp"
 #include "scene/scene_manager.hpp"
+#include "ui/bag_info_panel.hpp"
 #include "ui/tf_tree_panel.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -307,6 +309,22 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { run_command("ros.plot.toggle_grid"); },
         "G",
         [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add_separator();
+    plots.add(make_menu_action(
+        "Export CSV...",
+        [this]() { run_command("ros.export.csv"); },
+        {},
+        [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add(make_menu_action(
+        "Export CSV (All Plots)...",
+        [this]() { run_command("ros.export.csv_all"); },
+        {},
+        [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add(make_menu_action(
+        "Copy as TSV",
+        [this]() { run_command("ros.export.copy_tsv"); },
+        "Ctrl+C",
+        [this]() { return subplot_mgr_ != nullptr; }));
 
     auto& session = bar.menu("Session");
     session.add({.label = "Save Session", .shortcut = "Ctrl+Shift+W", .on_click = [this]() {
@@ -373,6 +391,16 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         {},
         [this]() { return screenshot_export_ != nullptr; },
         [this]() { return show_record_dialog_; }));
+    tools.add(make_menu_action(
+        "Record Bag...",
+        [this]() { run_command("ros.record.toggle"); },
+        {},
+        [this]()
+        {
+            return export_ctl_ && RosExportController::recording_supported()
+                   && (export_ctl_->recording() || !(bag_player_ && bag_player_->is_open()));
+        },
+        [this]() { return export_ctl_ && export_ctl_->recording(); }));
 
     auto& help = bar.menu("Help");
     help.add({.label = "About Spectra-ROS", .on_click = [this]() { open_about_popup_ = true; }});
@@ -650,10 +678,20 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              const bool     connected = bridge_ && bridge_->is_ok();
              const uint64_t total     = total_messages_.load(std::memory_order_relaxed);
              const int      plots     = active_plot_count();
+             const bool     bag_mode  = workspace_state_.clock.is_bag_mode();
              std::vector<spectra::ui::widgets::StatusPillSpec> pills;
-             pills.push_back({connected ? "ROS connected" : "ROS idle",
-                              connected ? colors.success : colors.warning,
-                              true});
+             if (bag_mode && bag_player_)
+             {
+                 // The data on screen is the bag's, whatever the live graph does.
+                 pills.push_back(
+                     {"Bag: " + bag_display_name(bag_player_->bag_path()), colors.success, true});
+             }
+             else
+             {
+                 pills.push_back({connected ? "ROS connected" : "ROS idle",
+                                  connected ? colors.success : colors.warning,
+                                  true});
+             }
              pills.push_back(
                  {std::format("{} · domain {}", cfg_.node_name, bridge_ ? bridge_->domain_id() : 0),
                   colors.accent,
@@ -671,16 +709,22 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
          {
              const auto&                                       colors = spectra::ui::theme();
              std::vector<spectra::ui::widgets::StatusPillSpec> pills;
-             if (discovery_)
+             const bool bag_mode = workspace_state_.clock.is_bag_mode();
+             if (bag_mode && bag_info_)
+             {
+                 pills.push_back({std::format("{} bag topics", bag_info_->summary().topic_count()),
+                                  colors.accent,
+                                  false});
+             }
+             else if (discovery_)
              {
                  pills.push_back(
                      {std::format("{} topics", discovery_->topic_count()), colors.accent, false});
              }
-             if (bag_player_ && bag_player_->is_open())
-                 pills.push_back({"bag", colors.success, false});
-             if (workspace_state_.clock.is_bag_mode())
+             if (bag_mode && bag_player_)
              {
-                 pills.push_back({std::format("t={:.2f}", workspace_state_.clock.plot_now_sec()),
+                 pills.push_back({bag_position_text(workspace_state_.clock.plot_now_sec(),
+                                                    bag_player_->duration_sec()),
                                   colors.accent,
                                   false});
              }

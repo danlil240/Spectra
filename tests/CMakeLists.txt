@@ -1791,6 +1791,38 @@ if(SPECTRA_USE_ROS2)
         add_test(NAME unit_test_plot_area_visibility COMMAND unit_test_plot_area_visibility)
     endif()
 
+    # Plot panel and topic monitor helpers (slot layout, loading state, Y auto-fit rule, topic
+    # table columns, header-stamp latency) - pure C++ logic, no ROS2 runtime needed.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_plot_panel_helpers.cpp)
+        add_executable(unit_test_ros_plot_panel_helpers
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_plot_panel_helpers.cpp
+        )
+        target_link_libraries(unit_test_ros_plot_panel_helpers PRIVATE
+            spectra
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_ros_plot_panel_helpers PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_plot_panel_helpers PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_ros_plot_panel_helpers COMMAND unit_test_ros_plot_panel_helpers)
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_mode_helpers.cpp)
+        add_executable(unit_test_ros_bag_mode_helpers
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_mode_helpers.cpp
+        )
+        target_link_libraries(unit_test_ros_bag_mode_helpers PRIVATE
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_ros_bag_mode_helpers PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_bag_mode_helpers PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+        )
+        add_test(NAME unit_test_ros_bag_mode_helpers COMMAND unit_test_ros_bag_mode_helpers)
+    endif()
+
     # ExpressionEngine tests — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp)
@@ -1812,6 +1844,82 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_expression_engine COMMAND unit_test_expression_engine)
         set_tests_properties(unit_test_expression_engine PROPERTIES LABELS "ros2")
+    endif()
+
+    # field_path: pure C++ logic, no ROS2 runtime needed.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_field_path.cpp)
+        add_executable(unit_test_field_path
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_field_path.cpp
+        )
+        target_link_libraries(unit_test_field_path PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_field_path PRIVATE cxx_std_20)
+        target_include_directories(unit_test_field_path PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_field_path COMMAND unit_test_field_path)
+        set_tests_properties(unit_test_field_path PROPERTIES LABELS "ros2")
+    endif()
+
+    # expression_series: pure C++ logic, no ROS2 runtime needed.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_series.cpp)
+        add_executable(unit_test_expression_series
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_series.cpp
+        )
+        target_link_libraries(unit_test_expression_series PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_expression_series PRIVATE cxx_std_20)
+        target_include_directories(unit_test_expression_series PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_expression_series COMMAND unit_test_expression_series)
+        set_tests_properties(unit_test_expression_series PROPERTIES LABELS "ros2")
+    endif()
+
+    # expression_functions: pure C++ logic, no ROS2 runtime needed.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp)
+        add_executable(unit_test_expression_functions
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp
+        )
+        target_link_libraries(unit_test_expression_functions PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_expression_functions PRIVATE cxx_std_20)
+        target_include_directories(unit_test_expression_functions PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_expression_functions COMMAND unit_test_expression_functions)
+        set_tests_properties(unit_test_expression_functions PROPERTIES LABELS "ros2")
+    endif()
+
+    # introspector_arrays: indexed field accessors on real messages, no running node needed.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_introspector_arrays.cpp)
+        add_executable(unit_test_introspector_arrays
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_introspector_arrays.cpp
+        )
+        target_link_libraries(unit_test_introspector_arrays PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_introspector_arrays PRIVATE cxx_std_20)
+        target_include_directories(unit_test_introspector_arrays PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_introspector_arrays COMMAND unit_test_introspector_arrays)
+        set_tests_properties(unit_test_introspector_arrays PROPERTIES LABELS "ros2")
     endif()
 
     # Phase C integration test — C1 (RosPlotManager), C2 (auto-scroll),
@@ -2123,6 +2231,29 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_service_caller PROPERTIES LABELS "ros2")
     endif()
 
+    # ServiceCaller real calls (rclcpp::GenericClient, ROS 2 Jazzy+) against an in-process
+    # server, plus the introspection codec.  Needs rclcpp::init: custom main().
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_service_caller_call.cpp)
+        add_executable(unit_test_service_caller_call
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_service_caller_call.cpp
+        )
+        target_link_libraries(unit_test_service_caller_call PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_service_caller_call PRIVATE cxx_std_20)
+        target_include_directories(unit_test_service_caller_call PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_service_caller_call PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_service_caller_call COMMAND unit_test_service_caller_call)
+        set_tests_properties(unit_test_service_caller_call PROPERTIES LABELS "ros2")
+    endif()
+
     # RosSession tests (G3) — pure C++ logic, no ROS2 runtime needed.
     # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_session.cpp)
@@ -2220,6 +2351,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_phase_a_integration
         unit_test_bag_reader
         unit_test_bag_recorder
+        unit_test_service_caller_call
         unit_test_node_graph_panel
         unit_test_subplot_manager
         unit_test_phase_c_integration
@@ -2362,6 +2494,46 @@ if(SPECTRA_USE_PX4)
         set_tests_properties(unit_test_px4_presets PROPERTIES LABELS "px4")
     endif()
 
+    # Derived signals and user formulas - quaternion to Euler, resampling,
+    # tracking error, formulas, and their use through the plot manager, the
+    # Attitude Tracking preset, the session file and Px4AppShell::add_formula.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_derived.cpp)
+        add_executable(unit_test_px4_derived
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_derived.cpp
+        )
+        target_link_libraries(unit_test_px4_derived PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_px4_derived PRIVATE cxx_std_20)
+        target_include_directories(unit_test_px4_derived PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_px4_derived COMMAND unit_test_px4_derived)
+        set_tests_properties(unit_test_px4_derived PROPERTIES LABELS "px4")
+    endif()
+
+    # Spectrum and Trajectory subplot kinds - the pure data step and kind names.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_kinds.cpp)
+        add_executable(unit_test_px4_plot_kinds
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_plot_kinds.cpp
+        )
+        target_link_libraries(unit_test_px4_plot_kinds PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_px4_plot_kinds PRIVATE cxx_std_20)
+        target_include_directories(unit_test_px4_plot_kinds PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_px4_plot_kinds COMMAND unit_test_px4_plot_kinds)
+        set_tests_properties(unit_test_px4_plot_kinds PROPERTIES LABELS "px4")
+    endif()
+
     # Px4Timeline - flight-mode spans and events of a loaded ULog.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_timeline.cpp)
         add_executable(unit_test_px4_timeline
@@ -2379,6 +2551,22 @@ if(SPECTRA_USE_PX4)
         add_test(NAME unit_test_px4_timeline COMMAND unit_test_px4_timeline)
         set_tests_properties(unit_test_px4_timeline PROPERTIES LABELS "px4")
     endif()
+
+    # Parameters table model + .params export, headless CSV export and its
+    # command-line parsing, and the one-call PSD helpers.
+    foreach(_px4_tool_test test_px4_param_tools test_px4_csv_export)
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_tool_test}.cpp)
+            add_executable(unit_${_px4_tool_test} ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_px4_tool_test}.cpp)
+            target_link_libraries(unit_${_px4_tool_test} PRIVATE spectra_px4_adapter GTest::gtest_main)
+            target_compile_features(unit_${_px4_tool_test} PRIVATE cxx_std_20)
+            target_include_directories(unit_${_px4_tool_test} PRIVATE
+                ${CMAKE_SOURCE_DIR}/src
+                ${CMAKE_SOURCE_DIR}/src/adapters/px4
+            )
+            add_test(NAME unit_${_px4_tool_test} COMMAND unit_${_px4_tool_test})
+            set_tests_properties(unit_${_px4_tool_test} PROPERTIES LABELS "px4")
+        endif()
+    endforeach()
 
     # PX4 viewer on the committed ULog fixture (tests/data/ulog): click-to-sort
     # of the Parameters table through Dear ImGui (no display) and ULog file

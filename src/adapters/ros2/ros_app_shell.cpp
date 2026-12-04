@@ -1,5 +1,13 @@
 #include "ros_app_shell.hpp"
+
+#include "core/label_layout.hpp"
+#include "default_plot_field.hpp"
 #include "plot_area_visibility.hpp"
+#include "plot_loading_state.hpp"
+#include "plot_slot_layout.hpp"
+#include "plot_y_autofit_rule.hpp"
+#include "ui/topic_header_stamp.hpp"
+#include "series_value_at.hpp"
 
 #include <spectra/logger.hpp>
 
@@ -26,7 +34,9 @@
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
 #include "generic_subscription_compat.hpp"
+#include "ui/docking/split_view.hpp"
 #include "ui/layout/layout_manager.hpp"
+#include "ui/floating_window_placement.hpp"
 #include "ui/plot_toolbar.hpp"
 #include "ui/theme/icons.hpp"
 
@@ -128,6 +138,40 @@ constexpr float kPlotAreaButtonSpacing      = 4.0f;
 ImVec4 theme_to_imvec4(const spectra::ui::Color& c)
 {
     return ImVec4(c.r, c.g, c.b, c.a);
+}
+
+// "Loading ... N%" centred in [min, max], with a thin progress bar under it when the loaded
+// fraction (0..1) is known.
+void draw_centered_loading(ImDrawList*        dl,
+                           const ImVec2&      min,
+                           const ImVec2&      max,
+                           const std::string& text,
+                           double             fraction)
+{
+    if (!dl || max.x <= min.x || max.y <= min.y)
+        return;
+    const auto&  th   = spectra::ui::theme();
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    const ImVec2 mid((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+    const ImVec2 at(std::max(min.x, mid.x - size.x * 0.5f), mid.y - size.y * 0.5f);
+    dl->AddText(at,
+                ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.text_secondary)),
+                text.c_str());
+    if (fraction >= 0.0 && fraction <= 1.0)
+    {
+        const float bar_w = std::min(std::max(size.x, 120.0f), max.x - min.x);
+        const float bar_h = 3.0f;
+        const float x0    = mid.x - bar_w * 0.5f;
+        const float y0    = at.y + size.y + 6.0f;
+        dl->AddRectFilled(ImVec2(x0, y0),
+                          ImVec2(x0 + bar_w, y0 + bar_h),
+                          ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.bg_tertiary)),
+                          bar_h * 0.5f);
+        dl->AddRectFilled(ImVec2(x0, y0),
+                          ImVec2(x0 + bar_w * static_cast<float>(fraction), y0 + bar_h),
+                          ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.accent)),
+                          bar_h * 0.5f);
+    }
 }
 
 constexpr const char* kRosPanelIds[] = {
@@ -597,6 +641,17 @@ bool RosAppShell::init(int argc, char** argv)
     plot_mgr_->set_topic_discovery(discovery_.get());
     subplot_mgr_->set_topic_discovery(discovery_.get());
 
+    // CSV / TSV export and bag recording work on the plots on screen.
+    export_ctl_->bind(subplot_mgr_.get(), bridge_->node(), discovery_.get());
+    export_ctl_->set_target_slots_provider([this]() { return target_slots(); });
+    export_ctl_->set_status_sink(
+        [this](const std::string& msg, bool error) {
+            set_status(msg,
+                       error ? 5.0f : 4.0f,
+                       error ? StatusSeverity::Error : StatusSeverity::Success);
+        });
+    export_ctl_->set_bag_open_probe([this]() { return bag_player_ && bag_player_->is_open(); });
+
     // Wire the core InputHandler to the SubplotManager's figure so all
     // pan/zoom/scroll interactions use the existing, well-tested code path
     // (with animations, inertia, undo, axis linking, etc.) instead of the
@@ -657,8 +712,8 @@ bool RosAppShell::init(int argc, char** argv)
     service_caller_panel_ = std::make_unique<ServiceCallerPanel>(service_caller_.get());
     service_caller_panel_->set_title("Service Caller");
 
-    expression_plot_   = std::make_unique<ExpressionPlot>(*bridge_, *intr_);
-    expression_editor_ = std::make_unique<ExpressionEditor>(expression_plot_.get());
+    expression_editor_ = std::make_unique<ExpressionEditor>();
+    wire_expression_editor();
 
     register_builtin_displays();
 
@@ -670,7 +725,10 @@ bool RosAppShell::init(int argc, char** argv)
         });
     bag_info_->set_topic_plot_callback([this](const std::string& topic, const std::string& type)
                                        { add_topic_plot(topic, type); });
-    // The bag is opened through open_bag(); the panel's own callback stays unset.
+    // Every way of opening a bag, a drop on this panel included, goes through
+    // open_bag(); the panel only loads metadata when open_bag() asks it to.
+    bag_info_->set_bag_open_request_callback([this](const std::string& path)
+                                             { return open_bag(path); });
     bag_info_->set_bag_close_callback([this]() { close_bag(); });
 
     topic_list_->set_topic_discovery(discovery_.get());
@@ -854,6 +912,10 @@ void RosAppShell::shutdown()
         discovery_->stop();
     }
 
+    // Stop a running bag recording (flushes its write queue) while the node is alive.
+    if (export_ctl_)
+        export_ctl_->unbind();
+
     // Tear down ROS subscriptions while the executor is still running.
     clear_monitor_subs();
     if (diag_panel_)
@@ -883,7 +945,6 @@ void RosAppShell::shutdown()
     service_caller_.reset();
     param_editor_.reset();
     expression_editor_.reset();
-    expression_plot_.reset();
     tf_tree_panel_.reset();
     inspector_panel_.reset();
     node_graph_panel_.reset();
@@ -919,6 +980,8 @@ void RosAppShell::drain_pending_monitor_subs()
         if (added && !info.types.empty())
             retry_pending_plots(info.name, info.types.front());
     }
+    if (!pending.empty() && !pending_expression_entries_.empty())
+        retry_pending_expressions();
 }
 
 void RosAppShell::queue_pending_plot(PendingPlotRequest request)
@@ -981,20 +1044,45 @@ void RosAppShell::apply_monitor_sub_change(const TopicInfo& info, bool added)
         auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().durability_volatile();
         const std::string topic = info.name;
         const std::string type  = info.types.front();
+
+        // A stamped type (it starts with a std_msgs/Header) gets its latency from the stamp.
+        bool stamped = false;
+        if (intr_)
+        {
+            const auto schema = intr_->introspect(type);
+            stamped           = schema && schema_starts_with_header_stamp(*schema);
+        }
         try
         {
             auto sub = node->create_generic_subscription(
                 info.name,
                 type,
                 qos,
-                [this, topic](sub_compat::SerializedMessageCallbackArg msg)
+                [this, topic, stamped](sub_compat::SerializedMessageCallbackArg msg)
                 {
                     const size_t bytes = msg ? msg->size() : 0;
                     ++total_messages_;
                     if (topic_list_)
                         topic_list_->notify_message(topic, bytes);
                     if (topic_stats_)
-                        topic_stats_->notify_message(topic, bytes, -1);
+                    {
+                        int64_t latency_us = -1;
+                        if (stamped && msg)
+                        {
+                            const auto& rcl      = msg->get_rcl_serialized_message();
+                            const auto  stamp_ns = cdr_leading_header_stamp_ns(
+                                std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
+                            if (stamp_ns)
+                            {
+                                const int64_t now_ns =
+                                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count();
+                                latency_us = header_latency_us(now_ns, *stamp_ns);
+                            }
+                        }
+                        topic_stats_->notify_message(topic, bytes, latency_us);
+                    }
                 });
             std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
             monitor_subs_[info.name] = std::move(sub);
@@ -1198,6 +1286,8 @@ void RosAppShell::draw()
     draw_session_save_dialog();
     draw_session_load_dialog();
     draw_session_merge_dialog();
+    if (export_ctl_)
+        export_ctl_->draw_dialogs();
 
     if (session_status_timer_ > 0.0f && !session_status_msg_.empty())
     {
@@ -1281,6 +1371,11 @@ bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
                           bool                     plot_area_focused)
 {
     constexpr int KEY_ESCAPE = 256;
+    constexpr int KEY_C      = 'C';
+    // Ctrl+C copies the plot data, but only from the Plot Area: anywhere else (and in text
+    // fields) it keeps its normal copy meaning.
+    if (shortcut.mods == spectra::KeyMod::Control && shortcut.key == KEY_C)
+        return !text_input_active && plot_area_focused;
     if (shortcut.mods != spectra::KeyMod::None || shortcut.key == KEY_ESCAPE)
         return true;
     return !text_input_active && plot_area_focused;
@@ -1354,6 +1449,7 @@ void RosAppShell::unregister_commands()
 //   End           ros.bag.seek_end       view.follow_live   (bag end; only with a bag open)
 //   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
 //   Ctrl+Shift+S  ros.screenshot         file.save_as
+//   Ctrl+C        ros.export.copy_tsv    series.copy        (plot data as TSV; Plot Area only)
 //   Ctrl+Shift+W  ros.session.save       (none)
 //   Ctrl+K        (core command)         app.command_palette (kept)
 void RosAppShell::register_commands(spectra::CommandRegistry& registry,
@@ -1605,6 +1701,10 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Ctrl+Shift+S",
         "Tools");
 
+    // ── Export (CSV, TSV) and bag recording ──
+    if (export_ctl_)
+        export_ctl_->register_commands(registry);
+
     // ── App commands ──
     registry.register_command(
         "ros.app.about",
@@ -1847,6 +1947,18 @@ void RosAppShell::draw_plot_area(bool* p_open)
             prune_plot_selection();
             tb_state.active_slot  = selected_slot();
             tb_state.target_label = target_label();
+            tb_state.bag_mode     = subplot_mgr_->bag_mode();
+            if (export_ctl_)
+            {
+                // Recording is live-only; a running recording keeps its button in a bag.
+                const RecordStatus rs = export_ctl_->record_status();
+                tb_state.recording    = rs.recording;
+                tb_state.record_available =
+                    rs.recording
+                    || (RosExportController::recording_supported() && !tb_state.bag_mode);
+                tb_state.record_dropped = rs.dropped > 0;
+                tb_state.record_text    = export_ctl_->record_chip_text();
+            }
 
             {
                 const int active_slot = tb_state.active_slot;
@@ -1891,10 +2003,16 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     se->axes->xlim(mid - new_tw * 0.5, mid + new_tw * 0.5);
                 }
             };
-            tb_actions.set_live       = [this](bool live) { set_target_live(live); };
-            tb_actions.autofit        = [this]() { autofit_target(); };
-            tb_actions.clear_plot     = [this]() { clear_target_data(); };
-            tb_actions.add_subplot    = [this]() { subplot_mgr_->add_row(); };
+            tb_actions.set_live               = [this](bool live) { set_target_live(live); };
+            tb_actions.autofit                = [this]() { autofit_target(); };
+            tb_actions.clear_plot             = [this]() { clear_target_data(); };
+            tb_actions.add_subplot            = [this]() { subplot_mgr_->add_row(); };
+            tb_actions.open_expression_editor = [this]()
+            {
+                if (expression_editor_)
+                    expression_editor_->set_target(ExpressionEditor::TARGET_ACTIVE);
+                set_panel_visible("ros.expression_editor", true);
+            };
             tb_actions.remove_subplot = [this]()
             {
                 if (subplot_mgr_)
@@ -1910,8 +2028,12 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     RosScreenshotExport::make_screenshot_path("", "spectra_ros");
                 screenshot_export_->take_screenshot(path);
             };
-            tb_actions.export_video = [this]() { show_record_dialog_ = true; };
-            tb_actions.set_pruning  = [this](bool enabled)
+            tb_actions.export_video   = [this]() { show_record_dialog_ = true; };
+            tb_actions.export_csv     = [this]() { run_command("ros.export.csv"); };
+            tb_actions.export_csv_all = [this]() { run_command("ros.export.csv_all"); };
+            tb_actions.copy_tsv       = [this]() { run_command("ros.export.copy_tsv"); };
+            tb_actions.toggle_record  = [this]() { run_command("ros.record.toggle"); };
+            tb_actions.set_pruning    = [this](bool enabled)
             {
                 subplot_mgr_->set_pruning_enabled(enabled);
                 if (plot_mgr_)
@@ -1932,14 +2054,16 @@ void RosAppShell::draw_plot_area(bool* p_open)
         // Per-subplot controls and targeted drop zones.
         if (subplot_mgr_)
         {
-            const int   total_slots     = subplot_mgr_->capacity();
-            const auto& fig_style       = subplot_mgr_->figure().style();
-            const float min_slot_height = std::max(
-                96.0f,
-                fig_style.margin_top + fig_style.margin_bottom + kPlotAreaMinViewportHeight);
-            const float avail_h    = ImGui::GetContentRegionAvail().y;
-            const bool  multi_slot = total_slots > 1;
-            const float reserved_bottom =
+            const int total_slots = subplot_mgr_->capacity();
+            // A slot never shrinks below its header plus a minimum plot; past that the panel
+            // scrolls instead of squeezing the plots.
+            const float min_slot_height =
+                plot_slot_min_height(plot_header_target_h_, kPlotAreaMinViewportHeight);
+            std::vector<float> slot_top_y(static_cast<size_t>(std::max(0, total_slots)), 0.0f);
+            float              header_natural_max = 0.0f;
+            const float        avail_h            = ImGui::GetContentRegionAvail().y;
+            const bool         multi_slot         = total_slots > 1;
+            const float        reserved_bottom =
                 multi_slot ? kPlotAreaGlobalDropHeight + ImGui::GetStyle().ItemSpacing.y : 0.0f;
             const float usable_h = std::max(0.0f, avail_h - reserved_bottom);
             const float slot_h =
@@ -1950,7 +2074,8 @@ void RosAppShell::draw_plot_area(bool* p_open)
             for (int s = 1; s <= total_slots; ++s)
             {
                 ImGui::PushID(s);
-                const float slot_start_y = ImGui::GetCursorPosY();
+                const float slot_start_y               = ImGui::GetCursorPosY();
+                slot_top_y[static_cast<size_t>(s - 1)] = ImGui::GetCursorScreenPos().y;
 
                 const bool has      = subplot_mgr_->has_plot(s);
                 const int  n_series = subplot_mgr_->slot_series_count(s);
@@ -2326,6 +2451,19 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 if (has && n_series > 0)
                     draw_subplot_legend(s);
 
+                // Every header takes the height of the tallest one, so the axes of all plots
+                // start the same distance below their header (the figure reserves that space).
+                header_natural_max =
+                    std::max(header_natural_max, ImGui::GetCursorPosY() - slot_start_y);
+                if (drag_drop_
+                    && plot_header_padding(ImGui::GetCursorPosY() - slot_start_y,
+                                           plot_header_target_h_)
+                           > 0.0f)
+                {
+                    // The drop zone below is the next item, so the window grows to it.
+                    ImGui::SetCursorPosY(slot_start_y + plot_header_target_h_);
+                }
+
                 // Drop zone — fills remaining slot height so subplots
                 // expand to use all available vertical space.
                 {
@@ -2333,14 +2471,43 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     const float remaining = std::max(8.0f, slot_h - used_h);
                     const float drop_w    = std::max(1.0f, ImGui::GetContentRegionAvail().x);
                     const bool  dragging  = drag_drop_ && drag_drop_->is_dragging();
-                    if (!has && total_slots == 1 && !dragging)
+
+                    // Fields that were asked for and are still on their way: show that, not
+                    // the "pick fields" / "drop here" hints.
+                    const bool          loader_busy = bag_loader_ && bag_loader_->busy();
+                    const PlotEmptyKind empty_kind =
+                        plot_empty_kind(bag_player_ && bag_player_->is_open(),
+                                        active_plot_count() > 0,
+                                        loader_busy,
+                                        pending_plot_requests_.size());
+                    const double load_fraction = loader_busy ? bag_loader_->progress() : -1.0;
+                    if (!has && total_slots == 1 && !dragging
+                        && empty_kind == PlotEmptyKind::Loading)
+                    {
+                        std::vector<std::string> topics;
+                        for (const auto& p : pending_plot_requests_)
+                            topics.push_back(p.topic);
+                        ImGui::BeginChild("##plot_empty_state",
+                                          ImVec2(drop_w, remaining),
+                                          ImGuiChildFlags_None,
+                                          ImGuiWindowFlags_NoBackground);
+                        const ImVec2 wp = ImGui::GetWindowPos();
+                        const ImVec2 ws = ImGui::GetWindowSize();
+                        draw_centered_loading(ImGui::GetWindowDrawList(),
+                                              wp,
+                                              ImVec2(wp.x + ws.x, wp.y + ws.y),
+                                              plot_loading_text(topics, load_fraction),
+                                              load_fraction);
+                        ImGui::EndChild();
+                    }
+                    else if (!has && total_slots == 1 && !dragging)
                     {
                         ImGui::BeginChild("##plot_empty_state",
                                           ImVec2(drop_w, remaining),
                                           ImGuiChildFlags_None,
                                           ImGuiWindowFlags_NoBackground);
                         ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, remaining * 0.18f)));
-                        const bool bag_prompt                                  = bag_needs_fields();
+                        const bool bag_prompt = empty_kind == PlotEmptyKind::PickFields;
                         const spectra::ui::widgets::EmptyStateAction actions[] = {
                             {.label   = bag_prompt ? "Browse bag topics" : "Browse topics",
                              .id      = "browse",
@@ -2391,7 +2558,29 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     }
                     else
                     {
+                        const ImVec2 zone_min = ImGui::GetCursorScreenPos();
                         draw_subplot_slot_drop_target(drop_ctx, s, drop_w, remaining);
+
+                        // A plot whose bag fields are still loading says so, in its middle.
+                        bool no_data_yet = has && loader_busy;
+                        for (int i = 0; no_data_yet && i < n_series; ++i)
+                        {
+                            const SeriesEntry* entry = subplot_mgr_->slot_series(s, i);
+                            if (entry && entry->series && !entry->series->y_data().empty())
+                                no_data_yet = false;
+                        }
+                        if (no_data_yet)
+                        {
+                            const float top = zone_min.y + kPlotMinTopMargin;
+                            draw_centered_loading(
+                                ImGui::GetWindowDrawList(),
+                                ImVec2(zone_min.x, top),
+                                ImVec2(
+                                    zone_min.x + drop_w,
+                                    std::max(top + 1.0f, zone_min.y + remaining - kPlotAxisLabelH)),
+                                plot_loading_text({}, load_fraction),
+                                load_fraction);
+                        }
                     }
                 }
 
@@ -2399,6 +2588,31 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     ImGui::Separator();
 
                 ImGui::PopID();
+            }
+
+            // Make the figure's grid rows the slots just drawn: each row is one slot tall and
+            // starts its axes below the slot header, so headers never sit on the plots and all
+            // plots share one size.  Headers take the tallest one's height from the next frame.
+            plot_header_target_h_ = header_natural_max;
+            auto& fig             = subplot_mgr_->figure();
+            if (fig.grid_cols() == 1 && total_slots >= 1)
+            {
+                PlotGridInputs in;
+                in.rows     = total_slots;
+                in.canvas_h = ImGui::GetCursorScreenPos().y - canvas_top;
+                in.pitch    = total_slots > 1 ? slot_top_y[1] - slot_top_y[0] : in.canvas_h;
+                in.header_h = plot_header_target_h_;
+                in.scale    = std::max(0.5f, ImGui::GetStyle().FontScaleMain);
+                // The figure is laid out below the (hidden) figure tab strip of its pane.
+                in.canvas_inset_top    = spectra::SplitPane::PANE_TAB_HEIGHT;
+                const PlotGridStyle gs = plot_grid_style(in);
+
+                auto& style              = fig.style();
+                style.constrained_layout = false;
+                style.margin_top         = gs.margin_top;
+                style.margin_bottom      = gs.margin_bottom;
+                style.subplot_vgap       = gs.vgap;
+                style.min_subplot_height = 0.0f;
             }
         }
 
@@ -2583,10 +2797,18 @@ void RosAppShell::draw_legend_row_menu(int                slot,
     ImGui::Separator();
     if (ImGui::MenuItem("Auto-fit Y"))
         subplot_mgr_->auto_fit_slot_y(slot);
-    if (ImGui::MenuItem("Copy field path"))
-        ImGui::SetClipboardText(entry.field_path.c_str());
-    if (ImGui::MenuItem("Copy topic name"))
-        ImGui::SetClipboardText(entry.topic.c_str());
+    if (entry.is_expression())
+    {
+        if (ImGui::MenuItem("Copy expression"))
+            ImGui::SetClipboardText(entry.expression->series.expression().c_str());
+    }
+    else
+    {
+        if (ImGui::MenuItem("Copy field path"))
+            ImGui::SetClipboardText(entry.field_path.c_str());
+        if (ImGui::MenuItem("Copy topic name"))
+            ImGui::SetClipboardText(entry.topic.c_str());
+    }
     if (ImGui::MenuItem("Pause scroll"))
         subplot_mgr_->pause_scroll(slot);
     if (ImGui::MenuItem("Clear plot"))
@@ -2674,8 +2896,10 @@ void RosAppShell::draw_subplot_legend(int slot)
         // Field label (topic::field_path, abbreviated), or the user's own label,
         // followed by the scale / offset when the series has one.
         const std::string default_label =
-            entry->field_path.empty() ? entry->topic
-                                      : std::format("{}::{}", entry->topic, entry->field_path);
+            entry->is_expression() ? entry->default_label()
+                                   : (entry->field_path.empty()
+                                          ? entry->topic
+                                          : std::format("{}::{}", entry->topic, entry->field_path));
         std::string base_label = default_label;
         std::string label      = default_label;
         if (entry->transform)
@@ -2684,25 +2908,47 @@ void RosAppShell::draw_subplot_legend(int slot)
                 base_label = entry->transform->custom_label;
             label = base_label + entry->transform->label_suffix();
         }
-        const float label_w = std::min(180.0f, avail_w * 0.35f);
+        // One line: a wrapped name would make the header of every plot taller.
+        const float label_w = avail_w * 0.5f;
+        const auto  fitted =
+            spectra::fit_label_middle(label,
+                                      label_w,
+                                      spectra::LabelFont::Label,
+                                      [](const std::string& text, spectra::LabelFont)
+                                      { return ImGui::CalcTextSize(text.c_str()).x; });
         ImGui::PushStyleColor(ImGuiCol_Text,
                               ImVec4(th.text_secondary.r,
                                      th.text_secondary.g,
                                      th.text_secondary.b,
                                      th.text_secondary.a));
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + label_w);
-        ImGui::TextUnformatted(label.c_str());
-        ImGui::PopTextWrapPos();
+        ImGui::TextUnformatted(fitted.text.c_str());
         ImGui::PopStyleColor();
+        if (fitted.text != label && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", label.c_str());
 
         // Current value + min/max
         ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_3);
         auto y_data = entry->series->y_data();
         if (!y_data.empty())
         {
-            float last_val = y_data.back();
-            float vmin     = last_val;
-            float vmax     = last_val;
+            // With a bag open the number is the value at the playhead.
+            float       last_val   = y_data.back();
+            const auto* slot_entry = subplot_mgr_->slot_entry_pub(slot);
+            const bool  time_x     = slot_entry && slot_entry->axis_mode == AxisMode::TimeSeries;
+            if (playhead_readout_applies(bag_player_ && bag_player_->is_open(),
+                                         subplot_mgr_->bag_mode(),
+                                         time_x))
+            {
+                // Stored x values are offsets from x_offset().
+                const auto at_playhead = series_value_at(
+                    entry->series->x_data(),
+                    y_data,
+                    workspace_state_.clock.playhead_sec - entry->series->x_offset());
+                if (at_playhead)
+                    last_val = *at_playhead;
+            }
+            float vmin = last_val;
+            float vmax = last_val;
             for (float v : y_data)
             {
                 if (v < vmin)
@@ -2777,7 +3023,6 @@ void RosAppShell::draw_subplot_legend(int slot)
     }
 
     ImGui::EndGroup();
-    ImGui::Dummy(ImVec2(0.0f, spectra::ui::tokens::SPACE_2));
 #else
     (void)slot;
 #endif
@@ -2786,15 +3031,331 @@ void RosAppShell::draw_subplot_legend(int slot)
 void RosAppShell::draw_expression_editor(bool* p_open)
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (ImGui::Begin("Expression Editor", p_open))
+    const bool open = ImGui::Begin("Expression Editor", p_open);
+    place_new_floating_window(ImVec2(520.0f, 640.0f));
+    if (open)
     {
-        if (expression_editor_)
+        if (expression_editor_ && subplot_mgr_)
+        {
+            expression_editor_->set_plot_context(subplot_mgr_->capacity(), selected_slot());
+
+            // Rebuild the `$` completion list when the topics or the bag change.
+            std::string signature =
+                (bag_player_ && bag_player_->is_open()) ? bag_player_->bag_path() : std::string();
+            signature += '|';
+            signature += std::to_string(discovery_ ? discovery_->topics().size() : 0);
+            if (signature != expression_entries_signature_)
+            {
+                expression_entries_signature_ = std::move(signature);
+                expression_editor_->set_field_entries(build_expression_field_entries());
+            }
             expression_editor_->draw();
+        }
     }
     ImGui::End();
 #else
     (void)p_open;
 #endif
+}
+
+// ─── Expressions (computed series) ──────────────────────────────────────────
+
+namespace
+{
+// Names of the topics an expression may read: the live graph and an open bag.
+std::vector<std::string> expression_topic_names(const TopicDiscovery* discovery,
+                                                const BagPlayer*      bag)
+{
+    std::vector<std::string> names;
+    if (bag && bag->is_open())
+    {
+        for (const auto& info : bag->metadata().topics)
+            names.push_back(info.name);
+    }
+    if (discovery)
+    {
+        for (const auto& info : discovery->topics())
+            names.push_back(info.name);
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+}   // namespace
+
+void RosAppShell::wire_expression_editor()
+{
+    if (!expression_editor_)
+        return;
+
+    expression_editor_->set_on_apply([this](const ExpressionEditor::ApplyRequest& request)
+                                     { return apply_expression(request); });
+
+    expression_editor_->set_variable_resolver(
+        [this](const std::string& variable)
+        { return resolve_expression_variable_binding(variable); });
+
+    expression_editor_->set_on_binding(
+        [this](const VariableBindingRequest& request) -> std::string
+        {
+            std::string name = request.var_name;
+            if (name.empty())
+                return "Give the variable a name.";
+            if (name.front() != '$')
+                name.insert(name.begin(), '$');
+            if (!ExpressionEngine::is_valid_variable(name))
+                return "\"" + name + "\" is not a valid variable name.";
+
+            std::string type = request.type_name;
+            if (type.empty())
+                type = detect_topic_type(request.topic);
+            if (type.empty())
+                return "Topic " + request.topic + " is not known yet (no type).";
+            const auto schema = intr_ ? intr_->introspect(type) : nullptr;
+            if (!schema)
+                return "Cannot read the message type " + type + ".";
+            if (!intr_->make_accessor(*schema, request.field_path).valid())
+                return request.field_path + " is not a numeric field of " + type + ".";
+
+            VariableBindingRequest stored = request;
+            stored.var_name               = name;
+            stored.type_name              = type;
+            expression_aliases_[name]     = std::move(stored);
+            return {};
+        });
+}
+
+std::optional<VariableBindingRequest> RosAppShell::resolve_expression_variable_binding(
+    const std::string& variable) const
+{
+    if (const auto it = expression_aliases_.find(variable); it != expression_aliases_.end())
+        return it->second;
+    if (!intr_)
+        return std::nullopt;
+
+    const auto topics   = expression_topic_names(discovery_.get(), bag_player_.get());
+    const auto field_ok = [this](const std::string& topic, const std::string& field)
+    {
+        const std::string type = detect_topic_type(topic);
+        if (type.empty())
+            return false;
+        const auto schema = intr_->introspect(type);
+        return schema && intr_->make_accessor(*schema, field).valid();
+    };
+
+    const auto resolved = resolve_expression_variable(variable, topics, field_ok);
+    if (!resolved)
+        return std::nullopt;
+
+    VariableBindingRequest binding;
+    binding.var_name   = variable;
+    binding.topic      = resolved->topic;
+    binding.field_path = resolved->field_path;
+    binding.type_name  = detect_topic_type(resolved->topic);
+    return binding;
+}
+
+std::vector<ExpressionEditor::FieldEntry> RosAppShell::build_expression_field_entries() const
+{
+    std::vector<ExpressionEditor::FieldEntry> entries;
+    if (!intr_)
+        return entries;
+
+    // A numeric array lists its first elements; any other index can be typed.
+    constexpr size_t kCompletionElements = 8;
+    constexpr size_t kMaxEntries         = 8000;
+
+    for (const auto& topic : expression_topic_names(discovery_.get(), bag_player_.get()))
+    {
+        const std::string type = detect_topic_type(topic);
+        if (type.empty())
+            continue;
+        const auto schema = intr_->introspect(type);
+        if (!schema)
+            continue;
+        for (const auto& path : schema->numeric_paths())
+        {
+            const FieldDescriptor* fd = schema->find_field(path);
+            if (fd && fd->is_array)
+            {
+                const auto plan = plan_array_elements(fd->is_dynamic_array,
+                                                      fd->array_size,
+                                                      std::nullopt,
+                                                      kCompletionElements);
+                for (size_t i = 0; i < plan.count; ++i)
+                    entries.emplace_back(topic, array_element_path(path, i));
+            }
+            else
+            {
+                entries.emplace_back(topic, path);
+            }
+            if (entries.size() >= kMaxEntries)
+                return entries;
+        }
+    }
+    return entries;
+}
+
+std::string RosAppShell::apply_expression(const ExpressionEditor::ApplyRequest& request)
+{
+    if (!subplot_mgr_ || !intr_)
+        return "Plots are not available.";
+
+    ExpressionEngine    engine;
+    const CompileResult compiled = engine.compile(request.expression);
+    if (!compiled.ok)
+        return compiled.error;
+    if (engine.variables().empty())
+        return "The expression needs at least one $variable, such as $/imu.linear_acceleration.x.";
+
+    std::vector<ExpressionInput> inputs;
+    for (const auto& variable : engine.variables())
+    {
+        const auto binding = resolve_expression_variable_binding(variable);
+        if (!binding)
+        {
+            return "No topic and field found for " + variable
+                   + ". Write it as $/topic.field, or add a binding.";
+        }
+        inputs.push_back(
+            ExpressionInput{variable, binding->topic, binding->field_path, binding->type_name});
+    }
+
+    // The plot: the one asked for, the selected one, or a new one.
+    int slot = request.target_slot;
+    if (slot == ExpressionEditor::TARGET_ACTIVE)
+        slot = selected_slot();
+    if (slot < 1)
+    {
+        for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+        {
+            if (!subplot_mgr_->has_plot(s))
+            {
+                slot = s;
+                break;
+            }
+        }
+        if (slot < 1)
+            slot = subplot_mgr_->add_row();
+    }
+    if (slot < 1 || slot > subplot_mgr_->capacity())
+        return "No such plot.";
+
+    std::string error;
+    if (subplot_mgr_->add_expression_series(slot, request.expression, request.label, inputs, &error)
+        < 0)
+        return error.empty() ? std::string("The series could not be added.") : error;
+
+    set_panel_visible("ros.plot_area", true);
+    set_status("Added series: " + (request.label.empty() ? request.expression : request.label)
+                   + " (plot " + std::to_string(slot) + ")",
+               2.5f,
+               StatusSeverity::Success);
+    return {};
+}
+
+void RosAppShell::restore_expression_entries(const std::vector<ExpressionEntry>& entries)
+{
+    if (!subplot_mgr_)
+        return;
+
+    for (const auto& entry : entries)
+    {
+        std::vector<ExpressionInput> inputs;
+        bool                         types_known = true;
+        for (const auto& b : entry.bindings)
+        {
+            std::string type = b.type_name;
+            if (type.empty())
+                type = detect_topic_type(b.topic);
+            if (type.empty())
+                types_known = false;
+            inputs.push_back(ExpressionInput{b.variable, b.topic, b.field_path, type});
+        }
+        if (!types_known)
+        {
+            // Retried when discovery reports the topics.
+            pending_expression_entries_.push_back(entry);
+            set_status("Waiting for the topics of " + entry.expression, 3.0f);
+            continue;
+        }
+
+        int slot = entry.subplot_slot;
+        if (slot < 1)
+        {
+            for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
+            {
+                if (!subplot_mgr_->has_plot(s))
+                {
+                    slot = s;
+                    break;
+                }
+            }
+            if (slot < 1)
+                slot = subplot_mgr_->add_row();
+        }
+        if (slot < 1 || slot > subplot_mgr_->capacity())
+            continue;
+
+        std::string error;
+        const int   index = subplot_mgr_->add_expression_series(slot,
+                                                              entry.expression,
+                                                              entry.label,
+                                                              inputs,
+                                                              &error);
+        if (index < 0)
+        {
+            set_status("Could not restore " + entry.expression + ": " + error,
+                       4.0f,
+                       StatusSeverity::Warning);
+            continue;
+        }
+
+        subplot_mgr_->set_slot_time_source(slot, entry.time_source);
+
+        const SeriesEntry* added = subplot_mgr_->slot_series(slot, index);
+        if (added && added->series)
+        {
+            const SeriesStyleEntry& style = entry.style;
+            spectra::LineSeries&    line  = *added->series;
+            if (style.has_color)
+            {
+                line.color(spectra::Color(static_cast<float>(style.color[0]),
+                                          static_cast<float>(style.color[1]),
+                                          static_cast<float>(style.color[2]),
+                                          static_cast<float>(style.color[3])));
+            }
+            if (style.width > 0.0)
+                line.width(static_cast<float>(style.width));
+            line.visible(style.visible);
+
+            spectra::LineStyle line_style = line.line_style();
+            if (parse_line_style(style.line_style, line_style))
+                line.line_style(line_style);
+
+            if (style.scale != 1.0 || style.offset != 0.0)
+                subplot_mgr_->set_series_scale_offset(slot, index, style.scale, style.offset);
+            if (!style.label.empty())
+                subplot_mgr_->rename_series(slot, index, style.label);
+        }
+    }
+}
+
+void RosAppShell::retry_pending_expressions()
+{
+    // An entry waits until every one of its topics has a known type.
+    std::vector<ExpressionEntry> ready;
+    std::vector<ExpressionEntry> waiting;
+    for (auto& entry : pending_expression_entries_)
+    {
+        bool known = true;
+        for (const auto& b : entry.bindings)
+            known = known && (!b.type_name.empty() || !detect_topic_type(b.topic).empty());
+        (known ? ready : waiting).push_back(std::move(entry));
+    }
+    pending_expression_entries_ = std::move(waiting);
+    if (!ready.empty())
+        restore_expression_entries(ready);
 }
 
 // ─── Input bridging ──────────────────────────────────────────────────────────
@@ -2961,10 +3522,13 @@ void RosAppShell::autofit_target()
         subplot_mgr_->auto_fit_slot_y(s);
 }
 
-void RosAppShell::begin_manual_y_tracking(int slot)
+void RosAppShell::begin_manual_y_tracking(int slot, bool pan_gesture)
 {
-    tracked_manual_y_slot_  = -1;
-    tracked_manual_y_valid_ = false;
+    tracked_manual_y_slot_    = -1;
+    tracked_manual_y_valid_   = false;
+    tracked_manual_y_pan_     = pan_gesture;
+    tracked_manual_y_press_y_ = press_y_;
+    tracked_manual_y_moved_   = false;
 
     if (!subplot_mgr_ || slot < 1 || slot > subplot_mgr_->capacity())
         return;
@@ -2989,12 +3553,16 @@ void RosAppShell::finish_manual_y_tracking(int slot)
     if (se && se->axes)
     {
         const auto current_y = se->axes->y_limits();
-        if (axis_limits_changed(current_y, tracked_manual_y_limits_))
+        if (gesture_holds_manual_y(tracked_manual_y_pan_,
+                                   axis_limits_changed(current_y, tracked_manual_y_limits_),
+                                   tracked_manual_y_moved_))
             subplot_mgr_->set_slot_ylim(tracked_slot, current_y.min, current_y.max);
     }
 
     tracked_manual_y_slot_  = -1;
     tracked_manual_y_valid_ = false;
+    tracked_manual_y_pan_   = false;
+    tracked_manual_y_moved_ = false;
 }
 
 void RosAppShell::restore_plot_autofit(int slot)
@@ -3211,8 +3779,12 @@ void RosAppShell::bridge_imgui_to_input_handler()
         auto* se = subplot_mgr_->slot_entry_pub(tracked_manual_y_slot_);
         if (!se || !se->axes)
             return;
+        if (pointer_moved_in_y(tracked_manual_y_press_y_, my))
+            tracked_manual_y_moved_ = true;
         const auto current_y = se->axes->y_limits();
-        if (axis_limits_changed(current_y, tracked_manual_y_limits_))
+        if (gesture_holds_manual_y(tracked_manual_y_pan_,
+                                   axis_limits_changed(current_y, tracked_manual_y_limits_),
+                                   tracked_manual_y_moved_))
             subplot_mgr_->set_slot_ylim(tracked_manual_y_slot_, current_y.min, current_y.max);
     };
 
@@ -3282,9 +3854,18 @@ void RosAppShell::bridge_imgui_to_input_handler()
         // Press — remember where it began and forward it to InputHandler for
         // inertial pan with undo. Nothing pauses yet: the plot pauses when the
         // press turns into a drag, and a press that never moves is a click.
-        const int slot       = hovered_slot;
-        press_x_             = mx;
-        press_y_             = my;
+        // ImGui keeps the position where the button went down; the pointer may
+        // already have moved on when a fast drag reaches this frame.
+        const ImVec2 press_pos = io.MouseClickedPos[ImGuiMouseButton_Left];
+        int          slot      = hovered_slot;
+        if (bag_open)
+        {
+            const int grab_slot = hit_test_subplot_slot(press_pos.x, press_pos.y);
+            if (grab_slot > 0)
+                slot = grab_slot;
+        }
+        press_x_             = bag_open ? press_pos.x : mx;
+        press_y_             = bag_open ? press_pos.y : my;
         press_slot_          = -1;
         press_on_background_ = false;
         press_is_drag_       = false;
@@ -3298,14 +3879,14 @@ void RosAppShell::bridge_imgui_to_input_handler()
             if (bag_open
                 && playhead_hit(plot_x_axis(slot),
                                 bag_player_->playhead_sec(),
-                                static_cast<double>(mx)))
+                                static_cast<double>(press_x_)))
             {
                 // The press grabbed the playhead line: the drag scrubs, it does not pan.
                 playhead_scrub_slot_ = slot;
             }
             else
             {
-                begin_manual_y_tracking(slot);
+                begin_manual_y_tracking(slot, /*pan_gesture=*/true);
                 sync_input_handler_slot(slot);
                 input_handler_.on_mouse_button(BTN_LEFT,
                                                ACTION_PRESS,
@@ -4035,6 +4616,53 @@ RosSession RosAppShell::capture_session() const
         }
     }
 
+    // Computed series are not subscriptions of their own: they are saved with
+    // their expression and the fields it reads.
+    if (subplot_mgr_)
+    {
+        for (const auto& info : subplot_mgr_->expression_series())
+        {
+            ExpressionEntry e;
+            e.expression   = info.expression;
+            e.label        = info.label;
+            e.subplot_slot = info.slot;
+            e.time_source  = subplot_mgr_->slot_time_source(info.slot);
+            for (const auto& in : info.inputs)
+                e.bindings.push_back({in.variable, in.topic, in.field_path, in.type_name});
+            if (info.line != nullptr)
+            {
+                const spectra::LineSeries& line = *info.line;
+                if (!line.has_auto_color())
+                {
+                    const spectra::Color& c = line.color();
+                    e.style.has_color       = true;
+                    e.style.color           = {{c.r, c.g, c.b, c.a}};
+                }
+                e.style.width      = line.width();
+                e.style.visible    = line.visible();
+                e.style.line_style = session_line_style_name(line.line_style());
+                if (info.transform)
+                {
+                    e.style.scale  = info.transform->scale();
+                    e.style.offset = info.transform->offset();
+                    e.style.label  = info.transform->custom_label.empty()
+                                         ? std::string{}
+                                         : info.transform->custom_label;
+                }
+            }
+            s.expressions.push_back(std::move(e));
+        }
+    }
+    // Expressions still waiting for their topics are kept too.
+    for (const auto& pending : pending_expression_entries_)
+        s.expressions.push_back(pending);
+
+    if (expression_editor_)
+    {
+        for (const auto& preset : expression_editor_->presets())
+            s.expression_presets.push_back({preset.name, preset.expression, preset.variables});
+    }
+
     // Plots still waiting for discovery are kept, so a quit before the topic
     // appears does not lose them.
     for (const auto& pending : pending_plot_requests_)
@@ -4265,6 +4893,11 @@ void RosAppShell::apply_session(const RosSession& session)
             if (e.subplot_slot > 0)
                 rows = std::max(rows, (e.subplot_slot + cols - 1) / cols);
         }
+        for (const auto& e : session.expressions)
+        {
+            if (e.subplot_slot > 0)
+                rows = std::max(rows, (e.subplot_slot + cols - 1) / cols);
+        }
         subplot_mgr_->set_grid_size(rows, cols);
         subplot_mgr_->set_x_links_enabled(session.link_x);
     }
@@ -4281,6 +4914,18 @@ void RosAppShell::apply_session(const RosSession& session)
 
     for (const auto& e : session.subscriptions)
         apply_subscription_entry(e);
+
+    // Computed series and the saved expressions.
+    pending_expression_entries_.clear();
+    expression_aliases_.clear();
+    restore_expression_entries(session.expressions);
+    if (expression_editor_ && !session.expression_presets.empty())
+    {
+        std::vector<ExpressionPreset> presets;
+        for (const auto& p : session.expression_presets)
+            presets.push_back(ExpressionPreset{p.name, p.expression, p.variables});
+        expression_editor_->set_presets(presets);
+    }
 
     // The bag is reopened only when none is open yet (an explicit --bag wins).
     std::error_code bag_ec;
@@ -4585,26 +5230,18 @@ std::string RosAppShell::default_numeric_field(const std::string& topic,
     if (numeric.empty())
         return {};
 
-    // Skip header/stamp/seq/covariance leaves: they are rarely what the user
-    // wants to see.  Prefer floating-point leaves; fall back to the first
-    // eligible leaf, then to the first numeric leaf of any kind.
-    const auto is_boring = [](const std::string& p)
-    {
-        return p.rfind("header.", 0) == 0 || p.find(".stamp.") != std::string::npos || p == "seq"
-               || p.find(".seq") != std::string::npos || p.find("covariance") != std::string::npos;
-    };
-    std::string first_eligible;
+    // Well-known message fields first, then the first float that is not
+    // header/stamp/covariance bookkeeping or a quaternion.
+    std::vector<PlotFieldCandidate> candidates;
+    candidates.reserve(numeric.size());
     for (const auto& path : numeric)
     {
-        if (is_boring(path))
-            continue;
         const FieldDescriptor* fd = schema->find_field(path);
-        if (fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64))
-            return path;
-        if (first_eligible.empty())
-            first_eligible = path;
+        candidates.push_back(PlotFieldCandidate{
+            path,
+            fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64)});
     }
-    return first_eligible.empty() ? numeric.front() : first_eligible;
+    return pick_default_plot_field(candidates);
 }
 
 }   // namespace spectra::adapters::ros2

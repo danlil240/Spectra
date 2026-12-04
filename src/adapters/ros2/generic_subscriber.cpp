@@ -518,10 +518,14 @@ void GenericSubscriber::on_message(sub_compat::SerializedMessageCallbackArg seri
             if (!ex->accessor.valid())
                 continue;
 
-            const double val = ex->accessor.extract_double(msg_buf_.data());
-
             ex->time->last_stamp_ns.store(stamp_ns, std::memory_order_relaxed);
             ex->time->last_receive_ns.store(receive_ns, std::memory_order_relaxed);
+
+            // An element this message does not have ("position[3]" of a shorter
+            // array) gives no sample.
+            double val = 0.0;
+            if (!ex->accessor.extract(msg_buf_.data(), val))
+                continue;
             const auto source =
                 static_cast<TimeSource>(ex->time->source.load(std::memory_order_relaxed));
             const int64_t ts_ns = choose_sample_time_ns(source, stamp_ns, receive_ns);

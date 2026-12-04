@@ -1251,4 +1251,290 @@ const char* transform_type_name(TransformType type)
     return "Unknown";
 }
 
+// ─── Spectral estimation (Welch PSD, spectrogram) ───────────────────────────
+
+namespace
+{
+
+// Double-precision radix-2 DIT FFT (the float one above would limit the dynamic
+// range of a spectrogram in dB).
+void fft_radix2_d(std::vector<std::complex<double>>& buf)
+{
+    const size_t N = buf.size();
+    if (N <= 1)
+        return;
+
+    for (size_t i = 1, j = 0; i < N; ++i)
+    {
+        size_t bit = N >> 1;
+        while (j & bit)
+        {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if (i < j)
+            std::swap(buf[i], buf[j]);
+    }
+
+    for (size_t len = 2; len <= N; len <<= 1)
+    {
+        const double angle = -2.0 * M_PI / static_cast<double>(len);
+        for (size_t i = 0; i < N; i += len)
+        {
+            for (size_t j = 0; j < len / 2; ++j)
+            {
+                // Direct sin/cos per butterfly: no accumulated twiddle error.
+                const std::complex<double> w(std::cos(angle * static_cast<double>(j)),
+                                             std::sin(angle * static_cast<double>(j)));
+                const std::complex<double> u = buf[i + j];
+                const std::complex<double> v = buf[i + j + len / 2] * w;
+                buf[i + j]                   = u + v;
+                buf[i + j + len / 2]         = u - v;
+            }
+        }
+    }
+}
+
+struct SpectralPlan
+{
+    double              fs{0.0};
+    bool                irregular{false};
+    size_t              seg{0};
+    size_t              nfft{0};
+    size_t              step{1};
+    size_t              count{0};
+    double              window_power{0.0};   // sum(w^2)
+    std::vector<double> window;
+    std::string         error;
+};
+
+SpectralPlan make_spectral_plan(std::span<const double> t,
+                                std::span<const float>  y,
+                                size_t                  nperseg,
+                                double                  overlap,
+                                SpectralWindow          window)
+{
+    SpectralPlan plan;
+    if (t.size() != y.size())
+    {
+        plan.error = "time and value arrays differ in length";
+        return plan;
+    }
+    if (nperseg < kMinSpectralSegment)
+    {
+        plan.error = "segment length must be at least " + std::to_string(kMinSpectralSegment);
+        return plan;
+    }
+    if (y.size() < nperseg)
+    {
+        plan.error = "signal has " + std::to_string(y.size()) + " samples, fewer than the "
+                     + std::to_string(nperseg) + " of one segment";
+        return plan;
+    }
+
+    // Sample rate from the median time step.
+    std::vector<double> dts;
+    dts.reserve(t.size() - 1);
+    for (size_t i = 1; i < t.size(); ++i)
+    {
+        const double dt = t[i] - t[i - 1];
+        if (std::isfinite(dt) && dt > 0.0)
+            dts.push_back(dt);
+    }
+    if (dts.empty())
+    {
+        plan.error = "timestamps are not increasing";
+        return plan;
+    }
+    const size_t mid = dts.size() / 2;
+    std::nth_element(dts.begin(), dts.begin() + static_cast<std::ptrdiff_t>(mid), dts.end());
+    const double median_dt = dts[mid];
+    plan.fs                = 1.0 / median_dt;
+    for (size_t i = 1; i < t.size(); ++i)
+    {
+        const double dt = t[i] - t[i - 1];
+        if (!std::isfinite(dt) || std::abs(dt - median_dt) > 0.2 * median_dt)
+        {
+            plan.irregular = true;
+            break;
+        }
+    }
+
+    if (!(overlap >= 0.0))
+        overlap = 0.0;
+    overlap         = std::min(overlap, 0.95);
+    plan.seg        = nperseg;
+    plan.nfft       = next_power_of_two(nperseg);
+    const size_t ov = static_cast<size_t>(std::floor(overlap * static_cast<double>(nperseg)));
+    plan.step       = std::max<size_t>(1, nperseg - ov);
+    plan.count      = 1 + (y.size() - nperseg) / plan.step;
+
+    plan.window.resize(nperseg);
+    for (size_t i = 0; i < nperseg; ++i)
+    {
+        const double phase = 2.0 * M_PI * static_cast<double>(i) / static_cast<double>(nperseg);
+        switch (window)
+        {
+            case SpectralWindow::Hann:
+                plan.window[i] = 0.5 - 0.5 * std::cos(phase);
+                break;
+            case SpectralWindow::Hamming:
+                plan.window[i] = 0.54 - 0.46 * std::cos(phase);
+                break;
+            case SpectralWindow::Rectangular:
+                plan.window[i] = 1.0;
+                break;
+        }
+        plan.window_power += plan.window[i] * plan.window[i];
+    }
+    return plan;
+}
+
+// One-sided periodogram of the segment starting at `first`; false when the
+// segment holds a non-finite sample.  `out` gets nfft / 2 + 1 values.
+bool segment_periodogram(const SpectralPlan&                plan,
+                         std::span<const float>             y,
+                         size_t                             first,
+                         std::vector<std::complex<double>>& buf,
+                         std::vector<double>&               out)
+{
+    double mean = 0.0;
+    for (size_t i = 0; i < plan.seg; ++i)
+    {
+        const double v = static_cast<double>(y[first + i]);
+        if (!std::isfinite(v))
+            return false;
+        mean += v;
+    }
+    mean /= static_cast<double>(plan.seg);
+
+    buf.assign(plan.nfft, std::complex<double>(0.0, 0.0));
+    for (size_t i = 0; i < plan.seg; ++i)
+        buf[i] =
+            std::complex<double>((static_cast<double>(y[first + i]) - mean) * plan.window[i], 0.0);
+    fft_radix2_d(buf);
+
+    const size_t half  = plan.nfft / 2;
+    const double scale = 1.0 / (plan.fs * plan.window_power);
+    out.resize(half + 1);
+    for (size_t k = 0; k <= half; ++k)
+    {
+        double p = std::norm(buf[k]) * scale;
+        if (k > 0 && k < half)
+            p *= 2.0;   // energy of the negative frequencies
+        out[k] = p;
+    }
+    return true;
+}
+
+}   // namespace
+
+PsdResult welch_psd(std::span<const double> t,
+                    std::span<const float>  y,
+                    size_t                  nperseg,
+                    double                  overlap,
+                    SpectralWindow          window)
+{
+    PsdResult          res;
+    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window);
+    if (!plan.error.empty())
+    {
+        res.error = plan.error;
+        return res;
+    }
+    res.sample_rate_hz     = plan.fs;
+    res.nperseg            = plan.seg;
+    res.nfft               = plan.nfft;
+    res.irregular_sampling = plan.irregular;
+
+    const size_t                      bins = plan.nfft / 2 + 1;
+    std::vector<double>               acc(bins, 0.0);
+    std::vector<double>               one;
+    std::vector<std::complex<double>> buf;
+    size_t                            used = 0;
+    for (size_t s = 0; s < plan.count; ++s)
+    {
+        if (!segment_periodogram(plan, y, s * plan.step, buf, one))
+            continue;
+        for (size_t k = 0; k < bins; ++k)
+            acc[k] += one[k];
+        ++used;
+    }
+    if (used == 0)
+    {
+        res.error = "every segment contains a non-finite sample";
+        return res;
+    }
+    res.segments = used;
+    res.psd.resize(bins);
+    res.frequency_hz.resize(bins);
+    for (size_t k = 0; k < bins; ++k)
+    {
+        res.psd[k]          = acc[k] / static_cast<double>(used);
+        res.frequency_hz[k] = static_cast<double>(k) * plan.fs / static_cast<double>(plan.nfft);
+    }
+    return res;
+}
+
+SpectrogramResult spectrogram(std::span<const double> t,
+                              std::span<const float>  y,
+                              size_t                  nperseg,
+                              double                  overlap,
+                              SpectralWindow          window)
+{
+    SpectrogramResult  res;
+    const SpectralPlan plan = make_spectral_plan(t, y, nperseg, overlap, window);
+    if (!plan.error.empty())
+    {
+        res.error = plan.error;
+        return res;
+    }
+    const size_t     rows      = plan.nfft / 2 + 1;
+    constexpr size_t kMaxCells = size_t{1} << 26;
+    if (plan.count > kMaxCells / rows)
+    {
+        res.error = "spectrogram too large: use a longer segment or less overlap";
+        return res;
+    }
+    res.sample_rate_hz     = plan.fs;
+    res.nperseg            = plan.seg;
+    res.nfft               = plan.nfft;
+    res.irregular_sampling = plan.irregular;
+
+    std::vector<std::vector<double>>  columns;
+    std::vector<double>               centres;
+    std::vector<double>               one;
+    std::vector<std::complex<double>> buf;
+    for (size_t s = 0; s < plan.count; ++s)
+    {
+        const size_t first = s * plan.step;
+        if (!segment_periodogram(plan, y, first, buf, one))
+            continue;
+        columns.push_back(one);
+        centres.push_back(0.5 * (t[first] + t[first + plan.seg - 1]));
+    }
+    if (columns.empty())
+    {
+        res.error = "every segment contains a non-finite sample";
+        return res;
+    }
+
+    res.cols   = columns.size();
+    res.rows   = rows;
+    res.time_s = std::move(centres);
+    res.frequency_hz.resize(rows);
+    for (size_t r = 0; r < rows; ++r)
+        res.frequency_hz[r] =
+            static_cast<double>(rows - 1 - r) * plan.fs / static_cast<double>(plan.nfft);
+    res.db.resize(rows * res.cols);
+    for (size_t c = 0; c < res.cols; ++c)
+        for (size_t r = 0; r < rows; ++r)
+        {
+            const double p           = std::max(columns[c][rows - 1 - r], 1e-30);
+            res.db[r * res.cols + c] = static_cast<float>(10.0 * std::log10(p));
+        }
+    return res;
+}
+
 }   // namespace spectra

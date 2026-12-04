@@ -1,5 +1,6 @@
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <cstdio>
     #include <ranges>
 
     #include "imgui_integration_internal.hpp"
@@ -323,10 +324,68 @@ void ImGuiIntegration::draw_cvd_preview_badge()
 
 // ─── Axes Right-Click Context Menu ───────────────────────────────────────────
 
+namespace
+{
+// The axes of `figure` (2D, its twin, or 3D) that holds `series`; null when the figure no
+// longer has it.  Only compares pointers, so a series that was removed is safe to pass.
+AxesBase* find_series_owner(Figure& figure, const Series* series)
+{
+    auto holds = [series](const AxesBase* ax)
+    {
+        if (!ax)
+            return false;
+        for (const auto& sp : ax->series())
+            if (sp.get() == series)
+                return true;
+        return false;
+    };
+    for (auto& axp : figure.axes_mut())
+    {
+        if (!axp)
+            continue;
+        if (holds(axp.get()))
+            return axp.get();
+        if (axp->twin() && holds(axp->twin()))
+            return axp->twin();
+    }
+    for (auto& axp : figure.all_axes_mut())
+        if (holds(axp.get()))
+            return axp.get();
+    return nullptr;
+}
+
+// Right-click distance (pixels) within which a line counts as the one clicked.
+constexpr float kSeriesContextSnapPx = 16.0f;
+}   // namespace
+
 void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 {
     if (!input_handler_)
         return;
+
+    // An adapter's series action may add or remove axes, so it runs here, outside the menu.
+    if (pending_series_action_ >= 0)
+    {
+        const auto& action = series_context_actions_[static_cast<size_t>(pending_series_action_)];
+        pending_series_action_ = -1;
+        if (action.run)
+            action.run(pending_series_action_target_);
+        pending_series_action_target_ = nullptr;
+    }
+
+    // Right-click on a legend entry: the legend records it (its window owns the mouse, so the
+    // press below is never armed); open the menu for that series and its axes.
+    if (series_context_menu_enabled_ && data_interaction_)
+    {
+        const auto req = data_interaction_->legend().take_context_request();
+        if (req.series && req.axes
+            && (!series_context_accepts_ || series_context_accepts_(req.series)))
+        {
+            context_menu_axes_   = req.axes;
+            context_menu_series_ = req.series;
+            ImGui::OpenPopup("##axes_context_menu");
+        }
+    }
 
     // Detect right-click context intent on PRESS, but only open on RELEASE
     // when there was no drag. This prevents right-drag zoom from spawning a
@@ -360,7 +419,17 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         {
             if (!io.WantCaptureMouse && context_menu_pressed_axes_)
             {
-                context_menu_axes_ = context_menu_pressed_axes_;
+                context_menu_axes_   = context_menu_pressed_axes_;
+                context_menu_series_ = nullptr;
+
+                // A line close to the pointer is the series the menu acts on.
+                if (series_context_menu_enabled_ && data_interaction_)
+                {
+                    const auto& np = data_interaction_->nearest_point();
+                    if (np.found && np.series && np.distance_px <= kSeriesContextSnapPx
+                        && (!series_context_accepts_ || series_context_accepts_(np.series)))
+                        context_menu_series_ = const_cast<Series*>(np.series);
+                }
 
                 // Auto-select nearest series on right-click only in Select mode
                 // so series selection behavior is mode-gated (MATLAB-like).
@@ -472,7 +541,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         menu_state.has_multiple_axes = axis_link_mgr_ && axes_count > 1;
         menu_state.is_linked         = axis_link_mgr_ && ax_2d && axis_link_mgr_->is_linked(ax_2d);
         menu_state.has_series_clipboard = (series_clipboard_ != nullptr);
-        if (selection_ctx_.type == ui::SelectionType::Series)
+        // The adapter apps have no inspector and unregister its command.
+        menu_state.has_inspector =
+            !command_registry_ || command_registry_->find("panel.toggle_inspector");
+        // The series items below act on the clicked series; a leftover selection
+        // would only repeat them.
+        AxesBase* series_owner =
+            context_menu_series_ ? find_series_owner(figure, context_menu_series_) : nullptr;
+        if (!series_owner)
+            context_menu_series_ = nullptr;
+        if (selection_ctx_.type == ui::SelectionType::Series && !context_menu_series_)
             menu_state.selected_series = selection_ctx_.selected_series.size();
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
@@ -574,6 +652,69 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     series_clipboard_->copy(*selection_ctx_.series);
             }
         };
+
+        // Series under the right-click: Hide/Show, Rename, Remove.
+        if (context_menu_series_)
+        {
+            auto series_item = [&](const char* label, const char* id, bool danger)
+            {
+                const ui::Color& tc = danger ? colors.error : colors.text_primary;
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
+                const std::string full = std::string(label) + "##series_ctx_" + id;
+                const bool        clicked =
+                    ImGui::Selectable(full.c_str(), false, 0, ImVec2(item_w, item_h));
+                ImGui::PopStyleColor();
+                return clicked;
+            };
+
+            const std::string name = fit_label_middle(context_menu_series_->label(),
+                                                      item_w,
+                                                      LabelFont::Label,
+                                                      [](const std::string& t, LabelFont)
+                                                      { return ImGui::CalcTextSize(t.c_str()).x; })
+                                         .text;
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImVec4(colors.text_secondary.r,
+                                         colors.text_secondary.g,
+                                         colors.text_secondary.b,
+                                         0.8f));
+            ImGui::TextUnformatted(name.empty() ? "Series" : name.c_str());
+            ImGui::PopStyleColor();
+
+            Series* const target = context_menu_series_;
+            if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_visibility", "ok");
+                target->visible(!target->visible());
+            }
+            if (series_item("Rename...", "rename", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_rename", "ok");
+                std::snprintf(rename_buf_, sizeof(rename_buf_), "%s", target->label().c_str());
+                rename_series_    = target;
+                rename_requested_ = true;
+            }
+            for (size_t i = 0; i < series_context_actions_.size(); ++i)
+            {
+                const std::string id = "action" + std::to_string(i);
+                if (series_item(series_context_actions_[i].label.c_str(), id.c_str(), false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_action", "ok");
+                    pending_series_action_        = static_cast<int>(i);
+                    pending_series_action_target_ = target;
+                }
+            }
+            if (series_item("Remove", "remove", true))
+            {
+                ui::log_ui_action("axes_context_menu", "series_remove", "ok");
+                if (selection_ctx_.type == ui::SelectionType::Series)
+                    selection_ctx_.clear();
+                // Deferred like every other removal: on_frame callbacks may hold the series.
+                defer_series_removal(series_owner, target);
+                context_menu_series_ = nullptr;
+            }
+            draw_separator();
+        }
 
         for (size_t i = 0; i < items.size(); ++i)
         {
@@ -823,6 +964,49 @@ void ImGuiIntegration::draw_axis_link_indicators(Figure& figure)
 }
 
 // ── Tearoff preview card rendering (for borderless preview window) ───────────
+
+void ImGuiIntegration::draw_series_rename_popup(Figure& figure)
+{
+    constexpr const char* kPopup = "Rename Series##series_rename";
+    if (rename_requested_)
+    {
+        rename_requested_ = false;
+        ImGui::OpenPopup(kPopup);
+    }
+    if (!ImGui::BeginPopupModal(kPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        rename_series_ = nullptr;
+        return;
+    }
+
+    // The series may have been removed while the popup was open.
+    if (!rename_series_ || !find_series_owner(figure, rename_series_))
+    {
+        rename_series_ = nullptr;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    const bool entered = ImGui::InputText("Name",
+                                          rename_buf_,
+                                          sizeof(rename_buf_),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool apply   = ImGui::Button("OK") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel");
+    if (apply || cancel)
+    {
+        // An empty name would leave the series out of the legend: keep the old one.
+        if (apply && rename_buf_[0] != '\0')
+            rename_series_->label(rename_buf_);
+        rename_series_ = nullptr;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
 
 }   // namespace spectra
 

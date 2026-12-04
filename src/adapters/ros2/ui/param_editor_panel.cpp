@@ -1,6 +1,7 @@
 // param_editor_panel.cpp — ROS2 Parameter Editor Panel (F3)
 
 #include "ui/param_editor_panel.hpp"
+#include "ui/floating_window_placement.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -1423,7 +1424,9 @@ void ParamEditorPanel::draw(bool* p_open)
     }
 
     ImGui::SetNextWindowSize(ImVec2(600, 500), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(title_str.c_str(), p_open))
+    const bool window_open = ImGui::Begin(title_str.c_str(), p_open);
+    place_new_floating_window(ImVec2(620.0f, 640.0f));
+    if (!window_open)
     {
         ImGui::End();
         return;

@@ -202,17 +202,19 @@ add_library(spectra_ros2_adapter
     ui/tf_tree_panel.cpp
     subplot_manager.cpp
     expression_engine.cpp
-    expression_plot.cpp
+    expression_series.cpp
     ui/expression_editor.cpp
     ros_csv_export.cpp
     ros_screenshot_export.cpp
     ros_clipboard_export.cpp
+    ros_export_controller.cpp
     ros_app_shell.cpp
     ros_app_shell_panel_wiring.cpp
     ros_app_shell_menus.cpp
     ros_app_shell_drop_targets.cpp
     ros_app_shell_bag_clock.cpp
     service_caller.cpp
+    service_message_codec.cpp
     ui/service_caller_panel.cpp
     ui/bag_info_panel.cpp
     bag_player.cpp

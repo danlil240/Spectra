@@ -9,10 +9,19 @@
 //   Numbers       : 3.14, -1, 1e-3
 //   Variables     : $imu.linear_acceleration.x
 //                   $/ns/topic.field  (topics with namespace prefix)
+//                   $/joint_states.position[3]  (one element of an array)
 //   Operators     : + - * / ^ (right-associative power)
 //   Unary minus   : -expr
 //   Functions     : sqrt abs sin cos tan asin acos atan atan2(y,x)
 //                   log log10 exp floor ceil round
+//                   norm(a, b, ...)                    Euclidean length
+//                   roll/pitch/yaw(qx, qy, qz, qw)     radians, ROS quaternion order
+//   With memory   : deriv(x)             per second, from the time of the samples
+//                   integ(x)             trapezoid rule, starts at 0
+//                   lowpass(x, cutoff)   first order, cutoff in Hz
+//                   Each call keeps its own history; it needs the time of the
+//                   sample (evaluate_values / set_time) and is forgotten by
+//                   reset_state() or when time goes backwards.
 //   Parentheses   : ( expr )
 //   Constants     : pi e
 //
@@ -34,6 +43,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -133,6 +143,22 @@ class ExpressionEngine
     // Evaluate with a one-shot variable map (does not persist).
     double evaluate(const std::unordered_map<std::string, double>& vars) const;
 
+    // Time (seconds) the map-based evaluate() calls give to deriv / integ /
+    // lowpass.  Default 0.
+    void   set_time(double t_sec) { time_sec_ = t_sec; }
+    double time() const { return time_sec_; }
+
+    // Fast path for a stream of samples: `values` holds one value per entry of
+    // variables(), in that order; `t_sec` is the time of the sample.  NaN when
+    // not compiled or `values` is too short.
+    double evaluate_values(std::span<const double> values, double t_sec) const;
+
+    // Forget what deriv / integ / lowpass remember (a cleared plot, a restart).
+    void reset_state();
+
+    // True when the expression uses deriv, integ or lowpass.
+    bool is_stateful() const;
+
     // ------------------------------------------------------------------
     // Presets
     // ------------------------------------------------------------------
@@ -207,8 +233,15 @@ class ExpressionEngine
     AstNodePtr parse_variable(ParseState& ps);
     AstNodePtr parse_function_call(ParseState& ps, const std::string& name);
 
-    // Evaluate a compiled node (const — does not modify state).
-    double eval_node(const AstNode& node) const;
+    struct EvalContext;
+
+    // Evaluate a compiled node.  The history of stateful nodes is mutable.
+    double eval_node(const AstNode& node, const EvalContext& ctx) const;
+
+    double evaluate_with_map(const std::unordered_map<std::string, double>* overlay) const;
+    void   reset_node_state(const AstNode& node) const;
+    bool   node_is_stateful(const AstNode& node) const;
+    void   assign_variable_indices(AstNode& node) const;
 
     // Collect all variable name references from the compiled AST.
     void collect_variables(const AstNode& node, std::vector<std::string>& out) const;
@@ -222,6 +255,9 @@ class ExpressionEngine
 
     // Current variable values (set_variable).
     mutable std::unordered_map<std::string, double> var_values_;
+
+    // Time handed to stateful functions by the map-based evaluate().
+    double time_sec_{0.0};
 
     // Named presets.
     std::vector<ExpressionPreset> presets_;

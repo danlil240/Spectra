@@ -133,6 +133,12 @@ class DocumentSession
     // and returns false; once the user picks Save (and it succeeds) or Don't
     // Save, @p close_again runs and the next call returns true.
     bool confirm_close_window(std::function<void()> close_again);
+    // An application whose window is not a .spectra document (it keeps its
+    // own session file and has no File > Save) turns the document off:
+    // confirm_close_window() then always lets the window close, no
+    // crash-recovery copy is written and none is offered.
+    void set_document_enabled(bool enabled);
+    bool document_enabled() const { return document_enabled_; }
     // Resolves the open prompt (Save runs save()).
     bool resolve_prompt(UnsavedChangesPrompt::Choice choice);
 
@@ -183,6 +189,7 @@ class DocumentSession
     std::string              autosave_dir_;
     bool                     autosave_enabled_ = false;
     bool                     close_confirmed_  = false;
+    bool                     document_enabled_ = true;
     bool                     recovery_checked_ = false;
     std::vector<std::string> recovery_files_;
 

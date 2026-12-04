@@ -273,8 +273,10 @@ bool BagSeriesLoader::run_job(const Job& job, std::vector<BagSeriesResult>& resu
         }
 
         TopicWork& tw = it->second;
-        if (std::find(tw.decodable.begin(), tw.decodable.end(), res.request.field_path)
-            == tw.decodable.end())
+
+        // "position[3]" is an element of the numeric field "position".
+        const std::string plain_path = strip_field_path_indices(res.request.field_path);
+        if (std::find(tw.decodable.begin(), tw.decodable.end(), plain_path) == tw.decodable.end())
         {
             res.error = "field '" + res.request.field_path + "' is not a numeric field of '"
                         + res.request.topic + "'";

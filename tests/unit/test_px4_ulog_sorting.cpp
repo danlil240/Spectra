@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "px4_plot_manager.hpp"
+#include "ui/theme/theme.hpp"
 #include "ui/ulog_file_panel.hpp"
 #include "ulog_reader.hpp"
 
@@ -199,10 +200,15 @@ class Px4UlogSortingTest : public ::testing::Test
         ASSERT_TRUE(fs::exists(fixture_path())) << fixture_path();
         ASSERT_TRUE(reader_.open(fixture_path())) << reader_.last_error();
         plot_mgr_.load_ulog(reader_);
+        // The panel reads its colours from the theme, as it does in the app.
+        spectra::ui::ThemeManager::set_current(&theme_);
     }
 
-    ULogReader     reader_;
-    Px4PlotManager plot_mgr_;
+    void TearDown() override { spectra::ui::ThemeManager::set_current(nullptr); }
+
+    spectra::ui::ThemeManager theme_;
+    ULogReader                reader_;
+    Px4PlotManager            plot_mgr_;
 };
 
 }   // namespace
@@ -237,7 +243,14 @@ TEST_F(Px4UlogSortingTest, TopicTreeOrder)
     EXPECT_EQ(plot_mgr_.available_topics(),
               (std::vector<std::string>{"battery_status", "sensor_combined", "vehicle_attitude"}));
     EXPECT_EQ(plot_mgr_.topic_fields("vehicle_attitude"),
-              (std::vector<std::string>{"q[0]", "q[1]", "q[2]", "q[3]"}));
+              (std::vector<std::string>{"q[0]",
+                                        "q[1]",
+                                        "q[2]",
+                                        "q[3]",
+                                        // Computed from q; listed after the logged fields.
+                                        "roll_deg",
+                                        "pitch_deg",
+                                        "yaw_deg"}));
     EXPECT_EQ(plot_mgr_.topic_fields("sensor_combined"),
               (std::vector<std::string>{"gyro_rad[0]", "gyro_rad[1]", "gyro_rad[2]"}));
 }

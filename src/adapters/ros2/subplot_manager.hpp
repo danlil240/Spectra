@@ -59,6 +59,7 @@
 #include <spectra/plot_style.hpp>
 #include <spectra/series.hpp>
 
+#include "expression_series.hpp"
 #include "generic_subscriber.hpp"
 #include "axis_mode.hpp"
 #include "message_introspector.hpp"
@@ -126,7 +127,44 @@ class SeriesTransform
 std::string scale_offset_suffix(double scale, double offset);
 
 // ---------------------------------------------------------------------------
-// SeriesEntry — one (topic, field) subscription within a subplot slot.
+// ExpressionRuntime — what a computed series needs besides its LineSeries:
+// the compiled expression and, per topic it reads, a subscription whose ring
+// buffers SubplotManager::poll() drains on the UI thread (the expression is
+// never evaluated on the executor thread).
+// ---------------------------------------------------------------------------
+
+struct ExpressionRuntime
+{
+    ExpressionSeries             series;
+    std::vector<ExpressionInput> inputs;   // by variable index
+    std::string                  label;    // chosen when the expression was applied; may be empty
+
+    // One subscription per (topic, type); each input of the expression has one
+    // extractor on it.
+    struct Source
+    {
+        std::string                        topic;
+        std::string                        type_name;
+        std::unique_ptr<GenericSubscriber> subscriber;
+        std::vector<size_t>                input_index;    // variable indexes read from it
+        std::vector<int>                   extractor_id;   // parallel to input_index
+    };
+    std::vector<Source>      sources;
+    std::vector<FieldSample> drain;
+
+    // Bag mode: the whole loaded series of each input, kept until all arrived.
+    struct BagInput
+    {
+        std::vector<double> t;
+        std::vector<double> v;
+        bool                loaded{false};
+    };
+    std::vector<BagInput> bag;
+};
+
+// ---------------------------------------------------------------------------
+// SeriesEntry — one (topic, field) subscription within a subplot slot, or one
+// computed (expression) series.
 // ---------------------------------------------------------------------------
 
 struct SeriesEntry
@@ -134,6 +172,16 @@ struct SeriesEntry
     std::string topic;
     std::string field_path;
     std::string type_name;
+
+    // Set for a computed series.  Then `topic` is empty and `field_path` is a
+    // key that identifies the series within its plot, not a field.
+    std::unique_ptr<ExpressionRuntime> expression;
+
+    bool is_expression() const { return expression != nullptr; }
+
+    // The label a series has before the user renames it: the expression (or the
+    // label given when it was applied), or "topic::field".
+    std::string default_label() const;
 
     // Shared with the executor-thread callback of this series.
     std::shared_ptr<SeriesTransform> transform{std::make_shared<SeriesTransform>()};
@@ -281,6 +329,9 @@ class SubplotManager
     // destroyed (e.g. spectra-ros window close) before ~SubplotManager().
     void detach_external_figure();
 
+    // Turn off the figure's own in-axes legend: each plot's header lists its series instead.
+    void hide_figure_legend();
+
     // Is slot active (has at least one subscription)?
     bool has_plot(int slot) const;
 
@@ -323,6 +374,40 @@ class SubplotManager
     // out of range, is a custom-axis plot, already shows the field, or the
     // series is the custom-axis series of its own plot.
     bool move_series(int from_slot, int series_idx, int to_slot);
+
+    // -----------------------------------------------------------------
+    // Expression series
+    //
+    // A computed series is an ordinary series of a plot: it is listed by
+    // slot_series(), looks, renames, moves and removes like the others.  It is
+    // evaluated on the UI thread in poll(), one point per message of its first
+    // variable (see expression_series.hpp).  A plot may hold only expression
+    // series.
+    // -----------------------------------------------------------------
+
+    // Add the series.  `inputs` binds every variable of the expression to a
+    // (topic, field); extras are ignored.  Returns the series index in the plot
+    // (the slot_series() index), or -1 with `error` filled in.  `label` empty =
+    // the expression text.
+    int add_expression_series(int                                 slot,
+                              const std::string&                  expression,
+                              const std::string&                  label,
+                              const std::vector<ExpressionInput>& inputs,
+                              std::string*                        error = nullptr);
+
+    // A computed series, for the session and the UI.
+    struct ExpressionSeriesInfo
+    {
+        int                              slot{-1};
+        int                              series_index{-1};
+        std::string                      expression;
+        std::string                      label;   // given at apply time; may be empty
+        std::vector<ExpressionInput>     inputs;
+        const SeriesEntry*               entry{nullptr};
+        spectra::LineSeries*             line{nullptr};
+        std::shared_ptr<SeriesTransform> transform;
+    };
+    std::vector<ExpressionSeriesInfo> expression_series() const;
 
     // Returns whether a slot can be switched into custom-axis mode.
     bool slot_supports_custom_axes(int slot, std::string* reason_out = nullptr) const;
@@ -675,6 +760,22 @@ class SubplotManager
     // Start the live subscription of an extra series (shared with the primary
     // one when topic and type match).  Returns false when it could not start.
     bool start_live_extra(SlotEntry& se, SeriesEntry& entry, size_t buffer_depth);
+
+    // Expression series: subscribe to the topics its variables read (nothing
+    // in bag mode), stop them, drain them into the series (poll()), and take
+    // the loaded bag series of its inputs (apply_bag_series()).
+    bool start_expression_inputs(SlotEntry&   se,
+                                 SeriesEntry& entry,
+                                 size_t       buffer_depth,
+                                 std::string* error);
+    void stop_expression_inputs(SeriesEntry& entry);
+    bool poll_expression(SlotEntry& se, SeriesEntry& entry);
+    bool fill_expression_from_bag(SeriesEntry& entry);
+    void reset_expression(SeriesEntry& entry);
+    void notify_bag_expression(const SlotEntry& se, SeriesEntry& entry);
+
+    // Take a LineSeries out of a slot's axes.
+    void remove_line_series(SlotEntry& se, spectra::LineSeries* line);
 
     // Stop and drop every live subscription of a slot (primary and extra).
     void stop_live_subscriptions(SlotEntry& se);

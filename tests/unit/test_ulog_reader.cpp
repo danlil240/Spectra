@@ -436,6 +436,33 @@ TEST(ULogReaderTest, InfoMultipleContinued)
     std::remove(path.c_str());
 }
 
+TEST(ULogReaderTest, StartTimeIgnoresSamplesStampedBeforeLoggingStarted)
+{
+    // The builder's header says logging started at 1000 us.  A latched topic
+    // logged with its old publication time (200 us) must not move the start.
+    ULogBuilder builder;
+    builder.add_format("latched:uint64_t timestamp;float x");
+    builder.add_format("dummy:uint64_t timestamp;float x");
+    builder.add_subscription(0, 1, "latched");
+    builder.add_subscription(0, 2, "dummy");
+
+    float x = 1.0f;
+    builder.add_data(1, 200, reinterpret_cast<const uint8_t*>(&x), sizeof(float));
+    builder.add_data(2, 2000, reinterpret_cast<const uint8_t*>(&x), sizeof(float));
+    builder.add_data(2, 5000, reinterpret_cast<const uint8_t*>(&x), sizeof(float));
+
+    std::string path = builder.write_to_file(temp_ulog_path("stale_start"));
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(path));
+
+    EXPECT_EQ(reader.metadata().start_time_us, 1000u);
+    EXPECT_EQ(reader.metadata().end_time_us, 5000u);
+    EXPECT_EQ(reader.metadata().duration_us, 4000u);
+
+    std::remove(path.c_str());
+}
+
 TEST(ULogReaderTest, MetadataDuration)
 {
     ULogBuilder builder;

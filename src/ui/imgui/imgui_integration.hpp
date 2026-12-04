@@ -118,6 +118,8 @@ class ImGuiIntegration
         std::function<std::string()> tooltip;
         // Non-empty: a cascading submenu ("Export ▸") that opens on hover.
         std::vector<MenuItem> children;
+        // A small caption above a group of rows (the label is its text); not clickable.
+        bool heading = false;
         MenuItem(const std::string& l, std::function<void()> cb = nullptr) : label(l), callback(cb)
         {
         }
@@ -569,6 +571,22 @@ class ImGuiIntegration
         return canvas_visible_ || axes_context_menu_enabled_;
     }
     void set_axes_context_menu_enabled(bool v) { axes_context_menu_enabled_ = v; }
+    // Right-click on a line, or on its legend entry, adds Hide/Show, Rename and Remove for that
+    // series to the top of the axes menu, whatever the tool mode.  `accepts` says which series
+    // the menu may act on (null: every series); the others get the plain axes menu.  Off by
+    // default: the menu then offers series actions only for a selected series.
+    void set_series_context_menu(std::function<bool(const Series*)> accepts = {})
+    {
+        series_context_menu_enabled_ = true;
+        series_context_accepts_      = std::move(accepts);
+    }
+
+    // One more entry of that series menu.  `run` is called at the start of a later frame, with
+    // a series that may be gone by then: check it before use.
+    void add_series_context_action(std::string label, std::function<void(const Series*)> run)
+    {
+        series_context_actions_.push_back({std::move(label), std::move(run)});
+    }
 
     // When true, Vulkan figure rendering (axes, series, gridlines) proceeds
     // even if the ImGui canvas overlay is hidden.  This lets adapter shells
@@ -750,6 +768,7 @@ class ImGuiIntegration
     void draw_split_view_splitters();
     void draw_pane_tab_headers();
     void draw_axes_context_menu(Figure& figure);
+    void draw_series_rename_popup(Figure& figure);
     void draw_axis_link_indicators(Figure& figure);
     void draw_timeline_panel();
     void draw_curve_editor_panel();
@@ -1002,6 +1021,22 @@ class ImGuiIntegration
     float     context_menu_press_x_      = 0.0f;
     float     context_menu_press_y_      = 0.0f;
     // bool context_menu_open_ = false;  // Currently unused
+
+    // Series under the right-click (see set_series_context_menu) and its rename popup.
+    bool                               series_context_menu_enabled_ = false;
+    std::function<bool(const Series*)> series_context_accepts_;
+    Series*                            context_menu_series_ = nullptr;
+    struct SeriesContextAction
+    {
+        std::string                        label;
+        std::function<void(const Series*)> run;
+    };
+    std::vector<SeriesContextAction> series_context_actions_;
+    int                              pending_series_action_        = -1;
+    const Series*                    pending_series_action_target_ = nullptr;
+    Series*                          rename_series_                = nullptr;
+    bool                             rename_requested_             = false;
+    char                             rename_buf_[256]              = {};
 
     // Per-pane tab drag state
     struct PaneTabDragState

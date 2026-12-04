@@ -47,15 +47,15 @@ std::string BagPlaybackPanel::format_time(double sec)
     if (sec < 0.0)
         sec = 0.0;
 
-    const int total_s = static_cast<int>(sec);
-    const int h       = total_s / 3600;
-    const int m       = (total_s % 3600) / 60;
-    const int s       = total_s % 60;
-    const int ds      = static_cast<int>(std::lround((sec - std::floor(sec)) * 10.0)) % 10;
-
+    // Round first so 59.995 s reads 1:00.0, not 0:59.0.
+    const long long tenths  = std::llround(sec * 10.0);
+    const long long total_s = (tenths + 5) / 10;   // whole seconds, rounded, for h:mm:ss
+    const long long h       = total_s / 3600;
     if (h > 0)
-        return std::format("{}:{:02}:{:02}", h, m, s);
-    return std::format("{}:{:02}.{}", m, s, ds);
+        return std::format("{}:{:02}:{:02}", h, (total_s % 3600) / 60, total_s % 60);
+
+    const long long whole_s = tenths / 10;
+    return std::format("{}:{:02}.{}", whole_s / 60, whole_s % 60, tenths % 10);
 }
 
 std::string BagPlaybackPanel::rate_label(double rate)

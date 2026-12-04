@@ -8,6 +8,7 @@
 //   - Convergence detected when max velocity < CONVERGENCE_THRESHOLD
 
 #include "ui/node_graph_panel.hpp"
+#include "ui/floating_window_placement.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1058,7 +1059,9 @@ void NodeGraphPanel::draw(bool* p_open)
     }
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!ImGui::Begin(win_title.c_str(), p_open, flags))
+    const bool       window_open = ImGui::Begin(win_title.c_str(), p_open, flags);
+    place_new_floating_window(ImVec2(900.0f, 640.0f));
+    if (!window_open)
     {
         ImGui::End();
         return;

@@ -138,6 +138,10 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <h3>Mixed mode — log + live</h3>
           <pre><code># Open a reference log and connect live for comparison
 ./build/spectra-px4 --ulog reference.ulg --connect</code></pre>
+
+          <h3>CSV export without a window</h3>
+          <pre><code># Logged fields and derived signals, on a uniform 50 Hz grid
+./build/spectra-px4 --export-csv out.csv     --topics vehicle_attitude.roll_deg vehicle_local_position.speed_h     --resample 50 flight.ulg</code></pre>
         </div>
       </section>
 
@@ -160,6 +164,14 @@ cmake --build build --target spectra-px4 -j$(nproc)
               <p>Flight-review-style plots generated when a log is opened, for
               the topics the log contains (attitude, battery, motor outputs,
               airspeed and others).</p>
+            </article>
+            <article class="card">
+              <h3>Analysis Plots</h3>
+              <p>Derived signals (Euler angles, tracking errors, speed) sit next
+              to the logged fields. <em>Plots &gt; Add Formula</em> plots an
+              expression, <em>Add Trajectory (XY)</em> the flown track, and
+              <em>Show Spectrum</em> in a series' right-click menu its power
+              spectral density.</p>
             </article>
             <article class="card">
               <h3>Standard Spectra UI</h3>

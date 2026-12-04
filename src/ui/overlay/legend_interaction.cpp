@@ -617,7 +617,19 @@ bool LegendInteraction::draw_entry_row(Series&         s,
     auto               text_w = [&](const std::string& t, FontSize)
     { return style.font->CalcTextSizeA(style.font_size, FLT_MAX, 0.0f, t.c_str()).x; };
     const FittedText label =
-        fit_text_to_width(full, style.label_w, FontSize::Label, FontSize::Label, text_w, "...");
+        elide_middle_
+            ? to_fitted_text(fit_label_middle(
+                  full,
+                  style.label_w,
+                  LabelFont::Label,
+                  [&](const std::string& t, LabelFont) { return text_w(t, FontSize::Label); },
+                  "..."))
+            : fit_text_to_width(full,
+                                style.label_w,
+                                FontSize::Label,
+                                FontSize::Label,
+                                text_w,
+                                "...");
     dl->AddText(style.font,
                 style.font_size,
                 ImVec2(label_x, label_y),
@@ -662,6 +674,8 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         }
         if (hovered)
             hovered_this_frame_ = &s;
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && drawing_axes_)
+            context_request_ = ContextRequest{&s, drawing_axes_};
         if (hovered)
         {
             dl->AddRectFilled(

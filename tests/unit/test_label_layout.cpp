@@ -437,4 +437,67 @@ TEST(LabelLayoutSvg, TitleShrinksSmoothlyBetweenTiers)
     EXPECT_GE(intermediate, 3);
 }
 
+// ─── Middle ellipsis ────────────────────────────────────────────────────────
+
+namespace
+{
+// Every codepoint is 8 px wide.
+float fixed_width(const std::string& s, LabelFont)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < s.size();)
+    {
+        uint32_t cp = 0;
+        i += TextRenderer::decode_utf8(s, i, cp);
+        ++n;
+    }
+    return static_cast<float>(n) * 8.0f;
+}
+}   // namespace
+
+TEST(FitLabelMiddle, TextThatFitsIsUnchanged)
+{
+    const FittedLabel r = fit_label_middle("battery", 56.0f, LabelFont::Label, fixed_width);
+    EXPECT_EQ(r.text, "battery");
+    EXPECT_FALSE(r.truncated);
+}
+
+TEST(FitLabelMiddle, KeepsTheStartAndTheLongerEndOfTheName)
+{
+    const std::string name = "battery_status.voltage_v";   // 24 codepoints
+    // 15 codepoints fit: ellipsis (3) + 12 kept = 4 head + 8 tail.
+    const FittedLabel r = fit_label_middle(name, 15 * 8.0f, LabelFont::Label, fixed_width);
+    EXPECT_TRUE(r.truncated);
+    EXPECT_EQ(r.text, "batt...oltage_v");
+    EXPECT_LE(fixed_width(r.text, LabelFont::Label), 15 * 8.0f);
+    // One more codepoint of room keeps one more codepoint of the name.
+    const FittedLabel wider = fit_label_middle(name, 16 * 8.0f, LabelFont::Label, fixed_width);
+    EXPECT_EQ(wider.text.size(), r.text.size() + 1);
+    EXPECT_EQ(wider.text.substr(wider.text.size() - 7), "ltage_v");
+}
+
+TEST(FitLabelMiddle, NeverCutsInsideAMultiByteCharacter)
+{
+    const std::string name = "hÃ©licoptÃ¨re_altitude_sÃ©rie";
+    const FittedLabel r    = fit_label_middle(name, 12 * 8.0f, LabelFont::Label, fixed_width);
+    EXPECT_TRUE(r.truncated);
+    size_t cps = 0;
+    for (size_t i = 0; i < r.text.size();)
+    {
+        // Every character starts on a lead byte, never on a continuation byte.
+        EXPECT_NE(static_cast<uint8_t>(r.text[i]) & 0xC0, 0x80);
+        uint32_t cp = 0;
+        i += TextRenderer::decode_utf8(r.text, i, cp);
+        ++cps;
+    }
+    EXPECT_LE(cps, 12u);
+}
+
+TEST(FitLabelMiddle, TinyBudgetGivesTheEllipsisOrNothing)
+{
+    const std::string name = "battery_status.voltage_v";
+    EXPECT_EQ(fit_label_middle(name, 3 * 8.0f, LabelFont::Label, fixed_width).text, "...");
+    EXPECT_TRUE(fit_label_middle(name, 2 * 8.0f, LabelFont::Label, fixed_width).text.empty());
+}
+
 }   // namespace

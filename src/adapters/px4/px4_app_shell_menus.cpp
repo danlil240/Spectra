@@ -17,12 +17,17 @@
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
     #include <algorithm>
     #include <array>
+    #include <cstdio>
     #include <cstdlib>
     #include <filesystem>
+    #include <functional>
     #include <string_view>
+    #include <utility>
+    #include <vector>
 #endif
 
 namespace spectra::adapters::px4
@@ -45,6 +50,9 @@ constexpr const char* kCmdShowEvents      = "px4.plots.show_events";
 constexpr const char* kOpenRecentMenu     = "Open Recent";
 constexpr const char* kApplyPresetMenu    = "Presets";
 constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
+constexpr const char* kFormulaPopup       = "Add Formula";
+constexpr float       kDefaultLeftDockFraction =
+    0.36f;   // share of the window for the ULog / Live panels
 
 std::string file_display_name(const std::string& path)
 {
@@ -263,7 +271,8 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     {
         // Plots > Time Origin: what X = 0 means on the log plots.
         spectra::ui::shell::MenuAction origin_menu;
-        origin_menu.label = "Time Origin";
+        origin_menu.label           = "Time Origin";
+        origin_menu.section_heading = true;
         for (const TimeOrigin origin :
              {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
         {
@@ -297,6 +306,25 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                    const FigurePlots& fp = active_plots();
                    return !fp.groups.empty() || fp.mgr.field_count() > 0;
                }});
+    plots.add({.label    = "Add Formula...",
+               .on_click = [this]() { formula_popup_requested_ = true; },
+               .enabled  = [this]() { return reader_.is_open(); },
+               .tooltip =
+                   [this]()
+               {
+                   return reader_.is_open() ? std::string("Plot an expression of logged fields")
+                                            : std::string("Open a ULog first");
+               }});
+    plots.add({.label    = "Add Trajectory (XY)",
+               .on_click = [this]() { add_trajectory_xy(); },
+               .enabled  = [this]() { return can_add_trajectory_xy(); },
+               .tooltip =
+                   [this]()
+               {
+                   return can_add_trajectory_xy()
+                              ? std::string("Plot North against East from the local position")
+                              : std::string("The log has no vehicle_local_position");
+               }});
     plots.add_separator();
     // Presets are files in the presets folder; the name is typed into a small
     // popup (draw_preset_popup), never chosen in an OS file dialog.
@@ -304,7 +332,7 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                .on_click = [this]() { preset_popup_requested_ = true; },
                .enabled  = [this]()
                { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
-    plots.add({.label = kApplyPresetMenu});
+    plots.add({.label = kApplyPresetMenu, .section_heading = true});
     presets_menu_dirty_ = true;
 
     auto& view = bar.menu("View");
@@ -505,6 +533,52 @@ void Px4AppShell::draw_preset_popup()
     ImGui::EndPopup();
 }
 
+// The formula popup: one expression, an optional label, an error line.  Drawn
+// every frame at the top level, opened by Plots > Add Formula...
+void Px4AppShell::draw_formula_popup()
+{
+    if (formula_popup_requested_)
+    {
+        formula_popup_requested_ = false;
+        formula_name_buf_[0]     = '\0';
+        formula_expr_buf_[0]     = '\0';
+        formula_error_.clear();
+        ImGui::OpenPopup(kFormulaPopup);
+    }
+    if (!ImGui::BeginPopupModal(kFormulaPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(480.0f);
+    const bool entered = ImGui::InputText("Formula",
+                                          formula_expr_buf_,
+                                          sizeof(formula_expr_buf_),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetNextItemWidth(480.0f);
+    ImGui::InputText("Label", formula_name_buf_, sizeof(formula_name_buf_));
+    ImGui::TextColored(muted,
+                       "Fields as topic.field, e.g. vehicle_local_position.vx * 2 + "
+                       "sqrt(vehicle_local_position.vy)");
+    if (!formula_error_.empty())
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           formula_error_.c_str());
+
+    const bool ok = ImGui::Button("OK") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel");
+    if (ok)
+    {
+        if (add_formula(formula_name_buf_, formula_expr_buf_, formula_error_))
+            ImGui::CloseCurrentPopup();
+    }
+    else if (cancel)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void Px4AppShell::run_command(const char* id)
 {
     if (cmd_registry_)
@@ -625,7 +699,13 @@ void Px4AppShell::on_default_layout(unsigned int dockspace_id)
 
     ImGuiID dock_left = 0;
     ImGuiID dock_main = 0;
-    ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Left, 0.30f, &dock_left, &dock_main);
+    // Wide enough for the five tabs of the ULog panel (Topics ... Parameters, Log) to read in
+    // full at the default window size.
+    ImGui::DockBuilderSplitNode(dockspace_id,
+                                ImGuiDir_Left,
+                                kDefaultLeftDockFraction,
+                                &dock_left,
+                                &dock_main);
 
     ImGui::DockBuilderDockWindow("ULog File", dock_left);
     ImGui::DockBuilderDockWindow("PX4 Live", dock_left);
@@ -649,43 +729,81 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
 {
     bar.clear();
 
-    bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
-                     .draw_fn = [this]()
+    // Each status column is a third of the bar: its text is built from whole items that fit
+    // the width the column has, least important dropped first, never cut mid-word.
+    auto column = [](std::function<std::vector<StatusItem>()> make_items)
+    {
+        return [make_items = std::move(make_items)]()
+        {
+            const std::vector<StatusItem> items = make_items();
+            if (items.empty())
+                return;
+            const std::string line = fit_status_line(items,
+                                                     ImGui::GetContentRegionAvail().x,
+                                                     [](const std::string& t)
+                                                     { return ImGui::CalcTextSize(t.c_str()).x; });
+            if (!line.empty())
+                ImGui::TextUnformatted(line.c_str());
+        };
+    };
+
+    bar.add_segment(
+        {.align   = spectra::ui::shell::StatusAlign::Left,
+         .draw_fn = column(
+             [this]()
+             {
+                 std::vector<StatusItem> items;
+                 if (loading())
+                     items.push_back({load_status_text(), 0});
+                 if (reader_.is_open())
+                 {
+                     items.push_back({"ULog: " + file_display_name(reader_.metadata().path), 0});
+                     if (const auto span = px4_log_time_span(reader_))
                      {
-                         bool shown = false;
-                         if (loading())
-                         {
-                             ImGui::TextUnformatted(load_status_text().c_str());
-                             shown = true;
-                         }
+                         char buf[48];
+                         std::snprintf(buf, sizeof(buf), "Duration: %.1f s", span->duration_s());
+                         items.push_back({buf, 1});
+                     }
+                 }
+                 return items;
+             })});
 
-                         if (reader_.is_open())
-                         {
-                             if (shown)
-                                 ImGui::SameLine();
-                             ImGui::Text("ULog: %s | Duration: %.1fs | Topics: %zu | Messages: %zu",
-                                         file_display_name(reader_.metadata().path).c_str(),
-                                         reader_.metadata().duration_sec(),
-                                         reader_.topic_count(),
-                                         reader_.metadata().message_count);
-                             shown = true;
-                         }
+    bar.add_segment(
+        {.align   = spectra::ui::shell::StatusAlign::Center,
+         .draw_fn = column(
+             [this]()
+             {
+                 std::vector<StatusItem> items;
+                 if (reader_.is_open())
+                 {
+                     items.push_back({"Topics: " + std::to_string(reader_.topic_count()), 0});
+                     items.push_back(
+                         {"Messages: " + std::to_string(reader_.metadata().message_count), 1});
+                 }
+                 return items;
+             })});
 
-                         if (bridge_.is_receiving())
-                         {
-                             if (shown)
-                                 ImGui::SameLine();
-                             ImGui::Text("Live: %s:%d (%.0f msg/s)",
-                                         bridge_.host().c_str(),
-                                         bridge_.port(),
-                                         bridge_.message_rate());
-                             shown = true;
-                         }
-
-                         if (shown)
-                             ImGui::SameLine();
-                         ImGui::Text("Fields: %zu", active_plots().mgr.field_count());
-                     }});
+    bar.add_segment(
+        {.align   = spectra::ui::shell::StatusAlign::Right,
+         .draw_fn = column(
+             [this]()
+             {
+                 std::vector<StatusItem> items;
+                 if (bridge_.is_receiving())
+                 {
+                     char buf[96];
+                     std::snprintf(buf,
+                                   sizeof(buf),
+                                   "Live: %s:%d (%.0f msg/s)",
+                                   bridge_.host().c_str(),
+                                   bridge_.port(),
+                                   bridge_.message_rate());
+                     items.push_back({buf, 0});
+                 }
+                 items.push_back(
+                     {"Fields: " + std::to_string(active_plots().mgr.field_count()), 1});
+                 return items;
+             })});
 }
 #endif
 

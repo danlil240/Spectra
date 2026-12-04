@@ -22,8 +22,11 @@
 //   EdgeCases              (6)
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <ctime>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -32,6 +35,7 @@
 #include <gtest/gtest.h>
 
 #include "ros_csv_export.hpp"
+#include "ros_export_controller.hpp"
 #include "ros_plot_manager.hpp"
 
 // Pull in non-ROS headers only (no rclcpp needed for these tests).
@@ -1130,4 +1134,165 @@ TEST(EdgeCases, ColumnCountAlwaysTimestampPlusN)
     EXPECT_EQ(r1.column_count, 4u);
     EXPECT_EQ(r2.column_count, 5u);
     EXPECT_EQ(r3.column_count, 6u);
+}
+
+// ---------------------------------------------------------------------------
+// export_series() — series the caller collected itself (the shell's SubplotManager)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+RosCsvExport::SeriesData make_series(const std::string& name,
+                                     std::vector<float> x,
+                                     std::vector<float> y)
+{
+    RosCsvExport::SeriesData sd;
+    sd.column_name = name;
+    sd.x           = std::move(x);
+    sd.y           = std::move(y);
+    return sd;
+}
+}   // namespace
+
+TEST(ExportSeries, WorksWithoutPlotManager)
+{
+    RosCsvExport exporter;
+    auto         r = exporter.export_series({make_series("a", {1.0f, 2.0f}, {10.0f, 20.0f})});
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.row_count, 2u);
+    EXPECT_EQ(r.column_count, 4u);
+    ASSERT_EQ(r.headers.size(), 4u);
+    EXPECT_EQ(r.headers[3], "a");
+}
+
+TEST(ExportSeries, PlotManagerPathReportsMissingManager)
+{
+    RosCsvExport exporter;
+    auto         r = exporter.export_plot(1);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
+}
+
+TEST(ExportSeries, TimeOriginShiftsTimestampCells)
+{
+    RosCsvExport exporter;
+    exporter.config().time_origin_s = 100.0;
+    auto r                          = exporter.export_series({make_series("a", {1.5f}, {7.0f})});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(r.row_count, 1u);
+    EXPECT_EQ(r.row_data[0][0], "101");
+    EXPECT_NEAR(std::stod(r.row_data[0][2]), 101.5, 1e-6);
+    EXPECT_EQ(r.row_data[0][3], "7.000000000");
+}
+
+TEST(ExportSeries, RowsAreTheUnionOfTimestamps)
+{
+    RosCsvExport exporter;
+    auto         r = exporter.export_series({make_series("a", {1.0f, 2.0f}, {1.0f, 2.0f}),
+                                             make_series("b", {2.0f, 3.0f}, {20.0f, 30.0f})});
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.row_count, 3u);
+    EXPECT_EQ(r.column_count, 5u);
+    EXPECT_EQ(r.row_data[0][4], "");   // b has no sample at t=1
+    EXPECT_EQ(r.row_data[2][3], "");   // a has no sample at t=3
+}
+
+// ---------------------------------------------------------------------------
+// RosExportController — helpers that need no ROS graph
+// ---------------------------------------------------------------------------
+
+TEST(ExportController, MakeExportPathUsesPrefixStampAndExtension)
+{
+    const std::time_t when = 1700000000;
+    const auto path = RosExportController::make_export_path("/tmp/out", "plots", ".csv", when);
+    EXPECT_EQ(path.rfind("/tmp/out/plots_", 0), 0u);
+    EXPECT_EQ(path.substr(path.size() - 4), ".csv");
+    // 8 digits, '_', 6 digits between the prefix and the extension.
+    const std::string stamp = path.substr(std::string("/tmp/out/plots_").size(), 15);
+    ASSERT_EQ(stamp.size(), 15u);
+    EXPECT_EQ(stamp[8], '_');
+    for (std::size_t i = 0; i < stamp.size(); ++i)
+        if (i != 8)
+            EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(stamp[i]))) << stamp;
+}
+
+TEST(ExportController, MakeExportPathKeepsTrailingSlash)
+{
+    const auto path = RosExportController::make_export_path("/tmp/out/", "x", ".tsv", 1700000000);
+    EXPECT_EQ(path.find("//"), std::string::npos);
+}
+
+TEST(ExportController, UniqueColumnNameDisambiguatesRepeats)
+{
+    const auto base = RosCsvExport::make_column_name("/t", "x");
+    EXPECT_EQ(RosExportController::unique_column_name("/t", "x", 1, {}), base);
+    const auto second = RosExportController::unique_column_name("/t", "x", 2, {base});
+    EXPECT_EQ(second, base + " (plot 2)");
+    const auto third = RosExportController::unique_column_name("/t", "x", 2, {base, second});
+    EXPECT_NE(third, second);
+    EXPECT_NE(third, base);
+}
+
+TEST(ExportController, DefaultExportDirIsNeverEmpty)
+{
+    EXPECT_FALSE(RosExportController::default_export_dir().empty());
+}
+
+TEST(ExportController, ExportCsvSeriesWritesFile)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_ros_export_ctl_test";
+    fs::remove_all(dir);
+    const std::string path = (dir / "nested" / "out.csv").string();
+
+    RosExportController ctl;
+    const auto          out = ctl.export_csv_series({make_series("a", {1.0f, 2.0f}, {5.0f, 6.0f}),
+                                                     make_series("b", {1.0f, 2.0f}, {7.0f, 8.0f})},
+                                           path,
+                                           0.0);
+    ASSERT_TRUE(out.ok) << out.error;
+    EXPECT_EQ(out.rows, 2u);
+    EXPECT_EQ(out.series, 2u);
+    EXPECT_EQ(out.columns, 5u);
+
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good());
+    std::string header;
+    std::getline(in, header);
+    EXPECT_EQ(header, "timestamp_sec,timestamp_nsec,wall_clock,a,b");
+    std::string row;
+    ASSERT_TRUE(static_cast<bool>(std::getline(in, row)));
+    EXPECT_NE(row.find("5.000000000,7.000000000"), std::string::npos) << row;
+    fs::remove_all(dir);
+}
+
+TEST(ExportController, ExportCsvSeriesRejectsEmptyInput)
+{
+    RosExportController ctl;
+    EXPECT_FALSE(ctl.export_csv_series({}, "/tmp/never.csv", 0.0).ok);
+    EXPECT_FALSE(ctl.export_csv_series({make_series("a", {1.0f}, {1.0f})}, "", 0.0).ok);
+}
+
+TEST(ExportController, ExportWithoutPlotsFailsCleanly)
+{
+    RosExportController ctl;   // never bound
+    const auto          out = ctl.export_csv("/tmp/never.csv", ExportScope::All);
+    EXPECT_FALSE(out.ok);
+    EXPECT_FALSE(out.error.empty());
+    EXPECT_FALSE(out.message().empty());
+    EXPECT_FALSE(ctl.recording());
+    EXPECT_TRUE(ctl.record_chip_text().empty());
+}
+
+TEST(RosCsvExportHeader, NamesWithTheSeparatorAreQuoted)
+{
+    RosCsvExport::SeriesData sd;
+    sd.column_name = "norm($/a.x, $/a.y)";
+    sd.x           = {1.0f};
+    sd.y           = {2.0f};
+    const RosCsvExport exporter;
+    const auto         result = exporter.export_series({sd});
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_NE(result.to_string().find(",\"norm($/a.x, $/a.y)\""), std::string::npos)
+        << result.to_string();
 }

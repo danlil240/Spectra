@@ -10,11 +10,14 @@
 
     #include <algorithm>
     #include <cassert>
+    #include <cstring>
     #include <format>
     #include <filesystem>
     #include <sstream>
     #include <stdexcept>
 
+    #include <rcutils/allocator.h>
+    #include <rcutils/types/uint8_array.h>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/storage_options.hpp>
 
@@ -33,6 +36,7 @@ BagRecorder::~BagRecorder()
 {
     // Graceful stop on destruction — lock not held here.
     stop();
+    shutdown_writer_thread();
 }
 
 // ---------------------------------------------------------------------------
@@ -87,19 +91,48 @@ bool BagRecorder::reliable_qos() const noexcept
     return reliable_qos_;
 }
 
+void BagRecorder::set_max_queue_messages(std::size_t n) noexcept
+{
+    max_queue_messages_.store(n);
+}
+
+std::size_t BagRecorder::max_queue_messages() const noexcept
+{
+    return max_queue_messages_.load();
+}
+
+void BagRecorder::set_max_queue_bytes(uint64_t bytes) noexcept
+{
+    max_queue_bytes_.store(bytes);
+}
+
+uint64_t BagRecorder::max_queue_bytes() const noexcept
+{
+    return max_queue_bytes_.load();
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
 bool BagRecorder::start(const std::string& bag_path, const std::vector<std::string>& topics)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::lock_guard<std::mutex> life(lifecycle_mutex_);
 
-    if (state_ == RecordingState::Recording)
+    // Checked before the writer thread is touched: the running recording needs it.
     {
-        last_error_ = "BagRecorder::start() called while already recording";
-        return false;
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (state_ == RecordingState::Recording)
+        {
+            last_error_ = "BagRecorder::start() called while already recording";
+            return false;
+        }
     }
+
+    // A writer thread left over from a recording that ended on a write failure.
+    shutdown_writer_thread();
+
+    std::lock_guard<std::mutex> lk(mutex_);
     if (!node_)
     {
         last_error_ = "BagRecorder::start() called with null node";
@@ -119,6 +152,14 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     last_error_.clear();
     topic_type_map_.clear();
     subscriptions_.clear();
+    dropped_.store(0);
+    {
+        std::lock_guard<std::mutex> qlk(queue_mutex_);
+        queue_.clear();
+        queued_bytes_  = 0;
+        writer_stop_   = false;
+        writer_paused_ = false;
+    }
 
     base_path_ = bag_path;
     topics_    = topics;
@@ -145,28 +186,63 @@ bool BagRecorder::start(const std::string& bag_path, const std::vector<std::stri
     split_start_time_ = start_time_;
     state_            = RecordingState::Recording;
 
+    accepting_.store(true);
+    try
+    {
+        writer_thread_ = std::thread([this] { writer_loop(); });
+    }
+    catch (const std::exception& e)
+    {
+        accepting_.store(false);
+        last_error_ = std::string("cannot start the writer thread: ") + e.what();
+        subscriptions_.clear();
+        close_writer();
+        state_ = RecordingState::Idle;
+        return false;
+    }
+
     return true;
 }
 
 void BagRecorder::stop()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::lock_guard<std::mutex> life(lifecycle_mutex_);
 
-    if (state_ == RecordingState::Idle)
     {
-        return;
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (state_ == RecordingState::Idle && !writer_thread_.joinable())
+        {
+            return;
+        }
+        state_ = RecordingState::Stopping;
+
+        // Cancel all subscriptions: no new messages enter the queue.
+        subscriptions_.clear();
     }
+    accepting_.store(false);
 
-    state_ = RecordingState::Stopping;
-
-    // Cancel all subscriptions
-    subscriptions_.clear();
+    // Let the writer thread drain what is queued, then finish.  mutex_ must not be
+    // held here: the writer takes it for every message.
+    shutdown_writer_thread();
 
     // Finalize the current bag file
+    std::lock_guard<std::mutex> lk(mutex_);
     close_writer();
-
     state_ = RecordingState::Idle;
     topic_type_map_.clear();
+}
+
+void BagRecorder::shutdown_writer_thread()
+{
+    {
+        std::lock_guard<std::mutex> qlk(queue_mutex_);
+        writer_stop_ = true;
+    }
+    queue_cv_.notify_all();
+    if (writer_thread_.joinable())
+    {
+        writer_thread_.join();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -234,6 +310,26 @@ std::vector<std::string> BagRecorder::recorded_topics() const
         return {};
     }
     return topics_;
+}
+
+uint64_t BagRecorder::dropped_message_count() const noexcept
+{
+    return dropped_.load();
+}
+
+std::size_t BagRecorder::queued_message_count() const noexcept
+{
+    std::lock_guard<std::mutex> lk(queue_mutex_);
+    return queue_.size();
+}
+
+void BagRecorder::set_writer_paused_for_test(bool paused)
+{
+    {
+        std::lock_guard<std::mutex> lk(queue_mutex_);
+        writer_paused_ = paused;
+    }
+    queue_cv_.notify_all();
 }
 
 // ---------------------------------------------------------------------------
@@ -369,24 +465,121 @@ void BagRecorder::on_message(const std::string& topic_name,
         return;
     }
 
+    // Copy and hand over; the disk write happens on the writer thread.
+    const auto& rcl_buf = msg->get_rcl_serialized_message();
+    enqueue_message(topic_name, node_->now().nanoseconds(), rcl_buf.buffer, rcl_buf.buffer_length);
+}
+
+bool BagRecorder::enqueue_message(const std::string& topic,
+                                  int64_t            stamp_ns,
+                                  const uint8_t*     data,
+                                  std::size_t        size)
+{
+    if (!accepting_.load())
+    {
+        return false;
+    }
+
+    {
+        // Cheap early-out so a flood does not allocate for messages it will drop.
+        std::lock_guard<std::mutex> lk(queue_mutex_);
+        if (queue_.size() >= max_queue_messages_.load()
+            || queued_bytes_ + size > max_queue_bytes_.load())
+        {
+            ++dropped_;
+            return false;
+        }
+    }
+
+    QueuedMessage m;
+    m.topic    = topic;
+    m.stamp_ns = stamp_ns;
+    if (data && size > 0)
+    {
+        m.bytes.assign(data, data + size);
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(queue_mutex_);
+        if (queue_.size() >= max_queue_messages_.load()
+            || queued_bytes_ + size > max_queue_bytes_.load())
+        {
+            ++dropped_;
+            return false;
+        }
+        queued_bytes_ += size;
+        queue_.push_back(std::move(m));
+    }
+    queue_cv_.notify_one();
+    return true;
+}
+
+void BagRecorder::writer_loop()
+{
+    for (;;)
+    {
+        QueuedMessage m;
+        {
+            std::unique_lock<std::mutex> lk(queue_mutex_);
+            queue_cv_.wait(lk,
+                           [this] { return writer_stop_ || (!queue_.empty() && !writer_paused_); });
+            if (queue_.empty())
+            {
+                return;   // stopped and drained
+            }
+            m = std::move(queue_.front());
+            queue_.pop_front();
+            queued_bytes_ -= m.bytes.size();
+        }
+        write_message(m);
+    }
+}
+
+void BagRecorder::write_message(const QueuedMessage& m)
+{
     std::lock_guard<std::mutex> lk(mutex_);
 
-    if (state_ != RecordingState::Recording || !writer_)
+    // Messages queued before a stop() are still written (state_ is Stopping then).
+    if (!writer_ || state_ == RecordingState::Idle)
     {
+        ++dropped_;
         return;
     }
 
-    // Build rosbag2 message
     auto bag_msg        = std::make_shared<rosbag2_storage::SerializedBagMessage>();
-    bag_msg->topic_name = topic_name;
-    bag_compat::set_bag_message_timestamp(*bag_msg, node_->now().nanoseconds());
+    bag_msg->topic_name = m.topic;
+    bag_compat::set_bag_message_timestamp(*bag_msg, m.stamp_ns);
 
-    // Copy serialized buffer
-    const auto& rcl_buf       = msg->get_rcl_serialized_message();
-    bag_msg->serialized_data  = std::make_shared<rcutils_uint8_array_t>();
-    *bag_msg->serialized_data = rcl_buf;
+    // The bag message owns its own buffer (rcutils array freed with the message).
+    auto* arr = new rcutils_uint8_array_t(rcutils_get_zero_initialized_uint8_array());
+    bag_msg->serialized_data =
+        std::shared_ptr<rcutils_uint8_array_t>(arr,
+                                               [](rcutils_uint8_array_t* a)
+                                               {
+                                                   if (a)
+                                                   {
+                                                       rcutils_uint8_array_fini(a);
+                                                       delete a;
+                                                   }
+                                               });
+    auto allocator = rcutils_get_default_allocator();
+    if (rcutils_uint8_array_init(arr, m.bytes.size(), &allocator) != RCUTILS_RET_OK)
+    {
+        last_error_ = "write error: out of memory";
+        ++dropped_;
+        if (error_cb_)
+        {
+            error_cb_(last_error_);
+        }
+        return;
+    }
+    if (!m.bytes.empty())
+    {
+        std::memcpy(arr->buffer, m.bytes.data(), m.bytes.size());
+    }
+    arr->buffer_length = m.bytes.size();
 
-    const uint64_t msg_bytes = rcl_buf.buffer_length;
+    const uint64_t msg_bytes = m.bytes.size();
 
     try
     {
@@ -395,6 +588,7 @@ void BagRecorder::on_message(const std::string& topic_name,
     catch (const std::exception& e)
     {
         last_error_ = std::string("write error: ") + e.what();
+        ++dropped_;
         if (error_cb_)
         {
             error_cb_(last_error_);
@@ -467,8 +661,10 @@ void BagRecorder::do_split()
     current_path_ = new_path;
     if (!open_writer(current_path_, sid))
     {
-        // Error already set by open_writer; stop recording
+        // Error already set by open_writer; stop recording.  The writer thread
+        // stays up (dropping what is queued) until stop() or start() joins it.
         state_ = RecordingState::Idle;
+        accepting_.store(false);
         subscriptions_.clear();
         return;
     }

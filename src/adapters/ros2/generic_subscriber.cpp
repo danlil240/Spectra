@@ -6,6 +6,7 @@
 // message is processed; atomic head/tail indices guarantee correct ordering.
 
 #include "generic_subscriber.hpp"
+#include "typesupport_compat.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -386,11 +387,11 @@ bool GenericSubscriber::resolve_message_resources()
     {
         intro_lib_ =
             rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_introspection_cpp");
-        intro_ts_ = rclcpp::get_typesupport_handle(type_name_,
-                                                   "rosidl_typesupport_introspection_cpp",
-                                                   *intro_lib_);
+        intro_ts_ = detail::get_message_ts_handle(type_name_,
+                                                  "rosidl_typesupport_introspection_cpp",
+                                                  *intro_lib_);
         cpp_lib_  = rclcpp::get_typesupport_library(type_name_, "rosidl_typesupport_cpp");
-        cpp_ts_   = rclcpp::get_typesupport_handle(type_name_, "rosidl_typesupport_cpp", *cpp_lib_);
+        cpp_ts_   = detail::get_message_ts_handle(type_name_, "rosidl_typesupport_cpp", *cpp_lib_);
     }
     catch (const std::exception&)
     {

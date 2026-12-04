@@ -44,6 +44,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros` builds on ROS 2 Lyrical (Ubuntu 26.04, GCC 15).
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

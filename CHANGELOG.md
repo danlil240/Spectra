@@ -13,6 +13,8 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- `spectra-ros`: the Image display shows the full picture at full resolution, and reads `bgra8`, `mono16`, `32FC1`, `yuv422` / `uyvy`, `yuv422_yuy2` / `yuyv`, 8-bit Bayer and `8UC1` / `8UC3` / `8UC4` images as well as `sensor_msgs/CompressedImage` (JPEG and PNG). Depth images are scaled to their range of valid values.
+- `spectra-ros`: the Marker display draws `CUBE_LIST`, `SPHERE_LIST` and `TRIANGLE_LIST` markers and per-point colours of points and lines. Line widths and point sizes of markers are in metres.
 - `spectra-ros`: the Expression Editor plots what you type ("fx" in the plot toolbar). An expression over topic fields, for example `norm($/imu.linear_acceleration.x, $/imu.linear_acceleration.y)`, becomes a series of the plot you choose: one point per message of its first variable, the others held at their latest value. With a bag open it covers the whole bag. New functions: `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion (radians). Expressions are saved with the session.
 - `spectra-ros`: array elements can be plotted: `/joint_states:position[3]`, `pose.covariance[35]` and `points[2].x` work in the field tree, `--topics`, bags, expressions and `spectra-ros-analyze`. An element a message does not have gives no sample.
 - `spectra-ros`: the Service Caller really calls services (ROS 2 Jazzy or later). Calls run in the background with a timeout, and the history shows request, response and duration. On Humble the Call button stays disabled and says why.
@@ -32,6 +34,8 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-ros`: the 3D view uploads a point cloud, scan, path, marker list or map once per message instead of once per frame; a moving transform changes only a matrix, and a hidden 3D view costs nothing. Thousands of markers are drawn in a few batches, and transparent ones are blended after everything opaque.
+- `spectra-ros`: 3D displays place a message with the transform at its time stamp and keep that pose, so a latched map or path stays when the TF history has moved on. When TF has nothing at the stamp, the nearest transform is used and the display says how far off it is. Changing the fixed frame keeps subscriptions and received data.
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
@@ -44,6 +48,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: several point clouds, scans or paths in one 3D view were all drawn with the geometry of the last one.
+- `spectra-ros`: an occupancy grid is placed by the pose of its lower left corner, as the message defines it, with row 0 at the bottom.
+- `spectra-ros`: TF frame names and text markers show in the 3D view when no plot is on screen.
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

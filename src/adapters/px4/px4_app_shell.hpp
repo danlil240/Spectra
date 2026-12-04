@@ -6,6 +6,8 @@
 // Supports both offline ULog analysis and real-time MAVLink inspection.
 
 #include "px4_bridge.hpp"
+#include "px4_csv_export.hpp"
+#include "px4_plot_kinds.hpp"
 #include "px4_plot_manager.hpp"
 #include "px4_recent_files.hpp"
 #include "px4_timeline.hpp"
@@ -87,6 +89,11 @@ struct Px4AppConfig
     // Prefix of the labels of comparison-log series, so two flights can be
     // told apart on one axes.
     std::string comparison_label_prefix{"B: "};
+
+    // --export-csv OUT: write the fields of `export_csv` from `ulog_file` to
+    // OUT and exit without opening a window.  Empty means the normal app.
+    std::string         export_csv_path;
+    Px4CsvExportOptions export_csv;
 };
 
 Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
@@ -178,6 +185,29 @@ struct SubplotGroup
     std::string                ylabel_right;   // label of the twin Y axis (right_axis fields)
     std::vector<AutoPlotField> fields;
 
+    // What the subplot shows (see px4_plot_kinds.hpp).  Spectrum and Trajectory groups
+    // draw data derived from `fields`; they take no part in the shared time axis, the time
+    // origin, the flight-mode bands or the event markers.
+    SubplotKind kind{SubplotKind::Time};
+    // X axis label of a Trajectory group; empty = "East [m]".  Unused by the other kinds.
+    std::string xlabel;
+
+    // The lines of a Spectrum / Trajectory group, computed when the group is built or its
+    // fields change (not every frame), and the series that show them.
+    struct DerivedLine
+    {
+        std::string         label;
+        std::vector<double> x;
+        std::vector<float>  y;
+    };
+    std::vector<DerivedLine>            derived;
+    std::vector<const spectra::Series*> derived_series;
+    const spectra::Axes*                derived_axes{nullptr};
+    bool                                derived_dirty{true};
+    // Trajectory: the box of the track, and the limits last set to show it to scale.
+    spectra::AxisLimits track_x{}, track_y{};
+    spectra::AxisLimits scaled_x{}, scaled_y{};
+
     // Title / labels / grid are applied when the group is created or its field
     // list changes (style_dirty), not every frame, so edits made to the axes
     // afterwards survive.
@@ -228,6 +258,27 @@ class Px4AppShell
     bool drop_field(const Px4FieldDragPayload& payload,
                     spectra::Figure*           figure     = nullptr,
                     int                        axes_index = -1);
+
+    // Plots a user formula over the open log in a new subplot of the active
+    // figure.  `expression` combines logged fields written topic.field with
+    // arithmetic and the evaluator's functions (see px4_derived.hpp); `label`
+    // names the series (the expression when empty).  False with `error` set
+    // when nothing was added.
+    bool add_formula(const std::string& label, const std::string& expression, std::string& error);
+
+    // Adds a Spectrum subplot (Welch PSD in dB against frequency) for the plotted field that
+    // `s` shows, titled "<label> spectrum".  False (with a toast) when `s` is not a plotted
+    // log field or has too few samples.  Live (MAVLink) fields are not supported.
+    bool show_spectrum_for_series(const spectra::Series* s);
+    // Same, for a field with samples (as held by a group).
+    bool add_spectrum(const AutoPlotField& field);
+
+    // Adds a Trajectory subplot of the local position (East on X, North on Y), with the
+    // setpoint track when the log has vehicle_local_position_setpoint.  False when the log
+    // has no vehicle_local_position.
+    bool add_trajectory_xy();
+    // True when the open log holds vehicle_local_position (enables the menu entry).
+    bool can_add_trajectory_xy() const;
 
     // True for a series the shell created for a plotted field (any figure); false for
     // timeline bands and event lines and for series it did not create.  The series
@@ -516,12 +567,15 @@ class Px4AppShell
     // feeds them.
     struct FigurePlots
     {
-        spectra::FigureId                   id{spectra::INVALID_FIGURE_ID};
-        spectra::Figure*                    figure{nullptr};
-        bool                                primary{false};   // the canvas figure
-        Px4PlotManager                      mgr;
-        std::vector<SubplotGroup>           groups;
-        std::vector<OwnedSeries>            owned;
+        spectra::FigureId         id{spectra::INVALID_FIGURE_ID};
+        spectra::Figure*          figure{nullptr};
+        bool                      primary{false};   // the canvas figure
+        Px4PlotManager            mgr;
+        std::vector<SubplotGroup> groups;
+        std::vector<OwnedSeries>  owned;
+        // Spectrum / trajectory lines on the figure.  Kept here as well as in their group: a
+        // preset replaces the groups, and the lines of the old ones must still be removed.
+        std::vector<const spectra::Series*> derived_drawn;
         bool                                placeholder_styled{false};
         std::optional<spectra::LinkGroupId> link_group;   // X link of the auto-plot axes
         uint64_t                            last_revision{static_cast<uint64_t>(-1)};
@@ -615,6 +669,13 @@ class Px4AppShell
     void apply_timeline(FigurePlots& fp);
     // The X axis label of a subplot group under the current time origin.
     std::string x_label_for(const SubplotGroup& group) const;
+    // Y axis label of a subplot group (a Spectrum group defaults to "PSD [dB]").
+    static std::string y_label_for(const SubplotGroup& group);
+    // Builds the lines of a Spectrum / Trajectory group from its fields.
+    void compute_derived(SubplotGroup& group);
+    // Draws a Spectrum / Trajectory group on `ax` (recomputed when `rebuild` or when the
+    // group is new on this axes).
+    void sync_derived_group(FigurePlots& fp, SubplotGroup& group, spectra::Axes& ax, bool rebuild);
     // Re-evaluates the origin against the log that just loaded.
     void   refresh_time_origin();
     size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;
@@ -640,6 +701,7 @@ class Px4AppShell
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
+    void        draw_formula_popup();
 
     void draw_ulog_file(bool* p_open = nullptr);
     void draw_live_connection(bool* p_open = nullptr);
@@ -717,6 +779,10 @@ class Px4AppShell
     bool                                     presets_menu_dirty_{true};
     bool                                     preset_popup_requested_{false};
     char                                     preset_name_buf_[64]{};
+    bool                                     formula_popup_requested_{false};
+    char                                     formula_name_buf_[64]{};
+    char                                     formula_expr_buf_[256]{};
+    std::string                              formula_error_;
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

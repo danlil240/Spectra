@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <span>
 
 namespace spectra::adapters::ros2
 {
@@ -27,6 +28,8 @@ enum class NodeKind
     UnaryMinus,   // -expr
     Function1,    // f(arg)
     Function2,    // f(arg, arg)
+    FunctionN,    // f(arg, ...) — norm and the quaternion angles
+    Stateful,     // deriv / integ / lowpass: remember earlier samples
 };
 
 enum class BinOpKind
@@ -58,6 +61,28 @@ enum class Func2Kind
 {
     Atan2
 };
+enum class FuncNKind
+{
+    Norm,    // norm(a, b, ...)           Euclidean length
+    Roll,    // roll(qx, qy, qz, qw)      radians
+    Pitch,   // pitch(qx, qy, qz, qw)     radians
+    Yaw,     // yaw(qx, qy, qz, qw)       radians
+};
+enum class StatefulKind
+{
+    Deriv,     // deriv(x)             per second, from the sample times
+    Integ,     // integ(x)             trapezoid rule, starts at 0
+    Lowpass,   // lowpass(x, cutoff)   first order, cutoff in Hz
+};
+
+// What a stateful node remembers about the previous sample.
+struct NodeState
+{
+    bool   has_prev{false};
+    double t{0.0};
+    double x{0.0};
+    double y{0.0};   // output (integ: the running sum)
+};
 
 struct ExpressionEngine::AstNode
 {
@@ -69,16 +94,35 @@ struct ExpressionEngine::AstNode
     // Variable / Constant name
     std::string name;
 
+    // Variable: position in ExpressionEngine::variables() (set after parsing).
+    int var_index{-1};
+
     // BinOp
     BinOpKind binop{BinOpKind::Add};
 
     // Function
-    Func1Kind func1{Func1Kind::Sqrt};
-    Func2Kind func2{Func2Kind::Atan2};
+    Func1Kind    func1{Func1Kind::Sqrt};
+    Func2Kind    func2{Func2Kind::Atan2};
+    FuncNKind    funcn{FuncNKind::Norm};
+    StatefulKind stateful{StatefulKind::Deriv};
 
     // Children
     std::unique_ptr<AstNode> left;
     std::unique_ptr<AstNode> right;
+
+    // FunctionN / Stateful: every argument (left/right unused).
+    std::vector<std::unique_ptr<AstNode>> args;
+
+    // Stateful: history.  Evaluation is const, the history is not.
+    mutable NodeState state;
+};
+
+// Values one evaluation reads.
+struct ExpressionEngine::EvalContext
+{
+    const double* values{nullptr};   // by variables() index
+    size_t        count{0};
+    double        t{0.0};   // time of the sample, seconds
 };
 
 // ---------------------------------------------------------------------------
@@ -354,7 +398,8 @@ CompileResult ExpressionEngine::compile(const std::string& expression)
             vars_dedup.push_back(v);
     }
     variables_ = std::move(vars_dedup);
-    root_      = std::move(node);
+    assign_variable_indices(*node);
+    root_ = std::move(node);
 
     CompileResult r;
     r.ok = true;
@@ -397,26 +442,190 @@ void ExpressionEngine::reset_variables()
 
 double ExpressionEngine::evaluate() const
 {
-    if (!root_)
-        return std::numeric_limits<double>::quiet_NaN();
-    return eval_node(*root_);
+    return evaluate_with_map(nullptr);
 }
 
 double ExpressionEngine::evaluate(const std::unordered_map<std::string, double>& vars) const
 {
+    return evaluate_with_map(&vars);
+}
+
+double ExpressionEngine::evaluate_with_map(
+    const std::unordered_map<std::string, double>* overlay) const
+{
     if (!root_)
         return std::numeric_limits<double>::quiet_NaN();
 
-    // Temporarily overlay the supplied vars on top of var_values_.
-    auto saved = var_values_;
-    for (auto& kv : vars)
-        var_values_[kv.first] = kv.second;
-    double result = eval_node(*root_);
-    var_values_   = std::move(saved);
-    return result;
+    // The variables by index; one that was never set is NaN.  A supplied map
+    // wins over the stored values for this call only.
+    std::vector<double> values(variables_.size(), std::numeric_limits<double>::quiet_NaN());
+    for (size_t i = 0; i < variables_.size(); ++i)
+    {
+        if (overlay)
+        {
+            const auto it = overlay->find(variables_[i]);
+            if (it != overlay->end())
+            {
+                values[i] = it->second;
+                continue;
+            }
+        }
+        const auto it = var_values_.find(variables_[i]);
+        if (it != var_values_.end())
+            values[i] = it->second;
+    }
+
+    EvalContext ctx;
+    ctx.values = values.data();
+    ctx.count  = values.size();
+    ctx.t      = time_sec_;
+    return eval_node(*root_, ctx);
 }
 
-double ExpressionEngine::eval_node(const AstNode& n) const
+double ExpressionEngine::evaluate_values(std::span<const double> values, double t_sec) const
+{
+    if (!root_ || values.size() < variables_.size())
+        return std::numeric_limits<double>::quiet_NaN();
+
+    EvalContext ctx;
+    ctx.values = values.data();
+    ctx.count  = values.size();
+    ctx.t      = t_sec;
+    return eval_node(*root_, ctx);
+}
+
+void ExpressionEngine::reset_state()
+{
+    if (root_)
+        reset_node_state(*root_);
+}
+
+bool ExpressionEngine::is_stateful() const
+{
+    return root_ && node_is_stateful(*root_);
+}
+
+void ExpressionEngine::reset_node_state(const AstNode& n) const
+{
+    n.state = NodeState{};
+    if (n.left)
+        reset_node_state(*n.left);
+    if (n.right)
+        reset_node_state(*n.right);
+    for (const auto& a : n.args)
+        reset_node_state(*a);
+}
+
+bool ExpressionEngine::node_is_stateful(const AstNode& n) const
+{
+    if (n.kind == NodeKind::Stateful)
+        return true;
+    if (n.left && node_is_stateful(*n.left))
+        return true;
+    if (n.right && node_is_stateful(*n.right))
+        return true;
+    for (const auto& a : n.args)
+    {
+        if (node_is_stateful(*a))
+            return true;
+    }
+    return false;
+}
+
+void ExpressionEngine::assign_variable_indices(AstNode& n) const
+{
+    if (n.kind == NodeKind::Variable)
+    {
+        const auto it = std::find(variables_.begin(), variables_.end(), n.name);
+        n.var_index   = it == variables_.end() ? -1 : static_cast<int>(it - variables_.begin());
+        return;
+    }
+    if (n.left)
+        assign_variable_indices(*n.left);
+    if (n.right)
+        assign_variable_indices(*n.right);
+    for (auto& a : n.args)
+        assign_variable_indices(*a);
+}
+
+namespace
+{
+
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+// A sample earlier than the previous one means time went backwards (a
+// restarted clock, a bag seek): the history no longer applies.
+double stateful_deriv(NodeState& st, double t, double x)
+{
+    if (!std::isfinite(t) || !std::isfinite(x))
+        return kNaN;
+    if (!st.has_prev || t < st.t)
+    {
+        st = NodeState{true, t, x, kNaN};
+        return kNaN;
+    }
+    if (t == st.t)
+        return st.y;
+    st.y = (x - st.x) / (t - st.t);
+    st.t = t;
+    st.x = x;
+    return st.y;
+}
+
+double stateful_integ(NodeState& st, double t, double x)
+{
+    if (!std::isfinite(t) || !std::isfinite(x))
+        return kNaN;
+    if (!st.has_prev || t < st.t)
+    {
+        st = NodeState{true, t, x, 0.0};
+        return 0.0;
+    }
+    if (t == st.t)
+        return st.y;
+    st.y += 0.5 * (x + st.x) * (t - st.t);
+    st.t = t;
+    st.x = x;
+    return st.y;
+}
+
+double stateful_lowpass(NodeState& st, double t, double x, double cutoff_hz)
+{
+    if (!std::isfinite(t) || !std::isfinite(x) || !std::isfinite(cutoff_hz) || cutoff_hz <= 0.0)
+        return kNaN;
+    if (!st.has_prev || t < st.t)
+    {
+        st = NodeState{true, t, x, x};
+        return x;
+    }
+    if (t == st.t)
+        return st.y;
+    const double dt    = t - st.t;
+    const double rc    = 1.0 / (2.0 * M_PI * cutoff_hz);
+    const double alpha = dt / (rc + dt);
+    st.y += alpha * (x - st.y);
+    st.t = t;
+    st.x = x;
+    return st.y;
+}
+
+// Unit quaternion (x, y, z, w) from the four values; false when it has no
+// direction (all zero or not finite).
+bool normalized_quaternion(double& x, double& y, double& z, double& w)
+{
+    const double n = std::sqrt(x * x + y * y + z * z + w * w);
+    if (!std::isfinite(n) || n <= 0.0)
+        return false;
+    x /= n;
+    y /= n;
+    z /= n;
+    w /= n;
+    return true;
+}
+
+}   // namespace
+
+double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) const
 {
     switch (n.kind)
     {
@@ -425,10 +634,9 @@ double ExpressionEngine::eval_node(const AstNode& n) const
 
         case NodeKind::Variable:
         {
-            auto it = var_values_.find(n.name);
-            if (it == var_values_.end())
-                return std::numeric_limits<double>::quiet_NaN();
-            return it->second;
+            if (n.var_index < 0 || static_cast<size_t>(n.var_index) >= ctx.count)
+                return kNaN;
+            return ctx.values[n.var_index];
         }
 
         case NodeKind::Constant:
@@ -437,16 +645,16 @@ double ExpressionEngine::eval_node(const AstNode& n) const
                 return M_PI;
             if (n.name == "e")
                 return M_E;
-            return std::numeric_limits<double>::quiet_NaN();
+            return kNaN;
         }
 
         case NodeKind::UnaryMinus:
-            return -eval_node(*n.left);
+            return -eval_node(*n.left, ctx);
 
         case NodeKind::BinOp:
         {
-            double lv = eval_node(*n.left);
-            double rv = eval_node(*n.right);
+            double lv = eval_node(*n.left, ctx);
+            double rv = eval_node(*n.right, ctx);
             switch (n.binop)
             {
                 case BinOpKind::Add:
@@ -457,7 +665,7 @@ double ExpressionEngine::eval_node(const AstNode& n) const
                     return lv * rv;
                 case BinOpKind::Div:
                     if (rv == 0.0)
-                        return std::numeric_limits<double>::quiet_NaN();
+                        return kNaN;
                     return lv / rv;
                 case BinOpKind::Pow:
                     return std::pow(lv, rv);
@@ -467,7 +675,7 @@ double ExpressionEngine::eval_node(const AstNode& n) const
 
         case NodeKind::Function1:
         {
-            double a = eval_node(*n.left);
+            double a = eval_node(*n.left, ctx);
             switch (n.func1)
             {
                 case Func1Kind::Sqrt:
@@ -504,8 +712,8 @@ double ExpressionEngine::eval_node(const AstNode& n) const
 
         case NodeKind::Function2:
         {
-            double a = eval_node(*n.left);
-            double b = eval_node(*n.right);
+            double a = eval_node(*n.left, ctx);
+            double b = eval_node(*n.right, ctx);
             switch (n.func2)
             {
                 case Func2Kind::Atan2:
@@ -513,8 +721,68 @@ double ExpressionEngine::eval_node(const AstNode& n) const
             }
             break;
         }
+
+        case NodeKind::FunctionN:
+        {
+            if (n.funcn == FuncNKind::Norm)
+            {
+                double sum = 0.0;
+                for (const auto& arg : n.args)
+                {
+                    const double v = eval_node(*arg, ctx);
+                    sum += v * v;
+                }
+                return std::sqrt(sum);
+            }
+
+            if (n.args.size() != 4)
+                return kNaN;
+            double qx = eval_node(*n.args[0], ctx);
+            double qy = eval_node(*n.args[1], ctx);
+            double qz = eval_node(*n.args[2], ctx);
+            double qw = eval_node(*n.args[3], ctx);
+            if (!normalized_quaternion(qx, qy, qz, qw))
+                return kNaN;
+            switch (n.funcn)
+            {
+                case FuncNKind::Roll:
+                    return std::atan2(2.0 * (qw * qx + qy * qz), 1.0 - 2.0 * (qx * qx + qy * qy));
+                case FuncNKind::Pitch:
+                {
+                    const double s = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+                    return std::asin(s);
+                }
+                case FuncNKind::Yaw:
+                    return std::atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz));
+                case FuncNKind::Norm:
+                    break;
+            }
+            break;
+        }
+
+        case NodeKind::Stateful:
+        {
+            if (n.args.empty())
+                return kNaN;
+            const double x = eval_node(*n.args[0], ctx);
+            switch (n.stateful)
+            {
+                case StatefulKind::Deriv:
+                    return stateful_deriv(n.state, ctx.t, x);
+                case StatefulKind::Integ:
+                    return stateful_integ(n.state, ctx.t, x);
+                case StatefulKind::Lowpass:
+                {
+                    if (n.args.size() < 2)
+                        return kNaN;
+                    const double cutoff = eval_node(*n.args[1], ctx);
+                    return stateful_lowpass(n.state, ctx.t, x, cutoff);
+                }
+            }
+            break;
+        }
     }
-    return std::numeric_limits<double>::quiet_NaN();
+    return kNaN;
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +800,8 @@ void ExpressionEngine::collect_variables(const AstNode& n, std::vector<std::stri
         collect_variables(*n.left, out);
     if (n.right)
         collect_variables(*n.right, out);
+    for (const auto& a : n.args)
+        collect_variables(*a, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -646,6 +916,25 @@ void ExpressionEngine::deserialize_presets(const std::string& json)
 // Static utilities
 // ---------------------------------------------------------------------------
 
+// Characters of a variable name outside an array index.
+static bool is_variable_char(char c)
+{
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.' || c == '/';
+}
+
+// `text[pos]` starts "[digits]": the position after the ']'.  `pos` otherwise.
+static size_t array_index_end(const std::string& text, size_t pos)
+{
+    if (pos >= text.size() || text[pos] != '[')
+        return pos;
+    size_t i = pos + 1;
+    while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])))
+        ++i;
+    if (i == pos + 1 || i >= text.size() || text[i] != ']')
+        return pos;
+    return i + 1;
+}
+
 std::vector<std::string> ExpressionEngine::extract_variables(const std::string& expression)
 {
     std::vector<std::string> out;
@@ -657,12 +946,18 @@ std::vector<std::string> ExpressionEngine::extract_variables(const std::string& 
         {
             size_t start = i;
             ++i;
-            // Variable: letters, digits, '_', '.', '/'
-            while (i < len
-                   && (std::isalnum(static_cast<unsigned char>(expression[i]))
-                       || expression[i] == '_' || expression[i] == '.' || expression[i] == '/'))
+            // Variable: letters, digits, '_', '.', '/', and array indexes "[3]".
+            while (i < len)
             {
-                ++i;
+                if (is_variable_char(expression[i]))
+                {
+                    ++i;
+                    continue;
+                }
+                const size_t close = array_index_end(expression, i);
+                if (close == i)
+                    break;
+                i = close;
             }
             std::string v = expression.substr(start, i - start);
             if (v.size() > 1)
@@ -685,11 +980,17 @@ bool ExpressionEngine::is_valid_variable(const std::string& name)
         return false;
     if (name.size() < 2)
         return false;
-    for (size_t i = 1; i < name.size(); ++i)
+    for (size_t i = 1; i < name.size();)
     {
-        char c = name[i];
-        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '.' && c != '/')
+        if (is_variable_char(name[i]))
+        {
+            ++i;
+            continue;
+        }
+        const size_t close = array_index_end(name, i);
+        if (close == i)
             return false;
+        i = close;
     }
     return true;
 }
@@ -697,13 +998,18 @@ bool ExpressionEngine::is_valid_variable(const std::string& name)
 const char* ExpressionEngine::syntax_help()
 {
     return "Operators:  + - * / ^ (power)\n"
-           "Variables:  $topic.field.path  (e.g. $imu.linear_acceleration.x)\n"
+           "Variables:  $topic.field.path  (e.g. $/imu.linear_acceleration.x)\n"
+           "            $/joint_states.position[3]  (array element)\n"
            "Constants:  pi  e\n"
            "Functions:  sqrt  abs  sin  cos  tan  asin  acos  atan\n"
            "            atan2(y,x)  log  log10  exp  floor  ceil  round\n"
+           "            norm(a,b,...)  roll(qx,qy,qz,qw)  pitch(...)  yaw(...)  [radians]\n"
+           "            deriv(x)  integ(x)  lowpass(x, cutoff_hz)  [use the message time]\n"
            "Grouping:   ( expr )\n"
            "\n"
-           "Example:  sqrt($imu.acc.x^2 + $imu.acc.y^2 + $imu.acc.z^2)";
+           "One point per message of the first $variable; the other variables\n"
+           "hold their latest value.\n"
+           "Example:  sqrt($/imu.acc.x^2 + $/imu.acc.y^2 + $/imu.acc.z^2)";
 }
 
 // ---------------------------------------------------------------------------
@@ -717,7 +1023,7 @@ const char* ExpressionEngine::syntax_help()
 //   unary        → '-' unary | primary
 //   primary      → number | variable | constant | func_call | '(' expr ')'
 //   func_call    → name '(' expr (',' expr)? ')'
-//   variable     → '$' (alnum | '_' | '.' | '/')+
+//   variable     → '$' (alnum | '_' | '.' | '/' | '[' digit+ ']')+
 //   number       → digit+ ('.' digit*)? (('e'|'E') ['+'|'-'] digit+)?
 // ---------------------------------------------------------------------------
 
@@ -963,11 +1269,19 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_variable(ParseState& ps)
 
     // Variable body: alnum, '_', '.', '/'
     size_t body_start = ps.pos;
-    while (!ps.at_end()
-           && (std::isalnum(static_cast<unsigned char>(ps.peek())) || ps.peek() == '_'
-               || ps.peek() == '.' || ps.peek() == '/'))
+    while (!ps.at_end())
     {
-        ps.advance();
+        if (is_variable_char(ps.peek()))
+        {
+            ps.advance();
+            continue;
+        }
+        // An array element: "position[3]".
+        const std::string text(ps.src, ps.len);
+        const size_t      close = array_index_end(text, ps.pos);
+        if (close == ps.pos)
+            break;
+        ps.pos = close;
     }
 
     if (ps.pos == body_start)
@@ -988,55 +1302,100 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
                                                                    const std::string& name)
 {
     // pos is at '('
+    const int call_col = static_cast<int>(ps.pos);
     ps.advance();   // consume '('
     ps.skip_whitespace();
 
-    auto arg1 = parse_expr(ps);
-    if (!arg1)
+    std::vector<AstNodePtr> args;
+    auto                    first = parse_expr(ps);
+    if (!first)
         return nullptr;
+    args.push_back(std::move(first));
     ps.skip_whitespace();
+    while (!ps.at_end() && ps.peek() == ',')
+    {
+        ps.advance();   // consume ','
+        ps.skip_whitespace();
+        auto next = parse_expr(ps);
+        if (!next)
+            return nullptr;
+        args.push_back(std::move(next));
+        ps.skip_whitespace();
+    }
+    if (ps.at_end() || ps.peek() != ')')
+    {
+        ps.error     = "Expected ')' after the arguments of " + name;
+        ps.error_col = static_cast<int>(ps.pos);
+        return nullptr;
+    }
+    ps.advance();   // consume ')'
+
+    const auto arity_error = [&](const char* expected) -> AstNodePtr
+    {
+        ps.error     = name + " requires " + expected;
+        ps.error_col = call_col;
+        return nullptr;
+    };
 
     // Two-argument functions.
     if (name == "atan2")
     {
-        if (ps.at_end() || ps.peek() != ',')
-        {
-            ps.error     = "atan2 requires two arguments";
-            ps.error_col = static_cast<int>(ps.pos);
-            return nullptr;
-        }
-        ps.advance();   // consume ','
-        ps.skip_whitespace();
-        auto arg2 = parse_expr(ps);
-        if (!arg2)
-            return nullptr;
-        ps.skip_whitespace();
-        if (ps.at_end() || ps.peek() != ')')
-        {
-            ps.error     = "Expected ')' after atan2 arguments";
-            ps.error_col = static_cast<int>(ps.pos);
-            return nullptr;
-        }
-        ps.advance();
-
+        if (args.size() != 2)
+            return arity_error("two arguments");
         auto node   = std::make_unique<AstNode>();
         node->kind  = NodeKind::Function2;
         node->func2 = Func2Kind::Atan2;
-        node->left  = std::move(arg1);
-        node->right = std::move(arg2);
+        node->left  = std::move(args[0]);
+        node->right = std::move(args[1]);
         return node;
     }
 
-    // One-argument functions.
-    if (ps.at_end() || ps.peek() != ')')
+    // N-argument functions.
+    if (name == "norm")
     {
-        ps.error     = "Expected ')' after function argument";
-        ps.error_col = static_cast<int>(ps.pos);
-        return nullptr;
+        if (args.empty() || args.size() > 16)
+            return arity_error("1 to 16 arguments");
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::FunctionN;
+        node->funcn = FuncNKind::Norm;
+        node->args  = std::move(args);
+        return node;
     }
-    ps.advance();
+    if (name == "roll" || name == "pitch" || name == "yaw")
+    {
+        if (args.size() != 4)
+            return arity_error("four arguments (qx, qy, qz, qw)");
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::FunctionN;
+        node->funcn = name == "roll" ? FuncNKind::Roll
+                                     : (name == "pitch" ? FuncNKind::Pitch : FuncNKind::Yaw);
+        node->args  = std::move(args);
+        return node;
+    }
 
-    // Map name to Func1Kind.
+    // Functions with memory.
+    if (name == "deriv" || name == "integ")
+    {
+        if (args.size() != 1)
+            return arity_error("one argument");
+        auto node      = std::make_unique<AstNode>();
+        node->kind     = NodeKind::Stateful;
+        node->stateful = name == "deriv" ? StatefulKind::Deriv : StatefulKind::Integ;
+        node->args     = std::move(args);
+        return node;
+    }
+    if (name == "lowpass")
+    {
+        if (args.size() != 2)
+            return arity_error("two arguments (x, cutoff_hz)");
+        auto node      = std::make_unique<AstNode>();
+        node->kind     = NodeKind::Stateful;
+        node->stateful = StatefulKind::Lowpass;
+        node->args     = std::move(args);
+        return node;
+    }
+
+    // One-argument functions: map name to Func1Kind.
     Func1Kind fk{};
     if (name == "sqrt")
         fk = Func1Kind::Sqrt;
@@ -1068,14 +1427,17 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         fk = Func1Kind::Round;
     else
     {
-        ps.error = "Unknown function '" + name + "'";
+        ps.error     = "Unknown function '" + name + "'";
+        ps.error_col = call_col;
         return nullptr;
     }
+    if (args.size() != 1)
+        return arity_error("one argument");
 
     auto node   = std::make_unique<AstNode>();
     node->kind  = NodeKind::Function1;
     node->func1 = fk;
-    node->left  = std::move(arg1);
+    node->left  = std::move(args[0]);
     return node;
 }
 

@@ -49,6 +49,7 @@ struct AxesContextMenuState
     size_t selected_series      = 0;       // Number of selected series
     size_t clipboard_series     = 0;       // Number of series in the series clipboard
     bool   has_series_clipboard = false;   // A SeriesClipboard is wired
+    bool   has_inspector        = true;    // The app shows the inspector (its Axes section)
 };
 
 // Builds the ordered item list for the axes context menu.  Command items are

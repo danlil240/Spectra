@@ -19,7 +19,7 @@ namespace spectra::adapters::ros2
 // Construction
 // ---------------------------------------------------------------------------
 
-RosClipboardExport::RosClipboardExport(RosPlotManager& mgr) : mgr_(mgr) {}
+RosClipboardExport::RosClipboardExport(RosPlotManager& mgr) : mgr_(&mgr) {}
 
 // ---------------------------------------------------------------------------
 // Static helpers
@@ -160,10 +160,10 @@ std::string RosClipboardExport::build_tsv(const std::vector<SeriesData>& series,
 
         int64_t sec  = 0;
         int64_t nsec = 0;
-        split_timestamp(row_x, ts_ns, sec, nsec);
+        split_timestamp(row_x + config_.time_origin_s, ts_ns, sec, nsec);
 
         out << format_int64(sec) << "\t" << format_int64(nsec) << "\t"
-            << format_value(row_x, config_.wall_clock_precision);
+            << format_value(row_x + config_.time_origin_s, config_.wall_clock_precision);
 
         // Value columns.
         for (size_t si = 0; si < series.size(); ++si)
@@ -201,7 +201,8 @@ void RosClipboardExport::set_clipboard(const std::string& text)
 {
     last_text_ = text;
 #ifdef SPECTRA_USE_IMGUI
-    ImGui::SetClipboardText(text.c_str());
+    if (ImGui::GetCurrentContext() != nullptr)   // tests run without a context
+        ImGui::SetClipboardText(text.c_str());
 #endif
 }
 
@@ -216,6 +217,11 @@ ClipboardCopyResult RosClipboardExport::build_and_copy(const std::vector<int>& i
 {
     ClipboardCopyResult result;
 
+    if (!mgr_)
+    {
+        result.error = "No plot manager";
+        return result;
+    }
     if (ids.empty())
     {
         result.error = "No plot ids provided";
@@ -228,7 +234,7 @@ ClipboardCopyResult RosClipboardExport::build_and_copy(const std::vector<int>& i
 
     for (int id : ids)
     {
-        PlotHandle h = mgr_.handle(id);
+        PlotHandle h = mgr_->handle(id);
         if (!h.valid())
         {
             result.error = "Plot id " + std::to_string(id) + " not found";
@@ -255,6 +261,16 @@ ClipboardCopyResult RosClipboardExport::build_and_copy(const std::vector<int>& i
 
         series_data.push_back(std::move(sd));
     }
+
+    return copy_series(series_data, mode, x_min, x_max);
+}
+
+ClipboardCopyResult RosClipboardExport::copy_series(const std::vector<SeriesData>& series_data,
+                                                    SelectionRange                 mode,
+                                                    double                         x_min,
+                                                    double                         x_max)
+{
+    ClipboardCopyResult result;
 
     // Build TSV.
     std::string tsv = build_tsv(series_data, mode, x_min, x_max);

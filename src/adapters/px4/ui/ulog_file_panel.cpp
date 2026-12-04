@@ -5,6 +5,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/export_dialog.hpp"
+    #include "ui/native_dialog_policy.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #ifdef IMGUI_HAS_DOCK
         #include <imgui_internal.h>
@@ -13,6 +15,9 @@
 #endif
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <numeric>
 #include <cstdio>
 #include <format>
 #include <cstring>
@@ -415,13 +420,167 @@ void ULogFilePanel::draw_info_table()
 // draw_params_table
 // ---------------------------------------------------------------------------
 
+bool ULogFilePanel::refresh_param_rows()
+{
+    const bool log_changed = param_rows_generation_ != reader_.generation()
+                             || param_rows_.size() != reader_.parameters().size();
+    const ULogReader* other         = comparison_reader_;
+    const bool        other_changed = param_rows_other_ != other
+                               || (other && param_rows_other_generation_ != other->generation());
+    const bool filter_changed = !(param_filter_ == param_filter_applied_);
+
+    if (log_changed || other_changed)
+    {
+        param_rows_ = build_parameter_rows(
+            reader_.parameters(),
+            reader_.changed_parameters(),
+            [this](const std::string& key) { return reader_.parameter_default(key); },
+            other != nullptr,
+            other ? std::span<const ULogParameter>(other->parameters())
+                  : std::span<const ULogParameter>());
+        param_rows_generation_       = reader_.generation();
+        param_rows_other_            = other;
+        param_rows_other_generation_ = other ? other->generation() : static_cast<uint64_t>(-1);
+    }
+    param_filter_applied_ = param_filter_;
+    return log_changed || other_changed || filter_changed;
+}
+
+bool ULogFilePanel::export_shown_parameters(const std::string& path, std::string& error)
+{
+    if (path.empty())
+    {
+        error = "no file path given";
+        return false;
+    }
+    const auto& params = reader_.parameters();
+    if (param_order_generation_ != reader_.generation()
+        || !(param_filter_ == param_filter_applied_))
+    {
+        // The table was not drawn for this log or these filters: file order, filters applied.
+        refresh_param_rows();
+        std::vector<size_t> identity(params.size());
+        std::iota(identity.begin(), identity.end(), size_t{0});
+        param_order_            = filter_parameter_order(param_rows_, identity, param_filter_);
+        param_order_generation_ = reader_.generation();
+    }
+    std::vector<ULogParameter> shown;
+    shown.reserve(param_order_.size());
+    for (const size_t idx : param_order_)
+        if (idx < params.size())
+            shown.push_back(params[idx]);
+
+    const std::string text =
+        format_qgc_params(shown,
+                          std::filesystem::path(reader_.metadata().path).filename().string());
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file)
+    {
+        error = "cannot write '" + path + "'";
+        return false;
+    }
+    file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    file.close();
+    if (!file)
+    {
+        error = "write to '" + path + "' failed";
+        return false;
+    }
+    return true;
+}
+
 void ULogFilePanel::draw_params_table()
 {
 #ifdef SPECTRA_USE_IMGUI
-    auto& params = reader_.parameters();
+    auto&      params     = reader_.parameters();
+    const bool has_other  = comparison_reader_ != nullptr;
+    bool       rows_dirty = refresh_param_rows();
 
+    const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
+
+    // Filters.
+    ImGui::SetNextItemWidth(180.0f);
+    if (ImGui::InputTextWithHint("##ParamNameFilter",
+                                 "Filter names...",
+                                 param_text_buf_,
+                                 sizeof(param_text_buf_)))
+        param_filter_.text = param_text_buf_;
+    const bool any_default = std::any_of(param_rows_.begin(),
+                                         param_rows_.end(),
+                                         [](const ParamRow& r) { return r.has_default; });
+    ImGui::BeginDisabled(!any_default);
+    ImGui::Checkbox("Non-default only", &param_filter_.non_default_only);
+    ImGui::EndDisabled();
+    if (!any_default && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("This log records no default values.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Changed only", &param_filter_.changed_only);
+    if (has_other)
+    {
+        ImGui::SameLine();
+        ImGui::Checkbox("Differences only", &param_filter_.differences_only);
+    }
+    else
+    {
+        param_filter_.differences_only = false;
+    }
+
+    // Export of the shown rows.
+    ImGui::SetNextItemWidth(260.0f);
+    ImGui::InputTextWithHint("##ParamExportPath",
+                             "Path of the .params file (empty: ask)",
+                             param_export_path_,
+                             sizeof(param_export_path_));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(params.empty());
+    if (ImGui::Button("Export .params"))
+    {
+        std::string path = param_export_path_;
+        if (path.empty())
+        {
+            const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
+            const std::string default_name =
+                (stem.empty() ? std::string("parameters") : stem) + ".params";
+            const char* patterns[] = {"*.params"};
+            // Honours SPECTRA_NO_NATIVE_DIALOGS: no dialog, no path.
+            const auto chosen = spectra::ask_export_path("Export parameters",
+                                                         default_name.c_str(),
+                                                         1,
+                                                         patterns,
+                                                         "QGroundControl parameters (*.params)",
+                                                         param_export_dir_);
+            if (chosen)
+                path = *chosen;
+            else
+                param_export_status_ = spectra::native_dialogs_enabled()
+                                           ? "Export cancelled."
+                                           : "Native dialogs are disabled: type a path in the "
+                                             "field and press Export again.";
+        }
+        if (!path.empty())
+        {
+            // Make sure the order matches the filters before writing.
+            std::string error;
+            param_export_status_ =
+                export_shown_parameters(path, error)
+                    ? "Wrote " + std::to_string(param_order_.size()) + " parameters to " + path
+                    : "Export failed: " + error;
+        }
+    }
+    ImGui::EndDisabled();
+    if (!param_export_status_.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::TextWrapped("%s", param_export_status_.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    // The widgets above may have changed the filters this frame.
+    rows_dirty = refresh_param_rows() || rows_dirty;
+
+    const int column_count = has_other ? 6 : 5;
     if (ImGui::BeginTable("ParamsTable",
-                          3,
+                          column_count,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                               | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable))
     {
@@ -431,13 +590,20 @@ void ULogFilePanel::draw_params_table()
                                 static_cast<ImGuiID>(ParamSortColumn::Name));
         ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
         ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));
+        ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn("Changed in flight", ImGuiTableColumnFlags_NoSort);
+        if (has_other)
+        {
+            const std::string other_label =
+                comparison_name_.empty() ? std::string("Other log") : comparison_name_;
+            ImGui::TableSetupColumn(other_label.c_str(), ImGuiTableColumnFlags_NoSort);
+        }
         ImGui::TableHeadersRow();
 
-        // Re-sort only when the user changes the sort specs or the parameter
-        // set changes (new file loaded); otherwise reuse the cached order.
+        // Re-sort only when the user changes the sort specs, the filters or the
+        // parameter set (new file loaded); otherwise reuse the cached order.
         ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
-        const bool           data_changed =
-            param_order_generation_ != reader_.generation() || param_order_.size() != params.size();
+        const bool data_changed    = rows_dirty || param_order_generation_ != reader_.generation();
         if (specs && (specs->SpecsDirty || data_changed))
         {
             std::vector<ParamSortKey> keys;
@@ -448,32 +614,73 @@ void ULogFilePanel::draw_params_table()
                 keys.push_back({static_cast<ParamSortColumn>(s.ColumnUserID),
                                 s.SortDirection != ImGuiSortDirection_Descending});
             }
-            param_order_            = sorted_parameter_indices(params, keys);
+            param_order_            = filter_parameter_order(param_rows_,
+                                                  sorted_parameter_indices(params, keys),
+                                                  param_filter_);
             param_order_generation_ = reader_.generation();
             specs->SpecsDirty       = false;
         }
         else if (!specs && data_changed)
         {
-            param_order_            = sorted_parameter_indices(params, {});
+            param_order_            = filter_parameter_order(param_rows_,
+                                                  sorted_parameter_indices(params, {}),
+                                                  param_filter_);
             param_order_generation_ = reader_.generation();
         }
 
+        const ImVec4 accent = spectra::ui::to_imvec4(spectra::ui::theme().accent);
+        const ImVec4 warn   = spectra::ui::to_imvec4(spectra::ui::theme().warning);
         for (size_t idx : param_order_)
         {
             const auto& param = params[idx];
+            const auto& row   = param_rows_[idx];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(param.key.c_str());
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(parameter_type_name(param));
             ImGui::TableNextColumn();
-            if (param.is_float)
-                ImGui::Text("%.6f", param.value_float);
+            const std::string value_text =
+                parameter_value_text(parameter_numeric_value(param), param.is_float);
+            if (row.non_default)
+                ImGui::TextColored(accent, "%s", value_text.c_str());
             else
-                ImGui::Text("%d", param.value_int);
+                ImGui::TextUnformatted(value_text.c_str());
+            ImGui::TableNextColumn();
+            if (row.has_default)
+                ImGui::TextUnformatted(
+                    parameter_value_text(row.default_value, param.is_float).c_str());
+            else
+                ImGui::TextColored(muted, "-");
+            ImGui::TableNextColumn();
+            if (row.changed)
+                ImGui::TextColored(warn, "%s", parameter_change_text(row, time_offset_s_).c_str());
+            if (has_other)
+            {
+                ImGui::TableNextColumn();
+                if (!row.has_other)
+                    ImGui::TextColored(warn, "missing");
+                else if (row.differs_from_other)
+                    ImGui::TextColored(
+                        warn,
+                        "%s",
+                        parameter_value_text(row.other_value, param.is_float).c_str());
+                else
+                    ImGui::TextColored(
+                        muted,
+                        "%s",
+                        parameter_value_text(row.other_value, param.is_float).c_str());
+            }
         }
 
         ImGui::EndTable();
+    }
+
+    if (param_order_.size() != params.size())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::Text("Showing %zu of %zu parameters", param_order_.size(), params.size());
+        ImGui::PopStyleColor();
     }
 #endif
 }

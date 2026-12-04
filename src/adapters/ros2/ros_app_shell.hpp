@@ -23,9 +23,10 @@
 #include "bag_series_loader.hpp"
 #include "display/display_registry.hpp"
 #include "message_introspector.hpp"
-#include "expression_plot.hpp"
+#include "expression_series.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"
+#include "ros_export_controller.hpp"
 #include "ros_screenshot_export.hpp"
 #include "ros_session.hpp"
 #include "ros_time_clock.hpp"
@@ -337,6 +338,10 @@ class RosAppShell
     ServiceCallerPanel*  service_caller_panel() const { return service_caller_panel_.get(); }
     RosScreenshotExport* screenshot_export() const { return screenshot_export_.get(); }
 
+    // CSV / TSV export of the plots and live bag recording (commands ros.export.*,
+    // ros.record.*).  export_csv(path, scope) writes to an explicit path.
+    RosExportController* export_controller() const { return export_ctl_.get(); }
+
     const RosAppConfig& config() const { return cfg_; }
 
     uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
@@ -561,6 +566,15 @@ class RosAppShell
     // Find which subplot slot the mouse cursor is over (1-based, -1 if none).
     int hit_test_subplot_slot(float mx, float my, bool include_y_gutter = false) const;
 
+    // Expressions (computed series).
+    void        wire_expression_editor();
+    std::string apply_expression(const ExpressionEditor::ApplyRequest& request);
+    std::optional<VariableBindingRequest> resolve_expression_variable_binding(
+        const std::string& variable) const;
+    std::vector<ExpressionEditor::FieldEntry> build_expression_field_entries() const;
+    void restore_expression_entries(const std::vector<ExpressionEntry>& entries);
+    void retry_pending_expressions();
+
     std::string detect_topic_type(const std::string& topic) const;
     std::string default_numeric_field(const std::string& topic, const std::string& type_hint) const;
 
@@ -597,12 +611,18 @@ class RosAppShell
     std::unique_ptr<ParamEditorPanel>   param_editor_;
     std::unique_ptr<ServiceCaller>      service_caller_;
     std::unique_ptr<ServiceCallerPanel> service_caller_panel_;
-    std::unique_ptr<ExpressionPlot>     expression_plot_;
     std::unique_ptr<ExpressionEditor>   expression_editor_;
+    // Short names for expression variables: "$ax" -> (topic, field, type).
+    std::unordered_map<std::string, VariableBindingRequest> expression_aliases_;
+    // Expressions from a loaded session whose topic types were not known yet.
+    std::vector<ExpressionEntry> pending_expression_entries_;
+    // What the completion list was last built from (topics and open bag).
+    std::string expression_entries_signature_;
 
     std::unique_ptr<FieldDragDrop> drag_drop_;
 
     std::unique_ptr<RosScreenshotExport> screenshot_export_;
+    std::unique_ptr<RosExportController> export_ctl_ = std::make_unique<RosExportController>();
     bool                                 show_record_dialog_ = false;
 
     std::unique_ptr<RosSessionManager> session_mgr_;

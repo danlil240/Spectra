@@ -186,6 +186,14 @@ std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
         {
             if (!extra->series)
                 continue;
+            if (extra->expression)
+            {
+                // A computed series reads the bag fields its expression names.
+                for (const auto& input : extra->expression->inputs)
+                    requests.push_back(
+                        BagSeriesRequest{input.topic, input.field_path, se->time_source});
+                continue;
+            }
             requests.push_back(BagSeriesRequest{extra->topic, extra->field_path, se->time_source});
         }
     }
@@ -333,6 +341,16 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
 
     on_bag_opened(path);
     set_panel_visible("ros.bag_info", true);
+
+    // Plots still waiting for a live topic (--topics) are answered by the bag.
+    const auto bag_topics = bag_player_->metadata().topics;
+    for (const auto& topic : bag_topics)
+    {
+        if (!topic.type.empty())
+            retry_pending_plots(topic.name, topic.type);
+    }
+    if (!pending_expression_entries_.empty())
+        retry_pending_expressions();
 
     if (session_mgr_)
         session_mgr_->push_recent_bag(path);

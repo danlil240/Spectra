@@ -1,0 +1,388 @@
+// test_service_caller_call.cpp — real service calls through ServiceCaller.
+//
+// Covers the type-erased call path (rclcpp::GenericClient, ROS 2 Jazzy or later):
+//   - request building from JSON through the rosidl introspection type support,
+//   - response decoding back to JSON,
+//   - timeouts, unavailable services, late responses, bad request JSON,
+//   - the call history fields.
+//
+// The server is an in-process node on its own executor thread.  rcl_interfaces
+// (GetParameters) and std_srvs (SetBool) are used; std_srvs is only touched by name
+// (dlopen), so the test needs no compile-time dependency on it.
+//
+// On Humble (no GenericClient) only the "not supported" behaviour and the codec tests
+// run.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include <rcl_interfaces/srv/get_parameters.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include "service_caller.hpp"
+#include "service_message_codec.hpp"
+
+using namespace spectra::adapters::ros2;
+namespace codec = spectra::adapters::ros2::msg_codec;
+using namespace std::chrono_literals;
+
+namespace
+{
+
+class RclcppEnvironment : public ::testing::Environment
+{
+   public:
+    void SetUp() override
+    {
+        if (!rclcpp::ok())
+            rclcpp::init(0, nullptr);
+    }
+    void TearDown() override
+    {
+        if (rclcpp::ok())
+            rclcpp::shutdown();
+    }
+};
+
+// Wait until the record leaves Pending (or `limit` passes).
+CallState wait_final(const ServiceCaller& caller, CallHandle h, std::chrono::milliseconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        const CallRecord* rec = caller.record(h);
+        if (rec && rec->state.load(std::memory_order_acquire) != CallState::Pending)
+            return rec->state.load(std::memory_order_acquire);
+        std::this_thread::sleep_for(10ms);
+    }
+    return CallState::Pending;
+}
+
+bool contains(const std::string& haystack, const std::string& needle)
+{
+    return haystack.find(needle) != std::string::npos;
+}
+
+// Server node + client node, each on its own executor thread.
+class ServiceCallTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        server_ = std::make_shared<rclcpp::Node>("svc_call_test_server");
+        server_->declare_parameter("answer", 42);
+        slow_service_ = server_->create_service<rcl_interfaces::srv::GetParameters>(
+            "/svc_call_test_slow",
+            [this](const std::shared_ptr<rcl_interfaces::srv::GetParameters::Request>,
+                   std::shared_ptr<rcl_interfaces::srv::GetParameters::Response> resp)
+            {
+                std::this_thread::sleep_for(700ms);
+                slow_replied_.store(true);
+                resp->values.emplace_back();
+            });
+
+        client_ = std::make_shared<rclcpp::Node>("svc_call_test_client");
+
+        server_exec_.add_node(server_);
+        client_exec_.add_node(client_);
+        server_thread_ = std::thread([this] { server_exec_.spin(); });
+        client_thread_ = std::thread([this] { client_exec_.spin(); });
+    }
+
+    void TearDown() override
+    {
+        caller_.reset();   // joins workers before the executors go away
+        server_exec_.cancel();
+        client_exec_.cancel();
+        if (server_thread_.joinable())
+            server_thread_.join();
+        if (client_thread_.joinable())
+            client_thread_.join();
+    }
+
+    void make_caller()
+    {
+        caller_ = std::make_unique<ServiceCaller>(client_);
+        caller_->add_service("/svc_call_test_server/get_parameters",
+                             "rcl_interfaces/srv/GetParameters");
+        caller_->add_service("/svc_call_test_slow", "rcl_interfaces/srv/GetParameters");
+        caller_->add_service("/svc_call_test_nobody", "std_srvs/srv/SetBool");
+    }
+
+    rclcpp::Node::SharedPtr                                        server_;
+    rclcpp::Node::SharedPtr                                        client_;
+    rclcpp::Service<rcl_interfaces::srv::GetParameters>::SharedPtr slow_service_;
+    rclcpp::executors::SingleThreadedExecutor                      server_exec_;
+    rclcpp::executors::SingleThreadedExecutor                      client_exec_;
+    std::thread                                                    server_thread_;
+    std::thread                                                    client_thread_;
+    std::atomic<bool>                                              slow_replied_{false};
+    std::unique_ptr<ServiceCaller>                                 caller_;
+};
+
+}   // namespace
+
+// ===========================================================================
+// Codec (no server, no GenericClient: works on Humble too)
+// ===========================================================================
+
+TEST(ServiceCodec, LoadsServiceHalves)
+{
+    EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Request"), nullptr);
+    EXPECT_NE(codec::load_introspection_type_support("std_srvs/srv/SetBool_Response"), nullptr);
+    EXPECT_NE(codec::load_introspection_type_support("rcl_interfaces/srv/GetParameters_Request"),
+              nullptr);
+    EXPECT_EQ(codec::load_introspection_type_support("no_such_pkg/srv/Nope_Request"), nullptr);
+}
+
+TEST(ServiceCodec, SetBoolRequestRoundTrip)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/SetBool_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer buf(ts);
+    ASSERT_TRUE(buf.valid());
+
+    EXPECT_TRUE(contains(codec::message_to_json(ts, buf.data()), "\"data\":false"));
+
+    std::string err;
+    ASSERT_TRUE(codec::fill_message(ts, buf.data(), R"({"data": true})", err)) << err;
+    EXPECT_TRUE(contains(codec::message_to_json(ts, buf.data()), "\"data\":true"));
+}
+
+TEST(ServiceCodec, AcceptsStringBoolAndNumericStringValues)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/SetBool_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer buf(ts);
+    std::string          err;
+    ASSERT_TRUE(codec::fill_message(ts, buf.data(), R"({"data": "true"})", err)) << err;
+    EXPECT_TRUE(contains(codec::message_to_json(ts, buf.data()), "\"data\":true"));
+}
+
+TEST(ServiceCodec, ResponseFieldsAreDecoded)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/SetBool_Response");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer buf(ts);
+    std::string          err;
+    ASSERT_TRUE(codec::fill_message(ts, buf.data(), R"({"success": true, "message": "done"})", err))
+        << err;
+    const std::string json = codec::message_to_json(ts, buf.data());
+    EXPECT_TRUE(contains(json, "\"success\":true")) << json;
+    EXPECT_TRUE(contains(json, "\"message\":\"done\"")) << json;
+}
+
+TEST(ServiceCodec, StringArrayRequest)
+{
+    const auto* ts =
+        codec::load_introspection_type_support("rcl_interfaces/srv/GetParameters_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer buf(ts);
+    std::string          err;
+    ASSERT_TRUE(codec::fill_message(ts, buf.data(), R"({"names": ["a", "b"]})", err)) << err;
+    const std::string json = codec::message_to_json(ts, buf.data());
+    EXPECT_TRUE(contains(json, "\"names\":[\"a\",\"b\"]")) << json;
+}
+
+TEST(ServiceCodec, BadJsonAndBadValuesReportAnError)
+{
+    const auto* ts = codec::load_introspection_type_support("std_srvs/srv/SetBool_Request");
+    ASSERT_NE(ts, nullptr);
+    codec::MessageBuffer buf(ts);
+    std::string          err;
+    EXPECT_FALSE(codec::fill_message(ts, buf.data(), "{not json", err));
+    EXPECT_FALSE(err.empty());
+
+    err.clear();
+    EXPECT_FALSE(codec::fill_message(ts, buf.data(), R"({"data": "maybe"})", err));
+    EXPECT_FALSE(err.empty());
+}
+
+TEST(ServiceCodec, PrettyJsonIndentsAndPassesThroughGarbage)
+{
+    EXPECT_NE(codec::pretty_json(R"({"a":1})").find('\n'), std::string::npos);
+    EXPECT_EQ(codec::pretty_json("not json"), "not json");
+}
+
+// ===========================================================================
+// Distro support flag
+// ===========================================================================
+
+TEST(ServiceCallSupport, FlagMatchesRclcppVersion)
+{
+#if RCLCPP_VERSION_MAJOR >= 28
+    EXPECT_TRUE(ServiceCaller::generic_calls_supported());
+#else
+    EXPECT_FALSE(ServiceCaller::generic_calls_supported());
+#endif
+}
+
+#if RCLCPP_VERSION_MAJOR < 28
+
+TEST_F(ServiceCallTest, UnsupportedDistroEndsInExplanatoryError)
+{
+    make_caller();
+    const auto h =
+        caller_->call("/svc_call_test_server/get_parameters", R"({"names":["answer"]})", 2.0);
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    ASSERT_EQ(wait_final(*caller_, h, 2000ms), CallState::Error);
+    EXPECT_TRUE(contains(caller_->record(h)->error_message, "not supported"));
+}
+
+#else   // RCLCPP_VERSION_MAJOR >= 28
+
+// ===========================================================================
+// Real calls (Jazzy or later)
+// ===========================================================================
+
+TEST_F(ServiceCallTest, GetParametersRequestIsBuiltAndResponseDecoded)
+{
+    make_caller();
+    const auto h =
+        caller_->call("/svc_call_test_server/get_parameters", R"({"names": ["answer"]})", 5.0);
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    ASSERT_EQ(wait_final(*caller_, h, 6000ms), CallState::Done)
+        << (caller_->record(h) ? caller_->record(h)->error_message : "no record");
+
+    const CallRecord* rec = caller_->record(h);
+    ASSERT_NE(rec, nullptr);
+    // PARAMETER_INTEGER = 2, value 42: only possible if "answer" reached the server.
+    EXPECT_TRUE(contains(rec->response_json, "\"integer_value\":42")) << rec->response_json;
+    EXPECT_TRUE(contains(rec->response_json, "\"type\":2")) << rec->response_json;
+    EXPECT_TRUE(rec->error_message.empty());
+    EXPECT_GT(rec->latency_ms, 0.0);
+    EXPECT_GT(rec->response_time_s, 0.0);
+    EXPECT_GE(rec->response_time_s, rec->call_time_s);
+    EXPECT_EQ(rec->service_type, "rcl_interfaces/srv/GetParameters");
+}
+
+TEST_F(ServiceCallTest, UnknownParameterGivesAnEmptyList)
+{
+    make_caller();
+    const auto h = caller_->call("/svc_call_test_server/get_parameters",
+                                 R"({"names": ["no_such_parameter"]})",
+                                 5.0);
+    ASSERT_EQ(wait_final(*caller_, h, 6000ms), CallState::Done);
+    // rclcpp answers an undeclared parameter with no values at all.
+    EXPECT_EQ(caller_->record(h)->response_json, "{\"values\":[]}");
+}
+
+TEST_F(ServiceCallTest, HistoryKeepsRequestResponseAndDuration)
+{
+    make_caller();
+    const auto h =
+        caller_->call("/svc_call_test_server/get_parameters", R"({"names": ["answer"]})", 5.0);
+    ASSERT_EQ(wait_final(*caller_, h, 6000ms), CallState::Done);
+    ASSERT_EQ(caller_->history_count(), 1u);
+
+    const std::string json = ServiceCaller::record_to_json(*caller_->record(h));
+    EXPECT_TRUE(contains(json, "answer")) << json;          // request
+    EXPECT_TRUE(contains(json, "integer_value")) << json;   // response
+    EXPECT_TRUE(contains(json, "latency_ms")) << json;      // duration
+}
+
+TEST_F(ServiceCallTest, UnavailableServiceTimesOutWithClearMessage)
+{
+    make_caller();
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto h  = caller_->call("/svc_call_test_nobody", R"({"data": true})", 0.4);
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    ASSERT_EQ(wait_final(*caller_, h, 4000ms), CallState::TimedOut);
+    const auto waited = std::chrono::steady_clock::now() - t0;
+
+    EXPECT_GE(waited, 300ms);   // honoured the timeout, did not fail instantly
+    EXPECT_LT(waited, 3000ms);
+    EXPECT_TRUE(contains(caller_->record(h)->error_message, "not available"))
+        << caller_->record(h)->error_message;
+    EXPECT_TRUE(caller_->record(h)->response_json.empty());
+}
+
+TEST_F(ServiceCallTest, CallReturnsImmediatelyWhileServiceIsMissing)
+{
+    make_caller();
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto h  = caller_->call("/svc_call_test_nobody", R"({"data": true})", 1.0);
+    const auto dt = std::chrono::steady_clock::now() - t0;
+    EXPECT_LT(dt, 200ms);   // the wait runs on a worker, not on the caller's thread
+    EXPECT_EQ(caller_->record(h)->state.load(), CallState::Pending);
+    EXPECT_EQ(wait_final(*caller_, h, 4000ms), CallState::TimedOut);
+}
+
+TEST_F(ServiceCallTest, SlowServerTimesOutAndLateResponseIsDropped)
+{
+    make_caller();
+    const auto h = caller_->call("/svc_call_test_slow", R"({"names": []})", 0.25);
+    ASSERT_EQ(wait_final(*caller_, h, 4000ms), CallState::TimedOut);
+    EXPECT_TRUE(contains(caller_->record(h)->error_message, "No response"))
+        << caller_->record(h)->error_message;
+
+    // Let the server finish its (late) reply; the record must stay as it was.
+    const auto deadline = std::chrono::steady_clock::now() + 3000ms;
+    while (!slow_replied_.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(20ms);
+    std::this_thread::sleep_for(200ms);
+    EXPECT_TRUE(slow_replied_.load());
+    EXPECT_EQ(caller_->record(h)->state.load(), CallState::TimedOut);
+    EXPECT_TRUE(caller_->record(h)->response_json.empty());
+}
+
+TEST_F(ServiceCallTest, BadRequestJsonEndsInErrorWithoutSending)
+{
+    make_caller();
+    const auto h = caller_->call("/svc_call_test_server/get_parameters", "{not json", 2.0);
+    ASSERT_EQ(wait_final(*caller_, h, 3000ms), CallState::Error);
+    EXPECT_FALSE(caller_->record(h)->error_message.empty());
+}
+
+TEST_F(ServiceCallTest, UnknownServiceNameEndsInError)
+{
+    make_caller();
+    const auto h = caller_->call("/never_registered", "{}", 1.0);
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    ASSERT_EQ(wait_final(*caller_, h, 3000ms), CallState::Error);
+    EXPECT_TRUE(contains(caller_->record(h)->error_message, "Unknown service type"))
+        << caller_->record(h)->error_message;
+}
+
+TEST_F(ServiceCallTest, DoneCallbackFiresOncePerCall)
+{
+    make_caller();
+    std::atomic<int>       fired{0};
+    std::atomic<CallState> seen{CallState::Pending};
+    caller_->set_call_done_callback(
+        [&](CallHandle, const CallRecord& rec)
+        {
+            seen.store(rec.state.load());
+            ++fired;
+        });
+    const auto h =
+        caller_->call("/svc_call_test_server/get_parameters", R"({"names": ["answer"]})", 5.0);
+    ASSERT_EQ(wait_final(*caller_, h, 6000ms), CallState::Done);
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(fired.load(), 1);
+    EXPECT_EQ(seen.load(), CallState::Done);
+}
+
+TEST_F(ServiceCallTest, DestroyingTheCallerCancelsPendingCalls)
+{
+    make_caller();
+    const auto h = caller_->call("/svc_call_test_nobody", R"({"data": true})", 30.0);
+    ASSERT_NE(h, INVALID_CALL_HANDLE);
+    const auto t0 = std::chrono::steady_clock::now();
+    caller_.reset();   // must join the worker promptly, not wait out the 30 s timeout
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3000ms);
+}
+
+#endif   // RCLCPP_VERSION_MAJOR >= 28
+
+int main(int argc, char** argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    ::testing::AddGlobalTestEnvironment(new RclcppEnvironment);
+    return RUN_ALL_TESTS();
+}

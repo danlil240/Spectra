@@ -6,7 +6,17 @@
 #include <ctime>
 #include <sstream>
 
+#include <future>
+#include <thread>
+
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp/version.h>
+
+#include "service_message_codec.hpp"
+
+#if defined(RCLCPP_VERSION_MAJOR) && RCLCPP_VERSION_MAJOR >= 28
+    #include <rclcpp/generic_client.hpp>
+#endif
 
 namespace spectra::adapters::ros2
 {
@@ -196,7 +206,19 @@ ServiceCaller::ServiceCaller(rclcpp::Node::SharedPtr node,
 {
 }
 
-ServiceCaller::~ServiceCaller() = default;
+ServiceCaller::~ServiceCaller()
+{
+    // Workers poll stopping_ every few milliseconds, so this returns promptly.
+    stopping_.store(true, std::memory_order_release);
+    std::vector<Worker> workers;
+    {
+        std::lock_guard<std::mutex> lk(workers_mutex_);
+        workers.swap(workers_);
+    }
+    for (auto& w : workers)
+        if (w.thread.joinable())
+            w.thread.join();
+}
 
 // ---------------------------------------------------------------------------
 // wall_time_s
@@ -297,6 +319,30 @@ std::optional<ServiceEntry> ServiceCaller::find_service(const std::string& name)
     return std::nullopt;
 }
 
+void ServiceCaller::add_service(const std::string& name, const std::string& type)
+{
+    std::lock_guard<std::mutex> lk(services_mutex_);
+    for (auto& e : services_)
+    {
+        if (e.name == name)
+        {
+            if (e.type != type)
+            {
+                e           = ServiceEntry{};
+                e.name      = name;
+                e.type      = type;
+                e.all_types = {type};
+            }
+            return;
+        }
+    }
+    ServiceEntry e;
+    e.name      = name;
+    e.type      = type;
+    e.all_types = {type};
+    services_.push_back(std::move(e));
+}
+
 // ---------------------------------------------------------------------------
 // Schema introspection
 // ---------------------------------------------------------------------------
@@ -364,8 +410,11 @@ static void collect_fields(const std::vector<FieldDescriptor>& descs,
         fv.display_name = fd.name;
         fv.type         = fd.type;
         fv.depth        = depth;
+        fv.is_array     = fd.is_array;
 
-        if (fd.type == FieldType::Bool)
+        if (fd.is_array)
+            fv.value_str = "";
+        else if (fd.type == FieldType::Bool)
             fv.value_str = "false";
         else if (fd.type == FieldType::String || fd.type == FieldType::WString
                  || fd.type == FieldType::Message)
@@ -375,7 +424,8 @@ static void collect_fields(const std::vector<FieldDescriptor>& descs,
 
         out.push_back(std::move(fv));
 
-        if (!fd.children.empty())
+        // An array of messages is typed as JSON objects, not field by field.
+        if (!fd.children.empty() && !fd.is_array)
             collect_fields(fd.children, depth + 1, out);
     }
 }
@@ -437,23 +487,18 @@ CallHandle ServiceCaller::call(const std::string& service_name,
     return h;
 }
 
-void ServiceCaller::dispatch_call(const std::shared_ptr<CallRecord>& rec)
+void ServiceCaller::finish_call(const std::shared_ptr<CallRecord>& rec,
+                                CallState                          state,
+                                std::string                        error,
+                                std::string                        response_json,
+                                double                             elapsed_ms)
 {
-    if (!node_)
-    {
-        rec->error_message = "No ROS2 node";
-        rec->state.store(CallState::Error, std::memory_order_release);
-        return;
-    }
-
-    // rclcpp::GenericClient / create_generic_client are only available in
-    // ROS2 Iron and later.  On Humble, generic service calls are not
-    // supported via the public API, so we report an informative error
-    // instead of a compile-time failure.
-    rec->error_message = "Generic service calls require ROS2 Iron or later. "
-                         "Service: "
-                         + rec->service_name + " [" + rec->service_type + "]";
-    rec->state.store(CallState::Error, std::memory_order_release);
+    rec->error_message   = std::move(error);
+    rec->response_json   = std::move(response_json);
+    rec->latency_ms      = elapsed_ms;
+    rec->response_time_s = wall_time_s();
+    // Publish last: readers look at the other fields only once state != Pending.
+    rec->state.store(state, std::memory_order_release);
 
     CallDoneCallback cb;
     {
@@ -462,6 +507,189 @@ void ServiceCaller::dispatch_call(const std::shared_ptr<CallRecord>& rec)
     }
     if (cb)
         cb(rec->id, *rec);
+}
+
+void ServiceCaller::reap_workers_locked()
+{
+    for (auto it = workers_.begin(); it != workers_.end();)
+    {
+        if (it->done->load(std::memory_order_acquire))
+        {
+            if (it->thread.joinable())
+                it->thread.join();
+            it = workers_.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
+void ServiceCaller::dispatch_call(const std::shared_ptr<CallRecord>& rec)
+{
+    if (!node_)
+    {
+        finish_call(rec, CallState::Error, "No ROS2 node", {}, 0.0);
+        return;
+    }
+
+    if (!generic_calls_supported())
+    {
+        finish_call(rec,
+                    CallState::Error,
+                    "Service calls are not supported on this ROS 2 distribution: they need "
+                    "rclcpp::GenericClient (ROS 2 Jazzy or later). Service: "
+                        + rec->service_name + " [" + rec->service_type + "]",
+                    {},
+                    0.0);
+        return;
+    }
+
+    auto done = std::make_shared<std::atomic<bool>>(false);
+
+    std::lock_guard<std::mutex> lk(workers_mutex_);
+    reap_workers_locked();
+    Worker w;
+    w.done = done;
+    try
+    {
+        w.thread = std::thread(
+            [this, rec, done]()
+            {
+                run_call(rec);
+                done->store(true, std::memory_order_release);
+            });
+    }
+    catch (const std::exception& e)
+    {
+        finish_call(rec, CallState::Error, std::string("Cannot start call: ") + e.what(), {}, 0.0);
+        return;
+    }
+    workers_.push_back(std::move(w));
+}
+
+void ServiceCaller::run_call(const std::shared_ptr<CallRecord>& rec)
+{
+#if defined(RCLCPP_VERSION_MAJOR) && RCLCPP_VERSION_MAJOR >= 28
+    using Clock        = std::chrono::steady_clock;
+    const auto t_start = Clock::now();
+    auto       elapsed = [&]()
+    { return std::chrono::duration<double, std::milli>(Clock::now() - t_start).count(); };
+    auto fail = [&](CallState st, const std::string& msg)
+    { finish_call(rec, st, msg, {}, elapsed()); };
+
+    const double timeout_s = rec->timeout_s > 0.0 ? rec->timeout_s : default_timeout_;
+    const auto   deadline =
+        t_start
+        + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(timeout_s));
+
+    try
+    {
+        if (rec->service_type.empty())
+        {
+            fail(CallState::Error,
+                 "Unknown service type for " + rec->service_name
+                     + " (refresh the service list and select it again)");
+            return;
+        }
+
+        // Request: default-initialised struct, filled from the form values.
+        const auto* req_ts =
+            msg_codec::load_introspection_type_support(rec->service_type + "_Request");
+        const auto* resp_ts =
+            msg_codec::load_introspection_type_support(rec->service_type + "_Response");
+        if (!req_ts || !resp_ts)
+        {
+            fail(CallState::Error, "No introspection type support for " + rec->service_type);
+            return;
+        }
+        msg_codec::MessageBuffer request(req_ts);
+        if (!request.valid())
+        {
+            fail(CallState::Error, "Cannot allocate request for " + rec->service_type);
+            return;
+        }
+        std::string err;
+        if (!msg_codec::fill_message(req_ts, request.data(), rec->request_json, err))
+        {
+            fail(CallState::Error, err);
+            return;
+        }
+
+        // Client: one per service, kept for later calls (discovery cost paid once).
+        std::shared_ptr<rclcpp::GenericClient> client;
+        {
+            const std::string           key = rec->service_name + "|" + rec->service_type;
+            std::lock_guard<std::mutex> lk(clients_mutex_);
+            auto                        it = clients_.find(key);
+            if (it != clients_.end())
+                client = std::static_pointer_cast<rclcpp::GenericClient>(it->second);
+            else
+            {
+                client        = node_->create_generic_client(rec->service_name, rec->service_type);
+                clients_[key] = client;
+            }
+        }
+
+        // Wait for the server without spinning anything on this thread.
+        while (!client->service_is_ready())
+        {
+            if (stopping_.load(std::memory_order_acquire))
+            {
+                fail(CallState::Error, "Cancelled: the service caller is shutting down");
+                return;
+            }
+            if (Clock::now() >= deadline)
+            {
+                fail(CallState::TimedOut,
+                     "Service " + rec->service_name + " not available within "
+                         + std::to_string(timeout_s) + " s");
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+
+        // The bridge's executor delivers the response and fulfils the future; this
+        // thread only waits on it.
+        auto pending = client->async_send_request(request.data());
+        while (true)
+        {
+            if (pending.future.wait_for(std::chrono::milliseconds(20)) == std::future_status::ready)
+            {
+                std::shared_ptr<void> response = pending.future.get();
+                if (!response)
+                {
+                    fail(CallState::Error, "Empty response from " + rec->service_name);
+                    return;
+                }
+                finish_call(rec,
+                            CallState::Done,
+                            {},
+                            msg_codec::message_to_json(resp_ts, response.get()),
+                            elapsed());
+                return;
+            }
+            const bool stop = stopping_.load(std::memory_order_acquire);
+            if (stop || Clock::now() >= deadline)
+            {
+                // Forget the request so a late response is dropped.
+                client->remove_pending_request(pending.request_id);
+                if (stop)
+                    fail(CallState::Error, "Cancelled: the service caller is shutting down");
+                else
+                    fail(CallState::TimedOut,
+                         "No response from " + rec->service_name + " within "
+                             + std::to_string(timeout_s) + " s");
+                return;
+            }
+        }
+    }
+    catch (const std::exception& e)
+    {
+        fail(CallState::Error, std::string("Service call failed: ") + e.what());
+    }
+#else
+    (void)rec;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -526,15 +754,22 @@ void ServiceCaller::set_call_done_callback(CallDoneCallback cb)
 
 std::string ServiceCaller::record_to_json(const CallRecord& rec)
 {
-    std::string        state_str = call_state_name(rec.state.load(std::memory_order_acquire));
+    const CallState state     = rec.state.load(std::memory_order_acquire);
+    std::string     state_str = call_state_name(state);
+    // A pending call is still being written by its worker: do not read its result fields.
+    const bool         settled = state != CallState::Pending;
+    const std::string  empty;
+    const std::string& response = settled ? rec.response_json : empty;
+    const std::string& error    = settled ? rec.error_message : empty;
+    const double       latency  = settled ? rec.latency_ms : 0.0;
     std::ostringstream oss;
     oss << "{" << "\"id\": " << rec.id << ", " << R"("service": ")" << json_escape(rec.service_name)
         << "\", " << R"("type": ")" << json_escape(rec.service_type) << "\", "
         << "\"request\": " << (rec.request_json.empty() ? "{}" : rec.request_json) << ", "
-        << "\"response\": " << (rec.response_json.empty() ? "{}" : rec.response_json) << ", "
+        << "\"response\": " << (response.empty() ? "{}" : response) << ", "
         << R"("state": ")" << json_escape(state_str) << "\", "
-        << "\"latency_ms\": " << rec.latency_ms << ", " << "\"call_time\": " << rec.call_time_s
-        << ", " << R"("error": ")" << json_escape(rec.error_message) << "\"" << "}";
+        << "\"latency_ms\": " << latency << ", " << "\"call_time\": " << rec.call_time_s << ", "
+        << R"("error": ")" << json_escape(error) << "\"" << "}";
     return oss.str();
 }
 
@@ -642,7 +877,11 @@ std::string ServiceCaller::fields_to_json(const std::vector<ServiceFieldValue>& 
             out += ", ";
         first = false;
         out += "\"" + json_escape(fv.path) + "\": ";
-        if (fv.type == FieldType::String || fv.type == FieldType::WString)
+        if (fv.is_array)
+            out += msg_codec::list_text_to_json(
+                fv.value_str,
+                fv.type == FieldType::String || fv.type == FieldType::WString);
+        else if (fv.type == FieldType::String || fv.type == FieldType::WString)
             out += "\"" + json_escape(fv.value_str) + "\"";
         else if (fv.is_bool())
             out += (fv.value_str == "true") ? "true" : "false";

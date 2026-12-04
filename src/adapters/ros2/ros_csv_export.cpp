@@ -20,6 +20,24 @@ namespace spectra::adapters::ros2
 // CsvExportResult helpers
 // ---------------------------------------------------------------------------
 
+// A header cell.  A computed series is named by its expression, which may hold
+// the separator ("norm($a.x, $a.y)"), quotes or a line break.
+static std::string header_cell(const std::string& name, char separator)
+{
+    if (name.find(separator) == std::string::npos
+        && name.find_first_of("\"\r\n") == std::string::npos)
+        return name;
+    std::string cell = "\"";
+    for (const char c : name)
+    {
+        if (c == '"')
+            cell += '"';
+        cell += c;
+    }
+    cell += '"';
+    return cell;
+}
+
 std::string CsvExportResult::to_string() const
 {
     if (!ok || row_data.empty())
@@ -34,7 +52,7 @@ std::string CsvExportResult::to_string() const
         {
             if (c > 0)
                 out += separator_;
-            out += headers[c];
+            out += header_cell(headers[c], separator_);
         }
         out += line_ending_;
     }
@@ -156,7 +174,7 @@ std::vector<std::string> RosCsvExport::format_timestamp_cells(double  timestamp_
 // Constructor
 // ---------------------------------------------------------------------------
 
-RosCsvExport::RosCsvExport(RosPlotManager& mgr) : mgr_(mgr) {}
+RosCsvExport::RosCsvExport(RosPlotManager& mgr) : mgr_(&mgr) {}
 
 // ---------------------------------------------------------------------------
 // Export — single plot
@@ -189,6 +207,11 @@ CsvExportResult RosCsvExport::export_plots(const std::vector<int>& plot_ids,
     CsvExportResult bad;
     bad.ok = false;
 
+    if (!mgr_)
+    {
+        bad.error = "No plot manager";
+        return bad;
+    }
     if (plot_ids.empty())
     {
         bad.error = "No plot IDs provided";
@@ -201,7 +224,7 @@ CsvExportResult RosCsvExport::export_plots(const std::vector<int>& plot_ids,
 
     for (int id : plot_ids)
     {
-        PlotHandle h = mgr_.handle(id);
+        PlotHandle h = mgr_->handle(id);
         if (!h.valid())
         {
             bad.error = "Plot id " + std::to_string(id) + " not found";
@@ -331,7 +354,7 @@ CsvExportResult RosCsvExport::build_result(const std::vector<SeriesData>& series
         row.reserve(result.column_count);
 
         // Timestamp columns (ns=0 → fallback decomposition).
-        auto ts_cells = format_timestamp_cells(row_x, 0);
+        auto ts_cells = format_timestamp_cells(row_x + config_.time_origin_s, 0);
         for (auto& c : ts_cells)
             row.push_back(std::move(c));
 

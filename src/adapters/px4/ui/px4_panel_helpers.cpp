@@ -3,9 +3,12 @@
 #include "core/label_layout.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <numeric>
+#include <unordered_map>
 
 namespace spectra::adapters::px4
 {
@@ -172,6 +175,172 @@ std::string fit_status_line(const std::vector<StatusItem>&                  item
         line = std::move(candidate);
     }
     return line;
+}
+
+// ---------------------------------------------------------------------------
+// Parameters table model
+// ---------------------------------------------------------------------------
+
+std::optional<double> parameter_default_value(const ULogParameterDefault& def) noexcept
+{
+    if (def.has_airframe)
+        return def.is_float ? static_cast<double>(def.airframe_float)
+                            : static_cast<double>(def.airframe_int);
+    if (def.has_system)
+        return def.is_float ? static_cast<double>(def.system_float)
+                            : static_cast<double>(def.system_int);
+    return std::nullopt;
+}
+
+std::vector<ParamRow> build_parameter_rows(std::span<const ULogParameter> initial,
+                                           std::span<const ULogParameter> changes,
+                                           const ParamDefaultLookup&      defaults,
+                                           bool                           has_other_log,
+                                           std::span<const ULogParameter> other_initial)
+{
+    struct Change
+    {
+        size_t   count{0};
+        uint64_t first_us{0};
+        double   last{0.0};
+    };
+    std::unordered_map<std::string, Change> changed;
+    for (const auto& c : changes)
+    {
+        Change& e = changed[c.key];
+        if (e.count++ == 0)
+            e.first_us = c.timestamp_us;
+        e.last = parameter_numeric_value(c);
+    }
+
+    std::unordered_map<std::string, double> other;
+    if (has_other_log)
+        for (const auto& p : other_initial)
+            other[p.key] = parameter_numeric_value(p);
+
+    std::vector<ParamRow> rows;
+    rows.reserve(initial.size());
+    for (size_t i = 0; i < initial.size(); ++i)
+    {
+        ParamRow row;
+        row.index       = i;
+        row.param       = initial[i];
+        const double v  = parameter_numeric_value(row.param);
+        row.final_value = v;
+
+        if (defaults)
+            if (const ULogParameterDefault* def = defaults(row.param.key))
+                if (const auto dv = parameter_default_value(*def))
+                {
+                    row.has_default   = true;
+                    row.default_value = *dv;
+                    row.non_default   = (*dv != v);
+                }
+
+        if (const auto it = changed.find(row.param.key); it != changed.end())
+        {
+            row.changed         = true;
+            row.change_count    = it->second.count;
+            row.first_change_us = it->second.first_us;
+            row.final_value     = it->second.last;
+        }
+
+        if (has_other_log)
+        {
+            if (const auto it = other.find(row.param.key); it != other.end())
+            {
+                row.has_other          = true;
+                row.other_value        = it->second;
+                row.differs_from_other = (it->second != v);
+            }
+            else
+            {
+                row.differs_from_other = true;
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+namespace
+{
+
+bool contains_ci(std::string_view haystack, std::string_view needle)
+{
+    if (needle.empty())
+        return true;
+    auto lower = [](char c)
+    { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+    return std::search(haystack.begin(),
+                       haystack.end(),
+                       needle.begin(),
+                       needle.end(),
+                       [&](char a, char b) { return lower(a) == lower(b); })
+           != haystack.end();
+}
+
+}   // namespace
+
+bool parameter_row_visible(const ParamRow& row, const ParamFilter& filter)
+{
+    if (filter.non_default_only && !row.non_default)
+        return false;
+    if (filter.changed_only && !row.changed)
+        return false;
+    if (filter.differences_only && !row.differs_from_other)
+        return false;
+    return contains_ci(row.param.key, filter.text);
+}
+
+std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
+                                           std::span<const size_t>   order,
+                                           const ParamFilter&        filter)
+{
+    std::vector<size_t> out;
+    out.reserve(order.size());
+    for (const size_t idx : order)
+        if (idx < rows.size() && parameter_row_visible(rows[idx], filter))
+            out.push_back(idx);
+    return out;
+}
+
+std::string parameter_value_text(double value, bool is_float)
+{
+    return is_float ? std::format("{:.6f}", value)
+                    : std::format("{}", static_cast<long long>(std::llround(value)));
+}
+
+std::string parameter_change_text(const ParamRow& row, double time_offset_s)
+{
+    if (!row.changed)
+        return {};
+    std::string text;
+    if (row.first_change_us == 0)
+        text = "at log start";
+    else
+        text = std::format("{:.3f} s",
+                           static_cast<double>(row.first_change_us) * 1e-6 - time_offset_s);
+    text += " -> " + parameter_value_text(row.final_value, row.param.is_float);
+    if (row.change_count > 1)
+        text += std::format(" ({} changes)", row.change_count);
+    return text;
+}
+
+std::string format_qgc_params(std::span<const ULogParameter> params, std::string_view source)
+{
+    std::string out = "# Onboard parameters for Vehicle 1\n#\n";
+    if (!source.empty())
+        out += std::format("# Source: {}\n#\n", source);
+    out += "# Vehicle-Id Component-Id Name Value Type\n";
+    for (const auto& p : params)
+    {
+        if (p.is_float)
+            out += std::format("1\t1\t{}\t{}\t9\n", p.key, p.value_float);
+        else
+            out += std::format("1\t1\t{}\t{}\t6\n", p.key, p.value_int);
+    }
+    return out;
 }
 
 }   // namespace spectra::adapters::px4

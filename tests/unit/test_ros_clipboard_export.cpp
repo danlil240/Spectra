@@ -884,3 +884,66 @@ TEST(LastClipboardText, InitiallyEmpty)
     EXPECT_TRUE(cfg.missing_value.empty());
     EXPECT_EQ(cfg.precision, 9);
 }
+
+// ---------------------------------------------------------------------------
+// Suite 16 - copy_series() (series collected by the shell, no RosPlotManager)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+RosClipboardExport::SeriesData make_clip_series(const std::string& name,
+                                                std::vector<float> x,
+                                                std::vector<float> y)
+{
+    RosClipboardExport::SeriesData sd;
+    sd.column_name = name;
+    sd.x           = std::move(x);
+    sd.y           = std::move(y);
+    return sd;
+}
+}   // namespace
+
+TEST(CopySeries, DefaultConstructedCopiesSeries)
+{
+    RosClipboardExport clip;
+    const auto         r = clip.copy_series({make_clip_series("a", {1.0f, 2.0f}, {10.0f, 20.0f})});
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.row_count, 2u);
+    EXPECT_EQ(r.column_count, 4u);
+    EXPECT_EQ(clip.last_clipboard_text(), r.tsv_text);
+
+    const auto rows = parse_tsv(r.tsv_text);
+    ASSERT_EQ(rows.size(), 3u);   // header + 2 rows
+    EXPECT_EQ(rows[0].back(), "a");
+}
+
+TEST(CopySeries, TimeOriginIsAddedToTimestamps)
+{
+    RosClipboardExport clip;
+    clip.config().time_origin_s = 100.0;
+    const auto r                = clip.copy_series({make_clip_series("a", {1.5f}, {7.0f})});
+    ASSERT_TRUE(r.ok) << r.error;
+    const auto rows = parse_tsv(r.tsv_text);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[1][0], "101");
+    EXPECT_NEAR(std::stod(rows[1][2]), 101.5, 1e-6);
+}
+
+TEST(CopySeries, EmptyInputFails)
+{
+    RosClipboardExport clip;
+    const auto         r = clip.copy_series({});
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
+}
+
+TEST(CopySeries, RangeFiltersRows)
+{
+    RosClipboardExport clip;
+    const auto         r = clip.copy_series({make_clip_series("a", {1, 2, 3, 4}, {1, 2, 3, 4})},
+                                    RosClipboardExport::SelectionRange::Range,
+                                    2.0,
+                                    3.0);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.row_count, 2u);
+}

@@ -153,6 +153,7 @@ json to_json(const ExpressionEntry::VarBinding& binding)
         {"variable", binding.variable},
         {"topic", binding.topic},
         {"field_path", binding.field_path},
+        {"type_name", binding.type_name},
     };
 }
 
@@ -166,6 +167,8 @@ json to_json(const ExpressionEntry& entry)
         {"expression", entry.expression},
         {"label", entry.label},
         {"subplot_slot", entry.subplot_slot},
+        {"time_source", time_source_name(entry.time_source)},
+        {"style", to_json(entry.style)},
         {"bindings", std::move(bindings)},
     };
 }
@@ -453,6 +456,10 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
             entry.expression   = item.value("expression", std::string{});
             entry.label        = item.value("label", std::string{});
             entry.subplot_slot = item.value("subplot_slot", 0);
+            entry.time_source =
+                time_source_from_name(item.value("time_source", std::string{"receive"}));
+            if (const auto style_it = item.find("style"); style_it != item.end())
+                entry.style = series_style_from_json(*style_it);
             if (const auto bindings_it = item.find("bindings");
                 bindings_it != item.end() && bindings_it->is_array())
             {
@@ -464,6 +471,7 @@ bool deserialize_session_v2_json(const json& root, RosSession& out, std::string&
                     binding.variable   = binding_item.value("variable", std::string{});
                     binding.topic      = binding_item.value("topic", std::string{});
                     binding.field_path = binding_item.value("field_path", std::string{});
+                    binding.type_name  = binding_item.value("type_name", std::string{});
                     if (!binding.variable.empty())
                         entry.bindings.push_back(std::move(binding));
                 }

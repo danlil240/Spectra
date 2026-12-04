@@ -116,12 +116,12 @@ std::string write_basic_log(const std::string& path, bool with_second_instance =
 }
 
 // vehicle_acceleration (xyz[3]) only: no sensor_combined, as on newer PX4.
-std::string write_acceleration_log(const std::string& path)
+std::string write_acceleration_log(const std::string& path, uint64_t samples = 3)
 {
     LogBuilder b;
     b.format("vehicle_acceleration:uint64_t timestamp;float[3] xyz");
     b.subscribe(0, 1, "vehicle_acceleration");
-    for (uint64_t t = 1; t <= 3; ++t)
+    for (uint64_t t = 1; t <= samples; ++t)
     {
         const float ft     = static_cast<float>(t);
         const float xyz[3] = {ft, 2.0f * ft, 3.0f * ft};
@@ -366,13 +366,91 @@ TEST(Px4PresetsTest, AVibrationPresetFallsBackToTheTopicTheLogHas)
 
     ASSERT_TRUE(shell.apply_builtin_preset("Vibration"));
     const auto groups = shell.capture_session().groups;
-    ASSERT_EQ(groups.size(), 1u);   // the gyro and IMU groups have no source here
+    // The gyro and IMU groups (and the gyro spectrum) have no source here; the acceleration
+    // group and its spectrum do.
+    ASSERT_EQ(groups.size(), 2u);
+    EXPECT_EQ(groups[1].title, "Accel spectrum");
+    EXPECT_EQ(groups[1].kind, SubplotKind::Spectrum);
     EXPECT_EQ(groups[0].title, "Acceleration (m/s\xC2\xB2)");
     ASSERT_EQ(groups[0].fields.size(), 3u);
     EXPECT_EQ(groups[0].fields[0].topic, "vehicle_acceleration");
     EXPECT_EQ(groups[0].fields[1].key().path(), "xyz[1]");
     EXPECT_EQ(groups[0].fields[1].label, "ay");
-    EXPECT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes().size(), 2u);
+}
+
+// The spectrum lines used to stay on the axes and were drawn in the next layout.
+TEST(Px4PresetsTest, APresetAppliedOverASpectrumRemovesItsLines)
+{
+    TempDir    dir("over_spectrum");
+    const auto log  = write_acceleration_log(dir.path("flight.ulg"), 512);
+    auto       cfg  = Px4AppConfig{};
+    cfg.presets_dir = dir.path("presets");
+    fs::create_directories(cfg.presets_dir);
+    {
+        std::ofstream f(fs::path(cfg.presets_dir) / "spec.json");
+        f << R"({"version":1,"groups":[{"title":"Spectrum","kind":"spectrum","fields":[
+            {"topic":"vehicle_acceleration","field":"xyz[0]","label":"ax"},
+            {"topic":"vehicle_acceleration","field":"xyz[1]","label":"ay"}]}]})";
+        std::ofstream g(fs::path(cfg.presets_dir) / "time.json");
+        g << R"({"version":1,"groups":[{"title":"Accel","fields":[
+            {"topic":"vehicle_acceleration","field":"xyz[2]","label":"az"}]}]})";
+    }
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    ASSERT_TRUE(shell.apply_preset("spec"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 2u);
+
+    ASSERT_TRUE(shell.apply_preset("time"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series()[0]->label(), "az");
+
+    // And back again: the spectrum is drawn once.
+    ASSERT_TRUE(shell.apply_preset("spec"));
+    shell.poll();
+    EXPECT_EQ(fig.axes()[0]->series().size(), 2u);
+}
+
+// A field that moves to a later subplot used to shift the colours of the one it left.
+TEST(Px4PresetsTest, ColoursStartAtTheFirstPaletteSlotAfterALayoutChange)
+{
+    TempDir    dir("colours");
+    const auto log  = write_acceleration_log(dir.path("flight.ulg"));
+    auto       cfg  = Px4AppConfig{};
+    cfg.presets_dir = dir.path("presets");
+    fs::create_directories(cfg.presets_dir);
+    {
+        std::ofstream f(fs::path(cfg.presets_dir) / "a.json");
+        f << R"({"version":1,"groups":[
+            {"title":"One","fields":[{"topic":"vehicle_acceleration","field":"xyz[0]"}]},
+            {"title":"Two","fields":[{"topic":"vehicle_acceleration","field":"xyz[1]"}]}]})";
+        std::ofstream g(fs::path(cfg.presets_dir) / "b.json");
+        g << R"({"version":1,"groups":[
+            {"title":"One","fields":[{"topic":"vehicle_acceleration","field":"xyz[2]"}]},
+            {"title":"Two","fields":[{"topic":"vehicle_acceleration","field":"xyz[0]"}]}]})";
+    }
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    ASSERT_TRUE(shell.apply_preset("a"));
+    shell.poll();
+    ASSERT_TRUE(shell.apply_preset("b"));
+    shell.poll();
+
+    ASSERT_EQ(fig.axes().size(), 2u);
+    for (const auto& ax : fig.axes())
+    {
+        ASSERT_EQ(ax->series().size(), 1u);
+        EXPECT_EQ(ax->series()[0]->auto_color_index(), 0);
+    }
 }
 
 TEST(Px4PresetsTest, APresetWithNoneOfItsFieldsChangesNothingAndReportsOnce)
@@ -709,4 +787,93 @@ TEST(Px4PresetsTest, AutomaticAlternativeReadsTheBestInstanceToo)
     EXPECT_EQ(groups[0].fields[0].topic, "vehicle_gps_position");
     EXPECT_EQ(groups[0].fields[0].multi_id, 1);
     EXPECT_EQ(groups[0].fields[0].label, "vehicle_gps_position[1].eph");
+}
+
+TEST(Px4PresetsTest, VibrationHasSpectrumGroupsAndTimeGroupsAreUnchanged)
+{
+    const Px4Session s = parse_preset(*find_builtin_preset("Vibration"));
+    ASSERT_EQ(s.groups.size(), 5u);
+    EXPECT_EQ(s.groups[0].title, "Acceleration (m/s\xC2\xB2)");
+    EXPECT_EQ(s.groups[0].kind, SubplotKind::Time);
+    EXPECT_EQ(s.groups[1].kind, SubplotKind::Time);
+    EXPECT_EQ(s.groups[2].kind, SubplotKind::Time);
+    EXPECT_EQ(s.groups[3].title, "Gyro spectrum");
+    EXPECT_EQ(s.groups[3].kind, SubplotKind::Spectrum);
+    ASSERT_EQ(s.groups[3].fields.size(), 3u);
+    EXPECT_EQ(s.groups[3].fields[0].key().path(), "gyro_rad[0]");
+    EXPECT_EQ(s.groups[4].title, "Accel spectrum");
+    EXPECT_EQ(s.groups[4].kind, SubplotKind::Spectrum);
+    ASSERT_EQ(s.groups[4].fields.size(), 3u);
+}
+
+TEST(Px4PresetsTest, PositionTrackingHasATrajectoryGroupOfTwoPairs)
+{
+    const Px4Session s = parse_preset(*find_builtin_preset("Position Tracking"));
+    ASSERT_EQ(s.groups.size(), 6u);
+    const SubplotGroup& t = s.groups.back();
+    EXPECT_EQ(t.title, "Trajectory (North / East)");
+    EXPECT_EQ(t.kind, SubplotKind::Trajectory);
+    EXPECT_EQ(t.xlabel, "East [m]");
+    ASSERT_EQ(t.fields.size(), 4u);
+    EXPECT_EQ(t.fields[0].key().path(), "y");   // East on X
+    EXPECT_EQ(t.fields[1].key().path(), "x");   // North on Y
+    EXPECT_EQ(t.fields[1].label, "position");
+    EXPECT_EQ(t.fields[3].label, "setpoint");
+    EXPECT_EQ(t.fields[2].topic, "vehicle_local_position_setpoint");
+}
+
+TEST(Px4PresetsTest, KindAndXlabelRoundTripAndAbsentKindIsTime)
+{
+    const std::string text = R"({"version":1,"groups":[
+        {"title":"spec","kind":"spectrum","ylabel":"","fields":[{"topic":"t","field":"a"}]},
+        {"title":"traj","kind":"trajectory","xlabel":"East [m]","ylabel":"North [m]",
+         "fields":[{"topic":"t","field":"a"},{"topic":"t","field":"b"}]},
+        {"title":"old","ylabel":"m","fields":[{"topic":"t","field":"a"}]},
+        {"title":"odd","kind":"waterfall","fields":[{"topic":"t","field":"a"}]}]})";
+    Px4Session        s;
+    std::string       err;
+    ASSERT_TRUE(s.from_json_text(text, err)) << err;
+    ASSERT_EQ(s.groups.size(), 4u);
+    EXPECT_EQ(s.groups[0].kind, SubplotKind::Spectrum);
+    EXPECT_EQ(s.groups[1].kind, SubplotKind::Trajectory);
+    EXPECT_EQ(s.groups[1].xlabel, "East [m]");
+    EXPECT_EQ(s.groups[2].kind, SubplotKind::Time);
+    EXPECT_TRUE(s.groups[2].xlabel.empty());
+    EXPECT_EQ(s.groups[3].kind, SubplotKind::Time);
+
+    const std::string out = s.to_json_text();
+    EXPECT_NE(out.find("\"kind\": \"spectrum\""), std::string::npos);
+    EXPECT_NE(out.find("\"xlabel\": \"East [m]\""), std::string::npos);
+
+    Px4Session again;
+    ASSERT_TRUE(again.from_json_text(out, err)) << err;
+    ASSERT_EQ(again.groups.size(), 4u);
+    EXPECT_EQ(again.groups[0].kind, SubplotKind::Spectrum);
+    EXPECT_EQ(again.groups[1].kind, SubplotKind::Trajectory);
+    EXPECT_EQ(again.groups[1].xlabel, "East [m]");
+    EXPECT_EQ(again.groups[2].kind, SubplotKind::Time);
+    // A time group writes no "kind" key at all.
+    Px4Session plain;
+    ASSERT_TRUE(plain.from_json_text(
+        R"({"version":1,"groups":[{"title":"x","fields":[{"topic":"t","field":"a"}]}]})",
+        err));
+    EXPECT_EQ(plain.to_json_text().find("\"kind\""), std::string::npos);
+}
+
+TEST(Px4PresetsTest, ATrajectoryTrackLosesBothFieldsWhenOneIsMissing)
+{
+    std::vector<SubplotGroup> groups(1);
+    groups[0].kind = SubplotKind::Trajectory;
+    groups[0].fields.push_back(make_field("pos", "y", 0, false));
+    groups[0].fields.push_back(make_field("pos", "x", 0, false));
+    groups[0].fields.push_back(make_field("sp", "y", 0, false));
+    groups[0].fields.push_back(make_field("sp", "x", 0, false));
+    const HasFieldFn has = [](const std::string& topic, uint8_t, const std::string& path)
+    { return topic == "pos" || (topic == "sp" && path == "y"); };
+
+    resolve_preset_fields(groups, has, true, {}, {});
+    ASSERT_EQ(groups.size(), 1u);
+    ASSERT_EQ(groups[0].fields.size(), 2u);   // the setpoint pair is gone as a whole
+    EXPECT_EQ(groups[0].fields[0].topic, "pos");
+    EXPECT_EQ(groups[0].fields[1].topic, "pos");
 }

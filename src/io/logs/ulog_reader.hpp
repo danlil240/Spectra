@@ -330,7 +330,7 @@ struct ULogMetadata
     std::string path;
     uint8_t     version{0};         // ULog version (1 or 2)
     uint64_t    timestamp_us{0};    // logging start time (microseconds)
-    uint64_t    start_time_us{0};   // first data timestamp
+    uint64_t    start_time_us{0};   // first data timestamp, not before the header's
     uint64_t    end_time_us{0};     // last data timestamp
     uint64_t    duration_us{0};     // end - start
 

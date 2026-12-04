@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include "service_message_codec.hpp"
 #include "service_caller.hpp"
 #include "ui/service_caller_panel.hpp"
 
@@ -665,4 +666,39 @@ TEST(EdgeCases, DefaultTimeoutRespected)
     EXPECT_NEAR(5.0, caller.default_timeout(), 0.001);
     caller.set_default_timeout(10.0);
     EXPECT_NEAR(10.0, caller.default_timeout(), 0.001);
+}
+
+// ===========================================================================
+// Array request fields
+// ===========================================================================
+
+TEST(ArrayFields, TypedListsBecomeJsonArrays)
+{
+    using msg_codec::list_text_to_json;
+    EXPECT_EQ(list_text_to_json("", true), "[]");
+    EXPECT_EQ(list_text_to_json("use_sim_time, rate", true), R"(["use_sim_time","rate"])");
+    EXPECT_EQ(list_text_to_json("[a, b]", true), R"(["a","b"])");
+    EXPECT_EQ(list_text_to_json("1, 2.5", false), "[1,2.5]");
+    EXPECT_EQ(list_text_to_json("1, 2", true), R"(["1","2"])");
+    EXPECT_EQ(list_text_to_json(R"(["a, b"])", true), R"(["a, b"])");
+    EXPECT_EQ(list_text_to_json(R"({"x": 1, "y": 2}, {"x": 3})", false),
+              R"([{"x":1,"y":2},{"x":3}])");
+}
+
+TEST(ArrayFields, SchemaArraysAreOneListField)
+{
+    MessageSchema   schema;
+    FieldDescriptor names;
+    names.name      = "names";
+    names.full_path = "names";
+    names.type      = FieldType::String;
+    names.is_array  = true;
+    schema.fields.push_back(names);
+
+    auto fields = ServiceCaller::fields_from_schema(schema);
+    ASSERT_EQ(fields.size(), 1u);
+    EXPECT_TRUE(fields[0].is_array);
+    EXPECT_EQ(ServiceCaller::fields_to_json(fields), R"({"names": []})");
+    fields[0].value_str = "use_sim_time";
+    EXPECT_EQ(ServiceCaller::fields_to_json(fields), R"({"names": ["use_sim_time"]})");
 }

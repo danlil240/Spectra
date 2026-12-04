@@ -511,7 +511,7 @@
             <article class="card">
               <p class="phase-label">Phase F</p>
               <h3>Service Caller</h3>
-              <p><strong>Service calls are not functional in this release.</strong></p>
+              <p>Calls need ROS 2 Jazzy or later (<code>rclcpp::GenericClient</code>); on Humble the Call button is disabled.</p>
               <ul>
                 <li>List all available services with type display</li>
                 <li>Auto-generated request form from introspection</li>
@@ -528,6 +528,7 @@
               <ul>
                 <li>Screenshot (Ctrl+Shift+S) → PNG with timestamp name</li>
                 <li>Video recording via existing Spectra RecordingSession</li>
+                <li>Plot data as CSV, copy as TSV (Ctrl+C), and live bag recording</li>
               </ul>
             </article>
 
@@ -878,7 +879,7 @@
                 <li>Click <strong>Refresh</strong> to discover all available services</li>
                 <li>Select a service from the left pane — the request schema is introspected automatically</li>
                 <li>Fill in the request form; adjust timeout if needed</li>
-                <li>Click <strong>Call Service</strong> — response appears inline</li>
+                <li>Click <strong>Call Service</strong> — the call runs in the background and the response appears inline; an unavailable service ends in a timeout message (needs ROS 2 Jazzy or later, disabled on Humble)</li>
               </ol>
             </article>
             <article class="card">
@@ -908,6 +909,15 @@
                 <li>Supports PNG sequence, GIF, and MP4 (via ffmpeg)</li>
                 <li>Configurable FPS, duration, resolution</li>
                 <li>Progress bar + ETA indicator during export</li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3>CSV, TSV &amp; Bag Recording</h3>
+              <ul>
+                <li><strong>Plots → Export CSV…</strong> (or <strong>Export → CSV…</strong> in the plot toolbar) — writes the selected plot, or all plots, to a path typed into an in-app dialog; plots with a custom X axis are skipped</li>
+                <li><strong>Plots → Copy as TSV</strong> / <strong>Ctrl+C</strong> with the Plot Area focused — copies the same data to the clipboard</li>
+                <li><strong>Record</strong> button / <strong>Tools → Record Bag…</strong> — live mode only; records the plotted topics (or a chosen set) to a <code>.db3</code> bag from a background writer thread. If the writer queue overflows, messages are dropped and the count is shown next to the button</li>
+                <li>Automation: <code>ros.export.csv_quick</code>, <code>ros.export.csv_all_quick</code> and <code>ros.record.quick</code> write to <code>$SPECTRA_ROS_EXPORT_DIR</code> (default: the temp directory)</li>
               </ul>
             </article>
           </div>

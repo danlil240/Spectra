@@ -212,19 +212,13 @@ constexpr const char* kPreset1 = R"json({
    "fields": [
     {
      "topic": "vehicle_attitude_setpoint",
-     "field": "roll_body",
-     "label": "roll sp",
-     "scale": 57.29577951308232
+     "field": "roll_deg",
+     "label": "roll sp"
     },
     {
-     "any_of": [
-      {
-       "topic": "vehicle_attitude"
-      }
-     ],
-     "field": "roll",
-     "label": "roll",
-     "scale": 57.29577951308232
+     "topic": "vehicle_attitude",
+     "field": "roll_deg",
+     "label": "roll"
     }
    ]
   },
@@ -234,19 +228,13 @@ constexpr const char* kPreset1 = R"json({
    "fields": [
     {
      "topic": "vehicle_attitude_setpoint",
-     "field": "pitch_body",
-     "label": "pitch sp",
-     "scale": 57.29577951308232
+     "field": "pitch_deg",
+     "label": "pitch sp"
     },
     {
-     "any_of": [
-      {
-       "topic": "vehicle_attitude"
-      }
-     ],
-     "field": "pitch",
-     "label": "pitch",
-     "scale": 57.29577951308232
+     "topic": "vehicle_attitude",
+     "field": "pitch_deg",
+     "label": "pitch"
     }
    ]
   },
@@ -256,19 +244,34 @@ constexpr const char* kPreset1 = R"json({
    "fields": [
     {
      "topic": "vehicle_attitude_setpoint",
-     "field": "yaw_body",
-     "label": "yaw sp",
-     "scale": 57.29577951308232
+     "field": "yaw_deg",
+     "label": "yaw sp"
     },
     {
-     "any_of": [
-      {
-       "topic": "vehicle_attitude"
-      }
-     ],
-     "field": "yaw",
-     "label": "yaw",
-     "scale": 57.29577951308232
+     "topic": "vehicle_attitude",
+     "field": "yaw_deg",
+     "label": "yaw"
+    }
+   ]
+  },
+  {
+   "title": "Attitude error (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude",
+     "field": "roll_error_deg",
+     "label": "roll error"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "pitch_error_deg",
+     "label": "pitch error"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "yaw_error_deg",
+     "label": "yaw error"
     }
    ]
   },
@@ -471,6 +474,34 @@ constexpr const char* kPreset3 = R"json({
      "label": "vz sp"
     }
    ]
+  },
+  {
+   "title": "Trajectory (North / East)",
+   "kind": "trajectory",
+   "xlabel": "East [m]",
+   "ylabel": "North [m]",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "y",
+     "label": "east"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "x",
+     "label": "position"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "y",
+     "label": "east setpoint"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "x",
+     "label": "setpoint"
+    }
+   ]
   }
  ]
 }
@@ -582,6 +613,98 @@ constexpr const char* kPreset4 = R"json({
      "topic": "vehicle_imu_status",
      "field": "gyro_vibration_metric",
      "label": "gyro vibration"
+    }
+   ]
+  },
+  {
+   "title": "Gyro spectrum",
+   "kind": "spectrum",
+   "ylabel": "",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "gyro_rad[0]",
+     "label": "gx"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "gyro_rad[1]",
+     "label": "gy"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "gyro_rad[2]",
+     "label": "gz"
+    }
+   ]
+  },
+  {
+   "title": "Accel spectrum",
+   "kind": "spectrum",
+   "ylabel": "",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "accelerometer_m_s2[0]",
+     "label": "ax"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "accelerometer_m_s2[1]",
+     "label": "ay"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "accelerometer_m_s2[2]",
+     "label": "az"
     }
    ]
   }
@@ -750,8 +873,8 @@ const BuiltinPreset kBuiltins[] = {
      "airspeed.",
      kPreset0},
     {"Attitude Tracking",
-     "Roll, pitch and yaw setpoints against the measured attitude, and the attitude quaternion "
-     "against its setpoint.",
+     "Roll, pitch and yaw setpoints against the estimated attitude (Euler angles derived from the "
+     "logged quaternions), their tracking error, and the quaternion against its setpoint.",
      kPreset1},
     {"Rate Tracking", "Angular rate against its setpoint, one subplot per axis.", kPreset2},
     {"Position Tracking", "Local position and velocity against their setpoints.", kPreset3},
@@ -795,11 +918,15 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
     for (auto& group : groups)
     {
         std::vector<AutoPlotField> kept;
+        std::vector<size_t>        orig;   // position of each kept field in the group
+        size_t                     index = 0;
         for (auto& f : group.fields)
         {
+            const size_t at = index++;
             if (f.live)
             {
                 kept.push_back(std::move(f));
+                orig.push_back(at);
                 continue;
             }
             const HasFieldFn& lookup =
@@ -859,7 +986,11 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
             else if (drop_missing)
                 continue;
             kept.push_back(std::move(f));
+            orig.push_back(at);
         }
+        // A trajectory track needs both of its fields.
+        if (group.kind == SubplotKind::Trajectory)
+            keep_complete_pairs(kept, orig);
         group.fields = std::move(kept);
     }
     std::erase_if(groups, [](const SubplotGroup& g) { return g.fields.empty(); });

@@ -425,6 +425,8 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
 
     if (compact)
     {
+        // End the first row: after the separator the next item would still be laid out on it.
+        ImGui::NewLine();
         ImGui::SetCursorScreenPos(ImVec2(bar_min.x + tokens::SPACE_2, tools_row_y));
     }
     else
@@ -516,6 +518,50 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
                   if (actions.set_x_links)
                       actions.set_x_links(state.x_links_enabled);
               });
+    draw_tool("plot.expression",
+              Icon::Function,
+              "fx",
+              "fx",
+              "Add a computed series (expression) to the selected plot",
+              false,
+              [&]()
+              {
+                  if (actions.open_expression_editor)
+                      actions.open_expression_editor();
+              });
+
+    // Bag recording is live-only: the button is hidden while a bag is open, unless a
+    // recording is still running (so it can always be stopped).
+    if (state.recording || (state.record_available && !state.bag_mode))
+    {
+        draw_tool("plot.record",
+                  state.recording ? Icon::Stop : Icon::Circle,
+                  "Rec",
+                  state.recording ? "Stop" : "Record",
+                  state.recording ? "Stop recording and close the bag" : "Record topics to a bag",
+                  state.recording,
+                  [&]()
+                  {
+                      if (actions.toggle_record)
+                          actions.toggle_record();
+                  });
+        // The export and settings buttons sit at the right end of this row.
+        const float text_end_x =
+            ImGui::GetCursorPosX() + ImGui::CalcTextSize(state.record_text.c_str()).x;
+        const float text_max_x =
+            ImGui::GetWindowContentRegionMax().x - compact_cluster_w - tokens::SPACE_2;
+        if (state.recording && !tight && !state.record_text.empty() && text_end_x < text_max_x)
+        {
+            if (state.record_dropped)
+                ImGui::TextColored(
+                    ImVec4(colors.error.r, colors.error.g, colors.error.b, colors.error.a),
+                    "%s",
+                    state.record_text.c_str());
+            else
+                ImGui::TextUnformatted(state.record_text.c_str());
+            ImGui::SameLine(0.0f, tokens::TOOLBAR_BUTTON_GAP);
+        }
+    }
 
     const float settings_w       = tokens::ICON_BUTTON_HITBOX;
     const float export_label_w   = labeled_icon_button_width("Export");
@@ -559,6 +605,22 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
         {
             if (actions.export_video)
                 actions.export_video();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("CSV..."))
+        {
+            if (actions.export_csv)
+                actions.export_csv();
+        }
+        if (ImGui::MenuItem("CSV (all plots)..."))
+        {
+            if (actions.export_csv_all)
+                actions.export_csv_all();
+        }
+        if (ImGui::MenuItem("Copy as TSV"))
+        {
+            if (actions.copy_tsv)
+                actions.copy_tsv();
         }
         ImGui::EndPopup();
     }

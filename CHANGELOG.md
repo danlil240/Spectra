@@ -13,6 +13,16 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- `spectra-ros`: the Expression Editor plots what you type ("fx" in the plot toolbar). An expression over topic fields, for example `norm($/imu.linear_acceleration.x, $/imu.linear_acceleration.y)`, becomes a series of the plot you choose: one point per message of its first variable, the others held at their latest value. With a bag open it covers the whole bag. New functions: `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion (radians). Expressions are saved with the session.
+- `spectra-ros`: array elements can be plotted: `/joint_states:position[3]`, `pose.covariance[35]` and `points[2].x` work in the field tree, `--topics`, bags, expressions and `spectra-ros-analyze`. An element a message does not have gives no sample.
+- `spectra-ros`: the Service Caller really calls services (ROS 2 Jazzy or later). Calls run in the background with a timeout, and the history shows request, response and duration. On Humble the Call button stays disabled and says why.
+- `spectra-ros`: Plots > Export CSV..., Export CSV (All Plots)... and Copy as TSV (Ctrl+C in the Plot Area), and Tools > Record Bag... with a Record button in the plot toolbar. Recording writes from its own thread; if the disk cannot keep up, messages are dropped and counted next to the button.
+- spectra-px4: derived signals appear in the topic tree next to the logged fields: roll, pitch and yaw in degrees from the attitude quaternion and its setpoint, attitude and position tracking errors, ground and 3D speed, and the thrust norm. The Attitude Tracking preset uses them, so it shows Euler angles and their error on real logs.
+- spectra-px4: Plots > Add Formula... plots an expression over logged fields, for example `sqrt(vehicle_local_position.vx^2 + vehicle_local_position.vy^2) * 3.6`.
+- spectra-px4: spectrum plots. Right-click a logged series and choose Show Spectrum to plot its power spectral density over frequency; the Vibration preset now has gyro and accelerometer spectra.
+- spectra-px4: Plots > Add Trajectory (XY) draws the flown track, North over East, to scale; the Position Tracking preset includes it. Presets and sessions keep both kinds of plot (`"kind": "spectrum"` / `"trajectory"`).
+- spectra-px4: the Parameters tab shows each parameter's default and its changes in flight, and its value in the comparison log; it can list only non-default or changed parameters and export the list as a QGroundControl `.params` file.
+- spectra-px4: `spectra-px4 --export-csv OUT --topics TOPIC.FIELD ... LOG.ulg` writes logged fields and derived signals to a CSV file without opening a window (`--t0`, `--t1`, `--resample HZ`, `--boot-time`).
 - `spectra-ros`: bag plots have a playhead line. Click a plot to seek there, drag the line to scrub (a drag elsewhere still pans and zooms). With a bag open, Space plays and pauses, Left / Right step by 1 % of the visible span, and Home / End go to the start and end of the bag.
 - spectra-px4: the plots of a log show the flight mode as coloured bands and mark arming and disarming, failsafe, parameter changes and warnings with vertical lines (Plots > Show Flight Modes / Show Events, both on by default). Clicking a row of the Log tab centres the plots on that time.
 - spectra-px4: Plots > Time Origin chooses what X = 0 means on the log plots: boot (as logged), log start, first arming, or UTC time of day from the GPS. The X axis label names the origin, the bands, event lines and Log tab times follow it, the current view stays on the same data, and the choice is saved in the session. An origin the log cannot provide is disabled with the reason in its tooltip (menu items can now carry a tooltip).
@@ -34,6 +44,11 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
+- `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
+- `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.
+- spectra-px4: the colours of a subplot start at the first palette colour again after another preset was shown.
+- ULog files: the log start and duration no longer include topics that were published before logging began and are stored with that old time stamp; the start is never earlier than the time in the file header.
 - `spectra-ros` and `spectra-px4` no longer ask "Save changes to Untitled before closing?" on quit. Their windows are not `.spectra` documents (each app keeps its own session file), so the prompt had nothing useful to save; they also stop writing crash-recovery copies of the figure.
 - spectra-px4: Auto Plot and presets no longer always read instance 0 of a multi-instance topic. A field that names no instance reads the instance with the most messages (for `battery_status`, one that is connected for most of its samples), so the battery and actuator plots show the real data; an instance named in a preset or session is kept. A series from instance N is labelled `topic[N].field`.
 - spectra-px4: flight-mode bands always fill the full height of their plot and stay rectangles. They used to be built with a huge fixed height, which left them covering only part of the plot after a resize and skewed them into triangles when zooming in X; they now follow the plot's visible Y range.

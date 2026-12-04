@@ -294,6 +294,8 @@ void SubplotManager::detach_external_figure()
                 es->subscriber->stop();
                 es->subscriber.reset();
             }
+            if (es->expression)
+                stop_expression_inputs(*es);
             es->series = nullptr;
         }
 
@@ -595,6 +597,8 @@ void SubplotManager::stop_live_subscriptions(SlotEntry& se)
             es->subscriber->stop();
             es->subscriber.reset();
         }
+        if (es->expression)
+            stop_expression_inputs(*es);
     }
 
     // No callback can run any more: the contexts and the series' thread-safe
@@ -617,21 +621,31 @@ void SubplotManager::stop_live_subscriptions(SlotEntry& se)
 
 void SubplotManager::restart_live_subscriptions(SlotEntry& se)
 {
-    if (!se.series || se.topic.empty())
-        return;
+    // A plot made only of expression series has no primary series.
+    if (se.series && !se.topic.empty())
+    {
+        // A plot made by add_plot() names its field only in field_path.
+        if (se.axis_mode == AxisMode::TimeSeries && se.y_field_path.empty())
+            se.y_field_path = se.field_path;
 
-    // A plot made by add_plot() names its field only in field_path.
-    if (se.axis_mode == AxisMode::TimeSeries && se.y_field_path.empty())
-        se.y_field_path = se.field_path;
-
-    // The primary series first: extra series on the same topic share it.
-    std::string error;
-    rebuild_primary_slot_subscription(se, se.buffer_depth, &error);
+        // The primary series first: extra series on the same topic share it.
+        std::string error;
+        rebuild_primary_slot_subscription(se, se.buffer_depth, &error);
+    }
 
     for (auto& es : se.extra_series)
     {
-        if (es->series)
+        if (!es->series)
+            continue;
+        if (es->expression)
+        {
+            std::string error;
+            start_expression_inputs(se, *es, se.buffer_depth, &error);
+        }
+        else
+        {
             start_live_extra(se, *es, se.buffer_depth);
+        }
     }
 }
 
@@ -739,6 +753,26 @@ int SubplotManager::apply_bag_series(const std::string&      topic,
         }
         for (auto& es : se.extra_series)
         {
+            if (es->expression && es->series)
+            {
+                // The loaded series of one input; the expression is computed
+                // once all its inputs are in.
+                bool  matched = false;
+                auto& rt      = *es->expression;
+                for (size_t v = 0; v < rt.inputs.size(); ++v)
+                {
+                    if (rt.inputs[v].topic != topic || rt.inputs[v].field_path != field_path)
+                        continue;
+                    auto& in = rt.bag[v];
+                    in.t.assign(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(count));
+                    in.v.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(count));
+                    in.loaded = true;
+                    matched   = true;
+                }
+                if (matched && fill_expression_from_bag(*es))
+                    ++updated;
+                continue;
+            }
             if (es->series && es->topic == topic && es->field_path == field_path)
             {
                 es->transform->assign_data(*es->series, x, y);
@@ -749,6 +783,331 @@ int SubplotManager::apply_bag_series(const std::string&      topic,
         }
     }
     return updated;
+}
+
+// ---------------------------------------------------------------------------
+// Expression series
+// ---------------------------------------------------------------------------
+
+std::string SeriesEntry::default_label() const
+{
+    if (expression)
+        return expression->label.empty() ? expression->series.expression() : expression->label;
+    return field_path.empty() ? topic : topic + "/" + field_path;
+}
+
+void SubplotManager::remove_line_series(SlotEntry& se, spectra::LineSeries* line)
+{
+    if (!se.axes || !line)
+        return;
+    const auto& all_series = se.axes->series();
+    for (size_t i = 0; i < all_series.size(); ++i)
+    {
+        if (all_series[i].get() == line)
+        {
+            se.axes->remove_series(i);
+            return;
+        }
+    }
+}
+
+bool SubplotManager::start_expression_inputs(SlotEntry&   se,
+                                             SeriesEntry& entry,
+                                             size_t       buffer_depth,
+                                             std::string* error)
+{
+    auto& rt = *entry.expression;
+    stop_expression_inputs(entry);
+    if (!live_enabled())
+        return true;
+
+    const auto fail = [&](std::string message)
+    {
+        if (error)
+            *error = std::move(message);
+        stop_expression_inputs(entry);
+        return false;
+    };
+
+    // One subscription per topic: a message is deserialized once for all the
+    // fields the expression reads from it.
+    for (size_t v = 0; v < rt.inputs.size(); ++v)
+    {
+        const ExpressionInput& in = rt.inputs[v];
+
+        std::string type = in.type_name.empty() ? detect_type(in.topic) : in.type_name;
+        if (type.empty())
+            return fail("The type of " + in.topic + " is not known yet.");
+
+        ExpressionRuntime::Source* src = nullptr;
+        for (auto& candidate : rt.sources)
+        {
+            if (candidate.topic == in.topic && candidate.type_name == type)
+            {
+                src = &candidate;
+                break;
+            }
+        }
+        if (!src)
+        {
+            rt.sources.emplace_back();
+            src             = &rt.sources.back();
+            src->topic      = in.topic;
+            src->type_name  = type;
+            src->subscriber = std::make_unique<GenericSubscriber>(bridge_.node(),
+                                                                  in.topic,
+                                                                  type,
+                                                                  intr_,
+                                                                  buffer_depth);
+        }
+
+        const int eid = src->subscriber->add_field(in.field_path);
+        if (eid < 0)
+            return fail("Cannot read " + in.field_path + " of " + in.topic + ".");
+        src->subscriber->set_field_time_source(eid, se.time_source);
+        src->input_index.push_back(v);
+        src->extractor_id.push_back(eid);
+    }
+
+    for (auto& src : rt.sources)
+    {
+        if (!src.subscriber->start())
+            return fail("Cannot subscribe to " + src.topic + ".");
+    }
+    rt.drain.resize(MAX_DRAIN_PER_POLL);
+    return true;
+}
+
+void SubplotManager::stop_expression_inputs(SeriesEntry& entry)
+{
+    if (!entry.expression)
+        return;
+    for (auto& src : entry.expression->sources)
+    {
+        if (src.subscriber)
+            src.subscriber->stop();
+    }
+    entry.expression->sources.clear();
+}
+
+void SubplotManager::reset_expression(SeriesEntry& entry)
+{
+    if (!entry.expression)
+        return;
+    entry.expression->series.reset();
+    for (auto& in : entry.expression->bag)
+    {
+        in.t.clear();
+        in.v.clear();
+        in.loaded = false;
+    }
+    entry.samples_received = 0;
+    entry.auto_fitted      = false;
+}
+
+bool SubplotManager::poll_expression(SlotEntry& se, SeriesEntry& entry)
+{
+    auto& rt = *entry.expression;
+    if (rt.sources.empty() || !entry.series)
+        return false;
+
+    // Everything that arrived since the last frame goes in before anything is
+    // evaluated, so the time order across the topics is respected.
+    for (auto& src : rt.sources)
+    {
+        if (!src.subscriber || !src.subscriber->is_running())
+            continue;
+        for (size_t k = 0; k < src.input_index.size(); ++k)
+        {
+            const int    eid = src.extractor_id[k];
+            const size_t n   = src.subscriber->pop_bulk(eid, rt.drain.data(), rt.drain.size());
+            for (size_t i = 0; i < n; ++i)
+            {
+                rt.series.push(src.input_index[k],
+                               static_cast<double>(rt.drain[i].timestamp_ns) * 1e-9,
+                               rt.drain[i].value);
+            }
+        }
+    }
+
+    std::vector<ExpressionPoint> points;
+    rt.series.evaluate_pending(points);
+    if (points.empty())
+        return false;
+
+    const double origin = shared_time_origin_;
+    for (const auto& pt : points)
+    {
+        entry.transform->append(*entry.series, static_cast<float>(pt.t - origin), pt.value);
+        if (on_data_cb_)
+            on_data_cb_(se.slot, pt.t, pt.value);
+    }
+    entry.samples_received += points.size();
+    entry.auto_fitted = (entry.samples_received >= auto_fit_samples_);
+    return true;
+}
+
+bool SubplotManager::fill_expression_from_bag(SeriesEntry& entry)
+{
+    auto& rt = *entry.expression;
+    if (!entry.series || rt.bag.empty())
+        return false;
+    for (const auto& in : rt.bag)
+    {
+        if (!in.loaded)
+            return false;
+    }
+
+    std::vector<ExpressionSeries::InputSeries> inputs;
+    inputs.reserve(rt.bag.size());
+    for (const auto& in : rt.bag)
+        inputs.push_back({std::span<const double>(in.t), std::span<const double>(in.v)});
+
+    std::vector<ExpressionPoint> points;
+    rt.series.evaluate_series(inputs, points);
+
+    std::vector<double> x;
+    std::vector<double> y;
+    x.reserve(points.size());
+    y.reserve(points.size());
+    for (const auto& pt : points)
+    {
+        x.push_back(pt.t);
+        y.push_back(pt.value);
+    }
+    entry.transform->assign_data(*entry.series, x, y);
+    entry.samples_received = points.size();
+    entry.auto_fitted      = !points.empty();
+    return true;
+}
+
+void SubplotManager::notify_bag_expression(const SlotEntry& se, SeriesEntry& entry)
+{
+    if (!entry.expression)
+        return;
+    // The loaded inputs are dropped: the series is computed again once every
+    // input has arrived (a source or time-source change reloads them all).
+    for (auto& in : entry.expression->bag)
+    {
+        in.t.clear();
+        in.v.clear();
+        in.loaded = false;
+    }
+    for (const auto& in : entry.expression->inputs)
+        notify_bag_series(se, in.topic, in.field_path);
+}
+
+int SubplotManager::add_expression_series(int                                 slot,
+                                          const std::string&                  expression,
+                                          const std::string&                  label,
+                                          const std::vector<ExpressionInput>& inputs,
+                                          std::string*                        error)
+{
+    const auto fail = [&](std::string message)
+    {
+        if (error)
+            *error = std::move(message);
+        return -1;
+    };
+
+    if (slot < 1 || slot > capacity())
+        return fail("No such plot.");
+    SlotEntry& se = slots_[static_cast<size_t>(slot - 1)];
+    if (!se.axes)
+        return fail("No such plot.");
+    if (se.axis_mode == AxisMode::CustomAxes)
+        return fail("An XY plot cannot hold a computed series.");
+
+    auto rt                      = std::make_unique<ExpressionRuntime>();
+    rt->label                    = label;
+    const CompileResult compiled = rt->series.compile(expression);
+    if (!compiled.ok)
+        return fail(compiled.error);
+    if (rt->series.variables().empty())
+        return fail("The expression needs at least one $variable.");
+
+    // The inputs in the order of the expression's variables.
+    for (const auto& variable : rt->series.variables())
+    {
+        const auto it =
+            std::find_if(inputs.begin(),
+                         inputs.end(),
+                         [&](const ExpressionInput& in) { return in.variable == variable; });
+        if (it == inputs.end() || it->topic.empty() || it->field_path.empty())
+            return fail("No topic and field for " + variable + ".");
+        rt->inputs.push_back(*it);
+    }
+    rt->bag.resize(rt->inputs.size());
+
+    auto entry = std::make_unique<SeriesEntry>();
+
+    // The key tells the series apart from its siblings; the legend shows its label.
+    const std::string base_key = "= " + expression;
+    std::string       key      = base_key;
+    for (int n = 2;; ++n)
+    {
+        const bool taken = std::any_of(se.extra_series.begin(),
+                                       se.extra_series.end(),
+                                       [&](const auto& e) { return e->field_path == key; });
+        if (!taken)
+            break;
+        key = base_key + " #" + std::to_string(n);
+    }
+    entry->field_path = key;
+    entry->expression = std::move(rt);
+
+    const int color_slot = next_color_slot();
+    entry->color_index   = static_cast<size_t>(color_slot);
+
+    spectra::LineSeries& ls = se.axes->line();
+    ls.label(entry->default_label());
+    ls.set_auto_color_index(color_slot);
+    ls.width(3.0f);
+    entry->series = &ls;
+
+    std::string start_error;
+    if (!start_expression_inputs(se, *entry, se.buffer_depth, &start_error))
+    {
+        remove_line_series(se, entry->series);
+        return fail(start_error);
+    }
+
+    SeriesEntry& added = *entry;
+    se.extra_series.push_back(std::move(entry));
+
+    apply_slot_presented_buffer(se);
+    update_slot_labels(se);
+    rebuild_x_links();
+    notify_bag_expression(se, added);
+
+    return se.series_count() - 1;
+}
+
+std::vector<SubplotManager::ExpressionSeriesInfo> SubplotManager::expression_series() const
+{
+    std::vector<ExpressionSeriesInfo> result;
+    for (const auto& se : slots_)
+    {
+        int index = se.topic.empty() ? 0 : 1;
+        for (const auto& es : se.extra_series)
+        {
+            if (es->expression)
+            {
+                ExpressionSeriesInfo info;
+                info.slot         = se.slot;
+                info.series_index = index;
+                info.expression   = es->expression->series.expression();
+                info.label        = es->expression->label;
+                info.inputs       = es->expression->inputs;
+                info.entry        = es.get();
+                info.line         = es->series;
+                info.transform    = es->transform;
+                result.push_back(std::move(info));
+            }
+            ++index;
+        }
+    }
+    return result;
 }
 
 bool SubplotManager::remove_plot(int slot)
@@ -774,10 +1133,15 @@ bool SubplotManager::remove_plot(int slot)
             es->subscriber->stop();
             es->subscriber.reset();
         }
+        if (es->expression)
+            stop_expression_inputs(*es);
     }
+    const bool had_extra_series = !se.extra_series.empty();
     se.extra_series.clear();
 
-    if (se.series)
+    // A plot made only of computed series has no primary series, but its
+    // series are in the axes all the same.
+    if (se.series || had_extra_series)
     {
         se.axes->clear_series();
         se.series = nullptr;
@@ -823,6 +1187,8 @@ bool SubplotManager::remove_series_from_slot(int                slot,
         {
             if ((*it)->direct_ctx)
                 (*it)->direct_ctx->active.store(false, std::memory_order_release);
+            if ((*it)->expression)
+                stop_expression_inputs(**it);
             if ((*it)->owns_subscriber && (*it)->subscriber)
             {
                 (*it)->subscriber->stop();
@@ -849,13 +1215,56 @@ bool SubplotManager::remove_series_from_slot(int                slot,
     }
 
     // Check primary series.
-    if (se.topic == topic && se.field_path == field_path)
+    if (!se.topic.empty() && se.topic == topic && se.field_path == field_path)
     {
         if (se.extra_series.empty())
         {
             // Only primary; full clear.
             return remove_plot(slot);
         }
+
+        // Computed series cannot become the primary series (it is a field of a
+        // topic): without another field to promote the plot keeps only them.
+        const bool only_expressions =
+            std::all_of(se.extra_series.begin(),
+                        se.extra_series.end(),
+                        [](const auto& e) { return e->expression != nullptr; });
+        if (only_expressions)
+        {
+            if (se.direct_ctx)
+                se.direct_ctx->active.store(false, std::memory_order_release);
+            if (se.subscriber)
+            {
+                se.subscriber->stop();
+                se.subscriber.reset();
+            }
+            remove_line_series(se, se.series);
+            se.series = nullptr;
+            se.topic.clear();
+            se.field_path.clear();
+            se.type_name.clear();
+            se.extractor_id     = -1;
+            se.x_extractor_id   = -1;
+            se.y_extractor_id   = -1;
+            se.samples_received = 0;
+            se.auto_fitted      = false;
+            se.drain_buf.clear();
+            se.x_drain_buf.clear();
+            se.y_drain_buf.clear();
+            se.direct_ctx.reset();
+            se.transform = std::make_shared<SeriesTransform>();
+            se.axis_mode = AxisMode::TimeSeries;
+            update_slot_labels(se);
+            rebuild_x_links();
+            return true;
+        }
+
+        // Promote the first field series among the extras.
+        auto first_field = std::find_if(se.extra_series.begin(),
+                                        se.extra_series.end(),
+                                        [](const auto& e) { return e->expression == nullptr; });
+        if (first_field != se.extra_series.begin())
+            std::rotate(se.extra_series.begin(), first_field, first_field + 1);
 
         // Promote first extra to primary.  remove_field() waits for an in-flight
         // callback, so the series can be released afterwards.
@@ -1295,6 +1704,14 @@ void SubplotManager::poll()
         // -- Drain extra series --
         for (auto& es : se.extra_series)
         {
+            // A computed series is evaluated here, on the UI thread.
+            if (es->expression)
+            {
+                if (poll_expression(se, *es))
+                    slot_received_new_data = true;
+                continue;
+            }
+
             // Direct-write mode for extra series.
             if (es->direct_ctx)
             {
@@ -1617,6 +2034,15 @@ void SubplotManager::set_slot_time_source(int slot, TimeSource source)
     }
     for (auto& es : se->extra_series)
     {
+        if (es->expression)
+        {
+            for (auto& src : es->expression->sources)
+            {
+                for (const int eid : src.extractor_id)
+                    src.subscriber->set_field_time_source(eid, source);
+            }
+            continue;
+        }
         // An extra series on the primary topic shares the primary subscriber.
         GenericSubscriber* sub = es->subscriber ? es->subscriber.get() : se->subscriber.get();
         if (sub)
@@ -1628,9 +2054,13 @@ void SubplotManager::set_slot_time_source(int slot, TimeSource source)
     {
         if (se->series && !se->topic.empty())
             notify_bag_series(*se, se->topic, se->field_path);
-        for (const auto& es : se->extra_series)
+        for (auto& es : se->extra_series)
         {
-            if (es->series)
+            if (!es->series)
+                continue;
+            if (es->expression)
+                notify_bag_expression(*se, *es);
+            else
                 notify_bag_series(*se, es->topic, es->field_path);
         }
     }
@@ -2006,20 +2436,24 @@ void SubplotManager::compact()
         se.y_field_path           = std::move(a.y_field_path);
         se.buffer_depth           = a.buffer_depth;
 
-        // Create new primary LineSeries in the target axes.
-        std::string          lbl = se.topic + "/" + se.field_path;
-        spectra::LineSeries& ls  = se.axes->line();
-        ls.label(compose_label(*se.transform, lbl));
-        ls.set_auto_color_index(static_cast<int>(se.color_index));
-        ls.width(3.0f);
-
-        // Copy saved data into the new series.
-        if (!a.x_data.empty())
+        // Create new primary LineSeries in the target axes (a plot made only
+        // of computed series has none).
+        if (!se.topic.empty())
         {
-            ls.set_x(std::move(a.x_data));
-            ls.set_y(std::move(a.y_data));
+            std::string          lbl = se.topic + "/" + se.field_path;
+            spectra::LineSeries& ls  = se.axes->line();
+            ls.label(compose_label(*se.transform, lbl));
+            ls.set_auto_color_index(static_cast<int>(se.color_index));
+            ls.width(3.0f);
+
+            // Copy saved data into the new series.
+            if (!a.x_data.empty())
+            {
+                ls.set_x(std::move(a.x_data));
+                ls.set_y(std::move(a.y_data));
+            }
+            se.series = &ls;
         }
-        se.series = &ls;
 
         // Move extra series.
         se.extra_series = std::move(a.extra_series);
@@ -2027,7 +2461,9 @@ void SubplotManager::compact()
         {
             auto&                es  = se.extra_series[ei];
             spectra::LineSeries& els = se.axes->line();
-            els.label(compose_label(*es->transform, es->topic + "/" + es->field_path));
+            els.label(compose_label(
+                *es->transform,
+                es->expression ? es->default_label() : es->topic + "/" + es->field_path));
             els.set_auto_color_index(static_cast<int>(es->color_index));
             els.width(3.0f);
             if (ei < a.extra_xy.size() && !a.extra_xy[ei].first.empty())
@@ -2109,6 +2545,9 @@ void SubplotManager::clear_slot_data(int slot)
             es->series->set_x(std::span<const float>{});
             es->series->set_y(std::span<const float>{});
         }
+        // A computed series starts from nothing again: no held values, no
+        // history for deriv / integ / lowpass.
+        reset_expression(*es);
     }
 
     se->samples_received = 0;
@@ -2158,8 +2597,12 @@ bool SubplotManager::validate_axis_config(const SlotEntry&   se,
         return false;
     }
 
+    // "position[3]" is an element of the numeric field "position".
     const auto is_numeric_path = [&](const std::string& path)
-    { return std::find(numeric.begin(), numeric.end(), path) != numeric.end(); };
+    {
+        const std::string plain = strip_field_path_indices(path);
+        return std::find(numeric.begin(), numeric.end(), plain) != numeric.end();
+    };
 
     if (y_field_path.empty() || !is_numeric_path(y_field_path))
     {
@@ -2364,6 +2807,16 @@ void SubplotManager::update_slot_labels(SlotEntry& se)
     se.axes->xlabel("time (s)");
     if (se.series_count() <= 1)
     {
+        // A plot with one series: the primary one, or a lone computed series.
+        if (se.topic.empty() && !se.extra_series.empty())
+        {
+            SeriesEntry&      only = *se.extra_series.front();
+            const std::string lbl  = only.default_label();
+            se.axes->ylabel(lbl);
+            if (only.series)
+                only.series->label(compose_label(*only.transform, lbl));
+            return;
+        }
         std::string lbl = se.topic + "/" + se.field_path;
         se.axes->ylabel(lbl);
         if (se.series)
@@ -2381,7 +2834,7 @@ void SubplotManager::update_slot_labels(SlotEntry& se)
     {
         if (!lbl.empty())
             lbl += ", ";
-        lbl += es->field_path;
+        lbl += es->expression ? es->default_label() : es->field_path;
     }
     se.axes->ylabel(lbl);
 }
@@ -2435,8 +2888,10 @@ void SubplotManager::relabel_series(const SeriesRef& ref)
 {
     if (!ref.valid())
         return;
-    const std::string default_label = ref.extra ? (ref.extra->topic + "/" + ref.extra->field_path)
-                                                : default_primary_label(*ref.slot);
+    const std::string default_label =
+        ref.extra ? (ref.extra->expression ? ref.extra->default_label()
+                                           : ref.extra->topic + "/" + ref.extra->field_path)
+                  : default_primary_label(*ref.slot);
     ref.series->label(compose_label(*ref.transform, default_label));
 }
 
@@ -2476,9 +2931,11 @@ bool SubplotManager::rename_series(int slot, int series_idx, const std::string& 
     if (!ref.valid())
         return false;
 
-    const std::string default_label = ref.extra ? (ref.extra->topic + "/" + ref.extra->field_path)
-                                                : default_primary_label(*ref.slot);
-    ref.transform->custom_label     = (label == default_label) ? std::string() : label;
+    const std::string default_label =
+        ref.extra ? (ref.extra->expression ? ref.extra->default_label()
+                                           : ref.extra->topic + "/" + ref.extra->field_path)
+                  : default_primary_label(*ref.slot);
+    ref.transform->custom_label = (label == default_label) ? std::string() : label;
     relabel_series(ref);
     return true;
 }
@@ -2506,12 +2963,23 @@ bool SubplotManager::move_series(int from_slot, int series_idx, int to_slot)
     const std::string field = ref.extra ? ref.extra->field_path : src.field_path;
     const std::string type  = ref.extra ? ref.extra->type_name : src.type_name;
 
-    if (dst.topic == topic && dst.field_path == field)
-        return false;
-    for (const auto& es : dst.extra_series)
+    // A computed series is moved by building it again from its expression.
+    const bool        is_expression = ref.extra && ref.extra->expression;
+    const std::string expr_text =
+        is_expression ? ref.extra->expression->series.expression() : std::string();
+    const std::string expr_label = is_expression ? ref.extra->expression->label : std::string();
+    const std::vector<ExpressionInput> expr_inputs =
+        is_expression ? ref.extra->expression->inputs : std::vector<ExpressionInput>();
+
+    if (!is_expression)
     {
-        if (es->topic == topic && es->field_path == field)
+        if (dst.topic == topic && dst.field_path == field)
             return false;
+        for (const auto& es : dst.extra_series)
+        {
+            if (es->topic == topic && es->field_path == field)
+                return false;
+        }
     }
 
     // Everything the new series must inherit, read before the old one goes.
@@ -2536,12 +3004,31 @@ bool SubplotManager::move_series(int from_slot, int series_idx, int to_slot)
 
     // The new series gets its scale and offset before its subscription starts,
     // so no sample is queued through the identity transform.
-    initial_transform_    = std::make_pair(scale, offset);
-    const SubplotHandle h = add_plot(to_slot, topic, field, type, depth);
+    initial_transform_ = std::make_pair(scale, offset);
+    SubplotHandle h;
+    if (is_expression)
+    {
+        const int idx = add_expression_series(to_slot, expr_text, expr_label, expr_inputs);
+        if (idx >= 0)
+        {
+            const SeriesRef added = locate_series(to_slot, idx);
+            h.slot                = to_slot;
+            h.axes                = slots_[static_cast<size_t>(to_slot - 1)].axes;
+            h.series              = added.series;
+            h.transform           = added.transform;
+        }
+    }
+    else
+    {
+        h = add_plot(to_slot, topic, field, type, depth);
+    }
     if (!h.valid())
     {
         // Put the subscription back; its history is gone.
-        add_plot(from_slot, topic, field, type, depth);
+        if (is_expression)
+            add_expression_series(from_slot, expr_text, expr_label, expr_inputs);
+        else
+            add_plot(from_slot, topic, field, type, depth);
         initial_transform_.reset();
         return false;
     }

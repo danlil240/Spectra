@@ -17,6 +17,7 @@
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/theme/theme_imgui.hpp"
 
     #include <algorithm>
     #include <array>
@@ -49,6 +50,7 @@ constexpr const char* kCmdShowEvents      = "px4.plots.show_events";
 constexpr const char* kOpenRecentMenu     = "Open Recent";
 constexpr const char* kApplyPresetMenu    = "Presets";
 constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
+constexpr const char* kFormulaPopup       = "Add Formula";
 constexpr float       kDefaultLeftDockFraction =
     0.36f;   // share of the window for the ULog / Live panels
 
@@ -304,6 +306,25 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                    const FigurePlots& fp = active_plots();
                    return !fp.groups.empty() || fp.mgr.field_count() > 0;
                }});
+    plots.add({.label    = "Add Formula...",
+               .on_click = [this]() { formula_popup_requested_ = true; },
+               .enabled  = [this]() { return reader_.is_open(); },
+               .tooltip =
+                   [this]()
+               {
+                   return reader_.is_open() ? std::string("Plot an expression of logged fields")
+                                            : std::string("Open a ULog first");
+               }});
+    plots.add({.label    = "Add Trajectory (XY)",
+               .on_click = [this]() { add_trajectory_xy(); },
+               .enabled  = [this]() { return can_add_trajectory_xy(); },
+               .tooltip =
+                   [this]()
+               {
+                   return can_add_trajectory_xy()
+                              ? std::string("Plot North against East from the local position")
+                              : std::string("The log has no vehicle_local_position");
+               }});
     plots.add_separator();
     // Presets are files in the presets folder; the name is typed into a small
     // popup (draw_preset_popup), never chosen in an OS file dialog.
@@ -507,6 +528,52 @@ void Px4AppShell::draw_preset_popup()
     const bool cancel = ImGui::Button("Cancel");
     if (save && save_preset(preset_name_buf_))
         ImGui::CloseCurrentPopup();
+    else if (cancel)
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+// The formula popup: one expression, an optional label, an error line.  Drawn
+// every frame at the top level, opened by Plots > Add Formula...
+void Px4AppShell::draw_formula_popup()
+{
+    if (formula_popup_requested_)
+    {
+        formula_popup_requested_ = false;
+        formula_name_buf_[0]     = '\0';
+        formula_expr_buf_[0]     = '\0';
+        formula_error_.clear();
+        ImGui::OpenPopup(kFormulaPopup);
+    }
+    if (!ImGui::BeginPopupModal(kFormulaPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(480.0f);
+    const bool entered = ImGui::InputText("Formula",
+                                          formula_expr_buf_,
+                                          sizeof(formula_expr_buf_),
+                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetNextItemWidth(480.0f);
+    ImGui::InputText("Label", formula_name_buf_, sizeof(formula_name_buf_));
+    ImGui::TextColored(muted,
+                       "Fields as topic.field, e.g. vehicle_local_position.vx * 2 + "
+                       "sqrt(vehicle_local_position.vy)");
+    if (!formula_error_.empty())
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           formula_error_.c_str());
+
+    const bool ok = ImGui::Button("OK") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel");
+    if (ok)
+    {
+        if (add_formula(formula_name_buf_, formula_expr_buf_, formula_error_))
+            ImGui::CloseCurrentPopup();
+    }
     else if (cancel)
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

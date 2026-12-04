@@ -1,9 +1,13 @@
 #include "service_caller_panel.hpp"
 
+#include "ui/floating_window_placement.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <ranges>
 #include <sstream>
+
+#include "service_message_codec.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -61,6 +65,50 @@ void ServiceCallerPanel::populate_from_record(const CallRecord& rec)
     // Re-populate request fields with the values from a history entry.
     if (!request_fields_.empty())
         ServiceCaller::json_to_fields(rec.request_json, request_fields_);
+}
+
+// ---------------------------------------------------------------------------
+// call_selected / format_record_detail
+// ---------------------------------------------------------------------------
+
+CallHandle ServiceCallerPanel::call_selected()
+{
+    form_error_.clear();
+    if (!caller_ || selected_service_.empty())
+    {
+        form_error_ = "No service selected";
+        return INVALID_CALL_HANDLE;
+    }
+    const CallHandle h = caller_->call(selected_service_, build_request_json(), timeout_s_);
+    if (h == INVALID_CALL_HANDLE)
+        form_error_ = "Could not start the call (no ROS node)";
+    else
+        last_call_handle_ = h;
+    return h;
+}
+
+std::string ServiceCallerPanel::format_record_detail(const CallRecord& rec)
+{
+    const CallState s = rec.state.load(std::memory_order_acquire);
+    std::string     out;
+    out += rec.service_name;
+    if (!rec.service_type.empty())
+        out += "  [" + rec.service_type + "]";
+    out += "\n";
+    out += std::string("State: ") + call_state_name(s);
+    if (s != CallState::Pending)
+        out += "   Duration: " + format_latency(rec.latency_ms);
+    out += "\n\nRequest:\n"
+           + msg_codec::pretty_json(rec.request_json.empty() ? "{}" : rec.request_json);
+    if (s == CallState::Pending)
+        return out + "\n\nWaiting for a response...";
+    if (s == CallState::Done)
+        out += "\n\nResponse:\n"
+               + msg_codec::pretty_json(rec.response_json.empty() ? "{}" : rec.response_json);
+    else
+        out += "\n\nError:\n"
+               + (rec.error_message.empty() ? std::string("(no message)") : rec.error_message);
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -149,8 +197,10 @@ void ServiceCallerPanel::draw(bool* p_open)
     if (caller_)
         history_snap_ = caller_->history();
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_None;
-    if (!ImGui::Begin(title_.c_str(), p_open, flags))
+    ImGuiWindowFlags flags       = ImGuiWindowFlags_None;
+    const bool       window_open = ImGui::Begin(title_.c_str(), p_open, flags);
+    place_new_floating_window(ImVec2(960.0f, 640.0f));
+    if (!window_open)
     {
         ImGui::End();
         return;
@@ -302,12 +352,25 @@ void ServiceCallerPanel::draw_request_form(float /*pane_width*/)
     ImGui::SliderFloat("##timeout", &timeout_s_, 0.1f, 60.0f, "%.1f s");
     ImGui::SameLine();
 
-    // Call button.  Disabled until ServiceCaller::dispatch_call can send requests.
-    ImGui::BeginDisabled();
-    ImGui::Button("Call Service", ImVec2(-1.0f, 0.0f));
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Service calls are not implemented yet");
+    // Call button: needs a node, a generic client in this ROS 2 distro and a loaded
+    // request schema.
+    const bool can_call =
+        caller_ && ServiceCaller::generic_calls_supported() && entry && entry->schema_ok;
+    if (!can_call)
+        ImGui::BeginDisabled();
+    const bool call_clicked = ImGui::Button("Call Service", ImVec2(-1.0f, 0.0f));
+    if (!can_call)
+        ImGui::EndDisabled();
+    if (!can_call && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip(
+            "%s",
+            ServiceCaller::generic_calls_supported()
+                ? "Select a service whose request schema loaded"
+                : "Service calls need ROS 2 Jazzy or later (not available on Humble)");
+    }
+    if (call_clicked)
+        call_selected();
 
     if (!form_error_.empty())
     {
@@ -380,6 +443,15 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         bool bval = (fv.value_str == "true");
         if (ImGui::Checkbox(widget_id.c_str(), &bval))
             fv.value_str = bval ? "true" : "false";
+    }
+    else if (fv.is_array)
+    {
+        char buf[1024]{};
+        std::strncpy(buf, fv.value_str.c_str(), sizeof(buf) - 1);
+        const char* hint =
+            fv.type == FieldType::Message ? "list: {\"field\": value}, ..." : "list: a, b, ...";
+        if (ImGui::InputTextWithHint(widget_id.c_str(), hint, buf, sizeof(buf)))
+            fv.value_str = buf;
     }
     else if (fv.type == FieldType::String || fv.type == FieldType::WString)
     {
@@ -476,11 +548,21 @@ void ServiceCallerPanel::draw_history_pane()
         ImGui::EndTable();
     }
 
-    // Lower half: response viewer for selected entry.
-    if (selected_history_ != INVALID_CALL_HANDLE && !response_json_preview_.empty())
+    // Lower half: request, response or error, and duration of the selected entry.
+    // Rebuilt every frame so a pending call shows its result as soon as it lands.
+    response_json_preview_.clear();
+    if (selected_history_ != INVALID_CALL_HANDLE)
+    {
+        for (const auto& rp : history_snap_)
+            if (rp->id == selected_history_)
+            {
+                response_json_preview_ = format_record_detail(*rp);
+                break;
+            }
+    }
+    if (!response_json_preview_.empty())
     {
         ImGui::Separator();
-        ImGui::TextDisabled("Response:");
         ImGui::BeginChild("##json_view",
                           ImVec2(-1.0f, 0.0f),
                           0,
@@ -514,18 +596,8 @@ void ServiceCallerPanel::draw_history_entry(const CallRecord& rec, bool selected
 
     if (clicked)
     {
-        if (selected_history_ == rec.id)
-        {
-            // Deselect.
-            selected_history_ = INVALID_CALL_HANDLE;
-            response_json_preview_.clear();
-        }
-        else
-        {
-            selected_history_ = rec.id;
-            response_json_preview_ =
-                rec.response_json.empty() ? "(no response)" : rec.response_json;
-        }
+        // Toggle; the detail text is built in draw_history_pane().
+        selected_history_ = (selected_history_ == rec.id) ? INVALID_CALL_HANDLE : rec.id;
     }
 
     // Tooltip: full request JSON.
@@ -536,7 +608,8 @@ void ServiceCallerPanel::draw_history_entry(const CallRecord& rec, bool selected
     ImGui::TextUnformatted(rec.service_name.c_str());
 
     ImGui::TableSetColumnIndex(2);
-    ImGui::TextUnformatted(format_latency(rec.latency_ms).c_str());
+    ImGui::TextUnformatted(s == CallState::Pending ? "..."
+                                                   : format_latency(rec.latency_ms).c_str());
 
     ImGui::TableSetColumnIndex(3);
     std::string replay_id = "Re##" + std::to_string(rec.id);

@@ -363,6 +363,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     if (!input_handler_)
         return;
 
+    // An adapter's series action may add or remove axes, so it runs here, outside the menu.
+    if (pending_series_action_ >= 0)
+    {
+        const auto& action = series_context_actions_[static_cast<size_t>(pending_series_action_)];
+        pending_series_action_ = -1;
+        if (action.run)
+            action.run(pending_series_action_target_);
+        pending_series_action_target_ = nullptr;
+    }
+
     // Right-click on a legend entry: the legend records it (its window owns the mouse, so the
     // press below is never armed); open the menu for that series and its axes.
     if (series_context_menu_enabled_ && data_interaction_)
@@ -531,6 +541,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         menu_state.has_multiple_axes = axis_link_mgr_ && axes_count > 1;
         menu_state.is_linked         = axis_link_mgr_ && ax_2d && axis_link_mgr_->is_linked(ax_2d);
         menu_state.has_series_clipboard = (series_clipboard_ != nullptr);
+        // The adapter apps have no inspector and unregister its command.
+        menu_state.has_inspector =
+            !command_registry_ || command_registry_->find("panel.toggle_inspector");
         // The series items below act on the clicked series; a leftover selection
         // would only repeat them.
         AxesBase* series_owner =
@@ -680,6 +693,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 std::snprintf(rename_buf_, sizeof(rename_buf_), "%s", target->label().c_str());
                 rename_series_    = target;
                 rename_requested_ = true;
+            }
+            for (size_t i = 0; i < series_context_actions_.size(); ++i)
+            {
+                const std::string id = "action" + std::to_string(i);
+                if (series_item(series_context_actions_[i].label.c_str(), id.c_str(), false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_action", "ok");
+                    pending_series_action_        = static_cast<int>(i);
+                    pending_series_action_target_ = target;
+                }
             }
             if (series_item("Remove", "remove", true))
             {

@@ -77,6 +77,11 @@ struct CsvExportConfig
 
     // Line ending.  Default "\n".
     std::string line_ending = "\n";
+
+    // Seconds added to every plot X value before it is split into
+    // timestamp_sec / timestamp_nsec / wall_clock.  Plots keep X relative to a
+    // time origin (float); set this to the origin to write absolute stamps.
+    double time_origin_s = 0.0;
 };
 
 // ---------------------------------------------------------------------------
@@ -130,7 +135,12 @@ class RosCsvExport
         Visible,   // Export only samples in [x_min, x_max]
     };
 
+    // Export over plots owned by `mgr` (export_plot / export_plots).
     explicit RosCsvExport(RosPlotManager& mgr);
+
+    // No plot manager: only export_series() works.  For callers whose series live
+    // elsewhere (the spectra-ros shell keeps them in its SubplotManager).
+    RosCsvExport() = default;
 
     // Non-copyable.
     RosCsvExport(const RosCsvExport&)            = delete;
@@ -167,6 +177,24 @@ class RosCsvExport
                                  double                  x_min = 0.0,
                                  double                  x_max = 0.0) const;
 
+    // One exported series: a column name and its samples (X sorted ascending).
+    struct SeriesData
+    {
+        std::string          column_name;
+        std::vector<float>   x;    // timestamp_s (from LineSeries::x_data())
+        std::vector<float>   y;    // value (from LineSeries::y_data())
+        std::vector<int64_t> ns;   // timestamp_ns per sample (may be empty)
+    };
+
+    // Export series the caller collected itself.  Same row policy as export_plots().
+    CsvExportResult export_series(const std::vector<SeriesData>& series,
+                                  RangeMode                      mode  = RangeMode::Full,
+                                  double                         x_min = 0.0,
+                                  double                         x_max = 0.0) const
+    {
+        return build_result(series, mode, x_min, x_max);
+    }
+
     // ---------- low-level helpers (public for testing) -------------------
 
     // Convert a timestamp_s (seconds, as stored in LineSeries X) and the
@@ -202,20 +230,12 @@ class RosCsvExport
    private:
     // Internal helper: build result from a set of (label, x[], y[], ns[]) tuples.
     // ns_data may be empty (timestamp_ns = 0 used as fallback).
-    struct SeriesData
-    {
-        std::string          column_name;
-        std::vector<float>   x;    // timestamp_s (from LineSeries::x_data())
-        std::vector<float>   y;    // value (from LineSeries::y_data())
-        std::vector<int64_t> ns;   // timestamp_ns per sample (may be empty)
-    };
-
     CsvExportResult build_result(const std::vector<SeriesData>& series,
                                  RangeMode                      mode,
                                  double                         x_min,
                                  double                         x_max) const;
 
-    RosPlotManager& mgr_;
+    RosPlotManager* mgr_{nullptr};
     CsvExportConfig config_;
 };
 

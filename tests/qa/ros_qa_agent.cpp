@@ -1445,7 +1445,8 @@ class RosQAAgent
             return pass("Parameter editing worked and service calling completed successfully");
 
         if (state == CallState::Error
-            && rec->error_message.find("Iron or later") != std::string::npos)
+            && rec->error_message.find("not supported on this ROS 2 distribution")
+                   != std::string::npos)
         {
             return pass("Parameter editing worked and service caller failed gracefully on Humble");
         }

@@ -174,18 +174,6 @@ static size_t field_type_size(FieldType t)
     }
 }
 
-// Split a dot-separated path into parts.
-static std::vector<std::string> split_path(const std::string& path)
-{
-    std::vector<std::string> parts;
-    std::string              token;
-    std::istringstream       ss(path);
-    while (std::getline(ss, token, '.'))
-        if (!token.empty())
-            parts.push_back(token);
-    return parts;
-}
-
 // ---------------------------------------------------------------------------
 // MessageSchema helpers
 // ---------------------------------------------------------------------------
@@ -221,7 +209,14 @@ static const FieldDescriptor* find_field_recursive(const std::vector<FieldDescri
 
 const FieldDescriptor* MessageSchema::find_field(const std::string& path) const
 {
-    return find_field_recursive(fields, path);
+    if (const FieldDescriptor* fd = find_field_recursive(fields, path))
+        return fd;
+
+    // "position[3]" names an element of the array field "position".
+    if (path.find('[') == std::string::npos)
+        return nullptr;
+    const std::string plain = strip_field_path_indices(path);
+    return find_field_recursive(fields, plain);
 }
 
 std::vector<std::string> MessageSchema::numeric_paths() const
@@ -235,63 +230,76 @@ std::vector<std::string> MessageSchema::numeric_paths() const
 // FieldAccessor — extract_double / extract_int64
 // ---------------------------------------------------------------------------
 
-double FieldAccessor::extract_double(const void* msg_ptr, size_t array_index) const
+const uint8_t* FieldAccessor::locate_leaf(const void* msg_ptr, size_t array_index) const
 {
     if (!valid() || !msg_ptr)
-        return std::numeric_limits<double>::quiet_NaN();
+        return nullptr;
 
-    // Walk all steps except the last step to get the parent struct pointer.
-    // The leaf_offset_ then points within that struct.
+    // std::vector<bool> is a bit set; its bytes are not elements.
+    if (is_array_ && is_dynamic_array_ && leaf_type_ == FieldType::Bool)
+        return nullptr;
+
+    // Walk the chain of nested messages down to the struct that owns the leaf.
     const auto* parent = static_cast<const uint8_t*>(msg_ptr);
-
-    // Walk all intermediate steps (everything up to and including steps_).
     for (const auto& step : steps_)
     {
-        if (!parent)
-            return std::numeric_limits<double>::quiet_NaN();
-        parent += step.offset;
+        const uint8_t* field = parent + step.offset;
+        if (!step.is_array)
+        {
+            parent = field;
+            continue;
+        }
+        if (step.element_size == 0)
+            return nullptr;
         if (step.is_dynamic)
         {
-            const void* const* data_ptr = reinterpret_cast<const void* const*>(parent);
-            parent                      = static_cast<const uint8_t*>(*data_ptr);
-        }
-    }
-
-    if (!parent)
-        return std::numeric_limits<double>::quiet_NaN();
-
-    // Now parent points to the struct that directly owns the leaf field.
-    const uint8_t* leaf_ptr = parent + leaf_offset_;
-
-    if (is_array_)
-    {
-        if (is_dynamic_array_)
-        {
-            // Dynamic array: leaf_ptr points to a std::vector<T>.
             // std::vector layout (libstdc++/libc++): {start, finish, end_of_storage}.
-            const auto* const* start_ptr = reinterpret_cast<const uint8_t* const*>(leaf_ptr);
-            const auto* const* finish_ptr =
-                reinterpret_cast<const uint8_t* const*>(leaf_ptr + sizeof(void*));
-            const uint8_t* data = *start_ptr;
-            if (!data)
-                return std::numeric_limits<double>::quiet_NaN();
-
-            // Compute element count from (finish - start) / element_size.
-            const auto   byte_count = static_cast<size_t>(*finish_ptr - data);
-            const size_t elem_count = element_size_ > 0 ? byte_count / element_size_ : 0;
-            if (array_index >= elem_count)
-                return std::numeric_limits<double>::quiet_NaN();
-
-            leaf_ptr = data + array_index * element_size_;
+            const uint8_t* start  = *reinterpret_cast<const uint8_t* const*>(field);
+            const uint8_t* finish = *reinterpret_cast<const uint8_t* const*>(field + sizeof(void*));
+            if (!start || finish < start)
+                return nullptr;
+            const size_t count = static_cast<size_t>(finish - start) / step.element_size;
+            if (step.index >= count)
+                return nullptr;
+            parent = start + step.index * step.element_size;
         }
         else
         {
-            // Fixed-size array: C array stored inline.
-            if (array_index >= array_size_)
-                return std::numeric_limits<double>::quiet_NaN();
-            leaf_ptr = leaf_ptr + array_index * element_size_;
+            if (step.index >= step.fixed_count)
+                return nullptr;
+            parent = field + step.index * step.element_size;
         }
     }
+
+    // parent points to the struct that directly owns the leaf field.
+    const uint8_t* leaf_ptr = parent + leaf_offset_;
+    if (!is_array_)
+        return leaf_ptr;
+
+    const size_t index = has_leaf_index_ ? leaf_index_ : array_index;
+    if (element_size_ == 0)
+        return nullptr;
+    if (is_dynamic_array_)
+    {
+        const uint8_t* start  = *reinterpret_cast<const uint8_t* const*>(leaf_ptr);
+        const uint8_t* finish = *reinterpret_cast<const uint8_t* const*>(leaf_ptr + sizeof(void*));
+        if (!start || finish < start)
+            return nullptr;
+        const size_t count = static_cast<size_t>(finish - start) / element_size_;
+        if (index >= count)
+            return nullptr;
+        return start + index * element_size_;
+    }
+    if (index >= array_size_)
+        return nullptr;
+    return leaf_ptr + index * element_size_;
+}
+
+double FieldAccessor::extract_double(const void* msg_ptr, size_t array_index) const
+{
+    const uint8_t* leaf_ptr = locate_leaf(msg_ptr, array_index);
+    if (!leaf_ptr)
+        return std::numeric_limits<double>::quiet_NaN();
 
     switch (leaf_type_)
     {
@@ -378,51 +386,19 @@ double FieldAccessor::extract_double(const void* msg_ptr, size_t array_index) co
     }
 }
 
+bool FieldAccessor::extract(const void* msg_ptr, double& out, size_t array_index) const
+{
+    if (!locate_leaf(msg_ptr, array_index))
+        return false;
+    out = extract_double(msg_ptr, array_index);
+    return true;
+}
+
 int64_t FieldAccessor::extract_int64(const void* msg_ptr, size_t array_index) const
 {
-    if (!valid() || !msg_ptr)
+    const uint8_t* leaf_ptr = locate_leaf(msg_ptr, array_index);
+    if (!leaf_ptr)
         return 0;
-
-    const auto* parent = static_cast<const uint8_t*>(msg_ptr);
-    for (const auto& step : steps_)
-    {
-        if (!parent)
-            return 0;
-        parent += step.offset;
-        if (step.is_dynamic)
-        {
-            const void* const* data_ptr = reinterpret_cast<const void* const*>(parent);
-            parent                      = static_cast<const uint8_t*>(*data_ptr);
-        }
-    }
-    if (!parent)
-        return 0;
-
-    const uint8_t* leaf_ptr = parent + leaf_offset_;
-
-    if (is_array_)
-    {
-        if (is_dynamic_array_)
-        {
-            const auto* const* start_ptr = reinterpret_cast<const uint8_t* const*>(leaf_ptr);
-            const auto* const* finish_ptr =
-                reinterpret_cast<const uint8_t* const*>(leaf_ptr + sizeof(void*));
-            const uint8_t* data = *start_ptr;
-            if (!data)
-                return 0;
-            const auto   byte_count = static_cast<size_t>(*finish_ptr - data);
-            const size_t elem_count = element_size_ > 0 ? byte_count / element_size_ : 0;
-            if (array_index >= elem_count)
-                return 0;
-            leaf_ptr = data + array_index * element_size_;
-        }
-        else
-        {
-            if (array_index >= array_size_)
-                return 0;
-            leaf_ptr = leaf_ptr + array_index * element_size_;
-        }
-    }
 
     switch (leaf_type_)
     {
@@ -548,6 +524,15 @@ void MessageIntrospector::build_fields(const rosidl_message_type_support_t* ts,
 
         if (m.type_id_ == ROS_TYPE_MESSAGE && m.members_ != nullptr)
         {
+            // The stride of an array of these messages.
+            if (const auto* nested = get_message_typesupport_handle(
+                    m.members_,
+                    rosidl_typesupport_introspection_cpp::typesupport_identifier))
+            {
+                if (const auto* nested_members = static_cast<const MessageMembers*>(nested->data))
+                    fd.message_size = nested_members->size_of_;
+            }
+
             // Recurse into nested message.
             build_fields(m.members_, fd.children, fd.full_path);
         }
@@ -685,21 +670,26 @@ std::shared_ptr<const MessageSchema> MessageIntrospector::introspect_type_suppor
 // MessageIntrospector — accessor builder
 // ---------------------------------------------------------------------------
 
-bool MessageIntrospector::build_accessor_steps(const std::vector<FieldDescriptor>& fields,
-                                               const std::vector<std::string>&     parts,
-                                               size_t                              part_idx,
-                                               std::vector<FieldAccessor::Step>&   steps,
-                                               FieldAccessor&                      acc)
+bool MessageIntrospector::build_accessor_steps(const std::vector<FieldDescriptor>&  fields,
+                                               const std::vector<FieldPathSegment>& parts,
+                                               size_t                               part_idx,
+                                               std::vector<FieldAccessor::Step>&    steps,
+                                               FieldAccessor&                       acc)
 {
     if (part_idx >= parts.size())
         return false;
 
-    const std::string& name = parts[part_idx];
+    const FieldPathSegment& seg = parts[part_idx];
 
     for (const auto& fd : fields)
     {
-        if (fd.name != name)
+        if (fd.name != seg.name)
             continue;
+
+        // "name[i]" needs an array; a segment without an index may name one
+        // (element 0), as before.
+        if (seg.index.has_value() && !fd.is_array)
+            return false;
 
         if (part_idx + 1 == parts.size())
         {
@@ -713,6 +703,8 @@ bool MessageIntrospector::build_accessor_steps(const std::vector<FieldDescriptor
             acc.is_dynamic_array_ = fd.is_dynamic_array;
             acc.array_size_       = fd.array_size;
             acc.element_size_     = static_cast<uint32_t>(field_type_size(fd.type));
+            acc.has_leaf_index_   = seg.index.has_value();
+            acc.leaf_index_       = seg.index.value_or(0);
             return true;
         }
 
@@ -722,7 +714,16 @@ bool MessageIntrospector::build_accessor_steps(const std::vector<FieldDescriptor
 
         FieldAccessor::Step step;
         step.offset     = fd.offset;
+        step.is_array   = fd.is_array;
         step.is_dynamic = fd.is_dynamic_array;
+        if (fd.is_array)
+        {
+            if (fd.message_size == 0)
+                return false;
+            step.fixed_count  = fd.array_size;
+            step.index        = seg.index.value_or(0);
+            step.element_size = fd.message_size;
+        }
         steps.push_back(step);
 
         return build_accessor_steps(fd.children, parts, part_idx + 1, steps, acc);
@@ -737,9 +738,9 @@ FieldAccessor MessageIntrospector::make_accessor(const MessageSchema& schema,
     FieldAccessor acc;
     acc.path_ = path;
 
-    const auto parts = split_path(path);
-    if (parts.empty())
-        return acc;
+    std::vector<FieldPathSegment> parts;
+    if (!parse_field_path(path, parts) || parts.empty())
+        return FieldAccessor{};
 
     std::vector<FieldAccessor::Step> steps;
     if (!build_accessor_steps(schema.fields, parts, 0, steps, acc))

@@ -111,6 +111,18 @@ class ServiceCallerPanel
     // Last dispatched call handle (INVALID_CALL_HANDLE if none).
     CallHandle last_call_handle() const { return last_call_handle_; }
 
+    // Send the selected service with the current form values and timeout; this is
+    // what the "Call Service" button does.  Returns INVALID_CALL_HANDLE (and sets
+    // the form error) when nothing can be sent.  Render thread only.
+    CallHandle call_selected();
+
+    // Multi-line text for the history detail view: service, state, duration, the
+    // request, and the response or the error.
+    static std::string format_record_detail(const CallRecord& rec);
+
+    // Error text shown under the Call button (empty when none).
+    const std::string& form_error() const { return form_error_; }
+
    private:
     // -----------------------------------------------------------------------
     // Internal draw helpers

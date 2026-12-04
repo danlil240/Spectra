@@ -9,6 +9,9 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <optional>
+
+#include "field_path.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
@@ -46,6 +49,20 @@ static std::string lowercase_copy(std::string text)
 }
 
 #ifdef SPECTRA_USE_IMGUI
+// A copy of `field` and its children with the path prefix `from` replaced by
+// `to`: the fields of one element of an array of messages.
+static FieldDescriptor with_path_prefix(const FieldDescriptor& field,
+                                        const std::string&     from,
+                                        const std::string&     to)
+{
+    FieldDescriptor copy = field;
+    if (copy.full_path.compare(0, from.size(), from) == 0)
+        copy.full_path = to + copy.full_path.substr(from.size());
+    for (auto& child : copy.children)
+        child = with_path_prefix(child, from, to);
+    return copy;
+}
+
 static std::string fit_text(std::string text, float max_width)
 {
     if (ImGui::CalcTextSize(text.c_str()).x <= max_width)
@@ -1720,17 +1737,103 @@ void TopicListPanel::draw_schema_field(
     if (field.is_array)
     {
         // Fixed arrays know their length; dynamic ones only once a message arrived.
-        std::string length;
+        std::optional<size_t> known_length;
+        if (field.is_dynamic_array && value && value->kind == EchoFieldValue::Kind::ArrayHead)
+            known_length = static_cast<size_t>(std::max(value->array_len, 0));
+
+        std::string length = "?";
         if (!field.is_dynamic_array)
             length = std::to_string(field.array_size);
-        else if (value && value->kind == EchoFieldValue::Kind::ArrayHead)
-            length = std::to_string(value->array_len);
-        ImGui::BeginDisabled();
-        ImGui::TextColored(kEchoArray,
-                           "%s  [%s] not plottable yet",
-                           field.name.c_str(),
-                           length.c_str());
-        ImGui::EndDisabled();
+        else if (known_length)
+            length = std::to_string(*known_length);
+
+        const bool message_elements = field.type == FieldType::Message && !field.children.empty();
+        const bool numeric_elements = field.children.empty() && is_numeric(field.type);
+
+        if (!message_elements && !numeric_elements)
+        {
+            // Strings and the like: nothing to plot.
+            ImGui::BeginDisabled();
+            ImGui::TextColored(kEchoArray,
+                               "%s  [%s] %s",
+                               field.name.c_str(),
+                               length.c_str(),
+                               field_type_name(field.type));
+            ImGui::EndDisabled();
+        }
+        else
+        {
+            // One row per element: "position[3]" plots like any other number.
+            const ArrayElementPlan plan = plan_array_elements(
+                field.is_dynamic_array,
+                field.array_size,
+                known_length,
+                message_elements ? kMaxTreeMessageArrayElements : kMaxTreeArrayElements);
+
+            ImGui::PushStyleColor(ImGuiCol_Text, kEchoArray);
+            const bool open = ImGui::TreeNodeEx("##array",
+                                                ImGuiTreeNodeFlags_SpanFullWidth,
+                                                "%s  [%s]",
+                                                field.name.c_str(),
+                                                length.c_str());
+            ImGui::PopStyleColor();
+            if (open)
+            {
+                for (size_t i = 0; i < plan.count; ++i)
+                {
+                    const std::string element_path = array_element_path(field.full_path, i);
+                    if (numeric_elements)
+                    {
+                        FieldDescriptor element  = field;
+                        element.name             = "[" + std::to_string(i) + "]";
+                        element.full_path        = element_path;
+                        element.is_array         = false;
+                        element.is_dynamic_array = false;
+                        element.array_size       = 0;
+                        draw_schema_field(topic_name, type_name, element, values);
+                    }
+                    else
+                    {
+                        ImGui::PushID(static_cast<int>(i));
+                        ImGui::PushStyleColor(ImGuiCol_Text, kEchoNested);
+                        const bool element_open =
+                            ImGui::TreeNodeEx("##element",
+                                              ImGuiTreeNodeFlags_SpanFullWidth,
+                                              "[%zu]",
+                                              i);
+                        ImGui::PopStyleColor();
+                        if (element_open)
+                        {
+                            for (const auto& child : field.children)
+                            {
+                                draw_schema_field(topic_name,
+                                                  type_name,
+                                                  with_path_prefix(child,
+                                                                   field.full_path + ".",
+                                                                   element_path + "."),
+                                                  values);
+                            }
+                            ImGui::TreePop();
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                if (plan.truncated)
+                {
+                    ImGui::TextDisabled("... %zu more (write the index by hand: %s[%zu])",
+                                        plan.total - plan.count,
+                                        field.full_path.c_str(),
+                                        plan.count);
+                }
+                else if (!plan.length_known)
+                {
+                    ImGui::TextDisabled("first %zu shown; the length is known once a message "
+                                        "arrives",
+                                        plan.count);
+                }
+                ImGui::TreePop();
+            }
+        }
     }
     else if (!field.children.empty())
     {
@@ -1788,7 +1891,9 @@ void TopicListPanel::draw_schema_field(
         ImGui::SameLine();
         ImGui::TextDisabled("%s", field_type_name(field.type));
 
-        if (value && value->kind == EchoFieldValue::Kind::Numeric)
+        if (value
+            && (value->kind == EchoFieldValue::Kind::Numeric
+                || value->kind == EchoFieldValue::Kind::ArrayElement))
         {
             ImGui::SameLine();
             ImGui::TextColored(kEchoNumeric,

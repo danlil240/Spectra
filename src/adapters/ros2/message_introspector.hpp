@@ -27,6 +27,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "field_path.hpp"
+
 // Forward declarations from rosidl introspection — included in .cpp only.
 struct rosidl_message_type_support_t;
 
@@ -82,6 +84,10 @@ struct FieldDescriptor
     // Byte offset of this field within its parent message struct.
     size_t offset{0};
 
+    // For nested messages: sizeof the message struct (the stride of an array of
+    // messages).  0 when unknown.
+    size_t message_size{0};
+
     // For nested messages: children describe the sub-struct fields.
     std::vector<FieldDescriptor> children;
 
@@ -98,7 +104,8 @@ struct MessageSchema
     std::string                  type_name;   // e.g. "geometry_msgs/msg/Twist"
     std::vector<FieldDescriptor> fields;      // top-level fields
 
-    // Find a FieldDescriptor by dot-separated path.
+    // Find a FieldDescriptor by dot-separated path.  An indexed path
+    // ("position[3]") finds the array field it indexes.
     // Returns nullptr if the path does not exist.
     const FieldDescriptor* find_field(const std::string& path) const;
 
@@ -131,9 +138,18 @@ class FieldAccessor
 
     // Extract the field value as double from a pointer to the message struct.
     // msg_ptr must point to the beginning of the top-level message object.
-    // array_index: element index for array fields (0 for scalars).
-    // Returns NaN on any error.
+    // array_index: element index for array fields (0 for scalars).  Ignored
+    // when the accessor was built from an indexed path ("position[3]"): that
+    // index belongs to the accessor.
+    // Returns NaN on any error, including an index past the end of an array
+    // (checked against each message: a dynamic array can be shorter).
     double extract_double(const void* msg_ptr, size_t array_index = 0) const;
+
+    // Like extract_double(), but tells "the message has no such element" (an
+    // index past the end of an array, an empty array) from a NaN value: false
+    // then, and `out` is left alone.  A sample that does not exist is not
+    // recorded.
+    bool extract(const void* msg_ptr, double& out, size_t array_index = 0) const;
 
     // Extract as raw int64 (useful for integer fields without precision loss).
     // Returns 0 on any error.
@@ -178,9 +194,17 @@ class FieldAccessor
     // One hop in the offset chain.
     struct Step
     {
-        size_t offset{0};           // byte offset within parent struct
-        bool   is_dynamic{false};   // true = field is a std::vector<T>
+        size_t   offset{0};           // byte offset within parent struct
+        bool     is_dynamic{false};   // true = field is a std::vector<T> of messages
+        bool     is_array{false};     // the field is an array of messages
+        uint32_t fixed_count{0};      // elements of a fixed-size array of messages
+        size_t   index{0};            // element taken from the array (0 = first)
+        size_t   element_size{0};     // sizeof one message of the array
     };
+
+    // Pointer to the scalar this accessor reads, or null when the message does
+    // not have it (an index past the end of an array, an empty array).
+    const uint8_t* locate_leaf(const void* msg_ptr, size_t array_index) const;
 
     std::string       path_;
     std::vector<Step> steps_;   // chain from root → parent of leaf
@@ -189,7 +213,9 @@ class FieldAccessor
     bool              is_array_{false};
     bool              is_dynamic_array_{false};
     uint32_t          array_size_{0};
-    uint32_t          element_size_{0};   // sizeof(T) for array elements
+    uint32_t          element_size_{0};         // sizeof(T) for array elements
+    bool              has_leaf_index_{false};   // the path ended in "name[i]"
+    size_t            leaf_index_{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -226,8 +252,11 @@ class MessageIntrospector
     // ---------- accessor creation ---------------------------------------
 
     // Create a FieldAccessor for a specific field path within a schema.
-    // path: dot-separated field path, e.g. "linear.x" or "orientation.w"
-    //       For array element access use e.g. "data" and pass array_index to extract.
+    // path: dot-separated field path, e.g. "linear.x" or "orientation.w".
+    //       An array element is named in the path: "position[3]",
+    //       "pose.covariance[35]", "points[2].x" (see field_path.hpp).  A path
+    //       without an index keeps element 0 (or the array_index given to
+    //       extract_*).  An index on a field that is not an array is invalid.
     // Returns an invalid accessor if the path is not found or the field is
     // not numeric.
     FieldAccessor make_accessor(const MessageSchema& schema, const std::string& path) const;
@@ -251,11 +280,11 @@ class MessageIntrospector
                              const std::string&                   path_prefix);
 
     // Build the accessor's step chain for a given path in the schema.
-    static bool build_accessor_steps(const std::vector<FieldDescriptor>& fields,
-                                     const std::vector<std::string>&     parts,
-                                     size_t                              part_idx,
-                                     std::vector<FieldAccessor::Step>&   steps,
-                                     FieldAccessor&                      acc);
+    static bool build_accessor_steps(const std::vector<FieldDescriptor>&  fields,
+                                     const std::vector<FieldPathSegment>& parts,
+                                     size_t                               part_idx,
+                                     std::vector<FieldAccessor::Step>&    steps,
+                                     FieldAccessor&                       acc);
 
     mutable std::mutex                                                    cache_mutex_;
     std::unordered_map<std::string, std::shared_ptr<const MessageSchema>> cache_;

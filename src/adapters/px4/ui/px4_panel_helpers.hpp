@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -111,5 +112,78 @@ struct FieldKey
     int         array_idx{-1};
 };
 FieldKey parse_field_key(std::string_view key);
+
+// ---------------------------------------------------------------------------
+// Parameters table model: defaults, in-flight changes, comparison log, filters
+// and the QGroundControl .params text.
+// ---------------------------------------------------------------------------
+
+// Looks up the default recorded for a parameter name (nullptr when the log has
+// none); `[&](const std::string& k) { return reader.parameter_default(k); }`.
+using ParamDefaultLookup = std::function<const ULogParameterDefault*(const std::string&)>;
+
+// The default a vehicle would load: the airframe default when the log has one,
+// else the system default.
+std::optional<double> parameter_default_value(const ULogParameterDefault& def) noexcept;
+
+// One row of the Parameters table; `index` is the position in the log's
+// parameters() (the table's row order is a list of such indices).
+struct ParamRow
+{
+    size_t        index{0};
+    ULogParameter param;   // value at the start of the log
+
+    bool   has_default{false};
+    double default_value{0.0};
+    bool   non_default{false};   // has_default and the value differs from it
+
+    bool     changed{false};   // the log recorded a change during the flight
+    size_t   change_count{0};
+    uint64_t first_change_us{0};   // log time of the first change (boot clock)
+    double   final_value{0.0};     // value after the last change (= start value if none)
+
+    bool   has_other{false};   // a comparison log is open and holds this parameter
+    double other_value{0.0};
+    bool   differs_from_other{false};   // comparison open and (missing there or different)
+};
+
+// Builds one row per entry of `initial`.  `changes` are the logged mid-flight
+// changes (ULogReader::changed_parameters()).  `other_initial` are the start
+// values of the comparison log; `has_other_log` says whether there is one.
+std::vector<ParamRow> build_parameter_rows(std::span<const ULogParameter> initial,
+                                           std::span<const ULogParameter> changes,
+                                           const ParamDefaultLookup&      defaults,
+                                           bool                           has_other_log = false,
+                                           std::span<const ULogParameter> other_initial = {});
+
+struct ParamFilter
+{
+    bool        non_default_only{false};   // rows whose value differs from a known default
+    bool        changed_only{false};       // rows changed during the flight
+    bool        differences_only{false};   // comparison log: missing there or another value
+    std::string text;                      // case-insensitive substring of the name
+
+    bool operator==(const ParamFilter&) const = default;
+};
+
+bool parameter_row_visible(const ParamRow& row, const ParamFilter& filter);
+
+// `order` (indices into `rows`) without the rows the filter hides.
+std::vector<size_t> filter_parameter_order(std::span<const ParamRow> rows,
+                                           std::span<const size_t>   order,
+                                           const ParamFilter&        filter);
+
+// "0.150000" for a float, "3" for an integer parameter.
+std::string parameter_value_text(double value, bool is_float);
+
+// "12.340 s -> 0.5" (first change time minus `time_offset_s`, value after the
+// last change), with " (3 changes)" when there were several; empty when the
+// row did not change.
+std::string parameter_change_text(const ParamRow& row, double time_offset_s);
+
+// QGroundControl parameter file: a comment header, then one line per parameter
+// "<vehicle id>\t<component id>\t<name>\t<value>\t<MAV_PARAM_TYPE>" (9 = REAL32,
+// 6 = INT32).  `source` (e.g. the log's file name) goes into the header.
+std::string format_qgc_params(std::span<const ULogParameter> params, std::string_view source = {});
 
 }   // namespace spectra::adapters::px4

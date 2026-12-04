@@ -479,7 +479,12 @@ TEST(RoundTrip, ExpressionWithBindings)
     b.variable   = "$a.x";
     b.topic      = "/imu";
     b.field_path = "linear_acceleration.x";
+    b.type_name  = "sensor_msgs/msg/Imu";
     expr.bindings.push_back(b);
+    expr.time_source   = ros2::TimeSource::HeaderStamp;
+    expr.style.width   = 3.0;
+    expr.style.visible = false;
+    expr.style.scale   = 2.0;
     s.expressions.push_back(expr);
 
     auto        json = RosSessionManager::serialize(s);
@@ -495,6 +500,11 @@ TEST(RoundTrip, ExpressionWithBindings)
     EXPECT_EQ(out.expressions[0].bindings[0].variable, "$a.x");
     EXPECT_EQ(out.expressions[0].bindings[0].topic, "/imu");
     EXPECT_EQ(out.expressions[0].bindings[0].field_path, "linear_acceleration.x");
+    EXPECT_EQ(out.expressions[0].bindings[0].type_name, "sensor_msgs/msg/Imu");
+    EXPECT_EQ(out.expressions[0].time_source, ros2::TimeSource::HeaderStamp);
+    EXPECT_DOUBLE_EQ(out.expressions[0].style.width, 3.0);
+    EXPECT_FALSE(out.expressions[0].style.visible);
+    EXPECT_DOUBLE_EQ(out.expressions[0].style.scale, 2.0);
 }
 
 TEST(RoundTrip, ExpressionPresets)

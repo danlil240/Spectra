@@ -309,6 +309,22 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { run_command("ros.plot.toggle_grid"); },
         "G",
         [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add_separator();
+    plots.add(make_menu_action(
+        "Export CSV...",
+        [this]() { run_command("ros.export.csv"); },
+        {},
+        [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add(make_menu_action(
+        "Export CSV (All Plots)...",
+        [this]() { run_command("ros.export.csv_all"); },
+        {},
+        [this]() { return subplot_mgr_ != nullptr; }));
+    plots.add(make_menu_action(
+        "Copy as TSV",
+        [this]() { run_command("ros.export.copy_tsv"); },
+        "Ctrl+C",
+        [this]() { return subplot_mgr_ != nullptr; }));
 
     auto& session = bar.menu("Session");
     session.add({.label = "Save Session", .shortcut = "Ctrl+Shift+W", .on_click = [this]() {
@@ -375,6 +391,16 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         {},
         [this]() { return screenshot_export_ != nullptr; },
         [this]() { return show_record_dialog_; }));
+    tools.add(make_menu_action(
+        "Record Bag...",
+        [this]() { run_command("ros.record.toggle"); },
+        {},
+        [this]()
+        {
+            return export_ctl_ && RosExportController::recording_supported()
+                   && (export_ctl_->recording() || !(bag_player_ && bag_player_->is_open()));
+        },
+        [this]() { return export_ctl_ && export_ctl_->recording(); }));
 
     auto& help = bar.menu("Help");
     help.add({.label = "About Spectra-ROS", .on_click = [this]() { open_about_popup_ = true; }});

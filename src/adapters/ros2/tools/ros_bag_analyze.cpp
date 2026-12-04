@@ -96,7 +96,8 @@ BagAnalyzeResult analyze_bag_to_csv(const BagAnalyzeConfig& config)
         // Boolean sequences are stored as std::vector<bool>, which the accessor
         // cannot read; the player and the series loader leave them out as well.
         const auto decodable = cdr_decodable_paths(*schema);
-        if (std::find(decodable.begin(), decodable.end(), spec.field_path) == decodable.end())
+        if (std::find(decodable.begin(), decodable.end(), strip_field_path_indices(spec.field_path))
+            == decodable.end())
             return fail("field cannot be exported (boolean sequence): " + spec.column_name);
 
         auto& group = groups[spec.topic];

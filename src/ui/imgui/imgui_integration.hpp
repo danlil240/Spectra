@@ -581,6 +581,13 @@ class ImGuiIntegration
         series_context_accepts_      = std::move(accepts);
     }
 
+    // One more entry of that series menu.  `run` is called at the start of a later frame, with
+    // a series that may be gone by then: check it before use.
+    void add_series_context_action(std::string label, std::function<void(const Series*)> run)
+    {
+        series_context_actions_.push_back({std::move(label), std::move(run)});
+    }
+
     // When true, Vulkan figure rendering (axes, series, gridlines) proceeds
     // even if the ImGui canvas overlay is hidden.  This lets adapter shells
     // suppress Spectra's canvas chrome while still rendering plot content.
@@ -1019,9 +1026,17 @@ class ImGuiIntegration
     bool                               series_context_menu_enabled_ = false;
     std::function<bool(const Series*)> series_context_accepts_;
     Series*                            context_menu_series_ = nullptr;
-    Series*                            rename_series_       = nullptr;
-    bool                               rename_requested_    = false;
-    char                               rename_buf_[256]     = {};
+    struct SeriesContextAction
+    {
+        std::string                        label;
+        std::function<void(const Series*)> run;
+    };
+    std::vector<SeriesContextAction> series_context_actions_;
+    int                              pending_series_action_        = -1;
+    const Series*                    pending_series_action_target_ = nullptr;
+    Series*                          rename_series_                = nullptr;
+    bool                             rename_requested_             = false;
+    char                             rename_buf_[256]              = {};
 
     // Per-pane tab drag state
     struct PaneTabDragState

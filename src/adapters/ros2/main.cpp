@@ -377,6 +377,12 @@ int main(int argc, char** argv)
     {
         // ROS actions share the window's command palette and shortcut table.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
+        // The app has no inspector: these would open an empty panel beside its own.
+        for (const char* id : {"view.fullscreen", "panel.toggle_inspector"})
+        {
+            ui_ctx->shortcut_mgr.unbind_command(id);
+            ui_ctx->cmd_registry.unregister_command(id);
+        }
         // Enable ImGui docking BEFORE the first NewFrame() call.
         ui_ctx->imgui_ui->enable_docking();
         auto& lm = ui_ctx->imgui_ui->get_layout_manager();

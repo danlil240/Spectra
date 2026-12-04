@@ -165,6 +165,10 @@ std::string Px4Session::to_json_text() const
         gj["ylabel"] = g.ylabel;
         if (!g.ylabel_right.empty())
             gj["ylabel_right"] = g.ylabel_right;
+        if (g.kind != SubplotKind::Time)
+            gj["kind"] = subplot_kind_name(g.kind);
+        if (!g.xlabel.empty())
+            gj["xlabel"] = g.xlabel;
         json fields = json::array();
         for (const auto& f : g.fields)
             fields.push_back(field_to_json(f));
@@ -229,6 +233,8 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
             group.title          = get_string(gj, "title");
             group.ylabel         = get_string(gj, "ylabel");
             group.ylabel_right   = get_string(gj, "ylabel_right");
+            group.kind           = subplot_kind_from_name(get_string(gj, "kind"));
+            group.xlabel         = get_string(gj, "xlabel");
             const auto fields_it = gj.find("fields");
             if (fields_it != gj.end() && fields_it->is_array())
             {

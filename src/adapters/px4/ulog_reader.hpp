@@ -20,6 +20,7 @@ using spectra::logs::ULogLogMessage;
 using spectra::logs::ULogMessageFormat;
 using spectra::logs::ULogMetadata;
 using spectra::logs::ULogParameter;
+using spectra::logs::ULogParameterDefault;
 using spectra::logs::ULogReader;
 using spectra::logs::ULogSubscription;
 using spectra::logs::ULogTimeSeries;

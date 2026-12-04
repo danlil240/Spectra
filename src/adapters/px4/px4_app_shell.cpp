@@ -1,5 +1,6 @@
 #include "px4_app_shell.hpp"
 
+#include "px4_plot_kinds.hpp"
 #include "px4_presets.hpp"
 #include "px4_session.hpp"
 #include "px4_ulog_binding.hpp"
@@ -34,6 +35,7 @@
 #include <map>
 #include <filesystem>
 #include <span>
+#include <string_view>
 #include <system_error>
 
 namespace spectra::adapters::px4
@@ -120,7 +122,26 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         "  --window-s SEC      History window for real-time plots (default 60)\n"
         "  --chunked           Use chunked series (large logs, long live sessions)\n"
         "  --budget BYTES      Memory budget for chunked series (0 = unlimited)\n"
+        "  --export-csv OUT    Write fields of LOG.ulg to OUT as CSV and exit (no window)\n"
+        "  --topics T.F [...]  Fields to export as topic.field (vehicle_attitude.q[0],\n"
+        "                      sensor_gps[1].lat), up to the next option\n"
+        "  --t0 SEC --t1 SEC   Export only this range (seconds since the log start)\n"
+        "  --resample HZ       Uniform grid with sample-and-hold (default: union of timestamps)\n"
+        "  --boot-time         Times in seconds since boot, as logged\n"
         "  --help              Show this help\n";
+
+    auto parse_number = [&error_out](const std::string& opt, const char* text, double& out)
+    {
+        char*        end = nullptr;
+        const double v   = std::strtod(text, &end);
+        if (end == text || *end != '\0' || !std::isfinite(v))
+        {
+            error_out = "Invalid number for " + opt + ": '" + text + "'";
+            return false;
+        }
+        out = v;
+        return true;
+    };
 
     for (int i = 1; i < argc; ++i)
     {
@@ -161,6 +182,46 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         {
             cfg.chunked_memory_budget = static_cast<size_t>(std::strtoull(argv[++i], nullptr, 10));
         }
+        else if (arg == "--export-csv")
+        {
+            if (i + 1 >= argc)
+            {
+                error_out = "--export-csv needs an output file";
+                return cfg;
+            }
+            cfg.export_csv_path = argv[++i];
+        }
+        else if (arg == "--topics")
+        {
+            while (i + 1 < argc && std::string_view(argv[i + 1]).substr(0, 2) != "--")
+                cfg.export_csv.columns.emplace_back(argv[++i]);
+        }
+        else if (arg == "--t0" || arg == "--t1" || arg == "--resample")
+        {
+            if (i + 1 >= argc)
+            {
+                error_out = arg + " needs a number";
+                return cfg;
+            }
+            double v = 0.0;
+            if (!parse_number(arg, argv[++i], v))
+                return cfg;
+            if (arg == "--t0")
+                cfg.export_csv.t0_s = v;
+            else if (arg == "--t1")
+                cfg.export_csv.t1_s = v;
+            else if (v > 0.0)
+                cfg.export_csv.resample_hz = v;
+            else
+            {
+                error_out = "--resample needs a positive rate in Hz";
+                return cfg;
+            }
+        }
+        else if (arg == "--boot-time")
+        {
+            cfg.export_csv.boot_time = true;
+        }
         else if (arg.size() > 1 && arg[0] == '-')
         {
             error_out = "Unknown or incomplete option: " + arg + "\n" + kUsage;
@@ -170,6 +231,22 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         {
             cfg.ulog_file = arg;
         }
+    }
+
+    if (!cfg.export_csv_path.empty())
+    {
+        if (cfg.ulog_file.empty())
+            error_out = "--export-csv needs a ULog file (FILE.ulg or --ulog FILE)";
+        else if (cfg.export_csv.columns.empty())
+            error_out = "--export-csv needs --topics topic.field [topic.field ...]";
+        else if (cfg.export_csv.t0_s && cfg.export_csv.t1_s
+                 && *cfg.export_csv.t0_s > *cfg.export_csv.t1_s)
+            error_out = "--t0 must not be after --t1";
+    }
+    else if (!cfg.export_csv.columns.empty() || cfg.export_csv.t0_s || cfg.export_csv.t1_s
+             || cfg.export_csv.resample_hz > 0.0 || cfg.export_csv.boot_time)
+    {
+        error_out = "--topics, --t0, --t1, --resample and --boot-time need --export-csv OUT";
     }
 
     return cfg;
@@ -424,6 +501,7 @@ void Px4AppShell::draw()
     draw_frame();
     draw_field_drop_target();
     draw_preset_popup();
+    draw_formula_popup();
 #endif
 }
 
@@ -912,6 +990,9 @@ std::function<bool(const std::string&, uint8_t, const std::string&)> Px4AppShell
     auto cache  = std::make_shared<Cache>();
     return [&mgr, cache](const std::string& topic, uint8_t multi_id, const std::string& path)
     {
+        // A formula is a field named by its text: it is there when its operands are.
+        if (topic == kFormulaTopic)
+            return mgr.has_ulog_field(topic, multi_id, path);
         auto it = cache->find({topic, multi_id});
         if (it == cache->end())
             it = cache->emplace(std::make_pair(topic, multi_id), mgr.topic_fields(topic, multi_id))
@@ -968,10 +1049,12 @@ void Px4AppShell::auto_plot_ulog()
         group.title        = src.title;
         group.ylabel       = src.ylabel;
         group.ylabel_right = src.ylabel_right;
+        group.kind         = src.kind;
+        group.xlabel       = src.xlabel;
 
         for (auto& apf : src.fields)
         {
-            if (has_key(fp, apf.key()))
+            if (src.kind == SubplotKind::Time && has_key(fp, apf.key()))
                 continue;   // already plotted, by hand or by an earlier Auto Plot
 
             // Extract the field; skip it when the log does not have it.
@@ -1006,11 +1089,15 @@ void Px4AppShell::reload_groups(FigurePlots& fp, uint8_t log_id)
     for (auto& group : fp.groups)
     {
         std::vector<AutoPlotField> kept;
+        std::vector<size_t>        orig;   // position of each kept field before the reload
+        size_t                     index = 0;
         for (auto& apf : group.fields)
         {
+            const size_t at = index++;
             if (apf.live || apf.log_id != log_id)
             {
                 kept.push_back(std::move(apf));
+                orig.push_back(at);
                 continue;
             }
             std::vector<double> times;
@@ -1021,7 +1108,11 @@ void Px4AppShell::reload_groups(FigurePlots& fp, uint8_t log_id)
             apf.times  = std::move(times);
             apf.values = std::move(values);
             kept.push_back(std::move(apf));
+            orig.push_back(at);
         }
+        if (group.kind == SubplotKind::Trajectory)
+            keep_complete_pairs(kept, orig);
+        group.derived_dirty = true;   // the samples changed
         if (kept.size() != group.fields.size())
             group.style_dirty = true;
         group.fields = std::move(kept);
@@ -1064,16 +1155,21 @@ double Px4AppShell::view_offset_for(const std::vector<AutoPlotField>& fields) co
 }
 bool Px4AppShell::is_live_field(const PlotField& pf) const
 {
-    // A field whose topic the open log does not hold can only be a live channel.
+    // A field whose topic the open log does not hold can only be a live channel
+    // (a formula has no topic of its own).
+    if (pf.topic == kFormulaTopic)
+        return !reader_.is_open();
     return !reader_.is_open() || !reader_.data_for(pf.topic, pf.multi_id);
 }
 
 bool Px4AppShell::has_key(const FigurePlots& fp, const SeriesKey& key)
 {
+    // Spectrum and Trajectory groups read a field without plotting it as a time series.
     for (const auto& group : fp.groups)
-        for (const auto& f : group.fields)
-            if (f.key() == key)
-                return true;
+        if (group.kind == SubplotKind::Time)
+            for (const auto& f : group.fields)
+                if (f.key() == key)
+                    return true;
     return false;
 }
 
@@ -1167,6 +1263,8 @@ Px4Session Px4AppShell::capture_session() const
         out.title        = g.title;
         out.ylabel       = g.ylabel;
         out.ylabel_right = g.ylabel_right;
+        out.kind         = g.kind;
+        out.xlabel       = g.xlabel;
         for (const auto& f : g.fields)
             out.fields.push_back(key_only(f));
         // Live fields still waiting for a bridge rejoin the subplot they came from.
@@ -1196,7 +1294,8 @@ std::string Px4AppShell::session_signature() const
                       + comparison_file_ + "|" + time_origin_key(comparison_origin_);
     for (const auto& g : active_plots().groups)
     {
-        sig += "\n" + g.title + "\t" + g.ylabel;
+        sig +=
+            "\n" + g.title + "\t" + g.ylabel + "\t" + subplot_kind_name(g.kind) + "\t" + g.xlabel;
         for (const auto& f : g.fields)
             sig += "\n" + f.topic + "/" + std::to_string(f.multi_id) + "/" + f.key().path() + "/"
                    + f.label + "/" + std::to_string(f.scale) + (f.live ? "/L" : "")
@@ -1316,10 +1415,15 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
     for (const auto& src : groups)
     {
         SubplotGroup group;
-        group.title        = src.title;
-        group.ylabel       = src.ylabel;
-        group.ylabel_right = src.ylabel_right;
-        SubplotGroup live_group;
+        group.title                 = src.title;
+        group.ylabel                = src.ylabel;
+        group.ylabel_right          = src.ylabel_right;
+        group.kind                  = src.kind;
+        group.xlabel                = src.xlabel;
+        const bool          is_time = src.kind == SubplotKind::Time;
+        std::vector<size_t> orig;   // position in `src` of each field kept in `group`
+        size_t              src_index = 0;
+        SubplotGroup        live_group;
         live_group.title        = src.title;
         live_group.ylabel       = src.ylabel;
         live_group.ylabel_right = src.ylabel_right;
@@ -1327,7 +1431,10 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
 
         for (const auto& f : src.fields)
         {
+            const size_t  at  = src_index++;
             AutoPlotField apf = key_only(f);
+            if (apf.live && !is_time)
+                continue;   // a spectrum / trajectory is made from logged samples only
             if (apf.live)
             {
                 apf.multi_id = 0;   // MAVLink channels have no instances
@@ -1343,10 +1450,11 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
             ++result.total;
             const SeriesKey key = apf.key();
             const bool      duplicate =
-                has_key(fp, key)
-                || std::any_of(group.fields.begin(),
-                               group.fields.end(),
-                               [&](const AutoPlotField& g) { return g.key() == key; });
+                is_time
+                && (has_key(fp, key)
+                    || std::any_of(group.fields.begin(),
+                                   group.fields.end(),
+                                   [&](const AutoPlotField& g) { return g.key() == key; }));
             if (duplicate)
             {
                 --result.total;
@@ -1363,8 +1471,12 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
             apf.times  = std::move(times);
             apf.values = std::move(values);
             group.fields.push_back(std::move(apf));
+            orig.push_back(at);
             ++result.applied;
         }
+        // A trajectory track needs both of its fields.
+        if (src.kind == SubplotKind::Trajectory)
+            keep_complete_pairs(group.fields, orig);
         if (!live_group.fields.empty() && !group.fields.empty())
         {
             group.id      = gid;
@@ -1791,6 +1903,10 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         return false;
     }
 
+    // A trajectory takes its fields in X / Y pairs, so a drop on it makes a subplot of its own.
+    if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size()
+        && fp->groups[static_cast<size_t>(axes_index)].kind == SubplotKind::Trajectory)
+        axes_index = -1;
     if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size())
     {
         // Dropped on a subplot: the fields join its group.
@@ -1809,6 +1925,50 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         fp->groups.push_back(std::move(group));
     }
     sync_figure(*fp, true);
+    return true;
+}
+
+bool Px4AppShell::add_formula(const std::string& label,
+                              const std::string& expression,
+                              std::string&       error)
+{
+    error.clear();
+    if (!reader_.is_open())
+    {
+        error = "Open a ULog first";
+        return false;
+    }
+    const size_t first = expression.find_first_not_of(" \t");
+    if (first == std::string::npos)
+    {
+        error = "Enter a formula";
+        return false;
+    }
+    const size_t last = expression.find_last_not_of(" \t");
+
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+    if (!fp.mgr.has_ulog_data())
+        fp.mgr.load_ulog(reader_);
+
+    AutoPlotField apf;
+    apf.topic = kFormulaTopic;
+    apf.field = expression.substr(first, last - first + 1);
+    apf.label = label.empty() ? apf.field : label;
+    if (has_key(fp, apf.key()))
+    {
+        error = "This formula is already plotted";
+        return false;
+    }
+    if (!fp.mgr.evaluate_formula_text(apf.field, apf.times, apf.values, error))
+        return false;
+
+    SubplotGroup group;
+    group.title  = apf.label;
+    group.ylabel = apf.label;
+    group.fields.push_back(std::move(apf));
+    fp.groups.push_back(std::move(group));
+    sync_figure(fp, true);
     return true;
 }
 
@@ -1943,10 +2103,20 @@ void Px4AppShell::apply_axis_links(FigurePlots& fp)
     unlink_axes(fp);
     if (!link_x_ || fp.groups.empty() || !fp.figure || fp.figure->axes_mut().size() < 2)
         return;
+    // Only the time subplots share an X range (not spectra or trajectories).
+    auto&  axes        = fp.figure->axes_mut();
+    size_t time_axes   = 0;
+    auto   is_time_idx = [&](size_t i)
+    { return i >= fp.groups.size() || fp.groups[i].kind == SubplotKind::Time; };
+    for (size_t i = 0; i < axes.size(); ++i)
+        if (axes[i] && is_time_idx(i))
+            ++time_axes;
+    if (time_axes < 2)
+        return;
     const auto id = link_mgr_->create_group("px4 time", spectra::LinkAxis::X);
-    for (auto& ax : fp.figure->axes_mut())
-        if (ax)
-            link_mgr_->add_to_group(id, ax.get());
+    for (size_t i = 0; i < axes.size(); ++i)
+        if (axes[i] && is_time_idx(i))
+            link_mgr_->add_to_group(id, axes[i].get());
     fp.link_group = id;
 }
 
@@ -1999,6 +2169,7 @@ void Px4AppShell::rebuild_figure_axes(FigurePlots& fp, int rows, int cols)
     fig->axes_mut().clear();
     fig->set_grid(rows, cols);
     fp.owned.clear();   // the series went with the axes
+    fp.derived_drawn.clear();
     fp.decor.clear();
     fp.placeholder_styled = false;
     fp.last_revision      = static_cast<uint64_t>(-1);
@@ -2087,6 +2258,243 @@ bool Px4AppShell::is_field_series(const spectra::Series* s) const
     return false;
 }
 
+std::string Px4AppShell::y_label_for(const SubplotGroup& group)
+{
+    if (group.kind == SubplotKind::Spectrum && group.ylabel.empty())
+        return "PSD [dB]";
+    return group.ylabel;
+}
+
+// The lines of a Spectrum / Trajectory group.  Live (MAVLink) fields are not supported
+// here: their samples are not kept as a series that could be transformed, so they are skipped.
+void Px4AppShell::compute_derived(SubplotGroup& group)
+{
+    group.derived.clear();
+    if (group.kind == SubplotKind::Spectrum)
+    {
+        for (const auto& f : group.fields)
+        {
+            if (f.live)
+                continue;
+            SpectrumSeries sp = spectrum_series(f.times, f.values);
+            if (!sp.ok())
+            {
+                toasts_->warning("No spectrum for " + f.label, sp.error);
+                continue;
+            }
+            SubplotGroup::DerivedLine line;
+            line.label = f.label;
+            line.x     = std::move(sp.frequency_hz);
+            line.y     = std::move(sp.db);
+            group.derived.push_back(std::move(line));
+        }
+    }
+    else if (group.kind == SubplotKind::Trajectory)
+    {
+        // Fields come in pairs: X then Y; an odd leftover is ignored.
+        for (size_t i = 0; i + 1 < group.fields.size(); i += 2)
+        {
+            const AutoPlotField& fx = group.fields[i];
+            const AutoPlotField& fy = group.fields[i + 1];
+            if (fx.live || fy.live)
+                continue;
+            TrajectorySeries tr = trajectory_series(fx.times, fx.values, fy.times, fy.values);
+            if (tr.x.empty())
+                continue;
+            SubplotGroup::DerivedLine line;
+            line.label = fy.label;
+            line.x     = std::move(tr.x);
+            line.y     = std::move(tr.y);
+            group.derived.push_back(std::move(line));
+        }
+    }
+    group.derived_dirty = false;
+}
+
+// One metre is as long on X as on Y, whatever the shape of the plot area.
+static void fit_track_to_scale(SubplotGroup& group, spectra::Axes& ax)
+{
+    const auto [x, y] =
+        equal_scale_limits(group.track_x, group.track_y, ax.viewport().w, ax.viewport().h);
+    if (x.min != group.scaled_x.min || x.max != group.scaled_x.max || y.min != group.scaled_y.min
+        || y.max != group.scaled_y.max)
+    {
+        ax.xlim(x.min, x.max);
+        ax.ylim(y.min, y.max);
+    }
+    // Read back: the comparison with the current limits is exact.
+    group.scaled_x = ax.x_limits();
+    group.scaled_y = ax.y_limits();
+}
+
+void Px4AppShell::sync_derived_group(FigurePlots&   fp,
+                                     SubplotGroup&  group,
+                                     spectra::Axes& ax,
+                                     bool           rebuild)
+{
+    spectra::Figure* fig = fp.figure;
+    if (!fig)
+        return;
+    if (!rebuild && !group.derived_dirty && group.derived_axes == &ax)
+    {
+        // Keep the track to scale when the plot changes shape, until the user zooms or pans.
+        const spectra::AxisLimits xl = ax.x_limits();
+        const spectra::AxisLimits yl = ax.y_limits();
+        if (group.kind == SubplotKind::Trajectory && xl.min == group.scaled_x.min
+            && xl.max == group.scaled_x.max && yl.min == group.scaled_y.min
+            && yl.max == group.scaled_y.max)
+            fit_track_to_scale(group, ax);
+        return;
+    }
+
+    for (const spectra::Series* s : group.derived_series)
+        if (figure_holds(*fig, s))
+            remove_series_anywhere(*fig, s);
+    std::erase_if(fp.derived_drawn,
+                  [&](const spectra::Series* s)
+                  {
+                      const auto& d = group.derived_series;
+                      return std::find(d.begin(), d.end(), s) != d.end();
+                  });
+    group.derived_series.clear();
+
+    if (group.derived_dirty || rebuild)
+        compute_derived(group);
+    for (const auto& line : group.derived)
+    {
+        auto& ls = add_line(ax, line.x, line.y);
+        ls.label(line.label);
+        // Colours by position in the group, whatever else is still on the axes.
+        ls.set_auto_color_index(static_cast<int>(group.derived_series.size()));
+        group.derived_series.push_back(&ls);
+        fp.derived_drawn.push_back(&ls);
+    }
+    group.derived_axes = &ax;
+
+    ax.auto_fit();
+    if (group.kind == SubplotKind::Trajectory && !group.derived.empty())
+    {
+        group.track_x = ax.x_limits();
+        group.track_y = ax.y_limits();
+        fit_track_to_scale(group, ax);
+    }
+}
+
+bool Px4AppShell::add_spectrum(const AutoPlotField& field)
+{
+    if (field.live)
+    {
+        toasts_->warning("No spectrum for live fields", "Spectra needs a logged field.");
+        return false;
+    }
+    if (field.times.size() < 2)
+    {
+        toasts_->warning("No spectrum for " + field.label, "The field has too few samples.");
+        return false;
+    }
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+
+    SubplotGroup group;
+    group.kind  = SubplotKind::Spectrum;
+    group.title = field.label + " spectrum";
+    group.fields.push_back(field);
+    compute_derived(group);
+    if (group.derived.empty())
+        return false;   // compute_derived said why
+    fp.groups.push_back(std::move(group));
+    sync_figure(fp, true);
+    return true;
+}
+
+bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
+{
+    if (!s)
+        return false;
+    for (const auto& fp : plots_)
+    {
+        const auto it = std::find_if(fp->owned.begin(),
+                                     fp->owned.end(),
+                                     [s](const OwnedSeries& o) { return o.series == s; });
+        if (it == fp->owned.end())
+            continue;
+        for (const auto& group : fp->groups)
+        {
+            if (group.kind != SubplotKind::Time)
+                continue;
+            for (const auto& f : group.fields)
+                if (f.key() == it->key)
+                    return add_spectrum(f);
+        }
+    }
+    return false;
+}
+
+bool Px4AppShell::can_add_trajectory_xy() const
+{
+    if (!reader_.is_open())
+        return false;
+    const uint8_t id = active_plots().mgr.best_instance("vehicle_local_position");
+    return static_cast<bool>(reader_.data_for("vehicle_local_position", id));
+}
+
+bool Px4AppShell::add_trajectory_xy()
+{
+    if (!reader_.is_open())
+    {
+        toasts_->warning("Open a ULog first", "The trajectory is drawn from a log.");
+        return false;
+    }
+    refresh_figure_targets();
+    FigurePlots& fp = active_plots();
+    if (!fp.mgr.has_ulog_data())
+        fp.mgr.load_ulog(reader_);
+
+    // One logged field with its samples; false when the log does not have it.
+    auto load = [&](const char* topic, const char* field, const char* label, AutoPlotField& out)
+    {
+        out.topic    = topic;
+        out.field    = field;
+        out.label    = label;
+        out.multi_id = fp.mgr.best_instance(topic);
+        std::vector<double> times;
+        std::vector<float>  values;
+        if (!extract_group_field(fp, out, times, values) || times.empty())
+            return false;
+        out.times  = std::move(times);
+        out.values = std::move(values);
+        return true;
+    };
+
+    SubplotGroup  group;
+    AutoPlotField east;
+    AutoPlotField north;
+    if (!load("vehicle_local_position", "y", "east", east)
+        || !load("vehicle_local_position", "x", "position", north))
+    {
+        toasts_->warning("No local position", "This log has no vehicle_local_position data.");
+        return false;
+    }
+    group.kind   = SubplotKind::Trajectory;
+    group.title  = "Trajectory (North / East)";
+    group.xlabel = "East [m]";
+    group.ylabel = "North [m]";
+    group.fields.push_back(std::move(east));
+    group.fields.push_back(std::move(north));
+
+    AutoPlotField east_sp;
+    AutoPlotField north_sp;
+    if (load("vehicle_local_position_setpoint", "y", "east setpoint", east_sp)
+        && load("vehicle_local_position_setpoint", "x", "setpoint", north_sp))
+    {
+        group.fields.push_back(std::move(east_sp));
+        group.fields.push_back(std::move(north_sp));
+    }
+    fp.groups.push_back(std::move(group));
+    sync_figure(fp, true);
+    return true;
+}
+
 void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 {
     spectra::Figure* fig = fp.figure;
@@ -2125,6 +2533,18 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
     }
 
+    // The same for spectrum and trajectory lines whose group is gone.
+    std::erase_if(fp.derived_drawn,
+                  [&](const spectra::Series* s)
+                  {
+                      for (const auto& group : fp.groups)
+                          if (std::find(group.derived_series.begin(), group.derived_series.end(), s)
+                              != group.derived_series.end())
+                              return false;
+                      remove_series_anywhere(*fig, s);
+                      return true;
+                  });
+
     // A series the user removed (axes context menu, inspector) is gone from
     // every axes: forget its field instead of re-creating it.  A group left
     // without fields goes together with its subplot.  The series pointer is
@@ -2139,6 +2559,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         fp.owned.erase(fp.owned.begin() + static_cast<ptrdiff_t>(i));
         for (auto& group : fp.groups)
         {
+            if (group.kind != SubplotKind::Time)
+                continue;   // those fields are not plotted as series of their own
             const size_t before = group.fields.size();
             std::erase_if(group.fields,
                           [&](const AutoPlotField& f) { return f.key() == gone.key; });
@@ -2259,20 +2681,49 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     std::vector<size_t>      x_view_axes;
     bool                     any_fitted = false;
 
+    // Take a series whose field moved to another subplot off its old axes before anything is
+    // added: the palette slot of a new series counts the series already on its axes.
+    for (auto& o : fp.owned)
+    {
+        bool in_place = false;
+        for (size_t i = 0; i < n && !in_place; ++i)
+        {
+            const auto& g = fp.groups[i];
+            in_place      = g.kind == SubplotKind::Time && axes_hold(*axes_vec[i], o.series)
+                       && std::any_of(g.fields.begin(),
+                                      g.fields.end(),
+                                      [&](const AutoPlotField& f) { return f.key() == o.key; });
+        }
+        if (!in_place)
+        {
+            remove_series_anywhere(*fig, o.series);
+            o.series = nullptr;   // a new series may get the same address
+        }
+    }
+
     for (size_t i = 0; i < n; ++i)
     {
         auto& group = fp.groups[i];
         auto& ax    = *axes_vec[i];
 
-        if (group.style_dirty || group.styled_axes != &ax)
+        const bool restyle = group.style_dirty || group.styled_axes != &ax;
+        if (restyle)
         {
             ax.title(group.title);
             ax.xlabel(x_label_for(group));
-            ax.ylabel(group.ylabel);
+            ax.ylabel(y_label_for(group));
             ax.grid(true);
             ax.show_border(true);
             group.style_dirty = false;
             group.styled_axes = &ax;
+        }
+
+        // Spectrum and Trajectory subplots are built from their fields when the group is
+        // built or changes; they follow neither the shared time axis nor live scrolling.
+        if (group.kind != SubplotKind::Time)
+        {
+            sync_derived_group(fp, group, ax, restyle);
+            continue;
         }
 
         bool changed = false;
@@ -2604,7 +3055,7 @@ void Px4AppShell::apply_timeline(FigurePlots& fp)
     // The subplots of the groups; with no groups there is nothing to draw on.
     std::vector<spectra::Axes*> targets;
     for (size_t i = 0; i < fp.groups.size() && i < fig->axes().size(); ++i)
-        if (fig->axes()[i])
+        if (fig->axes()[i] && fp.groups[i].kind == SubplotKind::Time)
             targets.push_back(fig->axes()[i].get());
 
     for (size_t i = fp.decor.size(); i-- > 0;)
@@ -2710,6 +3161,10 @@ std::string Px4AppShell::time_origin_unavailable_reason(TimeOrigin origin) const
 
 std::string Px4AppShell::x_label_for(const SubplotGroup& group) const
 {
+    if (group.kind == SubplotKind::Spectrum)
+        return "Frequency [Hz]";
+    if (group.kind == SubplotKind::Trajectory)
+        return group.xlabel.empty() ? "East [m]" : group.xlabel;
     bool has_primary    = false;
     bool has_comparison = false;
     for (const auto& f : group.fields)
@@ -2829,6 +3284,8 @@ void Px4AppShell::apply_origins(TimeOrigin primary,
         {
             if (!axes[i])
                 continue;
+            if (fp.groups[i].kind != SubplotKind::Time)
+                continue;   // frequency / position axes do not move with the time origin
             const auto& fields   = fp.groups[i].fields;
             const bool  any_live = std::any_of(fields.begin(),
                                               fields.end(),
@@ -2895,7 +3352,7 @@ bool Px4AppShell::center_plots_on(double t)
         const auto& axes = fp->figure->axes();
         for (size_t i = 0; i < fp->groups.size() && i < axes.size(); ++i)
         {
-            if (!axes[i])
+            if (!axes[i] || fp->groups[i].kind != SubplotKind::Time)
                 continue;
             const spectra::AxisLimits xl   = axes[i]->x_limits();
             double                    span = xl.max - xl.min;

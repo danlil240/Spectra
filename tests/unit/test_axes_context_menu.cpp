@@ -135,6 +135,17 @@ TEST(AxesContextMenu, MissingCommandsAreSkipped)
     expect_well_formed_separators(no_registry);
 }
 
+TEST(AxesContextMenu, AnAppWithoutInspectorHasNoPropertiesItem)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+    AxesContextMenuState st;
+    st.has_inspector = false;
+    const auto items = build_axes_context_menu(st, &reg);
+    EXPECT_EQ(find_kind(items, AxesMenuItemKind::AxesProperties), nullptr);
+    expect_well_formed_separators(items);
+}
+
 TEST(AxesContextMenu, SeriesSelectionAddsSeriesActions)
 {
     CommandRegistry reg;

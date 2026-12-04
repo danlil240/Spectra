@@ -105,7 +105,7 @@ PlotHandle RosPlotManager::add_plot(const std::string& topic,
     // Only create the subscription if the bridge is running.
     if (bridge_.is_ok())
     {
-        auto sub = std::make_unique<GenericSubscriber>(bridge_.node(),
+        auto sub = std::make_unique<GenericSubscriber>(*bridge_.hub(),
                                                        topic,
                                                        resolved_type,
                                                        intr_,
@@ -138,7 +138,8 @@ PlotHandle RosPlotManager::add_plot(const std::string& topic,
                 std::call_once(ctx->origin_once, [&]() { ctx->origin = t_sec; });
                 const double t_rel = t_sec - ctx->origin;
                 base_series->append(static_cast<float>(t_rel), static_cast<float>(val));
-                ctx->samples_written.fetch_add(1, std::memory_order_relaxed);
+                // Release: poll() reads `origin` once it sees a sample.
+                ctx->samples_written.fetch_add(1, std::memory_order_release);
 
                 if (*data_cb)
                     (*data_cb)(entry_id, t_sec, val);
@@ -176,31 +177,38 @@ PlotHandle RosPlotManager::add_plot(const std::string& topic,
 
 bool RosPlotManager::remove_plot(int id)
 {
-    std::lock_guard<std::mutex> lk(mutex_);
+    std::unique_ptr<PlotEntry> removed;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
 
-    auto it = std::find_if(entries_.begin(),
-                           entries_.end(),
-                           [id](const std::unique_ptr<PlotEntry>& e) { return e->id == id; });
-    if (it == entries_.end())
-        return false;
+        auto it = std::find_if(entries_.begin(),
+                               entries_.end(),
+                               [id](const std::unique_ptr<PlotEntry>& e) { return e->id == id; });
+        if (it == entries_.end())
+            return false;
+        removed = std::move(*it);
+        entries_.erase(it);
+    }
 
-    // Stop subscription before destroying.
-    if ((*it)->subscriber)
-        (*it)->subscriber->stop();
-
-    entries_.erase(it);
+    // stop() waits for a running callback, which may be in an on-data handler that
+    // calls handle(): the mutex must be free.
+    if (removed->subscriber)
+        removed->subscriber->stop();
     return true;
 }
 
 void RosPlotManager::clear()
 {
-    std::lock_guard<std::mutex> lk(mutex_);
-    for (auto& e : entries_)
+    std::vector<std::unique_ptr<PlotEntry>> removed;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        removed.swap(entries_);
+    }
+    for (auto& e : removed)   // without the mutex, see remove_plot()
     {
         if (e->subscriber)
             e->subscriber->stop();
     }
-    entries_.clear();
 }
 
 size_t RosPlotManager::plot_count() const
@@ -277,15 +285,14 @@ void RosPlotManager::poll()
         if (entry->direct_ctx)
         {
             // Use the time origin set by the first direct-write callback.
-            const double origin = entry->direct_ctx->origin;
-            const bool   has_origin =
-                entry->direct_ctx->samples_written.load(std::memory_order_relaxed) > 0;
+            const bool has_origin =
+                entry->direct_ctx->samples_written.load(std::memory_order_acquire) > 0;
 
             if (has_origin)
             {
                 if (!entry->has_time_origin)
                 {
-                    entry->time_origin     = origin;
+                    entry->time_origin     = entry->direct_ctx->origin;
                     entry->has_time_origin = true;
                 }
 

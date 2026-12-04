@@ -7,7 +7,8 @@
 // window.
 //
 // Features:
-//   - Subscribes to any topic selected from the topic list panel
+//   - Reads any topic selected from the topic list panel, through the shared
+//     subscription of a TopicSubscriptionHub when there is one
 //   - Expandable field tree showing every field in the message schema
 //   - Numeric fields: value displayed inline
 //   - String fields: value displayed inline (truncated at 128 chars)
@@ -18,9 +19,9 @@
 //   - Message index and ROS2 timestamp shown per-message header
 //
 // Thread-safety:
-//   set_topic() and the internal message callback are called from the ROS2
-//   executor thread; all shared state is protected by a mutex.
-//   draw() must be called from the ImGui render thread only.
+//   Messages arrive on the hub thread (or the executor thread, without a hub);
+//   the captured messages are protected by a mutex.  Everything else, set_topic()
+//   included, belongs to the ImGui render thread.
 //
 // Typical usage:
 //   MessageIntrospector intr;
@@ -37,12 +38,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
-#include "generic_subscription_compat.hpp"
 #include "message_introspector.hpp"
+#include "topic_subscription_hub.hpp"
 #include "ui/field_drag_drop.hpp"
 
 namespace spectra::adapters::ros2
@@ -97,7 +99,11 @@ class TopicEchoPanel
    public:
     // node  — ROS2 node used to create subscriptions (must outlive this panel)
     // intr  — MessageIntrospector (must outlive this panel)
-    TopicEchoPanel(rclcpp::Node::SharedPtr node, MessageIntrospector& intr);
+    // hub   — shares the subscription of the topic (must outlive this panel);
+    //         without it the panel makes its own on the node
+    TopicEchoPanel(rclcpp::Node::SharedPtr node,
+                   MessageIntrospector&    intr,
+                   TopicSubscriptionHub*   hub = nullptr);
     ~TopicEchoPanel();
 
     TopicEchoPanel(const TopicEchoPanel&)            = delete;
@@ -107,18 +113,33 @@ class TopicEchoPanel
 
     // ---------- topic selection -------------------------------------------
 
-    // Subscribe to a new topic.  Drops any existing subscription first.
+    // Show another topic.  Drops any existing subscription first; does nothing if the
+    // panel shows this topic already.
     // topic_name: fully-qualified topic name, e.g. "/cmd_vel"
     // type_name:  ROS2 message type, e.g. "geometry_msgs/msg/Twist"
-    // Safe to call from the render thread; subscription is (re)created on the
-    // ROS2 executor thread via the node.
     void set_topic(const std::string& topic_name, const std::string& type_name);
 
     const std::string& topic_name() const { return topic_name_; }
     const std::string& type_name() const { return type_name_; }
 
     // True if a subscription is currently active.
-    bool is_subscribed() const { return static_cast<bool>(subscription_); }
+    bool is_subscribed() const { return consumer_.valid(); }
+
+    // False releases the subscription while nobody looks at the messages; the topic and
+    // the captured messages stay.  True (the default) subscribes again.  May be called
+    // every frame.
+    void set_wanted(bool wanted);
+
+    // With `ask` set, images, point clouds and other large types are subscribed only after
+    // allow_large() (the panel shows a button), or when the topic is subscribed anyway.
+    void set_ask_before_large(bool ask) { ask_before_large_ = ask; }
+    void allow_large();
+    bool waits_for_permission() const;
+
+    // Something on screen used the messages since the last call: the panel itself, or a
+    // field tree that shows the last values.
+    void note_shown() { shown_ = true; }
+    bool take_shown() { return std::exchange(shown_, false); }
 
     // ---------- playback controls ----------------------------------------
 
@@ -266,8 +287,20 @@ class TopicEchoPanel
     static std::string field_value_text(const EchoFieldValue& fv);
 
    private:
-    // Called from executor thread when a message arrives.
-    void on_message(sub_compat::SerializedMessageCallbackArg raw_msg);
+    // Subscribe to topic_name_, or let go of it, as wanted_ says.
+    void update_subscription();
+
+    // What the message callback needs of the topic, fixed while it is subscribed.
+    struct EchoSource
+    {
+        std::string                          topic;
+        std::shared_ptr<const MessageSchema> schema;
+        FieldAccessor                        stamp_sec;
+        FieldAccessor                        stamp_nsec;
+    };
+
+    // Called on the hub (or executor) thread when a message arrives.
+    void on_message(const EchoSource& source, const HubMessage& msg);
 
     // Extract wall-clock time in seconds.
     static double wall_time_s_now();
@@ -303,11 +336,13 @@ class TopicEchoPanel
     std::string type_name_;
     std::string title_{"ROS2 Echo"};
 
-    // Subscription (executor thread owns creation/destruction; protected by
-    // sub_mutex_).
-    mutable std::mutex                     sub_mutex_;
-    rclcpp::GenericSubscription::SharedPtr subscription_;
-    std::shared_ptr<const MessageSchema>   schema_;
+    TopicSubscriptionHub* hub_{nullptr};
+    TopicConsumer         consumer_;
+    bool                  wanted_{true};
+    bool                  shown_{false};
+    bool                  ask_before_large_{false};
+    bool                  large_allowed_{false};   // for the current topic
+    bool                  attach_failed_{false};   // the current topic cannot be subscribed
 
     // Ring buffer of captured messages (protected by ring_mutex_).
     mutable std::mutex       ring_mutex_;

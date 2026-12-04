@@ -1214,6 +1214,23 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_cdr_field_decoder PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_subscription_hub.cpp)
+        add_executable(unit_test_topic_subscription_hub
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_subscription_hub.cpp
+        )
+        target_link_libraries(unit_test_topic_subscription_hub PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_topic_subscription_hub PRIVATE cxx_std_20)
+        target_include_directories(unit_test_topic_subscription_hub PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_topic_subscription_hub COMMAND unit_test_topic_subscription_hub)
+        set_tests_properties(unit_test_topic_subscription_hub PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp)
         add_executable(unit_test_generic_subscriber
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp
@@ -2346,6 +2363,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_topic_discovery
         unit_test_message_introspector
         unit_test_generic_subscriber
+        unit_test_topic_subscription_hub
         unit_test_topic_echo_panel
         unit_test_ros_plot_manager
         unit_test_phase_a_integration

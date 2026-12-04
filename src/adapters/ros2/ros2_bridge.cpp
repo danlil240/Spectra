@@ -60,6 +60,7 @@ bool Ros2Bridge::init(const std::string& node_name,
 
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
     executor_->add_node(node_);
+    hub_ = std::make_unique<TopicSubscriptionHub>(node_);
 
     set_state(BridgeState::Initialized);
     return true;
@@ -79,6 +80,7 @@ bool Ros2Bridge::start_spin()
     // start_spin() returns never sees a bridge that is not ready yet.
     set_state(BridgeState::Spinning);
     spin_thread_ = std::thread(&Ros2Bridge::spin_thread_func, this);
+    hub_->start();
     return true;
 }
 
@@ -99,6 +101,8 @@ void Ros2Bridge::stop_spin()
 
     stop_requested_.store(true, std::memory_order_release);
 
+    if (hub_)
+        hub_->stop();
     if (executor_)
         executor_->cancel();
 
@@ -137,6 +141,7 @@ void Ros2Bridge::shutdown()
     // Destroy subscriptions before removing the node from rclcpp.
     detach_node_from_executor();
 
+    hub_.reset();
     executor_.reset();
     node_.reset();
 

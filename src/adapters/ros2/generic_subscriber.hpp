@@ -1,10 +1,14 @@
 #pragma once
 
-// GenericSubscriber — subscribe any ROS2 topic and extract numeric fields.
+// GenericSubscriber — read any ROS2 topic and extract numeric fields.
 //
-// Uses rclcpp::GenericSubscription to receive serialized CDR messages for any
-// topic without compile-time type knowledge.  Multiple FieldExtractors can be
-// attached to a single subscription (one subscriber, many outputs).
+// The messages come from a TopicSubscriptionHub, so any number of
+// GenericSubscribers on one topic cost one ROS subscription and one
+// deserialization per message.  Constructed with a node instead of a hub, it
+// makes a subscription of its own, delivered by the executor that spins the node.
+// Below, "executor thread" means the thread that delivers the messages: the hub's,
+// or that executor's.  Multiple FieldExtractors can be attached to one
+// GenericSubscriber (one subscriber, many outputs).
 //
 // Each FieldExtractor has its own SPSC lock-free ring buffer of
 // (timestamp_ns, value) pairs.  The render thread reads from the ring buffer
@@ -43,23 +47,18 @@
 //   - stats() is atomic and safe to call from any thread.
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
-#include <rclcpp/serialization.hpp>
-#include <rcpputils/shared_library.hpp>
-#include <rosidl_typesupport_introspection_cpp/message_introspection.hpp>
 
-#include "generic_subscription_compat.hpp"
 #include "message_introspector.hpp"
 #include "ros_time_source.hpp"
+#include "topic_subscription_hub.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -215,6 +214,13 @@ class GenericSubscriber
                       MessageIntrospector&    intr,
                       size_t                  buffer_depth = 10000);
 
+    // The same, sharing the hub's subscription of the topic.  The hub must outlive this.
+    GenericSubscriber(TopicSubscriptionHub& hub,
+                      std::string           topic,
+                      std::string           type_name,
+                      MessageIntrospector&  intr,
+                      size_t                buffer_depth = 10000);
+
     ~GenericSubscriber();
 
     // Non-copyable, non-movable (owns ring buffers + subscription).
@@ -260,12 +266,12 @@ class GenericSubscriber
 
     // ---------- lifecycle -------------------------------------------------
 
-    // Create the ROS2 subscription and start receiving messages.
+    // Subscribe, or join the hub's subscription, and start receiving messages.
     // Idempotent (does nothing if already started).
-    // Returns false if the schema could not be introspected.
+    // Returns false if the message type is not known on this machine.
     bool start();
 
-    // Destroy the ROS2 subscription and wait for any in-flight callback (unless
+    // Let go of the subscription and wait for any in-flight callback (unless
     // called from inside it).  Ring buffers are NOT cleared;
     // existing samples can still be popped after stop().
     // Idempotent (does nothing if not started).
@@ -306,34 +312,12 @@ class GenericSubscriber
     void set_message_callback(MessageCallback cb) { msg_cb_ = std::move(cb); }
 
    private:
-    // Called by rclcpp on each incoming message.
-    void on_message(sub_compat::SerializedMessageCallbackArg msg);
+    // Called on each incoming message (executor thread).
+    void on_message(const HubMessage& msg);
+    void extract_fields(const ExtractorSet& set, const HubMessage& msg);
 
-    // Current time of the node clock in nanoseconds (ROS time: follows /clock
-    // when the node runs with use_sim_time).  Wall clock if there is no node.
-    int64_t node_now_ns() const;
-
-    // Tracks callbacks of one subscription.  Held by shared_ptr in the rclcpp
-    // lambda, so a callback dispatched after stop() returns never touches `this`.
-    struct CallbackGate
-    {
-        std::mutex              mutex;
-        std::condition_variable cv;
-        bool                    open{true};
-        uint64_t                started{0};
-        uint64_t                finished{0};
-        std::thread::id         thread;
-
-        bool enter();
-        void leave();
-        // True when the calling thread is inside a callback of this gate.
-        bool inside_callback();
-        // Wait for the callbacks already started.  Returns false without waiting
-        // when called from inside one of them.
-        bool wait_for_current();
-    };
-
-    std::shared_ptr<CallbackGate> current_gate() const;
+    // Wait until no callback uses the extractor set that was just replaced.
+    void wait_for_callback() const;
 
     // Current extractor set (never null).
     std::shared_ptr<const ExtractorSet> extractor_set() const;
@@ -346,7 +330,8 @@ class GenericSubscriber
 
     // ---------- members ---------------------------------------------------
 
-    rclcpp::Node::SharedPtr node_;
+    rclcpp::Node::SharedPtr node_;           // null when the messages come from hub_
+    TopicSubscriptionHub*   hub_{nullptr};   // null when this has its own subscription
     std::string             topic_;
     std::string             type_name_;
     MessageIntrospector&    intr_;
@@ -359,33 +344,17 @@ class GenericSubscriber
     std::shared_ptr<const ExtractorSet> extractors_{std::make_shared<ExtractorSet>()};
     int                                 next_id_{0};
 
-    rclcpp::GenericSubscription::SharedPtr subscription_;
-    std::atomic<bool>                      running_{false};
+    std::atomic<bool> running_{false};
 
-    // Guards subscription_, gate_ and the start/stop transitions.  Never held
-    // while waiting for a callback.
+    // Guards consumer_, gate_ and the start/stop transitions.  Never held while
+    // waiting for a callback.
     mutable std::mutex            lifecycle_mutex_;
-    std::shared_ptr<CallbackGate> gate_;
+    TopicConsumer                 consumer_;
+    std::shared_ptr<CallbackGate> gate_;   // of the current or the last consumer
 
-    // Per-subscription state resolved once in start() and reused by every
-    // on_message() call.  Released only when no callback can be using it.
-    std::shared_ptr<rcpputils::SharedLibrary>                   intro_lib_;
-    std::shared_ptr<rcpputils::SharedLibrary>                   cpp_lib_;
-    const rosidl_message_type_support_t*                        intro_ts_{nullptr};
-    const rosidl_message_type_support_t*                        cpp_ts_{nullptr};
-    const rosidl_typesupport_introspection_cpp::MessageMembers* members_{nullptr};
-    std::unique_ptr<rclcpp::SerializationBase>                  serializer_;
-    FieldAccessor                                               stamp_sec_acc_;
-    FieldAccessor                                               stamp_nsec_acc_;
-    std::vector<uint8_t>                                        msg_buf_;
-    bool                                                        msg_buf_inited_{false};
-
-    // Resolve type supports, serializer, stamp accessors and the message buffer.
-    // Returns false on failure (nothing is left allocated).
-    bool resolve_message_resources();
-    // Fini the buffer and drop everything resolve_message_resources() created.
-    // No callback may be in flight.
-    void release_message_resources();
+    // Header stamp accessors, made in start() and read by on_message().
+    FieldAccessor stamp_sec_acc_;
+    FieldAccessor stamp_nsec_acc_;
 
     // Stats (updated atomically by executor thread, read by any thread).
     std::atomic<uint64_t> stat_received_{0};

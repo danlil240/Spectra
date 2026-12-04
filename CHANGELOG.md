@@ -72,6 +72,10 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros`: an occupancy grid is placed by the pose of its lower left corner, as the message defines it, with row 0 at the bottom.
 - `spectra-ros`: View > Fixed Frame... opens its list of frames; it did nothing.
 - `spectra-ros`: TF frame names and text markers show in the 3D view when no plot is on screen.
+- 3D axes without explicit limits no longer scan all their data about 34 times per frame: the automatic limits are computed once per data change. Orbiting or hovering large 3D plots was slow because of it.
+- Hovering a 3D scatter or line plot no longer rebuilds the projection for every point. With automatic limits the cost grew with the square of the point count.
+- Live plots (`presented_buffer()`) no longer rescan the whole series each time their X or Y limits are read, which happened many times per frame.
+- Assigning one series to another (`a = b`) always marks the target as changed, so it is uploaded again even when the source was already drawn.
 - `spectra-ros`: `--topics` together with a bag plots the topic from the bag at once. The plot used to wait until somebody published the topic live.
 - `spectra-ros` and `spectra-px4`: the F key and "Axes Properties..." no longer open an empty panel. These apps have no inspector.
 - `spectra-ros`: the plot toolbar no longer draws its tool buttons over the first row when a bag is open and the window is narrow, and the Expression Editor, Service Caller, Parameter Editor and Node Graph windows open at a usable size.

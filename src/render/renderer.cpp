@@ -1306,33 +1306,44 @@ void Renderer::render_axes(AxesBase&   axes,
                 gpu_it = series_gpu_data_.find(series_ptr.get());
             }
 
-            // Compute centroid distance from camera using cached series type.
+            // Centroid for the distance from the camera, by cached series type.  It
+            // scans every point, so it is recomputed only when the series changed.
             vec3 centroid{0.0f, 0.0f, 0.0f};
             if (gpu_it != series_gpu_data_.end())
             {
-                switch (gpu_it->second.type)
+                SeriesGpuData& gpu        = gpu_it->second;
+                const uint64_t generation = series_ptr->change_generation();
+                if (gpu.type != SeriesType::Unknown && gpu.centroid_generation != generation)
                 {
-                    case SeriesType::Line3D:
-                        centroid = static_cast<LineSeries3D*>(series_ptr.get())->compute_centroid();
-                        break;
-                    case SeriesType::Scatter3D:
-                        centroid =
-                            static_cast<ScatterSeries3D*>(series_ptr.get())->compute_centroid();
-                        break;
-                    case SeriesType::Surface3D:
-                        centroid =
-                            static_cast<SurfaceSeries*>(series_ptr.get())->compute_centroid();
-                        break;
-                    case SeriesType::Mesh3D:
-                        centroid = static_cast<MeshSeries*>(series_ptr.get())->compute_centroid();
-                        break;
-                    case SeriesType::Shape3D:
-                        centroid =
-                            static_cast<ShapeSeries3D*>(series_ptr.get())->compute_centroid();
-                        break;
-                    default:
-                        break;
+                    gpu.centroid = {0.0f, 0.0f, 0.0f};
+                    switch (gpu.type)
+                    {
+                        case SeriesType::Line3D:
+                            gpu.centroid =
+                                static_cast<LineSeries3D*>(series_ptr.get())->compute_centroid();
+                            break;
+                        case SeriesType::Scatter3D:
+                            gpu.centroid =
+                                static_cast<ScatterSeries3D*>(series_ptr.get())->compute_centroid();
+                            break;
+                        case SeriesType::Surface3D:
+                            gpu.centroid =
+                                static_cast<SurfaceSeries*>(series_ptr.get())->compute_centroid();
+                            break;
+                        case SeriesType::Mesh3D:
+                            gpu.centroid =
+                                static_cast<MeshSeries*>(series_ptr.get())->compute_centroid();
+                            break;
+                        case SeriesType::Shape3D:
+                            gpu.centroid =
+                                static_cast<ShapeSeries3D*>(series_ptr.get())->compute_centroid();
+                            break;
+                        default:
+                            break;
+                    }
+                    gpu.centroid_generation = generation;
                 }
+                centroid = gpu.centroid;
             }
 
             // Transform centroid to world space via model matrix

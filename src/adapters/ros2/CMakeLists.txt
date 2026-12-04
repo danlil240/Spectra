@@ -193,6 +193,9 @@ add_library(spectra_ros2_adapter
     display/pose_display.cpp
     display/robot_model_display.cpp
     display/occupancy_grid_display.cpp
+    mesh/mesh_loader.cpp
+    mesh/collada_loader.cpp
+    mesh/mesh_library.cpp
     messages/image_adapter.cpp
     resources/ros_package_resolver.cpp
     tools/measure_tool.cpp

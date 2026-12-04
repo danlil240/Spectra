@@ -33,7 +33,6 @@
 #include "display/pose_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
-#include "generic_subscription_compat.hpp"
 #include "ui/docking/split_view.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/floating_window_placement.hpp"
@@ -661,12 +660,13 @@ bool RosAppShell::init(int argc, char** argv)
 
     topic_list_  = std::make_unique<TopicListPanel>();
     topic_stats_ = std::make_unique<TopicStatsOverlay>();
-    topic_echo_  = std::make_unique<TopicEchoPanel>(bridge_->node(), *intr_);
+    topic_echo_  = std::make_unique<TopicEchoPanel>(bridge_->node(), *intr_, bridge_->hub());
 
     topic_list_->set_title("Topic Monitor");
     topic_stats_->set_title("Topic Statistics");
     topic_stats_->set_subplot_manager(subplot_mgr_.get());
     topic_echo_->set_title("Topic Echo");
+    topic_echo_->set_ask_before_large(true);
 
     bag_info_ = std::make_unique<BagInfoPanel>();
     bag_info_->set_title("Bag Info");
@@ -736,52 +736,13 @@ bool RosAppShell::init(int argc, char** argv)
     discovery_->set_topic_callback(
         [this](const TopicInfo& info, bool added)
         {
-            std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-            pending_monitor_subs_.emplace_back(info, added);
+            std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
+            pending_topic_events_.emplace_back(info, added);
         });
+    // A publisher that appears later, or restarts, may offer another QoS.
+    discovery_->set_refresh_done_callback([hub = bridge_->hub()]() { hub->update_qos(); });
 
-    plot_mgr_->set_on_data(
-        [this](int id, double /*t*/, double /*v*/)
-        {
-            const PlotHandle h = plot_mgr_->handle(id);
-            if (!h.valid())
-                return;
-            bool has_monitor = false;
-            {
-                std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-                has_monitor = monitor_subs_.contains(h.topic);
-            }
-            if (!has_monitor)
-            {
-                ++total_messages_;
-                if (topic_list_)
-                    topic_list_->notify_message(h.topic, sizeof(double));
-                if (topic_stats_)
-                    topic_stats_->notify_message(h.topic, sizeof(double), -1);
-            }
-        });
-
-    subplot_mgr_->set_on_data(
-        [this](int slot, double /*t*/, double /*v*/)
-        {
-            const SubplotHandle h = subplot_mgr_->handle(slot);
-            if (!h.valid())
-                return;
-            bool has_monitor = false;
-            {
-                std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-                has_monitor = monitor_subs_.contains(h.topic);
-            }
-            if (!has_monitor)
-            {
-                ++total_messages_;
-                if (topic_list_)
-                    topic_list_->notify_message(h.topic, sizeof(double));
-                if (topic_stats_)
-                    topic_stats_->notify_message(h.topic, sizeof(double), -1);
-            }
-        });
-
+    wire_topic_statistics();
     wire_panel_callbacks();
     wire_bag_time_clock();
 
@@ -909,6 +870,7 @@ void RosAppShell::shutdown()
     if (discovery_)
     {
         discovery_->set_topic_callback(nullptr);
+        discovery_->set_refresh_done_callback(nullptr);
         discovery_->stop();
     }
 
@@ -917,7 +879,9 @@ void RosAppShell::shutdown()
         export_ctl_->unbind();
 
     // Tear down ROS subscriptions while the executor is still running.
-    clear_monitor_subs();
+    if (bridge_->hub())
+        bridge_->hub()->set_arrival_observer(nullptr);
+    topic_monitors_.clear();
     if (diag_panel_)
         diag_panel_->stop();
     if (tf_tree_panel_)
@@ -966,18 +930,22 @@ void RosAppShell::shutdown()
     intr_.reset();
 }
 
-void RosAppShell::drain_pending_monitor_subs()
+void RosAppShell::drain_pending_topic_events()
 {
     std::vector<std::pair<TopicInfo, bool>> pending;
     {
-        std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-        pending.swap(pending_monitor_subs_);
+        std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
+        pending.swap(pending_topic_events_);
     }
 
     for (const auto& [info, added] : pending)
     {
-        apply_monitor_sub_change(info, added);
-        if (added && !info.types.empty())
+        if (!added)
+        {
+            monitor_policy_.forget(info.name);
+            topic_monitors_.erase(info.name);
+        }
+        else if (!info.types.empty())
             retry_pending_plots(info.name, info.types.front());
     }
     if (!pending.empty() && !pending_expression_entries_.empty())
@@ -1030,92 +998,96 @@ void RosAppShell::draw_pending_plot_notes() const
 #endif
 }
 
-void RosAppShell::apply_monitor_sub_change(const TopicInfo& info, bool added)
+void RosAppShell::wire_topic_statistics()
 {
-    if (added)
-    {
-        if (info.types.empty())
-            return;
-
-        auto node = bridge_->node();
-        if (!node)
-            return;
-
-        auto qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().durability_volatile();
-        const std::string topic = info.name;
-        const std::string type  = info.types.front();
-
-        // A stamped type (it starts with a std_msgs/Header) gets its latency from the stamp.
-        bool stamped = false;
-        if (intr_)
+    // Runs on the hub thread.
+    bridge_->hub()->set_arrival_observer(
+        [this, stamped_types = std::unordered_map<std::string, bool>{}](
+            const TopicArrival& arrival) mutable
         {
-            const auto schema = intr_->introspect(type);
-            stamped           = schema && schema_starts_with_header_stamp(*schema);
-        }
-        try
-        {
-            auto sub = node->create_generic_subscription(
-                info.name,
-                type,
-                qos,
-                [this, topic, stamped](sub_compat::SerializedMessageCallbackArg msg)
+            const size_t bytes = arrival.message.size();
+            ++total_messages_;
+            topic_list_->notify_message(arrival.topic, bytes);
+
+            // A stamped type (it starts with a std_msgs/Header) gets its latency from the
+            // stamp.
+            auto it = stamped_types.find(arrival.type);
+            if (it == stamped_types.end())
+            {
+                const auto schema  = intr_->introspect(arrival.type);
+                const bool stamped = schema && schema_starts_with_header_stamp(*schema);
+                it                 = stamped_types.emplace(arrival.type, stamped).first;
+            }
+            int64_t latency_us = -1;
+            if (it->second)
+            {
+                const auto& rcl      = arrival.message.get_rcl_serialized_message();
+                const auto  stamp_ns = cdr_leading_header_stamp_ns(
+                    std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
+                if (stamp_ns)
                 {
-                    const size_t bytes = msg ? msg->size() : 0;
-                    ++total_messages_;
-                    if (topic_list_)
-                        topic_list_->notify_message(topic, bytes);
-                    if (topic_stats_)
-                    {
-                        int64_t latency_us = -1;
-                        if (stamped && msg)
-                        {
-                            const auto& rcl      = msg->get_rcl_serialized_message();
-                            const auto  stamp_ns = cdr_leading_header_stamp_ns(
-                                std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
-                            if (stamp_ns)
-                            {
-                                const int64_t now_ns =
-                                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::system_clock::now().time_since_epoch())
-                                        .count();
-                                latency_us = header_latency_us(now_ns, *stamp_ns);
-                            }
-                        }
-                        topic_stats_->notify_message(topic, bytes, latency_us);
-                    }
-                });
-            std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-            monitor_subs_[info.name] = std::move(sub);
-        }
-        catch (const std::exception&)
-        {
-        }
-    }
-    else
+                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::system_clock::now().time_since_epoch())
+                                               .count();
+                    latency_us = header_latency_us(now_ns, *stamp_ns);
+                }
+            }
+            topic_stats_->notify_message(arrival.topic, bytes, latency_us);
+        });
+
+    topic_list_->set_rate_state_callback(
+        [this](const TopicInfo& info) {
+            return topic_rate_state(info.name,
+                                    info.types.empty() ? std::string{} : info.types.front());
+        });
+    topic_list_->set_measure_callback([this](const std::string& topic, bool measure)
+                                      { monitor_policy_.set_requested(topic, measure); });
+    topic_stats_->set_rate_state_callback(
+        [this](const std::string& topic)
+        { return topic_rate_state(topic, detect_topic_type(topic)); });
+    topic_stats_->set_measure_callback([this](const std::string& topic)
+                                       { monitor_policy_.set_requested(topic, true); });
+}
+
+TopicRateState RosAppShell::topic_rate_state(const std::string& topic,
+                                             const std::string& type) const
+{
+    const TopicSubscriptionHub* hub = bridge_ ? bridge_->hub() : nullptr;
+    return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
+}
+
+void RosAppShell::update_topic_monitors(double now_s)
+{
+    std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
+    if (topic_stats_->take_shown())
     {
-        std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-        monitor_subs_.erase(info.name);
+        // The selected topic is the one being looked at most closely.
+        const std::string topic = topic_stats_->topic();
+        const TopicInfo   info  = topic.empty() ? TopicInfo{} : discovery_->topic(topic);
+        if (!info.types.empty())
+            shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
+    }
+
+    const TopicMonitorPolicy::Changes changes = monitor_policy_.update(now_s, shown);
+    for (const std::string& topic : changes.stop)
+        topic_monitors_.erase(topic);
+    for (const MonitoredTopic& t : changes.start)
+    {
+        // The handle only keeps the subscription alive: the arrival observer does the counting.
+        TopicConsumer monitor = bridge_->hub()->attach(t.topic, t.type, {.decode = false}, {});
+        if (monitor.valid())
+            topic_monitors_[t.topic] = std::move(monitor);
+        else
+            monitor_policy_.start_failed(t.topic);
     }
 }
 
-void RosAppShell::clear_monitor_subs()
+void RosAppShell::update_echo_subscription(double now_s)
 {
-    {
-        std::lock_guard<std::mutex> lk(pending_monitor_subs_mutex_);
-        pending_monitor_subs_.clear();
-    }
-
-    std::vector<rclcpp::GenericSubscription::SharedPtr> subs;
-    {
-        std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-        subs.reserve(monitor_subs_.size());
-        for (auto& [_, sub] : monitor_subs_)
-            subs.push_back(std::move(sub));
-        monitor_subs_.clear();
-    }
-
-    for (auto& sub : subs)
-        sub.reset();
+    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
+    if (topic_echo_->take_shown())
+        echo_last_shown_s_ = now_s;
+    topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
 }
 
 void RosAppShell::poll()
@@ -1129,7 +1101,7 @@ void RosAppShell::poll()
         return;
     }
 
-    drain_pending_monitor_subs();
+    drain_pending_topic_events();
 
     const double now_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1142,6 +1114,11 @@ void RosAppShell::poll()
     if (last_poll_time_s_ > 0.0)
         dt = std::clamp(now_s - last_poll_time_s_, 1.0 / 300.0, 0.25);
     last_poll_time_s_ = now_s;
+
+    if (topic_list_ && topic_stats_)
+        update_topic_monitors(now_s);
+    if (topic_echo_)
+        update_echo_subscription(now_s);
 
     if (subplot_mgr_)
     {

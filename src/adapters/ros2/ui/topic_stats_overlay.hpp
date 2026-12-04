@@ -36,7 +36,10 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "topic_monitor_policy.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -124,6 +127,17 @@ class TopicStatsOverlay
     // Pass an empty string to show the "no topic selected" placeholder.
     void               set_topic(const std::string& topic_name);
     const std::string& topic() const;
+
+    // Tells whether messages of the topic are being counted.  Without it they are taken to be.
+    using RateStateCallback = std::function<TopicRateState(const std::string& topic_name)>;
+    void set_rate_state_callback(RateStateCallback cb) { rate_state_cb_ = std::move(cb); }
+
+    // The user asks to measure a topic of a large type.
+    using MeasureCallback = std::function<void(const std::string& topic_name)>;
+    void set_measure_callback(MeasureCallback cb) { measure_cb_ = std::move(cb); }
+
+    // True if the statistics were drawn since the last call (render thread).
+    bool take_shown() { return std::exchange(shown_, false); }
 
     // ---------- statistics injection -----------------------------------------
 
@@ -241,6 +255,9 @@ class TopicStatsOverlay
     int64_t                  last_snap_ns_{0};
     static constexpr int64_t SNAP_INTERVAL_NS = 250'000'000LL;   // 250 ms
 
+    bool                  shown_{false};
+    RateStateCallback     rate_state_cb_;
+    MeasureCallback       measure_cb_;
     class SubplotManager* subplot_mgr_{nullptr};
     TopicActionCallback   plot_cb_;
     TopicActionCallback   echo_cb_;

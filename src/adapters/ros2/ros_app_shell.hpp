@@ -34,6 +34,8 @@
 #include "scene/scene_manager.hpp"
 #include "subplot_manager.hpp"
 #include "topic_discovery.hpp"
+#include "topic_monitor_policy.hpp"
+#include "topic_subscription_hub.hpp"
 #include "ui/expression_editor.hpp"
 
 #include <ui/input/input.hpp>
@@ -578,10 +580,18 @@ class RosAppShell
     std::string detect_topic_type(const std::string& topic) const;
     std::string default_numeric_field(const std::string& topic, const std::string& type_hint) const;
 
-    // Per-topic monitor subs are created/destroyed on the app thread only.
-    void drain_pending_monitor_subs();
-    void apply_monitor_sub_change(const TopicInfo& info, bool added);
-    void clear_monitor_subs();
+    // Topics that appeared or left since the last poll (app thread).
+    void drain_pending_topic_events();
+
+    // Rates in the Topic Monitor.  The hub reports every message of every topic that is
+    // subscribed, whoever asked for it; update_topic_monitors() subscribes the topics on
+    // screen that nobody uses otherwise.
+    void           wire_topic_statistics();
+    void           update_topic_monitors(double now_s);
+    TopicRateState topic_rate_state(const std::string& topic, const std::string& type) const;
+
+    // Subscribe the echoed topic only while its messages are on screen (app thread).
+    void update_echo_subscription(double now_s);
 
     RosAppConfig cfg_;
 
@@ -664,11 +674,13 @@ class RosAppShell
     // Optional external render figure for subplot manager integration.
     spectra::Figure* canvas_figure_ = nullptr;
 
-    // Lightweight per-topic subscriptions for Topic Monitor Hz/BW columns.
-    std::mutex                              pending_monitor_subs_mutex_;
-    std::vector<std::pair<TopicInfo, bool>> pending_monitor_subs_;
-    std::mutex                              monitor_subs_mutex_;
-    std::unordered_map<std::string, rclcpp::GenericSubscription::SharedPtr> monitor_subs_;
+    std::mutex                              pending_topic_events_mutex_;
+    std::vector<std::pair<TopicInfo, bool>> pending_topic_events_;   // (topic, added)
+
+    // Subscriptions that only measure the rate of a topic on screen (app thread).
+    TopicMonitorPolicy                             monitor_policy_;
+    std::unordered_map<std::string, TopicConsumer> topic_monitors_;
+    double                                         echo_last_shown_s_{-1.0};
 
     std::atomic<uint64_t> total_messages_{0};
 

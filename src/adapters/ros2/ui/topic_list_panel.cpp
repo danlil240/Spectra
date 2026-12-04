@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "field_path.hpp"
+#include "large_message_types.hpp"
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
@@ -551,6 +552,35 @@ void TopicListPanel::append_visible_entries(const std::string&        ns,
     return std::format("{:.2f}", hz);
 }
 
+/*static*/ std::string TopicListPanel::rate_text(TopicRateState state, double hz)
+{
+    if (state != TopicRateState::Measured)
+        return "-";
+    return hz > 0.0 ? format_hz(hz) : "0";
+}
+
+/*static*/ const char* TopicListPanel::rate_state_reason(TopicRateState state)
+{
+    switch (state)
+    {
+        case TopicRateState::Measured:
+            break;
+        case TopicRateState::NotMeasured:
+            return "Not measured: the app does not subscribe to this topic.";
+        case TopicRateState::LargeType:
+            return "Not measured: images, point clouds and maps are subscribed only on request.";
+        case TopicRateState::LimitReached:
+            return "Not measured: too many topics are measured already. Filter the list to see "
+                   "this one.";
+    }
+    return "";
+}
+
+TopicRateState TopicListPanel::rate_state(const TopicInfo& info) const
+{
+    return rate_state_cb_ ? rate_state_cb_(info) : TopicRateState::Measured;
+}
+
 /*static*/ std::string TopicListPanel::format_bw(double bps)
 {
     if (bps <= 0.0)
@@ -747,6 +777,64 @@ bool TopicListPanel::is_favorite(const std::string& topic_name) const
     return is_favorite_cb_ ? is_favorite_cb_(topic_name) : false;
 }
 
+void TopicListPanel::note_row_shown(const TopicInfo& info)
+{
+    if (ImGui::IsItemVisible() && !info.types.empty())
+        shown_topics_.push_back({info.name, info.types.front()});
+}
+
+void TopicListPanel::note_rate_filter_candidates()
+{
+    if (category_filter_ != TopicCategoryFilter::Active
+        && category_filter_ != TopicCategoryFilter::HighHz)
+        return;
+    // These come after the rows on screen, so they are measured as far as the limit allows.
+    for (const auto& info : topics_)
+    {
+        if (!info.types.empty() && matches_text_filter(info))
+            shown_topics_.push_back({info.name, info.types.front()});
+    }
+}
+
+void TopicListPanel::draw_measure_menu_item(const TopicInfo& info, TopicRateState state)
+{
+    if (!measure_cb_ || info.types.empty() || !is_large_message_type(info.types.front()))
+        return;
+    if (state == TopicRateState::Measured)
+    {
+        if (ImGui::MenuItem("Stop measuring the rate"))
+            measure_cb_(info.name, false);
+    }
+    else if (ImGui::MenuItem("Measure the rate (receives every message)"))
+    {
+        measure_cb_(info.name, true);
+    }
+}
+
+void TopicListPanel::draw_footer()
+{
+    size_t active   = 0;
+    size_t measured = 0;
+    {
+        std::lock_guard<std::mutex> lk_s(stats_mutex_);
+        for (const auto& info : topics_)
+        {
+            if (rate_state(info) != TopicRateState::Measured)
+                continue;
+            ++measured;
+            const auto it = stats_map_.find(info.name);
+            if (it != stats_map_.end() && it->second.active)
+                ++active;
+        }
+    }
+    ImGui::TextDisabled("Active: %zu / %zu measured, %zu topics", active, measured, topics_.size());
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("%s",
+                          "Only topics on screen, plotted or echoed are subscribed and measured.");
+    }
+}
+
 // Draw a small inline sparkline using ImDrawList.
 // Renders in the current cursor position using width × height pixels.
 static void draw_hz_sparkline(const std::deque<float>& history, float width, float height)
@@ -793,6 +881,8 @@ static void draw_hz_sparkline(const std::deque<float>& history, float width, flo
 
 void TopicListPanel::draw(bool* p_open)
 {
+    shown_topics_.clear();
+
     // Fetch discovery data OUTSIDE any lock to avoid ABBA with
     // TopicDiscovery::mutex_.
     std::vector<TopicInfo> fresh;
@@ -988,14 +1078,8 @@ void TopicListPanel::draw(bool* p_open)
     if (compact_list)
     {
         draw_compact_topic_list(table_sz.y);
-        std::lock_guard<std::mutex> lk_s(stats_mutex_);
-        size_t                      active_count = 0;
-        for (const auto& [name, st] : stats_map_)
-        {
-            if (st.active)
-                ++active_count;
-        }
-        ImGui::TextDisabled("Active: %zu / %zu", active_count, topics_.size());
+        note_rate_filter_candidates();
+        draw_footer();
         spectra::ui::shell::end_panel();
         return;
     }
@@ -1139,16 +1223,8 @@ void TopicListPanel::draw(bool* p_open)
     spectra::ui::shell::pop_data_table_style();
 
     // --- Status bar ---
-    {
-        std::lock_guard<std::mutex> lk_s(stats_mutex_);
-        size_t                      active_count = 0;
-        for (const auto& [name, st] : stats_map_)
-        {
-            if (st.active)
-                ++active_count;
-        }
-        ImGui::TextDisabled("Active: %zu / %zu", active_count, topics_.size());
-    }
+    note_rate_filter_candidates();
+    draw_footer();
 
     spectra::ui::shell::end_panel();
 }
@@ -1278,7 +1354,10 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
     const bool selected = (info.name == selected_topic_);
     const bool expanded = is_topic_expanded(info.name);
 
-    const bool   pressed = ImGui::InvisibleButton("##topic_card", ImVec2(width, row_h));
+    const TopicRateState rate = rate_state(info);
+
+    const bool pressed = ImGui::InvisibleButton("##topic_card", ImVec2(width, row_h));
+    note_row_shown(info);
     const bool   hovered = ImGui::IsItemHovered();
     const ImVec2 min     = ImGui::GetItemRectMin();
     const ImVec2 max     = ImGui::GetItemRectMax();
@@ -1298,6 +1377,7 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
             ImGui::SetClipboardText(info.name.c_str());
         if (!info.types.empty() && ImGui::MenuItem("Copy topic type"))
             ImGui::SetClipboardText(info.types.front().c_str());
+        draw_measure_menu_item(info, rate);
         ImGui::EndPopup();
     }
 
@@ -1326,10 +1406,13 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
                                                       selected ? 0.65f : 0.32f)),
                 spectra::ui::tokens::RADIUS_MD);
 
-    const ImVec4 status_color = stats.active ? kColorActive : kColorStale;
-    dl->AddCircleFilled(ImVec2(min.x + 12.0f, min.y + 18.0f),
-                        4.0f,
-                        ImGui::ColorConvertFloat4ToU32(status_color));
+    const bool   measured     = rate == TopicRateState::Measured;
+    const ImVec4 status_color = measured && stats.active ? kColorActive : kColorStale;
+    const ImVec2 dot_center(min.x + 12.0f, min.y + 18.0f);
+    if (measured)
+        dl->AddCircleFilled(dot_center, 4.0f, ImGui::ColorConvertFloat4ToU32(status_color));
+    else
+        dl->AddCircle(dot_center, 4.0f, ImGui::ColorConvertFloat4ToU32(status_color));
 
     dl->AddText(
         ImVec2(min.x + 24.0f, min.y + 9.0f),
@@ -1342,9 +1425,10 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
     if (slash != std::string::npos)
         type_leaf = type_leaf.substr(slash + 1);
     const float       actions_w = 88.0f;
-    const std::string meta =
-        fit_text(std::format("{}   {} Hz", type_leaf, format_hz(stats.displayed_hz)),
-                 std::max(48.0f, width - actions_w - 30.0f));
+    const std::string meta      = fit_text(
+        measured ? std::format("{}   {} Hz", type_leaf, rate_text(rate, stats.displayed_hz))
+                 : std::format("{}   not measured", type_leaf),
+        std::max(48.0f, width - actions_w - 30.0f));
     const float meta_y = min.y + 11.0f + title_sz.y + 5.0f;
     dl->AddText(
         ImVec2(min.x + 24.0f, meta_y),
@@ -1397,6 +1481,8 @@ void TopicListPanel::draw_topic_card(const TopicInfo& info, const TopicStats& st
         ImGui::TextUnformatted(info.name.c_str());
         if (!info.types.empty())
             ImGui::TextDisabled("%s", info.types.front().c_str());
+        if (!measured)
+            ImGui::TextDisabled("%s", rate_state_reason(rate));
         ImGui::EndTooltip();
     }
 
@@ -1479,8 +1565,25 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
         ImGui::SameLine();
     }
 
-    const ImVec4 dot_col = stats.active ? kColorActive : kColorStale;
-    ImGui::TextColored(dot_col, "%s", ui::icon_str(ui::Icon::Circle));
+    const TopicRateState rate     = rate_state(info);
+    const bool           measured = rate == TopicRateState::Measured;
+    if (measured)
+    {
+        ImGui::TextColored(stats.active ? kColorActive : kColorStale,
+                           "%s",
+                           ui::icon_str(ui::Icon::Circle));
+    }
+    else
+    {
+        // A hollow dot, the size of the icon: nothing is known about this topic.
+        const float  size = ImGui::CalcTextSize(ui::icon_str(ui::Icon::Circle)).x;
+        const float  h    = ImGui::GetTextLineHeight();
+        const ImVec2 p    = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircle(ImVec2(p.x + size * 0.5f, p.y + h * 0.5f),
+                                              size * 0.3f,
+                                              ImGui::ColorConvertFloat4ToU32(kColorStale));
+        ImGui::Dummy(ImVec2(size, h));
+    }
     ImGui::SameLine();
 
     const float text_x        = ImGui::GetCursorPosX();
@@ -1493,7 +1596,9 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     const std::string display_name =
         fit_text(group_by_namespace_ ? leaf : info.name, std::max(8.0f, name_w - 4.0f));
 
-    if (ImGui::Selectable(display_name.c_str(), is_selected, 0, ImVec2(name_w, 0)))
+    const bool clicked = ImGui::Selectable(display_name.c_str(), is_selected, 0, ImVec2(name_w, 0));
+    note_row_shown(info);
+    if (clicked)
     {
         selected_topic_ = info.name;
         if (select_cb_)
@@ -1607,11 +1712,27 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
         const float       col_w   = ImGui::GetContentRegionAvail().x;
         const float       spark_w = std::min(col_w * 0.5f, 36.0f);
         const float       spark_h = ImGui::GetTextLineHeight() * 0.85f;
-        const std::string hz_str  = format_hz(stats.displayed_hz);
-        if (stats.displayed_hz > 0.0)
+        const std::string hz_str  = rate_text(rate, stats.displayed_hz);
+        if (rate == TopicRateState::LargeType && measure_cb_)
+        {
+            ImGui::PushID(info.name.c_str());
+            if (ImGui::SmallButton("Measure"))
+                measure_cb_(info.name, true);
+            ImGui::PopID();
+        }
+        else if (measured && stats.displayed_hz > 0.0)
+        {
             ImGui::TextUnformatted(hz_str.c_str());
+        }
         else
+        {
             ImGui::TextDisabled("%s", hz_str.c_str());
+        }
+        if (!measured && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", rate_state_reason(rate));
+        // A history with gaps would draw them as zeros.
+        if (!measured)
+            stats.hz_history.clear();
         if (!stats.hz_history.empty() && spark_w > 4.0f)
         {
             ImGui::SameLine(0.0f, 4.0f);
@@ -1639,8 +1760,10 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     if (col_plan_.bw)
     {
         ImGui::TableSetColumnIndex(next_col++);
-        const std::string bw_str = format_bw(stats.bandwidth_bps);
-        if (stats.bandwidth_bps > 0.0)
+        const std::string bw_str = !measured                   ? "-"
+                                   : stats.bandwidth_bps > 0.0 ? format_bw(stats.bandwidth_bps)
+                                                               : "0 B/s";
+        if (measured && stats.bandwidth_bps > 0.0)
             ImGui::TextUnformatted(bw_str.c_str());
         else
             ImGui::TextDisabled("%s", bw_str.c_str());
@@ -1649,8 +1772,9 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
     if (col_plan_.age)
     {
         ImGui::TableSetColumnIndex(next_col++);
-        const std::string age_str = format_age(now_ns(), stats.last_msg_ns);
-        if (stats.active)
+        // The age of the last message seen says nothing once nobody listens.
+        const std::string age_str = measured ? format_age(now_ns(), stats.last_msg_ns) : "-";
+        if (measured && stats.active)
             ImGui::TextUnformatted(age_str.c_str());
         else
             ImGui::TextDisabled("%s", age_str.c_str());
@@ -1702,6 +1826,10 @@ void TopicListPanel::draw_field_tree(const std::string& topic_name, const std::s
     // Refresh the cached message from the echo panel.
     if (echo_panel_ && echo_panel_->topic_name() == topic_name)
     {
+        // The echo panel subscribes for as long as its messages are used here.  Listing the
+        // fields of an image is no reason to receive the images.
+        if (!is_large_message_type(type_name))
+            echo_panel_->note_shown();
         cached_echo_msgs_[topic_name] = echo_panel_->latest_message();
     }
 

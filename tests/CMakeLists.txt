@@ -1231,6 +1231,23 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_topic_subscription_hub PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_monitor_policy.cpp)
+        add_executable(unit_test_topic_monitor_policy
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_monitor_policy.cpp
+        )
+        target_link_libraries(unit_test_topic_monitor_policy PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_topic_monitor_policy PRIVATE cxx_std_20)
+        target_include_directories(unit_test_topic_monitor_policy PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_topic_monitor_policy COMMAND unit_test_topic_monitor_policy)
+        set_tests_properties(unit_test_topic_monitor_policy PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp)
         add_executable(unit_test_generic_subscriber
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp
@@ -1269,6 +1286,10 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_topic_list_panel PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
+        # The tests that draw the panel need imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_topic_list_panel SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         add_test(NAME unit_test_topic_list_panel COMMAND unit_test_topic_list_panel)
         set_tests_properties(unit_test_topic_list_panel PROPERTIES LABELS "ros2")
     endif()

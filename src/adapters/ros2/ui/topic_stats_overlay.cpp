@@ -7,6 +7,7 @@
 #include <numeric>
 
 #include "subplot_manager.hpp"
+#include "ui/topic_list_panel.hpp"
 
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
@@ -350,6 +351,7 @@ void TopicStatsOverlay::draw_inline()
 {
     if (!ImGui::GetCurrentContext())
         return;
+    shown_ = true;
     // Throttle updates to ~4 Hz to reduce visual noise in Hz / BW values.
     const int64_t now = now_ns();
     if (now - last_snap_ns_ >= SNAP_INTERVAL_NS || last_snap_ns_ == 0)
@@ -404,8 +406,19 @@ void TopicStatsOverlay::draw_inline()
     }
     ImGui::Spacing();
 
+    const TopicRateState rate =
+        rate_state_cb_ ? rate_state_cb_(snap.topic) : TopicRateState::Measured;
+    const bool measured = rate == TopicRateState::Measured;
+    if (!measured)
+    {
+        ImGui::TextWrapped("%s", TopicListPanel::rate_state_reason(rate));
+        if (rate == TopicRateState::LargeType && measure_cb_ && ImGui::Button("Measure"))
+            measure_cb_(snap.topic);
+        ImGui::Spacing();
+    }
+
     // Drop warning banner.
-    if (snap.drop_detected)
+    if (measured && snap.drop_detected)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
         ImGui::TextUnformatted("  Drop detected!");
@@ -423,7 +436,7 @@ void TopicStatsOverlay::draw_inline()
 
     auto age_text = [&]() -> std::string
     {
-        if (snap.last_msg_ns <= 0)
+        if (snap.last_msg_ns <= 0 || !measured)
             return "-";
         const double age_s = std::max(0.0, static_cast<double>(now - snap.last_msg_ns) * 1e-9);
         if (age_s < 1.0)
@@ -434,7 +447,7 @@ void TopicStatsOverlay::draw_inline()
     };
     auto age_unit = [&]() -> const char*
     {
-        if (snap.last_msg_ns <= 0)
+        if (snap.last_msg_ns <= 0 || !measured)
             return "";
         const double age_s = std::max(0.0, static_cast<double>(now - snap.last_msg_ns) * 1e-9);
         if (age_s < 1.0)
@@ -447,9 +460,12 @@ void TopicStatsOverlay::draw_inline()
     if (ImGui::BeginTable("##stats_cards", 2, ImGuiTableFlags_SizingStretchSame))
     {
         ImGui::TableNextColumn();
-        spectra::ui::widgets::stat_card("Average Hz", format_hz(snap.hz_avg).c_str(), "Hz");
+        // "0" is a measurement, "-" is the lack of one.
+        const std::string hz = measured && snap.hz_avg <= 0.0 ? "0" : format_hz(snap.hz_avg);
+        const std::string bw = measured && snap.bw_bps <= 0.0 ? "0 B/s" : format_bw(snap.bw_bps);
+        spectra::ui::widgets::stat_card("Average Hz", hz.c_str(), "Hz");
         ImGui::TableNextColumn();
-        spectra::ui::widgets::stat_card("Bandwidth", format_bw(snap.bw_bps).c_str(), nullptr);
+        spectra::ui::widgets::stat_card("Bandwidth", bw.c_str(), nullptr);
         ImGui::TableNextColumn();
         spectra::ui::widgets::stat_card("Messages",
                                         std::format("{}", snap.total_messages).c_str(),

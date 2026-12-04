@@ -58,6 +58,7 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Vulkan: a frame now waits for the depth writes of the frame before it. The two share one depth image, and the missing dependency was a synchronization hazard.
 - `spectra-ros`: a plot or Topic Echo opened on a latched topic (for example `/robot_description`) gets its last message, also when something else subscribed to the topic earlier.
 - `spectra-ros`: removing a plot while its topic delivers data could freeze the app.
 - spectra-px4: notifications about a log given on the command line (opened, not found, damaged) are shown. They were lost because the log is opened before the window.

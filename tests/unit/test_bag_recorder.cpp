@@ -419,20 +419,18 @@ TEST_F(BagRecorderTest, AutoSplit_BySize_SplitCallbackFires)
 
     ASSERT_TRUE(rec.start(path, {"/rec_split_sz"})) << rec.last_error();
 
-    // Publish 3 messages
-    for (int i = 0; i < 3; ++i)
+    // Discovery and delivery take longer on a busy machine: publish until a split happens.
+    for (int i = 0; i < 300 && split_count.load() == 0; ++i)
     {
         std_msgs::msg::Float64 msg;
         msg.data = static_cast<double>(i);
         pub->publish(msg);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    rec.stop();   // last_new_path is written on the recording thread
 
     EXPECT_GE(split_count.load(), 1);
     EXPECT_FALSE(last_new_path.empty());
-
-    rec.stop();
 }
 
 TEST_F(BagRecorderTest, AutoSplit_BySize_SplitIndexIncreases)

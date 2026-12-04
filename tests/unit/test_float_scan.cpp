@@ -85,7 +85,9 @@ TEST(FloatScan, RangeMatchesAPlainScan)
             }
         ASSERT_EQ(r.has_above, has);
         if (has)
+        {
             ASSERT_EQ(r.min_above, up);
+        }
     }
 }
 

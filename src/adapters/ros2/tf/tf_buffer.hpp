@@ -81,6 +81,20 @@ struct TransformResult
     double      yaw_deg{0.0};
 };
 
+// Answer of TfBuffer::lookup_nearest().
+struct NearestTransform
+{
+    bool               ok{false};
+    spectra::Transform transform{};
+    // How far the farthest sample used is from the requested time; 0 when every
+    // edge could be interpolated at that time.
+    uint64_t time_error_ns{0};
+    // Some edge has no sample as new as the requested time yet: asking again
+    // after more transforms have arrived can give a better answer.
+    bool        can_improve{false};
+    std::string error;
+};
+
 class TfBuffer
 {
    public:
@@ -104,10 +118,15 @@ class TfBuffer
     uint64_t tree_rebuild_count() const;
     bool     has_frame(const std::string& frame_id) const;
 
-    TfTreeSnapshot           snapshot() const;
-    TransformResult          lookup_transform(const std::string& source_frame,
-                                              const std::string& target_frame,
-                                              uint64_t           lookup_time_ns = 0) const;
+    TfTreeSnapshot  snapshot() const;
+    TransformResult lookup_transform(const std::string& source_frame,
+                                     const std::string& target_frame,
+                                     uint64_t           lookup_time_ns = 0) const;
+    // Like lookup_transform(), but an edge without a sample around the requested
+    // time contributes its sample nearest to it instead of failing.
+    NearestTransform         lookup_nearest(const std::string& source_frame,
+                                            const std::string& target_frame,
+                                            uint64_t           lookup_time_ns) const;
     bool                     can_transform(const std::string& source_frame,
                                            const std::string& target_frame,
                                            uint64_t           lookup_time_ns = 0) const;
@@ -121,9 +140,17 @@ class TfBuffer
         bool               is_static{false};
     };
 
-    void                          rebuild_tree_unlocked();
-    void                          prune_history_unlocked(const std::string& child_frame);
-    std::vector<std::string>      chain_to_root_unlocked(const std::string& frame) const;
+    void                     rebuild_tree_unlocked();
+    void                     prune_history_unlocked(const std::string& child_frame);
+    std::vector<std::string> chain_to_root_unlocked(const std::string& frame) const;
+    // Composes the edges between two known, different frames.  sample(child)
+    // returns the transform of one edge, or nullopt to fail the lookup.
+    template <typename Sample>
+    bool                          compose_chain_unlocked(const std::string&  source,
+                                                         const std::string&  target,
+                                                         const Sample&       sample,
+                                                         spectra::Transform& out,
+                                                         std::string&        error) const;
     std::optional<TimedTransform> sample_edge_unlocked(const std::string& child_frame,
                                                        uint64_t           lookup_time_ns) const;
 

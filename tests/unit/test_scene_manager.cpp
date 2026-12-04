@@ -12,12 +12,14 @@ TEST(SceneManager, PickReturnsNearestHitAlongRay)
         .label     = "Near",
         .transform = spectra::Transform{{0.0, 0.0, -2.0}, spectra::quat_identity()},
         .scale     = {1.0, 1.0, 1.0},
+        .primitive = ScenePrimitive::Cube,
     });
     scene.add_entity(SceneEntity{
         .type      = "marker",
         .label     = "Far",
         .transform = spectra::Transform{{0.0, 0.0, -5.0}, spectra::quat_identity()},
         .scale     = {1.0, 1.0, 1.0},
+        .primitive = ScenePrimitive::Cube,
     });
 
     const auto picked = scene.pick(spectra::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}});
@@ -32,7 +34,8 @@ TEST(SceneManager, PickUsesPolylineBounds)
     path.type                  = "path";
     path.label                 = "/plan";
     path.transform.translation = {0.0, 0.0, -3.0};
-    path.polyline = ScenePolyline{{spectra::vec3{-1.0, 0.0, 0.0}, spectra::vec3{1.0, 0.0, 0.0}}};
+    path.polyline.emplace();
+    path.polyline->data = make_scene_points({{-1.0f, 0.0f, 0.0f, ~0u}, {1.0f, 0.0f, 0.0f, ~0u}});
     scene.add_entity(std::move(path));
 
     const auto picked = scene.pick(spectra::Ray{{0.5, 0.0, 0.0}, {0.0, 0.0, -1.0}});
@@ -48,6 +51,7 @@ TEST(SceneManager, PickMissReturnsNullopt)
         .label     = "OffAxis",
         .transform = spectra::Transform{{3.0, 0.0, -2.0}, spectra::quat_identity()},
         .scale     = {0.5, 0.5, 0.5},
+        .primitive = ScenePrimitive::Cube,
     });
 
     EXPECT_FALSE(scene.pick(spectra::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}}).has_value());
@@ -168,13 +172,8 @@ TEST(SceneManager, PickPointSetEntityByBounds)
     ps_ent.type                  = "pointcloud";
     ps_ent.label                 = "PC";
     ps_ent.transform.translation = {0.0, 0.0, -4.0};
-    ps_ent.point_set             = ScenePointSet{
-                    .points =
-                        {
-                {spectra::vec3{-0.5, 0.0, 0.0}, 0xFFFFFFFFu},
-                {spectra::vec3{0.5, 0.0, 0.0}, 0xFFFFFFFFu},
-            },
-    };
+    ps_ent.point_set.emplace();
+    ps_ent.point_set->data = make_scene_points({{-0.5f, 0.0f, 0.0f, ~0u}, {0.5f, 0.0f, 0.0f, ~0u}});
     scene.add_entity(std::move(ps_ent));
 
     const auto picked = scene.pick(spectra::Ray{{0.0, 0.0, 0.0}, {0.0, 0.0, -1.0}});

@@ -59,10 +59,21 @@ struct Px4AppConfig
     std::string ulog_file;   // optional: open this ULog on launch
     std::string host{"127.0.0.1"};
     uint16_t    port{14540};
-    bool        auto_connect{false};
-    double      time_window_s{60.0};
-    uint32_t    window_width{1400};
-    uint32_t    window_height{800};
+    bool        port_from_cli{false};   // --port was given: goes before the session's link
+    // Connection string of --link; without it the link listens for UDP on `port`.
+    std::optional<MavlinkEndpoint> link;
+
+    bool auto_connect{false};
+
+    // What the live link may send (see Px4Bridge).  The *_from_cli flags keep
+    // the session from changing them.
+    bool     send_heartbeat{false};
+    bool     rate_requests{true};
+    bool     send_heartbeat_from_cli{false};
+    bool     rate_requests_from_cli{false};
+    double   time_window_s{60.0};
+    uint32_t window_width{1400};
+    uint32_t window_height{800};
 
     // When true, use ChunkedLineSeries for plotting (efficient for large
     // ULog files and long-running live sessions).  Default: false.
@@ -523,10 +534,15 @@ class Px4AppShell
     bool empty_state_visible() const;
 
     // The only entry points for the MAVLink link (menus, panel, --connect).
-    // connect_live() records the port in the config, restarts the bridge and
+    // connect_live() records the link in the config, restarts the bridge and
     // attaches it to every plot manager; disconnect_live() stops the bridge.
-    void connect_live(uint16_t port);
+    void connect_live(const MavlinkEndpoint& link);
+    void connect_live(uint16_t port);                    // listen for UDP on this port
+    void connect_live() { connect_live(live_link()); }   // the configured link
     void disconnect_live();
+
+    // The link in use, or the one Connect would open.
+    MavlinkEndpoint live_link() const;
 
     // Accessors.
     ULogReader& reader() { return reader_; }

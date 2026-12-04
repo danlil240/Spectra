@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <format>
+#include <utility>
+#include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -73,16 +75,61 @@ void GridDisplay::deserialize_config_blob(const std::string& blob)
     }
 }
 
+void GridDisplay::rebuild_lines()
+{
+    if (lines_ && lines_cell_size_ == cell_size_ && lines_cell_count_ == cell_count_
+        && lines_plane_ == plane_)
+        return;
+    lines_cell_size_  = cell_size_;
+    lines_cell_count_ = cell_count_;
+    lines_plane_      = plane_;
+
+    // A point of the plane from its two in-plane coordinates.
+    const auto point = [this](float u, float v) -> spectra::ScenePointGpu
+    {
+        if (plane_ == "xz")
+            return {u, 0.0f, v};
+        if (plane_ == "yz")
+            return {0.0f, u, v};
+        return {u, v, 0.0f};
+    };
+
+    const float                         half = cell_size_ * static_cast<float>(cell_count_) * 0.5f;
+    std::vector<spectra::ScenePointGpu> points;
+    points.reserve(static_cast<size_t>(cell_count_ + 1) * 4);
+    for (int i = 0; i <= cell_count_; ++i)
+    {
+        const float t = -half + cell_size_ * static_cast<float>(i);
+        points.push_back(point(-half, t));
+        points.push_back(point(half, t));
+        points.push_back(point(t, -half));
+        points.push_back(point(t, half));
+    }
+    lines_ = make_scene_segments(std::move(points));
+    ++lines_id_.generation;
+}
+
 void GridDisplay::submit_renderables(SceneManager& scene)
 {
     if (!enabled_)
         return;
+    rebuild_lines();
+
     SceneEntity entity;
     entity.type                  = type_id();
     entity.label                 = display_name() + " (" + plane_ + ")";
     entity.display_name          = display_name();
     entity.transform.translation = {offset_[0], offset_[1], offset_[2]};
     entity.scale                 = {cell_size_, 1.0, static_cast<double>(cell_count_)};
+    entity.color                 = {color_[0], color_[1], color_[2], alpha_};
+
+    ScenePolyline lines;
+    lines.id        = lines_id_;
+    lines.data      = lines_;
+    lines.width     = 1.0f;
+    lines.segments  = true;
+    entity.polyline = std::move(lines);
+
     const std::string color_str =
         std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", color_[0], color_[1], color_[2], alpha_);
     entity.properties.push_back({"plane", plane_});

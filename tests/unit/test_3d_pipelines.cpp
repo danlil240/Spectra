@@ -1,7 +1,9 @@
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <spectra/app.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/series3d.hpp>
+#include <vector>
 
 #include "render/backend.hpp"
 
@@ -51,6 +53,39 @@ TEST(Pipeline3D, DepthTestingEnabled)
     EXPECT_TRUE(line_pipeline);
     EXPECT_TRUE(scatter_pipeline);
     EXPECT_TRUE(grid_pipeline);
+}
+
+TEST(Pipeline3D, ScenePipelinesAreCreated)
+{
+    AppConfig config;
+    config.headless = true;
+    App   app(config);
+    auto* backend = app.backend();
+
+    for (const PipelineType type : {PipelineType::Marker3D,
+                                    PipelineType::Marker3D_Transparent,
+                                    PipelineType::PointCloud,
+                                    PipelineType::PointCloud_Transparent,
+                                    PipelineType::SceneLine3D,
+                                    PipelineType::SceneLine3D_Transparent,
+                                    PipelineType::Image3D})
+        EXPECT_TRUE(backend->create_pipeline(type)) << static_cast<int>(type);
+}
+
+TEST(Pipeline3D, TextureIsUpdatedInPlaceOnlyAtItsOwnSize)
+{
+    AppConfig config;
+    config.headless = true;
+    App   app(config);
+    auto* backend = app.backend();
+
+    const std::vector<uint8_t> pixels(8 * 4 * 4, 200);
+    const TextureHandle        texture = backend->create_texture(8, 4, pixels.data());
+    ASSERT_TRUE(texture);
+    EXPECT_TRUE(backend->update_texture(texture, 8, 4, pixels.data()));
+    EXPECT_FALSE(backend->update_texture(texture, 4, 8, pixels.data()));
+    EXPECT_FALSE(backend->update_texture({}, 8, 4, pixels.data()));
+    backend->destroy_texture(texture);
 }
 
 TEST(Pipeline3D, EnumTypesExist)

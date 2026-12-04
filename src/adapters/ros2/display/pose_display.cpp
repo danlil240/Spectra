@@ -1,9 +1,10 @@
 #include "display/pose_display.hpp"
 
 #include <algorithm>
-#include <cstdio>
-#include <format>
+#include <utility>
 
+#include "display/config_blob.hpp"
+#include "display/pose_shape.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -15,41 +16,6 @@
 namespace spectra::adapters::ros2
 {
 
-namespace
-{
-spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
-                                           const std::string& fixed_frame,
-                                           const std::string& frame_id,
-                                           uint64_t           stamp_ns,
-                                           bool               use_message_stamp,
-                                           bool&              ok_out,
-                                           std::string&       error_out)
-{
-    ok_out = true;
-    spectra::Transform transform{};
-    if (!tf_buffer || fixed_frame.empty() || frame_id.empty() || frame_id == fixed_frame)
-        return transform;
-
-    const TransformResult result =
-        tf_buffer->lookup_transform(fixed_frame, frame_id, use_message_stamp ? stamp_ns : 0);
-    if (!result.ok)
-    {
-        ok_out    = false;
-        error_out = result.error;
-        return transform;
-    }
-
-    transform.translation = {result.tx, result.ty, result.tz};
-    transform.rotation    = {
-        static_cast<float>(result.qx),
-        static_cast<float>(result.qy),
-        static_cast<float>(result.qz),
-        static_cast<float>(result.qw),
-    };
-    return transform;
-}
-}   // namespace
-
 PoseDisplay::PoseDisplay()
 {
     set_topic("/pose");
@@ -57,14 +23,11 @@ PoseDisplay::PoseDisplay()
 
 void PoseDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
     subscribe_retry_.request();
-    clear_transform_error();
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for pose topic";
 }
@@ -91,11 +54,16 @@ void PoseDisplay::on_update(float)
 {
     ensure_subscription();
 
-    const auto frame = latest_frame();
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    if (latest_frame_)
+        pose_.resolve(tf_buffer_,
+                      fixed_frame_,
+                      latest_frame_->frame_id,
+                      use_message_stamp_ ? latest_frame_->stamp_ns : 0);
     if (status_ == DisplayStatus::Disabled)
         return;
 
-    if (!frame.has_value())
+    if (!latest_frame_)
     {
         status_ = DisplayStatus::Warn;
         status_text_ =
@@ -105,32 +73,22 @@ void PoseDisplay::on_update(float)
 
     status_      = DisplayStatus::Ok;
     status_text_ = "Pose received";
-    apply_transform_error();
+    apply_pose_problem(pose_.problem());
 }
 
 void PoseDisplay::submit_renderables(SceneManager& scene)
 {
-    clear_transform_error();
     if (!enabled_)
         return;
 
-    const auto frame = latest_frame();
-    if (!frame.has_value())
-        return;
-
-    bool                     tf_ok = true;
-    std::string              tf_error;
-    const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
-                                                                       fixed_frame_,
-                                                                       frame->frame_id,
-                                                                       frame->stamp_ns,
-                                                                       use_message_stamp_,
-                                                                       tf_ok,
-                                                                       tf_error);
-    if (!tf_ok)
+    std::shared_ptr<const PoseFrame> frame;
+    spectra::Transform               frame_transform;
     {
-        set_transform_error(frame->frame_id, fixed_frame_, tf_error);
-        return;
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        if (!latest_frame_ || !pose_.valid())
+            return;
+        frame           = latest_frame_;
+        frame_transform = pose_.transform();
     }
 
     SceneEntity entity;
@@ -142,10 +100,12 @@ void PoseDisplay::submit_renderables(SceneManager& scene)
     entity.transform    = frame_transform.compose(frame->pose);
     entity.scale        = {shaft_length_, shaft_width_, head_length_};
     entity.stamp_ns     = frame->stamp_ns;
+    entity.color        = color_;
     SceneArrow arrow;
     arrow.origin       = {0.0, 0.0, 0.0};
     arrow.direction    = {1.0, 0.0, 0.0};
     arrow.shaft_length = shaft_length_;
+    arrow.shaft_width  = shaft_width_;
     arrow.head_length  = head_length_;
     arrow.head_width   = head_width_;
     entity.arrow       = arrow;
@@ -166,10 +126,11 @@ void PoseDisplay::draw_inspector_ui()
     ImGui::SliderFloat("Shaft Width", &shaft_width_, 0.01f, 1.0f, "%.2f");
     ImGui::SliderFloat("Head Length", &head_length_, 0.05f, 2.0f, "%.2f");
     ImGui::SliderFloat("Head Width", &head_width_, 0.05f, 2.0f, "%.2f");
+    edit_color("Color", color_);
     ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
 
     const auto frame = latest_frame();
-    if (frame.has_value())
+    if (frame)
     {
         ImGui::Text("Frame: %s", frame->frame_id.empty() ? "(none)" : frame->frame_id.c_str());
         ImGui::Text("Position: (%.2f, %.2f, %.2f)",
@@ -191,65 +152,54 @@ void PoseDisplay::set_topic(const std::string& topic)
 
 std::string PoseDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};shaft_length={:.2f};shaft_width={:.2f};head_length={:.2f};head_width={:.2f};"
-        "use_message_stamp={}",
-        topic_,
-        shaft_length_,
-        shaft_width_,
-        head_length_,
-        head_width_,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("shaft_length", shaft_length_);
+    out.set("shaft_width", shaft_width_);
+    out.set("head_length", head_length_);
+    out.set("head_width", head_width_);
+    out.set("use_message_stamp", use_message_stamp_);
+    out.set("color", color_);
+    return out.text();
 }
 
 void PoseDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
-
-    char  topic[256]        = {};
-    float shaft_length      = shaft_length_;
-    float shaft_width       = shaft_width_;
-    float head_length       = head_length_;
-    float head_width        = head_width_;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];shaft_length=%f;shaft_width=%f;head_length=%f;head_width=%f;"
-                    "use_message_stamp=%d",
-                    topic,
-                    &shaft_length,
-                    &shaft_width,
-                    &head_length,
-                    &head_width,
-                    &use_message_stamp)
-        >= 1)
-    {
+    const ConfigReader in(blob);
+    std::string        topic;
+    if (in.get("topic", topic))
         set_topic(topic);
-        if (shaft_length > 0.0f)
-            shaft_length_ = shaft_length;
-        if (shaft_width > 0.0f)
-            shaft_width_ = shaft_width;
-        if (head_length > 0.0f)
-            head_length_ = head_length;
-        if (head_width > 0.0f)
-            head_width_ = head_width;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    in.get("shaft_length", shaft_length_, 0.01f, 1000.0f);
+    in.get("shaft_width", shaft_width_, 0.001f, 1000.0f);
+    in.get("head_length", head_length_, 0.001f, 1000.0f);
+    in.get("head_width", head_width_, 0.001f, 1000.0f);
+    in.get("use_message_stamp", use_message_stamp_);
+    in.get("color", color_);
 }
 
-void PoseDisplay::ingest_pose_frame(const PoseFrame& frame)
+void PoseDisplay::ingest_pose_frame(PoseFrame frame)
 {
+    auto               shared  = std::make_shared<const PoseFrame>(std::move(frame));
+    const FrameContext context = message_frame_context();
+    FramePose          pose;
+    pose.resolve(context.tf_buffer,
+                 context.fixed_frame,
+                 shared->frame_id,
+                 use_message_stamp_ ? shared->stamp_ns : 0);
+
     std::lock_guard<std::mutex> lock(frame_mutex_);
-    latest_frame_ = frame;
+    latest_frame_ = std::move(shared);
+    pose_         = std::move(pose);
 }
 
 void PoseDisplay::clear_playback_frame()
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
+    pose_.reset();
 }
 
-std::optional<PoseFrame> PoseDisplay::latest_frame() const
+std::shared_ptr<const PoseFrame> PoseDisplay::latest_frame() const
 {
     std::lock_guard<std::mutex> lock(frame_mutex_);
     return latest_frame_;
@@ -286,9 +236,9 @@ void PoseDisplay::ensure_subscription()
         rclcpp::QoS(rclcpp::KeepLast(8)).best_effort(),
         [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg)
         {
-            const auto frame = adapt_pose_stamped_message(*msg, topic_);
+            auto frame = adapt_pose_stamped_message(*msg, topic_);
             if (frame.has_value())
-                ingest_pose_frame(*frame);
+                ingest_pose_frame(std::move(*frame));
         });
 
     subscribe_retry_.done();

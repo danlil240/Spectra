@@ -1,96 +1,50 @@
 #include "px4_bridge.hpp"
 
+#include "mavlink_dialect.hpp"
+
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
-#include <cstring>
-#include <optional>
-
-#if !defined(_WIN32)
-    #include <arpa/inet.h>
-    #include <netinet/in.h>
-    #include <sys/socket.h>
-    #include <unistd.h>
-#else
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    #pragma comment(lib, "ws2_32.lib")
-#endif
+#include <tuple>
 
 namespace spectra::adapters::px4
 {
 
-// ---------------------------------------------------------------------------
-// MAVLink v1/v2 frame constants
-// ---------------------------------------------------------------------------
-
-static constexpr uint8_t MAVLINK_STX_V1 = 0xFE;
-static constexpr uint8_t MAVLINK_STX_V2 = 0xFD;
-
-static constexpr uint8_t MAVLINK_IFLAG_SIGNED = 0x01;
-
-// UDP receive buffer requested from the kernel.
-static constexpr int kReceiveBufferBytes = 1 << 20;
-
-// Minimal MAVLink message IDs for common PX4 telemetry.
-// Full MAVLink parsing would require the full dialect; we extract a subset.
-static constexpr uint32_t MAVLINK_MSG_HEARTBEAT           = 0;
-static constexpr uint32_t MAVLINK_MSG_SYS_STATUS          = 1;
-static constexpr uint32_t MAVLINK_MSG_ATTITUDE            = 30;
-static constexpr uint32_t MAVLINK_MSG_LOCAL_POSITION_NED  = 32;
-static constexpr uint32_t MAVLINK_MSG_GLOBAL_POSITION_INT = 33;
-static constexpr uint32_t MAVLINK_MSG_GPS_RAW_INT         = 24;
-static constexpr uint32_t MAVLINK_MSG_SCALED_IMU          = 26;
-static constexpr uint32_t MAVLINK_MSG_RC_CHANNELS         = 65;
-static constexpr uint32_t MAVLINK_MSG_SERVO_OUTPUT_RAW    = 36;
-static constexpr uint32_t MAVLINK_MSG_VFR_HUD             = 74;
-static constexpr uint32_t MAVLINK_MSG_HIGHRES_IMU         = 105;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-static float read_f32_le(const uint8_t* p)
+namespace
 {
-    float v = 0.0f;
-    std::memcpy(&v, p, 4);
-    return v;
+
+constexpr uint8_t STX_V1 = 0xFE;
+constexpr uint8_t STX_V2 = 0xFD;
+
+constexpr uint32_t MSG_COMMAND_ACK = 77;
+
+// Longest wait for data.  shutdown() is called on the UI thread and waits for
+// the worker, so this is also how long disconnecting can take.
+constexpr int READ_TIMEOUT_MS = 20;
+
+// Pause before a link that failed is opened again.
+constexpr double RETRY_S = 1.0;
+
+constexpr double HEARTBEAT_PERIOD_S = 1.0;
+
+// A frame of a byte stream that has not gone on for this long never will: the
+// start byte was a coincidence.
+constexpr double STREAM_GAP_S = 0.2;
+
+// A read cursor holds the channel it belongs to above the message count.
+constexpr int      CURSOR_COUNT_BITS = 40;
+constexpr uint64_t CURSOR_COUNT_MASK = (uint64_t{1} << CURSOR_COUNT_BITS) - 1;
+
+double value_of(const TelemetryMessage& msg, std::string_view name, double fallback)
+{
+    for (const auto& f : msg.fields)
+        if (f.name == name)
+            return f.value;
+    return fallback;
 }
 
-static int32_t read_i32_le(const uint8_t* p)
-{
-    int32_t v = 0;
-    std::memcpy(&v, p, 4);
-    return v;
-}
-
-static uint32_t read_u32_le(const uint8_t* p)
-{
-    uint32_t v = 0;
-    std::memcpy(&v, p, 4);
-    return v;
-}
-
-static uint64_t read_u64_le(const uint8_t* p)
-{
-    uint64_t v = 0;
-    std::memcpy(&v, p, 8);
-    return v;
-}
-
-static int16_t read_i16_le(const uint8_t* p)
-{
-    int16_t v = 0;
-    std::memcpy(&v, p, 2);
-    return v;
-}
-
-static uint16_t read_u16_le(const uint8_t* p)
-{
-    uint16_t v = 0;
-    std::memcpy(&v, p, 2);
-    return v;
-}
+}   // namespace
 
 // ---------------------------------------------------------------------------
 // BridgeState name
@@ -230,155 +184,87 @@ Px4Bridge::~Px4Bridge()
 }
 
 // ---------------------------------------------------------------------------
-// init
+// Lifecycle
 // ---------------------------------------------------------------------------
 
-bool Px4Bridge::init(const std::string& host, uint16_t port)
+bool Px4Bridge::init(const MavlinkEndpoint& endpoint)
 {
-    if (state() != BridgeState::Disconnected && state() != BridgeState::Stopped)
+    if (is_active())
     {
-        last_error_ = "Px4Bridge: already initialised";
+        set_error("Px4Bridge: already initialised");
         return false;
     }
 
-    host_ = host;
-    port_ = port;
+    endpoint_ = endpoint;
+    host_     = endpoint.type == MavlinkLinkType::Serial ? endpoint.device : endpoint.host;
     set_state(BridgeState::Disconnected);
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// start
-// ---------------------------------------------------------------------------
+bool Px4Bridge::init(const std::string& host, uint16_t port)
+{
+    MavlinkEndpoint endpoint;
+    endpoint.port = port;
+    if (!init(endpoint))
+        return false;
+    host_ = host;
+    return true;
+}
 
 bool Px4Bridge::start()
 {
-    if (state() != BridgeState::Disconnected && state() != BridgeState::Stopped)
+    if (is_active())
     {
-        last_error_ =
-            "Px4Bridge: cannot start from state " + std::string(bridge_state_name(state()));
+        set_error("Px4Bridge: cannot start from state " + std::string(bridge_state_name(state())));
         return false;
     }
 
+    set_error({});
     set_state(BridgeState::Connecting);
+    stop_requested_.store(false, std::memory_order_relaxed);
+    transport_ = make_mavlink_transport(endpoint_);
 
-#if !defined(_WIN32)
-    socket_fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
-    if (socket_fd_ < 0)
+    // Binding a port takes no time, and a port in use is worth an immediate
+    // answer.  The thread opens every other kind of link.
+    const bool open_here = endpoint_.type == MavlinkLinkType::UdpListen;
+    if (open_here)
     {
-        last_error_ = "Px4Bridge: socket creation failed";
-        set_state(BridgeState::Disconnected);
-        return false;
+        std::string error;
+        if (!transport_->open(stop_requested_, error))
+        {
+            set_error("Px4Bridge: " + error);
+            transport_.reset();
+            set_state(BridgeState::Disconnected);
+            return false;
+        }
+        local_port_ = transport_->local_port();
     }
-
-    // Set receive timeout so the thread can check stop_requested_ periodically.
-    struct timeval tv
-    {
-    };
-    tv.tv_sec  = 0;
-    tv.tv_usec = 100000;   // 100ms
-    setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-
-    // A larger kernel buffer rides out bursts at high telemetry rates; the
-    // default can be a few KiB.  Failure is harmless.
-    int rcvbuf = kReceiveBufferBytes;
-    setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
-
-    struct sockaddr_in addr
-    {
-    };
-    addr.sin_family      = AF_INET;
-    addr.sin_port        = htons(port_);
-    addr.sin_addr.s_addr = INADDR_ANY;
-
-    if (::bind(socket_fd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
-    {
-        last_error_ = "Px4Bridge: bind failed on port " + std::to_string(port_);
-        ::close(socket_fd_);
-        socket_fd_ = -1;
-        set_state(BridgeState::Disconnected);
-        return false;
-    }
-#else
-    WSADATA wsa_data;
-    WSAStartup(MAKEWORD(2, 2), &wsa_data);
-    socket_fd_ = static_cast<int>(::socket(AF_INET, SOCK_DGRAM, 0));
-    if (socket_fd_ < 0)
-    {
-        last_error_ = "Px4Bridge: socket creation failed";
-        set_state(BridgeState::Disconnected);
-        return false;
-    }
-
-    DWORD timeout_ms = 100;
-    setsockopt(socket_fd_,
-               SOL_SOCKET,
-               SO_RCVTIMEO,
-               reinterpret_cast<char*>(&timeout_ms),
-               sizeof(timeout_ms));
-
-    int rcvbuf = kReceiveBufferBytes;
-    setsockopt(socket_fd_,
-               SOL_SOCKET,
-               SO_RCVBUF,
-               reinterpret_cast<const char*>(&rcvbuf),
-               sizeof(rcvbuf));
-
-    struct sockaddr_in addr
-    {
-    };
-    addr.sin_family      = AF_INET;
-    addr.sin_port        = htons(port_);
-    addr.sin_addr.s_addr = INADDR_ANY;
-
-    if (::bind(socket_fd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
-    {
-        last_error_ = "Px4Bridge: bind failed on port " + std::to_string(port_);
-        closesocket(socket_fd_);
-        socket_fd_ = -1;
-        set_state(BridgeState::Disconnected);
-        return false;
-    }
-#endif
 
     begin_session();
-    set_state(BridgeState::Connected);
-    stop_requested_.store(false, std::memory_order_relaxed);
+    stream_.clear();
+    last_heartbeat_s_ = -1e9;
+    {
+        const std::lock_guard lock(request_mutex_);
+        request_queue_.clear();
+    }
+    if (open_here)
+        set_state(BridgeState::Connected);
     recv_thread_ = std::thread(&Px4Bridge::receive_thread_func, this);
 
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// shutdown
-// ---------------------------------------------------------------------------
-
 void Px4Bridge::shutdown()
 {
-    if (state() == BridgeState::Disconnected || state() == BridgeState::Stopped)
+    if (!is_active())
         return;
 
-    set_state(BridgeState::ShuttingDown);
     stop_requested_.store(true, std::memory_order_relaxed);
-
     if (recv_thread_.joinable())
         recv_thread_.join();
+    transport_.reset();
 
-#if !defined(_WIN32)
-    if (socket_fd_ >= 0)
-    {
-        ::close(socket_fd_);
-        socket_fd_ = -1;
-    }
-#else
-    if (socket_fd_ >= 0)
-    {
-        closesocket(socket_fd_);
-        socket_fd_ = -1;
-    }
-    WSACleanup();
-#endif
-
+    set_state(BridgeState::ShuttingDown);
     set_state(BridgeState::Stopped);
 }
 
@@ -386,24 +272,126 @@ void Px4Bridge::shutdown()
 // Data access
 // ---------------------------------------------------------------------------
 
+std::string qualified_channel_name(std::string_view message, uint8_t sysid, uint8_t compid)
+{
+    return std::string(message) + "@" + std::to_string(sysid) + ":" + std::to_string(compid);
+}
+
+Px4Bridge::ChannelKey Px4Bridge::channel_key(uint8_t sysid, uint8_t compid, uint32_t msg_id)
+{
+    return (static_cast<uint64_t>(sysid) << 40) | (static_cast<uint64_t>(compid) << 32) | msg_id;
+}
+
+const TelemetryChannel* Px4Bridge::find_channel(std::string_view name) const
+{
+    const size_t         at  = name.find('@');
+    const MavMessageDef* def = find_mav_message(name.substr(0, at));
+    if (!def)
+        return nullptr;
+
+    ChannelKey key = 0;
+    if (at == std::string_view::npos)
+    {
+        const auto it = plain_names_.find(def->id);
+        if (it == plain_names_.end())
+            return nullptr;
+        key = it->second.current;
+    }
+    else
+    {
+        const char* const end    = name.data() + name.size();
+        uint8_t           sysid  = 0;
+        uint8_t           compid = 0;
+        const auto        s      = std::from_chars(name.data() + at + 1, end, sysid);
+        if (s.ec != std::errc() || s.ptr == end || *s.ptr != ':')
+            return nullptr;
+        const auto comp = std::from_chars(s.ptr + 1, end, compid);
+        if (comp.ec != std::errc() || comp.ptr != end)
+            return nullptr;
+        key = channel_key(sysid, compid, def->id);
+    }
+
+    const auto it = channels_.find(key);
+    return it == channels_.end() ? nullptr : it->second.get();
+}
+
+std::vector<std::pair<std::string, const TelemetryChannel*>> Px4Bridge::listed_channels() const
+{
+    // Per message: the newest connection that had it, and its sources there.
+    struct Sources
+    {
+        uint32_t session{0};
+        int      count{0};
+    };
+    std::unordered_map<uint32_t, Sources> by_message;
+    for (const auto& entry : channels_)
+    {
+        const TelemetryChannel& ch = *entry.second;
+        Sources&                s  = by_message[ch.msg_id];
+        if (s.count == 0 || ch.session > s.session)
+            s = {ch.session, 1};
+        else if (ch.session == s.session)
+            ++s.count;
+    }
+
+    std::vector<std::pair<std::string, const TelemetryChannel*>> result;
+    result.reserve(channels_.size());
+    for (const auto& entry : channels_)
+    {
+        const TelemetryChannel& ch = *entry.second;
+        const Sources&          s  = by_message[ch.msg_id];
+        if (ch.session == s.session)
+            result.emplace_back(
+                s.count == 1 ? ch.name : qualified_channel_name(ch.name, ch.sysid, ch.compid),
+                &ch);
+    }
+    return result;
+}
+
 std::vector<std::string> Px4Bridge::channel_names() const
 {
-    std::lock_guard          lock(channels_mutex_);
     std::vector<std::string> names;
-    names.reserve(channels_.size());
-    for (auto& [name, ch] : channels_)
-        names.push_back(name);
+    {
+        const std::lock_guard lock(channels_mutex_);
+        for (auto& entry : listed_channels())
+            names.push_back(std::move(entry.first));
+    }
     std::sort(names.begin(), names.end());
     return names;
 }
 
+std::vector<TelemetryChannelInfo> Px4Bridge::channel_infos() const
+{
+    std::vector<TelemetryChannelInfo> infos;
+    {
+        const std::lock_guard lock(channels_mutex_);
+        for (auto& [name, ch] : listed_channels())
+        {
+            TelemetryChannelInfo info;
+            info.name    = std::move(name);
+            info.message = ch->name;
+            info.msg_id  = ch->msg_id;
+            info.sysid   = ch->sysid;
+            info.compid  = ch->compid;
+            info.rate_hz = ch->rate_hz.load(std::memory_order_relaxed);
+            info.count   = ch->sequence();
+            infos.push_back(std::move(info));
+        }
+    }
+    std::sort(infos.begin(),
+              infos.end(),
+              [](const TelemetryChannelInfo& a, const TelemetryChannelInfo& b) {
+                  return std::tie(a.sysid, a.compid, a.message)
+                         < std::tie(b.sysid, b.compid, b.message);
+              });
+    return infos;
+}
+
 std::vector<TelemetryMessage> Px4Bridge::channel_snapshot(const std::string& name) const
 {
-    std::lock_guard lock(channels_mutex_);
-    auto            it = channels_.find(name);
-    if (it == channels_.end())
-        return {};
-    return it->second->snapshot();
+    const std::lock_guard   lock(channels_mutex_);
+    const TelemetryChannel* ch = find_channel(name);
+    return ch ? ch->snapshot() : std::vector<TelemetryMessage>{};
 }
 
 size_t Px4Bridge::channel_read_since(const std::string&             name,
@@ -412,23 +400,33 @@ size_t Px4Bridge::channel_read_since(const std::string&             name,
 {
     const TelemetryChannel* ch = nullptr;
     {
-        std::lock_guard lock(channels_mutex_);
-        auto            it = channels_.find(name);
-        if (it == channels_.end())
-            return 0;
-        // Channels are never erased, so the pointer outlives the lock.
-        ch = it->second.get();
+        const std::lock_guard lock(channels_mutex_);
+        ch = find_channel(name);
     }
-    return ch->read_since(cursor, out);
+    // Channels are never erased, so the pointer outlives the lock.
+    if (!ch)
+        return 0;
+
+    const uint64_t owner = static_cast<uint64_t>(ch->uid) << CURSOR_COUNT_BITS;
+    uint64_t       count = cursor & CURSOR_COUNT_MASK;
+    if (cursor != 0 && (cursor & ~CURSOR_COUNT_MASK) != owner)
+    {
+        // The name means another source now.  Its history lies in the past of
+        // what the reader already has, so only its new messages are delivered.
+        count = ch->sequence();
+    }
+    const size_t added = ch->read_since(count, out);
+    cursor             = owner | count;
+    return added;
 }
 
 std::optional<TelemetryMessage> Px4Bridge::channel_latest(const std::string& name) const
 {
-    std::lock_guard lock(channels_mutex_);
-    auto            it = channels_.find(name);
-    if (it == channels_.end())
+    const std::lock_guard   lock(channels_mutex_);
+    const TelemetryChannel* ch = find_channel(name);
+    if (!ch)
         return std::nullopt;
-    auto msg = it->second->latest();
+    auto msg = ch->latest();
     if (msg.name.empty())
         return std::nullopt;
     return msg;
@@ -440,28 +438,164 @@ std::optional<TelemetryMessage> Px4Bridge::channel_latest(const std::string& nam
 
 void Px4Bridge::receive_thread_func()
 {
-    // Socket is open and bound: listening, but no valid frame seen yet.
-    if (!stop_requested_.load(std::memory_order_relaxed))
-        begin_listening();
+    using Clock        = std::chrono::steady_clock;
+    auto seconds_since = [](Clock::time_point t)
+    { return std::chrono::duration<double>(Clock::now() - t).count(); };
 
-    uint8_t recv_buf[2048];
+    bool              is_open = endpoint_.type == MavlinkLinkType::UdpListen;   // by start()
+    Clock::time_point last_data;
+    uint8_t           buf[4096];
+
+    if (is_open)
+        begin_listening();
 
     while (!stop_requested_.load(std::memory_order_relaxed))
     {
-        int n = static_cast<int>(::recvfrom(socket_fd_,
-                                            reinterpret_cast<char*>(recv_buf),
-                                            sizeof(recv_buf),
-                                            0,
-                                            nullptr,
-                                            nullptr));
+        std::string error;
+        if (!is_open)
+        {
+            is_open = transport_->open(stop_requested_, error);
+            if (!is_open)
+            {
+                if (stop_requested_.load(std::memory_order_relaxed))
+                    break;
+                set_error(std::move(error));
+                const auto failed = Clock::now();
+                while (seconds_since(failed) < RETRY_S
+                       && !stop_requested_.load(std::memory_order_relaxed))
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(READ_TIMEOUT_MS));
+                    tick();
+                }
+                continue;
+            }
+            set_error({});
+            stream_.clear();
+            last_heartbeat_s_ = -1e9;
+            begin_listening();
+        }
 
+        const int n = transport_->read(buf, sizeof(buf), READ_TIMEOUT_MS, error);
+        if (n < 0)
+        {
+            transport_->close();
+            is_open = false;
+            set_error(std::move(error));
+            set_state(BridgeState::Connecting);
+            continue;
+        }
         if (n > 0)
-            process_datagram(recv_buf, static_cast<size_t>(n));
+        {
+            last_data           = Clock::now();
+            const size_t frames = transport_->is_stream()
+                                      ? process_stream(buf, static_cast<size_t>(n))
+                                      : process_datagram(buf, static_cast<size_t>(n));
+            if (frames > 0)
+                transport_->accept_sender();
+        }
+        else if (!stream_.empty() && seconds_since(last_data) > STREAM_GAP_S)
+        {
+            const std::vector<uint8_t> rest = std::move(stream_);
+            stream_.clear();
+            process_datagram(rest.data(), rest.size());
+        }
+
+        send_pending(now_s());
 
         // Also runs when nothing arrived, so the rate decays to 0 and the
         // link-lost timeout fires.
         tick();
     }
+
+    transport_->close();
+}
+
+// ---------------------------------------------------------------------------
+// Sending
+// ---------------------------------------------------------------------------
+
+void Px4Bridge::send_pending(double now)
+{
+    if (send_heartbeat() && now - last_heartbeat_s_ >= HEARTBEAT_PERIOD_S)
+    {
+        const auto frame = encode_gcs_heartbeat(send_seq_);
+        if (transport_->write(frame.data(), frame.size()))
+        {
+            ++send_seq_;
+            frames_sent_.fetch_add(1, std::memory_order_relaxed);
+            last_heartbeat_s_ = now;
+        }
+    }
+
+    std::vector<RateRequest> requests;
+    {
+        const std::lock_guard lock(request_mutex_);
+        requests.swap(request_queue_);
+    }
+    for (RateRequest& r : requests)
+    {
+        bool sent = false;
+        if (rate_requests_allowed())
+        {
+            int32_t interval_us = 0;
+            if (r.rate_hz < 0.0)
+                interval_us = -1;
+            else if (r.rate_hz > 0.0)
+                interval_us =
+                    static_cast<int32_t>(std::clamp(std::round(1e6 / r.rate_hz), 1.0, 2e9));
+            const auto frame =
+                encode_set_message_interval(send_seq_, r.sysid, r.compid, r.msg_id, interval_us);
+            sent = transport_->write(frame.data(), frame.size());
+        }
+        if (sent)
+        {
+            ++send_seq_;
+            frames_sent_.fetch_add(1, std::memory_order_relaxed);
+        }
+        r.state = sent ? RateRequest::State::Sent : RateRequest::State::NotSent;
+        const std::lock_guard lock(request_mutex_);
+        last_request_ = r;
+    }
+}
+
+bool Px4Bridge::request_message_rate(uint8_t sysid, uint8_t compid, uint32_t msg_id, double rate_hz)
+{
+    if (!rate_requests_allowed() || !is_connected() || !find_mav_message(msg_id)
+        || !std::isfinite(rate_hz))
+        return false;
+
+    RateRequest r;
+    r.state   = RateRequest::State::Queued;
+    r.sysid   = sysid;
+    r.compid  = compid;
+    r.msg_id  = msg_id;
+    r.rate_hz = rate_hz;
+    const std::lock_guard lock(request_mutex_);
+    request_queue_.push_back(r);
+    last_request_ = r;
+    return true;
+}
+
+RateRequest Px4Bridge::last_rate_request() const
+{
+    const std::lock_guard lock(request_mutex_);
+    return last_request_;
+}
+
+void Px4Bridge::handle_command_ack(const TelemetryMessage& msg)
+{
+    if (static_cast<int>(value_of(msg, "command", 0.0)) != MAV_CMD_SET_MESSAGE_INTERVAL)
+        return;
+    const double target = value_of(msg, "target_system", 0.0);
+    if (target != 0.0 && target != static_cast<double>(SPECTRA_MAV_SYSID))
+        return;   // the answer to another ground station
+
+    const int             result = static_cast<int>(value_of(msg, "result", 0.0));
+    const std::lock_guard lock(request_mutex_);
+    if (last_request_.state != RateRequest::State::Sent || last_request_.sysid != msg.sysid)
+        return;
+    last_request_.result = result;
+    last_request_.state = result == 0 ? RateRequest::State::Accepted : RateRequest::State::Rejected;
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +626,8 @@ void Px4Bridge::begin_session()
 {
     reset_session(session_started_);
     session_started_ = true;
+    const std::lock_guard lock(channels_mutex_);
+    ++session_;
 }
 
 // X starts near 0 (unless `keep_origin`) and loss counting starts afresh.
@@ -504,6 +640,7 @@ void Px4Bridge::reset_session(bool keep_origin)
     rate_prev_total_ = total_msg_count_.load(std::memory_order_relaxed);
     sources_.clear();
     anchors_.clear();
+    anchor_of_.clear();
     packets_lost_.store(0, std::memory_order_relaxed);
     frames_received_.store(0, std::memory_order_relaxed);
     msg_rate_.store(0.0, std::memory_order_relaxed);
@@ -549,17 +686,32 @@ void Px4Bridge::tick()
         std::lock_guard lock(channels_mutex_);
         for (auto& entry : channels_)
         {
-            TelemetryChannel& ch   = *entry.second;
-            const uint64_t    seq  = ch.sequence();
-            const double      rate = static_cast<double>(seq - ch.rate_prev_count) / dt;
-            ch.rate_prev_count     = seq;
-            const double want      = std::ceil(rate * window);
+            TelemetryChannel& ch  = *entry.second;
+            const uint64_t    seq = ch.sequence();
+
+            // The ring must hold the last second's rate for the whole window.
+            // A channel's first second counts from 0.
+            auto&        samples = ch.rate_samples;
+            const size_t held    = ch.rate_sample_count;
+            const double rate =
+                static_cast<double>(seq - (held > 0 ? samples[held - 1].count : 0)) / dt;
+            const double want = std::ceil(rate * window);
             const size_t cap =
                 static_cast<size_t>(std::clamp(want,
                                                static_cast<double>(kMinChannelCapacity),
                                                static_cast<double>(kMaxChannelCapacity)));
             if (cap > ch.capacity)   // grow only: a rate dip must not drop history
                 ch.set_capacity(cap);
+
+            // The shown rate is averaged over the samples kept, so that a message
+            // sent once per second does not flicker between 0, 1 and 2 Hz.
+            const auto [t0, n0] = held > 0 ? samples[0] : TelemetryChannel::RateSample{now - dt, 0};
+            ch.rate_hz.store(static_cast<double>(seq - n0) / (now - t0), std::memory_order_relaxed);
+            if (held == samples.size())
+                std::move(samples.begin() + 1, samples.end(), samples.begin());
+            else
+                ++ch.rate_sample_count;
+            samples[ch.rate_sample_count - 1] = {now, seq};
         }
     }
 
@@ -568,11 +720,19 @@ void Px4Bridge::tick()
         && now - last_frame_s_.load(std::memory_order_relaxed) >= kLinkTimeoutS)
     {
         msg_rate_.store(0.0, std::memory_order_relaxed);
+        {
+            const std::lock_guard lock(channels_mutex_);
+            for (auto& entry : channels_)
+            {
+                entry.second->rate_hz.store(0.0, std::memory_order_relaxed);
+                entry.second->rate_sample_count = 0;
+            }
+        }
         set_state(BridgeState::LinkLost);
     }
 }
 
-// X of a message: its own boot time (time_boot_ms / time_usec) mapped by an
+// X of a message: its own time stamp (time_boot_ms / time_usec) mapped by an
 // offset fixed at the first message of its (sysid, compid) source, so X starts
 // near 0 and does not shift when the ring wraps.  Messages without a time
 // field use receive time since the session origin.
@@ -595,13 +755,25 @@ double Px4Bridge::map_time(const TelemetryMessage& msg, double now_rel)
             break;
         }
     }
-    if (kind == 0)
+    if (kind == 0 || src == 0.0)   // 0: the sender left the field empty
         return now_rel;
 
     // The two stamps can have different epochs, so each gets its own offset.
-    const uint32_t key = (static_cast<uint32_t>(msg.sysid) << 16)
-                         | (static_cast<uint32_t>(msg.compid) << 8) | static_cast<uint32_t>(kind);
-    auto [it, fresh] = anchors_.try_emplace(key);
+    const uint64_t shared = (static_cast<uint64_t>(msg.sysid) << 16)
+                            | (static_cast<uint64_t>(msg.compid) << 8)
+                            | static_cast<uint64_t>(kind);
+    const uint64_t own = (uint64_t{1} << 63) | channel_key(msg.sysid, msg.compid, msg.msg_id);
+    auto [choice, first_of_id] = anchor_of_.try_emplace(own, shared);
+    if (first_of_id)
+    {
+        // Some messages carry UTC in the field where the others have time since
+        // boot.  A message that would land far from now gets an offset of its own.
+        const auto it = anchors_.find(shared);
+        if (it != anchors_.end() && std::abs(src + it->second.offset - now_rel) > 60.0)
+            choice->second = own;
+    }
+
+    auto [it, fresh] = anchors_.try_emplace(choice->second);
     TimeAnchor& a    = it->second;
     // First message, or the vehicle's clock jumped back (reboot): re-anchor.
     if (fresh || src + 1.0 < a.last_src)
@@ -627,17 +799,32 @@ void Px4Bridge::track_sequence(uint8_t sysid, uint8_t compid, uint8_t seq)
 }
 
 // ---------------------------------------------------------------------------
-// process_datagram
+// Frames
 // ---------------------------------------------------------------------------
 
 size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
 {
+    size_t frames = 0;
+    scan_frames(data, n, true, frames);
+    return frames;
+}
+
+size_t Px4Bridge::process_stream(const uint8_t* data, size_t n)
+{
+    size_t frames = 0;
+    stream_.insert(stream_.end(), data, data + n);
+    const size_t done = scan_frames(stream_.data(), stream_.size(), false, frames);
+    stream_.erase(stream_.begin(), stream_.begin() + static_cast<std::ptrdiff_t>(done));
+    return frames;
+}
+
+size_t Px4Bridge::scan_frames(const uint8_t* data, size_t n, bool last, size_t& frames)
+{
     const double now    = now_s();
-    size_t       frames = 0;
     size_t       offset = 0;
     while (offset < n)
     {
-        if (data[offset] != MAVLINK_STX_V1 && data[offset] != MAVLINK_STX_V2)
+        if (data[offset] != STX_V1 && data[offset] != STX_V2)
         {
             offset++;
             continue;
@@ -647,6 +834,19 @@ size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
         MavlinkFrameStatus status   = MavlinkFrameStatus::Invalid;
         const size_t       consumed = decode_mavlink_frame(data + offset, n - offset, msg, &status);
 
+        if (status == MavlinkFrameStatus::Incomplete && !last)
+            break;   // goes on in the next piece of the stream
+        if (status == MavlinkFrameStatus::UnknownId && offset + consumed < n)
+        {
+            // Nothing proves such a frame, so something must confirm it: another
+            // one right behind it.
+            const uint8_t next = data[offset + consumed];
+            if (next != STX_V1 && next != STX_V2)
+            {
+                offset++;
+                continue;
+            }
+        }
         if (consumed == 0)
         {
             if (status == MavlinkFrameStatus::BadCrc)
@@ -659,20 +859,10 @@ size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
         frames++;
 
         track_sequence(msg.sysid, msg.compid, msg.seq);
-
         if (status == MavlinkFrameStatus::UnknownId)
-        {
             unknown_messages_.fetch_add(1, std::memory_order_relaxed);
-            continue;
-        }
-
-        const double now_rel = now - origin_s_;
-        msg.timestamp_us     = static_cast<uint64_t>(now * 1e6);
-        msg.time_s           = map_time(msg, now_rel);
-
-        auto& ch = get_channel(msg.name);
-        ch.push(std::move(msg));
-        total_msg_count_.fetch_add(1, std::memory_order_relaxed);
+        else
+            handle_message(std::move(msg), now);
     }
 
     if (frames > 0)
@@ -682,310 +872,53 @@ size_t Px4Bridge::process_datagram(const uint8_t* data, size_t n)
         if (st == BridgeState::Listening || st == BridgeState::LinkLost)
             set_state(BridgeState::Receiving);
     }
-    return frames;
+    return offset;
 }
 
-// ---------------------------------------------------------------------------
-// MAVLink CRC (X.25) and CRC_EXTRA
-// ---------------------------------------------------------------------------
-
-static uint16_t x25_accumulate(uint8_t b, uint16_t crc)
+void Px4Bridge::handle_message(TelemetryMessage msg, double now)
 {
-    uint8_t tmp = static_cast<uint8_t>(b ^ static_cast<uint8_t>(crc & 0xFF));
-    tmp         = static_cast<uint8_t>(tmp ^ (tmp << 4));
-    return static_cast<uint16_t>((crc >> 8) ^ (static_cast<uint16_t>(tmp) << 8)
-                                 ^ (static_cast<uint16_t>(tmp) << 3) ^ (tmp >> 4));
+    msg.timestamp_us = static_cast<uint64_t>(now * 1e6);
+    msg.time_s       = map_time(msg, now - origin_s_);
+
+    if (msg.msg_id == MSG_COMMAND_ACK)
+        handle_command_ack(msg);
+
+    get_channel(msg).push(std::move(msg));
+    total_msg_count_.fetch_add(1, std::memory_order_relaxed);
 }
 
-// CRC_EXTRA per message id, computed from MAVLink message_definitions/v1.0
-// (minimal.xml, standard.xml, common.xml) using the mavgen algorithm.
-// Returns -1 for ids we do not decode.
-static int crc_extra_for(uint32_t msg_id)
+TelemetryChannel& Px4Bridge::get_channel(const TelemetryMessage& msg)
 {
-    switch (msg_id)
+    const ChannelKey      key = channel_key(msg.sysid, msg.compid, msg.msg_id);
+    const std::lock_guard lock(channels_mutex_);
+
+    auto& slot = channels_[key];
+    if (!slot)
     {
-        case MAVLINK_MSG_HEARTBEAT:
-            return 50;
-        case MAVLINK_MSG_SYS_STATUS:
-            return 124;
-        case MAVLINK_MSG_GPS_RAW_INT:
-            return 24;
-        case MAVLINK_MSG_SCALED_IMU:
-            return 170;
-        case MAVLINK_MSG_ATTITUDE:
-            return 39;
-        case MAVLINK_MSG_LOCAL_POSITION_NED:
-            return 185;
-        case MAVLINK_MSG_GLOBAL_POSITION_INT:
-            return 104;
-        case MAVLINK_MSG_SERVO_OUTPUT_RAW:
-            return 222;
-        case MAVLINK_MSG_RC_CHANNELS:
-            return 118;
-        case MAVLINK_MSG_VFR_HUD:
-            return 20;
-        case MAVLINK_MSG_HIGHRES_IMU:
-            return 93;
-        default:
-            return -1;
+        slot         = std::make_unique<TelemetryChannel>();
+        slot->name   = std::string(msg.name);
+        slot->msg_id = msg.msg_id;
+        slot->sysid  = msg.sysid;
+        slot->compid = msg.compid;
+        slot->uid    = static_cast<uint32_t>(channels_.size() - 1);
     }
-}
+    slot->session = session_;
 
-// ---------------------------------------------------------------------------
-// decode_mavlink_frame
-// ---------------------------------------------------------------------------
-
-size_t decode_mavlink_frame(const uint8_t*      data,
-                            size_t              len,
-                            TelemetryMessage&   out,
-                            MavlinkFrameStatus* status)
-{
-    MavlinkFrameStatus  dummy;
-    MavlinkFrameStatus& st = status ? *status : dummy;
-    st                     = MavlinkFrameStatus::Invalid;
-
-    if (len < 8 || (data[0] != MAVLINK_STX_V1 && data[0] != MAVLINK_STX_V2))
-        return 0;
-
-    const bool v2 = (data[0] == MAVLINK_STX_V2);
-    if (v2 && len < 12)
-        return 0;   // shorter than the smallest v2 frame
-    const uint8_t  payload_len = data[1];
-    uint32_t       msg_id      = 0;
-    const uint8_t* payload     = nullptr;
-    size_t         header_len  = 0;   // STX .. last header byte
-    size_t         frame_len   = 0;
-
-    if (v2)
-    {
-        const uint8_t incompat = data[2];
-        if (incompat & ~MAVLINK_IFLAG_SIGNED)
-            return 0;
-        header_len = 10;
-        msg_id     = static_cast<uint32_t>(data[7]) | (static_cast<uint32_t>(data[8]) << 8)
-                 | (static_cast<uint32_t>(data[9]) << 16);
-        frame_len = 12u + payload_len + ((incompat & MAVLINK_IFLAG_SIGNED) ? 13u : 0u);
-    }
-    else
-    {
-        header_len = 6;
-        msg_id     = data[5];
-        frame_len  = 8u + payload_len;
-    }
-    payload = data + header_len;
-
-    // Sequence, system and component ids sit right before the message id.
-    const uint8_t seq    = data[v2 ? 4 : 2];
-    const uint8_t sysid  = data[v2 ? 5 : 3];
-    const uint8_t compid = data[v2 ? 6 : 4];
-
-    if (frame_len > len)
-        return 0;
-
-    const int crc_extra = crc_extra_for(msg_id);
-    if (crc_extra < 0)
-    {
-        // Structurally complete frame of an id we do not decode: its CRC
-        // cannot be verified. Consume it so its payload is not rescanned.
-        st         = MavlinkFrameStatus::UnknownId;
-        out.msg_id = msg_id;
-        out.seq    = seq;
-        out.sysid  = sysid;
-        out.compid = compid;
-        return frame_len;
-    }
-
-    // X.25 over everything after STX up to the end of the payload, then CRC_EXTRA.
-    uint16_t crc = 0xFFFF;
-    for (size_t i = 1; i < header_len + payload_len; ++i)
-        crc = x25_accumulate(data[i], crc);
-    crc = x25_accumulate(static_cast<uint8_t>(crc_extra), crc);
-
-    const uint8_t* crc_bytes = data + header_len + payload_len;
-    if (crc != (static_cast<uint16_t>(crc_bytes[0]) | (static_cast<uint16_t>(crc_bytes[1]) << 8)))
-    {
-        st = MavlinkFrameStatus::BadCrc;
-        return 0;
-    }
-
-    // MAVLink 2 senders strip trailing zero bytes: decode from a zero-extended copy.
-    uint8_t buf[255] = {};
-    std::memcpy(buf, payload, payload_len);
-    const uint8_t* p = buf;
-
-    out.msg_id = msg_id;
-    out.seq    = seq;
-    out.sysid  = sysid;
-    out.compid = compid;
-    out.timestamp_us =
-        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                  std::chrono::steady_clock::now().time_since_epoch())
-                                  .count());
-
-    switch (msg_id)
-    {
-        case MAVLINK_MSG_HEARTBEAT:
-            out.name = "HEARTBEAT";
-            out.fields.push_back({"custom_mode", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"type", static_cast<double>(p[4])});
-            out.fields.push_back({"autopilot", static_cast<double>(p[5])});
-            out.fields.push_back({"base_mode", static_cast<double>(p[6])});
-            out.fields.push_back({"system_status", static_cast<double>(p[7])});
-            out.fields.push_back({"mavlink_version", static_cast<double>(p[8])});
-            break;
-
-        case MAVLINK_MSG_ATTITUDE:
-            out.name = "ATTITUDE";
-            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"roll", static_cast<double>(read_f32_le(p + 4))});
-            out.fields.push_back({"pitch", static_cast<double>(read_f32_le(p + 8))});
-            out.fields.push_back({"yaw", static_cast<double>(read_f32_le(p + 12))});
-            out.fields.push_back({"rollspeed", static_cast<double>(read_f32_le(p + 16))});
-            out.fields.push_back({"pitchspeed", static_cast<double>(read_f32_le(p + 20))});
-            out.fields.push_back({"yawspeed", static_cast<double>(read_f32_le(p + 24))});
-            break;
-
-        case MAVLINK_MSG_LOCAL_POSITION_NED:
-            out.name = "LOCAL_POSITION_NED";
-            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"x", static_cast<double>(read_f32_le(p + 4))});
-            out.fields.push_back({"y", static_cast<double>(read_f32_le(p + 8))});
-            out.fields.push_back({"z", static_cast<double>(read_f32_le(p + 12))});
-            out.fields.push_back({"vx", static_cast<double>(read_f32_le(p + 16))});
-            out.fields.push_back({"vy", static_cast<double>(read_f32_le(p + 20))});
-            out.fields.push_back({"vz", static_cast<double>(read_f32_le(p + 24))});
-            break;
-
-        case MAVLINK_MSG_GLOBAL_POSITION_INT:
-            out.name = "GLOBAL_POSITION_INT";
-            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 4)) * 1e-7});
-            out.fields.push_back({"lon", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
-            out.fields.push_back({"alt", static_cast<double>(read_i32_le(p + 12)) * 1e-3});
-            out.fields.push_back({"relative_alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
-            out.fields.push_back({"vx", static_cast<double>(read_i16_le(p + 20)) * 0.01});
-            out.fields.push_back({"vy", static_cast<double>(read_i16_le(p + 22)) * 0.01});
-            out.fields.push_back({"vz", static_cast<double>(read_i16_le(p + 24)) * 0.01});
-            out.fields.push_back({"hdg", static_cast<double>(read_u16_le(p + 26)) * 0.01});
-            break;
-
-        case MAVLINK_MSG_GPS_RAW_INT:
-            out.name = "GPS_RAW_INT";
-            out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(p))});
-            out.fields.push_back({"lat", static_cast<double>(read_i32_le(p + 8)) * 1e-7});
-            out.fields.push_back({"lon", static_cast<double>(read_i32_le(p + 12)) * 1e-7});
-            out.fields.push_back({"alt", static_cast<double>(read_i32_le(p + 16)) * 1e-3});
-            out.fields.push_back({"eph", static_cast<double>(read_u16_le(p + 20))});
-            out.fields.push_back({"epv", static_cast<double>(read_u16_le(p + 22))});
-            out.fields.push_back({"vel", static_cast<double>(read_u16_le(p + 24))});
-            out.fields.push_back({"cog", static_cast<double>(read_u16_le(p + 26))});
-            out.fields.push_back({"fix_type", static_cast<double>(p[28])});
-            out.fields.push_back({"satellites_visible", static_cast<double>(p[29])});
-            break;
-
-        case MAVLINK_MSG_HIGHRES_IMU:
-            out.name = "HIGHRES_IMU";
-            out.fields.push_back({"time_usec", static_cast<double>(read_u64_le(p))});
-            out.fields.push_back({"xacc", static_cast<double>(read_f32_le(p + 8))});
-            out.fields.push_back({"yacc", static_cast<double>(read_f32_le(p + 12))});
-            out.fields.push_back({"zacc", static_cast<double>(read_f32_le(p + 16))});
-            out.fields.push_back({"xgyro", static_cast<double>(read_f32_le(p + 20))});
-            out.fields.push_back({"ygyro", static_cast<double>(read_f32_le(p + 24))});
-            out.fields.push_back({"zgyro", static_cast<double>(read_f32_le(p + 28))});
-            out.fields.push_back({"xmag", static_cast<double>(read_f32_le(p + 32))});
-            out.fields.push_back({"ymag", static_cast<double>(read_f32_le(p + 36))});
-            out.fields.push_back({"zmag", static_cast<double>(read_f32_le(p + 40))});
-            out.fields.push_back({"abs_pressure", static_cast<double>(read_f32_le(p + 44))});
-            out.fields.push_back({"diff_pressure", static_cast<double>(read_f32_le(p + 48))});
-            out.fields.push_back({"pressure_alt", static_cast<double>(read_f32_le(p + 52))});
-            out.fields.push_back({"temperature", static_cast<double>(read_f32_le(p + 56))});
-            break;
-
-        case MAVLINK_MSG_VFR_HUD:
-            out.name = "VFR_HUD";
-            out.fields.push_back({"airspeed", static_cast<double>(read_f32_le(p))});
-            out.fields.push_back({"groundspeed", static_cast<double>(read_f32_le(p + 4))});
-            out.fields.push_back({"alt", static_cast<double>(read_f32_le(p + 8))});
-            out.fields.push_back({"climb", static_cast<double>(read_f32_le(p + 12))});
-            out.fields.push_back({"heading", static_cast<double>(read_i16_le(p + 16))});
-            out.fields.push_back({"throttle", static_cast<double>(read_u16_le(p + 18))});
-            break;
-
-        case MAVLINK_MSG_SYS_STATUS:
-            out.name = "SYS_STATUS";
-            // Wire order is by descending field size: load @12, voltage @14,
-            // current @16, battery_remaining (int8) @30.
-            out.fields.push_back({"load", static_cast<double>(read_u16_le(p + 12))});
-            out.fields.push_back(
-                {"voltage_battery", static_cast<double>(read_u16_le(p + 14)) * 0.001});
-            out.fields.push_back(
-                {"current_battery", static_cast<double>(read_i16_le(p + 16)) * 0.01});
-            out.fields.push_back(
-                {"battery_remaining", static_cast<double>(static_cast<int8_t>(p[30]))});
-            break;
-
-        case MAVLINK_MSG_SCALED_IMU:
-            out.name = "SCALED_IMU";
-            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"xacc", static_cast<double>(read_i16_le(p + 4)) * 0.001});
-            out.fields.push_back({"yacc", static_cast<double>(read_i16_le(p + 6)) * 0.001});
-            out.fields.push_back({"zacc", static_cast<double>(read_i16_le(p + 8)) * 0.001});
-            out.fields.push_back({"xgyro", static_cast<double>(read_i16_le(p + 10)) * 0.001});
-            out.fields.push_back({"ygyro", static_cast<double>(read_i16_le(p + 12)) * 0.001});
-            out.fields.push_back({"zgyro", static_cast<double>(read_i16_le(p + 14)) * 0.001});
-            out.fields.push_back({"xmag", static_cast<double>(read_i16_le(p + 16)) * 0.001});
-            out.fields.push_back({"ymag", static_cast<double>(read_i16_le(p + 18)) * 0.001});
-            out.fields.push_back({"zmag", static_cast<double>(read_i16_le(p + 20)) * 0.001});
-            break;
-
-        case MAVLINK_MSG_RC_CHANNELS:
-            out.name = "RC_CHANNELS";
-            out.fields.push_back({"time_boot_ms", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"chancount", static_cast<double>(p[40])});
-            out.fields.push_back({"rssi", static_cast<double>(p[41])});
-            for (int i = 0; i < 18; ++i)
-            {
-                out.fields.push_back({"chan" + std::to_string(i + 1) + "_raw",
-                                      static_cast<double>(read_u16_le(p + 4 + i * 2))});
-            }
-            break;
-
-        case MAVLINK_MSG_SERVO_OUTPUT_RAW:
-            out.name = "SERVO_OUTPUT_RAW";
-            out.fields.push_back({"time_usec", static_cast<double>(read_u32_le(p))});
-            out.fields.push_back({"port", static_cast<double>(p[20])});
-            for (int i = 0; i < 8; ++i)
-            {
-                out.fields.push_back({"servo" + std::to_string(i + 1) + "_raw",
-                                      static_cast<double>(read_u16_le(p + 4 + i * 2))});
-            }
-            break;
-
-        default:
-            // Unreachable: ids without a CRC_EXTRA are rejected above.
-            break;
-    }
-
-    st = MavlinkFrameStatus::Ok;
-    return frame_len;
-}
-
-// ---------------------------------------------------------------------------
-// get_channel
-// ---------------------------------------------------------------------------
-
-TelemetryChannel& Px4Bridge::get_channel(const std::string& name)
-{
-    std::lock_guard lock(channels_mutex_);
-    auto            it = channels_.find(name);
-    if (it != channels_.end())
-        return *it->second;
-
-    auto ch         = std::make_unique<TelemetryChannel>();
-    ch->name        = name;
-    auto& ref       = *ch;
-    channels_[name] = std::move(ch);
-    return ref;
+    // The plain name: whoever sends the message first.  Autopilots go before
+    // other components, so that a ground station's or a companion computer's
+    // heartbeat does not take the vehicle's place, and after a reconnect the
+    // source the name had before gets it back when it is there.
+    auto [it, first] = plain_names_.try_emplace(msg.msg_id);
+    PlainName& plain = it->second;
+    if (first)
+        plain.home = key;
+    const auto compid_of = [](ChannelKey k) { return static_cast<uint8_t>(k >> 32); };
+    if (msg.compid == 1 && compid_of(plain.home) != 1)
+        plain.home = key;
+    if (first || plain.session != session_ || key == plain.home)
+        plain.current = key;
+    plain.session = session_;
+    return *slot;
 }
 
 // ---------------------------------------------------------------------------
@@ -997,6 +930,18 @@ void Px4Bridge::set_state(BridgeState s)
     state_.store(s, std::memory_order_release);
     if (state_cb_)
         state_cb_(s);
+}
+
+void Px4Bridge::set_error(std::string text)
+{
+    const std::lock_guard lock(error_mutex_);
+    last_error_ = std::move(text);
+}
+
+std::string Px4Bridge::last_error() const
+{
+    const std::lock_guard lock(error_mutex_);
+    return last_error_;
 }
 
 }   // namespace spectra::adapters::px4

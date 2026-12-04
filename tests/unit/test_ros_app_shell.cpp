@@ -12,6 +12,7 @@
 // RosAppShell::init() / shutdown() / poll() are NOT called here (they need
 // a live ROS2 context). Those are covered by the manual integration checklist.
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -21,21 +22,21 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/float64.hpp>
 
 #ifdef SPECTRA_ROS2_BAG
-    #include <chrono>
     #include <cstring>
-    #include <thread>
 
-    #include <rclcpp/rclcpp.hpp>
     #include <rosbag2_cpp/writer.hpp>
     #include <rosbag2_storage/serialized_bag_message.hpp>
     #include <rosbag2_storage/storage_options.hpp>
     #include <rosbag2_storage/topic_metadata.hpp>
-    #include <std_msgs/msg/float64.hpp>
 
     #include "bag_message_compat.hpp"
 #endif
@@ -923,11 +924,84 @@ TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
     TopicInfo info;
     info.name  = "/wo09_pending";
     info.types = {"std_msgs/msg/Float64"};
-    shell.pending_monitor_subs_.emplace_back(info, true);
-    shell.drain_pending_monitor_subs();
+    shell.pending_topic_events_.emplace_back(info, true);
+    shell.drain_pending_topic_events();
 
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     EXPECT_EQ(shell.active_plot_count(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Suite: topics are subscribed only while something uses them
+// ---------------------------------------------------------------------------
+
+TEST(RosAppShell, TopicMonitorSubscribesOnlyTheRowsOnScreen)
+{
+    RosAppShell shell(make_cfg("spectra_ros_monitors"));
+    init_shell_subplot_state(shell);
+    shell.discovery_   = std::make_unique<TopicDiscovery>(shell.bridge_->node());
+    shell.topic_list_  = std::make_unique<TopicListPanel>();
+    shell.topic_stats_ = std::make_unique<TopicStatsOverlay>();
+    shell.wire_topic_statistics();
+    ASSERT_TRUE(shell.bridge_->start_spin());
+
+    auto talker = rclcpp::Node::make_shared("spectra_ros_monitors_talker");
+    auto temp   = talker->create_publisher<std_msgs::msg::Float64>("/mon/temp", 10);
+    auto hidden = talker->create_publisher<std_msgs::msg::Float64>("/mon/hidden", 10);
+    auto image  = talker->create_publisher<sensor_msgs::msg::Image>("/mon/image", 10);
+
+    const std::vector<MonitoredTopic> rows{{"/mon/temp", "std_msgs/msg/Float64"},
+                                           {"/mon/image", "sensor_msgs/msg/Image"}};
+    double                            now  = 10.0;
+    const auto                        show = [&](double seconds, std::vector<MonitoredTopic> r)
+    {
+        for (const double end = now + seconds; now < end; now += 0.05)
+        {
+            shell.topic_list_->shown_topics_ = r;
+            shell.update_topic_monitors(now);
+        }
+    };
+    const auto subscribers = [&](const auto& pub, size_t want)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (pub->get_subscription_count() != want && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return pub->get_subscription_count() == want;
+    };
+
+    show(1.0, rows);
+    EXPECT_TRUE(subscribers(temp, 1));
+    EXPECT_TRUE(subscribers(hidden, 0));
+    EXPECT_TRUE(subscribers(image, 0));
+    EXPECT_EQ(shell.topic_rate_state("/mon/temp", rows[0].type), TopicRateState::Measured);
+    EXPECT_EQ(shell.topic_rate_state("/mon/hidden", rows[0].type), TopicRateState::NotMeasured);
+    EXPECT_EQ(shell.topic_rate_state("/mon/image", rows[1].type), TopicRateState::LargeType);
+
+    // Plotting the topic uses the same subscription, and a message counts once.
+    ASSERT_TRUE(shell.subplot_mgr_->add_plot(1, "/mon/temp", "data", rows[0].type).valid());
+    EXPECT_EQ(shell.bridge_->hub()->subscription_count(), 1u);
+    temp->publish(std_msgs::msg::Float64{});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (shell.total_messages() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(shell.total_messages(), 1u);
+    EXPECT_EQ(shell.topic_list_->stats_for("/mon/temp").total_messages, 1u);
+
+    // A large topic is measured once the user asks for it.
+    shell.monitor_policy_.set_requested("/mon/image", true);
+    show(1.0, rows);
+    EXPECT_TRUE(subscribers(image, 1));
+
+    // Off screen: the monitors go after the grace period, the plot keeps its topic.
+    show(4.0, {});
+    EXPECT_TRUE(subscribers(image, 0));
+    EXPECT_TRUE(shell.topic_monitors_.empty());
+    EXPECT_EQ(shell.bridge_->hub()->subscription_count(), 1u);
+    shell.subplot_mgr_->remove_plot(1);
+    EXPECT_TRUE(subscribers(temp, 0));
+
+    shell.shutdown();
 }
 
 // ---------------------------------------------------------------------------
@@ -1564,8 +1638,8 @@ TEST_F(RosSessionAutosaveTest, UnknownTypePlotKeepsItsStyleUntilItResolves)
     TopicInfo info;
     info.name  = "/wo25_pending";
     info.types = {"geometry_msgs/msg/Twist"};
-    shell.pending_monitor_subs_.emplace_back(info, true);
-    shell.drain_pending_monitor_subs();
+    shell.pending_topic_events_.emplace_back(info, true);
+    shell.drain_pending_topic_events();
 
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     const auto* slot = shell.subplot_mgr_->slot_entry_pub(1);

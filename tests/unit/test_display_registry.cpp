@@ -7,11 +7,17 @@
 #include "display/image_display.hpp"
 #include "display/laserscan_display.hpp"
 #include "display/marker_display.hpp"
+#include "display/odometry_display.hpp"
 #include "display/path_display.hpp"
 #include "display/pointcloud_display.hpp"
+#include "display/polygon_display.hpp"
+#include "display/pose_array_display.hpp"
+#include "display/pose_covariance_display.hpp"
 #include "display/pose_display.hpp"
+#include "display/range_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
+#include "display/vector_display.hpp"
 #include "scene/scene_manager.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -163,6 +169,35 @@ TEST(DisplayRegistry, AllNineDisplaysRegisterable)
     EXPECT_TRUE(registry.register_display<PoseDisplay>());
     EXPECT_TRUE(registry.register_display<RobotModelDisplay>());
     EXPECT_EQ(registry.list_types().size(), 9u);
+}
+
+TEST(DisplayRegistry, GeometryMessageDisplaysNameTheirTypes)
+{
+    DisplayRegistry registry;
+    EXPECT_TRUE(registry.register_display<OdometryDisplay>());
+    EXPECT_TRUE(registry.register_display<PoseArrayDisplay>());
+    EXPECT_TRUE(registry.register_display<PoseCovarianceDisplay>());
+    EXPECT_TRUE(registry.register_display<PolygonDisplay>());
+    EXPECT_TRUE(registry.register_display<TwistDisplay>());
+    EXPECT_TRUE(registry.register_display<WrenchDisplay>());
+    EXPECT_TRUE(registry.register_display<RangeDisplay>());
+
+    const std::pair<const char*, const char*> expected[]{
+        {"odometry", "nav_msgs/msg/Odometry"},
+        {"pose_array", "geometry_msgs/msg/PoseArray"},
+        {"pose_covariance", "geometry_msgs/msg/PoseWithCovarianceStamped"},
+        {"polygon", "geometry_msgs/msg/PolygonStamped"},
+        {"twist", "geometry_msgs/msg/TwistStamped"},
+        {"wrench", "geometry_msgs/msg/WrenchStamped"},
+        {"range", "sensor_msgs/msg/Range"},
+    };
+    for (const auto& [id, type] : expected)
+    {
+        const auto display = registry.create(id);
+        ASSERT_NE(display, nullptr) << id;
+        EXPECT_EQ(display->compatible_message_types(), std::vector<std::string>{type});
+        EXPECT_TRUE(display->topic().empty());   // the panel picks the first match
+    }
 }
 
 TEST(DisplayRegistry, CreatedDisplayHasCorrectMetadata)

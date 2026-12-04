@@ -88,8 +88,8 @@ TEST(LaserScanDisplay, KeepsTrailAndResolvesFrame)
     EXPECT_EQ(scene.entities().front().type, "laserscan");
     EXPECT_NEAR(scene.entities().front().transform.translation.x, 4.5, 1e-6);
     ASSERT_TRUE(scene.entities().front().point_set.has_value());
-    ASSERT_EQ(scene.entities().front().point_set->points.size(), 2u);
-    EXPECT_NEAR(scene.entities().front().point_set->points.front().position.x, 0.5, 1e-6);
+    ASSERT_EQ(scene.entities().front().point_set->data->points.size(), 2u);
+    EXPECT_NEAR(scene.entities().front().point_set->data->points.front().x, 0.5, 1e-6);
 }
 
 // --- Phase 6 expanded coverage ---

@@ -1,11 +1,12 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <string>
-#include <unordered_map>
 
 #include "render/backend.hpp"
+#include "scene/scene_draw_list.hpp"
+#include "scene/scene_gpu_cache.hpp"
 
 namespace spectra
 {
@@ -19,92 +20,102 @@ namespace spectra::adapters::ros2
 
 class SceneManager;
 
-/// GPU scene renderer — dispatches SceneManager entities through Vulkan
-/// pipelines (Marker3D, Grid3D, Arrow3D, Line3D).
-///
-/// Owns cached GPU buffers for primitive meshes (cube, sphere, cylinder,
-/// arrow, cone) and grid geometry.  Call render() between
-/// Renderer::begin_render_pass() and Renderer::end_render_pass().
+// Draws the SceneManager's entities with the backend's scene pipelines
+// (Marker3D, PointCloud, SceneLine3D, Image3D).
+//
+// All draws of a frame share one frame UBO: transforms travel in push constants
+// or in instance data.  Geometry is uploaded through a SceneBufferCache, so an
+// unchanged point cloud costs a draw call and nothing else.
 class SceneRenderer
 {
    public:
-    /// Render all entities in \p scene using the given camera and viewport.
-    /// \p renderer provides the backend for pipeline and buffer operations.
-    /// \p background_rgba fills the viewport first (skipped when alpha is 0).
+    // Frames without render() after which the GPU buffers are freed.
+    static constexpr uint32_t kIdleFramesBeforeRelease = 120;
+
+    // Draws the scene and its labels.  Call inside the render pass.
+    // `background_rgba` fills the viewport first (skipped when alpha is 0).
+    // `images` provides the textures of image entities.
     void render(Renderer&                   renderer,
                 SceneManager&               scene,
                 const Camera&               camera,
                 const Rect&                 viewport,
-                const std::array<float, 4>& background_rgba);
+                const std::array<float, 4>& background_rgba,
+                SceneImageStore&            images);
+
+    // The part of render() without labels.  Calls images.sync().
+    void render_geometry(Backend&                    backend,
+                         const SceneManager&         scene,
+                         const Camera&               camera,
+                         const Rect&                 viewport,
+                         const std::array<float, 4>& background_rgba,
+                         SceneImageStore&            images);
+
+    // Call instead of render() in frames that do not show the scene.
+    void idle(Backend& backend);
+
+    const SceneBufferCache& buffers() const { return buffers_; }
 
    private:
     void ensure_pipelines(Backend& backend);
     void render_background(Backend&                    backend,
                            const Rect&                 viewport,
                            const std::array<float, 4>& background_rgba);
+    void upload_packed(Backend& backend);
+    void draw(Backend& backend, const SceneDraw& draw, bool transparent, SceneImageStore& images);
 
-    struct GpuData
+    struct BuiltinRange
     {
-        bool initialized{false};
-
-        BufferHandle cube_vbo;
-        BufferHandle cube_ibo;
-        uint32_t     cube_index_count{0};
-
-        BufferHandle sphere_vbo;
-        BufferHandle sphere_ibo;
-        uint32_t     sphere_index_count{0};
-
-        BufferHandle cylinder_vbo;
-        BufferHandle cylinder_ibo;
-        uint32_t     cylinder_index_count{0};
-
-        BufferHandle arrow_vbo;
-        BufferHandle arrow_ibo;
-        uint32_t     arrow_index_count{0};
-
-        BufferHandle cone_vbo;
-        BufferHandle cone_ibo;
-        uint32_t     cone_index_count{0};
-
-        BufferHandle grid_vbo;
-        size_t       grid_capacity{0};
-        uint32_t     grid_vertex_count{0};
-        float        grid_cell_size{0.0f};
-        int          grid_cell_count{0};
-        std::string  grid_plane;
-
-        BufferHandle point_ssbo;
-        size_t       point_capacity{0};
-
-        BufferHandle line_ssbo;
-        size_t       line_capacity{0};
-
-        BufferHandle image_quad_vbo;
-
-        BufferHandle background_vbo;
+        uint32_t first_index{0};
+        uint32_t index_count{0};
+        int32_t  vertex_offset{0};
     };
 
-    GpuData gpu_;
-
-    PipelineHandle grid3d_pipeline_;
-    PipelineHandle marker3d_pipeline_;
-    PipelineHandle line3d_pipeline_;
-    PipelineHandle line3d_transparent_pipeline_;
-    PipelineHandle pointcloud_pipeline_;
-    PipelineHandle pointcloud_transparent_pipeline_;
-    PipelineHandle image3d_pipeline_;
+    PipelineHandle marker_pipeline_;
+    PipelineHandle marker_transparent_pipeline_;
+    PipelineHandle points_pipeline_;
+    PipelineHandle points_transparent_pipeline_;
+    PipelineHandle line_pipeline_;
+    PipelineHandle line_transparent_pipeline_;
+    PipelineHandle image_pipeline_;
     PipelineHandle overlay_pipeline_;
     BufferHandle   frame_ubo_;
+    BufferHandle   background_vbo_;
+    BufferHandle   image_quad_vbo_;
     bool           pipelines_ready_{false};
 
-    struct ImageTexture
+    // All built-in meshes in one vertex and one index buffer.
+    BufferHandle                                                           builtin_vbo_;
+    BufferHandle                                                           builtin_ibo_;
+    std::array<BuiltinRange, static_cast<size_t>(SceneBuiltinMesh::Count)> builtin_ranges_{};
+
+    SceneDrawList    draw_list_;
+    SceneBufferCache buffers_;
+    uint32_t         idle_frames_{0};
+
+    // Buffers of the draw list's packed arrays: rewritten every frame, so they
+    // go through the cache with the frame number as generation.
+    uint64_t     frame_{0};
+    uint64_t     packed_points_key_{next_scene_key()};
+    uint64_t     packed_instances_key_{next_scene_key()};
+    uint64_t     packed_mesh_key_{next_scene_key()};
+    BufferHandle packed_points_;
+    BufferHandle packed_instances_;
+    BufferHandle packed_vertices_;
+    BufferHandle packed_indices_;
+
+    // Bindings of the last draw, to skip redundant ones.
+    struct Bound
     {
-        TextureHandle handle;
-        uint32_t      width{0};
-        uint32_t      height{0};
+        uint64_t pipeline{0};
+        uint64_t storage{0};
+        uint64_t vertices{0};
+        uint64_t indices{0};
     };
-    std::unordered_map<uint64_t, ImageTexture> image_textures_;
+    void  bind_pipeline(Backend& backend, PipelineHandle pipeline);
+    void  bind_storage(Backend& backend, BufferHandle buffer);
+    void  bind_vertices(Backend& backend, BufferHandle buffer);
+    void  bind_indices(Backend& backend, BufferHandle buffer);
+    Bound bound_;
 };
 
 }   // namespace spectra::adapters::ros2

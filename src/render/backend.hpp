@@ -111,6 +111,10 @@ enum class PipelineType
     PointCloud_Transparent,
     // 3D textured quad (camera image billboard in scene)
     Image3D,
+    // 3D scene polylines and segment lists: {x, y, z, rgba} points in an SSBO,
+    // model matrix in the push constants (see render/scene_pipelines.hpp)
+    SceneLine3D,
+    SceneLine3D_Transparent,
     // 2D image quad in data space (ImageSeries): value texture (set 1) +
     // colormap lookup table (set 2), no vertex input
     Image2D,
@@ -237,6 +241,23 @@ class Backend
                                          const uint8_t* rgba_data) = 0;
     virtual void          destroy_texture(TextureHandle handle)    = 0;
 
+    // Replace the pixels of a texture made by create_texture() without stalling
+    // the GPU.  width and height must be the size it was created with.  Returns
+    // false when the backend cannot update in place: the caller then destroys
+    // the texture and creates a new one.
+    virtual bool update_texture(TextureHandle /*handle*/,
+                                uint32_t /*width*/,
+                                uint32_t /*height*/,
+                                const uint8_t* /*rgba_data*/)
+    {
+        return false;
+    }
+
+    // The value to hand to ImGui::Image() for a texture (an ImTextureID), or 0
+    // when the backend's textures cannot be drawn by ImGui.  Valid until the
+    // texture is destroyed.
+    virtual uint64_t imgui_texture_id(TextureHandle /*handle*/) const { return 0; }
+
     // Single-channel 32-bit float texture (one value per texel, no mipmaps),
     // read with texelFetch by the Image2D pipeline.  Destroyed with
     // destroy_texture().  Backends without float textures return an invalid
@@ -279,6 +300,18 @@ class Backend
     virtual void draw_indexed(uint32_t index_count,
                               uint32_t first_index   = 0,
                               int32_t  vertex_offset = 0)                            = 0;
+    // Draws instance_count copies of an indexed mesh.  Backends without it draw
+    // a single instance.
+    virtual void draw_indexed_instanced(uint32_t index_count,
+                                        uint32_t instance_count,
+                                        uint32_t first_index    = 0,
+                                        int32_t  vertex_offset  = 0,
+                                        uint32_t first_instance = 0)
+    {
+        (void)first_instance;
+        if (instance_count > 0)
+            draw_indexed(index_count, first_index, vertex_offset);
+    }
 
     // Readback (for offscreen/export)
     virtual bool readback_framebuffer(uint8_t* out_rgba, uint32_t width, uint32_t height) = 0;

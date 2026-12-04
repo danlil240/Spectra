@@ -41,6 +41,7 @@
 // WindowUIContext must be complete for unique_ptr destructor in WindowContext.
 // Must come after GLFW includes to avoid macro conflicts with shortcut_manager.hpp.
 #include "../../anim/frame_profiler.hpp"
+#include "../scene_pipelines.hpp"
 #include "ui/app/window_ui_context.hpp"
 
 namespace spectra
@@ -1115,35 +1116,40 @@ VkPipeline VulkanBackend::create_pipeline_for_type(PipelineType type, VkRenderPa
             cfg.vertex_attributes.push_back(
                 {2, 0, VK_FORMAT_R32_UINT, static_cast<uint32_t>(sizeof(float) * 5)});   // color
             break;
-        // ── Marker3D pipeline (instanced marker primitives for ROS displays) ──
+        // ── Scene meshes: instanced, per-instance transform and colour from an SSBO ──
         case PipelineType::Marker3D:
-            cfg.vert_spirv         = shaders::marker3d_vert;
-            cfg.vert_spirv_size    = shaders::marker3d_vert_size;
-            cfg.frag_spirv         = shaders::marker3d_frag;
-            cfg.frag_spirv_size    = shaders::marker3d_frag_size;
-            cfg.topology           = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            cfg.enable_depth_test  = true;
-            cfg.enable_depth_write = true;
-            cfg.depth_compare_op   = VK_COMPARE_OP_LESS;
-            // Same vertex layout as Mesh3D: {pos.xyz, normal.xyz}
-            cfg.vertex_bindings.push_back({0, sizeof(float) * 6, VK_VERTEX_INPUT_RATE_VERTEX});
-            cfg.vertex_attributes.push_back({0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0});
-            cfg.vertex_attributes.push_back(
-                {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(sizeof(float) * 3)});
-            break;
         case PipelineType::Marker3D_Transparent:
+        {
+            const bool transparent = type == PipelineType::Marker3D_Transparent;
             cfg.vert_spirv         = shaders::marker3d_vert;
             cfg.vert_spirv_size    = shaders::marker3d_vert_size;
             cfg.frag_spirv         = shaders::marker3d_frag;
             cfg.frag_spirv_size    = shaders::marker3d_frag_size;
             cfg.topology           = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
             cfg.enable_depth_test  = true;
-            cfg.enable_depth_write = false;
-            cfg.depth_compare_op   = VK_COMPARE_OP_LESS_OR_EQUAL;
-            cfg.vertex_bindings.push_back({0, sizeof(float) * 6, VK_VERTEX_INPUT_RATE_VERTEX});
-            cfg.vertex_attributes.push_back({0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0});
+            cfg.enable_depth_write = !transparent;
+            cfg.depth_compare_op   = transparent ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
+            cfg.vertex_bindings.push_back(
+                {0, sizeof(SceneMeshVertex), VK_VERTEX_INPUT_RATE_VERTEX});
             cfg.vertex_attributes.push_back(
-                {1, 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<uint32_t>(sizeof(float) * 3)});
+                {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SceneMeshVertex, position)});
+            cfg.vertex_attributes.push_back(
+                {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SceneMeshVertex, normal)});
+            cfg.vertex_attributes.push_back(
+                {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(SceneMeshVertex, rgba)});
+            break;
+        }
+        // ── Scene polylines and segment lists (quads expanded from an SSBO) ──
+        case PipelineType::SceneLine3D:
+        case PipelineType::SceneLine3D_Transparent:
+            cfg.vert_spirv         = shaders::scene_line3d_vert;
+            cfg.vert_spirv_size    = shaders::scene_line3d_vert_size;
+            cfg.frag_spirv         = shaders::scene_line3d_frag;
+            cfg.frag_spirv_size    = shaders::scene_line3d_frag_size;
+            cfg.topology           = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            cfg.enable_depth_test  = true;
+            cfg.enable_depth_write = type == PipelineType::SceneLine3D;
+            cfg.depth_compare_op   = VK_COMPARE_OP_LESS_OR_EQUAL;
             break;
         // ── Point cloud pipeline (per-point color from SSBO) ──
         case PipelineType::PointCloud:
@@ -1345,6 +1351,20 @@ void VulkanBackend::flush_pending_buffer_frees(bool force_all)
             }
         }
         pending_buffer_frees_.resize(write);
+    }
+
+    if (!pending_upload_frees_.empty())
+    {
+        std::erase_if(
+            pending_upload_frees_,
+            [&](DeferredUploadFree& d)
+            {
+                if (!force_all && !vk::deferred_free_is_safe(d.frame_submitted, completed_submit_))
+                    return false;
+                vkFreeCommandBuffers(ctx_.device, command_pool_, 1, &d.cmd);
+                d.staging.destroy();
+                return true;
+            });
     }
 
     if (!pending_texture_frees_.empty())

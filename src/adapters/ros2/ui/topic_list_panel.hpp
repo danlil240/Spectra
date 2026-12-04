@@ -13,9 +13,13 @@
 //   - Search / filter bar (filters by topic name substring)
 //   - Expandable field tree built from the message type's schema (table rows
 //     and compact cards); no message has to arrive first
-//   - Status dot: green (active, seen msg in last 2 s), gray (stale/no msg)
+//   - Status dot: green (active, seen msg in last 2 s), gray (stale/no msg),
+//     hollow (not measured)
 //   - notify_message() must be called by the subscriber layer each time a
 //     message arrives on a topic so that Hz/BW statistics are maintained
+//   - take_shown_topics() tells which rows are on screen, so that only those
+//     have to be subscribed; a topic that is not measured says so instead of
+//     showing a rate of zero
 //
 // Thread-safety:
 //   notify_message() is safe to call from the ROS2 executor thread.
@@ -42,10 +46,12 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "message_introspector.hpp"
 #include "topic_discovery.hpp"
+#include "topic_monitor_policy.hpp"
 #include "ui/field_drag_drop.hpp"
 #include "ui/topic_table_columns.hpp"
 
@@ -149,6 +155,28 @@ class TopicListPanel
     // Notify the panel that a message arrived on `topic_name` with the given
     // serialised byte length.  Thread-safe — safe to call from executor thread.
     void notify_message(const std::string& topic_name, size_t bytes);
+
+    // ---------- measured topics (render thread) ------------------------------
+
+    // The topics whose rate the last draw() needed: the rows on screen, top to bottom, and
+    // with a filter that depends on the rate (Active, High Hz) every other topic it has to
+    // judge.  Empty when the panel was not drawn since the last call.
+    std::vector<MonitoredTopic> take_shown_topics() { return std::exchange(shown_topics_, {}); }
+
+    // Tells whether messages of a topic are being counted.  Without it every topic is taken
+    // as measured.
+    using RateStateCallback = std::function<TopicRateState(const TopicInfo& info)>;
+    void set_rate_state_callback(RateStateCallback cb) { rate_state_cb_ = std::move(cb); }
+
+    // The user asks to measure a topic of a large type, or to stop.
+    using MeasureCallback = std::function<void(const std::string& topic_name, bool measure)>;
+    void set_measure_callback(MeasureCallback cb) { measure_cb_ = std::move(cb); }
+
+    // Text of a rate cell: "-" while not measured, "0" when measured and silent.
+    static std::string rate_text(TopicRateState state, double hz);
+
+    // Why a topic is not measured ("" when it is).
+    static const char* rate_state_reason(TopicRateState state);
 
     // ---------- ImGui rendering ----------------------------------------------
 
@@ -311,6 +339,20 @@ class TopicListPanel
     // Render a compact card list for narrow side-panel widths.
     void draw_compact_topic_list(float height);
 
+    TopicRateState rate_state(const TopicInfo& info) const;
+
+    // Record the row just drawn (the last ImGui item) if it is on screen.
+    void note_row_shown(const TopicInfo& info);
+
+    // Add the topics a rate filter hides only because they are not measured yet.
+    void note_rate_filter_candidates();
+
+    // Entry of a row's context menu that measures a large topic or stops doing so.
+    void draw_measure_menu_item(const TopicInfo& info, TopicRateState state);
+
+    // "Active: 3 / 12" under the list, with the number of topics that are measured.
+    void draw_footer();
+
     bool passes_topic_filter(const TopicInfo& info, const TopicStats& stats) const;
     bool matches_text_filter(const TopicInfo& info) const;
     bool is_favorite(const std::string& topic_name) const;
@@ -407,7 +449,12 @@ class TopicListPanel
     // Favorites listed above the tree; they do not count towards node visibility.
     std::vector<std::string> drawn_favorites_;
 
+    // Rows on screen in the last draw().
+    std::vector<MonitoredTopic> shown_topics_;
+
     // Callbacks.
+    RateStateCallback      rate_state_cb_;
+    MeasureCallback        measure_cb_;
     SelectCallback         select_cb_;
     PlotCallback           plot_cb_;
     FieldPlotCallback      field_plot_cb_;

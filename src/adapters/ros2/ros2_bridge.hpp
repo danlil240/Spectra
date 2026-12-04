@@ -3,8 +3,9 @@
 // Ros2Bridge — ROS2 node lifecycle wrapper.
 //
 // Owns a single rclcpp::Node plus a dedicated background spin thread that
-// drives the executor.  All ROS2 I/O (subscriptions, service calls, etc.)
-// is processed on that thread; the render thread never blocks on ROS2.
+// drives the executor.  Services, parameters, timers and the subscriptions made
+// directly on the node are processed on that thread; the topics read through hub()
+// are delivered on the hub's own thread.  The render thread never blocks on ROS2.
 //
 // Typical usage:
 //   Ros2Bridge bridge;
@@ -21,6 +22,8 @@
 #include <thread>
 
 #include <rclcpp/rclcpp.hpp>
+
+#include "topic_subscription_hub.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -88,6 +91,10 @@ class Ros2Bridge
     // Returns the underlying node.  nullptr if not initialised.
     rclcpp::Node::SharedPtr node() const { return node_; }
 
+    // The shared topic subscriptions.  nullptr if not initialised.  It runs while the
+    // bridge spins.
+    TopicSubscriptionHub* hub() const { return hub_.get(); }
+
     // Returns the executor.  nullptr if not initialised.
     rclcpp::executors::SingleThreadedExecutor* executor() const { return executor_.get(); }
 
@@ -119,6 +126,7 @@ class Ros2Bridge
 
     rclcpp::Node::SharedPtr                                    node_;
     std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
+    std::unique_ptr<TopicSubscriptionHub>                      hub_;
 
     std::thread              spin_thread_;
     std::atomic<BridgeState> state_{BridgeState::Uninitialized};

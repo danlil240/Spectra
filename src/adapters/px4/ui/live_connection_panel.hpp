@@ -2,9 +2,10 @@
 
 // LiveConnectionPanel — ImGui panel for real-time PX4/MAVLink telemetry.
 //
-// Provides controls for connecting to a PX4 instance via UDP, displays
-// connection status, message rates, and allows selecting channels/fields
-// to add to the live plot.
+// Provides controls for connecting to a PX4 instance (UDP, TCP or serial,
+// chosen by one connection string), displays the connection status and the rate
+// of every message, allows selecting channels/fields to add to the live plot,
+// and can ask the vehicle for other message rates.
 
 #include "../px4_bridge.hpp"
 #include "../px4_plot_manager.hpp"
@@ -43,19 +44,34 @@ class LiveConnectionPanel
 
     /// Connect / Disconnect go through the app shell (it also hands the bridge
     /// to the plot managers), so the panel never drives the bridge itself.
-    void set_connect_callback(std::function<void(uint16_t)> cb) { connect_cb_ = std::move(cb); }
+    void set_connect_callback(std::function<void(const MavlinkEndpoint&)> cb)
+    {
+        connect_cb_ = std::move(cb);
+    }
     void set_disconnect_callback(std::function<void()> cb) { disconnect_cb_ = std::move(cb); }
 
-    /// Seed / update the port field (from --port or the active link).
-    void set_port(uint16_t port) { port_ = port; }
-    int  port() const { return port_; }
+    /// Seed / update the connection string (from the command line, the session
+    /// or the active link).
+    void set_link(const MavlinkEndpoint& link)
+    {
+        link_text_ = link.to_string();
+        link_error_.clear();
+    }
+    /// The same for "listen for UDP on this port".
+    void set_port(uint16_t port)
+    {
+        MavlinkEndpoint link;
+        link.port = port;
+        set_link(link);
+    }
+    /// What the connection field holds, and what is wrong with it (empty when
+    /// nothing is, or it was not tried yet).
+    void               set_link_text(std::string text) { link_text_ = std::move(text); }
+    const std::string& link_text() const { return link_text_; }
+    const std::string& link_error() const { return link_error_; }
 
     /// Same action as the Connect / Disconnect buttons (also used by tests).
-    void request_connect()
-    {
-        if (connect_cb_)
-            connect_cb_(static_cast<uint16_t>(port_));
-    }
+    void request_connect();
     void request_disconnect()
     {
         if (disconnect_cb_)
@@ -87,7 +103,9 @@ class LiveConnectionPanel
     void draw_context_menu();
     void draw_connection_controls();
     void draw_status();
-    void draw_channel_list();
+    void draw_rate_request(const std::vector<TelemetryChannelInfo>& channels);
+    void draw_channel_list(const std::vector<TelemetryChannelInfo>& channels);
+    void draw_channel(const TelemetryChannelInfo& channel);
 
     spectra::PanelDetachController detach_ctrl_;
 
@@ -98,10 +116,17 @@ class LiveConnectionPanel
     Px4PlotManager* plot_mgr_;
 
     // Connection config.
-    int port_{14540};
+    std::string link_text_{MavlinkEndpoint{}.to_string()};
+    std::string link_error_;
 
-    std::function<void(uint16_t)> connect_cb_;
-    std::function<void()>         disconnect_cb_;
+    // Message rate request being edited.
+    uint16_t    rate_target_{0};    // system id << 8 | component id; 0 until one is known
+    uint32_t    rate_msg_id_{30};   // ATTITUDE
+    float       rate_hz_{10.0f};
+    std::string rate_filter_;
+
+    std::function<void(const MavlinkEndpoint&)> connect_cb_;
+    std::function<void()>                       disconnect_cb_;
 };
 
 }   // namespace spectra::adapters::px4

@@ -1219,6 +1219,40 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_cdr_field_decoder PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_subscription_hub.cpp)
+        add_executable(unit_test_topic_subscription_hub
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_subscription_hub.cpp
+        )
+        target_link_libraries(unit_test_topic_subscription_hub PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_topic_subscription_hub PRIVATE cxx_std_20)
+        target_include_directories(unit_test_topic_subscription_hub PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_topic_subscription_hub COMMAND unit_test_topic_subscription_hub)
+        set_tests_properties(unit_test_topic_subscription_hub PROPERTIES LABELS "ros2")
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_monitor_policy.cpp)
+        add_executable(unit_test_topic_monitor_policy
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_topic_monitor_policy.cpp
+        )
+        target_link_libraries(unit_test_topic_monitor_policy PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_topic_monitor_policy PRIVATE cxx_std_20)
+        target_include_directories(unit_test_topic_monitor_policy PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_topic_monitor_policy COMMAND unit_test_topic_monitor_policy)
+        set_tests_properties(unit_test_topic_monitor_policy PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp)
         add_executable(unit_test_generic_subscriber
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_generic_subscriber.cpp
@@ -1257,6 +1291,10 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_topic_list_panel PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
+        # The tests that draw the panel need imgui.h.
+        if(SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+            target_include_directories(unit_test_topic_list_panel SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+        endif()
         add_test(NAME unit_test_topic_list_panel COMMAND unit_test_topic_list_panel)
         set_tests_properties(unit_test_topic_list_panel PROPERTIES LABELS "ros2")
     endif()
@@ -1616,6 +1654,90 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_scene_viewport PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_scene_renderer.cpp)
+        add_executable(unit_test_scene_renderer
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_scene_renderer.cpp
+        )
+        target_link_libraries(unit_test_scene_renderer PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_scene_renderer PRIVATE cxx_std_20)
+        target_include_directories(unit_test_scene_renderer PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_scene_renderer PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_scene_renderer COMMAND unit_test_scene_renderer)
+        set_tests_properties(unit_test_scene_renderer PROPERTIES LABELS "ros2")
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_frame_pose.cpp)
+        add_executable(unit_test_frame_pose
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_frame_pose.cpp
+        )
+        target_link_libraries(unit_test_frame_pose PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_frame_pose PRIVATE cxx_std_20)
+        target_include_directories(unit_test_frame_pose PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_frame_pose PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_frame_pose COMMAND unit_test_frame_pose)
+        set_tests_properties(unit_test_frame_pose PROPERTIES LABELS "ros2")
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_mesh_loader.cpp)
+        add_executable(unit_test_mesh_loader
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_mesh_loader.cpp
+        )
+        target_link_libraries(unit_test_mesh_loader PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_mesh_loader PRIVATE cxx_std_20)
+        target_include_directories(unit_test_mesh_loader PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_mesh_loader PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_mesh_loader COMMAND unit_test_mesh_loader)
+        set_tests_properties(unit_test_mesh_loader PROPERTIES LABELS "ros2")
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_message_displays.cpp)
+        add_executable(unit_test_message_displays
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_message_displays.cpp
+        )
+        target_link_libraries(unit_test_message_displays PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_message_displays PRIVATE cxx_std_20)
+        target_include_directories(unit_test_message_displays PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_message_displays PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_message_displays COMMAND unit_test_message_displays)
+        set_tests_properties(unit_test_message_displays PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_marker_display.cpp)
         add_executable(unit_test_marker_display
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_marker_display.cpp
@@ -1692,6 +1814,7 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
             ${CMAKE_CURRENT_SOURCE_DIR}/util
+            ${CMAKE_SOURCE_DIR}/third_party/stb
         )
         target_compile_definitions(unit_test_image_display PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -2351,6 +2474,7 @@ if(SPECTRA_USE_ROS2)
         unit_test_topic_discovery
         unit_test_message_introspector
         unit_test_generic_subscriber
+        unit_test_topic_subscription_hub
         unit_test_topic_echo_panel
         unit_test_ros_plot_manager
         unit_test_phase_a_integration
@@ -2439,6 +2563,28 @@ if(SPECTRA_USE_PX4)
         add_test(NAME unit_test_px4_bridge COMMAND unit_test_px4_bridge)
         set_tests_properties(unit_test_px4_bridge PROPERTIES LABELS "px4")
     endif()
+
+    # MAVLink table and frames; UDP, TCP and serial links over loopback.
+    foreach(_mavlink_test IN ITEMS mavlink_codec mavlink_transport)
+        add_executable(unit_test_${_mavlink_test}
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_${_mavlink_test}.cpp
+        )
+        target_link_libraries(unit_test_${_mavlink_test} PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_${_mavlink_test} PRIVATE cxx_std_20)
+        target_include_directories(unit_test_${_mavlink_test} PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        if(WIN32)
+            target_link_libraries(unit_test_${_mavlink_test} PRIVATE ws2_32)
+        endif()
+        add_test(NAME unit_test_${_mavlink_test} COMMAND unit_test_${_mavlink_test})
+        set_tests_properties(unit_test_${_mavlink_test} PROPERTIES LABELS "px4")
+    endforeach()
 
     # Px4AppShell tests — argument parsing and offline ULog open flow.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_app_shell.cpp)

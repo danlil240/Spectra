@@ -381,9 +381,10 @@
               <ul>
                 <li><code>Ros2Bridge</code> — node lifecycle</li>
                 <li><code>TopicDiscovery</code> — periodic graph query</li>
-                <li><code>GenericSubscriber</code> — type-erased subscription</li>
+                <li><code>TopicSubscriptionHub</code> — one subscription and one decode per topic, on its own executor thread, shared by plots, expressions, echo and statistics</li>
+                <li><code>GenericSubscriber</code> — extracts fields for a plot</li>
                 <li><code>MessageIntrospector</code> — runtime field extraction</li>
-                <li>Runs on dedicated background executor thread</li>
+                <li>Graph, services and parameters run on a second executor thread</li>
               </ul>
             </div>
             <div class="arch-sep"></div>
@@ -437,8 +438,8 @@
               <h3>Topic Monitor</h3>
               <ul>
                 <li>Tree view grouped by namespace</li>
-                <li>Live Hz / bandwidth (rolling 1 s window)</li>
-                <li>Active (green) / stale (gray) status dots</li>
+                <li>Live Hz / bandwidth (rolling 1 s window) of the topics on screen</li>
+                <li>Active (green) / stale (gray) / not measured (hollow) status dots</li>
                 <li>Pub / sub counts per topic</li>
                 <li>Search / filter bar</li>
                 <li>Topic echo: last 100 messages expandable</li>
@@ -545,6 +546,20 @@
               </ul>
             </article>
 
+          </div>
+
+          <div class="callout" style="margin-top:1.2rem">
+            <strong>What the app subscribes to.</strong>
+            A topic is subscribed only while something uses it: a plot, an
+            expression, the echo panel, or its row in the Topic Monitor being
+            on screen (at most 64 topics at once are subscribed only to measure
+            their rate). All of them share one subscription. Its QoS follows
+            what the publishers offer, and latched topics give their last
+            message to every new user. A rate of <code>0</code> means measured
+            and silent; <code>-</code> with a hollow dot means not measured.
+            Images, point clouds and maps are received only on request: use
+            <strong>Measure</strong> in the Topic Monitor or
+            <strong>Receive messages</strong> in the Topic Echo panel.
           </div>
         </div>
       </section>
@@ -1057,8 +1072,34 @@
               frame selector in the menu bar.
             </li>
             <li>
-              <strong>Displays:</strong> RViz-style plugins including Grid, TF, markers, point
-              clouds, and <strong>OccupancyGrid</strong> (<code>nav_msgs/OccupancyGrid</code>).
+              <strong>Displays:</strong> RViz-style plugins: Grid, TF, robot model, markers (all
+              types), point clouds, laser scans, images, <code>nav_msgs/OccupancyGrid</code>,
+              <code>nav_msgs/Path</code>, <code>nav_msgs/Odometry</code> (with trail and covariance),
+              <code>PoseStamped</code>, <code>PoseArray</code>,
+              <code>PoseWithCovarianceStamped</code>, <code>PolygonStamped</code>,
+              <code>TwistStamped</code>, <code>WrenchStamped</code> and
+              <code>sensor_msgs/Range</code>. A message keeps the pose its frame had at its time
+              stamp; the display warns when TF has no transform near that time.
+            </li>
+            <li>
+              <strong>Robot Model:</strong> the URDF comes from a <code>std_msgs/String</code> topic
+              (<code>/robot_description</code>) or from a parameter of a node you choose, and is read
+              again when it changes. Links follow TF; links TF does not have are placed from
+              <code>/joint_states</code>. Visuals and collision shapes can be switched on and off.
+              The Links list shows where each pose comes from and which meshes failed.
+            </li>
+            <li>
+              <strong>Meshes</strong> of robots and <code>MESH_RESOURCE</code> markers: STL, OBJ (with
+              the diffuse colours of its <code>.mtl</code>) and COLLADA (<code>.dae</code>: units, up
+              axis, node transforms, diffuse colours; no textures), from <code>package://</code>,
+              <code>file://</code> or a plain path, up to 2 million triangles. Nothing is fetched over
+              the network.
+            </li>
+            <li>
+              <strong>Image display:</strong> full-resolution window or a picture in the 3D view.
+              Raw images (8-bit colour and mono, <code>mono16</code>, <code>16UC1</code>,
+              <code>32FC1</code>, YUV 4:2:2, 8-bit Bayer) and JPEG or PNG
+              <code>sensor_msgs/CompressedImage</code>.
             </li>
           </ul>
           <p>

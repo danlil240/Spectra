@@ -1,12 +1,14 @@
 #pragma once
 
-#include <array>
+#include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 
 #include "display_plugin.hpp"
+#include "display_qos.hpp"
+#include "subscribe_retry.hpp"
 #include "messages/occupancy_grid_adapter.hpp"
+#include "scene/scene_manager.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <nav_msgs/msg/occupancy_grid.hpp>
@@ -36,25 +38,32 @@ class OccupancyGridDisplay : public DisplayPlugin
     void submit_renderables(SceneManager& scene) override;
     void draw_inspector_ui() override;
 
+    void        set_topic(const std::string& topic) override;
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
+    void                                      ingest_grid_frame(OccupancyGridFrame frame);
+    std::shared_ptr<const OccupancyGridFrame> latest_frame() const;
+
    private:
-    void                              ensure_subscription();
-    std::optional<OccupancyGridFrame> latest_frame() const;
+    void ensure_subscription();
+    void rebuild_entity(const OccupancyGridFrame& frame);
 
-    const TfBuffer*       tf_buffer_{nullptr};
-    TopicDiscovery*       topic_discovery_{nullptr};
-    std::string           fixed_frame_;
-    bool                  resubscribe_requested_{false};
-    std::string           subscribed_topic_;
-    float                 alpha_{0.85f};
-    std::array<char, 256> topic_input_{};
+    SubscribeRetry subscribe_retry_;
+    std::string    subscribed_topic_;
+    float          alpha_{0.85f};
 
-    mutable std::mutex                frame_mutex_;
-    std::optional<OccupancyGridFrame> frame_;
+    mutable std::mutex                        frame_mutex_;   // frame_, pose_
+    std::shared_ptr<const OccupancyGridFrame> frame_;
+    FramePose                                 pose_;
+
+    SceneResourceId                           image_id_{next_scene_key(), 0};
+    std::shared_ptr<const OccupancyGridFrame> built_frame_;
+    std::string                               built_topic_;
+    std::shared_ptr<SceneEntity>              entity_;
 
 #ifdef SPECTRA_USE_ROS2
+    DisplayQos                                                    subscription_qos_;
     rclcpp::Node::SharedPtr                                       node_;
     rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr subscription_;
 #endif

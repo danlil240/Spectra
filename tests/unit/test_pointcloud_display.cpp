@@ -176,8 +176,8 @@ TEST(PointCloudDisplay, ResolvesIntoFixedFrame)
     EXPECT_DOUBLE_EQ(entity.transform.translation.x, 13.0);
     EXPECT_EQ(entity.frame_id, "lidar");
     ASSERT_TRUE(entity.point_set.has_value());
-    ASSERT_EQ(entity.point_set->points.size(), 3u);
-    EXPECT_NEAR(entity.point_set->points.front().position.x, -2.0, 1e-6);
+    ASSERT_EQ(entity.point_set->data->points.size(), 3u);
+    EXPECT_NEAR(entity.point_set->data->points.front().x, -2.0, 1e-6);
     EXPECT_FLOAT_EQ(entity.point_set->point_size, 3.0f);
 }
 
@@ -287,13 +287,13 @@ TEST(PointCloudDisplay, LatestFrameReturnsIngested)
     context.fixed_frame = "world";
     display.on_enable(context);
 
-    EXPECT_FALSE(display.latest_frame().has_value());
+    EXPECT_FALSE(display.latest_frame());
 
     auto frame = adapt_pointcloud_message(make_cloud_xyz32(), "/points", 8);
     ASSERT_TRUE(frame.has_value());
     display.ingest_pointcloud_frame(*frame);
 
-    ASSERT_TRUE(display.latest_frame().has_value());
+    ASSERT_TRUE(display.latest_frame());
     EXPECT_EQ(display.latest_frame()->point_count, 3u);
 }
 
@@ -717,6 +717,60 @@ TEST(PointCloudDisplay, SubscribesWhenTopicAppearsAfterEnable)
             display.on_update(0.016f);
         }
         EXPECT_EQ(display.status_text(), "Subscribed, no point cloud received");
+
+        display.on_disable();
+    }
+
+    rclcpp::shutdown();
+}
+
+TEST(PointCloudDisplay, NewFixedFrameKeepsTheSubscription)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+
+    {
+        auto           node      = std::make_shared<rclcpp::Node>("fixed_frame_display_test");
+        auto           publisher = node->create_publisher<sensor_msgs::msg::PointCloud2>("/ff", 1);
+        TopicDiscovery discovery(node);
+
+        TfBuffer buffer;
+        auto     tf  = make_tf("world", "lidar", 10.0, 100);
+        tf.is_static = true;
+        buffer.inject_transform(tf);
+
+        PointCloudDisplay display;
+        display.set_topic("/ff");
+        DisplayContext context;
+        context.node            = node;
+        context.topic_discovery = &discovery;
+        context.tf_buffer       = &buffer;
+        context.fixed_frame     = "lidar";
+        display.on_enable(context);
+        const auto deadline = std::chrono::steady_clock::now() + 3 * SubscribeRetry::kPeriod;
+        while (std::chrono::steady_clock::now() < deadline && node->count_subscribers("/ff") == 0)
+        {
+            discovery.refresh();
+            display.on_update(0.016f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        ASSERT_EQ(node->count_subscribers("/ff"), 1u);
+        display.ingest_pointcloud_frame(*adapt_pointcloud_message(make_cloud_xyz32(), "/ff", 8));
+        display.on_update(0.016f);
+        SceneManager scene;
+        display.submit_renderables(scene);
+        ASSERT_EQ(scene.entity_count(), 1u);
+        const double before = scene.entities()[0].transform.translation.x;
+
+        context.fixed_frame = "world";
+        display.update_context(context);
+        display.on_update(0.016f);
+        EXPECT_EQ(node->count_subscribers("/ff"), 1u);
+        EXPECT_NE(display.latest_frame(), nullptr);
+        scene.clear();
+        display.submit_renderables(scene);
+        ASSERT_EQ(scene.entity_count(), 1u);
+        EXPECT_NEAR(scene.entities()[0].transform.translation.x, before + 10.0, 1e-6);
 
         display.on_disable();
     }

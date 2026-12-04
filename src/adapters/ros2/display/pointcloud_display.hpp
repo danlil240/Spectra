@@ -2,12 +2,13 @@
 
 #include <array>
 #include <mutex>
-#include <optional>
+#include <memory>
 #include <string>
 
 #include "display_plugin.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/pointcloud_adapter.hpp"
+#include "scene/scene_manager.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <rclcpp/rclcpp.hpp>
@@ -50,28 +51,45 @@ class PointCloudDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void                           ingest_pointcloud_frame(const PointCloudFrame& frame);
-    void                           clear_playback_frame();
-    std::optional<PointCloudFrame> latest_frame() const;
+    void                                   ingest_pointcloud_frame(PointCloudFrame frame);
+    void                                   clear_playback_frame();
+    std::shared_ptr<const PointCloudFrame> latest_frame() const;
 
    private:
+    // The last message and what was made of it.
+    struct Cloud
+    {
+        std::shared_ptr<const PointCloudFrame> frame;
+        std::shared_ptr<const ScenePointData>  points;   // coloured for `color_mode`
+        ColorMode                              color_mode{ColorMode::Flat};
+        uint64_t                               generation{0};
+        FramePose                              pose;
+    };
+
     void               ensure_subscription();
+    void               rebuild_entity(const Cloud& cloud);
     static const char* color_mode_name(ColorMode mode);
 
-    const TfBuffer*                tf_buffer_{nullptr};
-    TopicDiscovery*                topic_discovery_{nullptr};
-    std::string                    fixed_frame_;
-    SubscribeRetry                 subscribe_retry_;
-    std::string                    subscribed_topic_;
-    bool                           use_message_stamp_{true};
-    ColorMode                      color_mode_{ColorMode::Flat};
-    float                          point_size_{3.0f};
-    int                            max_points_{500'000};
-    uint64_t                       points_dropped_total_{0};
-    uint64_t                       frames_decimated_{0};
-    std::array<char, 256>          topic_input_{};
-    mutable std::mutex             frame_mutex_;
-    std::optional<PointCloudFrame> latest_frame_;
+    SubscribeRetry        subscribe_retry_;
+    std::string           subscribed_topic_;
+    bool                  use_message_stamp_{true};
+    float                 point_size_{3.0f};
+    int                   max_points_{500'000};
+    std::array<char, 256> topic_input_{};
+
+    mutable std::mutex frame_mutex_;   // the members up to the blank line
+    ColorMode          color_mode_{ColorMode::Flat};
+    Cloud              cloud_;
+    uint64_t           generation_{0};
+    uint64_t           points_dropped_total_{0};
+    uint64_t           frames_decimated_{0};
+
+    // Kept between frames; a moving frame changes only its transform.
+    const uint64_t               scene_key_{next_scene_key()};
+    std::shared_ptr<SceneEntity> entity_;
+    uint64_t                     entity_generation_{0};
+    float                        entity_point_size_{0.0f};
+    std::string                  entity_label_;
 
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr                                        node_;

@@ -14,6 +14,12 @@
 
 #include "ui/topic_list_panel.hpp"
 
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+
+    #include "ui/theme/theme.hpp"
+#endif
+
 using namespace spectra::adapters::ros2;
 
 // ---------------------------------------------------------------------------
@@ -608,6 +614,101 @@ TEST(TopicStats, PushAloneKeepsSamplesBounded)
     EXPECT_EQ(st.sizes.size(), st.timestamps.size());
     EXPECT_EQ(st.total_messages, static_cast<uint64_t>(kMessages));
 }
+
+// ---------------------------------------------------------------------------
+// Suite: Measured and not measured topics
+// ---------------------------------------------------------------------------
+
+TEST(TopicListPanel, RateTextTellsSilentFromNotMeasured)
+{
+    EXPECT_EQ(TopicListPanel::rate_text(TopicRateState::Measured, 0.0), "0");
+    EXPECT_NE(TopicListPanel::rate_text(TopicRateState::Measured, 100.0), "-");
+    for (const TopicRateState state :
+         {TopicRateState::NotMeasured, TopicRateState::LargeType, TopicRateState::LimitReached})
+    {
+        EXPECT_EQ(TopicListPanel::rate_text(state, 100.0), "-");
+        EXPECT_STRNE(TopicListPanel::rate_state_reason(state), "");
+    }
+    EXPECT_STREQ(TopicListPanel::rate_state_reason(TopicRateState::Measured), "");
+}
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+
+// Draws the panel into a window of a given size, without a GPU.
+class TopicListPanelDrawTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        spectra::ui::ThemeManager::set_current(&theme_);
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 800.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.IniFilename = nullptr;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+
+        std::vector<TopicInfo> topics;
+        for (int i = 0; i < 300; ++i)
+            topics.push_back(make_topic("/t" + std::to_string(1000 + i)));
+        panel_.set_group_by_namespace(false);
+        panel_.set_topics(topics);
+    }
+
+    void TearDown() override
+    {
+        ImGui::DestroyContext();
+        spectra::ui::ThemeManager::set_current(nullptr);
+    }
+
+    std::vector<MonitoredTopic> draw(float width)
+    {
+        std::vector<MonitoredTopic> shown;
+        for (int frame = 0; frame < 3; ++frame)   // tables need a frame to lay out
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(width, 500.0f), ImVec2(width, 500.0f));
+            panel_.draw();
+            ImGui::Render();
+            shown = panel_.take_shown_topics();
+        }
+        return shown;
+    }
+
+    spectra::ui::ThemeManager theme_;
+    TopicListPanel            panel_;
+};
+
+}   // namespace
+
+TEST_F(TopicListPanelDrawTest, OnlyRowsOnScreenAreShown)
+{
+    for (const float width : {700.0f, 320.0f})   // the table, and the cards of a narrow panel
+    {
+        SCOPED_TRACE(width);
+        const auto shown = draw(width);
+        ASSERT_FALSE(shown.empty());
+        EXPECT_LT(shown.size(), 40u);
+        EXPECT_EQ(shown.front().topic, "/t1000");
+        EXPECT_EQ(shown.front().type, "std_msgs/msg/Float64");
+        EXPECT_TRUE(panel_.take_shown_topics().empty());
+    }
+}
+
+// With every rate unknown nothing passes the Active filter, so the rows on screen alone would
+// never get measured.
+TEST_F(TopicListPanelDrawTest, RateFilterAsksForTheTopicsItHides)
+{
+    panel_.set_category_filter(TopicListPanel::TopicCategoryFilter::Active);
+    EXPECT_EQ(draw(700.0f).size(), 300u);
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // main

@@ -64,28 +64,6 @@ void RosAppShell::wire_panel_callbacks()
     if (topic_list_ && topic_echo_)
         topic_list_->set_echo_panel(topic_echo_.get());
 
-    // Forward echo panel message arrivals to topic stats and topic list so
-    // that statistics update for the selected topic even when it isn't plotted.
-    if (topic_echo_)
-    {
-        topic_echo_->set_message_callback(
-            [this](const std::string& topic, size_t bytes)
-            {
-                bool has_monitor = false;
-                {
-                    std::lock_guard<std::mutex> lk(monitor_subs_mutex_);
-                    has_monitor = monitor_subs_.contains(topic);
-                }
-                if (!has_monitor)
-                {
-                    if (topic_stats_)
-                        topic_stats_->notify_message(topic, bytes, -1);
-                    if (topic_list_)
-                        topic_list_->notify_message(topic, bytes);
-                }
-            });
-    }
-
     if (topic_stats_)
     {
         topic_stats_->set_plot_callback(

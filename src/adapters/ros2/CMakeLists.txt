@@ -148,9 +148,11 @@ if(SPECTRA_ROS2_BAG)
     find_package(rosbag2_cpp REQUIRED)
     find_package(rosbag2_storage REQUIRED)
 
-    include(CheckCXXSourceCompiles)
-    set(CMAKE_REQUIRED_LIBRARIES rosbag2_storage::rosbag2_storage)
-    check_cxx_source_compiles([=[
+    # try_compile instead of check_cxx_source_compiles: Lyrical's rosbag2_storage
+    # exports c_std_* features, which need C enabled in the test project as well,
+    # hence the empty C source.
+    set(_rosbag2_check_dir ${CMAKE_CURRENT_BINARY_DIR}/rosbag2_check)
+    file(WRITE ${_rosbag2_check_dir}/recv_timestamp.cpp [=[
 #include <rosbag2_storage/serialized_bag_message.hpp>
 int main()
 {
@@ -158,8 +160,12 @@ int main()
     msg.recv_timestamp = 1;
     return static_cast<int>(msg.recv_timestamp);
 }
-]=] SPECTRA_ROSBAG2_HAS_RECV_TIMESTAMP)
-    unset(CMAKE_REQUIRED_LIBRARIES)
+]=])
+    file(WRITE ${_rosbag2_check_dir}/enable_c.c "typedef int spectra_enable_c;\n")
+    try_compile(SPECTRA_ROSBAG2_HAS_RECV_TIMESTAMP
+        ${_rosbag2_check_dir}/build
+        SOURCES ${_rosbag2_check_dir}/recv_timestamp.cpp ${_rosbag2_check_dir}/enable_c.c
+        LINK_LIBRARIES rosbag2_storage::rosbag2_storage)
 endif()
 
 # Adapter library — all ROS2 adapter source lives under src/adapters/ros2/

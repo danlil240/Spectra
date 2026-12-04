@@ -5,7 +5,8 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/version.txt _ver_raw)
 string(STRIP "${_ver_raw}" SPECTRA_VERSION)
 set(SPECTRA_VERSION_STRING "${SPECTRA_VERSION}")
 
-project(spectra VERSION ${SPECTRA_VERSION} LANGUAGES CXX)
+# C is needed too: ROS2 Lyrical packages export c_std_* compile features.
+project(spectra VERSION ${SPECTRA_VERSION} LANGUAGES C CXX)
 
 # PROJECT_IS_TOP_LEVEL is false when Spectra is consumed via add_subdirectory()
 # or FetchContent.  Developer-only conveniences (tests, examples, ROS2/PX4
@@ -123,6 +124,12 @@ else()
     )
 endif()
 
+
+# Static by default.  Declared here because ROS2 Lyrical's ament_cmake_ros_core
+# otherwise defaults it to ON, and spectra-core does not link as a shared library.
+if(SPECTRA_IS_TOP_LEVEL)
+    option(BUILD_SHARED_LIBS "Build Spectra libraries as shared" OFF)
+endif()
 
 # Feature flags
 option(SPECTRA_USE_GLFW    "Enable GLFW windowing adapter"       ON)

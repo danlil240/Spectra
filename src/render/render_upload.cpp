@@ -144,7 +144,7 @@ bool Renderer::upload_line_geometry(LineSeries&    line,
             (ax1 - ax0) / static_cast<double>(std::max<uint32_t>(1, line_view_.columns));
         const double inv_w = (col_w != 0.0 && std::isfinite(col_w)) ? 1.0 / col_w : 0.0;
         line_keep_scratch_.clear();
-        data::m4_decimate(
+        data::m4_decimate_sorted(
             ys,
             range.first_pt,
             static_cast<size_t>(range.first_pt) + range.pt_count,

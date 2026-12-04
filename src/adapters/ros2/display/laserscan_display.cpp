@@ -1,11 +1,12 @@
 #include "display/laserscan_display.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstdio>
 #include <format>
+#include <utility>
+#include <vector>
 
+#include "display/display_colors.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -19,100 +20,11 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-uint32_t pack_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+constexpr uint32_t kFlatRgba = 0xFFFFE280u;   // light blue
+
+std::string color_text(const spectra::Color& color)
 {
-    return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8)
-           | (static_cast<uint32_t>(b) << 16) | (static_cast<uint32_t>(a) << 24);
-}
-
-std::array<float, 4> unpack_rgba(uint32_t rgba)
-{
-    return {
-        static_cast<float>((rgba >> 0) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 8) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 16) & 0xFFu) / 255.0f,
-        static_cast<float>((rgba >> 24) & 0xFFu) / 255.0f,
-    };
-}
-
-uint32_t gradient_color(float t, uint8_t alpha = 0xFFu)
-{
-    t = std::clamp(t, 0.0f, 1.0f);
-
-    const auto lerp = [](float a, float b, float u) { return a + (b - a) * u; };
-    const auto lerp_color =
-        [&](const std::array<float, 3>& a, const std::array<float, 3>& b, float u)
-    {
-        return std::array<uint8_t, 3>{
-            static_cast<uint8_t>(std::clamp(lerp(a[0], b[0], u), 0.0f, 1.0f) * 255.0f),
-            static_cast<uint8_t>(std::clamp(lerp(a[1], b[1], u), 0.0f, 1.0f) * 255.0f),
-            static_cast<uint8_t>(std::clamp(lerp(a[2], b[2], u), 0.0f, 1.0f) * 255.0f),
-        };
-    };
-
-    constexpr std::array<float, 3> kBlue{0.15f, 0.35f, 0.95f};
-    constexpr std::array<float, 3> kCyan{0.10f, 0.85f, 0.95f};
-    constexpr std::array<float, 3> kGreen{0.20f, 0.82f, 0.28f};
-    constexpr std::array<float, 3> kYellow{0.96f, 0.86f, 0.22f};
-    constexpr std::array<float, 3> kRed{0.95f, 0.26f, 0.16f};
-
-    std::array<uint8_t, 3> rgb{};
-    if (t < 0.25f)
-        rgb = lerp_color(kBlue, kCyan, t / 0.25f);
-    else if (t < 0.5f)
-        rgb = lerp_color(kCyan, kGreen, (t - 0.25f) / 0.25f);
-    else if (t < 0.75f)
-        rgb = lerp_color(kGreen, kYellow, (t - 0.5f) / 0.25f);
-    else
-        rgb = lerp_color(kYellow, kRed, (t - 0.75f) / 0.25f);
-
-    return pack_rgba(rgb[0], rgb[1], rgb[2], alpha);
-}
-
-float normalize_range(float value, float min_value, float max_value)
-{
-    const float denom = max_value - min_value;
-    if (!std::isfinite(value) || denom <= 1e-6f)
-        return 0.5f;
-    return std::clamp((value - min_value) / denom, 0.0f, 1.0f);
-}
-
-spectra::Transform resolve_frame_transform(const TfBuffer*    tf_buffer,
-                                           const std::string& fixed_frame,
-                                           const std::string& frame_id,
-                                           uint64_t           stamp_ns,
-                                           bool               use_message_stamp,
-                                           bool&              ok_out,
-                                           std::string&       error_out)
-{
-    ok_out = true;
-    spectra::Transform transform{};
-    if (!tf_buffer || fixed_frame.empty() || frame_id.empty() || frame_id == fixed_frame)
-        return transform;
-
-    const TransformResult result =
-        tf_buffer->lookup_transform(fixed_frame, frame_id, use_message_stamp ? stamp_ns : 0);
-    if (!result.ok)
-    {
-        ok_out    = false;
-        error_out = result.error;
-        return transform;
-    }
-
-    transform.translation = {result.tx, result.ty, result.tz};
-    transform.rotation    = {
-        static_cast<float>(result.qx),
-        static_cast<float>(result.qy),
-        static_cast<float>(result.qz),
-        static_cast<float>(result.qw),
-    };
-    return transform;
-}
-
-uint32_t laserscan_flat_color(float alpha)
-{
-    const uint8_t a = static_cast<uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
-    return pack_rgba(128, 226, 255, a);
+    return std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b, color.a);
 }
 }   // namespace
 
@@ -123,14 +35,11 @@ LaserScanDisplay::LaserScanDisplay()
 
 void LaserScanDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
     subscribe_retry_.request();
-    clear_transform_error();
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for laser scan topic";
 }
@@ -153,13 +62,31 @@ void LaserScanDisplay::on_destroy()
     scans_.clear();
 }
 
+void LaserScanDisplay::trim_unlocked(size_t room_for)
+{
+    const auto limit = static_cast<size_t>(std::max(1, trail_size_));
+    while (!scans_.empty() && scans_.size() + room_for > limit)
+    {
+        spare_keys_.push_back(scans_.front().id);
+        scans_.pop_front();
+    }
+}
+
 void LaserScanDisplay::on_update(float)
 {
     ensure_subscription();
 
     std::lock_guard<std::mutex> lock(scans_mutex_);
-    while (static_cast<int>(scans_.size()) > trail_size_)
-        scans_.pop_front();
+    trim_unlocked(0);
+    std::string problem;
+    for (Scan& scan : scans_)
+    {
+        scan.pose.resolve(tf_buffer_,
+                          fixed_frame_,
+                          scan.frame->frame_id,
+                          use_message_stamp_ ? scan.frame->stamp_ns : 0);
+        problem = scan.pose.problem();   // of the newest
+    }
 
     if (status_ == DisplayStatus::Disabled)
         return;
@@ -172,152 +99,116 @@ void LaserScanDisplay::on_update(float)
     }
 
     status_      = DisplayStatus::Ok;
-    status_text_ = std::to_string(scans_.back().point_count) + " points";
+    status_text_ = std::to_string(scans_.back().frame->point_count) + " points";
     if (scans_.size() > 1)
         status_text_ += " x" + std::to_string(scans_.size());
-    apply_transform_error();
+    apply_pose_problem(problem);
 }
 
 void LaserScanDisplay::submit_renderables(SceneManager& scene)
 {
-    clear_transform_error();
     if (!enabled_)
         return;
 
-    std::deque<LaserScanFrame> scans;
-    {
-        std::lock_guard<std::mutex> lock(scans_mutex_);
-        scans = scans_;
-    }
+    const bool restyled = built_style_ != render_style_ || built_color_mode_ != color_mode_;
+    built_style_        = render_style_;
+    built_color_mode_   = color_mode_;
 
-    for (size_t index = 0; index < scans.size(); ++index)
+    std::lock_guard<std::mutex> lock(scans_mutex_);
+    for (size_t index = 0; index < scans_.size(); ++index)
     {
-        const auto&              frame = scans[index];
-        bool                     tf_ok = true;
-        std::string              tf_error;
-        const spectra::Transform frame_transform = resolve_frame_transform(tf_buffer_,
-                                                                           fixed_frame_,
-                                                                           frame.frame_id,
-                                                                           frame.stamp_ns,
-                                                                           use_message_stamp_,
-                                                                           tf_ok,
-                                                                           tf_error);
-        if (!tf_ok)
-        {
-            set_transform_error(frame.frame_id, fixed_frame_, tf_error);
+        Scan& scan = scans_[index];
+        if (!scan.pose.valid())
             continue;
-        }
+        if (!scan.entity || restyled)
+            rebuild_entity(scan);
 
-        SceneEntity entity;
-        entity.type                  = "laserscan";
-        entity.label                 = topic_.empty() ? display_name()
-                                                      : topic_ + " [" + std::to_string(index + 1) + "/"
-                                            + std::to_string(scans.size()) + "]";
-        entity.display_name          = display_name();
-        entity.topic                 = frame.topic;
-        entity.frame_id              = frame.frame_id;
-        entity.transform             = frame_transform;
-        entity.transform.translation = frame_transform.transform_point(frame.centroid);
-        entity.scale                 = frame.max_bounds - frame.min_bounds;
-        entity.stamp_ns              = frame.stamp_ns;
-
+        // Older scans fade; only the entity colour changes, not the points.
         const float fade =
-            scans.size() <= 1
+            scans_.size() <= 1
                 ? 1.0f
                 : 0.25f
-                      + 0.75f * (static_cast<float>(index) / static_cast<float>(scans.size() - 1));
-        const bool use_range_color     = color_mode_ == ColorMode::Range;
-        const bool use_intensity_color = color_mode_ == ColorMode::Intensity && frame.has_intensity;
-        const uint32_t default_rgba    = laserscan_flat_color(fade);
-        const auto     default_color   = unpack_rgba(default_rgba);
-        std::string    color_buffer    = std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}",
-                                               default_color[0],
-                                               default_color[1],
-                                               default_color[2],
-                                               default_color[3]);
-
-        if (render_style_ == RenderStyle::Points)
-        {
-            ScenePointSet point_set;
-            point_set.point_size          = 4.0f;
-            point_set.default_rgba        = default_rgba;
-            point_set.use_per_point_color = use_range_color || use_intensity_color;
-            point_set.transparent         = fade < 0.999f;
-            point_set.points.reserve(frame.points.size());
-
-            for (const auto& point : frame.points)
-            {
-                ScenePoint scene_point;
-                scene_point.position = point.position - frame.centroid;
-
-                if (use_intensity_color && point.has_intensity)
-                {
-                    scene_point.rgba = gradient_color(
-                        normalize_range(point.intensity, frame.min_intensity, frame.max_intensity),
-                        static_cast<uint8_t>(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
-                }
-                else if (use_range_color)
-                {
-                    scene_point.rgba = gradient_color(
-                        normalize_range(point.range, frame.min_range, frame.max_range),
-                        static_cast<uint8_t>(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
-                }
-                else
-                {
-                    scene_point.rgba = default_rgba;
-                }
-
-                point_set.points.push_back(scene_point);
-            }
-            entity.point_set = std::move(point_set);
-        }
-        else
-        {
-            ScenePolyline polyline;
-            polyline.points.reserve(frame.points.size());
-            for (const auto& point : frame.points)
-                polyline.points.push_back(point.position - frame.centroid);
-            entity.polyline = std::move(polyline);
-
-            uint32_t line_rgba = default_rgba;
-            if (use_intensity_color)
-            {
-                line_rgba =
-                    gradient_color(normalize_range(frame.average_intensity,
-                                                   frame.min_intensity,
-                                                   frame.max_intensity),
-                                   static_cast<uint8_t>(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
-            }
-            else if (use_range_color)
-            {
-                line_rgba = gradient_color(
-                    normalize_range(frame.average_range, frame.min_range, frame.max_range),
-                    static_cast<uint8_t>(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
-            }
-
-            const auto line_color = unpack_rgba(line_rgba);
-            color_buffer          = std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}",
-                                       line_color[0],
-                                       line_color[1],
-                                       line_color[2],
-                                       line_color[3]);
-            entity.properties.push_back({"line_width", "2.0"});
-        }
-
-        entity.properties.push_back({"points", std::to_string(frame.point_count)});
-        entity.properties.push_back({"render_style", render_style_name(render_style_)});
-        entity.properties.push_back({"color_mode", color_mode_name(color_mode_)});
-        entity.properties.push_back(
-            {"gpu_color_mode",
-             (entity.point_set.has_value() && entity.point_set->use_per_point_color) ? "per-point"
-                                                                                     : "flat"});
-        entity.properties.push_back({"min_range", std::to_string(frame.min_range)});
-        entity.properties.push_back({"max_range", std::to_string(frame.max_range)});
-        entity.properties.push_back({"average_range", std::to_string(frame.average_range)});
-        entity.properties.push_back({"has_intensity", frame.has_intensity ? "true" : "false"});
-        entity.properties.push_back({"color", color_buffer});
-        scene.add_entity(std::move(entity));
+                      + 0.75f * (static_cast<float>(index) / static_cast<float>(scans_.size() - 1));
+        SceneEntity& entity          = *scan.entity;
+        entity.color.a               = fade;
+        entity.transform             = scan.pose.transform();
+        entity.transform.translation = entity.transform.transform_point(scan.frame->centroid);
+        entity.label                 = topic_.empty() ? display_name()
+                                                      : topic_ + " [" + std::to_string(index + 1) + "/"
+                                            + std::to_string(scans_.size()) + "]";
+        scene.add_entity(scan.entity);
     }
+}
+
+void LaserScanDisplay::rebuild_entity(Scan& scan)
+{
+    const LaserScanFrame& frame     = *scan.frame;
+    const bool            use_range = color_mode_ == ColorMode::Range;
+    const bool use_intensity        = color_mode_ == ColorMode::Intensity && frame.has_intensity;
+    const bool colored              = use_range || use_intensity;
+    const bool points_style         = render_style_ == RenderStyle::Points;
+
+    std::vector<spectra::ScenePointGpu> points;
+    points.reserve(frame.points.size());
+    for (const auto& point : frame.points)
+    {
+        uint32_t rgba = 0xFFFFFFFFu;
+        if (use_intensity)
+            rgba = gradient_color(
+                point.has_intensity
+                    ? normalize_range(point.intensity, frame.min_intensity, frame.max_intensity)
+                    : 0.0f);
+        else if (use_range)
+            rgba = gradient_color(normalize_range(point.range, frame.min_range, frame.max_range));
+        const spectra::vec3 local = point.position - frame.centroid;
+        points.push_back({static_cast<float>(local.x),
+                          static_cast<float>(local.y),
+                          static_cast<float>(local.z),
+                          rgba});
+    }
+    ++scan.id.generation;
+
+    auto entity          = std::make_shared<SceneEntity>();
+    entity->type         = "laserscan";
+    entity->display_name = display_name();
+    entity->topic        = frame.topic;
+    entity->frame_id     = frame.frame_id;
+    entity->scale        = frame.max_bounds - frame.min_bounds;
+    entity->stamp_ns     = frame.stamp_ns;
+    if (!colored)
+        entity->color = unpack_scene_rgba(kFlatRgba);
+
+    if (points_style)
+    {
+        ScenePointSet point_set;
+        point_set.id              = scan.id;
+        point_set.data            = make_scene_points(std::move(points));
+        point_set.point_size      = 4.0f;
+        point_set.per_point_color = colored;
+        entity->point_set         = std::move(point_set);
+    }
+    else
+    {
+        ScenePolyline polyline;
+        polyline.id              = scan.id;
+        polyline.data            = make_scene_points(std::move(points));
+        polyline.width           = 2.0f;
+        polyline.per_point_color = colored;
+        entity->polyline         = std::move(polyline);
+    }
+
+    entity->properties = {
+        {"points", std::to_string(frame.point_count)},
+        {"render_style", render_style_name(render_style_)},
+        {"color_mode", color_mode_name(color_mode_)},
+        {"gpu_color_mode", colored ? "per-point" : "flat"},
+        {"min_range", std::to_string(frame.min_range)},
+        {"max_range", std::to_string(frame.max_range)},
+        {"average_range", std::to_string(frame.average_range)},
+        {"has_intensity", frame.has_intensity ? "true" : "false"},
+        {"color", color_text(unpack_scene_rgba(kFlatRgba))},
+    };
+    scan.entity = std::move(entity);
 }
 
 void LaserScanDisplay::draw_inspector_ui()
@@ -406,17 +297,35 @@ void LaserScanDisplay::deserialize_config_blob(const std::string& blob)
     }
 }
 
-void LaserScanDisplay::ingest_scan_frame(const LaserScanFrame& frame)
+void LaserScanDisplay::ingest_scan_frame(LaserScanFrame frame)
 {
+    Scan scan;
+    scan.frame                 = std::make_shared<const LaserScanFrame>(std::move(frame));
+    const FrameContext context = message_frame_context();
+    scan.pose.resolve(context.tf_buffer,
+                      context.fixed_frame,
+                      scan.frame->frame_id,
+                      use_message_stamp_ ? scan.frame->stamp_ns : 0);
+
     std::lock_guard<std::mutex> lock(scans_mutex_);
-    scans_.push_back(frame);
-    while (static_cast<int>(scans_.size()) > trail_size_)
-        scans_.pop_front();
+    trim_unlocked(1);   // first, so that the new scan takes over the oldest one's key
+    if (spare_keys_.empty())
+    {
+        scan.id.key = next_scene_key();
+    }
+    else
+    {
+        scan.id = spare_keys_.back();
+        spare_keys_.pop_back();
+    }
+    scans_.push_back(std::move(scan));
 }
 
 void LaserScanDisplay::clear_scan_history()
 {
     std::lock_guard<std::mutex> lock(scans_mutex_);
+    for (const Scan& scan : scans_)
+        spare_keys_.push_back(scan.id);
     scans_.clear();
 }
 
@@ -457,10 +366,10 @@ void LaserScanDisplay::ensure_subscription()
         rclcpp::QoS(rclcpp::KeepLast(32)).best_effort(),
         [this](const sensor_msgs::msg::LaserScan::SharedPtr msg)
         {
-            const auto frame =
+            auto frame =
                 adapt_laserscan_message(*msg, topic_, min_range_filter_, max_range_filter_);
             if (frame.has_value())
-                ingest_scan_frame(*frame);
+                ingest_scan_frame(std::move(*frame));
         });
 
     subscribe_retry_.done();

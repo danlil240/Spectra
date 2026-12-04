@@ -18,18 +18,10 @@ src/ui/animation/animation_curve_editor.cpp
 
 # --- 3D scene preview: entity / XYZ-axis / grid colours are drawn on the scene's own
 #     configurable background (SceneViewport::background_rgba_), not on UI chrome.
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(255, 220, 90, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(80, 200, 255, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(255, 140, 80, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(150, 235, 120, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(210, 210, 210, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(120, 120, 120, 255);
-src/adapters/ros2/ui/scene_viewport.cpp: return IM_COL32(180, 180, 255, 255);
 src/adapters/ros2/ui/scene_viewport.cpp: IM_COL32(170, 170, 170, 255),
 src/adapters/ros2/ui/scene_viewport.cpp: draw_list->AddLine(axis_origin, axis_x, IM_COL32(235, 90, 90, 220), 2.0f);
 src/adapters/ros2/ui/scene_viewport.cpp: draw_list->AddLine(axis_origin, axis_y, IM_COL32(90, 220, 120, 220), 2.0f);
 src/adapters/ros2/ui/scene_viewport.cpp: draw_list->AddLine(axis_origin, axis_z, IM_COL32(100, 150, 255, 220), 2.0f);
-src/adapters/ros2/ui/scene_viewport.cpp: ImU32 grid_color = IM_COL32(120, 120, 120, 100);
 
 # --- Colour-swatch transparency checkerboard and toggle knob (fixed by convention) ---
 src/ui/imgui/widgets.cpp: ImU32 ch_a = ImGui::ColorConvertFloat4ToU32(ImVec4(0.4f, 0.4f, 0.4f, 1.0f));

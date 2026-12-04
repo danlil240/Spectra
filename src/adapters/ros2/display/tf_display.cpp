@@ -15,8 +15,7 @@ namespace spectra::adapters::ros2
 
 void TfDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_   = context.tf_buffer;
-    fixed_frame_ = context.fixed_frame;
+    update_context(context);
     status_      = tf_buffer_ != nullptr ? DisplayStatus::Ok : DisplayStatus::Error;
     status_text_ = tf_buffer_ != nullptr ? "Ready" : "TF buffer unavailable";
 }
@@ -60,9 +59,9 @@ void TfDisplay::on_update(float)
         }
         else
         {
-            result = tf_buffer_->lookup_transform(fixed_frame_,
-                                                  frame.frame_id,
-                                                  frame.last_transform.stamp_ns);
+            // The latest transform of every edge: frames published at
+            // different rates rarely share a stamp.
+            result = tf_buffer_->lookup_transform(fixed_frame_, frame.frame_id, 0);
         }
         if (!result.ok)
             continue;
@@ -103,6 +102,10 @@ void TfDisplay::submit_renderables(SceneManager& scene)
         entity.frame_id     = frame.frame_id;
         entity.transform    = frame.transform;
         entity.scale        = {axis_scale_, axis_scale_, axis_scale_};
+        entity.axes         = SceneAxes{axis_scale_};
+        entity.color        = {0.87f, 0.87f, 0.87f, 1.0f};   // of the label
+        if (show_labels_)
+            entity.text = frame.frame_id;
         entity.properties.push_back(
             {"parent", frame.parent_frame_id.empty() ? "(root)" : frame.parent_frame_id});
         entity.properties.push_back({"hz", frame.is_static ? "static" : std::to_string(frame.hz)});

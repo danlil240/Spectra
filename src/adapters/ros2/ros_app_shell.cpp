@@ -4271,9 +4271,13 @@ void RosAppShell::refresh_scene_displays(float dt)
             workspace_state_.fixed_frame = snapshot.frames.front().frame_id;
     }
 
-    const bool fixed_frame_changed =
-        workspace_state_.fixed_frame != last_display_context_fixed_frame_;
+    // Entities are for the 3D view only, so nothing is submitted while it is hidden.
+    const spectra::Rect canvas = scene_viewport_ ? scene_viewport_->canvas_rect() : spectra::Rect{};
+    const bool          scene_on_screen =
+        panel_visible("ros.scene_viewport") && canvas.w >= 1.0f && canvas.h >= 1.0f;
+
     DisplayContext context;
+    context.images           = &scene_images_;
     context.fixed_frame      = workspace_state_.fixed_frame;
     context.tf_buffer        = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
     context.topic_discovery  = discovery_.get();
@@ -4316,11 +4320,8 @@ void RosAppShell::refresh_scene_displays(float dt)
         auto it     = display_activation_state_.find(display.get());
         bool active = (it != display_activation_state_.end()) ? it->second : display->enabled();
 
-        if (fixed_frame_changed && active)
-        {
-            display->on_disable();
-            active = false;
-        }
+        // A new fixed frame keeps the subscriptions: displays resolve their poses again.
+        display->update_context(context);
 
         if (display->enabled() && !active)
         {
@@ -4336,14 +4337,14 @@ void RosAppShell::refresh_scene_displays(float dt)
         if (display->enabled())
         {
             display->on_update(dt);
-            display->submit_renderables(scene_manager_);
+            if (scene_on_screen)
+                display->submit_renderables(scene_manager_);
         }
 
         next_activation_state[display.get()] = active;
     }
 
     display_activation_state_.swap(next_activation_state);
-    last_display_context_fixed_frame_ = workspace_state_.fixed_frame;
 }
 
 void RosAppShell::draw_display_auxiliary_windows()
@@ -4958,8 +4959,6 @@ void RosAppShell::apply_session(const RosSession& session)
         }
         displays_.push_back(std::move(display));
     }
-
-    last_display_context_fixed_frame_ = workspace_state_.fixed_frame;
 }
 
 SaveResult RosAppShell::save_session(const std::string& path)

@@ -24,6 +24,7 @@ struct PathFrame
     uint64_t                   stamp_ns{0};
     size_t                     pose_count{0};
     std::vector<spectra::vec3> points;
+    std::vector<spectra::quat> orientations;   // empty, or one per point
     spectra::vec3              min_bounds{};
     spectra::vec3              max_bounds{};
     spectra::vec3              centroid{};
@@ -96,6 +97,8 @@ inline std::optional<PathFrame> adapt_path_message(const nav_msgs::msg::Path& me
     {
         const spectra::vec3 point = path_detail::position_to_vec3(message.poses[i].pose.position);
         frame.points.push_back(point);
+        frame.orientations.push_back(
+            path_detail::orientation_to_quat(message.poses[i].pose.orientation));
         if (i == 0)
             frame.start_point = point;
         frame.end_point = point;

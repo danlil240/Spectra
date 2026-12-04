@@ -1,13 +1,14 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 
 #include "display_plugin.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/path_adapter.hpp"
+#include "scene/scene_manager.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <geometry_msgs/msg/pose_stamped.hpp>
@@ -42,26 +43,25 @@ class PoseDisplay : public DisplayPlugin
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 
-    void                     ingest_pose_frame(const PoseFrame& frame);
-    void                     clear_playback_frame();
-    std::optional<PoseFrame> latest_frame() const;
+    void                             ingest_pose_frame(PoseFrame frame);
+    void                             clear_playback_frame();
+    std::shared_ptr<const PoseFrame> latest_frame() const;
 
    private:
     void ensure_subscription();
 
-    const TfBuffer*          tf_buffer_{nullptr};
-    TopicDiscovery*          topic_discovery_{nullptr};
-    std::string              fixed_frame_;
-    SubscribeRetry           subscribe_retry_;
-    std::string              subscribed_topic_;
-    bool                     use_message_stamp_{true};
-    float                    shaft_length_{0.8f};
-    float                    shaft_width_{0.08f};
-    float                    head_length_{0.25f};
-    float                    head_width_{0.16f};
-    std::array<char, 256>    topic_input_{};
-    mutable std::mutex       frame_mutex_;
-    std::optional<PoseFrame> latest_frame_;
+    SubscribeRetry        subscribe_retry_;
+    std::string           subscribed_topic_;
+    bool                  use_message_stamp_{true};
+    float                 shaft_length_{0.8f};
+    float                 shaft_width_{0.08f};
+    float                 head_length_{0.25f};
+    float                 head_width_{0.16f};
+    std::array<char, 256> topic_input_{};
+
+    mutable std::mutex               frame_mutex_;   // latest_frame_, pose_
+    std::shared_ptr<const PoseFrame> latest_frame_;
+    FramePose                        pose_;
 
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr                                          node_;

@@ -135,11 +135,10 @@ void Px4AppShell::draw_canvas_empty_state(const spectra::Rect& region)
         if (clicked == 0)
             open_ulog_with_dialog();
         else if (clicked == 1)
-            connect_live(cfg_.port);
+            connect_live();
 
-        const std::string hint =
-            "Live link: MAVLink UDP " + cfg_.host + ":" + std::to_string(cfg_.port);
-        const auto& c = spectra::ui::theme();
+        const std::string hint = "Live link: MAVLink on " + live_link().to_string();
+        const auto&       c    = spectra::ui::theme();
         ImGui::Dummy(ImVec2(0.0f, tokens::SPACE_3));
         ImGui::PushStyleColor(
             ImGuiCol_Text,
@@ -412,11 +411,11 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 
     auto& connection = bar.menu("Connection");
     connection.add({.label    = "Connect",
-                    .on_click = [this]() { connect_live(cfg_.port); },
-                    .enabled  = [this]() { return !bridge_.is_connected(); }});
+                    .on_click = [this]() { connect_live(); },
+                    .enabled  = [this]() { return !bridge_.is_active(); }});
     connection.add({.label    = "Disconnect",
                     .on_click = [this]() { disconnect_live(); },
-                    .enabled  = [this]() { return bridge_.is_connected(); }});
+                    .enabled  = [this]() { return bridge_.is_active(); }});
 }
 
 void Px4AppShell::refresh_recent_menu()
@@ -791,12 +790,11 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
                  std::vector<StatusItem> items;
                  if (bridge_.is_receiving())
                  {
-                     char buf[96];
+                     char buf[160];
                      std::snprintf(buf,
                                    sizeof(buf),
-                                   "Live: %s:%d (%.0f msg/s)",
-                                   bridge_.host().c_str(),
-                                   bridge_.port(),
+                                   "Live: %s (%.0f msg/s)",
+                                   bridge_.endpoint().to_string().c_str(),
                                    bridge_.message_rate());
                      items.push_back({buf, 0});
                  }

@@ -2435,6 +2435,28 @@ if(SPECTRA_USE_PX4)
         set_tests_properties(unit_test_px4_bridge PROPERTIES LABELS "px4")
     endif()
 
+    # MAVLink table and frames; UDP, TCP and serial links over loopback.
+    foreach(_mavlink_test IN ITEMS mavlink_codec mavlink_transport)
+        add_executable(unit_test_${_mavlink_test}
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_${_mavlink_test}.cpp
+        )
+        target_link_libraries(unit_test_${_mavlink_test} PRIVATE
+            spectra_px4_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_${_mavlink_test} PRIVATE cxx_std_20)
+        target_include_directories(unit_test_${_mavlink_test} PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/px4
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        if(WIN32)
+            target_link_libraries(unit_test_${_mavlink_test} PRIVATE ws2_32)
+        endif()
+        add_test(NAME unit_test_${_mavlink_test} COMMAND unit_test_${_mavlink_test})
+        set_tests_properties(unit_test_${_mavlink_test} PROPERTIES LABELS "px4")
+    endforeach()
+
     # Px4AppShell tests — argument parsing and offline ULog open flow.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_px4_app_shell.cpp)
         add_executable(unit_test_px4_app_shell

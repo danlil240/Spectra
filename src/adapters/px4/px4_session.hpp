@@ -29,6 +29,11 @@ struct Px4Session
     bool                      link_x{true};
     double                    history_window_s{60.0};
     TimeOrigin                time_origin{TimeOrigin::Boot};   // X = 0 of the log plots
+    // MAVLink connection string last used, and what the link may send.  Empty in
+    // a preset.
+    std::string link;
+    bool        send_heartbeat{true};
+    bool        rate_requests{true};
     // The comparison log (second flight) and its own X = 0.  Empty when none
     // was open; a field's `log_id` says which of the two it is read from.
     std::string comparison_file;

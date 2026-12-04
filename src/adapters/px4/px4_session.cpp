@@ -151,6 +151,12 @@ std::string Px4Session::to_json_text() const
     root["link_x"]           = link_x;
     root["history_window_s"] = history_window_s;
     root["time_origin"]      = time_origin_key(time_origin);
+    if (!link.empty())
+    {
+        root["link"]           = link;
+        root["send_heartbeat"] = send_heartbeat;
+        root["rate_requests"]  = rate_requests;
+    }
     if (!comparison_file.empty())
     {
         root["comparison_file"]        = comparison_file;
@@ -214,6 +220,9 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
     s.time_origin            = time_origin_from_key(get_string(root, "time_origin"));
+    s.link                   = get_string(root, "link");
+    s.send_heartbeat         = get_bool(root, "send_heartbeat", true);
+    s.rate_requests          = get_bool(root, "rate_requests", true);
     s.comparison_file        = get_string(root, "comparison_file");
     s.comparison_time_origin = time_origin_from_key(get_string(root, "comparison_time_origin"));
 

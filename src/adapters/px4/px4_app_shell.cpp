@@ -119,6 +119,13 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
         "  --connect           Auto-connect to MAVLink on launch\n"
+        "  --link LINK         Connect to this MAVLink link on launch:\n"
+        "                        udp://:PORT          listen for UDP (same as --port --connect)\n"
+        "                        udpout://HOST:PORT   send to a UDP address\n"
+        "                        tcp://HOST:PORT      TCP client\n"
+        "                        serial://DEVICE:BAUD serial port (/dev/ttyACM0, COM3)\n"
+        "  --no-heartbeat      Do not send a ground station heartbeat\n"
+        "  --no-rate-requests  Do not offer message rate requests\n"
         "  --window-s SEC      History window for real-time plots (default 60)\n"
         "  --chunked           Use chunked series (large logs, long live sessions)\n"
         "  --budget BYTES      Memory budget for chunked series (0 = unlimited)\n"
@@ -163,11 +170,38 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
         else if (arg == "--port" && i + 1 < argc)
         {
-            cfg.port = static_cast<uint16_t>(std::atoi(argv[++i]));
+            cfg.port          = static_cast<uint16_t>(std::atoi(argv[++i]));
+            cfg.port_from_cli = true;
         }
         else if (arg == "--connect")
         {
             cfg.auto_connect = true;
+        }
+        else if (arg == "--link")
+        {
+            if (i + 1 >= argc)
+            {
+                error_out = "--link needs a connection, e.g. udp://:14540";
+                return cfg;
+            }
+            std::string problem;
+            cfg.link = parse_mavlink_endpoint(argv[++i], problem);
+            if (!cfg.link)
+            {
+                error_out = "--link: " + problem;
+                return cfg;
+            }
+            cfg.auto_connect = true;
+        }
+        else if (arg == "--no-heartbeat")
+        {
+            cfg.send_heartbeat          = false;
+            cfg.send_heartbeat_from_cli = true;
+        }
+        else if (arg == "--no-rate-requests")
+        {
+            cfg.rate_requests          = false;
+            cfg.rate_requests_from_cli = true;
         }
         else if (arg == "--window-s" && i + 1 < argc)
         {
@@ -288,8 +322,10 @@ bool Px4AppShell::init()
 
     file_panel_ = std::make_unique<ULogFilePanel>(reader_, active_plots().mgr);
     live_panel_ = std::make_unique<LiveConnectionPanel>(bridge_, active_plots().mgr);
-    live_panel_->set_port(cfg_.port);
-    live_panel_->set_connect_callback([this](uint16_t port) { connect_live(port); });
+    live_panel_->set_link(live_link());
+    live_panel_->set_connect_callback([this](const MavlinkEndpoint& link) { connect_live(link); });
+    bridge_.set_send_heartbeat(cfg_.send_heartbeat);
+    bridge_.set_rate_requests_allowed(cfg_.rate_requests);
     live_panel_->set_disconnect_callback([this]() { disconnect_live(); });
     file_panel_->set_file_callback(
         [this](const std::string& path)
@@ -340,7 +376,7 @@ bool Px4AppShell::init()
 
     // Auto-connect if requested.
     if (cfg_.auto_connect)
-        connect_live(cfg_.port);
+        connect_live();
 
 #ifdef SPECTRA_USE_IMGUI
     initialize();
@@ -354,17 +390,35 @@ bool Px4AppShell::init()
 // connect_live
 // ---------------------------------------------------------------------------
 
+MavlinkEndpoint Px4AppShell::live_link() const
+{
+    if (cfg_.link)
+        return *cfg_.link;
+    MavlinkEndpoint link;
+    link.port = cfg_.port;
+    return link;
+}
+
 void Px4AppShell::connect_live(uint16_t port)
 {
-    cfg_.port = port;
-    if (bridge_.state() != BridgeState::Disconnected)
-        bridge_.shutdown();   // lets init() accept a new port after Error / Connected
-    bridge_.init(cfg_.host, cfg_.port);
+    MavlinkEndpoint link;
+    link.port = port;
+    connect_live(link);
+}
+
+void Px4AppShell::connect_live(const MavlinkEndpoint& link)
+{
+    const MavlinkEndpoint next = link;   // `link` may be cfg_'s own
+    cfg_.link                  = next;
+    if (next.type == MavlinkLinkType::UdpListen)
+        cfg_.port = next.port;
+    bridge_.shutdown();   // lets init() accept a new link
+    bridge_.init(next);
     bridge_.start();
     for (auto& fp : plots_)
         fp->mgr.set_bridge(&bridge_);
     if (live_panel_)
-        live_panel_->set_port(cfg_.port);
+        live_panel_->set_link(next);
     set_panel_visible("px4.live_connection", true);
 }
 
@@ -781,6 +835,8 @@ void Px4AppShell::finish_load(LoadJob& job)
     last_open_error_.clear();
     toasts_->success("Opened " + display_name(path) + ": " + std::to_string(reader_.topic_count())
                      + " topics, " + std::to_string(reader_.dropouts().size()) + " dropouts");
+    if (reader_.metadata().damaged())
+        toasts_->warning(display_name(path) + " is damaged", reader_.metadata().damage_summary());
     recent_.push(path);
     recent_menu_dirty_ = true;
     last_file_         = path;
@@ -1250,6 +1306,9 @@ Px4Session Px4AppShell::capture_session() const
     s.link_x           = link_x_;
     s.history_window_s = cfg_.time_window_s;
     s.time_origin      = time_origin_;
+    s.link             = live_link().to_string();
+    s.send_heartbeat   = bridge_.send_heartbeat();
+    s.rate_requests    = bridge_.rate_requests_allowed();
     if (load_job_ && load_job_->log_id == 1)
         s.comparison_file = load_job_->path;   // still loading: it comes back next time
     else if (!comparison_file_.empty())
@@ -1289,9 +1348,11 @@ Px4Session Px4AppShell::capture_session() const
 
 std::string Px4AppShell::session_signature() const
 {
-    std::string sig = std::string(link_x_ ? "x" : "-") + "|" + std::to_string(cfg_.time_window_s)
-                      + "|" + last_file_ + "|" + time_origin_key(time_origin_) + "|"
-                      + comparison_file_ + "|" + time_origin_key(comparison_origin_);
+    std::string sig =
+        std::string(link_x_ ? "x" : "-") + "|" + std::to_string(cfg_.time_window_s) + "|"
+        + last_file_ + "|" + live_link().to_string() + (bridge_.send_heartbeat() ? "|h" : "|-")
+        + (bridge_.rate_requests_allowed() ? "r|" : "-|") + time_origin_key(time_origin_) + "|"
+        + comparison_file_ + "|" + time_origin_key(comparison_origin_);
     for (const auto& g : active_plots().groups)
     {
         sig +=
@@ -1363,6 +1424,22 @@ bool Px4AppShell::restore_session()
         for (auto& fp : plots_)
             fp->mgr.set_time_window(cfg_.time_window_s);
     }
+    // The last link is offered again, not opened.
+    std::string link_error;
+    if (const auto link = parse_mavlink_endpoint(s.link, link_error);
+        link && !cfg_.link && !cfg_.port_from_cli)
+    {
+        cfg_.link = *link;
+        if (link->type == MavlinkLinkType::UdpListen)
+            cfg_.port = link->port;
+        if (live_panel_)
+            live_panel_->set_link(*link);
+    }
+    if (!cfg_.send_heartbeat_from_cli)
+        bridge_.set_send_heartbeat(s.send_heartbeat);
+    if (!cfg_.rate_requests_from_cli)
+        bridge_.set_rate_requests_allowed(s.rate_requests);
+
     // The origin comes back with the log (finish_load checks the log has it).
     if (reader_.is_open())
         set_time_origin(s.time_origin);
@@ -1588,6 +1665,7 @@ bool Px4AppShell::save_preset(const std::string& name)
         return false;
     }
     s.last_file.clear();   // a preset is a layout, not a log
+    s.link.clear();
 
     std::string err;
     const auto  path = std::filesystem::path(cfg_.presets_dir) / (clean + ".json");
@@ -1823,7 +1901,7 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
     {
         if (auto latest = bridge_.channel_latest(topic))
             for (const auto& f : latest->fields)
-                keys.push_back({f.name, -1});
+                keys.push_back({std::string(f.name), -1});
     }
     else
     {
@@ -2123,6 +2201,12 @@ void Px4AppShell::apply_axis_links(FigurePlots& fp)
 void Px4AppShell::set_toast_queue(spectra::ui::ToastQueue* queue)
 {
     toasts_ = queue ? queue : &own_toasts_;
+    if (!queue)
+        return;
+    // Opening the log of the command line came before the window.
+    for (const auto& t : own_toasts_.toasts())
+        queue->push(t.kind, t.title, t.detail);
+    own_toasts_.clear();
 }
 
 void Px4AppShell::set_axis_link_manager(spectra::AxisLinkManager* mgr)

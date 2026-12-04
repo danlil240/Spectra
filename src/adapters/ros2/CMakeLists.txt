@@ -193,12 +193,22 @@ add_library(spectra_ros2_adapter
     display/pose_display.cpp
     display/robot_model_display.cpp
     display/occupancy_grid_display.cpp
+    display/message_display.cpp
+    display/pose_shape.cpp
+    display/odometry_display.cpp
+    display/pose_array_display.cpp
+    display/pose_covariance_display.cpp
+    display/polygon_display.cpp
+    display/vector_display.cpp
+    display/range_display.cpp
     mesh/mesh_loader.cpp
     mesh/collada_loader.cpp
     mesh/mesh_library.cpp
     messages/image_adapter.cpp
+    messages/geometry_adapters.cpp
     resources/ros_package_resolver.cpp
     tools/measure_tool.cpp
+    scene/covariance_ellipsoid.cpp
     scene/scene_geometry.cpp
     scene/scene_manager.cpp
     scene/scene_draw_list.cpp

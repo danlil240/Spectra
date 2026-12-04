@@ -28,11 +28,17 @@
 #include "display/laserscan_display.hpp"
 #include "display/marker_display.hpp"
 #include "display/occupancy_grid_display.hpp"
+#include "display/odometry_display.hpp"
 #include "display/path_display.hpp"
+#include "display/polygon_display.hpp"
+#include "display/pose_array_display.hpp"
+#include "display/pose_covariance_display.hpp"
 #include "display/pointcloud_display.hpp"
+#include "display/range_display.hpp"
 #include "display/pose_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
+#include "display/vector_display.hpp"
 #include "ui/docking/split_view.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/floating_window_placement.hpp"
@@ -4371,6 +4377,13 @@ void RosAppShell::register_builtin_displays()
     display_registry_.register_display<PoseDisplay>();
     display_registry_.register_display<RobotModelDisplay>();
     display_registry_.register_display<OccupancyGridDisplay>();
+    display_registry_.register_display<OdometryDisplay>();
+    display_registry_.register_display<PoseArrayDisplay>();
+    display_registry_.register_display<PoseCovarianceDisplay>();
+    display_registry_.register_display<PolygonDisplay>();
+    display_registry_.register_display<TwistDisplay>();
+    display_registry_.register_display<WrenchDisplay>();
+    display_registry_.register_display<RangeDisplay>();
 }
 
 void RosAppShell::seed_default_rviz_displays_if_needed()

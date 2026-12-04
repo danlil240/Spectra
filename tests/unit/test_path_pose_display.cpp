@@ -157,12 +157,14 @@ TEST(PathDisplay, ConfigBlobRoundTrip)
 {
     PathDisplay display;
     display.deserialize_config_blob(
-        "topic=/global_plan;line_width=3.00;alpha=0.80;pose_arrows=1;use_message_stamp=0");
+        "topic=/global_plan;line_width=3.00;alpha=0.80;pose_arrows=1;use_message_stamp=0;"
+        "color=1,0,0,1");
 
     const auto blob = display.serialize_config_blob();
     EXPECT_NE(blob.find("topic=/global_plan"), std::string::npos);
-    EXPECT_NE(blob.find("line_width=3.00"), std::string::npos);
-    EXPECT_NE(blob.find("alpha=0.80"), std::string::npos);
+    EXPECT_NE(blob.find("line_width=3;"), std::string::npos);
+    EXPECT_NE(blob.find("alpha=0.8;"), std::string::npos);
+    EXPECT_NE(blob.find("color=1,0,0,1"), std::string::npos);
     EXPECT_NE(blob.find("pose_arrows=1"), std::string::npos);
     EXPECT_NE(blob.find("use_message_stamp=0"), std::string::npos);
 }
@@ -172,7 +174,7 @@ TEST(PathDisplay, ConfigBlobEmptyNoOp)
     PathDisplay display;
     display.deserialize_config_blob("");
     const auto blob = display.serialize_config_blob();
-    EXPECT_NE(blob.find("line_width=2.00"), std::string::npos);
+    EXPECT_NE(blob.find("line_width=2;"), std::string::npos);
 }
 
 TEST(PathDisplay, LatestFrameReturnsIngested)
@@ -197,12 +199,13 @@ TEST(PoseDisplay, ConfigBlobRoundTrip)
     PoseDisplay display;
     display.deserialize_config_blob("topic=/"
                                     "goal_pose;shaft_length=1.20;shaft_width=0.10;head_length=0.30;"
-                                    "head_width=0.20;use_message_stamp=0");
+                                    "head_width=0.20;use_message_stamp=0;color=0,1,0,0.5");
 
     const auto blob = display.serialize_config_blob();
     EXPECT_NE(blob.find("topic=/goal_pose"), std::string::npos);
-    EXPECT_NE(blob.find("shaft_length=1.20"), std::string::npos);
-    EXPECT_NE(blob.find("head_length=0.30"), std::string::npos);
+    EXPECT_NE(blob.find("shaft_length=1.2;"), std::string::npos);
+    EXPECT_NE(blob.find("head_length=0.3;"), std::string::npos);
+    EXPECT_NE(blob.find("color=0,1,0,0.5"), std::string::npos);
     EXPECT_NE(blob.find("use_message_stamp=0"), std::string::npos);
 }
 
@@ -211,7 +214,7 @@ TEST(PoseDisplay, ConfigBlobEmptyNoOp)
     PoseDisplay display;
     display.deserialize_config_blob("");
     const auto blob = display.serialize_config_blob();
-    EXPECT_NE(blob.find("shaft_length=0.80"), std::string::npos);
+    EXPECT_NE(blob.find("shaft_length=0.8;"), std::string::npos);
 }
 
 TEST(PoseDisplay, LatestFrameReturnsIngested)
@@ -228,4 +231,21 @@ TEST(PoseDisplay, LatestFrameReturnsIngested)
     display.ingest_pose_frame(*frame);
 
     ASSERT_TRUE(display.latest_frame());
+}
+
+TEST(PathDisplay, ChosenColourIsDrawn)
+{
+    PathDisplay    display;
+    DisplayContext context;
+    context.fixed_frame = "world";
+    display.deserialize_config_blob("topic=/plan;alpha=0.5;color=1,0,0,1");
+    display.on_enable(context);
+    display.ingest_path_frame(*adapt_path_message(make_path(), "/plan"));
+    display.on_update(0.016f);
+    SceneManager scene;
+    display.submit_renderables(scene);
+    ASSERT_EQ(scene.entity_count(), 1u);
+    EXPECT_FLOAT_EQ(scene.entities()[0].color.r, 1.0f);
+    EXPECT_FLOAT_EQ(scene.entities()[0].color.g, 0.0f);
+    EXPECT_FLOAT_EQ(scene.entities()[0].color.a, 0.5f);
 }

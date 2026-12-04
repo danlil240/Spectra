@@ -1,10 +1,10 @@
 #include "display/pose_display.hpp"
 
 #include <algorithm>
-#include <cstdio>
-#include <format>
 #include <utility>
 
+#include "display/config_blob.hpp"
+#include "display/pose_shape.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -100,7 +100,7 @@ void PoseDisplay::submit_renderables(SceneManager& scene)
     entity.transform    = frame_transform.compose(frame->pose);
     entity.scale        = {shaft_length_, shaft_width_, head_length_};
     entity.stamp_ns     = frame->stamp_ns;
-    entity.color        = {1.0f, 0.55f, 0.31f, 1.0f};
+    entity.color        = color_;
     SceneArrow arrow;
     arrow.origin       = {0.0, 0.0, 0.0};
     arrow.direction    = {1.0, 0.0, 0.0};
@@ -126,6 +126,7 @@ void PoseDisplay::draw_inspector_ui()
     ImGui::SliderFloat("Shaft Width", &shaft_width_, 0.01f, 1.0f, "%.2f");
     ImGui::SliderFloat("Head Length", &head_length_, 0.05f, 2.0f, "%.2f");
     ImGui::SliderFloat("Head Width", &head_width_, 0.05f, 2.0f, "%.2f");
+    edit_color("Color", color_);
     ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
 
     const auto frame = latest_frame();
@@ -151,50 +152,29 @@ void PoseDisplay::set_topic(const std::string& topic)
 
 std::string PoseDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};shaft_length={:.2f};shaft_width={:.2f};head_length={:.2f};head_width={:.2f};"
-        "use_message_stamp={}",
-        topic_,
-        shaft_length_,
-        shaft_width_,
-        head_length_,
-        head_width_,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("shaft_length", shaft_length_);
+    out.set("shaft_width", shaft_width_);
+    out.set("head_length", head_length_);
+    out.set("head_width", head_width_);
+    out.set("use_message_stamp", use_message_stamp_);
+    out.set("color", color_);
+    return out.text();
 }
 
 void PoseDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
-
-    char  topic[256]        = {};
-    float shaft_length      = shaft_length_;
-    float shaft_width       = shaft_width_;
-    float head_length       = head_length_;
-    float head_width        = head_width_;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];shaft_length=%f;shaft_width=%f;head_length=%f;head_width=%f;"
-                    "use_message_stamp=%d",
-                    topic,
-                    &shaft_length,
-                    &shaft_width,
-                    &head_length,
-                    &head_width,
-                    &use_message_stamp)
-        >= 1)
-    {
+    const ConfigReader in(blob);
+    std::string        topic;
+    if (in.get("topic", topic))
         set_topic(topic);
-        if (shaft_length > 0.0f)
-            shaft_length_ = shaft_length;
-        if (shaft_width > 0.0f)
-            shaft_width_ = shaft_width;
-        if (head_length > 0.0f)
-            head_length_ = head_length;
-        if (head_width > 0.0f)
-            head_width_ = head_width;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    in.get("shaft_length", shaft_length_, 0.01f, 1000.0f);
+    in.get("shaft_width", shaft_width_, 0.001f, 1000.0f);
+    in.get("head_length", head_length_, 0.001f, 1000.0f);
+    in.get("head_width", head_width_, 0.001f, 1000.0f);
+    in.get("use_message_stamp", use_message_stamp_);
+    in.get("color", color_);
 }
 
 void PoseDisplay::ingest_pose_frame(PoseFrame frame)

@@ -1421,7 +1421,11 @@ void VulkanBackend::prepare_buffer_write(BufferEntry& entry, VkDeviceSize offset
         }
         else if (vkQueueWaitIdle(ctx_.graphics_queue) == VK_SUCCESS)
         {
-            // Out of memory: at least let the submitted frames finish.
+            // Out of memory: at least let the submitted frames finish.  The write
+            // still goes ahead when a draw of the frame being recorded uses this
+            // memory: that draw is wrong for one frame, while a dropped write
+            // would leave old data on screen until the next change, because the
+            // caller takes it as uploaded.
             note_all_submissions_completed();
         }
     }

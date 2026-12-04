@@ -24,6 +24,7 @@
 #include "core/axis_scale.hpp"
 #include "core/axis_ticks.hpp"
 #include "core/datetime_ticks.hpp"
+#include "core/series_content_key.hpp"
 #include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
 #include "io/text_metrics.hpp"
@@ -702,18 +703,13 @@ void Axes::resume_follow()
     }
 }
 
-static bool latest_x_value(const std::vector<std::unique_ptr<Series>>& series, double& latest_x);
-
 std::optional<double> Axes::presented_buffer_head() const
 {
     if (!presented_buffer_seconds_.has_value())
         return std::nullopt;
     if (presented_buffer_right_edge_.has_value())
         return presented_buffer_right_edge_;
-    double latest_x = 0.0;
-    if (latest_x_value(series_, latest_x))
-        return latest_x;
-    return std::nullopt;
+    return latest_data_x();
 }
 
 void Axes::set_presented_buffer_right_edge(double x)
@@ -1495,16 +1491,9 @@ void Axes::sync_bar_layout() const
 const Axes::DataExtentCache& Axes::data_extent_cached() const
 {
     sync_bar_layout();
-    std::vector<std::uint64_t> key;
-    key.reserve(series_.size() * 3);
-    for (const auto& s : series_)
-    {
-        key.push_back(reinterpret_cast<std::uintptr_t>(s.get()));
-        key.push_back(s ? s->change_generation() : 0);
-        key.push_back(s && s->excluded_from_autoscale() ? 1 : 0);
-    }
-    if (extent_cache_.valid && extent_cache_.key == key)
+    if (extent_cache_.valid && detail::series_content_key_matches(extent_cache_.key, series_))
         return extent_cache_;
+    auto key = detail::make_series_content_key(series_);
 
     AxisExtent x;
     AxisExtent y;
@@ -1531,6 +1520,49 @@ const Axes::DataExtentCache& Axes::data_extent_cached() const
     extent_cache_.sy[2] = sy.min_pos;
     extent_cache_.valid = true;
     return extent_cache_;
+}
+
+void Axes::refresh_live_cache() const
+{
+    if (live_cache_.valid && detail::series_content_key_matches(live_cache_.key, series_))
+        return;
+    live_cache_       = LiveWindowCache{};
+    live_cache_.key   = detail::make_series_content_key(series_);
+    live_cache_.valid = true;
+}
+
+std::optional<double> Axes::latest_data_x() const
+{
+    std::lock_guard lock(extent_mutex_);
+    refresh_live_cache();
+    if (!live_cache_.has_latest_x)
+    {
+        double latest_x = 0.0;
+        if (latest_x_value(series_, latest_x))
+            live_cache_.latest_x = latest_x;
+        live_cache_.has_latest_x = true;
+    }
+    return live_cache_.latest_x;
+}
+
+bool Axes::windowed_y(double window_min, double window_max, double (&y)[3]) const
+{
+    std::lock_guard lock(extent_mutex_);
+    refresh_live_cache();
+    LiveWindowCache& c = live_cache_;
+    if (!c.has_window || c.window_min != window_min || c.window_max != window_max)
+    {
+        AxisExtent ext;
+        c.y_found    = windowed_y_extent(series_, window_min, window_max, ext);
+        c.y[0]       = ext.min;
+        c.y[1]       = ext.max;
+        c.y[2]       = ext.min_pos;
+        c.window_min = window_min;
+        c.window_max = window_max;
+        c.has_window = true;
+    }
+    std::copy(std::begin(c.y), std::end(c.y), std::begin(y));
+    return c.y_found;
 }
 
 void Axes::group_extent(const AxesShareGroup& g, bool x_axis, double (&ext)[3], double (&sticky)[3])
@@ -1614,10 +1646,9 @@ AxisLimits Axes::x_limits_unclamped() const
             return {left, right};
         }
 
-        double latest_x = 0.0;
-        if (latest_x_value(series_, latest_x))
+        if (const auto latest_x = latest_data_x())
         {
-            return {latest_x - static_cast<double>(presented_buffer_seconds_.value()), latest_x};
+            return {*latest_x - static_cast<double>(presented_buffer_seconds_.value()), *latest_x};
         }
     }
 
@@ -1650,11 +1681,10 @@ AxisLimits Axes::y_limits_unclamped() const
             }
             else
             {
-                double latest_x = 0.0;
-                if (latest_x_value(series_, latest_x))
+                if (const auto latest_x = latest_data_x())
                 {
-                    window_min  = latest_x - static_cast<double>(presented_buffer_seconds_.value());
-                    window_max  = latest_x;
+                    window_min = *latest_x - static_cast<double>(presented_buffer_seconds_.value());
+                    window_max = *latest_x;
                     have_window = true;
                 }
             }
@@ -1668,10 +1698,12 @@ AxisLimits Axes::y_limits_unclamped() const
 
         if (have_window)
         {
-            AxisExtent y_ext;
-            if (windowed_y_extent(series_, window_min, window_max, y_ext))
+            double y[3];
+            if (windowed_y(window_min, window_max, y))
             {
-                return finalize_extent(y_ext, autoscale_mode_ != AutoscaleMode::Tight, yscale_);
+                return finalize_extent(to_extent(y),
+                                       autoscale_mode_ != AutoscaleMode::Tight,
+                                       yscale_);
             }
         }
     }

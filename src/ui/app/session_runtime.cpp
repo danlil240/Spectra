@@ -138,9 +138,7 @@ void SessionRuntime::pump_interactive_frame(FrameScheduler& scheduler,
         if (wctx->ui_ctx->fig_mgr)
             wctx->assigned_figures = wctx->ui_ctx->fig_mgr->figure_ids();
 
-        const bool rendered = win_rt_.render(*wctx->ui_ctx, win_fs, nullptr);
-        if (rendered && window_mgr->windows().size() > 1)
-            vkQueueWaitIdle(vk->graphics_queue());
+        win_rt_.render(*wctx->ui_ctx, win_fs, nullptr);
 
         wctx->active_figure_id                    = win_fs.active_figure_id;
         wctx->ui_ctx->per_window_active_figure    = win_fs.active_figure;
@@ -343,10 +341,6 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                         wctx->ui_ctx->imgui_ui->render(*vk);
                         vk->end_render_pass();
                         vk->end_frame();
-
-                        // Wait for GPU before the next window overwrites shared buffers.
-                        if (window_mgr->windows().size() > 1)
-                            vkQueueWaitIdle(vk->graphics_queue());
                     }
                     else
                     {
@@ -542,9 +536,6 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                         wctx->ui_ctx->imgui_ui->render(*vk);
                         vk->end_render_pass();
                         vk->end_frame();
-
-                        if (window_mgr->windows().size() > 1)
-                            vkQueueWaitIdle(vk->graphics_queue());
                     }
                     else
                     {
@@ -662,15 +653,9 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                 redraw_tracker_.mark_dirty("swapchain_recovery");
             }
 
-            // Wait for GPU to finish this window's work before rendering the
-            // next window.  The Renderer uses shared host-visible buffers
-            // (frame UBO, text vertex buffer, overlay buffers) that would be
-            // overwritten by the next window while the GPU is still reading
-            // them, causing cross-window content blinking / swapping.
-            // Skip the wait if no GPU work was submitted (frame skipped due
-            // to fence/acquire timeout) — nothing to synchronize.
-            if (rendered && window_mgr->windows().size() > 1)
-                vkQueueWaitIdle(vk->graphics_queue());
+            // The next window is drawn without waiting for the GPU.  The windows
+            // share the Renderer's buffers, pipelines and textures; the backend
+            // never overwrites or frees one that a submitted frame still uses.
 
             // Sync active figure back to WindowContext so the next frame
             // reads the correct figure (tab switch via FigureManager updates

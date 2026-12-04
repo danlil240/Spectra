@@ -341,8 +341,17 @@ class VulkanBackend : public Backend
     uint64_t                        frame_counter_ = 0;   // number of successful submissions
     // Highest submission index known to have completed on the GPU.
     uint64_t completed_submit_ = 0;
-    // Frees deferred buffers AND textures whose last possible use completed.
+    // Frees deferred buffers, textures and pipelines whose last possible use
+    // completed.
     void flush_pending_buffer_frees(bool force_all = false);
+
+    // Deferred pipeline deletion (same rules as pending_buffer_frees_).
+    struct DeferredPipelineFree
+    {
+        VkPipeline pipeline;
+        uint64_t   frame_destroyed;
+    };
+    std::vector<DeferredPipelineFree> pending_pipeline_frees_;
 
    public:
     // Lightweight periodic flush hook. Frame progression for deferred

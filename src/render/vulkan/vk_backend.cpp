@@ -822,10 +822,10 @@ void VulkanBackend::destroy_pipeline(PipelineHandle handle)
     auto it = pipelines_.find(handle.id);
     if (it != pipelines_.end())
     {
+        // Deferred like buffers and textures: frames being recorded or still
+        // running, of any window, may use it (VUID-vkDestroyPipeline-pipeline-00765).
         if (it->second != VK_NULL_HANDLE)
-        {
-            vkDestroyPipeline(ctx_.device, it->second, nullptr);
-        }
+            pending_pipeline_frees_.push_back({it->second, frame_counter_});
         pipelines_.erase(it);
         pipeline_types_.erase(handle.id);
         pipeline_layouts_.erase(handle.id);
@@ -1366,6 +1366,16 @@ void VulkanBackend::flush_pending_buffer_frees(bool force_all)
         }
         pending_texture_frees_.resize(write);
     }
+
+    std::erase_if(
+        pending_pipeline_frees_,
+        [&](const DeferredPipelineFree& d)
+        {
+            if (!force_all && !vk::deferred_free_is_safe(d.frame_destroyed, completed_submit_))
+                return false;
+            vkDestroyPipeline(ctx_.device, d.pipeline, nullptr);
+            return true;
+        });
 }
 
 void VulkanBackend::advance_deferred_deletion()

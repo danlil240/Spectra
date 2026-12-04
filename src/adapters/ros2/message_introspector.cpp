@@ -230,6 +230,19 @@ std::vector<std::string> MessageSchema::numeric_paths() const
 // FieldAccessor — extract_double / extract_int64
 // ---------------------------------------------------------------------------
 
+// Element `index` of the std::vector at `field`, or nullptr when it has no such element.
+// Vector layout (libstdc++/libc++): {start, finish, end_of_storage}.
+static const uint8_t* vector_element(const uint8_t* field, size_t index, size_t element_size)
+{
+    const auto*    bounds = reinterpret_cast<const uint8_t* const*>(field);
+    const uint8_t* start  = bounds[0];
+    const uint8_t* finish = bounds[1];
+    if (!start || finish < start)
+        return nullptr;
+    const size_t count = static_cast<size_t>(finish - start) / element_size;
+    return index < count ? start + index * element_size : nullptr;
+}
+
 const uint8_t* FieldAccessor::locate_leaf(const void* msg_ptr, size_t array_index) const
 {
     if (!valid() || !msg_ptr)
@@ -253,15 +266,9 @@ const uint8_t* FieldAccessor::locate_leaf(const void* msg_ptr, size_t array_inde
             return nullptr;
         if (step.is_dynamic)
         {
-            // std::vector layout (libstdc++/libc++): {start, finish, end_of_storage}.
-            const uint8_t* start  = *reinterpret_cast<const uint8_t* const*>(field);
-            const uint8_t* finish = *reinterpret_cast<const uint8_t* const*>(field + sizeof(void*));
-            if (!start || finish < start)
+            parent = vector_element(field, step.index, step.element_size);
+            if (!parent)
                 return nullptr;
-            const size_t count = static_cast<size_t>(finish - start) / step.element_size;
-            if (step.index >= count)
-                return nullptr;
-            parent = start + step.index * step.element_size;
         }
         else
         {
@@ -280,16 +287,7 @@ const uint8_t* FieldAccessor::locate_leaf(const void* msg_ptr, size_t array_inde
     if (element_size_ == 0)
         return nullptr;
     if (is_dynamic_array_)
-    {
-        const uint8_t* start  = *reinterpret_cast<const uint8_t* const*>(leaf_ptr);
-        const uint8_t* finish = *reinterpret_cast<const uint8_t* const*>(leaf_ptr + sizeof(void*));
-        if (!start || finish < start)
-            return nullptr;
-        const size_t count = static_cast<size_t>(finish - start) / element_size_;
-        if (index >= count)
-            return nullptr;
-        return start + index * element_size_;
-    }
+        return vector_element(leaf_ptr, index, element_size_);
     if (index >= array_size_)
         return nullptr;
     return leaf_ptr + index * element_size_;

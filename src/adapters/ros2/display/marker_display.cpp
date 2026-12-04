@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <format>
 
+#include "display/display_qos.hpp"
+#include "display/marker_scene.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -24,19 +26,6 @@ uint64_t steady_now_ns()
     return static_cast<uint64_t>(
         duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count());
 }
-
-std::string color_string(const spectra::Color& color)
-{
-    return std::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", color.r, color.g, color.b, color.a);
-}
-
-uint32_t pack_color_rgba(const spectra::Color& color)
-{
-    return static_cast<uint32_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f)
-           | (static_cast<uint32_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f) << 8)
-           | (static_cast<uint32_t>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f) << 16)
-           | (static_cast<uint32_t>(std::clamp(color.a, 0.0f, 1.0f) * 255.0f) << 24);
-}
 }   // namespace
 
 MarkerDisplay::MarkerDisplay()
@@ -46,14 +35,11 @@ MarkerDisplay::MarkerDisplay()
 
 void MarkerDisplay::on_enable(const DisplayContext& context)
 {
-    tf_buffer_       = context.tf_buffer;
-    topic_discovery_ = context.topic_discovery;
-    fixed_frame_     = context.fixed_frame;
+    update_context(context);
 #ifdef SPECTRA_USE_ROS2
     node_ = context.node;
 #endif
     subscribe_retry_.request();
-    clear_transform_error();
     status_      = DisplayStatus::Warn;
     status_text_ = "Waiting for marker topic";
 }
@@ -76,12 +62,14 @@ void MarkerDisplay::on_destroy()
     on_disable();
     std::lock_guard<std::mutex> lock(markers_mutex_);
     markers_.clear();
+    poses_.clear();
 }
 
 void MarkerDisplay::on_update(float)
 {
     ensure_subscription();
     sweep_expired_markers();
+    resolve_poses();
 
     const size_t count = marker_count();
     if (status_ != DisplayStatus::Disabled)
@@ -103,164 +91,50 @@ void MarkerDisplay::on_update(float)
         {
             status_      = DisplayStatus::Ok;
             status_text_ = std::to_string(count) + " active markers";
-            apply_transform_error();
+            std::lock_guard<std::mutex> lock(markers_mutex_);
+            for (const auto& [key, shared] : poses_)
+            {
+                const std::string problem = shared->pose.problem();
+                if (problem.empty())
+                    continue;
+                apply_pose_problem(problem);
+                break;
+            }
         }
+    }
+}
+
+void MarkerDisplay::resolve_poses()
+{
+    std::lock_guard<std::mutex> lock(markers_mutex_);
+    for (auto it = poses_.begin(); it != poses_.end();)
+    {
+        SharedPose& shared = *it->second;
+        if (it->second.use_count() == 1)   // no marker left
+        {
+            it = poses_.erase(it);
+            continue;
+        }
+        shared.pose.resolve(tf_buffer_,
+                            fixed_frame_,
+                            shared.frame_id,
+                            use_message_stamp_ ? shared.stamp_ns : 0);
+        ++it;
     }
 }
 
 void MarkerDisplay::submit_renderables(SceneManager& scene)
 {
-    clear_transform_error();
     if (!enabled_)
         return;
 
-    std::vector<StoredMarker> markers;
+    std::lock_guard<std::mutex> lock(markers_mutex_);
+    for (auto& [key, marker] : markers_)
     {
-        std::lock_guard<std::mutex> lock(markers_mutex_);
-        markers.reserve(markers_.size());
-        for (const auto& [_, entry] : markers_)
-            markers.push_back(entry);
-    }
-
-    for (const auto& entry : markers)
-    {
-        const MarkerData&  marker    = entry.marker;
-        spectra::Transform transform = marker.pose;
-
-        if (tf_buffer_ && !fixed_frame_.empty() && !marker.frame_id.empty()
-            && marker.frame_id != fixed_frame_)
-        {
-            const uint64_t        lookup_time_ns = use_message_stamp_ ? marker.stamp_ns : 0;
-            const TransformResult tf_result =
-                tf_buffer_->lookup_transform(fixed_frame_, marker.frame_id, lookup_time_ns);
-            if (!tf_result.ok)
-            {
-                set_transform_error(marker.frame_id, fixed_frame_, tf_result.error);
-                continue;
-            }
-
-            spectra::Transform frame_transform;
-            frame_transform.translation = {tf_result.tx, tf_result.ty, tf_result.tz};
-            frame_transform.rotation    = {
-                static_cast<float>(tf_result.qx),
-                static_cast<float>(tf_result.qy),
-                static_cast<float>(tf_result.qz),
-                static_cast<float>(tf_result.qw),
-            };
-            transform = frame_transform.compose(marker.pose);
-        }
-
-        const std::string label = marker.ns.empty() ? "Marker " + std::to_string(marker.id)
-                                                    : marker.ns + "/" + std::to_string(marker.id);
-
-        // LINE_LIST markers: emit each pair as a separate polyline entity.
-        if (marker.primitive == MarkerPrimitive::LineList && marker.points.size() >= 2)
-        {
-            for (size_t p = 0; p + 1 < marker.points.size(); p += 2)
-            {
-                SceneEntity entity;
-                entity.type         = "marker";
-                entity.label        = label + " [" + std::to_string(p / 2) + "]";
-                entity.display_name = display_name();
-                entity.topic        = marker.topic;
-                entity.frame_id     = marker.frame_id;
-                entity.transform    = transform;
-                entity.scale        = {1.0, 1.0, 1.0};
-                entity.stamp_ns     = marker.stamp_ns;
-                entity.properties.push_back({"primitive", "line_list"});
-                entity.properties.push_back({"color", color_string(marker.color)});
-                entity.properties.push_back(
-                    {"line_width", std::to_string(static_cast<float>(marker.scale.x) * 100.0f)});
-
-                ScenePolyline polyline;
-                polyline.points.push_back(marker.points[p]);
-                polyline.points.push_back(marker.points[p + 1]);
-                entity.polyline = std::move(polyline);
-                scene.add_entity(std::move(entity));
-            }
+        if (!marker.frame->pose.valid())
             continue;
-        }
-
-        // LINE_STRIP markers: emit as a single polyline entity.
-        if (marker.primitive == MarkerPrimitive::LineStrip && marker.points.size() >= 2)
-        {
-            SceneEntity entity;
-            entity.type         = "marker";
-            entity.label        = label;
-            entity.display_name = display_name();
-            entity.topic        = marker.topic;
-            entity.frame_id     = marker.frame_id;
-            entity.transform    = transform;
-            entity.scale        = {1.0, 1.0, 1.0};
-            entity.stamp_ns     = marker.stamp_ns;
-            entity.properties.push_back({"primitive", "line_strip"});
-            entity.properties.push_back({"color", color_string(marker.color)});
-            entity.properties.push_back({"points", std::to_string(marker.points.size())});
-            entity.properties.push_back(
-                {"line_width", std::to_string(static_cast<float>(marker.scale.x) * 100.0f)});
-
-            ScenePolyline polyline;
-            polyline.points = marker.points;
-            entity.polyline = std::move(polyline);
-            scene.add_entity(std::move(entity));
-            continue;
-        }
-
-        // POINTS markers: emit as a point-set entity.
-        if (marker.primitive == MarkerPrimitive::Points && !marker.points.empty())
-        {
-            SceneEntity entity;
-            entity.type         = "marker";
-            entity.label        = label;
-            entity.display_name = display_name();
-            entity.topic        = marker.topic;
-            entity.frame_id     = marker.frame_id;
-            entity.transform    = transform;
-            entity.scale        = {1.0, 1.0, 1.0};
-            entity.stamp_ns     = marker.stamp_ns;
-            entity.properties.push_back({"primitive", "points"});
-            entity.properties.push_back({"color", color_string(marker.color)});
-            entity.properties.push_back({"points", std::to_string(marker.points.size())});
-
-            const uint32_t rgba = pack_color_rgba(marker.color);
-            ScenePointSet  point_set;
-            point_set.point_size          = static_cast<float>(marker.scale.x) * 100.0f;
-            point_set.default_rgba        = rgba;
-            point_set.use_per_point_color = false;
-            point_set.transparent         = marker.color.a < 0.999f;
-            point_set.points.reserve(marker.points.size());
-            for (const auto& pt : marker.points)
-            {
-                ScenePoint scene_point;
-                scene_point.position = pt;
-                scene_point.rgba     = rgba;
-                point_set.points.push_back(scene_point);
-            }
-            entity.point_set = std::move(point_set);
-            scene.add_entity(std::move(entity));
-            continue;
-        }
-
-        // All other primitive types (cube, sphere, cylinder, arrow, cone,
-        // text_view_facing) are submitted as mesh-based entities.
-        SceneEntity entity;
-        entity.type         = "marker";
-        entity.label        = label;
-        entity.display_name = display_name();
-        entity.topic        = marker.topic;
-        entity.frame_id     = marker.frame_id;
-        entity.transform    = transform;
-        entity.scale        = marker.scale;
-        entity.stamp_ns     = marker.stamp_ns;
-        entity.properties.push_back({"primitive", marker_primitive_name(marker.primitive)});
-        entity.properties.push_back({"namespace", marker.ns.empty() ? "(none)" : marker.ns});
-        entity.properties.push_back({"id", std::to_string(marker.id)});
-        entity.properties.push_back({"points", std::to_string(marker.points.size())});
-        entity.properties.push_back({"frame_locked", marker.frame_locked ? "true" : "false"});
-        entity.properties.push_back({"color", color_string(marker.color)});
-        if (!marker.text.empty())
-            entity.properties.push_back({"text", marker.text});
-        scene.add_entity(std::move(entity));
+        marker.entity->transform = marker.frame->pose.transform().compose(marker.local);
+        scene.add_entity(marker.entity);
     }
 }
 
@@ -356,7 +230,7 @@ void MarkerDisplay::ensure_subscription()
     {
         marker_sub_ = node_->create_subscription<visualization_msgs::msg::Marker>(
             topic_,
-            rclcpp::QoS(rclcpp::KeepLast(100)),
+            latched_display_qos(*node_, topic_, 100),
             [this](const visualization_msgs::msg::Marker::SharedPtr msg)
             {
                 auto marker = adapt_marker_message(*msg, topic_);
@@ -368,9 +242,12 @@ void MarkerDisplay::ensure_subscription()
     {
         marker_array_sub_ = node_->create_subscription<visualization_msgs::msg::MarkerArray>(
             topic_,
-            rclcpp::QoS(rclcpp::KeepLast(100)),
+            latched_display_qos(*node_, topic_, 100),
             [this](const visualization_msgs::msg::MarkerArray::SharedPtr msg)
-            { handle_marker_batch(adapt_marker_array_message(*msg, topic_)); });
+            {
+                for (const MarkerData& marker : adapt_marker_array_message(*msg, topic_))
+                    handle_marker(marker);
+            });
     }
     else
     {
@@ -405,14 +282,9 @@ void MarkerDisplay::sweep_expired_markers()
     }
 }
 
-void MarkerDisplay::handle_marker_batch(const std::vector<MarkerData>& markers)
-{
-    for (const auto& marker : markers)
-        handle_marker(marker);
-}
-
 void MarkerDisplay::handle_marker(const MarkerData& marker)
 {
+    const MarkerKey key{marker.ns, marker.id};
 #ifdef SPECTRA_USE_ROS2
     if (marker.action == visualization_msgs::msg::Marker::DELETEALL)
     {
@@ -423,7 +295,7 @@ void MarkerDisplay::handle_marker(const MarkerData& marker)
     if (marker.action == visualization_msgs::msg::Marker::DELETE)
     {
         std::lock_guard<std::mutex> lock(markers_mutex_);
-        markers_.erase(marker_key(marker));
+        markers_.erase(key);
         return;
     }
 #endif
@@ -432,16 +304,33 @@ void MarkerDisplay::handle_marker(const MarkerData& marker)
         return;
 
     StoredMarker stored;
-    stored.marker            = marker;
+    stored.local             = marker.pose;
     stored.expires_steady_ns = marker.lifetime_ns > 0 ? steady_now_ns() + marker.lifetime_ns : 0;
+    {
+        std::lock_guard<std::mutex> lock(markers_mutex_);
+        const auto                  it = markers_.find(key);
+        stored.id = it != markers_.end() ? it->second.id : SceneResourceId{next_scene_key(), 0};
+    }
+    ++stored.id.generation;
+    stored.entity = build_marker_entity(marker, stored.id, display_name());
+
+    const FrameContext context = message_frame_context();
+    const PoseKey      pose_key{marker.frame_id, marker.frame_locked ? 0 : marker.stamp_ns};
 
     std::lock_guard<std::mutex> lock(markers_mutex_);
-    markers_[marker_key(marker)] = std::move(stored);
-}
-
-std::string MarkerDisplay::marker_key(const MarkerData& marker) const
-{
-    return marker.ns + "#" + std::to_string(marker.id);
+    auto&                       shared = poses_[pose_key];
+    if (!shared)
+    {
+        shared           = std::make_shared<SharedPose>();
+        shared->frame_id = pose_key.first;
+        shared->stamp_ns = pose_key.second;
+        shared->pose.resolve(context.tf_buffer,
+                             context.fixed_frame,
+                             shared->frame_id,
+                             use_message_stamp_ ? shared->stamp_ns : 0);
+    }
+    stored.frame  = shared;
+    markers_[key] = std::move(stored);
 }
 
 }   // namespace spectra::adapters::ros2

@@ -1072,8 +1072,17 @@
               frame selector in the menu bar.
             </li>
             <li>
-              <strong>Displays:</strong> RViz-style plugins including Grid, TF, markers, point
-              clouds, and <strong>OccupancyGrid</strong> (<code>nav_msgs/OccupancyGrid</code>).
+              <strong>Displays:</strong> RViz-style plugins including Grid, TF, markers (all types
+              except mesh resources), point clouds, laser scans, paths, images, and
+              <strong>OccupancyGrid</strong> (<code>nav_msgs/OccupancyGrid</code>). A message keeps
+              the pose its frame had at its time stamp; the display warns when TF has no transform
+              near that time.
+            </li>
+            <li>
+              <strong>Image display:</strong> full-resolution window or a picture in the 3D view.
+              Raw images (8-bit colour and mono, <code>mono16</code>, <code>16UC1</code>,
+              <code>32FC1</code>, YUV 4:2:2, 8-bit Bayer) and JPEG or PNG
+              <code>sensor_msgs/CompressedImage</code>.
             </li>
           </ul>
           <p>

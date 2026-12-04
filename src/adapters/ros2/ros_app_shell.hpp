@@ -31,6 +31,7 @@
 #include "ros_session.hpp"
 #include "ros_time_clock.hpp"
 #include "service_caller.hpp"
+#include "scene/scene_gpu_cache.hpp"
 #include "scene/scene_manager.hpp"
 #include "subplot_manager.hpp"
 #include "topic_discovery.hpp"
@@ -448,7 +449,8 @@ class RosAppShell
     const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const { return displays_; }
     const std::string& fixed_frame() const { return workspace_state_.fixed_frame; }
     void set_fixed_frame(const std::string& frame_id) { workspace_state_.fixed_frame = frame_id; }
-    SceneManager& scene_manager() { return scene_manager_; }
+    SceneManager&    scene_manager() { return scene_manager_; }
+    SceneImageStore& scene_images() { return scene_images_; }
 
 #ifdef SPECTRA_USE_IMGUI
    protected:
@@ -689,9 +691,9 @@ class RosAppShell
 
     DisplayRegistry                             display_registry_;
     SceneManager                                scene_manager_;
+    SceneImageStore                             scene_images_;
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
-    std::string                                 last_display_context_fixed_frame_;
 
     int next_replace_slot_ = 1;
 

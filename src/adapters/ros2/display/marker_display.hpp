@@ -1,14 +1,18 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "display_plugin.hpp"
 #include "subscribe_retry.hpp"
 #include "messages/marker_adapter.hpp"
+#include "scene/scene_manager.hpp"
 
 #ifdef SPECTRA_USE_ROS2
     #include <visualization_msgs/msg/marker.hpp>
@@ -50,30 +54,40 @@ class MarkerDisplay : public DisplayPlugin
     size_t marker_count() const;
 
    private:
+    // Markers of one message usually share frame and stamp, and so the pose.
+    struct SharedPose
+    {
+        std::string frame_id;
+        uint64_t    stamp_ns{0};   // 0 for frame-locked markers: follow the frame
+        FramePose   pose;
+    };
     struct StoredMarker
     {
-        MarkerData marker;
-        uint64_t   expires_steady_ns{0};
+        spectra::Transform           local;   // pose in the marker's frame
+        std::shared_ptr<SceneEntity> entity;
+        std::shared_ptr<SharedPose>  frame;
+        SceneResourceId              id;
+        uint64_t                     expires_steady_ns{0};
     };
+    using MarkerKey = std::pair<std::string, int32_t>;    // namespace, id
+    using PoseKey   = std::pair<std::string, uint64_t>;   // frame, stamp
 
-    void        ensure_subscription();
-    void        sweep_expired_markers();
-    void        handle_marker_batch(const std::vector<MarkerData>& markers);
-    void        handle_marker(const MarkerData& marker);
-    std::string marker_key(const MarkerData& marker) const;
+    void ensure_subscription();
+    void sweep_expired_markers();
+    void resolve_poses();
+    void handle_marker(const MarkerData& marker);
 
-    const TfBuffer*                               tf_buffer_{nullptr};
-    TopicDiscovery*                               topic_discovery_{nullptr};
-    std::string                                   fixed_frame_;
-    SubscribeRetry                                subscribe_retry_;
-    std::string                                   subscribed_topic_;
-    std::string                                   subscribed_type_;
-    bool                                          show_expired_count_{false};
-    bool                                          use_message_stamp_{true};
-    std::array<char, 256>                         topic_input_{};
-    mutable std::mutex                            markers_mutex_;
-    std::unordered_map<std::string, StoredMarker> markers_;
-    uint64_t                                      expired_count_{0};
+    SubscribeRetry        subscribe_retry_;
+    std::string           subscribed_topic_;
+    std::string           subscribed_type_;
+    bool                  show_expired_count_{false};
+    bool                  use_message_stamp_{true};
+    std::array<char, 256> topic_input_{};
+
+    mutable std::mutex                             markers_mutex_;   // down to expired_count_
+    std::map<MarkerKey, StoredMarker>              markers_;         // ordered: stable drawing
+    std::map<PoseKey, std::shared_ptr<SharedPose>> poses_;
+    uint64_t                                       expired_count_{0};
 
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr                                               node_;

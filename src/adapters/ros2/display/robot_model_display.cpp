@@ -201,11 +201,13 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
                 // Compose FK link transform with collision origin.
                 spectra::Transform link_tf = link_transform(link.name);
                 entity.transform           = link_tf.compose(collision.origin);
+                entity.color               = {0.6f, 0.6f, 0.8f, 1.0f};
 
                 switch (collision.geometry.type)
                 {
                     case UrdfGeometryType::Box:
-                        entity.scale = collision.geometry.box_size;
+                        entity.primitive = ScenePrimitive::Cube;
+                        entity.scale     = collision.geometry.box_size;
                         entity.properties.push_back({
                             "size",
                             std::to_string(collision.geometry.box_size.x) + ", "
@@ -214,7 +216,8 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
                         });
                         break;
                     case UrdfGeometryType::Cylinder:
-                        entity.scale = {
+                        entity.primitive = ScenePrimitive::Cylinder;
+                        entity.scale     = {
                             collision.geometry.radius * 2.0,
                             collision.geometry.radius * 2.0,
                             collision.geometry.length,
@@ -225,7 +228,8 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
                             {"length", std::to_string(collision.geometry.length)});
                         break;
                     case UrdfGeometryType::Sphere:
-                        entity.scale = {
+                        entity.primitive = ScenePrimitive::Sphere;
+                        entity.scale     = {
                             collision.geometry.radius * 2.0,
                             collision.geometry.radius * 2.0,
                             collision.geometry.radius * 2.0,
@@ -254,6 +258,9 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
             entity.frame_id     = link.name;
             entity.transform    = link_transform(link.name);
             entity.scale        = {0.15, 0.15, 0.15};
+            entity.axes         = SceneAxes{0.15};
+            entity.color        = {0.87f, 0.87f, 0.87f, 1.0f};   // of the label
+            entity.text         = link.name;
             entity.properties.push_back({"source", "robot_model"});
             scene.add_entity(std::move(entity));
         }
@@ -276,9 +283,7 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
             entity.frame_id     = joint.child_link;
             entity.transform    = child_tf;
             entity.scale        = {1.0, 1.0, 1.0};
-            entity.properties.push_back({"primitive", "line_list"});
-            entity.properties.push_back({"color", "1.0, 0.85, 0.0, 0.8"});
-            entity.properties.push_back({"line_width", "3.0"});
+            entity.color        = {1.0f, 0.85f, 0.0f, 0.8f};
             entity.properties.push_back({"joint", joint.name});
 
             const double  axis_len   = 0.2;
@@ -286,9 +291,11 @@ void RobotModelDisplay::submit_renderables(SceneManager& scene)
             spectra::vec3 axis_start = axis_dir * (-axis_len * 0.5);
             spectra::vec3 axis_end   = axis_dir * (axis_len * 0.5);
 
+            const auto point = [](const spectra::vec3& p) -> spectra::ScenePointGpu
+            { return {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)}; };
             ScenePolyline polyline;
-            polyline.points.push_back(axis_start);
-            polyline.points.push_back(axis_end);
+            polyline.data   = make_scene_points({point(axis_start), point(axis_end)});
+            polyline.width  = 3.0f;
             entity.polyline = std::move(polyline);
             scene.add_entity(std::move(entity));
         }

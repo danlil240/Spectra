@@ -1649,6 +1649,48 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_scene_viewport PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_scene_renderer.cpp)
+        add_executable(unit_test_scene_renderer
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_scene_renderer.cpp
+        )
+        target_link_libraries(unit_test_scene_renderer PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_scene_renderer PRIVATE cxx_std_20)
+        target_include_directories(unit_test_scene_renderer PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_scene_renderer PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_scene_renderer COMMAND unit_test_scene_renderer)
+        set_tests_properties(unit_test_scene_renderer PROPERTIES LABELS "ros2")
+    endif()
+
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_frame_pose.cpp)
+        add_executable(unit_test_frame_pose
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_frame_pose.cpp
+        )
+        target_link_libraries(unit_test_frame_pose PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_frame_pose PRIVATE cxx_std_20)
+        target_include_directories(unit_test_frame_pose PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        target_compile_definitions(unit_test_frame_pose PRIVATE
+            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME unit_test_frame_pose COMMAND unit_test_frame_pose)
+        set_tests_properties(unit_test_frame_pose PROPERTIES LABELS "ros2")
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_marker_display.cpp)
         add_executable(unit_test_marker_display
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_marker_display.cpp
@@ -1725,6 +1767,7 @@ if(SPECTRA_USE_ROS2)
             ${CMAKE_SOURCE_DIR}/src
             ${CMAKE_SOURCE_DIR}/src/adapters/ros2
             ${CMAKE_CURRENT_SOURCE_DIR}/util
+            ${CMAKE_SOURCE_DIR}/third_party/stb
         )
         target_compile_definitions(unit_test_image_display PRIVATE
             SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

@@ -89,8 +89,8 @@ TEST(PathDisplay, ResolvesPathCentroidIntoFixedFrame)
     ASSERT_EQ(scene.entity_count(), 1u);
     EXPECT_EQ(scene.entities().front().type, "path");
     ASSERT_TRUE(scene.entities().front().polyline.has_value());
-    EXPECT_EQ(scene.entities().front().polyline->points.size(), 3u);
-    EXPECT_NEAR(scene.entities().front().polyline->points.front().x, -(4.0 / 3.0), 1e-6);
+    EXPECT_EQ(scene.entities().front().polyline->data->points.size(), 3u);
+    EXPECT_NEAR(scene.entities().front().polyline->data->points.front().x, -(4.0 / 3.0), 1e-6);
     EXPECT_NEAR(scene.entities().front().transform.translation.x, 10.0 + (4.0 / 3.0), 1e-6);
 }
 
@@ -182,13 +182,13 @@ TEST(PathDisplay, LatestFrameReturnsIngested)
     context.fixed_frame = "world";
     display.on_enable(context);
 
-    EXPECT_FALSE(display.latest_frame().has_value());
+    EXPECT_FALSE(display.latest_frame());
 
     auto frame = adapt_path_message(make_path(), "/plan");
     ASSERT_TRUE(frame.has_value());
     display.ingest_path_frame(*frame);
 
-    ASSERT_TRUE(display.latest_frame().has_value());
+    ASSERT_TRUE(display.latest_frame());
     EXPECT_EQ(display.latest_frame()->pose_count, 3u);
 }
 
@@ -221,11 +221,11 @@ TEST(PoseDisplay, LatestFrameReturnsIngested)
     context.fixed_frame = "world";
     display.on_enable(context);
 
-    EXPECT_FALSE(display.latest_frame().has_value());
+    EXPECT_FALSE(display.latest_frame());
 
     auto frame = adapt_pose_stamped_message(make_pose(), "/pose");
     ASSERT_TRUE(frame.has_value());
     display.ingest_pose_frame(*frame);
 
-    ASSERT_TRUE(display.latest_frame().has_value());
+    ASSERT_TRUE(display.latest_frame());
 }

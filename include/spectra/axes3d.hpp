@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
+#include <mutex>
 #include <spectra/axes.hpp>
 #include <spectra/camera.hpp>
 #include <spectra/fwd.hpp>
@@ -201,7 +203,20 @@ class Axes3D : public AxesBase
     // Returns false when there is no data.  Used for axes whose limits were
     // never set explicitly, so headless/offscreen renders frame the data
     // the same way an interactive auto-fit does.
-    bool compute_auto_limits(vec3& lo, vec3& hi) const;
+    // Cached until a series changes: the limits are read many times per frame.
+    bool auto_limits(vec3& lo, vec3& hi) const;
+    bool compute_auto_limits(vec3& lo, vec3& hi) const;   // full scan of the data
+
+    struct AutoLimitsCache
+    {
+        std::vector<std::uint64_t> key;
+        vec3                       lo;
+        vec3                       hi;
+        bool                       has_data = false;
+        bool                       valid    = false;
+    };
+    mutable std::mutex      auto_limits_mutex_;
+    mutable AutoLimitsCache auto_limits_cache_;
 
     // Limits before equal_aspect() is applied.
     AxisLimits raw_x_limits() const;

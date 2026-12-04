@@ -624,8 +624,28 @@ class Axes : public AxesBase
     // Autoscaled limits from the (group) data extents and the autoscale mode.
     void auto_limits(AxisLimits& xl, AxisLimits& yl) const;
 
+    // presented_buffer(): latest x of the data, and the y extent of the samples
+    // inside the last window asked for.  Cached like DataExtentCache.
+    struct LiveWindowCache
+    {
+        std::vector<std::uint64_t> key;
+        bool                       valid        = false;
+        bool                       has_latest_x = false;   // latest_x was computed ...
+        std::optional<double>      latest_x;               // ... (empty: no data)
+        bool                       has_window = false;     // y was computed for ...
+        double                     window_min = 0.0;       // ... this window
+        double                     window_max = 0.0;
+        bool                       y_found    = false;             // samples inside the window
+        double                     y[3]       = {0.0, 0.0, 0.0};   // min, max, min_pos
+    };
+    void                  refresh_live_cache() const;   // caller holds extent_mutex_
+    std::optional<double> latest_data_x() const;
+    // Y extent [min, max, min_pos] of the samples in the window; false if none.
+    bool windowed_y(double window_min, double window_max, double (&y)[3]) const;
+
     mutable std::mutex      extent_mutex_;
     mutable DataExtentCache extent_cache_;
+    mutable LiveWindowCache live_cache_;
 
     std::optional<AxisLimits> xlim_;
     std::optional<AxisLimits> ylim_;

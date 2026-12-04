@@ -100,7 +100,8 @@ Series& Series::operator=(const Series& other)
         show_in_legend_          = other.show_in_legend_;
         is_reference_line_       = other.is_reference_line_;
         data_binding_            = other.data_binding_;
-        dirty_.store(other.dirty_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        // The content changes even when the source is clean (already uploaded).
+        dirty_        = true;
         event_system_ = other.event_system_;
         owning_axes_  = other.owning_axes_;
         // Thread-safe state is NOT copied — must be re-enabled explicitly.

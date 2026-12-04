@@ -479,8 +479,8 @@ void Renderer::destroy_figure_buffers(FigureGpuData& gpu)
 
 void Renderer::flush_pending_deletions()
 {
-    // Destroy the oldest slot — these resources were queued DELETION_RING_SIZE
-    // frames ago, so the GPU is guaranteed to be done with them.
+    // Release the oldest slot.  Frames of other windows may still use these
+    // resources; the backend frees them once every such frame has completed.
     uint32_t destroy_slot = (deletion_ring_write_ + 1) % DELETION_RING_SIZE;
     auto&    slot         = deletion_ring_[destroy_slot];
     for (auto& gpu : slot)

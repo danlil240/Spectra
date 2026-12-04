@@ -685,6 +685,8 @@ extern "C"
 
     void spectra_backend_destroy_buffer(SpectraBackendHandle backend, SpectraBufferHandle buffer);
 
+    // Draws recorded before this call keep the old contents.  Bind the buffer (again)
+    // after uploading to draw with the new ones.
     void spectra_backend_upload_buffer(SpectraBackendHandle backend,
                                        SpectraBufferHandle  buffer,
                                        const void*          data,

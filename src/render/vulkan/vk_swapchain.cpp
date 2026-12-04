@@ -8,24 +8,23 @@
 namespace spectra::vk
 {
 
-// Frames in flight share the depth (and MSAA colour) image, so a render pass waits for the
-// attachment writes of the one before it.  Depth is written as late as the late fragment tests.
-static VkSubpassDependency attachment_dependency()
+// Successive frames share the depth and MSAA attachments, so a frame's clears
+// and layout transitions must wait for the attachment writes of the one before.
+static VkSubpassDependency frame_dependency()
 {
-    constexpr VkPipelineStageFlags kStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-                                             | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-                                             | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    constexpr VkAccessFlags kWrites =
+    constexpr VkPipelineStageFlags STAGES = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                            | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                                            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    constexpr VkAccessFlags WRITES =
         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
     VkSubpassDependency dependency{};
     dependency.srcSubpass    = VK_SUBPASS_EXTERNAL;
     dependency.dstSubpass    = 0;
-    dependency.srcStageMask  = kStages;
-    dependency.srcAccessMask = kWrites;
-    dependency.dstStageMask  = kStages;
-    dependency.dstAccessMask =
-        kWrites | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    dependency.srcStageMask  = STAGES;
+    dependency.srcAccessMask = WRITES;
+    dependency.dstStageMask  = STAGES;
+    dependency.dstAccessMask = WRITES | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
     return dependency;
 }
 
@@ -241,7 +240,7 @@ VkRenderPass create_render_pass(VkDevice              device,
         subpass.pColorAttachments       = &color_ref;
         subpass.pDepthStencilAttachment = &depth_ref;
 
-        const VkSubpassDependency dependency = attachment_dependency();
+        const VkSubpassDependency dependency = frame_dependency();
 
         VkRenderPassCreateInfo info{};
         info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -315,7 +314,7 @@ VkRenderPass create_render_pass(VkDevice              device,
     subpass.pDepthStencilAttachment = &depth_ref;
     subpass.pResolveAttachments     = &resolve_ref;
 
-    const VkSubpassDependency dependency = attachment_dependency();
+    const VkSubpassDependency dependency = frame_dependency();
 
     VkRenderPassCreateInfo info{};
     info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -919,7 +918,7 @@ OffscreenContext create_offscreen_framebuffer(VkDevice              device,
         subpass.pColorAttachments       = &color_ref;
         subpass.pDepthStencilAttachment = &depth_ref;
 
-        const VkSubpassDependency dependency = attachment_dependency();
+        const VkSubpassDependency dependency = frame_dependency();
 
         VkRenderPassCreateInfo rp_info{};
         rp_info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
@@ -989,7 +988,7 @@ OffscreenContext create_offscreen_framebuffer(VkDevice              device,
         subpass.pDepthStencilAttachment = &depth_ref;
         subpass.pResolveAttachments     = &resolve_ref;
 
-        const VkSubpassDependency dependency = attachment_dependency();
+        const VkSubpassDependency dependency = frame_dependency();
 
         VkRenderPassCreateInfo rp_info{};
         rp_info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;

@@ -49,20 +49,17 @@ summarise the main changes rather than listing every commit.
 - ULog files that use a format feature Spectra does not know are refused with a message saying so, as the format demands.
 - `spectra-ros`: the 3D view uploads a point cloud, scan, path, marker list or map once per message instead of once per frame; a moving transform changes only a matrix, and a hidden 3D view costs nothing. Thousands of markers are drawn in a few batches, and transparent ones are blended after everything opaque.
 - `spectra-ros`: 3D displays place a message with the transform at its time stamp and keep that pose, so a latched map or path stays when the TF history has moved on. When TF has nothing at the stamp, the nearest transform is used and the display says how far off it is. Changing the fixed frame keeps subscriptions and received data.
+- Several open windows are drawn without waiting for the GPU between them. In a test with three windows of two plots each on an Intel UHD 770 without vsync, a frame went from about 10 to 1.4 ms with 2,000 points per line and from 18 to 2.3 ms with 200,000.
 - Live updates of very long lines are several times faster. Replacing the data of a dense line used to walk every point twice on one core, once to recompute the autoscale range and once to pick the first / lowest / highest / last point of each pixel column; both passes now use SIMD (SSE2 on x86-64, NEON on arm64), a sorted X reads its range from its ends without scanning, and the column pass finds each column's points with a few lookups instead of one per point. The points kept and the limits computed are unchanged. In `tools/bench_compare` the 10M-point "stream" update went from 114 ms to 35 ms on a 4-core cloud VM with a software Vulkan driver.
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
 - spectra-px4: ULog files are now memory-mapped and each topic stores its records in columns (a timestamp array plus one fixed-stride byte array) instead of one heap allocation per record, which cuts the memory a loaded log needs. `ULogTimeSeries::rows` is now a read-only view; records trimmed short in the log read as zero in the missing bytes, and data records with an unknown message id are counted (`ULogReader::unknown_msg_id_count()`).
 - `spectra-ros`: File > Open Bag..., Open Bag Folder..., Recent Bags (last 10; moved or deleted bags are greyed out) and Close Bag (commands `ros.bag.open`, `ros.bag.close`). `spectra-ros my.mcap` opens a bag given as a plain argument (`--bag` still works and wins if both are given).
-
-### Changed
-
 - `spectra-ros`: Close Bag really closes: it stops playback, clears the plotted bag data and puts the clock back to live, so live plotting works again without a restart. Opening a bag no longer auto-plots the first four topics: your plots stay, and an empty layout shows "Pick fields to plot" with the Bag Review layout. The bag transport bar at the bottom of the window is gone; the Bag Playback panel is the only transport control.
 - spectra-px4: the menus now show commands the main app already had: File > Export PNG / Export SVG, Edit > Undo / Redo, and Tools > Crosshair / Measure / Command Palette. The empty canvas mentions Ctrl+K.
 
 ### Fixed
 
-- Vulkan: a frame now waits for the depth writes of the frame before it. The two share one depth image, and the missing dependency was a synchronization hazard.
 - `spectra-ros`: a plot or Topic Echo opened on a latched topic (for example `/robot_description`) gets its last message, also when something else subscribed to the topic earlier.
 - `spectra-ros`: removing a plot while its topic delivers data could freeze the app.
 - spectra-px4: notifications about a log given on the command line (opened, not found, damaged) are shown. They were lost because the log is opened before the window.
@@ -72,6 +69,9 @@ summarise the main changes rather than listing every commit.
 - `spectra-ros`: an occupancy grid is placed by the pose of its lower left corner, as the message defines it, with row 0 at the bottom.
 - `spectra-ros`: View > Fixed Frame... opens its list of frames; it did nothing.
 - `spectra-ros`: TF frame names and text markers show in the 3D view when no plot is on screen.
+- Live and panned plots could show a frame with shifted or mixed-up lines, grid or text on a fast display loop: new data was written into GPU buffers that the previous frame was still drawing. Such a write now goes to a second copy of the buffer.
+- Windows keep at most two frames in flight, as the renderer expects, instead of one per swapchain image.
+- Missing wait between successive frames that share the depth and MSAA images.
 - 3D axes without explicit limits no longer scan all their data about 34 times per frame: the automatic limits are computed once per data change. Orbiting or hovering large 3D plots was slow because of it.
 - Hovering a 3D scatter or line plot no longer rebuilds the projection for every point. With automatic limits the cost grew with the square of the point count.
 - Live plots (`presented_buffer()`) no longer rescan the whole series each time their X or Y limits are read, which happened many times per frame.

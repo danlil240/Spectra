@@ -190,6 +190,10 @@ struct SeriesPushConstants
     float _pad2[2]{};
 };
 
+// Frames of one window that may be in flight at once.  Per-frame GPU resources
+// (see Backend::current_flight_frame()) are kept in this many copies.
+inline constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
+
 class Backend
 {
    public:
@@ -224,10 +228,12 @@ class Backend
     // Buffer management
     virtual BufferHandle create_buffer(BufferUsage usage, size_t size_bytes) = 0;
     virtual void         destroy_buffer(BufferHandle handle)                 = 0;
-    virtual void         upload_buffer(BufferHandle handle,
-                                       const void*  data,
-                                       size_t       size_bytes,
-                                       size_t       offset = 0)                    = 0;
+    // Draws recorded before this call keep the old contents; bind the buffer
+    // again after it to draw with the new ones.
+    virtual void upload_buffer(BufferHandle handle,
+                               const void*  data,
+                               size_t       size_bytes,
+                               size_t       offset = 0) = 0;
 
     // Texture management
     virtual TextureHandle create_texture(uint32_t       width,

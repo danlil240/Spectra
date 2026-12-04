@@ -751,11 +751,12 @@ class RosAppShell
 #ifdef SPECTRA_USE_IMGUI
     spectra::ui::shell::CanvasHost* ros_canvas_host_ = nullptr;
 
-    spectra::CommandRegistry* cmd_registry_         = nullptr;   // window-owned
-    spectra::ShortcutManager* shortcut_mgr_         = nullptr;   // window-owned
-    bool                      plot_area_focused_    = false;
-    bool                      open_about_popup_     = false;
-    bool                      open_shortcuts_popup_ = false;
+    spectra::CommandRegistry* cmd_registry_           = nullptr;   // window-owned
+    spectra::ShortcutManager* shortcut_mgr_           = nullptr;   // window-owned
+    bool                      plot_area_focused_      = false;
+    bool                      open_about_popup_       = false;
+    bool                      open_shortcuts_popup_   = false;
+    bool                      open_fixed_frame_popup_ = false;
 #endif
 };
 

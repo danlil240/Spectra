@@ -1,6 +1,7 @@
 #include "axes3d.hpp"
 
 #include "axis_ticks.hpp"
+#include "series_content_key.hpp"
 
 #include <cmath>
 
@@ -97,6 +98,24 @@ void Axes3D::zlabel(const std::string& lbl)
     zlabel_ = lbl;
 }
 
+bool Axes3D::auto_limits(vec3& lo, vec3& hi) const
+{
+    std::lock_guard  lock(auto_limits_mutex_);
+    AutoLimitsCache& c = auto_limits_cache_;
+    if (!c.valid || !detail::series_content_key_matches(c.key, series_))
+    {
+        // Key first: a change made during the scan leads to a rescan.
+        c.key      = detail::make_series_content_key(series_);
+        c.has_data = compute_auto_limits(c.lo, c.hi);
+        c.valid    = true;
+    }
+    if (!c.has_data)
+        return false;
+    lo = c.lo;
+    hi = c.hi;
+    return true;
+}
+
 bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
 {
     constexpr double INF = 1e300;
@@ -178,7 +197,7 @@ AxisLimits Axes3D::raw_x_limits() const
     if (xlim_)
         return *xlim_;
     vec3 lo, hi;
-    if (compute_auto_limits(lo, hi))
+    if (auto_limits(lo, hi))
         return {lo.x, hi.x};
     return {0.0, 1.0};
 }
@@ -188,7 +207,7 @@ AxisLimits Axes3D::raw_y_limits() const
     if (ylim_)
         return *ylim_;
     vec3 lo, hi;
-    if (compute_auto_limits(lo, hi))
+    if (auto_limits(lo, hi))
         return {lo.y, hi.y};
     return {0.0, 1.0};
 }
@@ -198,7 +217,7 @@ AxisLimits Axes3D::raw_z_limits() const
     if (zlim_)
         return *zlim_;
     vec3 lo, hi;
-    if (compute_auto_limits(lo, hi))
+    if (auto_limits(lo, hi))
         return {lo.z, hi.z};
     return {0.0, 1.0};
 }
@@ -270,7 +289,7 @@ void Axes3D::auto_fit()
     }
 
     vec3 lo, hi;
-    if (!compute_auto_limits(lo, hi))
+    if (!auto_limits(lo, hi))
     {
         xlim(-1.0f, 1.0f);
         ylim(-1.0f, 1.0f);

@@ -19,40 +19,57 @@ struct Projected3DPoint
     bool  visible   = false;
 };
 
-// Project a data-space point through the Axes3D MVP into viewport screen coordinates.
+// Projects data-space points of an Axes3D into viewport screen coordinates.
+// The MVP is taken once, at construction: use one projector for many points.
+class Axes3DProjector
+{
+   public:
+    explicit Axes3DProjector(const Axes3D& axes) : vp_(axes.viewport())
+    {
+        if (vp_.w <= 0.0f || vp_.h <= 0.0f)
+            return;
+        mvp_   = mat4_mul(axes.projection_matrix(vp_),
+                        mat4_mul(axes.camera().view_matrix(), axes.data_to_normalized_matrix()));
+        valid_ = true;
+    }
+
+    Projected3DPoint operator()(const vec3& data_pos) const
+    {
+        Projected3DPoint out;
+        if (!valid_)
+            return out;
+
+        const float clip_x =
+            mvp_.m[0] * data_pos.x + mvp_.m[4] * data_pos.y + mvp_.m[8] * data_pos.z + mvp_.m[12];
+        const float clip_y =
+            mvp_.m[1] * data_pos.x + mvp_.m[5] * data_pos.y + mvp_.m[9] * data_pos.z + mvp_.m[13];
+        const float clip_z =
+            mvp_.m[2] * data_pos.x + mvp_.m[6] * data_pos.y + mvp_.m[10] * data_pos.z + mvp_.m[14];
+        const float clip_w =
+            mvp_.m[3] * data_pos.x + mvp_.m[7] * data_pos.y + mvp_.m[11] * data_pos.z + mvp_.m[15];
+
+        if (clip_w <= 0.001f)
+            return out;
+
+        const float ndc_x = clip_x / clip_w;
+        const float ndc_y = clip_y / clip_w;
+        out.ndc_depth     = clip_z / clip_w;
+        out.screen_x      = vp_.x + (ndc_x + 1.0f) * 0.5f * vp_.w;
+        out.screen_y      = vp_.y + (ndc_y + 1.0f) * 0.5f * vp_.h;
+        out.visible       = true;
+        return out;
+    }
+
+   private:
+    Rect vp_;
+    mat4 mvp_   = mat4_identity();
+    bool valid_ = false;
+};
+
+// Projects a single data-space point (see Axes3DProjector for many).
 inline Projected3DPoint project_axes3d_data_point(const Axes3D& axes, vec3 data_pos)
 {
-    Projected3DPoint out;
-
-    const auto& vp  = axes.viewport();
-    const auto& cam = axes.camera();
-    if (vp.w <= 0.0f || vp.h <= 0.0f)
-        return out;
-
-    const mat4 proj  = axes.projection_matrix(vp);
-    const mat4 view  = cam.view_matrix();
-    const mat4 model = axes.data_to_normalized_matrix();
-    const mat4 mvp   = mat4_mul(proj, mat4_mul(view, model));
-
-    const float clip_x =
-        mvp.m[0] * data_pos.x + mvp.m[4] * data_pos.y + mvp.m[8] * data_pos.z + mvp.m[12];
-    const float clip_y =
-        mvp.m[1] * data_pos.x + mvp.m[5] * data_pos.y + mvp.m[9] * data_pos.z + mvp.m[13];
-    const float clip_z =
-        mvp.m[2] * data_pos.x + mvp.m[6] * data_pos.y + mvp.m[10] * data_pos.z + mvp.m[14];
-    const float clip_w =
-        mvp.m[3] * data_pos.x + mvp.m[7] * data_pos.y + mvp.m[11] * data_pos.z + mvp.m[15];
-
-    if (clip_w <= 0.001f)
-        return out;
-
-    const float ndc_x = clip_x / clip_w;
-    const float ndc_y = clip_y / clip_w;
-    out.ndc_depth     = clip_z / clip_w;
-    out.screen_x      = vp.x + (ndc_x + 1.0f) * 0.5f * vp.w;
-    out.screen_y      = vp.y + (ndc_y + 1.0f) * 0.5f * vp.h;
-    out.visible       = true;
-    return out;
+    return Axes3DProjector(axes)(data_pos);
 }
 
 struct Nearest3DPickCandidate
@@ -202,8 +219,9 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         return true;
     };
 
-    double best_t = std::numeric_limits<double>::max();
-    auto   try_tri =
+    const Axes3DProjector to_screen(axes);
+    double                best_t = std::numeric_limits<double>::max();
+    auto                  try_tri =
         [&](const Series* series, const vec3& a, const vec3& b, const vec3& c, const size_t idx[3])
     {
         double t = 0.0, u = 0.0, v = 0.0;
@@ -213,7 +231,7 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         if (!in_box(hit))
             return;
         // Against a wireframe candidate (other series) compare screen depth.
-        const Projected3DPoint proj = project_axes3d_data_point(axes, hit);
+        const Projected3DPoint proj = to_screen(hit);
         const float            hd   = proj.visible ? proj.ndc_depth : 1.0f;
         if (best.found && best.distance_px > 0.0f && !(hd < best.ndc_depth))
             return;
@@ -230,7 +248,7 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
         best.data_z               = static_cast<float>(sv.z);
         best.distance_px          = 0.0f;
         best.ndc_depth            = hd;
-        const Projected3DPoint sp = project_axes3d_data_point(axes, sv);
+        const Projected3DPoint sp = to_screen(sv);
         best.screen_x             = sp.visible ? sp.screen_x : cursor_x;
         best.screen_y             = sp.visible ? sp.screen_y : cursor_y;
     };
@@ -529,9 +547,10 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
     if (cursor_x < vp.x || cursor_x > vp.x + vp.w || cursor_y < vp.y || cursor_y > vp.y + vp.h)
         return best;
 
+    const Axes3DProjector project(axes);
     auto consider_point = [&](const Series* series, size_t index, float x, float y, float z)
     {
-        const Projected3DPoint proj = project_axes3d_data_point(axes, {x, y, z});
+        const Projected3DPoint proj = project({x, y, z});
         if (!proj.visible)
             return;
 

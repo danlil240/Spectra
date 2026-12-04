@@ -31,6 +31,7 @@
 #include "ros_session.hpp"
 #include "ros_time_clock.hpp"
 #include "service_caller.hpp"
+#include "mesh/mesh_library.hpp"
 #include "scene/scene_gpu_cache.hpp"
 #include "scene/scene_manager.hpp"
 #include "subplot_manager.hpp"
@@ -518,12 +519,13 @@ class RosAppShell
         session_status_timer_    = seconds;
         session_status_severity_ = severity;
     }
-    void setup_layout_visibility();
-    void register_builtin_displays();
-    void seed_default_rviz_displays_if_needed();
-    void refresh_scene_displays(float dt);
-    void draw_display_auxiliary_windows();
-    void draw_ros_shell_popups();
+    void           setup_layout_visibility();
+    void           register_builtin_displays();
+    void           seed_default_rviz_displays_if_needed();
+    DisplayContext display_context();
+    void           refresh_scene_displays(float dt);
+    void           draw_display_auxiliary_windows();
+    void           draw_ros_shell_popups();
 
     void draw_session_save_dialog();
     void draw_session_load_dialog();
@@ -692,6 +694,7 @@ class RosAppShell
     DisplayRegistry                             display_registry_;
     SceneManager                                scene_manager_;
     SceneImageStore                             scene_images_;
+    MeshLibrary                                 scene_meshes_;
     std::vector<std::unique_ptr<DisplayPlugin>> displays_;
     std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
 
@@ -751,11 +754,12 @@ class RosAppShell
 #ifdef SPECTRA_USE_IMGUI
     spectra::ui::shell::CanvasHost* ros_canvas_host_ = nullptr;
 
-    spectra::CommandRegistry* cmd_registry_         = nullptr;   // window-owned
-    spectra::ShortcutManager* shortcut_mgr_         = nullptr;   // window-owned
-    bool                      plot_area_focused_    = false;
-    bool                      open_about_popup_     = false;
-    bool                      open_shortcuts_popup_ = false;
+    spectra::CommandRegistry* cmd_registry_           = nullptr;   // window-owned
+    spectra::ShortcutManager* shortcut_mgr_           = nullptr;   // window-owned
+    bool                      plot_area_focused_      = false;
+    bool                      open_about_popup_       = false;
+    bool                      open_shortcuts_popup_   = false;
+    bool                      open_fixed_frame_popup_ = false;
 #endif
 };
 

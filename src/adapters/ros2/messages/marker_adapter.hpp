@@ -30,6 +30,7 @@ enum class MarkerPrimitive
     SphereList,
     TriangleList,
     TextViewFacing,
+    MeshResource,
 };
 
 struct MarkerData
@@ -50,6 +51,8 @@ struct MarkerData
     std::vector<spectra::vec3> points;
     // One per point, or empty.  Triangle lists may also have one per triangle.
     std::vector<spectra::Color> colors;
+    std::string                 mesh_resource;   // a URI
+    bool                        mesh_use_embedded_materials{false};
 };
 
 inline const char* marker_primitive_name(MarkerPrimitive primitive)
@@ -78,6 +81,8 @@ inline const char* marker_primitive_name(MarkerPrimitive primitive)
             return "triangle_list";
         case MarkerPrimitive::TextViewFacing:
             return "text_view_facing";
+        case MarkerPrimitive::MeshResource:
+            return "mesh_resource";
         case MarkerPrimitive::Unknown:
             break;
     }
@@ -117,6 +122,8 @@ inline MarkerPrimitive marker_primitive_from_ros_type(int32_t type)
             return MarkerPrimitive::TriangleList;
         case visualization_msgs::msg::Marker::TEXT_VIEW_FACING:
             return MarkerPrimitive::TextViewFacing;
+        case visualization_msgs::msg::Marker::MESH_RESOURCE:
+            return MarkerPrimitive::MeshResource;
         default:
             return MarkerPrimitive::Unknown;
     }
@@ -159,7 +166,9 @@ inline std::optional<MarkerData> adapt_marker_message(const visualization_msgs::
         marker.color.b,
         marker.color.a,
     };
-    data.text = marker.text;
+    data.text                        = marker.text;
+    data.mesh_resource               = marker.mesh_resource;
+    data.mesh_use_embedded_materials = marker.mesh_use_embedded_materials;
     data.points.reserve(marker.points.size());
     for (const auto& point : marker.points)
         data.points.push_back({point.x, point.y, point.z});

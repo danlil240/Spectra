@@ -1,8 +1,10 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
+#include <spectra/color.hpp>
 #include <spectra/math3d.hpp>
 
 namespace spectra::adapters::ros2
@@ -13,6 +15,7 @@ enum class UrdfGeometryType
     Box,
     Cylinder,
     Sphere,
+    Mesh,
     Unsupported,
 };
 
@@ -22,20 +25,25 @@ struct UrdfGeometry
     spectra::vec3    box_size{0.0, 0.0, 0.0};
     double           radius{0.0};
     double           length{0.0};
-    std::string      mesh_filename;
+    std::string      mesh_filename;   // a URI or a path
+    spectra::vec3    mesh_scale{1.0, 1.0, 1.0};
 };
 
-struct UrdfCollision
+// A <visual> or a <collision>.
+struct UrdfShape
 {
-    std::string        name;
-    spectra::Transform origin{};
-    UrdfGeometry       geometry;
+    std::string                   name;
+    spectra::Transform            origin{};
+    UrdfGeometry                  geometry;
+    std::string                   material;   // visuals only
+    std::optional<spectra::Color> color;
 };
 
 struct UrdfLink
 {
-    std::string                name;
-    std::vector<UrdfCollision> collisions;
+    std::string            name;
+    std::vector<UrdfShape> visuals;
+    std::vector<UrdfShape> collisions;
 };
 
 enum class UrdfJointType
@@ -44,6 +52,8 @@ enum class UrdfJointType
     Revolute,
     Prismatic,
     Continuous,
+    Floating,
+    Planar,
     Unknown,
 };
 
@@ -56,6 +66,14 @@ struct UrdfJointLimit
     double velocity{0.0};
 };
 
+// This joint is at multiplier * (position of `joint`) + offset.
+struct UrdfMimic
+{
+    std::string joint;
+    double      multiplier{1.0};
+    double      offset{0.0};
+};
+
 struct UrdfJoint
 {
     std::string        name;
@@ -65,6 +83,8 @@ struct UrdfJoint
     spectra::Transform origin{};
     spectra::vec3      axis{1.0, 0.0, 0.0};
     UrdfJointLimit     limits;
+
+    std::optional<UrdfMimic> mimic;
 };
 
 struct RobotDescription
@@ -90,6 +110,10 @@ struct UrdfParseResult
 class UrdfParser
 {
    public:
+    // Larger descriptions are refused.
+    static constexpr size_t kMaxBytes = size_t{16} << 20;
+    static constexpr size_t kMaxLinks = 10'000;
+
     static UrdfParseResult parse_string(const std::string& xml);
     static UrdfParseResult parse_file(const std::string& path);
 };

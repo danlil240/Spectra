@@ -1072,11 +1072,28 @@
               frame selector in the menu bar.
             </li>
             <li>
-              <strong>Displays:</strong> RViz-style plugins including Grid, TF, markers (all types
-              except mesh resources), point clouds, laser scans, paths, images, and
-              <strong>OccupancyGrid</strong> (<code>nav_msgs/OccupancyGrid</code>). A message keeps
-              the pose its frame had at its time stamp; the display warns when TF has no transform
-              near that time.
+              <strong>Displays:</strong> RViz-style plugins: Grid, TF, robot model, markers (all
+              types), point clouds, laser scans, images, <code>nav_msgs/OccupancyGrid</code>,
+              <code>nav_msgs/Path</code>, <code>nav_msgs/Odometry</code> (with trail and covariance),
+              <code>PoseStamped</code>, <code>PoseArray</code>,
+              <code>PoseWithCovarianceStamped</code>, <code>PolygonStamped</code>,
+              <code>TwistStamped</code>, <code>WrenchStamped</code> and
+              <code>sensor_msgs/Range</code>. A message keeps the pose its frame had at its time
+              stamp; the display warns when TF has no transform near that time.
+            </li>
+            <li>
+              <strong>Robot Model:</strong> the URDF comes from a <code>std_msgs/String</code> topic
+              (<code>/robot_description</code>) or from a parameter of a node you choose, and is read
+              again when it changes. Links follow TF; links TF does not have are placed from
+              <code>/joint_states</code>. Visuals and collision shapes can be switched on and off.
+              The Links list shows where each pose comes from and which meshes failed.
+            </li>
+            <li>
+              <strong>Meshes</strong> of robots and <code>MESH_RESOURCE</code> markers: STL, OBJ (with
+              the diffuse colours of its <code>.mtl</code>) and COLLADA (<code>.dae</code>: units, up
+              axis, node transforms, diffuse colours; no textures), from <code>package://</code>,
+              <code>file://</code> or a plain path, up to 2 million triangles. Nothing is fetched over
+              the network.
             </li>
             <li>
               <strong>Image display:</strong> full-resolution window or a picture in the 3D view.

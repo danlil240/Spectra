@@ -56,6 +56,7 @@ class PathDisplay : public DisplayPlugin
     bool                  use_message_stamp_{true};
     float                 line_width_{2.0f};
     float                 alpha_{1.0f};
+    spectra::Color        color_{0.31f, 0.78f, 1.0f, 1.0f};   // with alpha_
     bool                  show_pose_arrows_{false};
     std::array<char, 256> topic_input_{};
 

@@ -28,11 +28,17 @@
 #include "display/laserscan_display.hpp"
 #include "display/marker_display.hpp"
 #include "display/occupancy_grid_display.hpp"
+#include "display/odometry_display.hpp"
 #include "display/path_display.hpp"
+#include "display/polygon_display.hpp"
+#include "display/pose_array_display.hpp"
+#include "display/pose_covariance_display.hpp"
 #include "display/pointcloud_display.hpp"
+#include "display/range_display.hpp"
 #include "display/pose_display.hpp"
 #include "display/robot_model_display.hpp"
 #include "display/tf_display.hpp"
+#include "display/vector_display.hpp"
 #include "ui/docking/split_view.hpp"
 #include "ui/layout/layout_manager.hpp"
 #include "ui/floating_window_placement.hpp"
@@ -4020,13 +4026,7 @@ void RosAppShell::draw_displays_panel(bool* p_open)
 #ifdef SPECTRA_USE_IMGUI
     if (displays_panel_)
     {
-        DisplayContext context;
-        context.fixed_frame     = workspace_state_.fixed_frame;
-        context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-        context.topic_discovery = discovery_.get();
-    #ifdef SPECTRA_USE_ROS2
-        context.node = bridge_ ? bridge_->node() : nullptr;
-    #endif
+        const DisplayContext context = display_context();
         displays_panel_->draw(p_open, display_registry_, context, displays_);
     }
 #else
@@ -4235,6 +4235,20 @@ void RosAppShell::subscribe_initial_topics()
         add_topic_plot(t);
 }
 
+DisplayContext RosAppShell::display_context()
+{
+    DisplayContext context;
+    context.fixed_frame     = workspace_state_.fixed_frame;
+    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
+    context.topic_discovery = discovery_.get();
+    context.images          = &scene_images_;
+    context.meshes          = &scene_meshes_;
+#ifdef SPECTRA_USE_ROS2
+    context.node = bridge_ ? bridge_->node() : nullptr;
+#endif
+    return context;
+}
+
 void RosAppShell::refresh_scene_displays(float dt)
 {
     scene_manager_.clear();
@@ -4253,16 +4267,9 @@ void RosAppShell::refresh_scene_displays(float dt)
     const bool          scene_on_screen =
         panel_visible("ros.scene_viewport") && canvas.w >= 1.0f && canvas.h >= 1.0f;
 
-    DisplayContext context;
-    context.images           = &scene_images_;
-    context.fixed_frame      = workspace_state_.fixed_frame;
-    context.tf_buffer        = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery  = discovery_.get();
+    DisplayContext context   = display_context();
     context.bag_mode         = workspace_state_.clock.is_bag_mode();
     context.bag_playhead_sec = workspace_state_.clock.playhead_sec;
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
 
     if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open()
         && tf_tree_panel_)
@@ -4370,6 +4377,13 @@ void RosAppShell::register_builtin_displays()
     display_registry_.register_display<PoseDisplay>();
     display_registry_.register_display<RobotModelDisplay>();
     display_registry_.register_display<OccupancyGridDisplay>();
+    display_registry_.register_display<OdometryDisplay>();
+    display_registry_.register_display<PoseArrayDisplay>();
+    display_registry_.register_display<PoseCovarianceDisplay>();
+    display_registry_.register_display<PolygonDisplay>();
+    display_registry_.register_display<TwistDisplay>();
+    display_registry_.register_display<WrenchDisplay>();
+    display_registry_.register_display<RangeDisplay>();
 }
 
 void RosAppShell::seed_default_rviz_displays_if_needed()
@@ -4381,13 +4395,7 @@ void RosAppShell::seed_default_rviz_displays_if_needed()
     if (!grid)
         return;
 
-    DisplayContext context;
-    context.fixed_frame     = workspace_state_.fixed_frame;
-    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery = discovery_.get();
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
+    const DisplayContext context = display_context();
 
     if (grid->enabled())
     {
@@ -4914,13 +4922,7 @@ void RosAppShell::apply_session(const RosSession& session)
         open_bag(session.bag_path, /*switch_layout=*/false);
     }
 
-    DisplayContext context;
-    context.fixed_frame     = workspace_state_.fixed_frame;
-    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery = discovery_.get();
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
+    const DisplayContext context = display_context();
     for (const auto& e : session.displays)
     {
         auto display = display_registry_.create(e.type_id);

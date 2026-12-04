@@ -70,6 +70,7 @@ void MarkerDisplay::on_update(float)
     ensure_subscription();
     sweep_expired_markers();
     resolve_poses();
+    update_meshes();
 
     const size_t count = marker_count();
     if (status_ != DisplayStatus::Disabled)
@@ -91,6 +92,7 @@ void MarkerDisplay::on_update(float)
         {
             status_      = DisplayStatus::Ok;
             status_text_ = std::to_string(count) + " active markers";
+            apply_pose_problem(mesh_problem_);
             std::lock_guard<std::mutex> lock(markers_mutex_);
             for (const auto& [key, shared] : poses_)
             {
@@ -120,6 +122,22 @@ void MarkerDisplay::resolve_poses()
                             shared.frame_id,
                             use_message_stamp_ ? shared.stamp_ns : 0);
         ++it;
+    }
+}
+
+void MarkerDisplay::update_meshes()
+{
+    std::lock_guard<std::mutex> lock(markers_mutex_);
+    mesh_problem_.clear();
+    for (auto& [key, marker] : markers_)
+    {
+        if (!marker.mesh || marker.entity->mesh)
+            continue;
+        const MeshState state = marker.mesh->state();
+        if (state == MeshState::Ready)
+            marker.entity->mesh = marker.mesh->mesh(marker.mesh_colors);
+        else if (state == MeshState::Failed && mesh_problem_.empty())
+            mesh_problem_ = marker.entity->label + ": " + marker.mesh->error();
     }
 }
 
@@ -315,7 +333,12 @@ void MarkerDisplay::handle_marker(const MarkerData& marker)
     stored.entity = build_marker_entity(marker, stored.id, display_name());
 
     const FrameContext context = message_frame_context();
-    const PoseKey      pose_key{marker.frame_id, marker.frame_locked ? 0 : marker.stamp_ns};
+    if (marker.primitive == MarkerPrimitive::MeshResource && context.meshes != nullptr)
+    {
+        stored.mesh        = context.meshes->request(marker.mesh_resource);
+        stored.mesh_colors = marker.mesh_use_embedded_materials;
+    }
+    const PoseKey pose_key{marker.frame_id, marker.frame_locked ? 0 : marker.stamp_ns};
 
     std::lock_guard<std::mutex> lock(markers_mutex_);
     auto&                       shared = poses_[pose_key];

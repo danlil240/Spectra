@@ -4,6 +4,7 @@
 #include "display/path_display.hpp"
 #include "display/pointcloud_display.hpp"
 #include "display/pose_display.hpp"
+#include "display/serialized_message.hpp"
 #include "messages/laserscan_adapter.hpp"
 #include "messages/path_adapter.hpp"
 #include "messages/pointcloud_adapter.hpp"
@@ -13,12 +14,11 @@
 
     #include <algorithm>
     #include <cmath>
-    #include <cstring>
     #include <utility>
 
+    #include <geometry_msgs/msg/pose_stamped.hpp>
     #include <nav_msgs/msg/odometry.hpp>
     #include <nav_msgs/msg/path.hpp>
-    #include <rclcpp/serialization.hpp>
     #include <sensor_msgs/msg/laser_scan.hpp>
     #include <sensor_msgs/msg/point_cloud2.hpp>
     #include <tf2_msgs/msg/tf_message.hpp>
@@ -28,31 +28,6 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-
-template <typename MsgT>
-bool deserialize_cdr(const BagMessage& msg, MsgT& out)
-{
-    if (msg.serialized_data.size() < 4)
-        return false;
-
-    rclcpp::SerializedMessage serialized;
-    serialized.reserve(msg.serialized_data.size());
-    std::memcpy(serialized.get_rcl_serialized_message().buffer,
-                msg.serialized_data.data(),
-                msg.serialized_data.size());
-    serialized.get_rcl_serialized_message().buffer_length = msg.serialized_data.size();
-
-    try
-    {
-        rclcpp::Serialization<MsgT> ser;
-        ser.deserialize_message(&serialized, &out);
-        return true;
-    }
-    catch (...)
-    {
-        return false;
-    }
-}
 
 void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg, bool is_static, TfBuffer& tf_buffer)
 {
@@ -122,6 +97,7 @@ void clear_display_buffers(std::vector<DisplayPlugin*>& displays)
     {
         if (!display)
             continue;
+        display->clear_playback();
         if (auto* ls = dynamic_cast<LaserScanDisplay*>(display))
             ls->clear_scan_history();
         if (auto* path = dynamic_cast<PathDisplay*>(display))
@@ -178,7 +154,7 @@ void BagDisplaySync::load_static_transforms()
     {
         ++static_messages_read_;
         tf2_msgs::msg::TFMessage tf_msg;
-        if (!deserialize_cdr(msg, tf_msg))
+        if (!deserialize_cdr(msg.serialized_data, tf_msg))
             continue;
         for (const auto& transform : tf_msg.transforms)
             static_tf_cache_.push_back(adapt_tf_transform(transform, true));
@@ -241,9 +217,12 @@ void BagDisplaySync::sync_to_playhead(double                      playhead_sec,
         key.topics.push_back("/tf");
     for (auto* display : active)
     {
-        const std::string topic = display->topic();
-        if (!topic.empty() && topic != "/tf" && topic != "/tf_static" && reader_.has_topic(topic))
-            key.topics.push_back(topic);
+        for (const std::string& topic : display->playback_topics())
+        {
+            if (!topic.empty() && topic != "/tf" && topic != "/tf_static"
+                && reader_.has_topic(topic))
+                key.topics.push_back(topic);
+        }
     }
     std::sort(key.topics.begin(), key.topics.end());
     key.topics.erase(std::unique(key.topics.begin(), key.topics.end()), key.topics.end());
@@ -302,7 +281,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
     if (msg.topic == "/tf")
     {
         tf2_msgs::msg::TFMessage tf_msg;
-        if (deserialize_cdr(msg, tf_msg))
+        if (deserialize_cdr(msg.serialized_data, tf_msg))
             inject_tf_message(tf_msg, false, tf_buffer);
         return;
     }
@@ -310,12 +289,19 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
     if (msg.topic == "/tf_static")
         return;
 
+    for (auto* display : displays)
+    {
+        const auto topics = display->playback_topics();
+        if (std::find(topics.begin(), topics.end(), msg.topic) != topics.end())
+            display->ingest_playback_message(msg.topic, msg.type, msg.serialized_data);
+    }
+
     if (msg.type == "sensor_msgs/msg/LaserScan")
     {
         if (auto* display = find_laserscan(displays, msg.topic))
         {
             sensor_msgs::msg::LaserScan scan;
-            if (deserialize_cdr(msg, scan))
+            if (deserialize_cdr(msg.serialized_data, scan))
             {
                 if (auto frame = adapt_laserscan_message(scan, msg.topic, 0.0f, 100.0f))
                     display->ingest_scan_frame(*frame);
@@ -329,10 +315,24 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         if (auto* display = find_path(displays, msg.topic))
         {
             nav_msgs::msg::Path path;
-            if (deserialize_cdr(msg, path))
+            if (deserialize_cdr(msg.serialized_data, path))
             {
                 if (auto frame = adapt_path_message(path, msg.topic))
                     display->ingest_path_frame(*frame);
+            }
+        }
+        return;
+    }
+
+    if (msg.type == "geometry_msgs/msg/PoseStamped")
+    {
+        if (auto* display = find_pose(displays, msg.topic))
+        {
+            geometry_msgs::msg::PoseStamped pose;
+            if (deserialize_cdr(msg.serialized_data, pose))
+            {
+                if (auto frame = adapt_pose_stamped_message(pose, msg.topic))
+                    display->ingest_pose_frame(*frame);
             }
         }
         return;
@@ -343,7 +343,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         if (auto* display = find_pose(displays, msg.topic))
         {
             nav_msgs::msg::Odometry odom;
-            if (deserialize_cdr(msg, odom))
+            if (deserialize_cdr(msg.serialized_data, odom))
             {
                 if (auto frame = adapt_odometry_pose(odom, msg.topic))
                     display->ingest_pose_frame(*frame);
@@ -357,7 +357,7 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
         if (auto* display = find_pointcloud(displays, msg.topic))
         {
             sensor_msgs::msg::PointCloud2 cloud;
-            if (deserialize_cdr(msg, cloud))
+            if (deserialize_cdr(msg.serialized_data, cloud))
             {
                 if (auto frame = adapt_pointcloud_message(cloud, msg.topic, 500000))
                     display->ingest_pointcloud_frame(*frame);

@@ -1,13 +1,14 @@
 #include "display/path_display.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <format>
 #include <utility>
 #include <vector>
 
+#include "display/config_blob.hpp"
 #include "display/display_qos.hpp"
+#include "display/pose_shape.hpp"
 #include "scene/scene_manager.hpp"
 #include "tf/tf_buffer.hpp"
 #include "topic_discovery.hpp"
@@ -100,12 +101,10 @@ void PathDisplay::submit_renderables(SceneManager& scene)
         built_label_ = topic_;
         rebuild_entity(*frame);
     }
-    if (entity_->color.a != alpha_ || entity_->polyline->width != line_width_)
-    {
-        entity_->color.a         = alpha_;
-        entity_->polyline->width = line_width_;
-        arrows_->color.a         = alpha_;
-    }
+    entity_->color           = color_;
+    entity_->color.a         = alpha_;
+    entity_->polyline->width = line_width_;
+    arrows_->color           = entity_->color;
 
     transform.translation = transform.transform_point(frame->centroid);
     entity_->transform    = transform;
@@ -138,7 +137,6 @@ void PathDisplay::rebuild_entity(const PathFrame& frame)
     entity_->frame_id     = frame.frame_id;
     entity_->scale        = frame.max_bounds - frame.min_bounds;
     entity_->stamp_ns     = frame.stamp_ns;
-    entity_->color        = {0.31f, 0.78f, 1.0f, alpha_};
 
     ++line_id_.generation;
     ScenePolyline polyline;
@@ -159,29 +157,11 @@ void PathDisplay::rebuild_entity(const PathFrame& frame)
                                : 0.3;
     const double length  = std::clamp(spacing * 0.8, 0.05, 0.5);
 
-    auto instances = std::make_shared<SceneInstanceData>();
+    std::vector<spectra::Transform> poses;
+    poses.reserve(frame.orientations.size());
     for (size_t i = 0; i < frame.orientations.size() && i < frame.points.size(); ++i)
-    {
-        // Local columns: cone width along Y and Z of the pose, its axis along X.
-        const spectra::quat& q      = frame.orientations[i];
-        const spectra::vec3  x      = spectra::quat_rotate(q, {1.0, 0.0, 0.0}) * length;
-        const spectra::vec3  y      = spectra::quat_rotate(q, {0.0, 1.0, 0.0}) * (length * 0.35);
-        const spectra::vec3  z      = spectra::quat_rotate(q, {0.0, 0.0, 1.0}) * (length * 0.35);
-        const spectra::vec3  centre = frame.points[i] - frame.centroid + x * 0.5;
-        if (!std::isfinite(centre.x + centre.y + centre.z))
-            continue;
-        spectra::SceneInstanceGpu instance;
-        const spectra::vec3       columns[4]{y, z, x, centre};
-        for (size_t column = 0; column < 4; ++column)
-        {
-            instance.rows[column]     = static_cast<float>(columns[column].x);
-            instance.rows[4 + column] = static_cast<float>(columns[column].y);
-            instance.rows[8 + column] = static_cast<float>(columns[column].z);
-        }
-        instances->instances.push_back(instance);
-        instances->bounds.include(centre);
-    }
-    instances->bounds.expand(length * 0.5);
+        poses.push_back({frame.points[i], frame.orientations[i]});
+    auto instances = make_pose_instances(poses, frame.centroid, 0.0, length, length * 0.35);
 
     ++arrows_id_.generation;
     arrows_            = std::make_shared<SceneEntity>(*entity_);
@@ -199,6 +179,7 @@ void PathDisplay::draw_inspector_ui()
         return;
 
     ImGui::SliderFloat("Line Width", &line_width_, 1.0f, 8.0f, "%.1f");
+    edit_color("Color", color_, false);
     ImGui::SliderFloat("Alpha", &alpha_, 0.1f, 1.0f, "%.2f");
     ImGui::Checkbox("Pose Arrows", &show_pose_arrows_);
     ImGui::Checkbox("Use Message Stamp", &use_message_stamp_);
@@ -224,41 +205,27 @@ void PathDisplay::set_topic(const std::string& topic)
 
 std::string PathDisplay::serialize_config_blob() const
 {
-    return std::format(
-        "topic={};line_width={:.2f};alpha={:.2f};pose_arrows={};use_message_stamp={}",
-        topic_,
-        line_width_,
-        alpha_,
-        show_pose_arrows_ ? 1 : 0,
-        use_message_stamp_ ? 1 : 0);
+    ConfigWriter out;
+    out.set("topic", topic_);
+    out.set("line_width", line_width_);
+    out.set("alpha", alpha_);
+    out.set("pose_arrows", show_pose_arrows_);
+    out.set("use_message_stamp", use_message_stamp_);
+    out.set("color", color_);
+    return out.text();
 }
 
 void PathDisplay::deserialize_config_blob(const std::string& blob)
 {
-    if (blob.empty())
-        return;
-
-    char  topic[256]        = {};
-    float line_width        = line_width_;
-    float alpha             = alpha_;
-    int   pose_arrows       = show_pose_arrows_ ? 1 : 0;
-    int   use_message_stamp = use_message_stamp_ ? 1 : 0;
-    if (std::sscanf(blob.c_str(),
-                    "topic=%255[^;];line_width=%f;alpha=%f;pose_arrows=%d;use_message_stamp=%d",
-                    topic,
-                    &line_width,
-                    &alpha,
-                    &pose_arrows,
-                    &use_message_stamp)
-        >= 1)
-    {
+    const ConfigReader in(blob);
+    std::string        topic;
+    if (in.get("topic", topic))
         set_topic(topic);
-        if (line_width > 0.0f)
-            line_width_ = line_width;
-        alpha_             = std::clamp(alpha, 0.1f, 1.0f);
-        show_pose_arrows_  = pose_arrows != 0;
-        use_message_stamp_ = use_message_stamp != 0;
-    }
+    in.get("line_width", line_width_, 0.5f, 100.0f);
+    in.get("alpha", alpha_, 0.1f, 1.0f);
+    in.get("pose_arrows", show_pose_arrows_);
+    in.get("use_message_stamp", use_message_stamp_);
+    in.get("color", color_);
 }
 
 void PathDisplay::ingest_path_frame(PathFrame frame)

@@ -193,9 +193,22 @@ add_library(spectra_ros2_adapter
     display/pose_display.cpp
     display/robot_model_display.cpp
     display/occupancy_grid_display.cpp
+    display/message_display.cpp
+    display/pose_shape.cpp
+    display/odometry_display.cpp
+    display/pose_array_display.cpp
+    display/pose_covariance_display.cpp
+    display/polygon_display.cpp
+    display/vector_display.cpp
+    display/range_display.cpp
+    mesh/mesh_loader.cpp
+    mesh/collada_loader.cpp
+    mesh/mesh_library.cpp
     messages/image_adapter.cpp
+    messages/geometry_adapters.cpp
     resources/ros_package_resolver.cpp
     tools/measure_tool.cpp
+    scene/covariance_ellipsoid.cpp
     scene/scene_geometry.cpp
     scene/scene_manager.cpp
     scene/scene_draw_list.cpp
@@ -203,6 +216,7 @@ add_library(spectra_ros2_adapter
     scene/mesh_primitives.cpp
     scene/scene_renderer.cpp
     tf/tf_buffer.cpp
+    urdf/robot_kinematics.cpp
     urdf/urdf_parser.cpp
     ui/displays_panel.cpp
     ui/inspector_panel.cpp
@@ -246,6 +260,7 @@ target_link_libraries(spectra_ros2_adapter PUBLIC
 )
 
 target_link_libraries(spectra_ros2_adapter PUBLIC
+    ${rcl_interfaces_TARGETS}
     ${std_msgs_TARGETS}
     ${geometry_msgs_TARGETS}
     ${nav_msgs_TARGETS}

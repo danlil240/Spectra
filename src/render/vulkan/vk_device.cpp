@@ -387,6 +387,8 @@ VkDevice create_logical_device(VkPhysicalDevice          physical_device,
     VkPhysicalDeviceFeatures features{};
     if (supported_features.wideLines)
         features.wideLines = VK_TRUE;
+    if (supported_features.largePoints)
+        features.largePoints = VK_TRUE;   // gl_PointSize above 1 (point clouds)
 
     bool need_swapchain = indices.has_present();
     auto extensions     = get_required_device_extensions(physical_device, need_swapchain);

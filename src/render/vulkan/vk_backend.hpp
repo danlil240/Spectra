@@ -66,6 +66,11 @@ class VulkanBackend : public Backend
                                  uint32_t       height,
                                  const uint8_t* rgba_data) override;
     void          destroy_texture(TextureHandle handle) override;
+    bool          update_texture(TextureHandle  handle,
+                                 uint32_t       width,
+                                 uint32_t       height,
+                                 const uint8_t* rgba_data) override;
+    uint64_t      imgui_texture_id(TextureHandle handle) const override;
     TextureHandle create_data_texture(uint32_t     width,
                                       uint32_t     height,
                                       const float* values) override;
@@ -95,6 +100,11 @@ class VulkanBackend : public Backend
                         uint32_t first_vertex,
                         uint32_t first_instance) override;
     void draw_indexed(uint32_t index_count, uint32_t first_index, int32_t vertex_offset) override;
+    void draw_indexed_instanced(uint32_t index_count,
+                                uint32_t instance_count,
+                                uint32_t first_index,
+                                int32_t  vertex_offset,
+                                uint32_t first_instance) override;
 
     void  set_pixel_scale(float scale) override { pixel_scale_ = scale > 0.0f ? scale : 1.0f; }
     float pixel_scale() const override { return pixel_scale_; }
@@ -351,8 +361,29 @@ class VulkanBackend : public Backend
         VkSampler        sampler         = VK_NULL_HANDLE;
         VkDescriptorSet  descriptor_set  = VK_NULL_HANDLE;
         VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;   // pool the set came from
+        uint32_t         width           = 0;
+        uint32_t         height          = 0;
+        uint32_t         mip_levels      = 0;   // 0: not updatable (data textures)
     };
     std::unordered_map<uint64_t, TextureEntry> textures_;
+
+    // Copies a staging buffer into mip level 0 and rebuilds the other levels,
+    // leaving the image ready for sampling.  in_use: earlier submissions may
+    // still be sampling the image.
+    static void record_texture_upload(VkCommandBuffer     cmd,
+                                      const TextureEntry& tex,
+                                      VkBuffer            staging,
+                                      bool                in_use);
+
+    // One-shot texture uploads submitted without waiting; the command buffer
+    // and staging buffer are freed by the pending_buffer_frees_ rules.
+    struct DeferredUploadFree
+    {
+        VkCommandBuffer cmd;
+        vk::GpuBuffer   staging;
+        uint64_t        frame_submitted;
+    };
+    std::vector<DeferredUploadFree> pending_upload_frees_;
 
     // Deferred texture deletion (same rules as pending_buffer_frees_).
     struct DeferredTextureFree

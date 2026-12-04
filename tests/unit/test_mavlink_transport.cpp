@@ -312,6 +312,7 @@ TEST(MavlinkEndpointText, ErrorsNameTheText)
 TEST(MavlinkLink, UdpListenReceivesAndAnswersTheSender)
 {
     Px4Bridge bridge;
+    bridge.set_send_heartbeat(true);
     ASSERT_TRUE(bridge.init(parse("udp://127.0.0.1:0")));
     ASSERT_TRUE(bridge.start()) << bridge.last_error();
     ASSERT_NE(bridge.local_port(), 0);
@@ -354,6 +355,7 @@ TEST(MavlinkLink, UdpConnectSpeaksFirst)
     TestSocket vehicle(SOCK_DGRAM);
     ASSERT_TRUE(vehicle.ok());
     Px4Bridge bridge;
+    bridge.set_send_heartbeat(true);
     ASSERT_TRUE(bridge.init(parse("udpout://127.0.0.1:" + std::to_string(vehicle.port()))));
     ASSERT_TRUE(bridge.start());
 
@@ -460,6 +462,7 @@ TEST(MavlinkLink, SerialBothWays)
     const std::string device = ::ptsname(master);
 
     Px4Bridge bridge;
+    bridge.set_send_heartbeat(true);
     ASSERT_TRUE(bridge.init(parse("serial://" + device + ":115200")));
     ASSERT_TRUE(bridge.start());
     ASSERT_TRUE(eventually([&] { return bridge.state() == BridgeState::Listening; }))
@@ -520,6 +523,7 @@ TEST(MavlinkSending, HeartbeatOncePerSecondAndNothingElse)
 {
     TestSocket vehicle(SOCK_DGRAM);
     Px4Bridge  bridge;
+    bridge.set_send_heartbeat(true);
     ASSERT_TRUE(bridge.init(parse("udpout://127.0.0.1:" + std::to_string(vehicle.port()))));
     ASSERT_TRUE(bridge.start());
 
@@ -530,11 +534,10 @@ TEST(MavlinkSending, HeartbeatOncePerSecondAndNothingElse)
         EXPECT_EQ(m.name, "HEARTBEAT");
 }
 
-TEST(MavlinkSending, NothingWhenBothAreOff)
+TEST(MavlinkSending, NothingByDefault)
 {
     TestSocket vehicle(SOCK_DGRAM);
     Px4Bridge  bridge;
-    bridge.set_send_heartbeat(false);
     bridge.set_rate_requests_allowed(false);
     ASSERT_TRUE(bridge.init(parse("udp://127.0.0.1:0")));
     ASSERT_TRUE(bridge.start());
@@ -554,7 +557,6 @@ TEST(MavlinkSending, RateRequestAndAnswer)
     const auto request_is = [&](State s)
     { return eventually([&] { return bridge.last_rate_request().state == s; }); };
 
-    bridge.set_send_heartbeat(false);
     ASSERT_TRUE(bridge.init(parse("udp://127.0.0.1:0")));
     EXPECT_FALSE(bridge.request_message_rate(1, 1, 30, 50.0));   // not connected
     ASSERT_TRUE(bridge.start());

@@ -518,7 +518,8 @@ TEST(Px4SessionShellTest, LinkAndSendSwitchesComeBackUnlessGivenOnTheCommandLine
         shell.live_panel()->set_link_text("udp://127.0.0.1:0");
         shell.live_panel()->request_connect();
         ASSERT_TRUE(shell.bridge().is_connected());
-        shell.bridge().set_send_heartbeat(false);
+        shell.bridge().set_send_heartbeat(true);
+        shell.bridge().set_rate_requests_allowed(false);
         EXPECT_EQ(shell.capture_session().link, "udp://127.0.0.1:0");
         shell.shutdown();
     }
@@ -527,8 +528,8 @@ TEST(Px4SessionShellTest, LinkAndSendSwitchesComeBackUnlessGivenOnTheCommandLine
         ASSERT_TRUE(shell.init());
         EXPECT_FALSE(shell.bridge().is_active());   // shown, not connected
         EXPECT_EQ(shell.live_panel()->link_text(), "udp://127.0.0.1:0");
-        EXPECT_FALSE(shell.bridge().send_heartbeat());
-        EXPECT_TRUE(shell.bridge().rate_requests_allowed());
+        EXPECT_TRUE(shell.bridge().send_heartbeat());
+        EXPECT_FALSE(shell.bridge().rate_requests_allowed());
     }
     std::string error;
     cfg.link = parse_mavlink_endpoint("tcp://127.0.0.1:5760", error);

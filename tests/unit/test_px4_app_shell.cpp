@@ -170,8 +170,13 @@ TEST(Px4AppShellTest, ParseArgsLink)
     const char* plain[] = {"spectra-px4"};
     cfg                 = parse_px4_args(1, const_cast<char**>(plain), err);
     EXPECT_FALSE(cfg.link.has_value());
-    EXPECT_TRUE(cfg.send_heartbeat);
+    EXPECT_FALSE(cfg.send_heartbeat);   // only on request: it holds off a failsafe
     EXPECT_TRUE(cfg.rate_requests);
+
+    const char* with_heartbeat[] = {"spectra-px4", "--heartbeat"};
+    cfg                          = parse_px4_args(2, const_cast<char**>(with_heartbeat), err);
+    EXPECT_TRUE(cfg.send_heartbeat);
+    EXPECT_TRUE(cfg.send_heartbeat_from_cli);
 
     const char* bad[] = {"spectra-px4", "--link", "tcp://nowhere"};
     parse_px4_args(3, const_cast<char**>(bad), err);
@@ -180,9 +185,7 @@ TEST(Px4AppShellTest, ParseArgsLink)
 
 TEST(Px4AppShellTest, PanelConnectsToTheTypedLinkAndKeepsTheSwitches)
 {
-    Px4AppConfig cfg;
-    cfg.send_heartbeat = false;
-    Px4AppShell shell(cfg);
+    Px4AppShell shell(Px4AppConfig{});
     ASSERT_TRUE(shell.init());
     EXPECT_FALSE(shell.bridge().send_heartbeat());
     EXPECT_TRUE(shell.bridge().rate_requests_allowed());

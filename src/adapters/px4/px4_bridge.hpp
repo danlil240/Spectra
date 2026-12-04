@@ -287,9 +287,10 @@ class Px4Bridge
     // Sending.  The bridge sends nothing but these two, and either can be off.
     // ------------------------------------------------------------------
 
-    // A ground station HEARTBEAT once per second (default on).  Many links only
-    // send telemetry once they see one.  Note that a vehicle also takes it as a
-    // sign that its data link is up.
+    // A ground station HEARTBEAT once per second.  Off by default: a vehicle takes
+    // it as a sign that its data link is up, so its data-link-loss failsafe would not
+    // trigger while Spectra is only watching.  Some links send telemetry only once
+    // they see one.
     void set_send_heartbeat(bool on) { send_heartbeat_.store(on, std::memory_order_relaxed); }
     bool send_heartbeat() const { return send_heartbeat_.load(std::memory_order_relaxed); }
 
@@ -403,7 +404,7 @@ class Px4Bridge
 
     std::vector<uint8_t> stream_;   // unfinished frame of a byte stream
 
-    std::atomic<bool>        send_heartbeat_{true};
+    std::atomic<bool>        send_heartbeat_{false};
     std::atomic<bool>        rate_requests_allowed_{true};
     std::atomic<uint64_t>    frames_sent_{0};
     uint8_t                  send_seq_{0};

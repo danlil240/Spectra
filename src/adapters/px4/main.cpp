@@ -10,7 +10,8 @@
 //   --connect         auto-connect to MAVLink on launch
 //   --link LINK       connect to udp://:PORT, udpout://HOST:PORT, tcp://HOST:PORT or
 //                     serial://DEVICE:BAUD on launch
-//   --no-heartbeat    do not send a ground station heartbeat
+//   --heartbeat       send a ground station heartbeat (off by default)
+//   --no-heartbeat    do not send it, whatever the last session did
 //   --no-rate-requests  do not offer message rate requests
 //   --window-s SEC    real-time time window (default 30)
 //   --export-csv OUT  write fields of the log to a CSV file and exit (no window):

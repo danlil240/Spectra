@@ -66,8 +66,8 @@ struct Px4AppConfig
     bool auto_connect{false};
 
     // What the live link may send (see Px4Bridge).  The *_from_cli flags keep
-    // the session from switching them back on.
-    bool     send_heartbeat{true};
+    // the session from changing them.
+    bool     send_heartbeat{false};
     bool     rate_requests{true};
     bool     send_heartbeat_from_cli{false};
     bool     rate_requests_from_cli{false};

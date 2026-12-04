@@ -113,7 +113,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
               <tr><td><code>--port PORT</code></td><td>MAVLink UDP listen port (14550 = GCS link, 14540 = SITL offboard)</td><td><code>14540</code></td></tr>
               <tr><td><code>--connect</code></td><td>Auto-connect to MAVLink on launch</td><td>off</td></tr>
               <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
-              <tr><td><code>--no-heartbeat</code></td><td>Do not send a ground station heartbeat</td><td>sent</td></tr>
+              <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
               <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
               <tr><td><code>--window-s SEC</code></td><td>Real-time scrolling window length</td><td><code>30</code></td></tr>
               <tr><td><code>--chunked</code></td><td>Use chunked line series (large logs)</td><td>off</td></tr>
@@ -176,15 +176,16 @@ cmake --build build --target spectra-px4 -j$(nproc)
           <code>ATTITUDE@2:1</code> (system and component id). A plot or preset that
           uses the plain name stays with the first vehicle.</p>
           <h3>What Spectra sends</h3>
-          <p>Two messages, and nothing else: a ground station
-          <code>HEARTBEAT</code> once per second, because many links send telemetry
-          only after they see one, and <code>MAV_CMD_SET_MESSAGE_INTERVAL</code> when
-          you press <em>Request</em> under <em>Message Rate</em>. Each has a switch in
-          the panel and a command-line flag.</p>
+          <p>Nothing by itself. Two messages are available:
+          <code>MAV_CMD_SET_MESSAGE_INTERVAL</code>, sent when you press
+          <em>Request</em> under <em>Message Rate</em>, and a ground station
+          <code>HEARTBEAT</code> once per second, which you switch on with <em>Send
+          GCS heartbeat</em> or <code>--heartbeat</code>. Some links, such as
+          <code>udpout://</code>, send telemetry only after they see one.</p>
           <div class="callout">
             A vehicle takes the heartbeat as a sign that its data link works. While
             Spectra is connected and sends it, losing your real ground station does
-            not trigger the data-link-loss failsafe. Switch the heartbeat off if you
+            not trigger the data-link-loss failsafe. Leave the heartbeat off if you
             only watch a flight.
           </div>
         </div>

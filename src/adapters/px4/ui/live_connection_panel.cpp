@@ -268,9 +268,9 @@ void LiveConnectionPanel::draw_connection_controls()
     if (ImGui::Checkbox("Send GCS heartbeat", &heartbeat))
         bridge_.set_send_heartbeat(heartbeat);
     ImGui::SetItemTooltip(
-        "Once per second, as system %u. Many links send telemetry only after\n"
-        "they see a ground station. The vehicle also counts it as a working data\n"
-        "link, so turn it off when another station's link is being monitored.",
+        "Once per second, as system %u. Some links send telemetry only after\n"
+        "they see a ground station. The vehicle then counts this link as a working\n"
+        "data link: its data-link-loss failsafe does not trigger while this is on.",
         static_cast<unsigned>(SPECTRA_MAV_SYSID));
     bool requests = bridge_.rate_requests_allowed();
     if (ImGui::Checkbox("Allow message rate requests", &requests))
@@ -292,7 +292,11 @@ void LiveConnectionPanel::draw_status()
     if (state == BridgeState::Connecting)
         ImGui::Text("Connecting to %s...", link.c_str());
     else if (state == BridgeState::Listening)
+    {
         ImGui::Text("Listening on %s - no packets", link.c_str());
+        if (!bridge_.send_heartbeat())
+            ImGui::TextWrapped("Some links stay silent until they see a GCS heartbeat (off).");
+    }
     else if (state == BridgeState::LinkLost)
         error_text(std::format("Link lost - no packets for {:.0f} s", Px4Bridge::kLinkTimeoutS));
     else

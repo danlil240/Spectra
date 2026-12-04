@@ -221,7 +221,7 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
         s.history_window_s = 60.0;
     s.time_origin            = time_origin_from_key(get_string(root, "time_origin"));
     s.link                   = get_string(root, "link");
-    s.send_heartbeat         = get_bool(root, "send_heartbeat", true);
+    s.send_heartbeat         = get_bool(root, "send_heartbeat", false);
     s.rate_requests          = get_bool(root, "rate_requests", true);
     s.comparison_file        = get_string(root, "comparison_file");
     s.comparison_time_origin = time_origin_from_key(get_string(root, "comparison_time_origin"));

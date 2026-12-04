@@ -124,7 +124,9 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         "                        udpout://HOST:PORT   send to a UDP address\n"
         "                        tcp://HOST:PORT      TCP client\n"
         "                        serial://DEVICE:BAUD serial port (/dev/ttyACM0, COM3)\n"
-        "  --no-heartbeat      Do not send a ground station heartbeat\n"
+        "  --heartbeat         Send a ground station heartbeat (the vehicle then counts this\n"
+        "                      link as its data link; off by default)\n"
+        "  --no-heartbeat      Do not send it, whatever the last session did\n"
         "  --no-rate-requests  Do not offer message rate requests\n"
         "  --window-s SEC      History window for real-time plots (default 60)\n"
         "  --chunked           Use chunked series (large logs, long live sessions)\n"
@@ -193,9 +195,9 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
             }
             cfg.auto_connect = true;
         }
-        else if (arg == "--no-heartbeat")
+        else if (arg == "--heartbeat" || arg == "--no-heartbeat")
         {
-            cfg.send_heartbeat          = false;
+            cfg.send_heartbeat          = arg == "--heartbeat";
             cfg.send_heartbeat_from_cli = true;
         }
         else if (arg == "--no-rate-requests")

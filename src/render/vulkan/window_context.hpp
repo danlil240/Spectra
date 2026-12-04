@@ -46,17 +46,18 @@ struct WindowContext
     VkSurfaceKHR         surface = VK_NULL_HANDLE;
     vk::SwapchainContext swapchain;
 
-    // Per-window command buffers (indexed by swapchain image or 1 for headless)
+    // Per-window command buffers (one per frame in flight, 1 for headless)
     std::vector<VkCommandBuffer> command_buffers;
     VkCommandBuffer              current_cmd              = VK_NULL_HANDLE;
     uint32_t                     current_image_index      = 0;
     uint32_t                     last_presented_image_idx = 0;
 
-    // Per-window sync objects
-    static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
-    std::vector<VkSemaphore>  image_available_semaphores;
-    std::vector<VkSemaphore>  render_finished_semaphores;
-    std::vector<VkFence>      in_flight_fences;
+    // Per-window sync objects: one per frame in flight, except
+    // render_finished_semaphores, which has one per swapchain image because the
+    // presentation engine holds it until that image is acquired again.
+    std::vector<VkSemaphore> image_available_semaphores;
+    std::vector<VkSemaphore> render_finished_semaphores;
+    std::vector<VkFence>     in_flight_fences;
     // Backend-wide submission index last submitted with each in-flight fence
     // (0 = none).  Used to learn which submissions have completed on the GPU.
     std::vector<uint64_t> fence_submit_index;

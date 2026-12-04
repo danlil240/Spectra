@@ -32,6 +32,7 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- Several open windows are drawn without waiting for the GPU between them. In a test with three windows of two plots each on an Intel UHD 770 without vsync, a frame went from about 10 to 1.4 ms with 2,000 points per line and from 18 to 2.3 ms with 200,000.
 - Live updates of very long lines are several times faster. Replacing the data of a dense line used to walk every point twice on one core, once to recompute the autoscale range and once to pick the first / lowest / highest / last point of each pixel column; both passes now use SIMD (SSE2 on x86-64, NEON on arm64), a sorted X reads its range from its ends without scanning, and the column pass finds each column's points with a few lookups instead of one per point. The points kept and the limits computed are unchanged. In `tools/bench_compare` the 10M-point "stream" update went from 114 ms to 35 ms on a 4-core cloud VM with a software Vulkan driver.
 - `spectra-ros`: bag plots show the whole recording at once. Opening a bag loads every plotted field on a background thread (adding a field later loads just that one), so scrubbing or seeking never loses data, and playback no longer appends samples; plots of an open bag do not scroll or prune and use the bag clock (a plot set to header stamp places samples by their stamp).
 - `spectra-ros`: opening a bag no longer reads it on the UI thread: the activity bands are built by a background scan and appear when it finishes, and `/tf_static` is read once per bag. During bag playback the 3D displays and the TF tree are fed only the new messages since the last frame (not the bag from the start up to the playhead), read only from `/tf` and the topics of enabled displays; nothing is read when no display is enabled and the TF Tree panel is hidden.
@@ -45,7 +46,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
-- `spectra-ros` builds on ROS 2 Lyrical (Ubuntu 26.04, GCC 15).
+- Live and panned plots could show a frame with shifted or mixed-up lines, grid or text on a fast display loop: new data was written into GPU buffers that the previous frame was still drawing. Such a write now goes to a second copy of the buffer.
+- Windows keep at most two frames in flight, as the renderer expects, instead of one per swapchain image.
+- Missing wait between successive frames that share the depth and MSAA images.
 - 3D axes without explicit limits no longer scan all their data about 34 times per frame: the automatic limits are computed once per data change. Orbiting or hovering large 3D plots was slow because of it.
 - Hovering a 3D scatter or line plot no longer rebuilds the projection for every point. With automatic limits the cost grew with the square of the point count.
 - Live plots (`presented_buffer()`) no longer rescan the whole series each time their X or Y limits are read, which happened many times per frame.
@@ -119,6 +122,7 @@ summarise the main changes rather than listing every commit.
 - spectra-px4: opening a ULog parses it on a worker thread, so a large log no longer freezes the window. The status bar shows "Loading name.ulg 42 %", opening another log cancels the one in flight, and a log that fails to open leaves the previous log loaded and plotted (before, it was closed first).
 - spectra-px4: live plots no longer snap back while you zoom or pan, and X no longer shifts when the buffer wraps. Each frame only the new samples are appended and points older than the history window (default 60 s, `--window-s`) are dropped; X is the message's own boot time on one session time base. Each channel keeps `rate x window` messages (1,000 to 100,000), the Live panel shows lost MAVLink packets (from the sequence numbers) and a LinkLost state after 3 s without a frame, the msg/s figure drops to 0 when packets stop, and the UDP receive buffer is 1 MiB. Plots > Follow Live Data turns off when you pan or zoom and snaps back when turned on.
 - spectra-px4: the plots you set up are no longer lost when the app closes. The groups, Plots > Link X Axes, the live history window and the last log are saved to `px4_session.json` (beside `px4_recent.json`) on exit and at most every 2 s while the groups change, and restored at the next launch (the last log is reopened only if it still exists; a file given on the command line is used instead and gets the saved groups). Fields a log does not have are dropped with a "N of M signals not in this log" toast. Plots > Save Layout as Preset... stores the current groups under a name you type in a small popup, and Plots > Apply Preset replaces the groups with a saved one. A corrupt or newer-version session file is ignored with a message. Live fields are saved with a `live` marker and re-added once a MAVLink link is connected.
+- `spectra-ros` builds on ROS 2 Lyrical (Ubuntu 26.04, GCC 15).
 
 ## [0.4.2] - 2026-11-27
 

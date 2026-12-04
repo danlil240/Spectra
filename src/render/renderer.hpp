@@ -464,9 +464,9 @@ class Renderer
 
     BufferHandle frame_ubo_buffer_;
     // Per-axes GPU buffers for grid and border vertices.
-    // Must match VulkanBackend::MAX_FRAMES_IN_FLIGHT so each in-flight frame
-    // reads from its own GPU buffer instead of racing with the next frame's upload.
-    static constexpr uint32_t FRAME_BUFFER_SLOTS = 2;
+    // One per frame in flight, so each frame reads from its own GPU buffer
+    // instead of sharing it with the next frame's upload.
+    static constexpr uint32_t FRAME_BUFFER_SLOTS = MAX_FRAMES_IN_FLIGHT;
 
     // A single shared buffer is unsafe because all subplot draws are recorded
     // into one command buffer — the host-visible upload for subplot N overwrites
@@ -892,7 +892,7 @@ class Renderer
 
     // Double-buffered deferred deletion: resources removed in frame N are
     // destroyed in frame N+2 (after MAX_FRAMES_IN_FLIGHT fence waits).
-    static constexpr uint32_t DELETION_RING_SIZE = 4;   // MAX_FRAMES_IN_FLIGHT + 2
+    static constexpr uint32_t DELETION_RING_SIZE = MAX_FRAMES_IN_FLIGHT + 2;
     std::array<std::vector<SeriesGpuData>, DELETION_RING_SIZE> deletion_ring_;
     uint32_t                                                   deletion_ring_write_ = 0;
     // Custom-series pipelines retired by SeriesTypeRegistry::unregister_type,

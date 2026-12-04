@@ -1088,9 +1088,7 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
 
     if (frame_ok)
     {
-        // begin_frame() just waited on the in-flight fence, so all GPU
-        // work from DELETION_RING_SIZE frames ago is guaranteed complete.
-        // Safe to free those deferred resources now.
+        // Release resources retired a few frames ago.
         renderer_.flush_pending_deletions();
 
         renderer_.begin_render_pass();

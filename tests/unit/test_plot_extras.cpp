@@ -284,6 +284,151 @@ TEST(M4Decimation, InfinitiesAreGapsNotExtrema)
     EXPECT_NE(std::find(keep.begin(), keep.end(), 121u), keep.end());
 }
 
+// m4_extrema() is the SIMD kernel of the sorted pass: it must agree with a
+// plain scan for every length (vector body and scalar tail) and offset.
+TEST(M4Extrema, FindsTheFirstLowestAndHighestValue)
+{
+    std::mt19937 rng(11);
+    for (int it = 0; it < 4000; ++it)
+    {
+        const size_t       n = 1 + rng() % 200;
+        std::vector<float> y(n + 8);
+        const int          mode = static_cast<int>(rng() % 4);
+        for (float& v : y)
+        {
+            if (mode == 0)
+                v = static_cast<float>(rng() % 5);   // many ties
+            else if (mode == 1)
+                v = (rng() % 2) ? 0.0f : -0.0f;   // equal values with either sign
+            else
+                v = static_cast<float>(static_cast<int>(rng() % 20001) - 10000) * 0.37f;
+        }
+        const size_t begin = rng() % 8;
+        const size_t end   = begin + n;
+        size_t       lo = begin, hi = begin;
+        for (size_t i = begin; i < end; ++i)
+        {
+            if (y[i] < y[lo])
+                lo = i;
+            if (y[i] > y[hi])
+                hi = i;
+        }
+        const data::M4Extrema e = data::m4_extrema(y, begin, end);
+        ASSERT_TRUE(e.finite);
+        ASSERT_EQ(e.lo, lo) << "n=" << n << " begin=" << begin << " mode=" << mode;
+        ASSERT_EQ(e.hi, hi) << "n=" << n << " begin=" << begin << " mode=" << mode;
+    }
+}
+
+TEST(M4Extrema, ReportsANonFiniteValueAnywhere)
+{
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    for (size_t n : {1u, 3u, 15u, 16u, 17u, 31u, 32u, 33u, 100u})
+        for (size_t at = 0; at < n; ++at)
+            for (float bad : {NaN, Inf, -Inf})
+            {
+                std::vector<float> y(n, 1.0f);
+                EXPECT_TRUE(data::m4_extrema(y, 0, n).finite);
+                y[at] = bad;
+                EXPECT_FALSE(data::m4_extrema(y, 0, n).finite) << "n=" << n << " at=" << at;
+            }
+    // The largest finite values are finite.
+    std::vector<float> y(40, std::numeric_limits<float>::max());
+    y[7]                    = std::numeric_limits<float>::lowest();
+    const data::M4Extrema e = data::m4_extrema(y, 0, y.size());
+    EXPECT_TRUE(e.finite);
+    EXPECT_EQ(e.lo, 7u);
+    EXPECT_EQ(e.hi, 0u);
+}
+
+// The renderer's pass (one run per column, SIMD extrema) must keep exactly
+// the points the general per-point pass keeps, for every sorted x: linear,
+// reversed, log-like and degenerate views, repeated x, infinite x at either
+// end, non-finite y, and partial [begin, end) ranges.
+TEST(M4DecimationSorted, KeepsThePointsOfTheGeneralPass)
+{
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    std::mt19937    rng(123);
+    for (int it = 0; it < 3000; ++it)
+    {
+        const size_t       n       = 1 + rng() % (it % 100 == 0 ? 100000 : 3000);
+        const size_t       columns = 1 + rng() % 500;
+        std::vector<float> x(n), y(n);
+
+        float     acc   = static_cast<float>(static_cast<int>(rng() % 100) - 50);
+        const int xmode = static_cast<int>(rng() % 4);
+        for (size_t i = 0; i < n; ++i)
+        {
+            float step = 1.0f;
+            if (xmode == 1)
+                step = (rng() % 3 == 0) ? 0.0f : 0.37f;   // repeated x
+            else if (xmode == 2)
+                step = static_cast<float>(rng() % 1000) / 100.0f;
+            else if (xmode == 3)
+                step = (rng() % 200 == 0) ? 500.0f : 0.01f;   // empty columns
+            acc += step;
+            x[i] = acc;
+        }
+        if (rng() % 5 == 0)
+            for (size_t i = 0, k = rng() % (n / 4 + 1); i < k; ++i)
+                x[i] = -Inf;
+        if (rng() % 5 == 0)
+            for (size_t i = 0, k = rng() % (n / 4 + 1); i < k; ++i)
+                x[n - 1 - i] = Inf;
+
+        const int                       ymode = static_cast<int>(rng() % 4);
+        std::normal_distribution<float> noise(0.0f, 1.0f);
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (ymode == 0)
+                y[i] = noise(rng);
+            else if (ymode == 1)
+                y[i] = static_cast<float>(rng() % 4);
+            else if (ymode == 2)
+                y[i] = (rng() % 2) ? 0.0f : -0.0f;
+            else
+                y[i] = noise(rng) * 1e30f;
+        }
+        const int bad = static_cast<int>(rng() % 4);
+        if (bad != 0)
+        {
+            const size_t k = bad == 1 ? 1 + rng() % 3 : (bad == 2 ? n / 10 + 1 : n / 2 + 1);
+            for (size_t j = 0; j < k; ++j)
+            {
+                const int which = static_cast<int>(rng() % 3);
+                y[rng() % n]    = which == 0 ? NaN : (which == 1 ? Inf : -Inf);
+            }
+        }
+
+        double x0 = static_cast<double>(x[0]) + (static_cast<int>(rng() % 100) - 30) * 0.1;
+        if (!std::isfinite(x0))
+            x0 = 0.0;
+        const double x1    = x0 + static_cast<double>(1 + rng() % 100000) * 0.01;
+        const int    view  = static_cast<int>(rng() % 6);
+        double       inv_w = static_cast<double>(columns) / (x1 - x0);
+        if (view == 3)
+            inv_w = -inv_w;   // reversed axis
+        if (view == 5)
+            inv_w = 0.0;   // zero-width view
+        auto column = [&](size_t i) -> double
+        {
+            const double v = static_cast<double>(x[i]);
+            if (view == 4)   // log axis: non-positive x sits on a finite floor
+                return ((v <= 0.0 ? -300.0 : std::log10(v)) - 1.0) * 20.0;
+            return (v - x0) * inv_w;
+        };
+
+        const size_t begin = (rng() % 3 == 0) ? rng() % n : 0;
+        const size_t end   = (rng() % 3 == 0) ? begin + rng() % (n - begin + 1) : n;
+
+        std::vector<uint32_t> general{7u}, sorted{7u};   // both append
+        data::m4_decimate(y, begin, end, columns, column, general);
+        data::m4_decimate_sorted(y, begin, end, columns, column, sorted);
+        ASSERT_EQ(sorted, general) << "case " << it << ": n=" << n << " columns=" << columns
+                                   << " view=" << view << " ymode=" << ymode << " bad=" << bad;
+    }
+}
+
 TEST(M4Decimation, Threshold)
 {
     EXPECT_FALSE(data::should_m4_decimate(1000, 0));

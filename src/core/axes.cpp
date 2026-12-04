@@ -25,6 +25,7 @@
 #include "core/axis_ticks.hpp"
 #include "core/datetime_ticks.hpp"
 #include "core/series_content_key.hpp"
+#include "data/float_scan.hpp"
 #include "data/line_decimation.hpp"
 #include "io/text_metrics.hpp"
 
@@ -750,12 +751,62 @@ static void consume_finite_extent(std::span<const float> values,
                                   AxisExtent&            extent,
                                   double                 offset = 0.0)
 {
+    // Long arrays (every point of a live line, on every update): one SIMD
+    // pass for the lowest, the highest and the lowest positive value, which
+    // is all `extent` keeps.  It gives up on a NaN or +/-inf, and the loop
+    // below then skips those one by one.
+    constexpr size_t SCAN_MIN_VALUES = 64;
+    if (values.size() >= SCAN_MIN_VALUES)
+    {
+        const data::FiniteRange r = data::finite_range(values, 0.0f);
+        if (r.finite)
+        {
+            const double lo = static_cast<double>(r.min) + offset;
+            const double hi = static_cast<double>(r.max) + offset;
+            // The lowest positive logical value is the scan's own when there
+            // is no offset, and `lo` or nothing when the offset leaves the
+            // range on one side of zero.  Only an offset that moves the range
+            // across zero needs the per-value loop.
+            if (offset == 0.0 || lo > 0.0 || !(hi > 0.0))
+            {
+                extent.consume(lo);
+                extent.consume(hi);
+                if (offset == 0.0 && r.has_above)
+                    extent.consume(static_cast<double>(r.min_above));
+                return;
+            }
+        }
+    }
     for (float value : values)
     {
         if (!std::isfinite(value))
             continue;
         extent.consume(static_cast<double>(value) + offset);
     }
+}
+
+// consume_finite_extent() for values sorted in increasing order with no NaN
+// (LineSeries::x_is_sorted()): the extent is at the ends, so nothing is
+// scanned.  +/-inf can only sit at the ends and is skipped as usual.
+static void consume_sorted_extent(std::span<const float> values,
+                                  AxisExtent&            extent,
+                                  double                 offset = 0.0)
+{
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    const auto      first =
+        std::partition_point(values.begin(), values.end(), [](float v) { return v == -Inf; });
+    const auto last = std::partition_point(first, values.end(), [](float v) { return v != Inf; });
+    if (first == last)
+        return;
+    extent.consume(static_cast<double>(*first) + offset);
+    extent.consume(static_cast<double>(*(last - 1)) + offset);
+    // The lowest positive logical value, for log axes.
+    const auto positive = std::partition_point(
+        first,
+        last,
+        [offset](float v) { return !(static_cast<double>(v) + offset > 0.0); });
+    if (positive != last)
+        extent.consume(static_cast<double>(*positive) + offset);
 }
 
 static void consume_finite_value(float value, AxisExtent& extent, double offset = 0.0)
@@ -928,10 +979,21 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
             consume_finite_extent(yd, y, yoff);
         };
 
+        // A sorted x (the usual line) has its extent at its ends.
+        auto try_sorted_xy =
+            [&](bool x_sorted, std::span<const float> xd, std::span<const float> yd)
+        {
+            if (x_sorted)
+                consume_sorted_extent(xd, x, xoff);
+            else
+                consume_finite_extent(xd, x, xoff);
+            consume_finite_extent(yd, y, yoff);
+        };
+
         if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            try_xy(ls->x_data(), ls->y_data());
+            try_sorted_xy(ls->x_is_sorted(), ls->x_data(), ls->y_data());
         if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            try_xy(ss->x_data(), ss->y_data());
+            try_sorted_xy(ss->x_is_sorted(), ss->x_data(), ss->y_data());
         // Statistical series (all expose x_data/y_data with NaN breaks)
         if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
         {

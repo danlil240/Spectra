@@ -411,8 +411,8 @@ void LogViewerPanel::draw_filter_bar()
     };
     for (int pi = 0; pi < 5; ++pi)
     {
-        const bool  on  = severity_visible(kPills[pi].sev);
-        const auto& th  = spectra::ui::theme();
+        const bool  on = severity_visible(kPills[pi].sev);
+        const auto& th = spectra::ui::theme();
         // On: tinted pill in the severity colour. Off: muted text, faint fill.
         const spectra::ui::Color col = on ? severity_colour(kPills[pi].sev) : th.text_tertiary;
         ImGui::PushStyleColor(ImGuiCol_Button, spectra::ui::to_imvec4(col, on ? 0.18f : 0.06f));

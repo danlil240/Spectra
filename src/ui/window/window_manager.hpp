@@ -110,7 +110,7 @@ class WindowManager
     // Use when the application is idle (nothing to render) to save CPU/GPU.
     // Interrupts wait_events_timeout() from any thread.
     static void wake_from_any_thread();
-    void wait_events_timeout(double timeout_seconds);
+    void        wait_events_timeout(double timeout_seconds);
 
     // Returns all currently active (non-closed) window contexts.
     const std::vector<WindowContext*>& windows() const { return active_ptrs_; }

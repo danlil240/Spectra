@@ -263,14 +263,14 @@ class TopicStatsOverlay
     int64_t                  last_snap_ns_{0};
     static constexpr int64_t SNAP_INTERVAL_NS = 250'000'000LL;   // 250 ms
 
-    bool                  shown_{false};
-    RateStateCallback     rate_state_cb_;
-    MeasureCallback       measure_cb_;
+    bool                     shown_{false};
+    RateStateCallback        rate_state_cb_;
+    MeasureCallback          measure_cb_;
     class SubplotManager*    subplot_mgr_{nullptr};
     std::function<void(int)> series_controls_;   // set with the subplot manager
-    TopicActionCallback   plot_cb_;
-    TopicActionCallback   echo_cb_;
-    TopicActionCallback   favorite_cb_;
+    TopicActionCallback      plot_cb_;
+    TopicActionCallback      echo_cb_;
+    TopicActionCallback      favorite_cb_;
 };
 
 }   // namespace spectra::adapters::ros2

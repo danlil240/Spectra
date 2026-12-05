@@ -13,8 +13,8 @@ namespace spectra
 struct NativePluginStatus
 {
     std::string name;
-    std::string path;     // the manifest
-    std::string reason;   // why it is not loaded or not attached ("" when it runs)
+    std::string path;      // the manifest
+    std::string reason;    // why it is not loaded or not attached ("" when it runs)
     std::string problem;   // NativePlugin::problem() while loaded
     bool        loaded  = false;
     bool        enabled = true;   // the Plugins panel switch

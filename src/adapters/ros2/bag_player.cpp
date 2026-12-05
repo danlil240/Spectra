@@ -30,9 +30,14 @@ namespace spectra::adapters::ros2
 // Construction / Destruction
 // ---------------------------------------------------------------------------
 
-BagPlayer::BagPlayer(RosPlotManager& plot_mgr, MessageIntrospector& intr, BagPlayerConfig config)
-    : plot_mgr_(plot_mgr), intr_(intr), config_(config),
-      rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)), loop_(config.loop)
+BagPlayer::BagPlayer(MessageIntrospector& intr, BagPlayerConfig config)
+    : intr_(intr), config_(config), rate_(std::clamp(config.rate, MIN_RATE, MAX_RATE)),
+      loop_(config.loop)
+{
+}
+
+BagPlayer::BagPlayer(RosPlotManager& /*plot_mgr*/, MessageIntrospector& intr, BagPlayerConfig config)
+    : BagPlayer(intr, config)
 {
 }
 

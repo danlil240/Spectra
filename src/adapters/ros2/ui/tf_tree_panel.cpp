@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <unordered_map>
 
-#include "messages/tf_adapter.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -17,7 +16,12 @@
 namespace spectra::adapters::ros2
 {
 
-TfTreePanel::TfTreePanel() = default;
+TfTreePanel::TfTreePanel()
+    : owned_listener_(std::make_unique<TfListener>()), listener_(owned_listener_.get())
+{
+}
+
+TfTreePanel::TfTreePanel(TfListener& shared) : listener_(&shared) {}
 
 TfTreePanel::~TfTreePanel()
 {
@@ -27,66 +31,41 @@ TfTreePanel::~TfTreePanel()
 #ifdef SPECTRA_USE_ROS2
 void TfTreePanel::set_node(rclcpp::Node::SharedPtr node)
 {
-    node_ = std::move(node);
+    if (owned_listener_)
+        owned_listener_->set_node(std::move(node));
 }
 #endif
 
 void TfTreePanel::start()
 {
-    if (started_.load(std::memory_order_acquire))
-        return;
-
-#ifdef SPECTRA_USE_ROS2
-    if (!node_)
-        return;
-
-    sub_tf_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
-        "/tf",
-        rclcpp::QoS(rclcpp::KeepLast(100)),
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) { on_tf_message(*msg, false); });
-
-    rclcpp::QoS static_qos(rclcpp::KeepLast(100));
-    static_qos.transient_local();
-    sub_tf_static_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
-        "/tf_static",
-        static_qos,
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) { on_tf_message(*msg, true); });
-#endif
-
-    started_.store(true, std::memory_order_release);
+    if (owned_listener_)
+        owned_listener_->start();
 }
 
 void TfTreePanel::stop()
 {
-    if (!started_.load(std::memory_order_acquire))
-        return;
-
-    started_.store(false, std::memory_order_release);
-
-#ifdef SPECTRA_USE_ROS2
-    sub_tf_.reset();
-    sub_tf_static_.reset();
-#endif
+    if (owned_listener_)
+        owned_listener_->stop();
 }
 
 void TfTreePanel::set_stale_threshold_ms(uint64_t ms)
 {
-    buffer_.set_stale_threshold_ms(ms);
+    buffer().set_stale_threshold_ms(ms);
 }
 
 uint64_t TfTreePanel::stale_threshold_ms() const
 {
-    return buffer_.stale_threshold_ms();
+    return buffer().stale_threshold_ms();
 }
 
 void TfTreePanel::set_hz_window_ms(uint64_t ms)
 {
-    buffer_.set_hz_window_ms(ms);
+    buffer().set_hz_window_ms(ms);
 }
 
 uint64_t TfTreePanel::hz_window_ms() const
 {
-    return buffer_.hz_window_ms();
+    return buffer().hz_window_ms();
 }
 
 void TfTreePanel::set_title(const std::string& title)
@@ -101,29 +80,29 @@ const std::string& TfTreePanel::title() const
 
 TfTreeSnapshot TfTreePanel::snapshot() const
 {
-    return buffer_.snapshot();
+    return buffer().snapshot();
 }
 
 size_t TfTreePanel::frame_count() const
 {
-    return buffer_.frame_count();
+    return buffer().frame_count();
 }
 
 bool TfTreePanel::has_frame(const std::string& frame_id) const
 {
-    return buffer_.has_frame(frame_id);
+    return buffer().has_frame(frame_id);
 }
 
 TransformResult TfTreePanel::lookup_transform(const std::string& source_frame,
                                               const std::string& target_frame) const
 {
-    return buffer_.lookup_transform(source_frame, target_frame);
+    return buffer().lookup_transform(source_frame, target_frame);
 }
 
 bool TfTreePanel::can_transform(const std::string& source_frame,
                                 const std::string& target_frame) const
 {
-    return buffer_.can_transform(source_frame, target_frame);
+    return buffer().can_transform(source_frame, target_frame);
 }
 
 std::unordered_set<std::string> visible_tf_frames(const TfTreeSnapshot& snapshot,
@@ -170,12 +149,12 @@ std::unordered_set<std::string> visible_tf_frames(const TfTreeSnapshot& snapshot
 
 void TfTreePanel::inject_transform(const TransformStamp& ts)
 {
-    buffer_.inject_transform(ts);
+    buffer().inject_transform(ts);
 }
 
 void TfTreePanel::clear()
 {
-    buffer_.clear();
+    buffer().clear();
 }
 
 void TfTreePanel::set_select_callback(FrameSelectCallback cb)
@@ -184,13 +163,6 @@ void TfTreePanel::set_select_callback(FrameSelectCallback cb)
     select_cb_ = std::move(cb);
 }
 
-#ifdef SPECTRA_USE_ROS2
-void TfTreePanel::on_tf_message(const tf2_msgs::msg::TFMessage& msg, bool is_static)
-{
-    for (const auto& transform : msg.transforms)
-        inject_transform(adapt_tf_transform(transform, is_static));
-}
-#endif
 
 #ifdef SPECTRA_USE_IMGUI
 namespace
@@ -260,7 +232,7 @@ void TfTreePanel::draw_inline()
     if (!ImGui::GetCurrentContext())
         return;
 
-    const TfTreeSnapshot snapshot = buffer_.snapshot();
+    const TfTreeSnapshot snapshot = buffer().snapshot();
 
     ImGui::PushItemWidth(180.0f);
     ImGui::InputTextWithHint("##tf_filter", "Filter frames...", filter_buf_, sizeof(filter_buf_));
@@ -338,19 +310,17 @@ void TfTreePanel::draw_inline()
 
     if (ImGui::CollapsingHeader("Transform Lookup"))
     {
-        static char source_buf[128]{};
-        static char target_buf[128]{};
-        ImGui::InputText("Source##tf_lookup", source_buf, sizeof(source_buf));
-        ImGui::InputText("Target##tf_lookup", target_buf, sizeof(target_buf));
+        ImGui::InputText("Source##tf_lookup", lookup_source_buf_, sizeof(lookup_source_buf_));
+        ImGui::InputText("Target##tf_lookup", lookup_target_buf_, sizeof(lookup_target_buf_));
         if (ImGui::Button("Lookup"))
         {
-            lookup_source_ = source_buf;
-            lookup_target_ = target_buf;
+            lookup_source_ = lookup_source_buf_;
+            lookup_target_ = lookup_target_buf_;
         }
 
         if (!lookup_source_.empty() && !lookup_target_.empty())
         {
-            const TransformResult result = buffer_.lookup_transform(lookup_source_, lookup_target_);
+            const TransformResult result = buffer().lookup_transform(lookup_source_, lookup_target_);
             if (result.ok)
             {
                 ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().success), "OK");

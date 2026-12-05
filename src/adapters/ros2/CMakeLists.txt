@@ -222,6 +222,7 @@ add_library(spectra_ros2_adapter
     scene/mesh_primitives.cpp
     scene/scene_renderer.cpp
     tf/tf_buffer.cpp
+    tf/tf_listener.cpp
     urdf/robot_kinematics.cpp
     urdf/urdf_parser.cpp
     ui/displays_panel.cpp

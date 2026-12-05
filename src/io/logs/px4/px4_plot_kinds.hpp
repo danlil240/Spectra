@@ -13,8 +13,8 @@
 //
 // Header only (inline).
 
-#include "px4_derived.hpp"
-#include "px4_spectrum.hpp"
+#include "io/logs/px4/px4_derived.hpp"
+#include "io/logs/px4/px4_spectrum.hpp"
 
 #include <spectra/axes.hpp>
 #include <algorithm>
@@ -27,7 +27,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 enum class SubplotKind
@@ -164,4 +164,9 @@ void keep_complete_pairs(std::vector<T>& items, std::vector<size_t>& orig)
     orig  = std::move(kept_orig);
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

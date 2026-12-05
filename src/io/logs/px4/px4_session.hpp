@@ -11,12 +11,13 @@
 // Format: UTF-8 JSON, `version` 1.  Writes go through a temporary file and a
 // rename.  No exception crosses this API: failures return false with a message.
 
-#include "px4_app_shell.hpp"
+#include "io/logs/px4/px4_plot_groups.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
 
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 struct Px4Session
@@ -57,4 +58,9 @@ struct Px4Session
     static std::string default_presets_dir();
 };
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

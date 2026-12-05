@@ -1,4 +1,4 @@
-#include "px4_derived.hpp"
+#include "io/logs/px4/px4_derived.hpp"
 
 #include "math/expression_engine.hpp"
 
@@ -9,7 +9,7 @@
 #include <limits>
 #include <unordered_map>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -734,4 +734,4 @@ bool evaluate_formula(const ParsedFormula&                              formula,
     return true;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

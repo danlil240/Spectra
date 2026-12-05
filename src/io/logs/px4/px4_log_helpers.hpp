@@ -4,7 +4,7 @@
 // unit tested without an ImGui context: parameter-table sorting and stable
 // widget labels for rows whose display text changes every frame.
 
-#include "../ulog_reader.hpp"
+#include "io/logs/px4/px4_ulog.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // Columns of the ULog Parameters table, in display order.
@@ -242,4 +242,9 @@ std::string parameter_change_text(const ParamRow& row, double time_offset_s);
 // 6 = INT32).  `source` (e.g. the log's file name) goes into the header.
 std::string format_qgc_params(std::span<const ULogParameter> params, std::string_view source = {});
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

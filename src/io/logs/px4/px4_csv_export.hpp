@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 struct Px4CsvExportOptions
@@ -89,4 +89,9 @@ int px4_export_csv_file(const std::string&         ulog_path,
                         const Px4CsvExportOptions& opts,
                         std::ostream&              err);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

@@ -1,4 +1,4 @@
-#include "px4_panel_helpers.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
 
 #include "core/label_layout.hpp"
 
@@ -10,7 +10,7 @@
 #include <numeric>
 #include <unordered_map>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 double parameter_numeric_value(const ULogParameter& param) noexcept
@@ -437,4 +437,4 @@ std::string format_qgc_params(std::span<const ULogParameter> params, std::string
     return out;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

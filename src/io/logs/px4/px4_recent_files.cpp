@@ -1,4 +1,4 @@
-#include "px4_recent_files.hpp"
+#include "io/logs/px4/px4_recent_files.hpp"
 
 #include "core/json_key.hpp"
 
@@ -12,7 +12,7 @@
 
 #include "core/config_paths.hpp"
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -276,4 +276,4 @@ void Px4RecentFiles::clear()
     save();
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

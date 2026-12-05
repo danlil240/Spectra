@@ -16,7 +16,9 @@
 //   mgr.poll();                  // per-frame update
 
 #include "px4_bridge.hpp"
-#include "px4_derived.hpp"
+#include "io/logs/px4/px4_instances.hpp"
+#include "io/logs/px4/px4_log_fields.hpp"
+#include "io/logs/px4/px4_derived.hpp"
 #include "ulog_reader.hpp"
 
 #include <cstdint>
@@ -40,33 +42,8 @@ class ULogLogReader;
 namespace spectra::adapters::px4
 {
 
-// ---------------------------------------------------------------------------
-// Instances of a multi-instance topic
-// ---------------------------------------------------------------------------
-
-// One instance (multi_id) of a ULog topic as seen in the log.
-struct Px4TopicInstance
-{
-    uint8_t multi_id{0};
-    size_t  messages{0};
-    // Share of samples whose `connected` field is set, in [0, 1]; negative when
-    // the topic has no such field (only battery_status is asked).
-    double connected_fraction{-1.0};
-};
-
-// The instance an unqualified reference to `topic` should read (auto-plot and
-// presets that do not name one).  battery_status: an instance that is
-// connected for most of its samples, if the field exists (an unconnected
-// battery reads ~0 V); every topic, and battery_status without such an
-// instance: the one with the most messages.  Ties go to the lowest id; 0 when
-// `instances` is empty.
-uint8_t px4_choose_instance(const std::string& topic, std::span<const Px4TopicInstance> instances);
-
-// Default series label of a field: "topic.path", or "topic[N].path" for an
-// instance other than 0.
-std::string px4_default_field_label(const std::string& topic,
-                                    const std::string& field_path,
-                                    uint8_t            multi_id);
+// Px4TopicInstance, px4_choose_instance() and px4_default_field_label() are in
+// io/logs/px4/px4_instances.hpp.
 
 // ---------------------------------------------------------------------------
 // PlotField — one plotted field.
@@ -249,6 +226,8 @@ class Px4PlotManager
     void bump_revision() { ++revision_; }
     void refresh_ulog_field(PlotField& f);
     void append_live_samples(PlotField& f, const std::vector<TelemetryMessage>& msgs);
+
+    Px4LogFields log_fields() const { return {ulog_, index_.get()}; }
 
     const ULogReader*                    ulog_{nullptr};
     std::unique_ptr<logs::ULogLogReader> index_;   // field index over *ulog_

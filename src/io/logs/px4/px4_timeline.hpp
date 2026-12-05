@@ -5,13 +5,13 @@
 // Built once per loaded log by build_px4_timeline() (no ImGui, no figures);
 // Px4AppShell draws it on the plots as bands and vertical lines.
 
-#include "ulog_reader.hpp"
+#include "io/logs/px4/px4_ulog.hpp"
 
 #include <optional>
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // One stretch of constant vehicle_status.nav_state.
@@ -193,4 +193,9 @@ const char* time_origin_axis_label(TimeOrigin origin);
 const char* time_origin_key(TimeOrigin origin);
 TimeOrigin  time_origin_from_key(const std::string& key);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

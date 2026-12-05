@@ -1,0 +1,90 @@
+#pragma once
+
+// Px4LogFields: the fields of one open PX4 ULog as the PX4 views read them.
+// Over the generic field index (logs::ULogLogReader) it adds what is PX4
+// specific: the instance an unqualified topic reads (px4_choose_instance()),
+// derived signals such as vehicle_attitude.roll_deg (px4_derived.hpp) and
+// user formulas (the pseudo topic kFormulaTopic, whose "field" is the formula).
+//
+// A non-owning view: the reader and the index must outlive it.  Used by
+// spectra-px4's plot manager and by the main app's log browser.
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "io/logs/px4/px4_instances.hpp"
+#include "io/logs/px4/px4_ulog.hpp"
+
+namespace spectra::logs
+{
+class ULogLogReader;
+}
+
+namespace spectra::px4
+{
+
+class Px4LogFields
+{
+   public:
+    Px4LogFields() = default;
+    Px4LogFields(const ULogReader* ulog, const logs::ULogLogReader* index)
+        : ulog_(ulog), index_(index)
+    {
+    }
+    // Over the parser the index reads (index.ulog()).
+    explicit Px4LogFields(const logs::ULogLogReader& index);
+
+    bool valid() const;
+
+    // Every topic key of the log, sorted: "name", and "name[N]" for the
+    // instances other than 0 (see split_topic_key()).
+    std::vector<std::string> topics() const;
+
+    // Field paths of one instance of `topic` ("roll", "q[0]", "pos.x"), then the
+    // derived signals the log can supply for it.
+    std::vector<std::string> topic_fields(const std::string& topic, uint8_t multi_id = 0) const;
+
+    // The instances of `topic` in the log, ordered by id.
+    std::vector<Px4TopicInstance> topic_instances(const std::string& topic) const;
+    // px4_choose_instance() over topic_instances(); 0 when there are none.
+    uint8_t best_instance(const std::string& topic) const;
+
+    // "name[3]" -> {"name", 3}; a plain name -> {name, 0}.
+    static std::pair<std::string, uint8_t> split_topic_key(const std::string& key);
+    // The inverse: "name" for instance 0, "name[N]" for the others.
+    static std::string topic_key(const std::string& topic, uint8_t multi_id);
+
+    // One field's samples (seconds as double).  A field that is not logged is
+    // computed when it is a derived signal of the topic; topic kFormulaTopic
+    // evaluates `field` as a formula.  False when it cannot be read.
+    bool read(const std::string&   topic,
+              const std::string&   field,
+              int                  array_idx,
+              uint8_t              multi_id,
+              std::vector<double>& times,
+              std::vector<float>&  values) const;
+
+    // Does the log hold this field (logged, a derived signal whose inputs are
+    // logged, or a formula all of whose fields are)?
+    bool has_field(const std::string& topic, uint8_t multi_id, const std::string& path) const;
+
+    // A user formula over the log: false with `error` set when it does not
+    // parse, a field is missing or no sample is valid.
+    bool evaluate_formula_text(const std::string&   text,
+                               std::vector<double>& times,
+                               std::vector<float>&  values,
+                               std::string&         error) const;
+
+   private:
+    const ULogReader*          ulog_{nullptr};
+    const logs::ULogLogReader* index_{nullptr};
+};
+
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

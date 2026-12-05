@@ -14,7 +14,7 @@
 //
 // A preset resolves against the primary log only.
 
-#include "px4_app_shell.hpp"
+#include "io/logs/px4/px4_plot_groups.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -23,7 +23,7 @@
 #include <string_view>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 struct BuiltinPreset
@@ -66,4 +66,9 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                              const BestInstanceFn&      best_instance            = {},
                              const BestInstanceFn&      best_instance_comparison = {});
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

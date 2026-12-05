@@ -1,11 +1,11 @@
-#include "px4_presets.hpp"
+#include "io/logs/px4/px4_presets.hpp"
 
-#include "px4_plot_manager.hpp"
+#include "io/logs/px4/px4_instances.hpp"
 
 #include <algorithm>
 #include <iterator>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -997,4 +997,4 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
     return settled;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

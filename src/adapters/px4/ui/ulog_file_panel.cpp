@@ -1,7 +1,7 @@
 #include "ulog_file_panel.hpp"
 
-#include "px4_panel_helpers.hpp"
-#include "px4_timeline.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>

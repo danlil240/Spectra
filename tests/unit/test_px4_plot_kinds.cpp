@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "px4_plot_kinds.hpp"
+#include "io/logs/px4/px4_plot_kinds.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -7,8 +7,8 @@
 // to the plot area.
 
 #include "../px4_plot_manager.hpp"
-#include "../ulog_reader.hpp"
-#include "px4_panel_helpers.hpp"
+#include "ulog_reader.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
 
 #include <ui/panel/panel_detach_controller.hpp>
 

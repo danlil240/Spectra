@@ -1,4 +1,4 @@
-#include "px4_timeline.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
 
 #include "io/logs/log_reader.hpp"
 #include "io/logs/ulog_log_reader.hpp"
@@ -12,7 +12,7 @@
 #include <string>
 #include <utility>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -516,4 +516,4 @@ TimeOrigin time_origin_from_key(const std::string& key)
     return TimeOrigin::Boot;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

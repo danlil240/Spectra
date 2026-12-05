@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // Pseudo topic of user formulas.
@@ -214,4 +214,9 @@ bool evaluate_formula(const ParsedFormula&                              formula,
                       std::vector<float>&                               v,
                       std::string&                                      error);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

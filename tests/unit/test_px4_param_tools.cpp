@@ -5,7 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "px4_plot_manager.hpp"
-#include "ui/px4_panel_helpers.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
 #include "ui/ulog_file_panel.hpp"
 #include "ulog_reader.hpp"
 

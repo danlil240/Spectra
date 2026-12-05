@@ -1,7 +1,7 @@
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_session.hpp"
 
-#include "px4_plot_manager.hpp"
-#include "px4_recent_files.hpp"
+#include "io/logs/px4/px4_instances.hpp"
+#include "io/logs/px4/px4_recent_files.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -13,7 +13,7 @@
 #include <iterator>
 #include <system_error>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -328,4 +328,4 @@ bool Px4Session::load(const std::string& path, std::string& error)
     return from_json_text(text, error);
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

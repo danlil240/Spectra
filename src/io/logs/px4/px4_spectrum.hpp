@@ -15,7 +15,7 @@
 #include <span>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 using Px4SpectrumOptions = spectra::SpectrumOptions;
@@ -66,4 +66,9 @@ inline std::vector<double> px4_us_to_seconds(std::span<const uint64_t> t_us)
     return spectra::series_spectrogram(t, values, opts);
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

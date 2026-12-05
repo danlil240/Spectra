@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 class Px4RecentFiles
@@ -58,4 +58,9 @@ class Px4RecentFiles
     std::vector<std::string> entries_;
 };
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

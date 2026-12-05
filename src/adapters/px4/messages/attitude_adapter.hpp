@@ -9,7 +9,7 @@
 //   - delta_q_reset[4] (float)
 //   - quat_reset_counter (uint8_t)
 
-#include "../ulog_reader.hpp"
+#include "ulog_reader.hpp"
 
 #include <cmath>
 #include <optional>

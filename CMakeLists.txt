@@ -929,19 +929,12 @@ if(SPECTRA_USE_PX4)
         src/adapters/px4/mavlink_transport.cpp
         src/adapters/px4/px4_adapter.cpp
         src/adapters/px4/px4_bridge.cpp
-        src/adapters/px4/px4_csv_export.cpp
-        src/adapters/px4/px4_derived.cpp
         src/adapters/px4/px4_plot_manager.cpp
-        src/adapters/px4/px4_presets.cpp
         src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
-        src/adapters/px4/px4_recent_files.cpp
-        src/adapters/px4/px4_session.cpp
-        src/adapters/px4/px4_timeline.cpp
         src/adapters/px4/ui/ulog_file_panel.cpp
         src/adapters/px4/ui/live_connection_panel.cpp
-        src/adapters/px4/ui/px4_panel_helpers.cpp
     )
 
     target_link_libraries(spectra_px4_adapter PUBLIC spectra)

@@ -1,7 +1,7 @@
-#include "px4_csv_export.hpp"
+#include "io/logs/px4/px4_csv_export.hpp"
 
 #include "io/logs/ulog_log_reader.hpp"
-#include "px4_derived.hpp"
+#include "io/logs/px4/px4_derived.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 #include <ostream>
 #include <system_error>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -445,4 +445,4 @@ int px4_export_csv_file(const std::string&         ulog_path,
     return 0;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

@@ -7,8 +7,8 @@
 #include <gtest/gtest.h>
 
 #include "px4_app_shell.hpp"
-#include "px4_presets.hpp"
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_presets.hpp"
+#include "io/logs/px4/px4_session.hpp"
 #include "px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>

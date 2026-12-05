@@ -326,9 +326,8 @@ void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
 
     if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open())
     {
-        const int64_t start_ns = bag_player_->metadata().start_time_ns;
-        context.bag_lookup_time_ns =
-            start_ns + static_cast<int64_t>(frame.bag_playhead_sec * 1e9);
+        const int64_t start_ns     = bag_player_->metadata().start_time_ns;
+        context.bag_lookup_time_ns = start_ns + static_cast<int64_t>(frame.bag_playhead_sec * 1e9);
 
         std::vector<DisplayPlugin*> display_ptrs;
         display_ptrs.reserve(displays_.size());

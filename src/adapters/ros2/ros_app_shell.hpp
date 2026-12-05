@@ -332,19 +332,49 @@ class RosAppShell : private RosPanelActions
     // Automation / QA accessors. These expose non-owning pointers to shell-managed
     // components so external harnesses can verify end-to-end state without duplicating
     // the shell wiring. Callers must handle nullptr before init() / after shutdown().
-    TopicListPanel*     topic_list_panel() const { return ros_panels_ ? &ros_panels_->topic_list() : nullptr; }
-    TopicEchoPanel*     topic_echo_panel() const { return ros_panels_ ? ros_panels_->topic_echo() : nullptr; }
-    TopicStatsOverlay*  topic_stats_panel() const { return ros_panels_ ? &ros_panels_->topic_stats() : nullptr; }
-    BagInfoPanel*       bag_info_panel() const { return ros_panels_ ? &ros_panels_->bag_info() : nullptr; }
-    BagPlayer*          bag_player() const { return core_->bag_player(); }
-    RosLogViewer*       log_viewer() const { return core_->log_viewer(); }
-    DiagnosticsPanel*   diagnostics_panel() const { return ros_panels_ ? &ros_panels_->diagnostics() : nullptr; }
-    DisplaysPanel*      displays_panel() const { return ros_panels_ ? &ros_panels_->displays() : nullptr; }
-    NodeGraphPanel*     node_graph_panel() const { return ros_panels_ ? &ros_panels_->node_graph() : nullptr; }
-    SceneViewport*      scene_viewport() const { return ros_panels_ ? &ros_panels_->scene_viewport() : nullptr; }
-    InspectorPanel*     inspector_panel() const { return ros_panels_ ? &ros_panels_->inspector() : nullptr; }
-    TfTreePanel*        tf_tree_panel() const { return ros_panels_ ? &ros_panels_->tf_tree() : nullptr; }
-    ParamEditorPanel*   param_editor_panel() const { return ros_panels_ ? &ros_panels_->param_editor() : nullptr; }
+    TopicListPanel* topic_list_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->topic_list() : nullptr;
+    }
+    TopicEchoPanel* topic_echo_panel() const
+    {
+        return ros_panels_ ? ros_panels_->topic_echo() : nullptr;
+    }
+    TopicStatsOverlay* topic_stats_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->topic_stats() : nullptr;
+    }
+    BagInfoPanel* bag_info_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->bag_info() : nullptr;
+    }
+    BagPlayer*        bag_player() const { return core_->bag_player(); }
+    RosLogViewer*     log_viewer() const { return core_->log_viewer(); }
+    DiagnosticsPanel* diagnostics_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->diagnostics() : nullptr;
+    }
+    DisplaysPanel* displays_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->displays() : nullptr;
+    }
+    NodeGraphPanel* node_graph_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->node_graph() : nullptr;
+    }
+    SceneViewport* scene_viewport() const
+    {
+        return ros_panels_ ? &ros_panels_->scene_viewport() : nullptr;
+    }
+    InspectorPanel* inspector_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->inspector() : nullptr;
+    }
+    TfTreePanel* tf_tree_panel() const { return ros_panels_ ? &ros_panels_->tf_tree() : nullptr; }
+    ParamEditorPanel* param_editor_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->param_editor() : nullptr;
+    }
     ServiceCaller*      service_caller() const { return core_->service_caller(); }
     ServiceCallerPanel* service_caller_panel() const
     {
@@ -462,10 +492,13 @@ class RosAppShell : private RosPanelActions
 
     // Read-only access to the shared workspace selection context.
     const RosWorkspaceState& workspace() const { return workspace_state_; }
-    const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const { return core_->displays(); }
+    const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const
+    {
+        return core_->displays();
+    }
     const std::string& fixed_frame() const { return core_->fixed_frame(); }
-    void               set_fixed_frame(const std::string& frame_id) { core_->set_fixed_frame(frame_id); }
-    SceneManager&      scene_manager() { return core_->scene(); }
+    void          set_fixed_frame(const std::string& frame_id) { core_->set_fixed_frame(frame_id); }
+    SceneManager& scene_manager() { return core_->scene(); }
 
     // Inside the window's render pass: the 3D scene into its viewport.
     void render_scene(spectra::Renderer& renderer);
@@ -499,8 +532,11 @@ class RosAppShell : private RosPanelActions
     {
         return ros_panels_ ? &ros_panels_->bag_playback() : nullptr;
     }
-    LogViewerPanel* log_viewer_panel() const { return ros_panels_ ? &ros_panels_->log_viewer() : nullptr; }
-    FieldDragDrop*  drag_drop() const { return ros_panels_ ? &ros_panels_->drag_drop() : nullptr; }
+    LogViewerPanel* log_viewer_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->log_viewer() : nullptr;
+    }
+    FieldDragDrop* drag_drop() const { return ros_panels_ ? &ros_panels_->drag_drop() : nullptr; }
 
     void sync_layout_chrome();
     void subscribe_initial_topics();
@@ -556,11 +592,11 @@ class RosAppShell : private RosPanelActions
         session_status_timer_    = seconds;
         session_status_severity_ = severity;
     }
-    void           setup_layout_visibility();
-    void           seed_default_rviz_displays_if_needed();
-    void           refresh_scene_displays(float dt);
-    void           draw_display_auxiliary_windows();
-    void           draw_ros_shell_popups();
+    void setup_layout_visibility();
+    void seed_default_rviz_displays_if_needed();
+    void refresh_scene_displays(float dt);
+    void draw_display_auxiliary_windows();
+    void draw_ros_shell_popups();
 
     void draw_session_save_dialog();
     void draw_session_load_dialog();

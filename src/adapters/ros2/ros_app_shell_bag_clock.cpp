@@ -298,8 +298,9 @@ void RosAppShell::seek_bag_to_pixel(int slot, float px)
 {
     if (!core_->bag_player() || !core_->bag_player()->is_open())
         return;
-    const double t =
-        pixel_to_bag_time(plot_x_axis(slot), static_cast<double>(px), core_->bag_player()->duration_sec());
+    const double t = pixel_to_bag_time(plot_x_axis(slot),
+                                       static_cast<double>(px),
+                                       core_->bag_player()->duration_sec());
     if (std::isfinite(t))
         seek_bag(t);
 }
@@ -333,7 +334,9 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
     }
     if (!core_->bag_player()->open(path))
     {
-        set_status("Bag open failed: " + core_->bag_player()->last_error(), 4.0f, StatusSeverity::Error);
+        set_status("Bag open failed: " + core_->bag_player()->last_error(),
+                   4.0f,
+                   StatusSeverity::Error);
         bag_info_panel()->close_bag();
         restore_layout_after_bag();
         return false;

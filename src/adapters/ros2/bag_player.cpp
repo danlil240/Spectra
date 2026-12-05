@@ -36,7 +36,9 @@ BagPlayer::BagPlayer(MessageIntrospector& intr, BagPlayerConfig config)
 {
 }
 
-BagPlayer::BagPlayer(RosPlotManager& /*plot_mgr*/, MessageIntrospector& intr, BagPlayerConfig config)
+BagPlayer::BagPlayer(RosPlotManager& /*plot_mgr*/,
+                     MessageIntrospector& intr,
+                     BagPlayerConfig      config)
     : BagPlayer(intr, config)
 {
 }

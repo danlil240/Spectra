@@ -160,7 +160,8 @@ class RosCore
     // microseconds (-1 when unknown).  After remove_arrival_listener()
     // returns, the listener is not running and is not called again.  Not to
     // be called from a listener.
-    using ArrivalFn = std::function<void(const std::string& topic, size_t bytes, int64_t latency_us)>;
+    using ArrivalFn =
+        std::function<void(const std::string& topic, size_t bytes, int64_t latency_us)>;
     uint64_t add_arrival_listener(ArrivalFn fn);
     void     remove_arrival_listener(uint64_t id);
 
@@ -194,8 +195,8 @@ class RosCore
     MeshLibrary                                 meshes_;
     std::string                                 fixed_frame_;
 
-    std::mutex                 topic_events_mutex_;
-    std::vector<RosTopicEvent> topic_events_;
+    std::mutex                                      topic_events_mutex_;
+    std::vector<RosTopicEvent>                      topic_events_;
     std::vector<std::pair<uint64_t, TopicEventsFn>> topic_listeners_;
 
     std::mutex                                  arrival_mutex_;

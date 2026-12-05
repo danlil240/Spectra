@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <unordered_map>
 
-
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
@@ -162,7 +161,6 @@ void TfTreePanel::set_select_callback(FrameSelectCallback cb)
     std::lock_guard<std::mutex> lock(callback_mutex_);
     select_cb_ = std::move(cb);
 }
-
 
 #ifdef SPECTRA_USE_IMGUI
 namespace
@@ -320,7 +318,8 @@ void TfTreePanel::draw_inline()
 
         if (!lookup_source_.empty() && !lookup_target_.empty())
         {
-            const TransformResult result = buffer().lookup_transform(lookup_source_, lookup_target_);
+            const TransformResult result =
+                buffer().lookup_transform(lookup_source_, lookup_target_);
             if (result.ok)
             {
                 ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().success), "OK");

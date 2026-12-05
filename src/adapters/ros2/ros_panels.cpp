@@ -70,9 +70,8 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
 
     // Runs on the hub thread.
     arrival_listener_ = core_.add_arrival_listener(
-        [list = topic_list_.get(), stats = topic_stats_.get()](const std::string& topic,
-                                                               size_t             bytes,
-                                                               int64_t            latency_us)
+        [list  = topic_list_.get(),
+         stats = topic_stats_.get()](const std::string& topic, size_t bytes, int64_t latency_us)
         {
             list->notify_message(topic, bytes);
             stats->notify_message(topic, bytes, latency_us);
@@ -121,16 +120,15 @@ void RosPanels::wire_callbacks()
     topic_list_->set_field_plot_callback(
         [this](const std::string& topic, const std::string& field, const std::string& type)
         { actions_.request_plot_field(topic, field, type); });
-    topic_list_->set_favorite_callbacks(
-        [this](const std::string& topic) { return actions_.is_favorite_topic(topic); },
-        [this](const std::string& topic)
-        {
-            if (!topic.empty())
-                actions_.toggle_favorite_topic(topic);
-        });
+    topic_list_->set_favorite_callbacks([this](const std::string& topic)
+                                        { return actions_.is_favorite_topic(topic); },
+                                        [this](const std::string& topic)
+                                        {
+                                            if (!topic.empty())
+                                                actions_.toggle_favorite_topic(topic);
+                                        });
     topic_list_->set_rate_state_callback(
-        [this](const TopicInfo& info)
-        {
+        [this](const TopicInfo& info) {
             return topic_rate_state(info.name,
                                     info.types.empty() ? std::string{} : info.types.front());
         });
@@ -235,7 +233,8 @@ void RosPanels::update_topic_monitors(double now_s)
         // The selected topic is the one being looked at most closely.
         const std::string     topic     = topic_stats_->topic();
         const TopicDiscovery* discovery = core_.discovery();
-        const TopicInfo info = (topic.empty() || !discovery) ? TopicInfo{} : discovery->topic(topic);
+        const TopicInfo       info =
+            (topic.empty() || !discovery) ? TopicInfo{} : discovery->topic(topic);
         if (!info.types.empty())
             shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
     }
@@ -468,7 +467,9 @@ void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
 
 const std::vector<std::string>& RosPanels::topic_panel_ids()
 {
-    static const std::vector<std::string> ids{"ros.topic_list", "ros.topic_echo", "ros.topic_stats"};
+    static const std::vector<std::string> ids{"ros.topic_list",
+                                              "ros.topic_echo",
+                                              "ros.topic_stats"};
     return ids;
 }
 
@@ -497,14 +498,14 @@ using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 using spectra::ui::shell::PanelRegistry;
 
-void add_panel(PanelRegistry&              registry,
-               const char*                 id,
-               const char*                 title,
-               const char*                 category,
-               Icon                        icon,
-               DockSlot                    slot,
-               bool                        default_visible,
-               CallbackPanel::DrawFn       draw_fn)
+void add_panel(PanelRegistry&        registry,
+               const char*           id,
+               const char*           title,
+               const char*           category,
+               Icon                  icon,
+               DockSlot              slot,
+               bool                  default_visible,
+               CallbackPanel::DrawFn draw_fn)
 {
     PanelInfo info;
     info.id              = id;

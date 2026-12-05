@@ -207,7 +207,8 @@ TEST(RosCore, RemovedArrivalListenerIsNotCalled)
     ASSERT_TRUE(core.start());
 
     std::atomic<int> calls{0};
-    const auto id = core.add_arrival_listener([&](const std::string&, size_t, int64_t) { ++calls; });
+    const auto       id =
+        core.add_arrival_listener([&](const std::string&, size_t, int64_t) { ++calls; });
     core.remove_arrival_listener(id);
 
     TopicConsumer consumer =
@@ -330,7 +331,7 @@ size_t hub_subscriptions(RosCore& core)
 
 TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
 {
-    RunningCore      rc("ros_panels_monitors");
+    RunningCore rc("ros_panels_monitors");
     ASSERT_TRUE(rc.ok);
     RecordingActions actions;
     RosPanels        panels(rc.core, actions);

@@ -495,9 +495,9 @@ RosAppShell::RosAppShell(const RosAppConfig& cfg)
     : cfg_(cfg)
 #endif
 {
-    core_ = std::make_unique<RosCore>(RosCoreConfig{.node_name    = cfg_.node_name,
-                                                    .node_ns      = cfg_.node_ns,
-                                                    .use_sim_time = cfg_.use_sim_time});
+    core_                  = std::make_unique<RosCore>(RosCoreConfig{.node_name    = cfg_.node_name,
+                                                                     .node_ns      = cfg_.node_ns,
+                                                                     .use_sim_time = cfg_.use_sim_time});
     screenshot_export_     = std::make_unique<RosScreenshotExport>();
     session_mgr_           = std::make_unique<RosSessionManager>();
     session_save_path_buf_ = RosSessionManager::default_session_path(cfg_.node_name);
@@ -666,8 +666,10 @@ bool RosAppShell::init(int argc, char** argv)
     ros_panels_ = std::make_unique<RosPanels>(*core_, static_cast<RosPanelActions&>(*this));
     ros_panels_->topic_stats().set_subplot_manager(subplot_mgr_.get());
     ros_panels_->set_stats_plot_slot(
-        [this]()
-        { return workspace_state_.active_subplot_idx >= 1 ? workspace_state_.active_subplot_idx : 1; });
+        [this]() {
+            return workspace_state_.active_subplot_idx >= 1 ? workspace_state_.active_subplot_idx
+                                                            : 1;
+        });
 
     expression_editor_ = std::make_unique<ExpressionEditor>();
     wire_expression_editor();
@@ -2795,10 +2797,12 @@ void RosAppShell::draw_expression_editor(bool* p_open)
             expression_editor_->set_plot_context(subplot_mgr_->capacity(), selected_slot());
 
             // Rebuild the `$` completion list when the topics or the bag change.
-            std::string signature =
-                (core_->bag_player() && core_->bag_player()->is_open()) ? core_->bag_player()->bag_path() : std::string();
+            std::string signature = (core_->bag_player() && core_->bag_player()->is_open())
+                                        ? core_->bag_player()->bag_path()
+                                        : std::string();
             signature += '|';
-            signature += std::to_string(core_->discovery() ? core_->discovery()->topics().size() : 0);
+            signature +=
+                std::to_string(core_->discovery() ? core_->discovery()->topics().size() : 0);
             if (signature != expression_entries_signature_)
             {
                 expression_entries_signature_ = std::move(signature);
@@ -2866,7 +2870,8 @@ void RosAppShell::wire_expression_editor()
                 type = detect_topic_type(request.topic);
             if (type.empty())
                 return "Topic " + request.topic + " is not known yet (no type).";
-            const auto schema = core_->introspector() ? core_->introspector()->introspect(type) : nullptr;
+            const auto schema =
+                core_->introspector() ? core_->introspector()->introspect(type) : nullptr;
             if (!schema)
                 return "Cannot read the message type " + type + ".";
             if (!core_->introspector()->make_accessor(*schema, request.field_path).valid())
@@ -3449,7 +3454,8 @@ void RosAppShell::draw_plot_selection_overlay()
 void RosAppShell::draw_bag_playhead()
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!subplot_mgr_ || !subplot_mgr_->bag_mode() || !core_->bag_player() || !core_->bag_player()->is_open())
+    if (!subplot_mgr_ || !subplot_mgr_->bag_mode() || !core_->bag_player()
+        || !core_->bag_player()->is_open())
         return;
 
     const auto&    th       = spectra::ui::theme();
@@ -3531,7 +3537,8 @@ void RosAppShell::bridge_imgui_to_input_handler()
         mods |= MOD_SHIFT;
 
     // Plots of an open bag have a playhead: a click seeks, a drag on the line scrubs.
-    const bool bag_open = core_->bag_player() && core_->bag_player()->is_open() && subplot_mgr_->bag_mode();
+    const bool bag_open =
+        core_->bag_player() && core_->bag_player()->is_open() && subplot_mgr_->bag_mode();
 
     const auto sync_input_handler_slot = [&](int slot)
     {

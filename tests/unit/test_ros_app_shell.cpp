@@ -1698,8 +1698,8 @@ class RosBagOpenTest : public RosSessionAutosaveTest
     {
         init_shell_subplot_state(shell, 2, 1);
         ASSERT_TRUE(shell.core_->init(0, nullptr));
-        shell.plot_mgr_    = std::make_unique<RosPlotManager>(*shell.core_->bridge(),
-                                                           *shell.core_->introspector());
+        shell.plot_mgr_ =
+            std::make_unique<RosPlotManager>(*shell.core_->bridge(), *shell.core_->introspector());
         shell.ros_panels_ = std::make_unique<RosPanels>(*shell.core_, shell);
     }
 

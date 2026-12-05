@@ -398,7 +398,8 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]()
         {
             return export_ctl_ && RosExportController::recording_supported()
-                   && (export_ctl_->recording() || !(core_->bag_player() && core_->bag_player()->is_open()));
+                   && (export_ctl_->recording()
+                       || !(core_->bag_player() && core_->bag_player()->is_open()));
         },
         [this]() { return export_ctl_ && export_ctl_->recording(); }));
 
@@ -683,8 +684,9 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              if (bag_mode && core_->bag_player())
              {
                  // The data on screen is the bag's, whatever the live graph does.
-                 pills.push_back(
-                     {"Bag: " + bag_display_name(core_->bag_player()->bag_path()), colors.success, true});
+                 pills.push_back({"Bag: " + bag_display_name(core_->bag_player()->bag_path()),
+                                  colors.success,
+                                  true});
              }
              else
              {
@@ -692,10 +694,11 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
                                   connected ? colors.success : colors.warning,
                                   true});
              }
-             pills.push_back(
-                 {std::format("{} · domain {}", cfg_.node_name, core_->bridge() ? core_->bridge()->domain_id() : 0),
-                  colors.accent,
-                  false});
+             pills.push_back({std::format("{} · domain {}",
+                                          cfg_.node_name,
+                                          core_->bridge() ? core_->bridge()->domain_id() : 0),
+                              colors.accent,
+                              false});
              pills.push_back(
                  {std::format("{} plots · {} msgs", plots, total), colors.accent, false});
              if (layout_unsaved_)
@@ -712,14 +715,16 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              const bool bag_mode = workspace_state_.clock.is_bag_mode();
              if (bag_mode && bag_info_panel())
              {
-                 pills.push_back({std::format("{} bag topics", bag_info_panel()->summary().topic_count()),
-                                  colors.accent,
-                                  false});
+                 pills.push_back(
+                     {std::format("{} bag topics", bag_info_panel()->summary().topic_count()),
+                      colors.accent,
+                      false});
              }
              else if (core_->discovery())
              {
-                 pills.push_back(
-                     {std::format("{} topics", core_->discovery()->topic_count()), colors.accent, false});
+                 pills.push_back({std::format("{} topics", core_->discovery()->topic_count()),
+                                  colors.accent,
+                                  false});
              }
              if (bag_mode && core_->bag_player())
              {
@@ -742,9 +747,8 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
              if (panel_visible("ros.scene_viewport") || panel_visible("ros.displays")
                  || !core_->displays().empty())
              {
-                 const char* fixed_frame = core_->fixed_frame().empty()
-                                               ? "(auto)"
-                                               : core_->fixed_frame().c_str();
+                 const char* fixed_frame =
+                     core_->fixed_frame().empty() ? "(auto)" : core_->fixed_frame().c_str();
                  pills.push_back({std::format("frame {}", fixed_frame), colors.accent, false});
              }
              const int plots = active_plot_count();
@@ -788,9 +792,7 @@ void RosAppShell::draw_ros_shell_popups()
     if (ImGui::BeginPopup("##ros_fixed_frame_menu_popup"))
     {
         const std::vector<std::string> frames =
-            collect_known_fixed_frames(tf_tree_panel(),
-                                       core_->scene(),
-                                       core_->fixed_frame());
+            collect_known_fixed_frames(tf_tree_panel(), core_->scene(), core_->fixed_frame());
         const bool is_auto = core_->fixed_frame().empty();
         if (ImGui::Selectable("(auto)", is_auto))
             core_->set_fixed_frame({});

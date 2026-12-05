@@ -13,6 +13,7 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
+- Show Spectrum and Show Spectrogram of a line or scatter series in the main app: select one series, then right-click the plot or use the command palette. The result opens in a new figure (frequency in Hz from the series' x in seconds, power in dB). This is the same view as in spectra-px4.
 - Formulas in the main app (Custom Transform, the function plot overlay) and the derived channels of spectra-px4 gain `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion, the functions of the spectra-ros Expression Editor. `deriv`, `integ` and `lowpass` take the point's x as its time.
 - `spectra-ros`: expressions gain the conditional `c ? a : b`, comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`), `%`, `cbrt`, `sign`, `sinh` / `cosh` / `tanh`, `log2`, `deg` / `rad`, `pow`, `fmod`, `min` / `max`, `clamp` and the constants `inf` and `nan`.
 

@@ -348,6 +348,7 @@ set(SPECTRA_UNIT_TESTS
     test_expression_eval
     test_expression_engine
     test_expression_functions
+    test_spectrum_figure
     test_visual_correctness
     test_logger_defaults
     test_config_paths

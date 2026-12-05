@@ -305,6 +305,7 @@ foreach(_ui_src
     src/ui/input/gesture_recognizer.cpp
     src/ui/animation/transition_engine.cpp
     src/ui/figures/figure_manager.cpp
+    src/ui/figures/spectrum_figure.cpp
     src/ui/viewmodel/figure_view_model.cpp
     src/ui/viewmodel/axes_view_model.cpp
     src/ui/viewmodel/series_view_model.cpp

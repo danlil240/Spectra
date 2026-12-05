@@ -12,6 +12,8 @@
 #include "ui/accessibility/sonification.hpp"
 #include "ui/data/clipboard_export.hpp"
 #include "ui/data/html_table_export.hpp"
+#include "ui/figures/spectrum_figure.hpp"
+#include "ui/overlay/toast_queue.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/theme/icons.hpp"
@@ -90,6 +92,43 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
     #endif
                         }
                     }});
+
+    // Spectrum / spectrogram of the selected series, in a new figure.  Not where the canvas is
+    // hidden (spectra-ros, spectra-px4): a new figure would not be seen there.
+    auto& ui_ctx        = ctx.ui_ctx;
+    auto  open_spectrum = [&ui_ctx](SpectrumView view)
+    {
+        auto* imgui = ui_ctx.imgui_ui.get();
+        if (!imgui || !imgui->is_canvas_visible() || !ui_ctx.fig_mgr)
+            return;
+        const auto&   sel    = imgui->selection_context();
+        const Series* series = !sel.selected_series.empty() ? sel.selected_series.front().series
+                               : sel.type == ui::SelectionType::Series ? sel.series
+                                                                       : nullptr;
+        const char*   what   = view == SpectrumView::Spectrum ? "spectrum" : "spectrogram";
+        if (!series)
+        {
+            ui_ctx.toasts.error(std::string("No ") + what, "Select a line or scatter series first");
+            return;
+        }
+        std::string error;
+        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error) == INVALID_FIGURE_ID)
+            ui_ctx.toasts.error(std::string("No ") + what, error);
+    };
+
+    cmds.push_back({"data.show_spectrum",
+                    "Show Spectrum",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::LineChart),
+                    [open_spectrum]() { open_spectrum(SpectrumView::Spectrum); }});
+
+    cmds.push_back({"data.show_spectrogram",
+                    "Show Spectrogram",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::Heatmap),
+                    [open_spectrum]() { open_spectrum(SpectrumView::Spectrogram); }});
 
     cmds.push_back(
         {"data.export_html_table",

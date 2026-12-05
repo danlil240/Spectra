@@ -339,6 +339,7 @@ foreach(_ui_src
     src/ui/docking/dock_system.cpp
     src/ui/panel/panel_detach_controller.cpp
     src/ui/shell/panel.cpp
+    src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
     src/ui/shell/nav_rail.cpp

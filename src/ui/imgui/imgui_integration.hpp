@@ -173,6 +173,10 @@ class ImGuiIntegration
 
     void build_ui(Figure& figure, FigureViewModel* vm = nullptr);
     void build_empty_ui();   // Render menu bar only (no figure)
+
+    // While the app shell has plugin panels that dock, submits the window's
+    // dock space and keeps the canvas in its central node.
+    void update_dock_space();
     void render(VulkanBackend& backend) const;
 
     // Render a tearoff preview card into a preview window.
@@ -846,12 +850,13 @@ class ImGuiIntegration
     bool show_nav_rail_ = true;   // Nav rail toolbar visibility
 
     // Adapter chrome suppression flags (all default true — safe for normal builds)
-    bool command_bar_visible_ = true;    // Spectra command bar / menu
-    bool command_bar_began_   = false;   // ImGui::Begin succeeded for begin_command_bar()
-    bool status_bar_visible_  = true;    // Spectra status bar
-    bool canvas_visible_      = true;    // Plot canvas, overlays, splitters, tab headers
-    bool render_figure_       = true;    // Vulkan figure rendering (independent of canvas UI)
-    bool pane_chrome_visible_ = false;   // Tab headers + splitters even with the canvas hidden
+    bool command_bar_visible_  = true;    // Spectra command bar / menu
+    bool command_bar_began_    = false;   // ImGui::Begin succeeded for begin_command_bar()
+    bool status_bar_visible_   = true;    // Spectra status bar
+    bool canvas_visible_       = true;    // Plot canvas, overlays, splitters, tab headers
+    bool dock_canvas_override_ = false;   // canvas override set by update_dock_space()
+    bool render_figure_        = true;    // Vulkan figure rendering (independent of canvas UI)
+    bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
     bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
 
     enum class Section

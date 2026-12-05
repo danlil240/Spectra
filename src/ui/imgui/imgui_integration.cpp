@@ -691,6 +691,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
     ui::widgets::update_section_animations(dt);
 
+    update_dock_space();
+
     // Sync panel_open_ from layout manager so external toggles (commands, undo)
     // that only call set_inspector_visible() also open the panel content.
     if (layout_manager_)
@@ -1396,6 +1398,27 @@ void ImGuiIntegration::apply_os_cursor_after_backend()
     #endif
 }
 
+void ImGuiIntegration::update_dock_space()
+{
+    if (!app_shell_ || !layout_manager_)
+        return;
+    if (!app_shell_->wants_dock_space())
+    {
+        if (dock_canvas_override_)
+        {
+            layout_manager_->clear_canvas_override();
+            dock_canvas_override_ = false;
+        }
+        return;
+    }
+    if (dock_canvas_override_)
+        layout_manager_->clear_canvas_override();   // dock over the whole workspace
+    const auto central    = app_shell_->submit_dock_space(layout_manager_->workspace_rect());
+    dock_canvas_override_ = central.has_value();
+    if (central)
+        layout_manager_->set_canvas_override(*central);
+}
+
 void ImGuiIntegration::build_empty_ui()
 {
     if (!initialized_)
@@ -1412,6 +1435,8 @@ void ImGuiIntegration::build_empty_ui()
     // Suppressed when an adapter shell provides its own menu (e.g. spectra-ros).
     if (command_bar_visible_)
         draw_command_bar();
+
+    update_dock_space();
 
     // Fill the rest with the background color
     auto&       theme = theme_colors();

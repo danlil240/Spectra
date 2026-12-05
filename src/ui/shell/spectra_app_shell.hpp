@@ -1,8 +1,10 @@
 #pragma once
 #ifdef SPECTRA_USE_IMGUI
     #include <functional>
+    #include <array>
     #include <map>
     #include <memory>
+    #include <optional>
     #include <string>
     #include <string_view>
     #include <vector>
@@ -44,6 +46,16 @@ class SpectraAppShell : public AppShell
     // start page, where ImGuiIntegration draws the core panels itself.
     void        draw_extension_panels();
     static bool is_core_panel_id(std::string_view id);
+
+    // ── Dock space for plugin panels ───────────────────────────────────
+    // True while a visible non-core panel docks (slot Left/Right/Bottom).
+    // Only then does the window get a dock space; otherwise its layout is
+    // exactly the classic one.
+    bool wants_dock_space() const;
+    // Turns docking on and submits the dock space over @p workspace.  The
+    // canvas keeps the central node; returns its rect (nullopt without
+    // docking support).  Call before any panel is drawn in the frame.
+    std::optional<spectra::Rect> submit_dock_space(const spectra::Rect& workspace);
 
     SpectraNavRail&       spectra_nav_rail();
     const SpectraNavRail& spectra_nav_rail() const;
@@ -106,12 +118,17 @@ class SpectraAppShell : public AppShell
     void sync_panel_state_to_imgui();
     void sync_status_bar_segments();
     void sync_file_menu();
+    // Points the next ImGui window at the dock node of the panel's slot,
+    // splitting that node off the central one the first time.
+    void prepare_dock(const Panel& panel);
 
     spectra::ImGuiIntegration*      imgui_          = nullptr;
     spectra::Figure*                current_figure_ = nullptr;
     std::unique_ptr<SpectraNavRail> spectra_nav_;
-    SpectraCanvasHost*              spectra_canvas_  = nullptr;
-    bool                            menus_populated_ = false;
+    SpectraCanvasHost*              spectra_canvas_    = nullptr;
+    bool                            menus_populated_   = false;
+    unsigned int                    main_dockspace_id_ = 0;
+    std::array<unsigned int, 3>     slot_nodes_{};   // Left, Right, Bottom
 };
 
 /// Nav rail with core tool-mode buttons + registry panel toggles (Vision icon+label style).

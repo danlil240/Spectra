@@ -1,0 +1,357 @@
+// Live ROS topics in the main app: the Data sidebar's "ROS 2 topics" provider
+// and the live plots it feeds (one RosLivePlots per window over the process's
+// RosCore).
+//
+// Needs a ROS 2 runtime: the tests create nodes, publish and subscribe.
+
+#include <gtest/gtest.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float64.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "plugin/ros_live_plots.hpp"
+#include "plugin/ros_topic_provider.hpp"
+#include "ros_core.hpp"
+#include "topic_subscription_hub.hpp"
+
+using namespace spectra;
+using namespace spectra::adapters::ros2;
+using spectra::ui::data_sidebar::DataSource;
+
+namespace
+{
+
+template <typename Pred>
+bool wait_for(Pred pred, std::chrono::milliseconds timeout = std::chrono::seconds(5))
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!pred() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return pred();
+}
+
+int64_t node_now_ns(RosCore& core)
+{
+    return core.bridge()->node()->now().nanoseconds();
+}
+
+class RosTopicProviderTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        RosCoreConfig cfg;
+        cfg.node_name = "ros_topic_provider_test";
+        core_         = std::make_unique<RosCore>(cfg);
+        ASSERT_TRUE(core_->init(0, nullptr));
+        ASSERT_TRUE(core_->start());
+        origin_ns_ = node_now_ns(*core_);
+        pub_node_  = rclcpp::Node::make_shared("ros_topic_provider_pub");
+    }
+    void TearDown() override
+    {
+        pub_node_.reset();
+        core_->shutdown();
+        core_.reset();
+    }
+
+    // A Float64 publisher, once discovery knows its topic (and the core has
+    // passed the event on).
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr publisher(const std::string& topic)
+    {
+        auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+        EXPECT_TRUE(wait_for(
+            [&]
+            {
+                core_->discovery()->refresh();
+                return !core_->topic_type(topic).empty();
+            }));
+        core_->poll();
+        return pub;
+    }
+    void publish(rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr& pub, double v)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = v;
+        pub->publish(msg);
+    }
+    // Tell the core about a topic as discovery would.
+    void known(const std::string& topic, const std::string& type)
+    {
+        RosTopicEvent ev;
+        ev.info.name  = topic;
+        ev.info.types = {type};
+        ev.added      = true;
+        core_->queue_topic_event(ev);
+        core_->poll();
+    }
+    // Wait until the subscription is matched with the test's publisher.
+    void wait_matched(rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr& pub)
+    {
+        ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() > 0; }));
+    }
+    // Tick until the line has `n` points.
+    bool tick_until(RosLivePlots& plots, Figure& fig, LineSeries& line, size_t n)
+    {
+        Figure* shown[] = {&fig};
+        return wait_for(
+            [&]
+            {
+                plots.tick(shown);
+                return line.point_count() >= n;
+            });
+    }
+
+    std::unique_ptr<RosCore> core_;
+    int64_t                  origin_ns_ = 0;
+    rclcpp::Node::SharedPtr  pub_node_;
+};
+
+const DataSource* find_source(const std::vector<DataSource>& sources, const std::string& name)
+{
+    for (const auto& s : sources)
+        if (s.name == name)
+            return &s;
+    return nullptr;
+}
+
+}   // namespace
+
+TEST_F(RosTopicProviderTest, ListsDiscoveredTopicsWithNumericFields)
+{
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    EXPECT_EQ(provider.id(), "ros_topics");
+    EXPECT_EQ(provider.title(), "ROS 2 topics");
+
+    known("/tp/twist", "geometry_msgs/msg/Twist");
+    std::vector<DataSource> sources;
+    provider.list_sources(sources);
+    const DataSource* src = find_source(sources, "/tp/twist");
+    ASSERT_NE(src, nullptr);
+    EXPECT_EQ(src->detail, "geometry_msgs/msg/Twist");
+    EXPECT_EQ(src->state, DataSource::State::Stopped);
+    ASSERT_EQ(src->fields.size(), 6u);
+    std::vector<std::string> paths;
+    for (const auto& f : src->fields)
+        paths.push_back(f.group + "." + f.name);
+    EXPECT_EQ(paths,
+              (std::vector<std::string>{"linear.x",
+                                        "linear.y",
+                                        "linear.z",
+                                        "angular.x",
+                                        "angular.y",
+                                        "angular.z"}));
+    EXPECT_EQ(src->key, RosTopicProvider::key_for("/tp/twist"));
+}
+
+TEST_F(RosTopicProviderTest, PlotAppendsReceivedSamples)
+{
+    auto             pub = publisher("/tp/f");
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    Figure           fig;
+    Axes&            ax = fig.subplot(1, 1, 1);
+
+    ui::data_sidebar::PlotTarget target;
+    target.axes    = &ax;
+    const auto res = provider.plot_field(RosTopicProvider::key_for("/tp/f"),
+                                         RosTopicProvider::key_for("data"),
+                                         target);
+    ASSERT_TRUE(res.ok) << res.message;
+    ASSERT_EQ(ax.series().size(), 1u);
+    auto* line = dynamic_cast<LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    EXPECT_TRUE(ax.has_presented_buffer());
+
+    wait_matched(pub);
+    for (double v : {1.0, 2.0, 3.0})
+    {
+        publish(pub, v);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_TRUE(tick_until(plots, fig, *line, 3));
+    ASSERT_EQ(line->point_count(), 3u);
+    const auto y = line->y_data();
+    EXPECT_FLOAT_EQ(y[0], 1.0f);
+    EXPECT_FLOAT_EQ(y[1], 2.0f);
+    EXPECT_FLOAT_EQ(y[2], 3.0f);
+    const auto x = line->x_data();
+    EXPECT_GE(line->x_offset() + x[0], 0.0);
+    EXPECT_LT(x[0], x[1]);
+    EXPECT_LT(x[1], x[2]);
+
+    std::vector<DataSource> sources;
+    provider.list_sources(sources);
+    const DataSource* src = find_source(sources, "/tp/f");
+    ASSERT_NE(src, nullptr);
+    EXPECT_EQ(src->state, DataSource::State::Running);
+}
+
+TEST_F(RosTopicProviderTest, NoAxesAsksForAFigure)
+{
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    known("/tp/none", "std_msgs/msg/Float64");
+    const auto res = provider.plot_field(RosTopicProvider::key_for("/tp/none"),
+                                         RosTopicProvider::key_for("data"),
+                                         ui::data_sidebar::PlotTarget{});
+    EXPECT_FALSE(res.ok);
+    EXPECT_EQ(res.message, "Open or create a figure first");
+    EXPECT_EQ(plots.feed_count(), 0u);
+}
+
+TEST_F(RosTopicProviderTest, GapInsertsNaNAndSilenceIsFaulted)
+{
+    auto         pub = publisher("/tp/gap");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax = fig.subplot(1, 1, 1);
+    std::string  error;
+    LineSeries*  line = plots.plot("/tp/gap", "data", ax, error);
+    ASSERT_NE(line, nullptr) << error;
+    wait_matched(pub);
+
+    auto run = [&](int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            publish(pub, 1.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));   // 50 Hz
+        }
+    };
+    run(25);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 25));
+    EXPECT_EQ(plots.state("/tp/gap", plots.now_s()), RosLivePlots::State::Running);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    EXPECT_EQ(plots.state("/tp/gap", plots.now_s()), RosLivePlots::State::Faulted);
+
+    run(25);
+    ASSERT_TRUE(tick_until(plots, fig, *line, 51));
+    const auto y   = line->y_data();
+    const auto nan = std::count_if(y.begin(), y.end(), [](float v) { return std::isnan(v); });
+    EXPECT_EQ(nan, 1);
+    EXPECT_EQ(plots.state("/tp/gap", plots.now_s()), RosLivePlots::State::Running);
+}
+
+TEST_F(RosTopicProviderTest, TwoWindowsShareOneSubscription)
+{
+    auto        pub = publisher("/tp/s");
+    auto        a   = std::make_unique<RosLivePlots>(*core_, origin_ns_);
+    auto        b   = std::make_unique<RosLivePlots>(*core_, origin_ns_);
+    Figure      fa, fb;
+    Axes&       axa = fa.subplot(1, 1, 1);
+    Axes&       axb = fb.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* la = a->plot("/tp/s", "data", axa, error);
+    LineSeries* lb = b->plot("/tp/s", "data", axb, error);
+    ASSERT_NE(la, nullptr);
+    ASSERT_NE(lb, nullptr);
+    EXPECT_EQ(core_->bridge()->hub()->subscription_count(), 1u);
+
+    wait_matched(pub);
+    publish(pub, 5.0);
+    ASSERT_TRUE(tick_until(*a, fa, *la, 1));
+    ASSERT_TRUE(tick_until(*b, fb, *lb, 1));
+
+    a.reset();
+    publish(pub, 6.0);
+    ASSERT_TRUE(tick_until(*b, fb, *lb, 2));
+    EXPECT_FLOAT_EQ(lb->y_data()[1], 6.0f);
+    EXPECT_EQ(core_->bridge()->hub()->subscription_count(), 1u);
+}
+
+TEST_F(RosTopicProviderTest, RemovedSeriesStopsItsFeed)
+{
+    auto         pub = publisher("/tp/r");
+    RosLivePlots plots(*core_, origin_ns_);
+    Figure       fig;
+    Axes&        ax = fig.subplot(1, 1, 1);
+    std::string  error;
+    ASSERT_NE(plots.plot("/tp/r", "data", ax, error), nullptr);
+    EXPECT_EQ(plots.feed_count(), 1u);
+    wait_matched(pub);
+
+    ASSERT_TRUE(ax.remove_series(0));
+    Figure* shown[] = {&fig};
+    plots.tick(shown);
+    EXPECT_EQ(plots.feed_count(), 0u);
+    // Nothing plots the topic any more: its subscription goes.
+    EXPECT_TRUE(wait_for([&] { return core_->bridge()->hub()->subscription_count() == 0; }));
+
+    // A new series at the same place is not fed by the old feed.
+    LineSeries& other = ax.line();
+    publish(pub, 1.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    plots.tick(shown);
+    EXPECT_EQ(other.point_count(), 0u);
+}
+
+TEST_F(RosTopicProviderTest, StartFromTheSidebarSubscribesWithoutPlotting)
+{
+    auto             pub = publisher("/tp/run");
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    const uint64_t   key = RosTopicProvider::key_for("/tp/run");
+    ASSERT_TRUE(provider.set_source_running(key, true));
+    EXPECT_EQ(core_->bridge()->hub()->subscription_count(), 1u);
+    wait_matched(pub);
+    publish(pub, 1.0);
+    EXPECT_TRUE(wait_for(
+        [&] { return plots.state("/tp/run", plots.now_s()) == RosLivePlots::State::Running; }));
+
+    ASSERT_TRUE(provider.set_source_running(key, false));
+    EXPECT_EQ(plots.state("/tp/run", plots.now_s()), RosLivePlots::State::Stopped);
+    EXPECT_TRUE(wait_for([&] { return core_->bridge()->hub()->subscription_count() == 0; }));
+}
+
+TEST_F(RosTopicProviderTest, WindowGoneWhilePublishing)
+{
+    auto              pub = publisher("/tp/busy");
+    std::atomic<bool> stop{false};
+    std::thread       publisher_thread(
+        [&]
+        {
+            while (!stop.load())
+            {
+                publish(pub, 1.0);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+    for (int i = 0; i < 50; ++i)
+    {
+        RosLivePlots plots(*core_, origin_ns_);
+        Figure       fig;
+        Axes&        ax = fig.subplot(1, 1, 1);
+        std::string  error;
+        ASSERT_NE(plots.plot("/tp/busy", "data", ax, error), nullptr) << error;
+        Figure* shown[] = {&fig};
+        plots.tick(shown);
+    }
+    stop.store(true);
+    publisher_thread.join();
+    EXPECT_TRUE(wait_for([&] { return core_->bridge()->hub()->subscription_count() == 0; }));
+}
+
+int main(int argc, char** argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    rclcpp::init(argc, argv);
+    const int rc = RUN_ALL_TESTS();
+    rclcpp::shutdown();
+    return rc;
+}

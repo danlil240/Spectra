@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <exception>
-#include <stdexcept>
+#include <filesystem>
 #include <rclcpp/rclcpp.hpp>
+#include <stdexcept>
+#include <system_error>
 
+#include "ros_bag_log_reader.hpp"
 #include "ros_plugin_window.hpp"
+#include "ui/app/file_open_handlers.hpp"
 #include "spectra/build_id.hpp"
 #include "ui/workspace/plugin_api.hpp"
 
@@ -78,7 +82,59 @@ bool RosPlugin::start()
             if (!core_->start())
                 throw std::runtime_error("the ROS executor did not start");
             last_tick_ = std::chrono::steady_clock::now();
+            origin_ns_ = core_->bridge()->node()->now().nanoseconds();
+            bag_       = std::make_unique<RosPluginBag>(*core_);
+#ifdef SPECTRA_ROS2_BAG
+            // Bags: the Log Browser reads .db3 files, and the app's open path
+            // offers bags to the player first.
+            register_ros_bag_log_reader(host_.log_readers());
+            log_reader_registered_ = true;
+            file_handler_          = host_.file_open_handlers().add(
+                {"db3", "mcap"},
+                true,
+                [this](uint32_t window_id, const std::string& path)
+                {
+                    return guarded_value(errors_,
+                                         "ROS open bag",
+                                         false,
+                                         [&] { return open_from_app(window_id, path); });
+                });
+#endif
         });
+}
+
+bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
+{
+    // Our own re-offer of a folder's storage file: the app opens it.
+    if (reoffering_ || !bag_ || shut_down_)
+        return false;
+    std::error_code   ec;
+    const bool        folder  = std::filesystem::is_directory(path, ec);
+    const std::string storage = folder ? bag_storage_file(path) : path;
+    if (storage.empty())
+        return false;   // a folder that is not a bag
+
+    std::string error;
+    if (!bag_->open(path, error))
+    {
+        // Not a ROS 2 bag (an MCAP file of another kind, say): the app opens
+        // it as it would without the plugin.
+        SPECTRA_LOG_DEBUG("ros", "Not opened as a ROS 2 bag: {}", error);
+        return false;
+    }
+    auto             it     = windows_.find(window_id);
+    RosPluginWindow* window = it == windows_.end() ? nullptr : it->second.get();
+    if (window)
+        window->bag_opened(path);
+    if (!folder)
+        return false;
+    if (window)
+    {
+        reoffering_ = true;
+        guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
+        reoffering_ = false;
+    }
+    return true;
 }
 
 void RosPlugin::attach_window(WindowHost& window)
@@ -113,6 +169,14 @@ void RosPlugin::shutdown()
     while (!windows_.empty())
         detach_window(windows_.begin()->second->host());
     scene_owner_ = nullptr;
+    if (file_handler_ != 0)
+        host_.file_open_handlers().remove(file_handler_);
+    file_handler_ = 0;
+    if (log_reader_registered_)
+        unregister_ros_bag_log_reader(host_.log_readers());
+    log_reader_registered_ = false;
+    if (bag_)
+        guarded(errors_, "ROS shutdown", [&] { bag_.reset(); });
     if (core_)
     {
         guarded(errors_, "ROS shutdown", [&] { core_->shutdown(); });
@@ -154,6 +218,8 @@ void RosPlugin::process_tick()
     last_tick_ = now;
 
     guarded(errors_, "ROS topic events", [&] { core_->poll(); });
+    if (bag_)
+        guarded(errors_, "ROS bag playback", [&] { bag_->advance(dt); });
 
     // What the windows showed in their last frame.
     RosSceneFrame    frame;
@@ -169,6 +235,8 @@ void RosPlugin::process_tick()
         owner = windows_.begin()->second.get();
     scene_owner_ = owner;
     frame.images = owner ? &owner->panels().scene_images() : nullptr;
+    if (bag_)
+        bag_->fill_scene_frame(frame);
     guarded(errors_, "ROS 3D scene", [&] { core_->refresh_scene(dt, frame); });
 }
 

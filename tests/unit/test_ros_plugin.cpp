@@ -13,6 +13,10 @@
 #include <filesystem>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <std_msgs/msg/float64.hpp>
 #include <string>
 #include <thread>
 
@@ -28,6 +32,8 @@
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
+#include "ui/data_sidebar/data_sidebar_model.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/shell/menu_bar.hpp"
 #include "ui/shell/panel_registry.hpp"
@@ -35,6 +41,11 @@
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
+#include "ui/native_dialog_policy.hpp"
+
+#ifdef SPECTRA_ROS2_BAG
+    #include "float64_test_bag.hpp"
+#endif
 
 using namespace spectra;
 
@@ -135,6 +146,20 @@ bool plugin_library_loaded()
     return h != nullptr;
 }
 
+// The ROS menu's item for `command_id` (null when it has none).
+const ui::shell::MenuAction* find_menu_item(const std::vector<ui::shell::MenuAction>& items,
+                                            const std::string&                        command_id)
+{
+    for (const auto& item : items)
+    {
+        if (item.command_id == command_id)
+            return &item;
+        if (const auto* sub = find_menu_item(item.submenu, command_id))
+            return sub;
+    }
+    return nullptr;
+}
+
 int count_ros_commands(const std::vector<ui::shell::MenuAction>& items)
 {
     int n = 0;
@@ -204,6 +229,7 @@ class RosPluginTest : public ::testing::Test
         int  commands = 0;
         int  scene    = 0;
         int  drops    = 0;
+        bool provider = false;
     };
     Items items(int i)
     {
@@ -224,7 +250,8 @@ class RosPluginTest : public ::testing::Test
              {"ros.panel.topic_list", "ros.open_bag", "ros.open_bag_folder", "ros.close_bag"})
             out.commands += ui.cmd_registry.find(id) != nullptr;
         ui.imgui_ui->for_each_scene_render_callback([&](const auto&) { ++out.scene; });
-        out.drops = static_cast<int>(ui.imgui_ui->canvas_drop_target_count());
+        out.drops    = static_cast<int>(ui.imgui_ui->canvas_drop_target_count());
+        out.provider = hosts_[i]->data_sidebar().find_provider("ros_topics") != nullptr;
         return out;
     }
 
@@ -280,6 +307,7 @@ TEST_F(RosPluginTest, EveryWindowGetsPanelsMenuAndCommands)
         EXPECT_EQ(it.commands, 4) << "window " << i;
         EXPECT_EQ(it.scene, 1) << "window " << i;
         EXPECT_EQ(it.drops, 1) << "window " << i;
+        EXPECT_TRUE(it.provider) << "window " << i;
     }
     // Each window has its own panels.
     EXPECT_NE(ui_[0]->app_shell->panels().find("ros.topic_list"),
@@ -299,6 +327,7 @@ TEST_F(RosPluginTest, DetachRemovesOnlyThatWindow)
     EXPECT_EQ(gone.commands, 0);
     EXPECT_EQ(gone.scene, 0);
     EXPECT_EQ(gone.drops, 0);
+    EXPECT_FALSE(gone.provider);
     EXPECT_EQ(items(1).panels, 14);
 
     // The process's node keeps running for the other window.
@@ -341,9 +370,157 @@ TEST_F(RosPluginTest, PanelCommandTogglesThePanel)
     EXPECT_FALSE(panels.find("ros.tf_tree")->visible());
 }
 
+TEST_F(RosPluginTest, PlottedFieldReceivesSamples)
+{
+    NativePluginLoader& loader = load();
+    WindowHost&         host   = window(0);
+    loader.attach_window(host);
+    ui::data_sidebar::DataProvider* provider = host.data_sidebar().find_provider("ros_topics");
+    ASSERT_NE(provider, nullptr);
+
+    ui_[0]->fig_mgr->create_figure();
+    Figure* fig = ui_[0]->fig_mgr->active_figure();
+    ASSERT_NE(fig, nullptr);
+    Axes& ax = fig->subplot(1, 1, 1);
+
+    auto pub_node = rclcpp::Node::make_shared("ros_plugin_test_pub");
+    auto pub      = pub_node->create_publisher<std_msgs::msg::Float64>("/ros_plugin_test/x", 10);
+
+    // The plugin's discovery finds the topic; the window's tick passes it on.
+    ui::data_sidebar::DataSource source;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (source.fields.empty() && std::chrono::steady_clock::now() < deadline)
+    {
+        ui_[0]->run_background_ticks();
+        std::vector<ui::data_sidebar::DataSource> sources;
+        provider->list_sources(sources);
+        for (auto& s : sources)
+            if (s.name == "/ros_plugin_test/x")
+                source = s;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_EQ(source.fields.size(), 1u);
+    EXPECT_EQ(source.fields[0].name, "data");
+
+    ui::data_sidebar::PlotTarget target;
+    target.axes    = &ax;
+    const auto res = provider->plot_field(source.key, source.fields[0].key, target);
+    ASSERT_TRUE(res.ok) << res.message;
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* series = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(series, nullptr);
+    const LineSeries& line = *series;
+
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (line.point_count() < 3 && std::chrono::steady_clock::now() < until)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = 4.0;
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        ui_[0]->run_background_ticks();
+    }
+    EXPECT_GE(line.point_count(), 3u);
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, OpenBagWithoutDialogsSaysSo)
+{
+    NativePluginLoader& loader = load();
+    WindowHost&         host   = window(0);
+    loader.attach_window(host);
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.open_bag"));
+    EXPECT_TRUE(host.data_sidebar().status_is_error());
+    EXPECT_NE(host.data_sidebar().status().find("dialogs are disabled"), std::string::npos);
+}
+
+#ifdef SPECTRA_ROS2_BAG
+
+TEST_F(RosPluginTest, Db3ReaderRegisteredWhileLoaded)
+{
+    const auto bag = float64_test_bag::write("plugin_reader", "/b/x", {1, 2, 3});
+    ASSERT_FALSE(bag.storage.empty());
+    EXPECT_EQ(host_.log_readers_.detect(bag.storage), "");
+
+    NativePluginLoader& loader = load();
+    ASSERT_EQ(loader.loaded_count(), 1u);
+    EXPECT_EQ(host_.log_readers_.detect(bag.storage), "ROS 2 bag (SQLite)");
+    EXPECT_TRUE(host_.files_.handles(bag.storage));
+    EXPECT_TRUE(host_.files_.handles(bag.folder));
+
+    loader.shutdown();
+    EXPECT_EQ(host_.log_readers_.detect(bag.storage), "");
+    EXPECT_FALSE(host_.files_.handles(bag.storage));
+}
+
+TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
+{
+    const auto bag = float64_test_bag::write("plugin_open", "/b/x", {1, 2, 3, 4});
+    ASSERT_FALSE(bag.storage.empty());
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    auto&                        menu0  = ui_[0]->app_shell->menu_bar().menu("ROS");
+    const ui::shell::MenuAction* close0 = find_menu_item(menu0.items(), "ros.close_bag");
+    ASSERT_NE(close0, nullptr);
+    ASSERT_TRUE(close0->enabled);
+    EXPECT_FALSE(close0->enabled());
+
+    // A bag file: the player opens it, the window shows Bag Playback, and the
+    // app goes on to open the file in its Log Browser.
+    EXPECT_FALSE(host_.files_.open(1, bag.storage));
+    EXPECT_TRUE(close0->enabled());
+    EXPECT_TRUE(ui_[0]->app_shell->panels().find("ros.bag_playback")->visible());
+    EXPECT_FALSE(ui_[1]->app_shell->panels().find("ros.bag_playback")->visible());
+    const ui::shell::MenuAction* close1 =
+        find_menu_item(ui_[1]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
+    ASSERT_NE(close1, nullptr);
+    EXPECT_TRUE(close1->enabled());   // one bag for the process
+
+    // A bag folder: opened here, its storage file goes to the Log Browser.
+    std::vector<std::string> offered;
+    ui_[1]->open_file_fn = [&](const std::string& path)
+    {
+        offered.push_back(path);
+        return host_.files_.open(2, path);   // as the app's open path would
+    };
+    EXPECT_TRUE(host_.files_.open(2, bag.folder));
+    ASSERT_EQ(offered.size(), 1u);
+    EXPECT_EQ(offered[0], bag.storage);
+    EXPECT_TRUE(ui_[1]->app_shell->panels().find("ros.bag_playback")->visible());
+
+    // A folder that is not a bag is not the plugin's.
+    EXPECT_FALSE(host_.files_.open(1, std::filesystem::temp_directory_path().string()));
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+TEST_F(RosPluginTest, CloseBagCommandClosesIt)
+{
+    const auto bag = float64_test_bag::write("plugin_close", "/b/x", {1, 2});
+    ASSERT_FALSE(bag.storage.empty());
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    host_.files_.open(1, bag.storage);
+    const ui::shell::MenuAction* close =
+        find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
+    ASSERT_NE(close, nullptr);
+    ASSERT_TRUE(close->enabled());
+
+    EXPECT_TRUE(ui_[0]->cmd_registry.execute("ros.close_bag"));
+    EXPECT_FALSE(close->enabled());
+    // Detaching and shutting down with a bag closed (and with one open, in
+    // the test above) reports nothing.
+    loader.shutdown();
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+#endif   // SPECTRA_ROS2_BAG
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);
+    // A test must never open a native file dialog.
+    spectra::set_native_dialogs_enabled(false);
     // As the app would have it when another component started ROS: no signal
     // handlers, so Ctrl+C still ends the process.
     rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);

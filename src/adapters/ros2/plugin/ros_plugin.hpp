@@ -21,6 +21,7 @@
 
 #include "plugin_guard.hpp"
 #include "ros_core.hpp"
+#include "ros_plugin_bag.hpp"
 #include "ui/workspace/native_plugin.hpp"
 
 namespace spectra::adapters::ros2
@@ -52,6 +53,17 @@ class RosPlugin final : public NativePlugin
     NativePluginHost& host() { return host_; }
     PluginErrors&     errors() { return errors_; }
     size_t            window_count() const { return windows_.size(); }
+    // Live plots' time zero: node-clock time when ROS started, in ns.
+    int64_t origin_ns() const { return origin_ns_; }
+    // The open bag (one per process); null before start().
+    RosPluginBag* bag() { return bag_.get(); }
+
+    // The app's open path for .db3 and .mcap files and directories (File >
+    // Open, drag and drop, the command line, the ROS menu).  A bag file opens
+    // in the player and the window shows Bag Playback; the app then opens the
+    // file in its Log Browser too (false).  A bag folder opens the same way and
+    // its storage file goes to the Log Browser (true).  Anything else: false.
+    bool open_from_app(uint32_t window_id, const std::string& path);
 
     // The window whose images the scene's image displays use this frame (the
     // first one showing the 3D scene, else the first attached); it also draws
@@ -64,9 +76,14 @@ class RosPlugin final : public NativePlugin
     NativePluginHost&                                    host_;
     PluginErrors                                         errors_;
     std::unique_ptr<RosCore>                             core_;
+    std::unique_ptr<RosPluginBag>                        bag_;
     std::map<uint32_t, std::unique_ptr<RosPluginWindow>> windows_;
     RosPluginWindow*                                     scene_owner_{nullptr};
     std::chrono::steady_clock::time_point                last_tick_{};
+    int64_t                                              origin_ns_{0};
+    uint64_t                                             file_handler_{0};
+    bool                                                 log_reader_registered_{false};
+    bool                                                 reoffering_{false};
     bool                                                 started_rclcpp_{false};
     bool                                                 shut_down_{false};
 };

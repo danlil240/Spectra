@@ -16,8 +16,14 @@ add_library(spectra_ros_plugin MODULE
     ros_plugin.cpp
     ros_plugin_window.cpp
     stb_image_impl.cpp
+    ${CMAKE_SOURCE_DIR}/third_party/tinyfiledialogs.cpp
     $<TARGET_OBJECTS:spectra_ros_core_objects>
 )
+# The bag dialogs.  The executable keeps its tinyfiledialogs local, so the
+# plugin carries its own, hidden.
+set_source_files_properties(${CMAKE_SOURCE_DIR}/third_party/tinyfiledialogs.cpp
+    TARGET_DIRECTORY spectra_ros_plugin
+    PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 spectra_native_plugin_usage(spectra_ros_plugin)
 target_link_libraries(spectra_ros_plugin PRIVATE spectra_ros_deps)
 target_include_directories(spectra_ros_plugin PRIVATE

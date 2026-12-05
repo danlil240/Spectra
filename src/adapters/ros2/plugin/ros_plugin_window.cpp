@@ -5,11 +5,18 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "default_plot_field.hpp"
+#include "message_introspector.hpp"
 #include "plugin_guard.hpp"
 #include "ros_plugin.hpp"
+#include "ros_topic_provider.hpp"
 #include "ui/commands/command_registry.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
+#include "ui/dialog_env_guard.hpp"
+#include "ui/native_dialog_policy.hpp"
 #include "ui/workspace/native_plugin.hpp"
+#include "../../../../third_party/tinyfiledialogs.h"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
@@ -109,9 +116,14 @@ void draw_guarded(PluginErrors& errors, const char* where, Fn&& fn)
 
 RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(plugin), host_(host)
 {
+    plots_  = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
     panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
     try
     {
+        provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
+            std::make_unique<RosTopicProvider>(plugin_.core(), *plots_)));
+        if (RosPluginBag* bag = plugin_.bag())
+            bag->add_window(*panels_);
         register_panels();
         register_commands_and_menu();
         PluginErrors& errors = plugin_.errors();
@@ -127,11 +139,16 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
             });
         drop_target_ = host_.add_canvas_drop_target(
             FieldDragDrop::DRAG_TYPE,
-            [this, &errors](const void*, size_t, Axes*)
+            [this, &errors](const void* data, size_t size, Axes* axes)
             {
                 guarded(errors,
                         "ROS field drop",
-                        [&] { set_status("Plotting ROS fields is not available yet", false); });
+                        [&]
+                        {
+                            FieldDragPayload payload;
+                            if (FieldDragDrop::parse_payload_bytes(data, size, payload))
+                                plot_topic(payload.topic_name, payload.field_path, axes);
+                        });
             });
     }
     catch (...)
@@ -151,6 +168,7 @@ RosPluginWindow::~RosPluginWindow()
     // Subscriptions and listeners go while the executor still runs.
     guarded(errors, "ROS detach window", [&] { panels_->stop(); });
     guarded(errors, "ROS detach window", [&] { panels_.reset(); });
+    guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
 
 std::vector<std::string> RosPluginWindow::command_ids()
@@ -262,12 +280,8 @@ void RosPluginWindow::register_commands_and_menu()
                         });
         }
     }
-    add_command("ros.open_bag",
-                "Open ROS Bag...",
-                [this] { set_status("Opening ROS bags is not available yet", false); });
-    add_command("ros.open_bag_folder",
-                "Open ROS Bag Folder...",
-                [this] { set_status("Opening ROS bags is not available yet", false); });
+    add_command("ros.open_bag", "Open ROS Bag...", [this] { open_bag_dialog(false); });
+    add_command("ros.open_bag_folder", "Open ROS Bag Folder...", [this] { open_bag_dialog(true); });
     add_command("ros.close_bag", "Close ROS Bag", [this] { request_close_bag(); });
 
 #ifdef SPECTRA_USE_IMGUI
@@ -320,8 +334,8 @@ void RosPluginWindow::register_commands_and_menu()
     close_bag.on_click   = run(close_bag.command_id);
     close_bag.enabled    = [this]
     {
-        BagPlayer* player = plugin_.core().bag_player();
-        return player && player->is_open();
+        const RosPluginBag* bag = plugin_.bag();
+        return bag && bag->is_open();
     };
     menu.add(std::move(close_bag));
     menu.add_separator();
@@ -341,6 +355,11 @@ void RosPluginWindow::unregister_all()
         host_.panels().remove(id);
 #endif
     panel_ids_.clear();
+    if (RosPluginBag* bag = plugin_.bag(); bag && panels_)
+        bag->remove_window(*panels_);
+    if (provider_)
+        host_.data_sidebar().remove_provider(provider_);
+    provider_ = nullptr;
     for (const std::string& id : command_ids_)
         host_.commands().unregister_command(id);
     command_ids_.clear();
@@ -366,16 +385,68 @@ bool RosPluginWindow::background_tick()
     last_poll_s_       = now_s;
     panels_->poll(now_s, dt);
 
+    const std::vector<Figure*> shown = host_.shown_figures();
+    const std::vector<Figure*> all   = all_figures();
+    const bool                 fed   = plots_->tick(shown, all);
+
     // What this frame showed, for the next process tick.
     scene_on_screen_ = panel_visible(kSceneId) && panels_->scene_canvas_valid();
     tf_tree_visible_ = panel_visible(kTfTreeId);
 
+    if (fed)
+        return true;
     for (const std::string& id : panel_ids_)
     {
         if (id != kDisplayWindowsId && panel_visible(id.c_str()))
             return true;
     }
     return false;
+}
+
+std::vector<Figure*> RosPluginWindow::all_figures()
+{
+    std::vector<Figure*> out;
+    FigureManager&       figures = host_.figures();
+    for (const FigureId id : figures.figure_ids())
+    {
+        if (Figure* fig = figures.get_figure(id))
+            out.push_back(fig);
+    }
+    return out;
+}
+
+void RosPluginWindow::plot_topic(const std::string& topic, std::string field, Axes* axes)
+{
+    if (field.empty())
+    {
+        // The topic's most useful numeric field (Imu: linear acceleration, ...).
+        std::vector<PlotFieldCandidate> candidates;
+        const std::string               type = plugin_.core().topic_type(topic);
+        MessageIntrospector*            intr = plugin_.core().introspector();
+        if (const auto schema = (intr && !type.empty()) ? intr->introspect(type) : nullptr)
+        {
+            for (const std::string& path : schema->numeric_paths())
+            {
+                const FieldDescriptor* fd = schema->find_field(path);
+                const bool             floating =
+                    fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64);
+                candidates.push_back({path, floating});
+            }
+        }
+        field = pick_default_plot_field(candidates);
+        if (field.empty())
+        {
+            set_status("No numeric field to plot in " + topic, true);
+            return;
+        }
+    }
+    ui::data_sidebar::PlotTarget target = host_.data_sidebar().current_target();
+    if (axes)
+        target.axes = axes;
+    const ui::data_sidebar::PlotResult res =
+        provider_ ? provider_->plot_topic_field(topic, field, target)
+                  : ui::data_sidebar::PlotResult{false, "ROS is not running"};
+    set_status(res.message, !res.ok);
 }
 
 void RosPluginWindow::render_scene(Renderer& renderer)
@@ -408,19 +479,28 @@ void RosPluginWindow::request_select_topic(const std::string& topic, const std::
     panels_->show_topic(topic, type);
 }
 
-void RosPluginWindow::request_plot(const std::string&, const std::string&)
+void RosPluginWindow::request_plot(const std::string& topic_field, const std::string&)
 {
-    set_status("Plotting ROS fields is not available yet", false);
+    // "topic" or "topic:field".
+    const size_t colon = topic_field.find(':');
+    if (colon == std::string::npos)
+        plot_topic(topic_field, {}, nullptr);
+    else
+        plot_topic(topic_field.substr(0, colon), topic_field.substr(colon + 1), nullptr);
 }
 
-void RosPluginWindow::request_plot_field(const std::string&, const std::string&, const std::string&)
+void RosPluginWindow::request_plot_field(const std::string& topic,
+                                         const std::string& field,
+                                         const std::string&)
 {
-    set_status("Plotting ROS fields is not available yet", false);
+    plot_topic(topic, field, nullptr);
 }
 
-void RosPluginWindow::request_plot_drop(const FieldDragPayload&, PlotTarget)
+void RosPluginWindow::request_plot_drop(const FieldDragPayload& payload, PlotTarget)
 {
-    set_status("Plotting ROS fields is not available yet", false);
+    // Every target lands in the Data sidebar's: the main app has no "new
+    // window" or "new subplot" for one live series.
+    plot_topic(payload.topic_name, payload.field_path, nullptr);
 }
 
 void RosPluginWindow::request_show_panel(const char* id)
@@ -434,13 +514,54 @@ void RosPluginWindow::request_show_panel(const char* id)
 
 void RosPluginWindow::request_show_log_time(int64_t) {}
 
-bool RosPluginWindow::request_open_bag(const std::string&)
+bool RosPluginWindow::request_open_bag(const std::string& path)
 {
-    set_status("Opening ROS bags is not available yet", false);
-    return false;
+    host_.open_path(path);
+    const RosPluginBag* bag = plugin_.bag();
+    return bag && bag->is_open() && bag->path() == path;
 }
 
-void RosPluginWindow::request_close_bag() {}
+void RosPluginWindow::request_close_bag()
+{
+    if (RosPluginBag* bag = plugin_.bag(); bag && bag->is_open())
+    {
+        bag->close();
+        set_status("Closed the ROS bag", false);
+    }
+}
+
+void RosPluginWindow::bag_opened(const std::string& path)
+{
+    request_show_panel("ros.bag_playback");
+    set_status("Opened ROS bag " + path, false);
+}
+
+void RosPluginWindow::open_bag_dialog(bool folder)
+{
+    if (!spectra::native_dialogs_enabled())
+    {
+        set_status("Native file dialogs are disabled; open the bag with File > Open", true);
+        return;
+    }
+    spectra::DialogEnvGuard env_guard;
+    const char*             home         = std::getenv("HOME");
+    const std::string       default_path = home ? std::string(home) + "/" : "/";
+    const char*             chosen       = nullptr;
+    if (folder)
+        chosen = tinyfd_selectFolderDialog("Open ROS 2 bag folder", default_path.c_str());
+    else
+    {
+        const char* patterns[] = {"*.mcap", "*.db3"};
+        chosen                 = tinyfd_openFileDialog("Open ROS 2 bag",
+                                       default_path.c_str(),
+                                       2,
+                                       patterns,
+                                       "ROS 2 bag (*.mcap, *.db3)",
+                                       0);
+    }
+    if (chosen && *chosen)
+        request_open_bag(chosen);
+}
 
 bool RosPluginWindow::is_favorite_topic(const std::string& topic) const
 {

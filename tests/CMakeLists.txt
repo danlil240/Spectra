@@ -2222,6 +2222,41 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_ros_core PROPERTIES LABELS "ros2")
     endif()
 
+    # The main app's live ROS plots and the Data sidebar's "ROS 2 topics".
+    add_executable(unit_test_ros_topic_provider
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_topic_provider.cpp
+    )
+    target_link_libraries(unit_test_ros_topic_provider PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest
+    )
+    target_compile_features(unit_test_ros_topic_provider PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_topic_provider PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    add_test(NAME unit_test_ros_topic_provider COMMAND unit_test_ros_topic_provider)
+    set_tests_properties(unit_test_ros_topic_provider PROPERTIES LABELS "ros2")
+
+    # ROS 2 bags in the main app's Log Browser (the ROS plugin's reader).
+    if(SPECTRA_ROS2_BAG)
+        add_executable(unit_test_ros_bag_log_reader
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_log_reader.cpp
+        )
+        target_link_libraries(unit_test_ros_bag_log_reader PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_ros_bag_log_reader PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_bag_log_reader PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_bag_log_reader COMMAND unit_test_ros_bag_log_reader)
+        set_tests_properties(unit_test_ros_bag_log_reader PROPERTIES LABELS "ros2")
+    endif()
+
     # BagPlayer tests (D2) — state machine / logic tests run without SPECTRA_ROS2_BAG;
     # full injection + activity-band tests require SPECTRA_ROS2_BAG=ON.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_player.cpp)
@@ -2980,6 +3015,10 @@ if(TARGET spectra_ros_plugin AND TARGET spectra-app)
     target_compile_definitions(unit_test_ros_plugin PRIVATE
         SPECTRA_TEST_ROS_PLUGIN_DIR="${SPECTRA_ROS_PLUGIN_DIR}"
         SPECTRA_TEST_ROS_DISTRO="${SPECTRA_ROS_PLUGIN_DISTRO}")
+    if(SPECTRA_ROS2_BAG)
+        # The bag tests write a bag (ROS libraries only, no adapter code).
+        target_link_libraries(unit_test_ros_plugin PRIVATE spectra_ros_deps)
+    endif()
     spectra_export_host_symbols(unit_test_ros_plugin)
     add_dependencies(unit_test_ros_plugin spectra_ros_plugin)
     add_test(NAME unit_test_ros_plugin COMMAND unit_test_ros_plugin)

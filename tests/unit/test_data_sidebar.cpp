@@ -202,6 +202,23 @@ TEST(DataSidebarModel, BuildsTreeWithCollapsedGroups)
     EXPECT_EQ(labels(model), (std::vector<std::string>{"Log files", "Nothing", " nothing here"}));
 }
 
+TEST(DataSidebarModel, RemoveProviderDropsItsRows)
+{
+    DataSidebarModel model;
+    auto*            logs  = add_logs(model);
+    auto*            other = model.add_provider(std::make_unique<FakeProvider>("empty", "Nothing"));
+    model.refresh();
+    model.select(1);   // a source row of the log provider
+    ASSERT_EQ(model.selected(), 1);
+
+    EXPECT_TRUE(model.remove_provider(logs));
+    EXPECT_EQ(model.provider_count(), 1u);
+    EXPECT_EQ(model.provider(0), other);
+    EXPECT_EQ(labels(model), (std::vector<std::string>{"Nothing", " nothing here"}));
+    EXPECT_EQ(model.selected(), -1);
+    EXPECT_FALSE(model.remove_provider(logs));
+}
+
 TEST(DataSidebarModel, SearchFiltersLiveAndCountsMatches)
 {
     DataSidebarModel model;

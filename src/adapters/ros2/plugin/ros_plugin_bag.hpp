@@ -30,8 +30,9 @@ class RosPluginBag
     RosPluginBag(const RosPluginBag&)            = delete;
     RosPluginBag& operator=(const RosPluginBag&) = delete;
 
-    // Opens a bag file or folder, closing the open one first.  False with
-    // `error` set when the player cannot open it.
+    // Opens a bag file or folder in place of the open one.  False with
+    // `error` set when it is not a bag (the open bag then stays) or the
+    // player cannot open it.
     bool               open(const std::string& path, std::string& error);
     void               close();
     bool               is_open() const;

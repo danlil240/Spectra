@@ -62,7 +62,8 @@ class RosPlugin final : public NativePlugin
     // Open, drag and drop, the command line, the ROS menu).  A bag file opens
     // in the player and the window shows Bag Playback; the app then opens the
     // file in its Log Browser too (false).  A bag folder opens the same way and
-    // its storage file goes to the Log Browser (true).  Anything else: false.
+    // its storage file goes to the Log Browser (true).  Anything else, or a
+    // window without ROS panels (the plugin switched off): false.
     bool open_from_app(uint32_t window_id, const std::string& path);
 
     // The window whose images the scene's image displays use this frame (the

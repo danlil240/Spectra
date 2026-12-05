@@ -26,6 +26,7 @@
 #include "scene/scene_gpu_cache.hpp"
 #include "scene_recording_backend.hpp"
 #include "ros_core.hpp"
+#include "ros_error.hpp"
 #include "ros2_bridge.hpp"
 #include "ros_panels.hpp"
 #include "subplot_manager.hpp"
@@ -69,6 +70,28 @@ RosTopicEvent topic_event(const std::string& name, bool added)
 }
 
 }   // namespace
+
+// A consumer that throws on every message must not flood the log: per place,
+// the first error is logged, then one per period with the count left out.
+TEST(ErrorLogThrottle, LogsTheFirstThenOnePerPeriod)
+{
+    using namespace std::chrono_literals;
+    ErrorLogThrottle                          throttle(10s);
+    const ErrorLogThrottle::Clock::time_point t0{};
+    uint64_t                                  skipped = 99;
+
+    EXPECT_TRUE(throttle.should_log("/imu", skipped, t0 + 1s));
+    EXPECT_EQ(skipped, 0u);
+    for (int i = 0; i < 1000; ++i)
+        EXPECT_FALSE(throttle.should_log("/imu", skipped, t0 + 2s));
+    // Another place has its own budget.
+    EXPECT_TRUE(throttle.should_log("/odom", skipped, t0 + 2s));
+    EXPECT_EQ(skipped, 0u);
+
+    EXPECT_TRUE(throttle.should_log("/imu", skipped, t0 + 11s));
+    EXPECT_EQ(skipped, 1000u);
+    EXPECT_FALSE(throttle.should_log("/imu", skipped, t0 + 12s));
+}
 
 // ---------------------------------------------------------------------------
 // Lifecycle

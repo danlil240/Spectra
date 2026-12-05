@@ -404,6 +404,35 @@ TEST_F(NativeLoaderTest, DisableDetachesEverywhereAndStopsAttaching)
     EXPECT_FALSE(loader.set_enabled("no such plugin", true));
 }
 
+// The Plugins panel flips the switch inside a frame: nothing is detached
+// (no panel destroyed) until the app applies it between frames.
+TEST_F(NativeLoaderTest, RequestedSwitchWaitsForTheNextFrame)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest()}, no_env());
+    loader.attach_window(window(0));
+    ASSERT_EQ(mock_items(*ui_[0]), 5);
+
+    EXPECT_FALSE(loader.request_enabled("no such plugin", false));
+    EXPECT_FALSE(loader.has_requested_switches());
+    ASSERT_TRUE(loader.request_enabled("mock", false));
+    EXPECT_TRUE(loader.has_requested_switches());
+    EXPECT_EQ(mock_items(*ui_[0]), 5);   // still drawn this frame
+    EXPECT_TRUE(loader.status()[0].enabled);
+
+    const auto applied = loader.apply_requested_switches();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].first, "mock");
+    EXPECT_FALSE(applied[0].second);
+    EXPECT_FALSE(loader.has_requested_switches());
+    EXPECT_EQ(mock_items(*ui_[0]), 0);
+    EXPECT_FALSE(loader.status()[0].enabled);
+
+    ASSERT_TRUE(loader.request_enabled("mock", true));
+    loader.apply_requested_switches();
+    EXPECT_EQ(mock_items(*ui_[0]), 5);
+}
+
 TEST_F(NativeLoaderTest, EnabledAfterStartAsksForRestart)
 {
     NativePluginLoader loader(host_);

@@ -1066,16 +1066,9 @@ void App::init_runtime()
                 wctx.ui_ctx->imgui_ui->set_native_plugin_enable_handler(
                     [&rt](const std::string& name, bool enabled)
                     {
-                        if (!rt.native_plugins || !rt.native_plugins->set_enabled(name, enabled))
-                            return;
-                        rt.session.redraw_tracker().mark_dirty("native plugin switched");
-                        if (!rt.settings_store)
-                            return;
-                        auto& names = rt.settings_store->data_mut().disabled_native_plugins;
-                        std::erase(names, name);
-                        if (!enabled)
-                            names.push_back(name);
-                        rt.settings_store->notify_change();
+                        // Inside the frame: applied between frames (App::step).
+                        if (rt.native_plugins && rt.native_plugins->request_enabled(name, enabled))
+                            rt.session.redraw_tracker().mark_dirty("native plugin switched");
                     });
     #endif
             if (!rt.native_plugins || rt.native_plugins->loaded_count() == 0
@@ -1447,6 +1440,26 @@ App::StepResult App::step()
     {
         capture_theme.emplace(theme_mgr_.get(), rt.png_export.theme());
         rt.session.redraw_tracker().mark_dirty("themed export");
+    }
+
+    // The Plugins panel's switches, between frames: a plugin switched off
+    // removes its panels, which no frame may be drawing, and frees GPU
+    // objects, so the GPU is idle first.
+    if (rt.native_plugins && rt.native_plugins->has_requested_switches())
+    {
+        if (backend_)
+            backend_->wait_idle();
+        for (const auto& [name, enabled] : rt.native_plugins->apply_requested_switches())
+        {
+            if (!rt.settings_store)
+                continue;
+            auto& names = rt.settings_store->data_mut().disabled_native_plugins;
+            std::erase(names, name);
+            if (!enabled)
+                names.push_back(name);
+            rt.settings_store->notify_change();
+        }
+        rt.session.redraw_tracker().mark_dirty("native plugin switched");
     }
 
     // Redraws native plugins asked for, from whatever thread.

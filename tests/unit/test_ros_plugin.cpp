@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <spectra/axes.hpp>
@@ -492,6 +493,49 @@ TEST_F(RosPluginTest, OpeningABagFeedsThePlayerAndTheLogBrowser)
     // A folder that is not a bag is not the plugin's.
     EXPECT_FALSE(host_.files_.open(1, std::filesystem::temp_directory_path().string()));
     EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// Every .mcap goes to the plugin first; one that is not a ROS 2 bag leaves the
+// open bag alone and goes on to the app.
+TEST_F(RosPluginTest, NonBagMcapKeepsTheOpenBag)
+{
+    const auto bag = float64_test_bag::write("plugin_keep", "/b/x", {1, 2});
+    ASSERT_FALSE(bag.storage.empty());
+    const std::string other = bag.folder + "_other.mcap";
+    {
+        std::ofstream out(other, std::ios::binary);
+        out << "not a ROS 2 bag, just some bytes";
+    }
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    EXPECT_FALSE(host_.files_.open(1, bag.storage));
+    const ui::shell::MenuAction* close =
+        find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
+    ASSERT_NE(close, nullptr);
+    ASSERT_TRUE(close->enabled());
+
+    EXPECT_FALSE(host_.files_.open(1, other));
+    EXPECT_TRUE(close->enabled());
+    EXPECT_EQ(loader.status()[0].problem, "");
+}
+
+// Switched off in the Plugins panel, the plugin opens no bag: the app opens
+// the file as it would without it.
+TEST_F(RosPluginTest, SwitchedOffPluginOpensNoBag)
+{
+    const auto bag = float64_test_bag::write("plugin_off", "/b/x", {1, 2});
+    ASSERT_FALSE(bag.storage.empty());
+    NativePluginLoader& loader = load();
+    loader.attach_window(window(0));
+    ASSERT_TRUE(loader.set_enabled("ROS 2", false));
+    EXPECT_FALSE(host_.files_.open(1, bag.folder));
+    EXPECT_FALSE(host_.files_.open(1, bag.storage));
+
+    ASSERT_TRUE(loader.set_enabled("ROS 2", true));
+    const ui::shell::MenuAction* close =
+        find_menu_item(ui_[0]->app_shell->menu_bar().menu("ROS").items(), "ros.close_bag");
+    ASSERT_NE(close, nullptr);
+    EXPECT_FALSE(close->enabled());
 }
 
 TEST_F(RosPluginTest, CloseBagCommandClosesIt)

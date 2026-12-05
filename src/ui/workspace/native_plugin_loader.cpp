@@ -197,6 +197,29 @@ void NativePluginLoader::set_disabled_names(std::vector<std::string> names)
     disabled_names_ = std::move(names);
 }
 
+bool NativePluginLoader::request_enabled(const std::string& name, bool enabled)
+{
+    const bool known = std::any_of(status_.begin(),
+                                   status_.end(),
+                                   [&](const NativePluginStatus& s) { return s.name == name; });
+    if (known)
+        requested_.emplace_back(name, enabled);
+    return known;
+}
+
+std::vector<std::pair<std::string, bool>> NativePluginLoader::apply_requested_switches()
+{
+    std::vector<std::pair<std::string, bool>> requested = std::move(requested_);
+    requested_.clear();
+    std::vector<std::pair<std::string, bool>> applied;
+    for (auto& [name, enabled] : requested)
+    {
+        if (set_enabled(name, enabled))
+            applied.emplace_back(std::move(name), enabled);
+    }
+    return applied;
+}
+
 bool NativePluginLoader::set_enabled(const std::string& name, bool enabled)
 {
     const auto st = std::find_if(status_.begin(),

@@ -14,6 +14,8 @@
 
 #include <spectra/logger.hpp>
 
+#include "ros_error.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -21,12 +23,14 @@ namespace spectra::adapters::ros2
 class PluginErrors
 {
    public:
-    // Logs the error and keeps it (the first one, and a count).  Never throws.
-    void report(std::string_view where, std::string_view what) noexcept
+    // Keeps the error (the first one, and a count) and logs it, throttled,
+    // unless `log` is false (RosCore's sink logged it already).  Never throws.
+    void report(std::string_view where, std::string_view what, bool log = true) noexcept
     {
         try
         {
-            SPECTRA_LOG_ERROR("ros", "{}: {}", where, what);
+            if (log)
+                log_ros_error(throttle_, where, what);
             std::lock_guard<std::mutex> lock(mutex_);
             if (count_++ == 0)
             {
@@ -55,6 +59,7 @@ class PluginErrors
     mutable std::mutex mutex_;
     std::string        first_;
     uint64_t           count_{0};
+    ErrorLogThrottle   throttle_;
 };
 
 // Runs fn(); an exception it throws is reported to `errors`.  False if it threw.

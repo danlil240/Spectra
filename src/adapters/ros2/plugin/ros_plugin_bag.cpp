@@ -5,6 +5,7 @@
 #include <system_error>
 
 #include "bag_player.hpp"
+#include "bag_reader.hpp"
 #include "ros_core.hpp"
 #include "ros_panels.hpp"
 
@@ -55,6 +56,15 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
     {
         error = "No such file: " + path;
         return false;
+    }
+    {
+        // Not a bag (an MCAP file of another kind, say): the open bag stays.
+        BagReader probe;
+        if (!probe.open(path))
+        {
+            error = probe.last_error().empty() ? "Not a ROS 2 bag: " + path : probe.last_error();
+            return false;
+        }
     }
     close();
     if (!player->open(path))

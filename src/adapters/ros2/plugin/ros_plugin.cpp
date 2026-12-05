@@ -74,7 +74,7 @@ bool RosPlugin::start()
             core_->set_error_handler(
                 [this](std::string_view where, std::string_view what)
                 {
-                    errors_.report(where, what);
+                    errors_.report(where, what, /*log=*/false);   // the core logged it
                     host_.request_redraw("ROS error");
                 });
             if (!core_->init(0, nullptr))
@@ -108,6 +108,12 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
     // Our own re-offer of a folder's storage file: the app opens it.
     if (reoffering_ || !bag_ || shut_down_)
         return false;
+    // Only a window with ROS panels opens bags (none while the plugin is
+    // switched off): the player would play where nobody sees it.
+    auto             it     = windows_.find(window_id);
+    RosPluginWindow* window = it == windows_.end() ? nullptr : it->second.get();
+    if (!window)
+        return false;
     std::error_code   ec;
     const bool        folder  = std::filesystem::is_directory(path, ec);
     const std::string storage = folder ? bag_storage_file(path) : path;
@@ -122,18 +128,12 @@ bool RosPlugin::open_from_app(uint32_t window_id, const std::string& path)
         SPECTRA_LOG_DEBUG("ros", "Not opened as a ROS 2 bag: {}", error);
         return false;
     }
-    auto             it     = windows_.find(window_id);
-    RosPluginWindow* window = it == windows_.end() ? nullptr : it->second.get();
-    if (window)
-        window->bag_opened(path);
+    window->bag_opened(path);
     if (!folder)
         return false;
-    if (window)
-    {
-        reoffering_ = true;
-        guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
-        reoffering_ = false;
-    }
+    reoffering_ = true;
+    guarded(errors_, "ROS open bag", [&] { window->host().open_path(storage); });
+    reoffering_ = false;
     return true;
 }
 

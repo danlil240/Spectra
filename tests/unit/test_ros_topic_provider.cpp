@@ -157,6 +157,40 @@ TEST_F(RosTopicProviderTest, ListsDiscoveredTopicsWithNumericFields)
     EXPECT_EQ(src->key, RosTopicProvider::key_for("/tp/twist"));
 }
 
+// A live plot in a figure the window does not show (another tab) keeps
+// recording; only a shown figure that grew asks for a redraw.
+TEST_F(RosTopicProviderTest, HiddenFigureKeepsRecording)
+{
+    auto             pub = publisher("/tp/hidden");
+    RosLivePlots     plots(*core_, origin_ns_);
+    RosTopicProvider provider(*core_, plots);
+    Figure           plotted;
+    Figure           other;
+    Axes&            ax = plotted.subplot(1, 1, 1);
+    other.subplot(1, 1, 1);
+
+    ui::data_sidebar::PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider.plot_topic_field("/tp/hidden", "data", target).ok);
+    auto* line = dynamic_cast<LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+
+    wait_matched(pub);
+    for (double v : {1.0, 2.0, 3.0})
+        publish(pub, v);
+    Figure* shown[] = {&other};
+    Figure* all[]   = {&plotted, &other};
+    bool    redraw  = false;
+    EXPECT_TRUE(wait_for(
+        [&]
+        {
+            redraw = redraw || plots.tick(shown, all);
+            return line->point_count() >= 3;
+        }));
+    EXPECT_EQ(line->point_count(), 3u);
+    EXPECT_FALSE(redraw);
+}
+
 TEST_F(RosTopicProviderTest, PlotAppendsReceivedSamples)
 {
     auto             pub = publisher("/tp/f");

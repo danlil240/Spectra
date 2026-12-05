@@ -270,13 +270,23 @@ bool RosLivePlots::tick(std::span<Figure* const> shown, std::span<Figure* const>
             release_unused(topic);
     }
 
-    size_t added = 0;
-    for (Figure* fig : shown)
+    // Every figure records, shown or not (a hidden tab must not lose data);
+    // only a shown figure that grew asks for a redraw.
+    auto is_shown = [&](const Figure* fig)
+    { return std::find(shown.begin(), shown.end(), fig) != shown.end(); };
+    bool redraw = false;
+    for (Figure* fig : all.empty() ? shown : all)
     {
-        if (fig)
-            added += update(*fig);
+        if (fig && update(*fig) > 0 && is_shown(fig))
+            redraw = true;
     }
-    return added > 0;
+    for (Figure* fig : shown)   // shown but not listed in `all`
+    {
+        if (fig && !all.empty() && std::find(all.begin(), all.end(), fig) == all.end()
+            && update(*fig) > 0)
+            redraw = true;
+    }
+    return redraw;
 }
 
 bool RosLivePlots::start(const std::string& topic, std::string& error)

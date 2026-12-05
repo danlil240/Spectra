@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/workspace/native_plugin.hpp"
@@ -50,6 +51,14 @@ class NativePluginLoader
     // ends).  On: attached to every window again; a plugin that was not
     // loaded at start loads on the next start.  False for an unknown name.
     bool set_enabled(const std::string& name, bool enabled);
+    // The switch as the Plugins panel flips it, inside a frame: detaching
+    // there would destroy panels the frame is still drawing, so it is queued
+    // and apply_requested_switches() runs it between frames.  False for an
+    // unknown name.
+    bool request_enabled(const std::string& name, bool enabled);
+    bool has_requested_switches() const { return !requested_.empty(); }
+    // Runs the queued switches in order (set_enabled); returns those that ran.
+    std::vector<std::pair<std::string, bool>> apply_requested_switches();
 
     void attach_window(WindowHost& window);
     void detach_window(WindowHost& window);
@@ -77,13 +86,14 @@ class NativePluginLoader
     bool call_or_drop(size_t index, Fn&& fn);
     void drop(size_t index, const std::string& what);
 
-    NativePluginHost&               host_;
-    std::vector<Loaded>             plugins_;
-    std::vector<WindowHost*>        attached_;
-    std::vector<NativePluginStatus> status_;
-    std::vector<std::string>        first_reason_;   // per status_ entry, as loaded
-    std::vector<std::string>        disabled_names_;
-    bool                            shut_down_ = false;
+    NativePluginHost&                         host_;
+    std::vector<Loaded>                       plugins_;
+    std::vector<WindowHost*>                  attached_;
+    std::vector<NativePluginStatus>           status_;
+    std::vector<std::string>                  first_reason_;   // per status_ entry, as loaded
+    std::vector<std::string>                  disabled_names_;
+    std::vector<std::pair<std::string, bool>> requested_;
+    bool                                      shut_down_ = false;
 };
 
 }   // namespace spectra

@@ -78,9 +78,9 @@ class RosLivePlots
     size_t update(Figure& figure);
 
     // Once per main-loop pass: drops the feeds whose series are no longer in
-    // `all` (the window's figures; `shown` when empty), update() for each
-    // figure in `shown`, and unsubscribes topics nothing uses.  True when
-    // samples were appended.
+    // `all` (the window's figures; `shown` when empty), update() for every
+    // figure (a hidden tab keeps recording), and unsubscribes topics nothing
+    // uses.  True when a figure in `shown` grew (it needs a redraw).
     bool tick(std::span<Figure* const> shown, std::span<Figure* const> all = {});
 
     // Subscribe without plotting (the Data sidebar's start button), and stop:

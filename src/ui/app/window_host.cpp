@@ -1,5 +1,6 @@
 #include "ui/app/window_host.hpp"
 
+#include "ui/app/window_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/imgui/imgui_integration.hpp"
 #include "ui/shell/spectra_app_shell.hpp"
@@ -40,6 +41,23 @@ class WindowHostImpl final : public WindowHost
         return ui_.add_background_tick(std::move(fn));
     }
     void remove_background_tick(uint64_t id) override { ui_.remove_background_tick(id); }
+
+    uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn) override
+    {
+        return ui_.imgui_ui->add_canvas_drop_target(std::move(payload_type), std::move(fn));
+    }
+    void remove_canvas_drop_target(uint64_t id) override
+    {
+        ui_.imgui_ui->remove_canvas_drop_target(id);
+    }
+    bool open_path(const std::string& path) override
+    {
+        return ui_.open_file_fn ? ui_.open_file_fn(path) : false;
+    }
+    std::vector<Figure*> shown_figures() override
+    {
+        return WindowRuntime::shown_figures(ui_, ui_.fig_mgr->active_figure());
+    }
 
    private:
     uint32_t         id_;

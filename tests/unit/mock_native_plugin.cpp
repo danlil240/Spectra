@@ -24,7 +24,8 @@ using namespace spectra;
 
 namespace
 {
-int g_attach = 0, g_detach = 0, g_shutdown = 0, g_files = 0;
+int         g_attach = 0, g_detach = 0, g_shutdown = 0, g_files = 0;
+std::string g_problem;
 
 class MockProvider final : public ui::data_sidebar::DataProvider
 {
@@ -80,6 +81,7 @@ class MockPlugin final : public NativePlugin
         s.provider = w.data_sidebar().add_provider(std::make_unique<MockProvider>());
         s.scene    = w.add_scene_render_callback([](Renderer&) {});
         s.tick     = w.add_background_tick([] { return false; });
+        s.drop     = w.add_canvas_drop_target("MOCK_DROP", [](const void*, size_t, Axes*) {});
     }
 
     void detach_window(WindowHost& w) override
@@ -94,6 +96,7 @@ class MockPlugin final : public NativePlugin
         w.data_sidebar().remove_provider(it->second.provider);
         w.remove_scene_render_callback(it->second.scene);
         w.remove_background_tick(it->second.tick);
+        w.remove_canvas_drop_target(it->second.drop);
         windows_.erase(it);
     }
 
@@ -103,12 +106,15 @@ class MockPlugin final : public NativePlugin
         host_.file_open_handlers().remove(file_handler_);
     }
 
+    std::string problem() const override { return g_problem; }
+
    private:
     struct Window
     {
         ui::data_sidebar::DataProvider* provider = nullptr;
         uint64_t                        scene    = 0;
         uint64_t                        tick     = 0;
+        uint64_t                        drop     = 0;
     };
     NativePluginHost&          host_;
     std::map<uint32_t, Window> windows_;
@@ -142,4 +148,8 @@ extern "C" SPECTRA_PLUGIN_API int mock_native_shutdown_count()
 extern "C" SPECTRA_PLUGIN_API int mock_native_file_count()
 {
     return g_files;
+}
+extern "C" SPECTRA_PLUGIN_API void mock_native_set_problem(const char* text)
+{
+    g_problem = text ? text : "";
 }

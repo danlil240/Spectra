@@ -2,6 +2,8 @@
 
 #include <spectra/fwd.hpp>
 
+#include <vector>
+
 #include "anim/frame_profiler.hpp"
 
 namespace spectra
@@ -60,6 +62,10 @@ class WindowRuntime
     // Cheap when nothing is due.  Returns true when the window must be drawn
     // again because live data or a link state changed.
     static bool background_tick(WindowUIContext& ui_ctx, Figure* active_figure);
+
+    // The figures this window shows: `active_figure` first, then the other
+    // split panes, each once.
+    static std::vector<Figure*> shown_figures(WindowUIContext& ui_ctx, Figure* active_figure);
 
    private:
     Backend&        backend_;

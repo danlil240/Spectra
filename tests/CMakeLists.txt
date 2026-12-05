@@ -232,6 +232,7 @@ set(SPECTRA_UNIT_TESTS
     test_shell_dock_slot
     test_file_open_handlers
     test_native_plugin_manifest
+    test_app_native_plugin_host
     test_shell_menu_bar
     test_shell_nav_rail
     test_shell_app_shell

@@ -1591,6 +1591,32 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
         });
 }
 
+void ImGuiIntegration::draw_plugin_drop_targets(Figure& figure)
+{
+    if (canvas_drop_targets_.empty())
+        return;
+    // A copy: a drop may add or remove targets.
+    const auto targets = canvas_drop_targets_;
+    for (const CanvasDropTarget& t : targets)
+    {
+        draw_canvas_drop_overlay(
+            figure,
+            t.type.c_str(),
+            t.window_id.c_str(),
+            [&figure, &t](const ImGuiPayload* p, int hover_idx)
+            {
+                Axes*       ax  = nullptr;
+                const auto& all = figure.all_axes();
+                if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
+                    ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get());
+                if (!ax && !figure.axes().empty())
+                    ax = figure.axes().front().get();
+                if (t.fn)
+                    t.fn(p->Data, static_cast<size_t>(p->DataSize), ax);
+            });
+    }
+}
+
 void ImGuiIntegration::draw_canvas_drop_overlay(
     Figure&                                              figure,
     const char*                                          payload_type,

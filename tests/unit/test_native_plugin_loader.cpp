@@ -134,10 +134,10 @@ class NativeLoaderTest : public ::testing::Test
     }
     void TearDown() override
     {
-        hosts_[0].reset();
-        hosts_[1].reset();
-        ui_[0].reset();
-        ui_[1].reset();
+        for (auto& h : hosts_)
+            h.reset();
+        for (auto& u : ui_)
+            u.reset();
         session_.reset();
         renderer_.reset();
         ui::ThemeManager::set_current(nullptr);
@@ -183,8 +183,8 @@ class NativeLoaderTest : public ::testing::Test
     FigureRegistry                   registry_;
     std::unique_ptr<Renderer>        renderer_;
     std::unique_ptr<SessionRuntime>  session_;
-    std::unique_ptr<WindowUIContext> ui_[2];
-    std::unique_ptr<WindowHost>      hosts_[2];
+    std::unique_ptr<WindowUIContext> ui_[3];
+    std::unique_ptr<WindowHost>      hosts_[3];
     Figure*                          active_figure_    = nullptr;
     FigureId                         active_figure_id_ = INVALID_FIGURE_ID;
     TestHost                         host_;
@@ -351,4 +351,94 @@ TEST_F(NativeLoaderTest, ThrowFromAttachLaterDropsThePlugin)
     EXPECT_EQ(st[0].reason, "plugin failed: attach failed");
     loader.detach_window(*hosts_[0]);
     loader.shutdown();
+}
+
+// ─── Disable switch, status line, canvas drop targets ───────────────────────
+
+TEST_F(NativeLoaderTest, DisabledAtStartNeverDlopens)
+{
+    NativePluginLoader loader(host_);
+    loader.set_disabled_names({"mock_other"});
+    loader.load({mock_manifest("mock_other.plugin.json")}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 0u);
+    const auto st = loader.status();
+    ASSERT_EQ(st.size(), 1u);
+    EXPECT_FALSE(st[0].loaded);
+    EXPECT_FALSE(st[0].enabled);
+    EXPECT_EQ(st[0].reason, "disabled in the Plugins panel");
+    void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    EXPECT_EQ(h, nullptr);
+}
+
+TEST_F(NativeLoaderTest, DisableDetachesEverywhereAndStopsAttaching)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest()}, no_env());
+    loader.attach_window(window(0));
+    loader.attach_window(window(1));
+    const int detached = counter("mock_native_detach_count");
+
+    ASSERT_TRUE(loader.set_enabled("mock", false));
+    EXPECT_EQ(mock_items(*ui_[0]), 0);
+    EXPECT_EQ(mock_items(*ui_[1]), 0);
+    auto st = loader.status();
+    ASSERT_EQ(st.size(), 1u);
+    EXPECT_TRUE(st[0].loaded);
+    EXPECT_FALSE(st[0].enabled);
+    EXPECT_EQ(st[0].reason, "disabled (fully unloaded on the next start)");
+
+    loader.attach_window(window(2));
+    EXPECT_EQ(mock_items(*ui_[2]), 0);
+
+    ASSERT_TRUE(loader.set_enabled("mock", true));
+    EXPECT_EQ(mock_items(*ui_[0]), 5);
+    EXPECT_EQ(mock_items(*ui_[1]), 5);
+    EXPECT_EQ(mock_items(*ui_[2]), 5);
+    st = loader.status();
+    EXPECT_TRUE(st[0].enabled);
+    EXPECT_EQ(st[0].reason, "");
+
+    loader.shutdown();
+    // Two detaches on disable, three at shutdown.
+    EXPECT_EQ(counter("mock_native_detach_count"), detached + 5);
+    EXPECT_FALSE(loader.set_enabled("no such plugin", true));
+}
+
+TEST_F(NativeLoaderTest, EnabledAfterStartAsksForRestart)
+{
+    NativePluginLoader loader(host_);
+    loader.set_disabled_names({"mock_other"});
+    loader.load({mock_manifest("mock_other.plugin.json")}, no_env());
+    ASSERT_TRUE(loader.set_enabled("mock_other", true));
+    const auto st = loader.status();
+    ASSERT_EQ(st.size(), 1u);
+    EXPECT_TRUE(st[0].enabled);
+    EXPECT_FALSE(st[0].loaded);
+    EXPECT_EQ(st[0].reason, "enabled: restart Spectra to load it");
+}
+
+TEST_F(NativeLoaderTest, ProblemShowsInTheRow)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest()}, no_env());
+    void* h = dlopen((plugin_dir() + "/libmock_native_plugin.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
+    ASSERT_NE(h, nullptr);
+    auto set_problem = reinterpret_cast<void (*)(const char*)>(dlsym(h, "mock_native_set_problem"));
+    ASSERT_NE(set_problem, nullptr);
+    set_problem("rclcpp died");
+    const auto rows = plugins_panel_native_rows(loader.status());
+    set_problem("");
+    dlclose(h);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows[0], "mock — loaded, but: rclcpp died");
+}
+
+TEST_F(NativeLoaderTest, CanvasDropTargetsAreRemovedOnDetach)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest()}, no_env());
+    loader.attach_window(window(0));
+    EXPECT_EQ(ui_[0]->imgui_ui->canvas_drop_target_count(), 1u);
+    loader.detach_window(*hosts_[0]);
+    EXPECT_EQ(ui_[0]->imgui_ui->canvas_drop_target_count(), 0u);
 }

@@ -14,12 +14,14 @@ struct NativePluginStatus
 {
     std::string name;
     std::string path;     // the manifest
-    std::string reason;   // why it is not loaded ("" when loaded)
-    bool        loaded = false;
+    std::string reason;   // why it is not loaded or not attached ("" when it runs)
+    std::string problem;   // NativePlugin::problem() while loaded
+    bool        loaded  = false;
+    bool        enabled = true;   // the Plugins panel switch
 };
 
-// One line per plugin for the Plugins panel: "<name> — loaded" or
-// "<name> — <reason>".
+// One line per plugin for the Plugins panel: "<name> — loaded",
+// "<name> — loaded, but: <problem>" or "<name> — <reason>".
 std::vector<std::string> plugins_panel_native_rows(const std::vector<NativePluginStatus>& status);
 
 // Loads native plugins and attaches them to windows.  A loaded library is
@@ -40,13 +42,23 @@ class NativePluginLoader
     void load_all(const std::vector<std::string>& dirs, const EnvLookup& env);
     void load(const std::vector<NativePluginManifest>& manifests, const EnvLookup& env);
 
+    // Plugins switched off in the Plugins panel (by name): load() skips
+    // them.  Call before load().
+    void set_disabled_names(std::vector<std::string> names);
+    // The Plugins panel switch.  Off: a loaded plugin is detached from every
+    // window and not attached to new ones (it stays loaded until the process
+    // ends).  On: attached to every window again; a plugin that was not
+    // loaded at start loads on the next start.  False for an unknown name.
+    bool set_enabled(const std::string& name, bool enabled);
+
     void attach_window(WindowHost& window);
     void detach_window(WindowHost& window);
     // Detaches every attached window, then calls each plugin's shutdown().
     // Idempotent.
     void shutdown();
 
-    std::vector<NativePluginStatus> status() const { return status_; }
+    // With each loaded plugin's current problem().
+    std::vector<NativePluginStatus> status() const;
     size_t                          loaded_count() const { return plugins_.size(); }
 
    private:
@@ -56,6 +68,7 @@ class NativePluginLoader
         void*                         handle = nullptr;
         std::unique_ptr<NativePlugin> plugin;
         size_t                        status_index = 0;
+        bool                          enabled      = true;
     };
 
     // Calls @p fn on plugins_[index]; on a throw drops that plugin and
@@ -68,6 +81,8 @@ class NativePluginLoader
     std::vector<Loaded>             plugins_;
     std::vector<WindowHost*>        attached_;
     std::vector<NativePluginStatus> status_;
+    std::vector<std::string>        first_reason_;   // per status_ entry, as loaded
+    std::vector<std::string>        disabled_names_;
     bool                            shut_down_ = false;
 };
 

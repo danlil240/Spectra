@@ -7,17 +7,21 @@
 // and are attached to every window.  The interfaces below are not a stable
 // ABI: they change with Spectra, and so does every native plugin.
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ui/workspace/plugin_api.hpp"   // SPECTRA_PLUGIN_API
 
 namespace spectra
 {
+class Axes;
 class Backend;
+class Figure;
 class CommandRegistry;
 class DataSourceRegistry;
 class FigureManager;
@@ -46,6 +50,9 @@ class WindowHost
    public:
     using SceneRenderFn    = std::function<void(Renderer&)>;
     using BackgroundTickFn = std::function<bool()>;
+    // An ImGui drag-drop payload released over a figure: its bytes and the
+    // axes under the mouse (the figure's first axes when not over one).
+    using CanvasDropFn = std::function<void(const void* data, size_t size, Axes* axes)>;
 
     virtual ~WindowHost() = default;
 
@@ -65,9 +72,19 @@ class WindowHost
     // Run on every main-loop pass, idle or not; true asks for a redraw.
     virtual uint64_t add_background_tick(BackgroundTickFn fn) = 0;
     virtual void     remove_background_tick(uint64_t id)      = 0;
+    // Drops of ImGui payloads of `payload_type` on the window's figures.
+    virtual uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn) = 0;
+    virtual void     remove_canvas_drop_target(uint64_t id)                            = 0;
+
+    // Opens `path` as File > Open would (plugins' file handlers first, then
+    // the built-in types).  False when nothing opened it.
+    virtual bool open_path(const std::string& path) = 0;
+    // The figures on screen: the active one, then the other split panes.
+    virtual std::vector<Figure*> shown_figures() = 0;
 };
 
-// The process: lives as long as the plugin loader.
+// The process: lives as long as the plugin loader.  request_redraw() may be
+// called from any thread; everything else on the main thread.
 class NativePluginHost
 {
    public:
@@ -97,6 +114,9 @@ class NativePlugin
     virtual void detach_window(WindowHost& window) = 0;
     // After every window is detached; the library stays loaded afterwards.
     virtual void shutdown() = 0;
+    // What went wrong while loaded (an error the plugin caught), shown in the
+    // Plugins panel; "" when all is well.
+    virtual std::string problem() const { return {}; }
 };
 
 struct NativePluginCreateResult

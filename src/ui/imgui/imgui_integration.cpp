@@ -748,6 +748,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_log_field_drop_target(figure);
         draw_px4_field_drop_target(figure);
         draw_data_field_drop_target(figure);
+        draw_plugin_drop_targets(figure);
     }
     if (canvas_visible_)
     {
@@ -1420,6 +1421,20 @@ void ImGuiIntegration::for_each_scene_render_callback(
         if (cb)
             fn(cb);
     }
+}
+
+uint64_t ImGuiIntegration::add_canvas_drop_target(std::string payload_type, CanvasDropFn fn)
+{
+    const uint64_t id        = next_canvas_drop_id_++;
+    std::string    window_id = "##plugin_drop_" + std::to_string(id);
+    canvas_drop_targets_.push_back(
+        {id, std::move(payload_type), std::move(window_id), std::move(fn)});
+    return id;
+}
+
+bool ImGuiIntegration::remove_canvas_drop_target(uint64_t id)
+{
+    return std::erase_if(canvas_drop_targets_, [id](const auto& t) { return t.id == id; }) > 0;
 }
 
 void ImGuiIntegration::update_dock_space()

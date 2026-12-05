@@ -413,6 +413,12 @@ class ImGuiIntegration
     {
         native_status_provider_ = std::move(fn);
     }
+    // Called when the user switches a native plugin on or off in the Plugins
+    // panel (name, enabled).  No switch is shown without it.
+    void set_native_plugin_enable_handler(std::function<void(const std::string&, bool)> fn)
+    {
+        native_enable_handler_ = std::move(fn);
+    }
 
     // Plugins panel visibility
     bool is_plugins_panel_visible() const { return show_plugins_panel_; }
@@ -566,6 +572,15 @@ class ImGuiIntegration
     bool     remove_scene_render_callback(uint64_t id);
     void     for_each_scene_render_callback(
             const std::function<void(const SceneRenderCallback&)>& fn) const;
+
+    // Canvas drop targets of plugins: while an ImGui drag-drop payload of
+    // `payload_type` is dragged over the figure, the axes under the mouse is
+    // highlighted; on release `fn` gets the payload bytes and that axes (the
+    // first axes when the mouse is not over one).  Ids are never reused.
+    using CanvasDropFn = std::function<void(const void* data, size_t size, Axes* axes)>;
+    uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn);
+    bool     remove_canvas_drop_target(uint64_t id);
+    size_t   canvas_drop_target_count() const { return canvas_drop_targets_.size(); }
 
     // Panel visibility toggles
     bool is_timeline_visible() const { return show_timeline_; }
@@ -819,6 +834,8 @@ class ImGuiIntegration
     void draw_px4_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
+    // The plugins' canvas drop targets (add_canvas_drop_target).
+    void draw_plugin_drop_targets(Figure& figure);
     // Invisible canvas-wide drop overlay shared by the topic and log-field
     // drop targets: highlights the axes under the mouse while a `payload_type`
     // payload is dragged and calls `on_drop(payload, axes_index)` on release
@@ -983,6 +1000,7 @@ class ImGuiIntegration
     // Plugin manager (not owned)
     PluginManager*                                   plugin_manager_ = nullptr;
     std::function<std::vector<NativePluginStatus>()> native_status_provider_;
+    std::function<void(const std::string&, bool)>    native_enable_handler_;
 
     // Plugins panel state
     bool                     show_plugins_panel_ = false;
@@ -1208,6 +1226,16 @@ class ImGuiIntegration
     SceneRenderCallback                                   scene_render_cb_;
     std::vector<std::pair<uint64_t, SceneRenderCallback>> scene_render_cbs_;
     uint64_t                                              next_scene_render_cb_id_ = 1;
+
+    struct CanvasDropTarget
+    {
+        uint64_t     id = 0;
+        std::string  type;
+        std::string  window_id;   // ImGui id of its overlay
+        CanvasDropFn fn;
+    };
+    std::vector<CanvasDropTarget> canvas_drop_targets_;
+    uint64_t                      next_canvas_drop_id_ = 1;
 
     // CSV column picker dialog state (file selected via native OS dialog)
     bool                    pending_open_csv_ = false;   // Set by welcome screen, handled in draw()

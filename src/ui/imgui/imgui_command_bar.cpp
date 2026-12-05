@@ -1480,14 +1480,30 @@ void ImGuiIntegration::draw_plugins_panel()
             const auto   rows  = plugins_panel_native_rows(native);
             for (size_t i = 0; i < native.size(); ++i)
             {
+                ImGui::PushID(static_cast<int>(i));
+                if (native_enable_handler_)
+                {
+                    // Off: detached from every window now, not loaded on the
+                    // next start.
+                    bool enabled = native[i].enabled;
+                    if (ImGui::Checkbox("##native_enabled", &enabled))
+                        native_enable_handler_(native[i].name, enabled);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s",
+                                          enabled ? "Enabled: uncheck to turn this plugin off"
+                                                  : "Disabled: check to turn this plugin on");
+                    ImGui::SameLine();
+                }
                 // Reasons can be long (a dlopen error with its path): wrap them.
-                if (!native[i].loaded)
+                const bool dim = !native[i].loaded || !native[i].enabled;
+                if (dim)
                     ImGui::PushStyleColor(ImGuiCol_Text, muted);
                 ImGui::TextWrapped("%s", rows[i].c_str());
-                if (!native[i].loaded)
+                if (dim)
                     ImGui::PopStyleColor();
                 if (!native[i].path.empty() && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", native[i].path.c_str());
+                ImGui::PopID();
             }
             ImGui::Separator();
         }

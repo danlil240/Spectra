@@ -75,14 +75,18 @@ void NativePluginLoader::drop(size_t index, const std::string& what)
 {
     Loaded& p = plugins_[index];
     SPECTRA_LOG_WARN("plugin", "Native plugin '{}' failed, unloading it: {}", p.name, what);
-    for (WindowHost* w : attached_)
-        call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(*w); });
+    if (p.enabled)
+    {
+        for (WindowHost* w : attached_)
+            call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(*w); });
+    }
     call_quietly(p.name, "shutdown", [&] { p.plugin->shutdown(); });
     call_quietly(p.name, "its destructor", [&] { p.plugin.reset(); });
     if (p.status_index < status_.size())
     {
         status_[p.status_index].loaded = false;
         status_[p.status_index].reason = "plugin failed: " + what;
+        first_reason_[p.status_index]  = status_[p.status_index].reason;
     }
     plugins_.erase(plugins_.begin() + static_cast<std::ptrdiff_t>(index));
 }
@@ -97,7 +101,17 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
 {
     for (const auto& m : manifests)
     {
-        NativePluginStatus st{m.name, m.manifest_path, {}, false};
+        NativePluginStatus st{m.name, m.manifest_path, {}, {}, false, true};
+        if (std::find(disabled_names_.begin(), disabled_names_.end(), m.name)
+            != disabled_names_.end())
+        {
+            st.enabled = false;
+            st.reason  = "disabled in the Plugins panel";
+            SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
+            first_reason_.push_back(st.reason);
+            status_.push_back(std::move(st));
+            continue;
+        }
         st.reason = native_plugin_rejection(m, host_.build_id(), env);
 #ifdef __linux__
         if (st.reason.empty())
@@ -173,8 +187,82 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                              m.library_path());
         else
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
+        first_reason_.push_back(st.reason);
         status_.push_back(std::move(st));
     }
+}
+
+void NativePluginLoader::set_disabled_names(std::vector<std::string> names)
+{
+    disabled_names_ = std::move(names);
+}
+
+bool NativePluginLoader::set_enabled(const std::string& name, bool enabled)
+{
+    const auto st = std::find_if(status_.begin(),
+                                 status_.end(),
+                                 [&](const NativePluginStatus& s) { return s.name == name; });
+    if (st == status_.end())
+        return false;
+    const size_t index = static_cast<size_t>(st - status_.begin());
+    st->enabled        = enabled;
+
+    const auto p = std::find_if(plugins_.begin(),
+                                plugins_.end(),
+                                [&](const Loaded& l) { return l.status_index == index; });
+    if (p == plugins_.end())
+    {
+        // Not running: the switch decides the next start.
+        const bool was_disabled = first_reason_[index] == "disabled in the Plugins panel";
+        if (!enabled)
+            st->reason = "disabled in the Plugins panel";
+        else
+            st->reason =
+                was_disabled ? "enabled: restart Spectra to load it" : first_reason_[index];
+        return true;
+    }
+    if (p->enabled == enabled || shut_down_)
+    {
+        p->enabled = enabled;
+        return true;
+    }
+    p->enabled = enabled;
+    if (!enabled)
+    {
+        for (WindowHost* w : attached_)
+            call_quietly(p->name, "detach_window", [&] { p->plugin->detach_window(*w); });
+        st->reason = "disabled (fully unloaded on the next start)";
+        SPECTRA_LOG_INFO("plugin", "Native plugin '{}' disabled", name);
+        return true;
+    }
+    st->reason       = {};
+    const size_t idx = static_cast<size_t>(p - plugins_.begin());
+    for (WindowHost* w : attached_)
+    {
+        if (!call_or_drop(idx, [&](NativePlugin& plugin) { plugin.attach_window(*w); }))
+            break;
+    }
+    SPECTRA_LOG_INFO("plugin", "Native plugin '{}' enabled", name);
+    return true;
+}
+
+std::vector<NativePluginStatus> NativePluginLoader::status() const
+{
+    std::vector<NativePluginStatus> out = status_;
+    for (const Loaded& p : plugins_)
+    {
+        if (p.status_index >= out.size())
+            continue;
+        try
+        {
+            out[p.status_index].problem = p.plugin->problem();
+        }
+        catch (...)
+        {
+            out[p.status_index].problem = exception_text(std::current_exception());
+        }
+    }
+    return out;
 }
 
 void NativePluginLoader::attach_window(WindowHost& window)
@@ -184,7 +272,8 @@ void NativePluginLoader::attach_window(WindowHost& window)
     attached_.push_back(&window);
     for (size_t i = 0; i < plugins_.size();)
     {
-        if (call_or_drop(i, [&](NativePlugin& plugin) { plugin.attach_window(window); }))
+        if (!plugins_[i].enabled
+            || call_or_drop(i, [&](NativePlugin& plugin) { plugin.attach_window(window); }))
             ++i;
     }
 }
@@ -195,7 +284,10 @@ void NativePluginLoader::detach_window(WindowHost& window)
     if (it == attached_.end())
         return;
     for (auto& p : plugins_)
-        call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(window); });
+    {
+        if (p.enabled)
+            call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(window); });
+    }
     attached_.erase(it);
 }
 
@@ -208,7 +300,10 @@ void NativePluginLoader::shutdown()
     {
         WindowHost* w = attached_.back();
         for (auto& p : plugins_)
-            call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(*w); });
+        {
+            if (p.enabled)
+                call_quietly(p.name, "detach_window", [&] { p.plugin->detach_window(*w); });
+        }
         attached_.pop_back();
     }
     for (auto& p : plugins_)
@@ -225,7 +320,13 @@ std::vector<std::string> plugins_panel_native_rows(const std::vector<NativePlugi
     std::vector<std::string> rows;
     rows.reserve(status.size());
     for (const NativePluginStatus& s : status)
-        rows.push_back(s.name + " — " + (s.loaded ? std::string("loaded") : s.reason));
+    {
+        if (s.loaded && s.enabled && s.reason.empty())
+            rows.push_back(s.name + " — loaded"
+                           + (s.problem.empty() ? std::string() : ", but: " + s.problem));
+        else
+            rows.push_back(s.name + " — " + s.reason);
+    }
     return rows;
 }
 

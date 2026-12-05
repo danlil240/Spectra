@@ -987,6 +987,25 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #endif
 }
 
+std::vector<Figure*> WindowRuntime::shown_figures(WindowUIContext& ui_ctx, Figure* active_figure)
+{
+    std::vector<Figure*> shown;
+    if (active_figure)
+        shown.push_back(active_figure);
+#ifdef SPECTRA_USE_IMGUI
+    if (ui_ctx.fig_mgr && ui_ctx.dock_system.is_split())
+        for (const auto& pane : ui_ctx.dock_system.get_pane_infos())
+        {
+            Figure* f = ui_ctx.fig_mgr->registry().get(pane.figure_index);
+            if (f && std::find(shown.begin(), shown.end(), f) == shown.end())
+                shown.push_back(f);
+        }
+#else
+    (void)ui_ctx;
+#endif
+    return shown;
+}
+
 bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figure)
 {
     bool redraw = false;
@@ -999,15 +1018,7 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
     // window instead of waiting for input.
     if (!ui_ctx.mavlink_live.connections().empty() || ui_ctx.mavlink_live.feed_count() > 0)
     {
-        std::vector<Figure*> shown{active_figure};
-        if (ui_ctx.fig_mgr && ui_ctx.dock_system.is_split())
-            for (const auto& pane : ui_ctx.dock_system.get_pane_infos())
-            {
-                Figure* f = ui_ctx.fig_mgr->registry().get(pane.figure_index);
-                if (f && f != active_figure)
-                    shown.push_back(f);
-            }
-        redraw = ui_ctx.mavlink_live.tick(shown);
+        redraw = ui_ctx.mavlink_live.tick(shown_figures(ui_ctx, active_figure));
     }
     #else
     (void)active_figure;

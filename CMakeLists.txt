@@ -316,6 +316,7 @@ file(GLOB SPECTRA_UI_SOURCES src/ui/app/app.cpp src/ui/app/app_inproc.cpp src/ui
 foreach(_ui_src
     src/app/inproc_topic_server.cpp
     src/ui/app/file_open_handlers.cpp
+    src/ui/app/app_native_plugin_host.cpp
     src/ui/app/launch_files.cpp
     src/ui/app/window_ui_context_builder.cpp
     src/ui/app/window_manager_bootstrap.cpp

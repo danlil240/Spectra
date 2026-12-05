@@ -42,6 +42,7 @@
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/window_host.hpp"
+#include "ui/app/app_native_plugin_host.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/export_dialog.hpp"
@@ -242,34 +243,6 @@ App::~App()
 // ─── Native plugin host ──────────────────────────────────────────────────────
 namespace
 {
-// What a native plugin sees of the process (see native_plugin.hpp).
-class AppNativePluginHost final : public NativePluginHost
-{
-   public:
-    AppNativePluginHost(logs::LogReaderRegistry& logs,
-                        DataSourceRegistry&      sources,
-                        FileOpenHandlers&        files,
-                        SessionRuntime&          session)
-        : logs_(logs), sources_(sources), files_(files), session_(session)
-    {
-    }
-    logs::LogReaderRegistry& log_readers() override { return logs_; }
-    DataSourceRegistry&      data_sources() override { return sources_; }
-    FileOpenHandlers&        file_open_handlers() override { return files_; }
-    std::string              config_dir() const override { return user_config_dir().string(); }
-    std::string_view         build_id() const override { return spectra_host_build_id(); }
-    void                     request_redraw(const char* reason) override
-    {
-        session_.redraw_tracker().mark_dirty(reason ? reason : "native plugin");
-    }
-
-   private:
-    logs::LogReaderRegistry& logs_;
-    DataSourceRegistry&      sources_;
-    FileOpenHandlers&        files_;
-    SessionRuntime&          session_;
-};
-
 // Native plugins resolve Spectra's symbols from the executable, so only an
 // executable that exports them can host one (the spectra app does; the
 // adapters' own executables and the window agent do not).
@@ -336,7 +309,7 @@ struct App::AppRuntime
 
     // Native plugins (after window_mgr: destroyed before the windows).  The
     // loader is declared last so it detaches from window_hosts first.
-    std::unique_ptr<NativePluginHost>               native_host;
+    std::unique_ptr<AppNativePluginHost>            native_host;
     std::map<uint32_t, std::unique_ptr<WindowHost>> window_hosts;
     std::unique_ptr<NativePluginLoader>             native_plugins;
 
@@ -1089,6 +1062,21 @@ void App::init_runtime()
                         return rt.native_plugins ? rt.native_plugins->status()
                                                  : std::vector<NativePluginStatus>{};
                     });
+            if (wctx.ui_ctx->imgui_ui && rt.native_plugins)
+                wctx.ui_ctx->imgui_ui->set_native_plugin_enable_handler(
+                    [&rt](const std::string& name, bool enabled)
+                    {
+                        if (!rt.native_plugins || !rt.native_plugins->set_enabled(name, enabled))
+                            return;
+                        rt.session.redraw_tracker().mark_dirty("native plugin switched");
+                        if (!rt.settings_store)
+                            return;
+                        auto& names = rt.settings_store->data_mut().disabled_native_plugins;
+                        std::erase(names, name);
+                        if (!enabled)
+                            names.push_back(name);
+                        rt.settings_store->notify_change();
+                    });
     #endif
             if (!rt.native_plugins || rt.native_plugins->loaded_count() == 0
                 || rt.window_hosts.contains(id))
@@ -1101,11 +1089,15 @@ void App::init_runtime()
         };
         if (!config_.headless && host_exports_spectra_symbols())
         {
-            rt.native_host    = std::make_unique<AppNativePluginHost>(rt.log_reader_registry,
-                                                                   rt.data_source_registry,
-                                                                   rt.file_open_handlers,
-                                                                   rt.session);
+            rt.native_host = std::make_unique<AppNativePluginHost>(
+                rt.log_reader_registry,
+                rt.data_source_registry,
+                rt.file_open_handlers,
+                []() { WindowManager::wake_from_any_thread(); });
             rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
+            if (rt.settings_store)
+                rt.native_plugins->set_disabled_names(
+                    rt.settings_store->data().disabled_native_plugins);
             std::error_code ec;
             const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
             rt.native_plugins->load_all(
@@ -1455,6 +1447,13 @@ App::StepResult App::step()
     {
         capture_theme.emplace(theme_mgr_.get(), rt.png_export.theme());
         rt.session.redraw_tracker().mark_dirty("themed export");
+    }
+
+    // Redraws native plugins asked for, from whatever thread.
+    if (rt.native_host)
+    {
+        if (const auto reason = rt.native_host->take_redraw_request())
+            rt.session.redraw_tracker().mark_dirty(reason->c_str());
     }
 
     rt.session.tick(rt.scheduler,

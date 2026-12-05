@@ -229,7 +229,6 @@ add_library(spectra_ros2_adapter
     ui/scene_viewport.cpp
     ui/tf_tree_panel.cpp
     subplot_manager.cpp
-    expression_engine.cpp
     expression_series.cpp
     ui/expression_editor.cpp
     ros_csv_export.cpp

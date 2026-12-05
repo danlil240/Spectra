@@ -346,6 +346,8 @@ set(SPECTRA_UNIT_TESTS
     test_webgpu_backend
     test_render_unsupported_series
     test_expression_eval
+    test_expression_engine
+    test_expression_functions
     test_visual_correctness
     test_logger_defaults
     test_config_paths
@@ -1967,29 +1969,6 @@ if(SPECTRA_USE_ROS2)
         add_test(NAME unit_test_ros_bag_mode_helpers COMMAND unit_test_ros_bag_mode_helpers)
     endif()
 
-    # ExpressionEngine tests — pure C++ logic, no ROS2 runtime needed.
-    # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp)
-        add_executable(unit_test_expression_engine
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp
-        )
-        target_link_libraries(unit_test_expression_engine PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_expression_engine PRIVATE cxx_std_20)
-        target_include_directories(unit_test_expression_engine PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_expression_engine PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_expression_engine COMMAND unit_test_expression_engine)
-        set_tests_properties(unit_test_expression_engine PROPERTIES LABELS "ros2")
-    endif()
-
     # field_path: pure C++ logic, no ROS2 runtime needed.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_field_path.cpp)
         add_executable(unit_test_field_path
@@ -2026,25 +2005,6 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_expression_series COMMAND unit_test_expression_series)
         set_tests_properties(unit_test_expression_series PROPERTIES LABELS "ros2")
-    endif()
-
-    # expression_functions: pure C++ logic, no ROS2 runtime needed.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp)
-        add_executable(unit_test_expression_functions
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp
-        )
-        target_link_libraries(unit_test_expression_functions PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_expression_functions PRIVATE cxx_std_20)
-        target_include_directories(unit_test_expression_functions PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        add_test(NAME unit_test_expression_functions COMMAND unit_test_expression_functions)
-        set_tests_properties(unit_test_expression_functions PROPERTIES LABELS "ros2")
     endif()
 
     # introspector_arrays: indexed field accessors on real messages, no running node needed.

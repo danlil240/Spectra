@@ -1,6 +1,6 @@
 #include "px4_derived.hpp"
 
-#include "math/expression_eval.hpp"
+#include "math/expression_engine.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -589,13 +589,16 @@ bool parse_formula(const std::string& text, ParsedFormula& out, std::string& err
         return false;
     }
 
-    ExpressionInfo info = parse_expression(rewritten);
-    if (!info.ast)
+    ExpressionEngine engine;
+    CompileOptions   options;
+    options.plain_names        = true;
+    const CompileResult result = engine.compile(rewritten, options);
+    if (!result.ok)
     {
-        error = info.error.empty() ? std::string("Cannot parse the formula") : info.error;
+        error = result.error.empty() ? std::string("Cannot parse the formula") : result.error;
         return false;
     }
-    for (const std::string& var : info.referenced_variables)
+    for (const std::string& var : engine.variables())
     {
         const bool is_operand_var =
             std::any_of(out.operands.begin(),
@@ -648,33 +651,76 @@ bool evaluate_formula(const ParsedFormula&                              formula,
         views.push_back({times[k], values[k]});
     const auto cols = align_to_first(views);
 
-    ExpressionInfo info = parse_expression(formula.rewritten);
-    if (!info.ast)
+    ExpressionEngine engine;
+    CompileOptions   options;
+    options.plain_names        = true;
+    const CompileResult result = engine.compile(formula.rewritten, options);
+    if (!result.ok)
     {
-        error = info.error.empty() ? std::string("Cannot parse the formula") : info.error;
+        error = result.error.empty() ? std::string("Cannot parse the formula") : result.error;
         return false;
     }
 
-    ExprContext ctx;
-    for (const auto& op : formula.operands)
-        ctx.custom_vars[op.variable] = 0.0f;
-    std::vector<float*> slots;
-    slots.reserve(count);
-    for (const auto& op : formula.operands)
-        slots.push_back(&ctx.custom_vars[op.variable]);
+    // Where each variable of the formula comes from: an operand column, or t / i / n.
+    enum class Source
+    {
+        Operand,
+        Time,
+        Index,
+        Count,
+        Unknown,
+    };
+    struct Slot
+    {
+        Source source{Source::Unknown};
+        size_t operand{0};
+    };
+    const std::vector<std::string>& names = engine.variables();
+    std::vector<Slot>               slots(names.size());
+    for (size_t s = 0; s < names.size(); ++s)
+    {
+        if (names[s] == "t")
+            slots[s].source = Source::Time;
+        else if (names[s] == "i")
+            slots[s].source = Source::Index;
+        else if (names[s] == "n")
+            slots[s].source = Source::Count;
+        for (size_t k = 0; k < count; ++k)
+            if (formula.operands[k].variable == names[s])
+                slots[s] = {Source::Operand, k};
+    }
 
-    const size_t n  = cols[0].size();
-    const double t0 = times[0].front();
-    ctx.n           = n;
+    const size_t        n  = cols[0].size();
+    const double        t0 = times[0].front();
+    std::vector<double> row(names.size());
     t.reserve(n);
     v.reserve(n);
     for (size_t i = 0; i < n; ++i)
     {
-        ctx.i = i;
-        ctx.x = ctx.t = static_cast<float>(times[0][i] - t0);   // seconds since the first sample
-        for (size_t k = 0; k < count; ++k)
-            *slots[k] = cols[k][i];
-        const float r = evaluate(*info.ast, ctx);
+        const double since_start = times[0][i] - t0;   // seconds since the first sample
+        for (size_t s = 0; s < slots.size(); ++s)
+        {
+            switch (slots[s].source)
+            {
+                case Source::Operand:
+                    row[s] = cols[slots[s].operand][i];
+                    break;
+                case Source::Time:
+                    row[s] = since_start;
+                    break;
+                case Source::Index:
+                    row[s] = static_cast<double>(i);
+                    break;
+                case Source::Count:
+                    row[s] = static_cast<double>(n);
+                    break;
+                case Source::Unknown:
+                    row[s] = std::numeric_limits<double>::quiet_NaN();
+                    break;
+            }
+        }
+        // The time of the sample is what deriv / integ / lowpass use.
+        const float r = static_cast<float>(engine.evaluate_values(row, since_start));
         if (!std::isfinite(r) || !std::isfinite(times[0][i]))
             continue;
         t.push_back(times[0][i]);

@@ -1,18 +1,20 @@
 // ExpressionEngine — implementation.
 //
-// Recursive-descent parser for a simple arithmetic language with ROS2
-// field-variable references ($topic.field.path).
+// Recursive-descent parser for an arithmetic language with variables
+// ($topic.field.path, or plain names such as x when the caller allows them).
 
-#include "expression_engine.hpp"
+#include "math/expression_engine.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <span>
+#include <utility>
 
-namespace spectra::adapters::ros2
+namespace spectra
 {
 
 // ---------------------------------------------------------------------------
@@ -22,14 +24,15 @@ namespace spectra::adapters::ros2
 enum class NodeKind
 {
     Number,       // literal double
-    Variable,     // $topic.field
-    Constant,     // named constant: pi, e
-    BinOp,        // +, -, *, /, ^
+    Variable,     // $topic.field, or a plain name
+    Constant,     // named constant: pi, e, inf, nan
+    BinOp,        // + - * / % ^ and the comparisons
     UnaryMinus,   // -expr
     Function1,    // f(arg)
     Function2,    // f(arg, arg)
-    FunctionN,    // f(arg, ...) — norm and the quaternion angles
+    FunctionN,    // f(arg, ...) — norm, clamp and the quaternion angles
     Stateful,     // deriv / integ / lowpass: remember earlier samples
+    Ternary,      // args: condition, value if true, value if false
 };
 
 enum class BinOpKind
@@ -38,28 +41,47 @@ enum class BinOpKind
     Sub,
     Mul,
     Div,
-    Pow
+    Mod,
+    Pow,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
 };
 enum class Func1Kind
 {
     Sqrt,
+    Cbrt,
     Abs,
+    Sign,
     Sin,
     Cos,
     Tan,
     Asin,
     Acos,
     Atan,
+    Sinh,
+    Cosh,
+    Tanh,
     Log,
+    Log2,
     Log10,
     Exp,
     Floor,
     Ceil,
-    Round
+    Round,
+    Deg,
+    Rad,
 };
 enum class Func2Kind
 {
-    Atan2
+    Atan2,
+    Pow,
+    Fmod,
+    Min,
+    Max,
 };
 enum class FuncNKind
 {
@@ -67,6 +89,7 @@ enum class FuncNKind
     Roll,    // roll(qx, qy, qz, qw)      radians
     Pitch,   // pitch(qx, qy, qz, qw)     radians
     Yaw,     // yaw(qx, qy, qz, qw)       radians
+    Clamp,   // clamp(x, lo, hi)          bounds in either order
 };
 enum class StatefulKind
 {
@@ -346,7 +369,8 @@ ExpressionEngine& ExpressionEngine::operator=(ExpressionEngine&&) noexcept = def
 // compile()
 // ---------------------------------------------------------------------------
 
-CompileResult ExpressionEngine::compile(const std::string& expression)
+CompileResult ExpressionEngine::compile(const std::string&    expression,
+                                        const CompileOptions& options)
 {
     expression_ = expression;
     root_.reset();
@@ -362,9 +386,10 @@ CompileResult ExpressionEngine::compile(const std::string& expression)
     }
 
     ParseState ps;
-    ps.src = expression.c_str();
-    ps.len = expression.size();
-    ps.pos = 0;
+    ps.src         = expression.c_str();
+    ps.len         = expression.size();
+    ps.pos         = 0;
+    ps.plain_names = options.plain_names;
 
     AstNodePtr node = parse_expr(ps);
 
@@ -645,6 +670,8 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                 return M_PI;
             if (n.name == "e")
                 return M_E;
+            if (n.name == "inf")
+                return std::numeric_limits<double>::infinity();
             return kNaN;
         }
 
@@ -667,10 +694,35 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     if (rv == 0.0)
                         return kNaN;
                     return lv / rv;
+                case BinOpKind::Mod:
+                    if (rv == 0.0)
+                        return kNaN;
+                    return std::fmod(lv, rv);
                 case BinOpKind::Pow:
                     return std::pow(lv, rv);
+                case BinOpKind::Lt:
+                    return lv < rv ? 1.0 : 0.0;
+                case BinOpKind::Le:
+                    return lv <= rv ? 1.0 : 0.0;
+                case BinOpKind::Gt:
+                    return lv > rv ? 1.0 : 0.0;
+                case BinOpKind::Ge:
+                    return lv >= rv ? 1.0 : 0.0;
+                case BinOpKind::Eq:
+                    return lv == rv ? 1.0 : 0.0;
+                case BinOpKind::Ne:
+                    return lv != rv ? 1.0 : 0.0;
             }
             break;
+        }
+
+        case NodeKind::Ternary:
+        {
+            if (n.args.size() != 3)
+                return kNaN;
+            const double cond = eval_node(*n.args[0], ctx);
+            const bool   take = cond != 0.0 && !std::isnan(cond);
+            return eval_node(*n.args[take ? 1 : 2], ctx);
         }
 
         case NodeKind::Function1:
@@ -679,9 +731,13 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
             switch (n.func1)
             {
                 case Func1Kind::Sqrt:
-                    return std::sqrt(a);
+                    return a >= 0.0 ? std::sqrt(a) : kNaN;
+                case Func1Kind::Cbrt:
+                    return std::cbrt(a);
                 case Func1Kind::Abs:
                     return std::fabs(a);
+                case Func1Kind::Sign:
+                    return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : (std::isnan(a) ? kNaN : 0.0));
                 case Func1Kind::Sin:
                     return std::sin(a);
                 case Func1Kind::Cos:
@@ -694,10 +750,18 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     return std::acos(a);
                 case Func1Kind::Atan:
                     return std::atan(a);
+                case Func1Kind::Sinh:
+                    return std::sinh(a);
+                case Func1Kind::Cosh:
+                    return std::cosh(a);
+                case Func1Kind::Tanh:
+                    return std::tanh(a);
                 case Func1Kind::Log:
-                    return std::log(a);
+                    return a > 0.0 ? std::log(a) : kNaN;
+                case Func1Kind::Log2:
+                    return a > 0.0 ? std::log2(a) : kNaN;
                 case Func1Kind::Log10:
-                    return std::log10(a);
+                    return a > 0.0 ? std::log10(a) : kNaN;
                 case Func1Kind::Exp:
                     return std::exp(a);
                 case Func1Kind::Floor:
@@ -706,6 +770,10 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                     return std::ceil(a);
                 case Func1Kind::Round:
                     return std::round(a);
+                case Func1Kind::Deg:
+                    return a * (180.0 / M_PI);
+                case Func1Kind::Rad:
+                    return a * (M_PI / 180.0);
             }
             break;
         }
@@ -718,12 +786,34 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
             {
                 case Func2Kind::Atan2:
                     return std::atan2(a, b);
+                case Func2Kind::Pow:
+                    return std::pow(a, b);
+                case Func2Kind::Fmod:
+                    return std::fmod(a, b);
+                case Func2Kind::Min:
+                    return std::min(a, b);
+                case Func2Kind::Max:
+                    return std::max(a, b);
             }
             break;
         }
 
         case NodeKind::FunctionN:
         {
+            if (n.funcn == FuncNKind::Clamp)
+            {
+                if (n.args.size() != 3)
+                    return kNaN;
+                const double v  = eval_node(*n.args[0], ctx);
+                double       lo = eval_node(*n.args[1], ctx);
+                double       hi = eval_node(*n.args[2], ctx);
+                if (std::isnan(v) || std::isnan(lo) || std::isnan(hi))
+                    return kNaN;
+                // std::clamp requires !(hi < lo): accept the bounds in either order.
+                if (hi < lo)
+                    std::swap(lo, hi);
+                return std::clamp(v, lo, hi);
+            }
             if (n.funcn == FuncNKind::Norm)
             {
                 double sum = 0.0;
@@ -755,6 +845,7 @@ double ExpressionEngine::eval_node(const AstNode& n, const EvalContext& ctx) con
                 case FuncNKind::Yaw:
                     return std::atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz));
                 case FuncNKind::Norm:
+                case FuncNKind::Clamp:
                     break;
             }
             break;
@@ -997,39 +1088,125 @@ bool ExpressionEngine::is_valid_variable(const std::string& name)
 
 const char* ExpressionEngine::syntax_help()
 {
-    return "Operators:  + - * / ^ (power)\n"
-           "Variables:  $topic.field.path  (e.g. $/imu.linear_acceleration.x)\n"
-           "            $/joint_states.position[3]  (array element)\n"
-           "Constants:  pi  e\n"
-           "Functions:  sqrt  abs  sin  cos  tan  asin  acos  atan\n"
-           "            atan2(y,x)  log  log10  exp  floor  ceil  round\n"
-           "            norm(a,b,...)  roll(qx,qy,qz,qw)  pitch(...)  yaw(...)  [radians]\n"
-           "            deriv(x)  integ(x)  lowpass(x, cutoff_hz)  [use the message time]\n"
-           "Grouping:   ( expr )\n"
-           "\n"
-           "One point per message of the first $variable; the other variables\n"
-           "hold their latest value.\n"
-           "Example:  sqrt($/imu.acc.x^2 + $/imu.acc.y^2 + $/imu.acc.z^2)";
+    return "Operators:  + - * / % ^ (power)   < <= > >= == !=   cond ? a : b\n"
+           "Constants:  pi  e  inf  nan\n"
+           "Functions:  sqrt  cbrt  abs  sign  exp  log (=ln)  log2  log10\n"
+           "            sin  cos  tan  asin  acos  atan  sinh  cosh  tanh  deg  rad\n"
+           "            floor  ceil  round  min(a,b)  max(a,b)  pow(a,b)  mod(a,b)\n"
+           "            atan2(y,x)  clamp(x,lo,hi)  norm(a,b,...)\n"
+           "            roll(qx,qy,qz,qw)  pitch(...)  yaw(...)  [radians]\n"
+           "            deriv(x)  integ(x)  lowpass(x, cutoff_hz)  [use the sample time]\n"
+           "Grouping:   ( expr )";
 }
 
 // ---------------------------------------------------------------------------
 // Recursive-descent parser
 // ---------------------------------------------------------------------------
-// Grammar:
-//   expr         → additive
+// Grammar (standard math precedence; unary minus binds looser than '^'):
+//   expr         → ternary
+//   ternary      → comparison ('?' ternary ':' ternary)?   (right-associative)
+//   comparison   → additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*
 //   additive     → multiplicative (('+' | '-') multiplicative)*
-//   multiplicative → power (('*' | '/') power)*
-//   power        → unary ('^' power)?      (right-associative)
-//   unary        → '-' unary | primary
+//   multiplicative → unary (('*' | '/' | '%') unary)*
+//   unary        → ('-' | '+') unary | power
+//   power        → primary ('^' unary)?    (right-associative: 2^3^2 = 2^9, -x^2 = -(x^2))
 //   primary      → number | variable | constant | func_call | '(' expr ')'
-//   func_call    → name '(' expr (',' expr)? ')'
+//   func_call    → name '(' expr (',' expr)* ')'
 //   variable     → '$' (alnum | '_' | '.' | '/' | '[' digit+ ']')+
-//   number       → digit+ ('.' digit*)? (('e'|'E') ['+'|'-'] digit+)?
+//                | name                     (CompileOptions::plain_names only)
+//   number       → digit* ('.' digit*)? (('e'|'E') ['+'|'-'] digit+)?
 // ---------------------------------------------------------------------------
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_expr(ParseState& ps)
 {
-    return parse_additive(ps);
+    return parse_ternary(ps);
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_ternary(ParseState& ps)
+{
+    auto cond = parse_comparison(ps);
+    if (!cond)
+        return nullptr;
+
+    ps.skip_whitespace();
+    if (ps.at_end() || ps.peek() != '?')
+        return cond;
+    ps.advance();   // consume '?'
+
+    auto if_true = parse_ternary(ps);
+    if (!if_true)
+        return nullptr;
+    ps.skip_whitespace();
+    if (ps.at_end() || ps.peek() != ':')
+    {
+        ps.error     = "Expected ':' in a conditional (cond ? a : b)";
+        ps.error_col = static_cast<int>(ps.pos);
+        return nullptr;
+    }
+    ps.advance();   // consume ':'
+    auto if_false = parse_ternary(ps);
+    if (!if_false)
+        return nullptr;
+
+    auto node  = std::make_unique<AstNode>();
+    node->kind = NodeKind::Ternary;
+    node->args.push_back(std::move(cond));
+    node->args.push_back(std::move(if_true));
+    node->args.push_back(std::move(if_false));
+    return node;
+}
+
+ExpressionEngine::AstNodePtr ExpressionEngine::parse_comparison(ParseState& ps)
+{
+    auto lhs = parse_additive(ps);
+    if (!lhs)
+        return nullptr;
+
+    // Two-character operators first, so "<=" is not read as "<" then "=".
+    struct Comparison
+    {
+        char      first;
+        char      second;   // '\0' for a one-character operator
+        BinOpKind op;
+    };
+    static constexpr Comparison kComparisons[] = {
+        {'<', '=', BinOpKind::Le},
+        {'>', '=', BinOpKind::Ge},
+        {'=', '=', BinOpKind::Eq},
+        {'!', '=', BinOpKind::Ne},
+        {'<', '\0', BinOpKind::Lt},
+        {'>', '\0', BinOpKind::Gt},
+    };
+
+    while (true)
+    {
+        ps.skip_whitespace();
+        const Comparison* found = nullptr;
+        for (const Comparison& c : kComparisons)
+        {
+            if (ps.peek() == c.first && (c.second == '\0' || ps.peek_at(1) == c.second))
+            {
+                found = &c;
+                break;
+            }
+        }
+        if (!found)
+            break;
+        ps.advance();
+        if (found->second != '\0')
+            ps.advance();
+
+        auto rhs = parse_additive(ps);
+        if (!rhs)
+            return nullptr;
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::BinOp;
+        node->binop = found->op;
+        node->left  = std::move(lhs);
+        node->right = std::move(rhs);
+        lhs         = std::move(node);
+    }
+    return lhs;
 }
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_additive(ParseState& ps)
@@ -1061,23 +1238,23 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_additive(ParseState& ps)
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_multiplicative(ParseState& ps)
 {
-    auto lhs = parse_power(ps);
+    auto lhs = parse_unary(ps);
     if (!lhs)
         return nullptr;
 
     ps.skip_whitespace();
-    while (!ps.at_end() && (ps.peek() == '*' || ps.peek() == '/'))
+    while (!ps.at_end() && (ps.peek() == '*' || ps.peek() == '/' || ps.peek() == '%'))
     {
         char op = ps.peek();
         ps.advance();
         ps.skip_whitespace();
-        auto rhs = parse_power(ps);
+        auto rhs = parse_unary(ps);
         if (!rhs)
             return nullptr;
 
         auto node   = std::make_unique<AstNode>();
         node->kind  = NodeKind::BinOp;
-        node->binop = (op == '*') ? BinOpKind::Mul : BinOpKind::Div;
+        node->binop = op == '*' ? BinOpKind::Mul : (op == '/' ? BinOpKind::Div : BinOpKind::Mod);
         node->left  = std::move(lhs);
         node->right = std::move(rhs);
         lhs         = std::move(node);
@@ -1088,7 +1265,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_multiplicative(ParseState& 
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_power(ParseState& ps)
 {
-    auto base = parse_unary(ps);
+    auto base = parse_primary(ps);
     if (!base)
         return nullptr;
 
@@ -1097,8 +1274,8 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_power(ParseState& ps)
     {
         ps.advance();
         ps.skip_whitespace();
-        // Right-associative: recurse into parse_power.
-        auto exp = parse_power(ps);
+        // Right-associative, and the exponent may carry a sign (2^-1).
+        auto exp = parse_unary(ps);
         if (!exp)
             return nullptr;
 
@@ -1128,7 +1305,12 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_unary(ParseState& ps)
         node->left = std::move(operand);
         return node;
     }
-    return parse_primary(ps);
+    if (!ps.at_end() && ps.peek() == '+')
+    {
+        ps.advance();
+        return parse_unary(ps);
+    }
+    return parse_power(ps);
 }
 
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
@@ -1182,7 +1364,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
         ps.skip_whitespace();
 
         // Named constant?
-        if (ident == "pi" || ident == "e")
+        if (ident == "pi" || ident == "e" || ident == "inf" || ident == "nan")
         {
             auto node  = std::make_unique<AstNode>();
             node->kind = NodeKind::Constant;
@@ -1193,6 +1375,14 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
         // Function call?
         if (!ps.at_end() && ps.peek() == '(')
             return parse_function_call(ps, ident);
+
+        if (ps.plain_names)
+        {
+            auto node  = std::make_unique<AstNode>();
+            node->kind = NodeKind::Variable;
+            node->name = ident;
+            return node;
+        }
 
         ps.error     = "Unknown identifier '" + ident + "'";
         ps.error_col = static_cast<int>(start);
@@ -1244,17 +1434,8 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_number(ParseState& ps)
         return nullptr;
     }
 
-    double val = 0.0;
-    try
-    {
-        val = std::stod(num_str);
-    }
-    catch (...)
-    {
-        ps.error     = "Number out of range: " + num_str;
-        ps.error_col = static_cast<int>(start);
-        return nullptr;
-    }
+    // strtod: a literal out of range is infinity (or 0), not an error.
+    const double val = std::strtod(num_str.c_str(), nullptr);
 
     auto node    = std::make_unique<AstNode>();
     node->kind   = NodeKind::Number;
@@ -1337,16 +1518,43 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         return nullptr;
     };
 
-    // Two-argument functions.
-    if (name == "atan2")
+    // Two-argument functions (atan takes one or two).
+    struct Function2Name
     {
+        const char* name;
+        Func2Kind   kind;
+    };
+    static constexpr Function2Name kFunctions2[] = {
+        {"atan2", Func2Kind::Atan2},
+        {"pow", Func2Kind::Pow},
+        {"mod", Func2Kind::Fmod},
+        {"fmod", Func2Kind::Fmod},
+        {"min", Func2Kind::Min},
+        {"max", Func2Kind::Max},
+    };
+    for (const Function2Name& f : kFunctions2)
+    {
+        const bool two_arg_atan = name == "atan" && args.size() == 2 && f.kind == Func2Kind::Atan2;
+        if (name != f.name && !two_arg_atan)
+            continue;
         if (args.size() != 2)
             return arity_error("two arguments");
         auto node   = std::make_unique<AstNode>();
         node->kind  = NodeKind::Function2;
-        node->func2 = Func2Kind::Atan2;
+        node->func2 = f.kind;
         node->left  = std::move(args[0]);
         node->right = std::move(args[1]);
+        return node;
+    }
+
+    if (name == "clamp")
+    {
+        if (args.size() != 3)
+            return arity_error("three arguments (x, lo, hi)");
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::FunctionN;
+        node->funcn = FuncNKind::Clamp;
+        node->args  = std::move(args);
         return node;
     }
 
@@ -1395,50 +1603,38 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         return node;
     }
 
-    // One-argument functions: map name to Func1Kind.
-    Func1Kind fk{};
-    if (name == "sqrt")
-        fk = Func1Kind::Sqrt;
-    else if (name == "abs")
-        fk = Func1Kind::Abs;
-    else if (name == "sin")
-        fk = Func1Kind::Sin;
-    else if (name == "cos")
-        fk = Func1Kind::Cos;
-    else if (name == "tan")
-        fk = Func1Kind::Tan;
-    else if (name == "asin")
-        fk = Func1Kind::Asin;
-    else if (name == "acos")
-        fk = Func1Kind::Acos;
-    else if (name == "atan")
-        fk = Func1Kind::Atan;
-    else if (name == "log")
-        fk = Func1Kind::Log;
-    else if (name == "log10")
-        fk = Func1Kind::Log10;
-    else if (name == "exp")
-        fk = Func1Kind::Exp;
-    else if (name == "floor")
-        fk = Func1Kind::Floor;
-    else if (name == "ceil")
-        fk = Func1Kind::Ceil;
-    else if (name == "round")
-        fk = Func1Kind::Round;
-    else
+    // One-argument functions.
+    struct Function1Name
     {
-        ps.error     = "Unknown function '" + name + "'";
-        ps.error_col = call_col;
-        return nullptr;
+        const char* name;
+        Func1Kind   kind;
+    };
+    static constexpr Function1Name kFunctions1[] = {
+        {"sqrt", Func1Kind::Sqrt},   {"cbrt", Func1Kind::Cbrt},   {"abs", Func1Kind::Abs},
+        {"sign", Func1Kind::Sign},   {"sin", Func1Kind::Sin},     {"cos", Func1Kind::Cos},
+        {"tan", Func1Kind::Tan},     {"asin", Func1Kind::Asin},   {"acos", Func1Kind::Acos},
+        {"atan", Func1Kind::Atan},   {"sinh", Func1Kind::Sinh},   {"cosh", Func1Kind::Cosh},
+        {"tanh", Func1Kind::Tanh},   {"log", Func1Kind::Log},     {"ln", Func1Kind::Log},
+        {"log2", Func1Kind::Log2},   {"log10", Func1Kind::Log10}, {"exp", Func1Kind::Exp},
+        {"floor", Func1Kind::Floor}, {"ceil", Func1Kind::Ceil},   {"round", Func1Kind::Round},
+        {"deg", Func1Kind::Deg},     {"rad", Func1Kind::Rad},
+    };
+    for (const Function1Name& f : kFunctions1)
+    {
+        if (name != f.name)
+            continue;
+        if (args.size() != 1)
+            return arity_error("one argument");
+        auto node   = std::make_unique<AstNode>();
+        node->kind  = NodeKind::Function1;
+        node->func1 = f.kind;
+        node->left  = std::move(args[0]);
+        return node;
     }
-    if (args.size() != 1)
-        return arity_error("one argument");
 
-    auto node   = std::make_unique<AstNode>();
-    node->kind  = NodeKind::Function1;
-    node->func1 = fk;
-    node->left  = std::move(args[0]);
-    return node;
+    ps.error     = "Unknown function '" + name + "'";
+    ps.error_col = call_col;
+    return nullptr;
 }
 
-}   // namespace spectra::adapters::ros2
+}   // namespace spectra

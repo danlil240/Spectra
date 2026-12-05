@@ -194,8 +194,10 @@ struct ParsedFormula
 
 // Finds the logged-field operands of `text` ("topic.path" with a dotted path,
 // "topic[N].path"; plain names are functions, constants or t / i / n) and
-// checks the expression with the core evaluator (src/math/expression_eval.hpp).
-// Arithmetic: + - * / ^ %; functions sin, cos, sqrt, abs, atan2, min, max, ...
+// checks the expression with the shared engine (src/math/expression_engine.hpp).
+// Arithmetic: + - * / ^ %; functions sin, cos, sqrt, abs, atan2, min, max, norm,
+// roll/pitch/yaw of a quaternion, and deriv / integ / lowpass over the time of
+// the samples, ...
 // False with `error` set when the text is empty, has no operand, names an
 // unknown variable or does not parse.
 bool parse_formula(const std::string& text, ParsedFormula& out, std::string& error);

@@ -11,6 +11,16 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Formulas in the main app (Custom Transform, the function plot overlay) and the derived channels of spectra-px4 gain `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion, the functions of the spectra-ros Expression Editor. `deriv`, `integ` and `lowpass` take the point's x as its time.
+- `spectra-ros`: expressions gain the conditional `c ? a : b`, comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`), `%`, `cbrt`, `sign`, `sinh` / `cosh` / `tanh`, `log2`, `deg` / `rad`, `pow`, `fmod`, `min` / `max`, `clamp` and the constants `inf` and `nan`.
+
+### Changed
+
+- The main app, spectra-px4 and spectra-ros evaluate formulas with one expression engine, in double precision (the main app used single precision).
+- `spectra-ros`: `-x^2` is now `-(x^2)` as in mathematics (it was `(-x)^2`), and `log` of zero or a negative number is NaN (it was -inf).
+
 ## [0.5.0] - 2026-12-05
 
 The ROS 2 and PX4 release. `spectra-ros` and `spectra-px4` were reworked after a review of both

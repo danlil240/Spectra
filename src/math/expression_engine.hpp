@@ -1,19 +1,26 @@
 #pragma once
 
-// ExpressionEngine — runtime expression parser and evaluator for C5 (computed topics).
+// ExpressionEngine — the one expression parser and evaluator of Spectra.
 //
-// Evaluates mathematical expressions that reference ROS2 field values via
-// dollar-sign variables: $topic.field.path
+// Used by the main app's plot formulas (custom transforms, function overlays),
+// the derived fields of spectra-px4 and the computed topics of spectra-ros.
+// Works in double precision.
 //
 // Supported syntax:
-//   Numbers       : 3.14, -1, 1e-3
+//   Numbers       : 3.14, -1, 1e-3, .5  (out of range: inf)
 //   Variables     : $imu.linear_acceleration.x
 //                   $/ns/topic.field  (topics with namespace prefix)
 //                   $/joint_states.position[3]  (one element of an array)
-//   Operators     : + - * / ^ (right-associative power)
-//   Unary minus   : -expr
-//   Functions     : sqrt abs sin cos tan asin acos atan atan2(y,x)
-//                   log log10 exp floor ceil round
+//                   x, y, s0_y, _op0  (names without '$': only with
+//                   CompileOptions::plain_names; see expression_points.hpp)
+//   Operators     : + - * / % ^ (right-associative power; -x^2 is -(x^2))
+//   Comparisons   : < <= > >= == !=   (1 or 0)
+//   Conditional   : cond ? a : b      (cond is true when non-zero and not NaN)
+//   Unary         : -expr  +expr
+//   Functions     : sqrt cbrt abs sign sin cos tan asin acos atan sinh cosh tanh
+//                   exp log ln log2 log10 floor ceil round deg rad
+//                   atan2(y,x) atan(y,x) pow(a,b) mod(a,b) fmod(a,b) min(a,b) max(a,b)
+//                   clamp(x, lo, hi)
 //                   norm(a, b, ...)                    Euclidean length
 //                   roll/pitch/yaw(qx, qy, qz, qw)     radians, ROS quaternion order
 //   With memory   : deriv(x)             per second, from the time of the samples
@@ -21,9 +28,13 @@
 //                   lowpass(x, cutoff)   first order, cutoff in Hz
 //                   Each call keeps its own history; it needs the time of the
 //                   sample (evaluate_values / set_time) and is forgotten by
-//                   reset_state() or when time goes backwards.
+//                   reset_state() or when time goes backwards.  A call in the
+//                   branch a conditional does not take sees no sample.
 //   Parentheses   : ( expr )
-//   Constants     : pi e
+//   Constants     : pi e inf nan
+//
+// Invalid input gives NaN: division or modulo by zero, the log of a value that
+// is not positive, the square root of a negative value.
 //
 // Typical usage:
 //   ExpressionEngine eng;
@@ -39,7 +50,7 @@
 //   { "name": "...", "expression": "...", "variables": ["$a.b", ...] }
 //
 // Thread-safety:
-//   Not thread-safe.  All methods must be called from the render thread.
+//   Not thread-safe.  Use one engine per thread.
 
 #include <cstddef>
 #include <memory>
@@ -48,7 +59,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace spectra::adapters::ros2
+namespace spectra
 {
 
 // ---------------------------------------------------------------------------
@@ -60,6 +71,18 @@ struct CompileResult
     bool        ok{false};
     std::string error;           // empty when ok == true
     int         error_col{-1};   // 0-based column in the expression string, -1 if unknown
+};
+
+// ---------------------------------------------------------------------------
+// CompileOptions — passed to compile()
+// ---------------------------------------------------------------------------
+
+struct CompileOptions
+{
+    // A name without '$' that is neither a constant nor a function call is a
+    // variable (x, y, s0_y, ...).  Off: such a name is an "Unknown identifier"
+    // error, so a missing '$' is reported where it was typed.
+    bool plain_names{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -101,8 +124,8 @@ class ExpressionEngine
     // Extracts variable names (stored internally) and builds an AST.
     // Returns CompileResult describing success or the first parse error.
     // After a successful compile(), variables() returns the list of
-    // $-prefixed identifiers referenced by the expression.
-    CompileResult compile(const std::string& expression);
+    // identifiers the expression references, in order of first use.
+    CompileResult compile(const std::string& expression, const CompileOptions& options = {});
 
     // True when a valid expression has been compiled.
     bool is_compiled() const { return root_ != nullptr; }
@@ -114,7 +137,7 @@ class ExpressionEngine
     // Variables
     // ------------------------------------------------------------------
 
-    // Variable names extracted during compile (e.g. "$imu.acc.x").
+    // Variable names extracted during compile (e.g. "$imu.acc.x", or "x").
     // Populated only when is_compiled() == true.
     const std::vector<std::string>& variables() const { return variables_; }
 
@@ -194,7 +217,8 @@ class ExpressionEngine
     // Returns true if `name` is a valid $variable identifier.
     static bool is_valid_variable(const std::string& name);
 
-    // Human-readable description of the supported syntax.
+    // Human-readable description of the operators, constants and functions.
+    // Each user of the engine describes its own variables.
     static const char* syntax_help();
 
    private:
@@ -214,6 +238,7 @@ class ExpressionEngine
         size_t      len{0};
         std::string error;
         int         error_col{-1};
+        bool        plain_names{false};
 
         char peek() const;
         char peek_at(size_t offset) const;
@@ -224,6 +249,8 @@ class ExpressionEngine
 
     // Recursive-descent parsing methods (each returns nullptr on error).
     AstNodePtr parse_expr(ParseState& ps);
+    AstNodePtr parse_ternary(ParseState& ps);
+    AstNodePtr parse_comparison(ParseState& ps);
     AstNodePtr parse_additive(ParseState& ps);
     AstNodePtr parse_multiplicative(ParseState& ps);
     AstNodePtr parse_power(ParseState& ps);
@@ -263,4 +290,4 @@ class ExpressionEngine
     std::vector<ExpressionPreset> presets_;
 };
 
-}   // namespace spectra::adapters::ros2
+}   // namespace spectra

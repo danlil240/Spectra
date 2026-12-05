@@ -1,0 +1,392 @@
+#include "ros_core.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <span>
+
+#include "display/grid_display.hpp"
+#include "display/image_display.hpp"
+#include "display/laserscan_display.hpp"
+#include "display/marker_display.hpp"
+#include "display/occupancy_grid_display.hpp"
+#include "display/odometry_display.hpp"
+#include "display/path_display.hpp"
+#include "display/pointcloud_display.hpp"
+#include "display/polygon_display.hpp"
+#include "display/pose_array_display.hpp"
+#include "display/pose_covariance_display.hpp"
+#include "display/pose_display.hpp"
+#include "display/range_display.hpp"
+#include "display/robot_model_display.hpp"
+#include "display/tf_display.hpp"
+#include "display/vector_display.hpp"
+#include "ui/topic_header_stamp.hpp"
+
+namespace spectra::adapters::ros2
+{
+
+RosCore::RosCore(RosCoreConfig cfg) : cfg_(std::move(cfg)) {}
+
+RosCore::~RosCore()
+{
+    shutdown();
+}
+
+bool RosCore::init_node(int argc, char** argv)
+{
+    if (bridge_)
+        return true;
+
+    bridge_ = std::make_unique<Ros2Bridge>();
+    intr_   = std::make_unique<MessageIntrospector>();
+    bridge_->set_use_sim_time(cfg_.use_sim_time);
+    if (!bridge_->init(cfg_.node_name, cfg_.node_ns, argc, argv))
+    {
+        bridge_.reset();
+        intr_.reset();
+        return false;
+    }
+    return true;
+}
+
+bool RosCore::init(int argc, char** argv)
+{
+    if (initialized_)
+        return true;
+    if (!init_node(argc, argv))
+        return false;
+
+    discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
+    discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
+    discovery_->set_topic_callback([this](const TopicInfo& info, bool added)
+                                   { queue_topic_event(RosTopicEvent{info, added}); });
+    // A publisher that appears later, or restarts, may offer another QoS.
+    discovery_->set_refresh_done_callback([hub = bridge_->hub()]() { hub->update_qos(); });
+
+    service_caller_ =
+        std::make_unique<ServiceCaller>(bridge_->node(), intr_.get(), discovery_.get());
+
+    log_viewer_ = std::make_unique<RosLogViewer>(bridge_->node());
+    log_viewer_->subscribe();
+
+    tf_.set_node(bridge_->node());
+    tf_.start();
+
+    bag_player_       = std::make_unique<BagPlayer>(*intr_);
+    bag_display_sync_ = std::make_unique<BagDisplaySync>();
+
+    register_builtin_displays();
+    install_arrival_observer();
+
+    initialized_       = true;
+    callbacks_stopped_ = false;
+    return true;
+}
+
+bool RosCore::start()
+{
+    if (!initialized_)
+        return false;
+    if (!bridge_->start_spin())
+        return false;
+    discovery_->start();
+    return true;
+}
+
+void RosCore::install_arrival_observer()
+{
+    // Runs on the hub thread.
+    bridge_->hub()->set_arrival_observer(
+        [this, stamped_types = std::unordered_map<std::string, bool>{}](
+            const TopicArrival& arrival) mutable
+        {
+            const size_t bytes = arrival.message.size();
+            ++total_messages_;
+
+            // A stamped type (it starts with a std_msgs/Header) gets its latency from the
+            // stamp.
+            auto it = stamped_types.find(arrival.type);
+            if (it == stamped_types.end())
+            {
+                const auto schema  = intr_->introspect(arrival.type);
+                const bool stamped = schema && schema_starts_with_header_stamp(*schema);
+                it                 = stamped_types.emplace(arrival.type, stamped).first;
+            }
+            int64_t latency_us = -1;
+            if (it->second)
+            {
+                const auto& rcl      = arrival.message.get_rcl_serialized_message();
+                const auto  stamp_ns = cdr_leading_header_stamp_ns(
+                    std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
+                if (stamp_ns)
+                {
+                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::system_clock::now().time_since_epoch())
+                                               .count();
+                    latency_us = header_latency_us(now_ns, *stamp_ns);
+                }
+            }
+
+            std::lock_guard<std::mutex> lk(arrival_mutex_);
+            for (const auto& [id, fn] : arrival_listeners_)
+                fn(arrival.topic, bytes, latency_us);
+        });
+}
+
+void RosCore::poll()
+{
+    std::vector<RosTopicEvent> events;
+    {
+        std::lock_guard<std::mutex> lk(topic_events_mutex_);
+        events.swap(topic_events_);
+    }
+    if (events.empty())
+        return;
+
+    // A listener may add or remove listeners: walk a copy, and skip the ones
+    // removed meanwhile.
+    const auto listeners = topic_listeners_;
+    for (const auto& [id, fn] : listeners)
+    {
+        const bool still_there =
+            std::any_of(topic_listeners_.begin(),
+                        topic_listeners_.end(),
+                        [id = id](const auto& entry) { return entry.first == id; });
+        if (still_there)
+            fn(events);
+    }
+}
+
+void RosCore::queue_topic_event(RosTopicEvent event)
+{
+    std::lock_guard<std::mutex> lk(topic_events_mutex_);
+    topic_events_.push_back(std::move(event));
+}
+
+uint64_t RosCore::add_topic_events_listener(TopicEventsFn fn)
+{
+    const uint64_t id = next_listener_id_++;
+    topic_listeners_.emplace_back(id, std::move(fn));
+    return id;
+}
+
+void RosCore::remove_topic_events_listener(uint64_t id)
+{
+    std::erase_if(topic_listeners_, [id](const auto& entry) { return entry.first == id; });
+}
+
+uint64_t RosCore::add_arrival_listener(ArrivalFn fn)
+{
+    std::lock_guard<std::mutex> lk(arrival_mutex_);
+    const uint64_t              id = next_listener_id_++;
+    arrival_listeners_.emplace_back(id, std::move(fn));
+    return id;
+}
+
+void RosCore::remove_arrival_listener(uint64_t id)
+{
+    // Waits for a call in progress on the hub thread: it holds the mutex.
+    std::lock_guard<std::mutex> lk(arrival_mutex_);
+    std::erase_if(arrival_listeners_, [id](const auto& entry) { return entry.first == id; });
+}
+
+void RosCore::stop_callbacks()
+{
+    if (!initialized_ || callbacks_stopped_)
+        return;
+    callbacks_stopped_ = true;
+
+    if (discovery_)
+    {
+        discovery_->set_topic_callback(nullptr);
+        discovery_->set_refresh_done_callback(nullptr);
+        discovery_->stop();
+    }
+
+    if (bridge_ && bridge_->hub())
+        bridge_->hub()->set_arrival_observer(nullptr);
+    tf_.stop();
+    if (log_viewer_)
+        log_viewer_->unsubscribe();
+    for (auto& display : displays_)
+    {
+        if (display)
+            display->on_destroy();
+    }
+    display_activation_state_.clear();
+    displays_.clear();
+    scene_.clear();
+}
+
+void RosCore::stop_spin()
+{
+    if (bridge_)
+        bridge_->stop_spin();
+}
+
+void RosCore::shutdown()
+{
+    if (!bridge_)
+        return;
+
+    stop_callbacks();
+    stop_spin();
+
+    bag_display_sync_.reset();
+    bag_player_.reset();
+    service_caller_.reset();
+    log_viewer_.reset();
+    discovery_.reset();
+#ifdef SPECTRA_USE_ROS2
+    tf_.set_node(nullptr);
+#endif
+
+    bridge_->shutdown();
+    bridge_.reset();
+    intr_.reset();
+
+    {
+        std::lock_guard<std::mutex> lk(topic_events_mutex_);
+        topic_events_.clear();
+    }
+    initialized_ = false;
+}
+
+DisplayContext RosCore::display_context(SceneImageStore* images)
+{
+    DisplayContext context;
+    context.fixed_frame     = fixed_frame_;
+    context.tf_buffer       = &tf_.buffer();
+    context.topic_discovery = discovery_.get();
+    context.images          = images;
+    context.meshes          = &meshes_;
+#ifdef SPECTRA_USE_ROS2
+    context.node = bridge_ ? bridge_->node() : nullptr;
+#endif
+    return context;
+}
+
+void RosCore::add_display(std::unique_ptr<DisplayPlugin> display)
+{
+    if (!display)
+        return;
+    if (display->enabled())
+    {
+        display->on_enable(display_context(nullptr));
+        display_activation_state_[display.get()] = true;
+    }
+    displays_.push_back(std::move(display));
+}
+
+void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)
+{
+    scene_.clear();
+
+    if (fixed_frame_.empty())
+    {
+        const TfTreeSnapshot snapshot = tf_.buffer().snapshot();
+        if (!snapshot.roots.empty())
+            fixed_frame_ = snapshot.roots.front();
+        else if (!snapshot.frames.empty())
+            fixed_frame_ = snapshot.frames.front().frame_id;
+    }
+
+    DisplayContext context   = display_context(frame.images);
+    context.bag_mode         = frame.bag_mode;
+    context.bag_playhead_sec = frame.bag_playhead_sec;
+
+    if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open())
+    {
+        const int64_t start_ns = bag_player_->metadata().start_time_ns;
+        context.bag_lookup_time_ns =
+            start_ns + static_cast<int64_t>(frame.bag_playhead_sec * 1e9);
+
+        std::vector<DisplayPlugin*> display_ptrs;
+        display_ptrs.reserve(displays_.size());
+        for (auto& display : displays_)
+        {
+            if (display)
+                display_ptrs.push_back(display.get());
+        }
+
+        bag_display_sync_->sync_to_playhead(frame.bag_playhead_sec,
+                                            start_ns,
+                                            tf_.buffer(),
+                                            display_ptrs,
+                                            frame.tf_tree_visible);
+    }
+
+    std::unordered_map<DisplayPlugin*, bool> next_activation_state;
+    next_activation_state.reserve(displays_.size());
+
+    for (auto& display : displays_)
+    {
+        if (!display)
+            continue;
+
+        auto it     = display_activation_state_.find(display.get());
+        bool active = (it != display_activation_state_.end()) ? it->second : display->enabled();
+
+        // A new fixed frame keeps the subscriptions: displays resolve their poses again.
+        display->update_context(context);
+
+        if (display->enabled() && !active)
+        {
+            display->on_enable(context);
+            active = true;
+        }
+        else if (!display->enabled() && active)
+        {
+            display->on_disable();
+            active = false;
+        }
+
+        if (display->enabled())
+        {
+            display->on_update(dt);
+            if (frame.on_screen)
+                display->submit_renderables(scene_);
+        }
+
+        next_activation_state[display.get()] = active;
+    }
+
+    display_activation_state_.swap(next_activation_state);
+}
+
+void RosCore::reset_bag_display_state()
+{
+    if (!bag_display_sync_)
+        return;
+    std::vector<DisplayPlugin*> display_ptrs;
+    display_ptrs.reserve(displays_.size());
+    for (auto& display : displays_)
+    {
+        if (display)
+            display_ptrs.push_back(display.get());
+    }
+    bag_display_sync_->reset_playback_state(tf_.buffer(), display_ptrs);
+}
+
+void RosCore::register_builtin_displays()
+{
+    display_registry_.register_display<GridDisplay>();
+    display_registry_.register_display<TfDisplay>();
+    display_registry_.register_display<MarkerDisplay>();
+    display_registry_.register_display<PointCloudDisplay>();
+    display_registry_.register_display<LaserScanDisplay>();
+    display_registry_.register_display<ImageDisplay>();
+    display_registry_.register_display<PathDisplay>();
+    display_registry_.register_display<PoseDisplay>();
+    display_registry_.register_display<RobotModelDisplay>();
+    display_registry_.register_display<OccupancyGridDisplay>();
+    display_registry_.register_display<OdometryDisplay>();
+    display_registry_.register_display<PoseArrayDisplay>();
+    display_registry_.register_display<PoseCovarianceDisplay>();
+    display_registry_.register_display<PolygonDisplay>();
+    display_registry_.register_display<TwistDisplay>();
+    display_registry_.register_display<WrenchDisplay>();
+    display_registry_.register_display<RangeDisplay>();
+}
+
+}   // namespace spectra::adapters::ros2

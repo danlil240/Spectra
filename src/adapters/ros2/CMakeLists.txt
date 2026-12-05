@@ -236,6 +236,7 @@ add_library(spectra_ros2_adapter
     ros_screenshot_export.cpp
     ros_clipboard_export.cpp
     ros_export_controller.cpp
+    ros_core.cpp
     ros_app_shell.cpp
     ros_app_shell_panel_wiring.cpp
     ros_app_shell_menus.cpp

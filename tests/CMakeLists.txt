@@ -2202,6 +2202,25 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_ros_app_shell PROPERTIES LABELS "ros2")
     endif()
 
+    # RosCore (ROS state shared by windows) and RosPanels (one window's panels).
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_core.cpp)
+        add_executable(unit_test_ros_core
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_core.cpp
+        )
+        target_link_libraries(unit_test_ros_core PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_ros_core PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_core PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_core COMMAND unit_test_ros_core)
+        set_tests_properties(unit_test_ros_core PROPERTIES LABELS "ros2")
+    endif()
+
     # BagPlayer tests (D2) — state machine / logic tests run without SPECTRA_ROS2_BAG;
     # full injection + activity-band tests require SPECTRA_ROS2_BAG=ON.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_bag_player.cpp)

@@ -127,17 +127,19 @@ PlotHandle RosPlotManager::add_plot(const std::string& topic,
 
         auto* ctx         = entry->direct_ctx.get();
         auto* base_series = entry->base_series;
+        auto* precision   = &entry->precision;
         auto* data_cb     = &on_data_cb_;
         int   entry_id    = entry->id;
         sub->set_field_callback(
             eid,
-            [ctx, base_series, data_cb, entry_id](double t_sec, double val)
+            [ctx, base_series, precision, data_cb, entry_id](double t_sec, double val)
             {
                 if (!ctx->active.load(std::memory_order_acquire))
                     return;
                 std::call_once(ctx->origin_once, [&]() { ctx->origin = t_sec; });
-                const double t_rel = t_sec - ctx->origin;
-                base_series->append(static_cast<float>(t_rel), static_cast<float>(val));
+                const double t_rel = SeriesPrecision::time_x(t_sec - ctx->origin);
+                precision->note_y(val);
+                base_series->append(t_rel, val);
                 // Release: poll() reads `origin` once it sees a sample.
                 ctx->samples_written.fetch_add(1, std::memory_order_release);
 
@@ -307,6 +309,8 @@ void RosPlotManager::poll()
             // in thread-safe mode).
             if (entry->base_series && pruning_enabled_ && has_origin && entry->axes)
                 prune_time_series(*entry->base_series, *entry->axes, prune_buffer_s_, true);
+            if (entry->series)
+                entry->precision.recenter(*entry->series);
 
             // Track samples for auto-fit.
             entry->samples_received =
@@ -335,6 +339,8 @@ void RosPlotManager::poll()
         // Prune data outside the visible view plus the configured history buffer.
         if (entry->base_series && pruning_enabled_ && entry->axes)
             prune_time_series(*entry->base_series, *entry->axes, prune_buffer_s_, true);
+        if (entry->series)
+            entry->precision.recenter(*entry->series);
 
         if (!entry->subscriber || !entry->subscriber->is_running())
             continue;
@@ -361,8 +367,9 @@ void RosPlotManager::poll()
             {
                 const FieldSample& s     = entry->drain_buf[i];
                 const double       t_sec = static_cast<double>(s.timestamp_ns) * 1e-9;
-                const double       t_rel = t_sec - origin;
-                entry->base_series->append(static_cast<float>(t_rel), static_cast<float>(s.value));
+                const double       t_rel = SeriesPrecision::time_x(t_sec - origin);
+                entry->precision.note_y(s.value);
+                entry->base_series->append(t_rel, s.value);
 
                 if (on_data_cb_)
                     on_data_cb_(entry->id, t_sec, s.value);

@@ -124,6 +124,26 @@ class ULogFilePanel
     void draw_file_header();
     void draw_metadata();
     void draw_topic_tree();
+    // One row of the topic tree, built once per log: listing the fields of every topic is too
+    // slow to do in each frame while a filter is set.
+    struct TopicRow
+    {
+        std::string              key;   // "name" or "name[N]"
+        std::string              topic;
+        uint8_t                  multi_id{0};
+        std::string              label;
+        std::vector<std::string> fields;
+    };
+    struct TopicRows
+    {
+        const Px4PlotManager* mgr{nullptr};
+        uint64_t              generation{static_cast<uint64_t>(-1)};
+        std::vector<TopicRow> rows;
+    };
+    const std::vector<TopicRow>& topic_rows(const ULogReader&     reader,
+                                            const Px4PlotManager& mgr,
+                                            uint8_t               log_id);
+
     // Topics of one log; returns true when at least one passed the filter.
     bool draw_log_topics(const ULogReader&     reader,
                          const Px4PlotManager& mgr,
@@ -152,7 +172,17 @@ class ULogFilePanel
     std::string           primary_name_;
 
     // Topic tree filter.
-    char topic_filter_buf_[128]{};
+    char      topic_filter_buf_[128]{};
+    TopicRows topic_rows_[2];   // primary, comparison log
+
+    // Log tab: the filters, and the rows that pass them.
+    LogSeverityFilter   log_severity_{LogSeverityFilter::All};
+    char                log_text_buf_[96]{};
+    std::vector<size_t> log_rows_;
+    uint64_t            log_rows_generation_{static_cast<uint64_t>(-1)};
+    size_t              log_rows_total_{0};
+    LogSeverityFilter   log_rows_severity_{LogSeverityFilter::All};
+    std::string         log_rows_text_;
 
     // Cached Parameters-table row order (indices into reader_.parameters()),
     // rebuilt when the table's sort specs change or the reader loads a file

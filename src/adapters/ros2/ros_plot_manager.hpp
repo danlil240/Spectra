@@ -50,6 +50,7 @@
 #include "generic_subscriber.hpp"
 #include "message_introspector.hpp"
 #include "ros2_bridge.hpp"
+#include "series_precision.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -269,6 +270,9 @@ class RosPlotManager
 
         // Non-null when using ChunkedLineSeries (use_chunked == true).
         spectra::ChunkedLineSeries* chunked{nullptr};
+
+        // Declared before the subscriber, whose callback uses it.
+        SeriesPrecision precision;
 
         // ROS2 subscription.
         std::unique_ptr<GenericSubscriber> subscriber;

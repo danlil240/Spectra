@@ -252,11 +252,7 @@ std::vector<RosCsvExport::SeriesData> RosExportController::collect_series(
                                          slot,
                                          names);
             names.push_back(sd.column_name);
-            const auto xs = e->series->x_data();
-            const auto ys = e->series->y_data();
-            const auto m  = std::min(xs.size(), ys.size());
-            sd.x.assign(xs.begin(), xs.begin() + static_cast<std::ptrdiff_t>(m));
-            sd.y.assign(ys.begin(), ys.begin() + static_cast<std::ptrdiff_t>(m));
+            RosCsvExport::copy_samples(*e->series, sd);
             out.push_back(std::move(sd));
         }
     }

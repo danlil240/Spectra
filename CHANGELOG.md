@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+The ROS 2 and PX4 release. `spectra-ros` and `spectra-px4` were reworked after a review of both
+apps: live MAVLink over every link type with all common messages, shared ROS subscriptions,
+a retained 3D scene with the robot model, precise live plots, spectrograms, and many fixes.
+Rendering no longer writes a GPU buffer that a frame in flight still reads.
+
 ### Added
 
 - spectra-px4: the live link decodes every message of MAVLink's common, standard, minimal and development definitions (250 messages instead of 11), MAVLink 1 and 2, with extension fields, arrays and text. Values are shown in plain units (V, A, m, m/s, deg) with the unit next to them.
@@ -31,6 +38,11 @@ summarise the main changes rather than listing every commit.
 - spectra-px4: derived signals appear in the topic tree next to the logged fields: roll, pitch and yaw in degrees from the attitude quaternion and its setpoint, attitude and position tracking errors, ground and 3D speed, and the thrust norm. The Attitude Tracking preset uses them, so it shows Euler angles and their error on real logs.
 - spectra-px4: Plots > Add Formula... plots an expression over logged fields, for example `sqrt(vehicle_local_position.vx^2 + vehicle_local_position.vy^2) * 3.6`.
 - spectra-px4: spectrum plots. Right-click a logged series and choose Show Spectrum to plot its power spectral density over frequency; the Vibration preset now has gyro and accelerometer spectra.
+- spectra-px4: spectrograms. Show Spectrogram in the same menu draws the spectrum of a logged series over time as a colour map with a colorbar, so a vibration can be matched with the throttle or flight mode. It shares the time axis and the time origin with the other plots, leaves gaps in the log empty, and is kept in presets and sessions (`"kind": "spectrogram"`).
+- spectra-px4: the filter of the topic tree also finds fields (`temperature`, `local_position.vx`) and opens the topics that hold them, and each topic shows its rate beside its number of messages.
+- spectra-px4: the Log tab can show only messages of a severity and worse, has a text filter, and colours warnings and errors.
+- `spectra-ros`: the pointer over a curve shows a tooltip with the time, the value and the slope there, live or paused.
+- `spectra-ros`: clicking a row of the Log Viewer shows the plots at the time of that message. With a bag open it also moves the playhead there.
 - spectra-px4: Plots > Add Trajectory (XY) draws the flown track, North over East, to scale; the Position Tracking preset includes it. Presets and sessions keep both kinds of plot (`"kind": "spectrum"` / `"trajectory"`).
 - spectra-px4: the Parameters tab shows each parameter's default and its changes in flight, and its value in the comparison log; it can list only non-default or changed parameters and export the list as a QGroundControl `.params` file.
 - spectra-px4: `spectra-px4 --export-csv OUT --topics TOPIC.FIELD ... LOG.ulg` writes logged fields and derived signals to a CSV file without opening a window (`--t0`, `--t1`, `--resample HZ`, `--boot-time`).
@@ -43,6 +55,7 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-ros`: the mouse wheel over a live plot changes only the time window. It used to zoom Y at the same time. Shift + wheel, or the wheel over the Y axis, zooms Y of that plot; on a paused plot the wheel zooms both axes around the pointer.
 - `spectra-ros`: one subscription per topic. Plots, expressions, Topic Echo and the topic statistics of a topic share one subscription and one deserialization per message, on a thread of their own, so heavy plot traffic no longer delays services, parameters and graph updates. The subscription follows the QoS the publishers offer, also when a publisher starts later or restarts with another QoS
 - `spectra-ros`: the app no longer subscribes to every topic in the graph. The Topic Monitor measures the rows on screen (at most 64 topics; a row keeps its subscription for 3 s after it leaves the screen) and the topics already in use. Images, point clouds and maps are received only after Measure in the Topic Monitor or Receive messages in Topic Echo. A topic that is not measured shows "-" and a hollow dot; a measured, silent one shows 0
 - spectra-px4: live `GPS_RAW_INT` values are in plain units like the other messages: `vel` in m/s, `cog` in degrees, `eph` and `epv` as HDOP and VDOP. They were the raw integers before.
@@ -60,6 +73,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- `spectra-ros`: live plots stay precise however long the app runs. Times and values were stored as plain floats, so after an hour the points of a 1 kHz topic began to fall on a few time steps, and a latitude moved in jumps of about 20 cm or more. CSV export and Copy as TSV write the full values too.
+- `spectra-ros`: a click, drag or wheel turn in a floating panel or a menu that lies over a plot, or on the splitter beside the Plot Area, no longer pans, pauses or zooms that plot.
+- `spectra-ros`: the filter of the TF tree keeps the frames above a match, so a match deep in the tree can be seen. It used to vanish with its parent.
 - `spectra-ros`: a plot or Topic Echo opened on a latched topic (for example `/robot_description`) gets its last message, also when something else subscribed to the topic earlier.
 - `spectra-ros`: removing a plot while its topic delivers data could freeze the app.
 - spectra-px4: notifications about a log given on the command line (opened, not found, damaged) are shown. They were lost because the log is opened before the window.
@@ -434,7 +450,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/danlil240/Spectra/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/danlil240/Spectra/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/danlil240/Spectra/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/danlil240/Spectra/compare/v0.3.0...v0.4.0

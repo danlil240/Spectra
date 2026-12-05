@@ -824,6 +824,26 @@ TEST(Px4BridgeSources, RatePerChannel)
     EXPECT_EQ(bridge.channel_infos()[0].rate_hz, 0.0);
 }
 
+TEST(Px4BridgeSources, ALostLinkSaysHowLongItIsSilent)
+{
+    double    now = 10.0;
+    Px4Bridge bridge;
+    bridge.set_clock([&now]() { return now; });
+    bridge.begin_session();
+    bridge.begin_listening();
+    feed(bridge, attitude_of(1, 1, 0.0f, 0));
+    EXPECT_DOUBLE_EQ(bridge.silent_s(), 0.0);
+
+    now += 42.0;
+    bridge.tick();
+    EXPECT_EQ(bridge.state(), BridgeState::LinkLost);
+    EXPECT_DOUBLE_EQ(bridge.silent_s(), 42.0);
+
+    feed(bridge, attitude_of(1, 1, 0.0f, 1));
+    EXPECT_EQ(bridge.state(), BridgeState::Receiving);
+    EXPECT_DOUBLE_EQ(bridge.silent_s(), 0.0);
+}
+
 // Frames that arrive in pieces of any size, with noise between them.
 TEST(Px4BridgeStream, EverySplitGivesTheSameFrames)
 {

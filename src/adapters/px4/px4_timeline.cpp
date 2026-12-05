@@ -345,6 +345,11 @@ std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader)
     }
     if (!any)
         return std::nullopt;
+    // PX4 starts a log with the last value of its slow topics, under their old timestamps.  The
+    // header holds the time logging started (see ULogReader::open).
+    const uint64_t started = reader.metadata().timestamp_us;
+    if (started > first && started <= last)
+        first = started;
     return Px4TimeSpan{static_cast<double>(first) * 1e-6, static_cast<double>(last) * 1e-6};
 }
 

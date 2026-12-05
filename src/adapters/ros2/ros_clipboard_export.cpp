@@ -99,9 +99,8 @@ std::string RosClipboardExport::build_tsv(const std::vector<SeriesData>& series,
     std::vector<double> all_x;
     for (const auto& sd : series)
     {
-        for (float xf : sd.x)
+        for (double xd : sd.x)
         {
-            auto xd = static_cast<double>(xf);
             if (mode == SelectionRange::Range)
             {
                 if (xd < x_min || xd > x_max)
@@ -148,7 +147,7 @@ std::string RosClipboardExport::build_tsv(const std::vector<SeriesData>& series,
             size_t      c  = cursors[si];
             if (c < sd.x.size())
             {
-                auto             xd  = static_cast<double>(sd.x[c]);
+                const double     xd  = sd.x[c];
                 constexpr double EPS = 1e-12;
                 if (std::abs(xd - row_x) < EPS && !sd.ns.empty())
                 {
@@ -175,11 +174,11 @@ std::string RosClipboardExport::build_tsv(const std::vector<SeriesData>& series,
 
             if (c < sd.x.size())
             {
-                auto             xd  = static_cast<double>(sd.x[c]);
+                const double     xd  = sd.x[c];
                 constexpr double EPS = 1e-12;
                 if (std::abs(xd - row_x) < EPS)
                 {
-                    out << format_value(static_cast<double>(sd.y[c]), config_.precision);
+                    out << format_value(sd.y[c], config_.precision);
                     ++c;
                     continue;
                 }
@@ -251,11 +250,8 @@ ClipboardCopyResult RosClipboardExport::build_and_copy(const std::vector<int>& i
         SeriesData sd;
         sd.column_name = make_column_name(h.topic, h.field_path);
 
-        // Copy x/y data from LineSeries spans (render-thread safe when poll is idle).
-        auto xspan = ls->x_data();
-        auto yspan = ls->y_data();
-        sd.x.assign(xspan.begin(), xspan.end());
-        sd.y.assign(yspan.begin(), yspan.end());
+        // Render-thread safe when poll is idle.
+        RosCsvExport::copy_samples(*ls, sd);
         // timestamp_ns per-sample not stored in LineSeries (float X is wall time);
         // split_timestamp falls back to float decomposition when ns vec is empty.
 

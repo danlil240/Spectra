@@ -196,9 +196,9 @@ struct SubplotGroup
     std::string                ylabel_right;   // label of the twin Y axis (right_axis fields)
     std::vector<AutoPlotField> fields;
 
-    // What the subplot shows (see px4_plot_kinds.hpp).  Spectrum and Trajectory groups
-    // draw data derived from `fields`; they take no part in the shared time axis, the time
-    // origin, the flight-mode bands or the event markers.
+    // What the subplot shows (see px4_plot_kinds.hpp).  The other kinds than Time draw data
+    // derived from `fields`, without the flight-mode bands and event markers.  Spectrum and
+    // Trajectory take no part in the shared time axis and the time origin; Spectrogram does.
     SubplotKind kind{SubplotKind::Time};
     // X axis label of a Trajectory group; empty = "East [m]".  Unused by the other kinds.
     std::string xlabel;
@@ -211,7 +211,10 @@ struct SubplotGroup
         std::vector<double> x;
         std::vector<float>  y;
     };
-    std::vector<DerivedLine>            derived;
+    std::vector<DerivedLine> derived;
+    // Spectrogram: the image, and the time offset it was last drawn with.
+    SpectrogramImage                    image;
+    double                              image_offset{0.0};
     std::vector<const spectra::Series*> derived_series;
     const spectra::Axes*                derived_axes{nullptr};
     bool                                derived_dirty{true};
@@ -283,6 +286,9 @@ class Px4AppShell
     bool show_spectrum_for_series(const spectra::Series* s);
     // Same, for a field with samples (as held by a group).
     bool add_spectrum(const AutoPlotField& field);
+    // The same for a Spectrogram subplot (PSD in dB over time and frequency).
+    bool show_spectrogram_for_series(const spectra::Series* s);
+    bool add_spectrogram(const AutoPlotField& field);
 
     // Adds a Trajectory subplot of the local position (East on X, North on Y), with the
     // setpoint track when the log has vehicle_local_position_setpoint.  False when the log
@@ -687,11 +693,16 @@ class Px4AppShell
     std::string x_label_for(const SubplotGroup& group) const;
     // Y axis label of a subplot group (a Spectrum group defaults to "PSD [dB]").
     static std::string y_label_for(const SubplotGroup& group);
-    // Builds the lines of a Spectrum / Trajectory group from its fields.
+    // Builds the lines or the image of a Spectrum / Trajectory / Spectrogram group.
     void compute_derived(SubplotGroup& group);
-    // Draws a Spectrum / Trajectory group on `ax` (recomputed when `rebuild` or when the
-    // group is new on this axes).
-    void sync_derived_group(FigurePlots& fp, SubplotGroup& group, spectra::Axes& ax, bool rebuild);
+    // Draws such a group on `ax` (recomputed when `rebuild` or when the group is new on this
+    // axes).  True when it was drawn anew, and the axes fitted to it.
+    bool sync_derived_group(FigurePlots& fp, SubplotGroup& group, spectra::Axes& ax, bool rebuild);
+    // Adds a subplot of `kind` made from one plotted log field; false (with a toast) when the
+    // field cannot supply it.
+    bool add_frequency_view(const AutoPlotField& field, SubplotKind kind);
+    // The logged field that the plotted series `s` shows, or null.
+    const AutoPlotField* field_of_series(const spectra::Series* s) const;
     // Re-evaluates the origin against the log that just loaded.
     void   refresh_time_origin();
     size_t decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const;

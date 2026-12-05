@@ -1888,6 +1888,22 @@ if(SPECTRA_USE_ROS2)
         set_tests_properties(unit_test_subplot_manager PROPERTIES LABELS "ros2")
     endif()
 
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_series_precision.cpp)
+        add_executable(unit_test_series_precision
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_series_precision.cpp
+        )
+        target_link_libraries(unit_test_series_precision PRIVATE
+            spectra
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_series_precision PRIVATE cxx_std_20)
+        target_include_directories(unit_test_series_precision PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+        )
+        add_test(NAME unit_test_series_precision COMMAND unit_test_series_precision)
+    endif()
+
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_series_pruning.cpp)
         add_executable(unit_test_plot_series_pruning
             ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plot_series_pruning.cpp

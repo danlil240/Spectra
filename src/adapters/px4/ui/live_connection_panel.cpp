@@ -298,7 +298,7 @@ void LiveConnectionPanel::draw_status()
             ImGui::TextWrapped("Some links stay silent until they see a GCS heartbeat (off).");
     }
     else if (state == BridgeState::LinkLost)
-        error_text(std::format("Link lost - no packets for {:.0f} s", Px4Bridge::kLinkTimeoutS));
+        error_text(std::format("Link lost - last packet {:.0f} s ago", bridge_.silent_s()));
     else
         ImGui::Text("State: %s", bridge_state_name(state));
 

@@ -10,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_image.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "ui/window/window_manager.hpp"
@@ -1983,10 +1984,14 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
         return false;
     }
 
-    // A trajectory takes its fields in X / Y pairs, so a drop on it makes a subplot of its own.
-    if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size()
-        && fp->groups[static_cast<size_t>(axes_index)].kind == SubplotKind::Trajectory)
-        axes_index = -1;
+    // A trajectory takes its fields in X / Y pairs and a spectrogram shows one field, so a drop
+    // on them makes a subplot of its own.
+    if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size())
+    {
+        const SubplotKind kind = fp->groups[static_cast<size_t>(axes_index)].kind;
+        if (kind == SubplotKind::Trajectory || kind == SubplotKind::Spectrogram)
+            axes_index = -1;
+    }
     if (axes_index >= 0 && static_cast<size_t>(axes_index) < fp->groups.size())
     {
         // Dropped on a subplot: the fields join its group.
@@ -2183,11 +2188,11 @@ void Px4AppShell::apply_axis_links(FigurePlots& fp)
     unlink_axes(fp);
     if (!link_x_ || fp.groups.empty() || !fp.figure || fp.figure->axes_mut().size() < 2)
         return;
-    // Only the time subplots share an X range (not spectra or trajectories).
+    // Only the subplots over time share an X range (not spectra or trajectories).
     auto&  axes        = fp.figure->axes_mut();
     size_t time_axes   = 0;
     auto   is_time_idx = [&](size_t i)
-    { return i >= fp.groups.size() || fp.groups[i].kind == SubplotKind::Time; };
+    { return i >= fp.groups.size() || has_time_axis(fp.groups[i].kind); };
     for (size_t i = 0; i < axes.size(); ++i)
         if (axes[i] && is_time_idx(i))
             ++time_axes;
@@ -2348,15 +2353,30 @@ std::string Px4AppShell::y_label_for(const SubplotGroup& group)
 {
     if (group.kind == SubplotKind::Spectrum && group.ylabel.empty())
         return "PSD [dB]";
+    if (group.kind == SubplotKind::Spectrogram && group.ylabel.empty())
+        return "Frequency [Hz]";
     return group.ylabel;
 }
 
-// The lines of a Spectrum / Trajectory group.  Live (MAVLink) fields are not supported
-// here: their samples are not kept as a series that could be transformed, so they are skipped.
+// The data a Spectrum / Trajectory / Spectrogram group draws.  Live (MAVLink) fields are not
+// supported here: their samples are not kept as a series that could be transformed, so they are
+// skipped.
 void Px4AppShell::compute_derived(SubplotGroup& group)
 {
     group.derived.clear();
-    if (group.kind == SubplotKind::Spectrum)
+    group.image = {};
+    if (group.kind == SubplotKind::Spectrogram)
+    {
+        // One image per subplot: the first field.
+        if (!group.fields.empty() && !group.fields.front().live)
+        {
+            const AutoPlotField& f = group.fields.front();
+            group.image            = spectrogram_image(f.times, f.values);
+            if (!group.image.ok())
+                toasts_->warning("No spectrogram for " + f.label, group.image.error);
+        }
+    }
+    else if (group.kind == SubplotKind::Spectrum)
     {
         for (const auto& f : group.fields)
         {
@@ -2413,16 +2433,30 @@ static void fit_track_to_scale(SubplotGroup& group, spectra::Axes& ax)
     group.scaled_y = ax.y_limits();
 }
 
-void Px4AppShell::sync_derived_group(FigurePlots&   fp,
+bool Px4AppShell::sync_derived_group(FigurePlots&   fp,
                                      SubplotGroup&  group,
                                      spectra::Axes& ax,
                                      bool           rebuild)
 {
     spectra::Figure* fig = fp.figure;
     if (!fig)
-        return;
+        return false;
+    const double image_offset =
+        group.fields.empty() ? 0.0 : offset_for_log(group.fields.front().log_id);
     if (!rebuild && !group.derived_dirty && group.derived_axes == &ax)
     {
+        // Another time origin moves the image; the caller moves the view.
+        if (group.kind == SubplotKind::Spectrogram && image_offset != group.image_offset)
+        {
+            for (auto& sp : ax.series_mut())
+                if (auto* img = dynamic_cast<spectra::ImageSeries*>(sp.get());
+                    img && !group.derived_series.empty() && img == group.derived_series.front())
+                    img->extent(group.image.t0 - image_offset,
+                                group.image.t1 - image_offset,
+                                group.image.f0,
+                                group.image.f1);
+            group.image_offset = image_offset;
+        }
         // Keep the track to scale when the plot changes shape, until the user zooms or pans.
         const spectra::AxisLimits xl = ax.x_limits();
         const spectra::AxisLimits yl = ax.y_limits();
@@ -2430,7 +2464,7 @@ void Px4AppShell::sync_derived_group(FigurePlots&   fp,
             && xl.max == group.scaled_x.max && yl.min == group.scaled_y.min
             && yl.max == group.scaled_y.max)
             fit_track_to_scale(group, ax);
-        return;
+        return false;
     }
 
     for (const spectra::Series* s : group.derived_series)
@@ -2455,6 +2489,20 @@ void Px4AppShell::sync_derived_group(FigurePlots&   fp,
         group.derived_series.push_back(&ls);
         fp.derived_drawn.push_back(&ls);
     }
+    if (group.image.ok())
+    {
+        auto& img = ax.imshow(group.image.db, group.image.cols, group.image.rows);
+        img.extent(group.image.t0 - image_offset,
+                   group.image.t1 - image_offset,
+                   group.image.f0,
+                   group.image.f1);
+        img.colormap_range(group.image.db_min, group.image.db_max);
+        img.label(group.fields.front().label + " [dB]");
+        img.set_show_in_legend(false);   // the colorbar says what the colours mean
+        group.image_offset = image_offset;
+        group.derived_series.push_back(&img);
+        fp.derived_drawn.push_back(&img);
+    }
     group.derived_axes = &ax;
 
     ax.auto_fit();
@@ -2464,39 +2512,51 @@ void Px4AppShell::sync_derived_group(FigurePlots&   fp,
         group.track_y = ax.y_limits();
         fit_track_to_scale(group, ax);
     }
+    return true;
 }
 
-bool Px4AppShell::add_spectrum(const AutoPlotField& field)
+bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kind)
 {
+    const std::string what = subplot_kind_name(kind);   // "spectrum" or "spectrogram"
     if (field.live)
     {
-        toasts_->warning("No spectrum for live fields", "Spectra needs a logged field.");
+        toasts_->warning("No " + what + " for live fields", "Spectra needs a logged field.");
         return false;
     }
     if (field.times.size() < 2)
     {
-        toasts_->warning("No spectrum for " + field.label, "The field has too few samples.");
+        toasts_->warning("No " + what + " for " + field.label, "The field has too few samples.");
         return false;
     }
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
 
     SubplotGroup group;
-    group.kind  = SubplotKind::Spectrum;
-    group.title = field.label + " spectrum";
+    group.kind  = kind;
+    group.title = field.label + " " + what;
     group.fields.push_back(field);
     compute_derived(group);
-    if (group.derived.empty())
+    if (group.derived.empty() && !group.image.ok())
         return false;   // compute_derived said why
     fp.groups.push_back(std::move(group));
     sync_figure(fp, true);
     return true;
 }
 
-bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
+bool Px4AppShell::add_spectrum(const AutoPlotField& field)
+{
+    return add_frequency_view(field, SubplotKind::Spectrum);
+}
+
+bool Px4AppShell::add_spectrogram(const AutoPlotField& field)
+{
+    return add_frequency_view(field, SubplotKind::Spectrogram);
+}
+
+const AutoPlotField* Px4AppShell::field_of_series(const spectra::Series* s) const
 {
     if (!s)
-        return false;
+        return nullptr;
     for (const auto& fp : plots_)
     {
         const auto it = std::find_if(fp->owned.begin(),
@@ -2510,10 +2570,22 @@ bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
                 continue;
             for (const auto& f : group.fields)
                 if (f.key() == it->key)
-                    return add_spectrum(f);
+                    return &f;
         }
     }
-    return false;
+    return nullptr;
+}
+
+bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
+{
+    const AutoPlotField* f = field_of_series(s);
+    return f && add_spectrum(AutoPlotField(*f));
+}
+
+bool Px4AppShell::show_spectrogram_for_series(const spectra::Series* s)
+{
+    const AutoPlotField* f = field_of_series(s);
+    return f && add_spectrogram(AutoPlotField(*f));
 }
 
 bool Px4AppShell::can_add_trajectory_xy() const
@@ -2723,6 +2795,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             ax.title(reader_.is_open() ? "PX4 ULog — no data" : "PX4");
             ax.xlabel("time (s)");
             ax.ylabel("");
+            ax.show_colorbar(false);
             fp.placeholder_styled = true;
         }
         fig->legend().visible = false;
@@ -2800,15 +2873,23 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             ax.ylabel(y_label_for(group));
             ax.grid(true);
             ax.show_border(true);
+            ax.show_colorbar(group.kind == SubplotKind::Spectrogram);
             group.style_dirty = false;
             group.styled_axes = &ax;
         }
 
-        // Spectrum and Trajectory subplots are built from their fields when the group is
-        // built or changes; they follow neither the shared time axis nor live scrolling.
+        // The other kinds are built from their fields when the group is built or changes and
+        // do not scroll with live data.  Only a spectrogram follows the shared time axis.
         if (group.kind != SubplotKind::Time)
         {
-            sync_derived_group(fp, group, ax, restyle);
+            const bool drawn = sync_derived_group(fp, group, ax, restyle);
+            if (link_x_ && has_time_axis(group.kind))
+            {
+                const spectra::AxisLimits xl = ax.x_limits();
+                x_views.push_back({group.image.ok(), drawn, xl.min, xl.max});
+                x_view_axes.push_back(i);
+                any_fitted = any_fitted || drawn;
+            }
             continue;
         }
 
@@ -3370,7 +3451,7 @@ void Px4AppShell::apply_origins(TimeOrigin primary,
         {
             if (!axes[i])
                 continue;
-            if (fp.groups[i].kind != SubplotKind::Time)
+            if (!has_time_axis(fp.groups[i].kind))
                 continue;   // frequency / position axes do not move with the time origin
             const auto& fields   = fp.groups[i].fields;
             const bool  any_live = std::any_of(fields.begin(),
@@ -3438,7 +3519,7 @@ bool Px4AppShell::center_plots_on(double t)
         const auto& axes = fp->figure->axes();
         for (size_t i = 0; i < fp->groups.size() && i < axes.size(); ++i)
         {
-            if (!axes[i] || fp->groups[i].kind != SubplotKind::Time)
+            if (!axes[i] || !has_time_axis(fp->groups[i].kind))
                 continue;
             const spectra::AxisLimits xl   = axes[i]->x_limits();
             double                    span = xl.max - xl.min;

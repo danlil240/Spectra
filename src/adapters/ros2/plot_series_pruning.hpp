@@ -36,19 +36,19 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
     if (xspan.empty())
         return;
 
-    const float buffer = static_cast<float>(std::max(0.0, prune_buffer_s));
+    // Stored x values are offsets from x_offset(); the limits are logical values.
+    const double newest = ls.x_offset() + static_cast<double>(xspan.back());
+    const double buffer = std::max(0.0, prune_buffer_s);
     if (axes.is_presented_buffer_following() && axes.has_presented_buffer()
         && axes.presented_buffer_seconds() > 0.0f)
     {
         // Anchor on the latest sample and the wall-clock scroll edge so stamp/wall
         // skew cannot leave samples outside the retention window.
-        const auto  xlim       = axes.x_limits();
-        const float anchor_max = std::max(xspan.back(), static_cast<float>(xlim.max));
-        const float window     = axes.presented_buffer_seconds();
-        const float keep_lo    = anchor_max - window - buffer;
-        const float keep_hi    = anchor_max + buffer;
-        ls.erase_before(keep_lo);
-        ls.erase_after(keep_hi);
+        const auto   xlim       = axes.x_limits();
+        const double anchor_max = std::max(newest, static_cast<double>(xlim.max));
+        const double window     = static_cast<double>(axes.presented_buffer_seconds());
+        ls.erase_before(anchor_max - window - buffer);
+        ls.erase_after(anchor_max + buffer);
     }
     else
     {
@@ -57,7 +57,7 @@ inline void prune_time_series(Series& series, Axes& axes, double prune_buffer_s,
         // arrived while the view was frozen; they must stay so that resuming shows an unbroken
         // series up to "now".
         const auto xlim = axes.x_limits();
-        ls.erase_before(static_cast<float>(xlim.min - prune_buffer_s));
+        ls.erase_before(static_cast<double>(xlim.min) - prune_buffer_s);
     }
 
     // Memory cap only; the time-based erase above defines the retained span.

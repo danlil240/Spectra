@@ -234,12 +234,8 @@ CsvExportResult RosCsvExport::export_plots(const std::vector<int>& plot_ids,
         SeriesData sd;
         sd.column_name = make_column_name(h.topic, h.field_path);
 
-        // Copy x/y data from the LineSeries (render-thread safe when called
-        // between poll() calls).
-        auto xs = h.series->x_data();
-        auto ys = h.series->y_data();
-        sd.x.assign(xs.begin(), xs.end());
-        sd.y.assign(ys.begin(), ys.end());
+        // Render-thread safe when called between poll() calls.
+        copy_samples(*h.series, sd);
 
         // ns data is not stored in LineSeries (it's only in the ring buffer
         // before appending).  We leave ns empty; split_timestamp falls back
@@ -250,6 +246,20 @@ CsvExportResult RosCsvExport::export_plots(const std::vector<int>& plot_ids,
     }
 
     return build_result(series_vec, mode, x_min, x_max);
+}
+
+void RosCsvExport::copy_samples(const spectra::LineSeries& series, SeriesData& out)
+{
+    const auto xs = series.x_data();
+    const auto ys = series.y_data();
+    const auto n  = std::min(xs.size(), ys.size());
+    out.x.resize(n);
+    out.y.resize(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        out.x[i] = series.x_offset() + static_cast<double>(xs[i]);
+        out.y[i] = series.y_offset() + static_cast<double>(ys[i]);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -282,10 +292,8 @@ CsvExportResult RosCsvExport::build_result(const std::vector<SeriesData>& series
 
     for (const auto& sd : series)
     {
-        for (float xf : sd.x)
+        for (double xd : sd.x)
         {
-            auto xd = static_cast<double>(xf);
-
             // Range filter.
             if (mode == RangeMode::Visible)
             {
@@ -365,19 +373,19 @@ CsvExportResult RosCsvExport::build_result(const std::vector<SeriesData>& series
             size_t&           cur = cursors[si];
 
             // Advance cursor to first X >= row_x.
-            while (cur < sd.x.size() && static_cast<double>(sd.x[cur]) < row_x - MATCH_EPS)
+            while (cur < sd.x.size() && sd.x[cur] < row_x - MATCH_EPS)
             {
                 ++cur;
             }
 
             // Check exact match.
-            if (cur < sd.x.size() && std::abs(static_cast<double>(sd.x[cur]) - row_x) <= MATCH_EPS)
+            if (cur < sd.x.size() && std::abs(sd.x[cur] - row_x) <= MATCH_EPS)
             {
                 // Retrieve ns if available.
                 int64_t ns = (cur < sd.ns.size()) ? sd.ns[cur] : 0;
                 (void)ns;   // Used in future enhancement; fall through to float decomp.
 
-                row.push_back(format_value(static_cast<double>(sd.y[cur]), config_.precision));
+                row.push_back(format_value(sd.y[cur], config_.precision));
             }
             else
             {

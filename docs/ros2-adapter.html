@@ -455,7 +455,8 @@
                 <li>Drag numeric field from echo panel to axes</li>
                 <li>Right-click: "Plot in current axes / new subplot"</li>
                 <li>Auto-scroll time window (1 s – 3 600 s, default 30 s)</li>
-                <li>Pan/zoom pauses auto-scroll; Home resumes</li>
+                <li>Panning pauses auto-scroll; Home resumes</li>
+                <li>The mouse wheel sets the time window; Shift + wheel zooms Y</li>
                 <li>Memory indicator + automatic data pruning</li>
                 <li>Configurable N×M subplot grid with shared X / linked axes</li>
               </ul>
@@ -598,7 +599,12 @@
                 Configurable range: <strong>1 s – 3 600 s</strong> (default 30 s).
               </p>
               <ul>
-                <li>Pan or zoom → auto-scroll pauses, indicator shown</li>
+                <li>Mouse wheel → longer or shorter window on all plots; Y is left alone</li>
+                <li>Shift + wheel, or the wheel over the Y axis → zoom Y of that plot</li>
+                <li>Pointer over a curve → tooltip with the time, the value and the slope there</li>
+                <li>Pan → auto-scroll pauses, indicator shown; the wheel then zooms both axes</li>
+                <li>Click a row of the Log Viewer → the plots show that moment (with a bag
+                    open the playhead goes there too)</li>
                 <li>Press <strong>Home</strong> to resume auto-scroll</li>
                 <li>Data outside 2× the window is pruned to bound memory</li>
                 <li>Current memory usage shown in the status bar</li>

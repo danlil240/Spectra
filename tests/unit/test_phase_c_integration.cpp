@@ -307,7 +307,7 @@ TEST_F(PhaseCIntegrationTest, PollDeliversTwistLinearXData)
     ASSERT_GE(ydata.size(), static_cast<size_t>(N));
     for (int i = 0; i < N; ++i)
     {
-        EXPECT_NEAR(static_cast<double>(ydata[i]), expected_vals[i], 1e-5)
+        EXPECT_NEAR(h.series->y_offset() + ydata[i], expected_vals[i], 1e-5)
             << "Twist.linear.x mismatch at sample " << i;
     }
 }

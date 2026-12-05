@@ -66,6 +66,7 @@
 #include "ros2_bridge.hpp"
 #include "ros_plot_manager.hpp"   // DirectWriteContext
 #include "ros_time_source.hpp"
+#include "series_precision.hpp"
 
 // AxisLinkManager lives under src/ui/data/ — not a public include header.
 // We forward-declare here and include the .hpp from subplot_manager.cpp.
@@ -98,7 +99,7 @@ class SeriesTransform
     std::string label_suffix() const;
 
     // Append one sample, presented through the current scale and offset.
-    void append(spectra::LineSeries& series, float x, double raw);
+    void append(spectra::LineSeries& series, double x, double raw);
 
     // Replace the whole series with `x` and `raw_y` (their common length),
     // presenting y through the current scale and offset.
@@ -114,6 +115,9 @@ class SeriesTransform
     // Change the setting only; the data of the series is left as it is.
     void assign(double scale, double offset);
 
+    // Keep the newest samples of a live time series precise; once per frame, UI thread.
+    void recenter(spectra::LineSeries& series) { precision_.recenter(series); }
+
     // User-chosen label without the scale suffix; empty = default.  UI thread only.
     std::string custom_label;
 
@@ -121,6 +125,7 @@ class SeriesTransform
     mutable std::mutex mutex_;
     double             scale_{1.0};
     double             offset_{0.0};
+    SeriesPrecision    precision_;
 };
 
 // " x 0.1 + 2" for (0.1, 2), " - 3" for (1, -3); empty for (1, 0).
@@ -507,6 +512,12 @@ class SubplotManager
     // scrolling: the paused slot leaves the X-link group, so panning or zooming
     // it no longer moves its peers. Resuming any slot relinks the group.
     void pause_scroll_alone(int slot);
+
+    // Scroll all time plots to `time_s` (the clock of set_now()) and leave them
+    // paused there; their visible span is kept.  With `center` false, plots that
+    // already show the time stay as they are.  Returns false, and changes
+    // nothing, when no plot has data around that time.
+    bool show_time(double time_s, bool center);
 
     // Pause / resume all slots.
     void pause_all_scroll();

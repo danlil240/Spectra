@@ -1522,6 +1522,67 @@ TEST_F(SubplotManagerLiveTest, RemovePlotWhilePublishing)
 // main
 // ============================================================
 
+// ============================================================
+// Suite: show_time
+// ============================================================
+
+TEST_F(SubplotManagerTest, ShowTimeCentresThePlotsAndPausesThem)
+{
+    SubplotManager mgr(bridge_, intr_, 2, 1);
+    auto           a = mgr.add_plot(1, "/t", "data", "std_msgs/msg/Float64");
+    auto           b = mgr.add_plot(2, "/u", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    mgr.set_shared_time_origin(5000.0);
+    for (int i = 0; i <= 100; ++i)
+        a.series->append(static_cast<double>(i), 1.0);
+    a.series->commit_pending();
+    a.axes->xlim(80.0, 100.0);
+    b.axes->xlim(80.0, 100.0);
+
+    ASSERT_TRUE(mgr.show_time(5030.0, true));
+    for (const auto* ax : {a.axes, b.axes})
+    {
+        EXPECT_DOUBLE_EQ(ax->x_limits().min, 20.0);
+        EXPECT_DOUBLE_EQ(ax->x_limits().max, 40.0);
+        EXPECT_FALSE(ax->is_presented_buffer_following());
+    }
+
+    // Already in view: nothing moves unless it is to be centred.
+    ASSERT_TRUE(mgr.show_time(5039.0, false));
+    EXPECT_DOUBLE_EQ(a.axes->x_limits().min, 20.0);
+
+    // No data there: the view stays.
+    EXPECT_FALSE(mgr.show_time(5200.0, true));
+    EXPECT_FALSE(mgr.show_time(4000.0, true));
+    EXPECT_DOUBLE_EQ(a.axes->x_limits().min, 20.0);
+}
+
+TEST_F(SubplotManagerTest, ShowTimeWithoutPlotsIsRefused)
+{
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    EXPECT_FALSE(mgr.show_time(1.0, true));
+}
+
+TEST_F(SubplotManagerTest, TransformKeepsTheOffsetOfAPreciseSeries)
+{
+    spectra::LineSeries series;
+    SeriesTransform     t;
+    for (int i = 0; i < 200; ++i)
+    {
+        t.append(series, i * 1.0, 31.26 + i * 1e-7);
+        t.recenter(series);
+    }
+    series.commit_pending();
+    const auto y_at = [&](size_t i)
+    { return series.y_offset() + static_cast<double>(series.y_data()[i]); };
+    EXPECT_NEAR(y_at(199), 31.26 + 199e-7, 2e-9);
+
+    t.rescale(series, 10.0, 1.0);
+    series.commit_pending();
+    EXPECT_NEAR(y_at(199), 10.0 * (31.26 + 199e-7) + 1.0, 1e-5);
+}
+
 int main(int argc, char** argv)
 {
     ::testing::InitGoogleTest(&argc, argv);

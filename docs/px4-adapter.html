@@ -209,7 +209,12 @@ cmake --build build --target spectra-px4 -j$(nproc)
             <article class="card">
               <h3>ULog File Panel</h3>
               <p>Browse the topic tree of an opened ULog. Expand a topic, drag a
-              field onto any axes, and Spectra creates a series automatically.</p>
+              field onto any axes, and Spectra creates a series automatically.
+              The filter finds topics and fields (<code>gyro</code>,
+              <code>temperature</code>, <code>local_position.vx</code>), and each
+              topic shows its number of messages and its rate. The Log tab lists
+              the logged messages by severity and text; click one to centre the
+              plots on it.</p>
             </article>
             <article class="card">
               <h3>Live Connection Panel</h3>
@@ -229,7 +234,8 @@ cmake --build build --target spectra-px4 -j$(nproc)
               to the logged fields. <em>Plots &gt; Add Formula</em> plots an
               expression, <em>Add Trajectory (XY)</em> the flown track, and
               <em>Show Spectrum</em> in a series' right-click menu its power
-              spectral density.</p>
+              spectral density. <em>Show Spectrogram</em> there draws the
+              spectrum over time, on the same time axis as the other plots.</p>
             </article>
             <article class="card">
               <h3>Standard Spectra UI</h3>

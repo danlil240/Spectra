@@ -120,6 +120,10 @@ class DataInteraction
     bool tooltip_active() const { return tooltip_.enabled(); }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
+    // True while something else has the pointer, such as a panel that lies over the axes or hides
+    // the part they scrolled into: update() then treats the cursor as off the figure.
+    void set_hover_suppressed(bool s) { hover_suppressed_ = s; }
+
     // Marker / data label control
     // data_x/data_y are absolute data coordinates (series offsets included).
     void add_marker(double        data_x,
@@ -357,6 +361,7 @@ class DataInteraction
     CompareReadout     compare_;
     bool               compare_drawn_      = false;
     bool               compare_suppressed_ = false;
+    bool               hover_suppressed_   = false;
     bool               spikes3d_enabled_   = true;
     bool               spikes3d_drawn_     = false;
     DataMarkerManager  markers_;

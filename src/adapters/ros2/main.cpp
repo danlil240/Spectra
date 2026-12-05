@@ -417,6 +417,16 @@ int main(int argc, char** argv)
                 // frame, not just whether the panel is open: a tab behind another tab is open.
                 if (ui_ctx && ui_ctx->imgui_ui)
                     ui_ctx->imgui_ui->set_render_figure_enabled(shell.plot_area_on_screen());
+                // The plots lie in an ImGui window, so the core gets no pointer moves for them:
+                // pass them on here for the hover tooltip.  Plots that scroll reach under the
+                // panels around them: no tooltip there.
+                if (ui_ctx && ui_ctx->data_interaction)
+                {
+                    const auto pointer = shell.plot_pointer();
+                    ui_ctx->data_interaction->set_hover_suppressed(!pointer);
+                    if (pointer)
+                        ui_ctx->input_handler.on_mouse_move(pointer->first, pointer->second);
+                }
             });
         // GPU scene render callback — invoked during the active Vulkan render
         // pass (before ImGui overlay) so the 3D scene viewport is drawn with

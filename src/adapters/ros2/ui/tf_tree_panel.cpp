@@ -2,7 +2,10 @@
 
 #include "ui/tf_tree_panel.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <unordered_map>
 
 #include "messages/tf_adapter.hpp"
 
@@ -123,6 +126,48 @@ bool TfTreePanel::can_transform(const std::string& source_frame,
     return buffer_.can_transform(source_frame, target_frame);
 }
 
+std::unordered_set<std::string> visible_tf_frames(const TfTreeSnapshot& snapshot,
+                                                  const std::string&    filter,
+                                                  bool                  show_static,
+                                                  bool                  show_dynamic)
+{
+    const auto lowercase = [](std::string text)
+    {
+        std::transform(text.begin(),
+                       text.end(),
+                       text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+
+    std::unordered_map<std::string, const TfFrameStats*> by_name;
+    for (const auto& frame : snapshot.frames)
+        by_name.emplace(frame.frame_id, &frame);
+
+    const std::string               needle = lowercase(filter);
+    std::unordered_set<std::string> visible;
+    for (const auto& frame : snapshot.frames)
+    {
+        if (frame.is_static ? !show_static : !show_dynamic)
+            continue;
+        if (!needle.empty() && lowercase(frame.frame_id).find(needle) == std::string::npos
+            && lowercase(frame.parent_frame_id).find(needle) == std::string::npos)
+            continue;
+
+        // Add the frame and what is above it; stop at a frame already listed
+        // (its ancestors are too), which also ends a loop in broken TF data.
+        std::string name = frame.frame_id;
+        while (!name.empty() && visible.insert(name).second)
+        {
+            const auto it = by_name.find(name);
+            if (it == by_name.end())
+                break;
+            name = it->second->parent_frame_id;
+        }
+    }
+    return visible;
+}
+
 void TfTreePanel::inject_transform(const TransformStamp& ts)
 {
     buffer_.inject_transform(ts);
@@ -152,11 +197,9 @@ namespace
 {
 void draw_tree_node(const std::string&                      frame_id,
                     const TfTreeSnapshot&                   snapshot,
-                    const std::string&                      filter,
+                    const std::unordered_set<std::string>&  visible,
                     std::string&                            selected_frame,
-                    const TfTreePanel::FrameSelectCallback& callback,
-                    bool                                    show_static,
-                    bool                                    show_dynamic)
+                    const TfTreePanel::FrameSelectCallback& callback)
 {
     const TfFrameStats* stats = nullptr;
     for (const auto& frame : snapshot.frames)
@@ -168,14 +211,7 @@ void draw_tree_node(const std::string&                      frame_id,
         }
     }
 
-    if (!stats)
-        return;
-    if (stats->is_static && !show_static)
-        return;
-    if (!stats->is_static && !show_dynamic)
-        return;
-    if (!filter.empty() && frame_id.find(filter) == std::string::npos
-        && stats->parent_frame_id.find(filter) == std::string::npos)
+    if (!stats || !visible.contains(frame_id))
         return;
 
     const auto children_it = snapshot.children.find(frame_id);
@@ -213,13 +249,7 @@ void draw_tree_node(const std::string&                      frame_id,
     if (has_children && opened)
     {
         for (const auto& child : children_it->second)
-            draw_tree_node(child,
-                           snapshot,
-                           filter,
-                           selected_frame,
-                           callback,
-                           show_static,
-                           show_dynamic);
+            draw_tree_node(child, snapshot, visible, selected_frame, callback);
         ImGui::TreePop();
     }
 }
@@ -256,7 +286,7 @@ void TfTreePanel::draw_inline()
         callback = select_cb_;
     }
 
-    const std::string filter(filter_buf_);
+    const auto visible = visible_tf_frames(snapshot, filter_buf_, show_static_, show_dynamic_);
     ImGui::BeginChild("##tf_tree_scroll",
                       ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.55f),
                       0);
@@ -267,24 +297,12 @@ void TfTreePanel::draw_inline()
     else if (snapshot.roots.empty())
     {
         for (const auto& frame : snapshot.frames)
-            draw_tree_node(frame.frame_id,
-                           snapshot,
-                           filter,
-                           selected_frame_,
-                           callback,
-                           show_static_,
-                           show_dynamic_);
+            draw_tree_node(frame.frame_id, snapshot, visible, selected_frame_, callback);
     }
     else
     {
         for (const auto& root : snapshot.roots)
-            draw_tree_node(root,
-                           snapshot,
-                           filter,
-                           selected_frame_,
-                           callback,
-                           show_static_,
-                           show_dynamic_);
+            draw_tree_node(root, snapshot, visible, selected_frame_, callback);
     }
     ImGui::EndChild();
 

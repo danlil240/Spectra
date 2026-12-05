@@ -217,6 +217,7 @@ set(SPECTRA_UNIT_TESTS
     test_theme_registry
     test_sequential_palette
     test_marker_actions
+    test_series_removal_wiring
     test_settings_layout
     test_phase2_integration
     test_split_view

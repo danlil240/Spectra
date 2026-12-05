@@ -9,6 +9,7 @@
 #include "core/figure_layout.hpp"
 #include "core/layout.hpp"
 #include "render/renderer.hpp"
+#include "series_removal_wiring.hpp"
 #include "render/vulkan/vk_backend.hpp"
 #include <spectra/figure_registry.hpp>
 #include "window_ui_context.hpp"
@@ -232,36 +233,20 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
     // Helper: wire deferred-deletion callbacks on a figure's axes
     // BEFORE the user's on_frame callback can call clear_series().
-    // Only set on axes that don't already have it (avoids per-frame
-    // std::function allocation for the common case of unchanged axes).
+    // Axes the renderer drew before this ran (a figure made last frame)
+    // carry its GPU-only fallback, which this replaces; see
+    // series_removal_wiring.hpp.
     auto wire_series_callbacks = [this, &ui_ctx](Figure* fig)
     {
-        for (auto& axes_ptr : fig->axes())
-        {
-            if (axes_ptr && !axes_ptr->has_series_removed_callback())
-                axes_ptr->set_series_removed_callback(
-                    [this, &ui_ctx](const Series* s)
-                    {
-                        renderer_.notify_series_removed(s);
-                        if (ui_ctx.data_interaction)
-                            ui_ctx.data_interaction->notify_series_removed(s);
-                        if (ui_ctx.imgui_ui)
-                            ui_ctx.imgui_ui->notify_series_removed(s);
-                    });
-        }
-        for (auto& axes_ptr : fig->all_axes())
-        {
-            if (axes_ptr && !axes_ptr->has_series_removed_callback())
-                axes_ptr->set_series_removed_callback(
-                    [this, &ui_ctx](const Series* s)
-                    {
-                        renderer_.notify_series_removed(s);
-                        if (ui_ctx.data_interaction)
-                            ui_ctx.data_interaction->notify_series_removed(s);
-                        if (ui_ctx.imgui_ui)
-                            ui_ctx.imgui_ui->notify_series_removed(s);
-                    });
-        }
+        wire_series_removed_callbacks(*fig,
+                                      [this, &ui_ctx](const Series* s)
+                                      {
+                                          renderer_.notify_series_removed(s);
+                                          if (ui_ctx.data_interaction)
+                                              ui_ctx.data_interaction->notify_series_removed(s);
+                                          if (ui_ctx.imgui_ui)
+                                              ui_ctx.imgui_ui->notify_series_removed(s);
+                                      });
     };
 
     // Wire callbacks for ALL figures in the window (not just the active one).

@@ -1013,9 +1013,10 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
     (void)active_figure;
     #endif
 #else
-    (void)ui_ctx;
     (void)active_figure;
 #endif
+    if (ui_ctx.run_background_ticks())
+        redraw = true;
     return redraw;
 }
 
@@ -1234,9 +1235,8 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
 #ifdef SPECTRA_USE_IMGUI
         if (ui_ctx.imgui_ui)
         {
-            const auto& scene_cb = ui_ctx.imgui_ui->scene_render_callback();
-            if (scene_cb)
-                scene_cb(renderer_);
+            ui_ctx.imgui_ui->for_each_scene_render_callback(
+                [this](const ImGuiIntegration::SceneRenderCallback& cb) { cb(renderer_); });
         }
 #endif
 

@@ -1398,6 +1398,30 @@ void ImGuiIntegration::apply_os_cursor_after_backend()
     #endif
 }
 
+uint64_t ImGuiIntegration::add_scene_render_callback(SceneRenderCallback cb)
+{
+    const uint64_t id = next_scene_render_cb_id_++;
+    scene_render_cbs_.emplace_back(id, std::move(cb));
+    return id;
+}
+
+bool ImGuiIntegration::remove_scene_render_callback(uint64_t id)
+{
+    return std::erase_if(scene_render_cbs_, [id](const auto& e) { return e.first == id; }) > 0;
+}
+
+void ImGuiIntegration::for_each_scene_render_callback(
+    const std::function<void(const SceneRenderCallback&)>& fn) const
+{
+    if (scene_render_cb_)
+        fn(scene_render_cb_);
+    for (const auto& [id, cb] : scene_render_cbs_)
+    {
+        if (cb)
+            fn(cb);
+    }
+}
+
 void ImGuiIntegration::update_dock_space()
 {
     if (!app_shell_ || !layout_manager_)

@@ -554,6 +554,12 @@ class ImGuiIntegration
     using SceneRenderCallback = std::function<void(Renderer&)>;
     void set_scene_render_callback(SceneRenderCallback cb) { scene_render_cb_ = std::move(cb); }
     const SceneRenderCallback& scene_render_callback() const { return scene_render_cb_; }
+    // More scene renderers (plugins) next to the one above, which runs first.
+    // Ids are never reused.
+    uint64_t add_scene_render_callback(SceneRenderCallback cb);
+    bool     remove_scene_render_callback(uint64_t id);
+    void     for_each_scene_render_callback(
+            const std::function<void(const SceneRenderCallback&)>& fn) const;
 
     // Panel visibility toggles
     bool is_timeline_visible() const { return show_timeline_; }
@@ -1192,7 +1198,9 @@ class ImGuiIntegration
     std::unique_ptr<ui::shell::MenuBar> fallback_menu_bar_;
 
     // Scene render callback (set by spectra-ros for GPU 3D viewport)
-    SceneRenderCallback scene_render_cb_;
+    SceneRenderCallback                                   scene_render_cb_;
+    std::vector<std::pair<uint64_t, SceneRenderCallback>> scene_render_cbs_;
+    uint64_t                                              next_scene_render_cb_id_ = 1;
 
     // CSV column picker dialog state (file selected via native OS dialog)
     bool                    pending_open_csv_ = false;   // Set by welcome screen, handled in draw()

@@ -2832,3 +2832,11 @@ endif()
 
 # Manual (interactive, not run by CTest) test programs
 add_subdirectory(manual)
+
+# The spectra executable exports Spectra's symbols for native plugins, and
+# nothing of the third-party code compiled into it.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
+    add_test(NAME app_exports_clean
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:spectra-app>)
+    set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
+endif()

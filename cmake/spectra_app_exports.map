@@ -1,0 +1,20 @@
+/* Dynamic symbols the spectra executable exports to native plugins (see
+   cmake/SpectraBuildId.cmake, spectra_export_host_symbols).  Everything else,
+   in particular third-party code compiled into Spectra, stays local. */
+{
+  global:
+    extern "C++" {
+      spectra::*;
+      vtable?for?spectra::*;
+      typeinfo?for?spectra::*;
+      typeinfo?name?for?spectra::*;
+      ImGui::*;
+      Im[A-Z]*;
+      vtable?for?Im[A-Z]*;
+      typeinfo?for?Im[A-Z]*;
+    };
+    spectra_*;
+    GImGui;
+  local:
+    *;
+};

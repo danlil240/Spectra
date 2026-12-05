@@ -87,6 +87,10 @@ endif()
 
 include(GNUInstallDirs)
 
+# Build id of this build, for native plugins (generated/spectra/build_id.hpp).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SpectraBuildId.cmake)
+set(SPECTRA_SOURCE_DIR_FOR_EXPORTS ${CMAKE_CURRENT_SOURCE_DIR})
+
 # Generate version header.  generated/spectra/version.hpp is used by internal
 # targets; generated/public/ holds only public generated headers and is part of
 # spectra-core's build-tree include path (find_package from the build dir).
@@ -748,6 +752,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(imgui)
+    set(_spectra_imgui_header ${imgui_SOURCE_DIR}/imgui.h)
 
     # ImGui core (always present when ImGui is enabled)
     if(SPECTRA_USE_GLFW)
@@ -821,6 +826,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/plugin_api.cpp
         src/ui/workspace/plugin_guard.cpp
         src/ui/workspace/plugin_manifest.cpp
+        src/ui/workspace/host_build_id.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp
@@ -1066,6 +1072,8 @@ if(SPECTRA_BUILD_EMBED_SHARED)
     )
 endif()
 
+spectra_write_build_id("${_spectra_imgui_header}")
+
 # spectra — main application executable (welcome screen, no initial figure)
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
@@ -1082,6 +1090,8 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
         ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
+    # Native plugins resolve Spectra's symbols from this executable.
+    spectra_export_host_symbols(spectra-app)
 endif()
 
 # Multi-process daemon + window agent binaries

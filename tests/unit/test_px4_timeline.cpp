@@ -21,13 +21,12 @@ namespace
 class TimelineLog
 {
    public:
-    TimelineLog()
+    explicit TimelineLog(uint64_t started_us = 1000)
     {
         static constexpr uint8_t magic[] = {0x55, 0x4C, 0x6F, 0x67, 0x01, 0x12, 0x35, 1};
         buf_.insert(buf_.end(), std::begin(magic), std::end(magic));
-        const uint64_t zero = 1000;
-        uint8_t        bytes[8];
-        std::memcpy(bytes, &zero, 8);
+        uint8_t bytes[8];
+        std::memcpy(bytes, &started_us, 8);
         buf_.insert(buf_.end(), bytes, bytes + 8);
     }
 
@@ -544,6 +543,24 @@ TEST(Px4TimelineTest, LogTimeSpanSkipsRowsStampedZero)
     const auto span = px4_log_time_span(reader);
     ASSERT_TRUE(span.has_value());
     EXPECT_NEAR(span->duration_s(), 40.0, 1e-9);
+}
+
+// PX4 v1.18 logged an event of t = 57 s in a log that started at 72 s: 39.5 s were shown for a
+// log of 24.5 s.
+TEST(Px4TimelineTest, LogTimeSpanStartsWhenLoggingStarted)
+{
+    TimelineLog log(72000000);
+    define_topics(log);
+    log.other(57000000);   // latched
+    log.status(72000000, 2, 1, false);
+    log.status(96500000, 2, 1, false);
+
+    ULogReader reader;
+    ASSERT_TRUE(reader.open(log.write("span_latched")));
+    const auto span = px4_log_time_span(reader);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_NEAR(span->first_s, 72.0, 1e-9);
+    EXPECT_NEAR(span->duration_s(), 24.5, 1e-9);
 }
 
 TEST(Px4TimelineTest, LogTimeSpanOfAClosedReaderIsEmpty)

@@ -257,3 +257,97 @@ TEST(Px4PanelHelpers, StatusLineKeepsTheStartAndEndOfAnItemThatAloneIsTooWide)
     EXPECT_NE(line.find("..."), std::string::npos);
     EXPECT_TRUE(fit_status_line({}, 200.0f, ten_px_per_char).empty());
 }
+
+// ---------------------------------------------------------------------------
+// Topic tree
+// ---------------------------------------------------------------------------
+
+TEST(Px4PanelHelpers, TopicRateIsTheMeanOverTheLog)
+{
+    EXPECT_DOUBLE_EQ(topic_rate_hz(201, 1'000'000, 2'000'000), 200.0);
+    EXPECT_EQ(topic_rate_hz(0, 0, 0), 0.0);
+    EXPECT_EQ(topic_rate_hz(1, 5, 5), 0.0);
+    EXPECT_EQ(topic_rate_hz(3, 10, 5), 0.0);
+}
+
+TEST(Px4PanelHelpers, TopicLabelHasCountAndRateAndAStableId)
+{
+    EXPECT_EQ(log_topic_label("sensor_gyro[1]", 12034, 199.96),
+              "sensor_gyro[1] (12034, 200.0 Hz)###sensor_gyro[1]");
+    EXPECT_EQ(log_topic_label("home_position", 3, 0.04),
+              "home_position (3, 0.04 Hz)###home_position");
+    EXPECT_EQ(log_topic_label("home_position", 1, 0.0), "home_position (1)###home_position");
+}
+
+TEST(Px4PanelHelpers, FilterMatchesTopicsAndFields)
+{
+    const std::vector<std::string> fields{"timestamp", "xyz[0]", "xyz[1]", "temperature"};
+
+    // Nothing typed: everything, closed.
+    auto m = match_topic("sensor_accel", fields, "");
+    EXPECT_TRUE(m.shown);
+    EXPECT_FALSE(m.by_field);
+    EXPECT_EQ(m.fields.size(), 4u);
+
+    // The topic matches: all of its fields.
+    m = match_topic("sensor_accel", fields, "ACCEL");
+    EXPECT_TRUE(m.shown);
+    EXPECT_FALSE(m.by_field);
+    EXPECT_EQ(m.fields.size(), 4u);
+
+    // Only a field matches: that field, and the topic opens.
+    m = match_topic("sensor_accel", fields, "temp");
+    EXPECT_TRUE(m.by_field);
+    EXPECT_EQ(m.fields, (std::vector<size_t>{3}));
+
+    // topic.field, as plots and formulas write it.
+    m = match_topic("sensor_accel", fields, "accel.xyz");
+    EXPECT_TRUE(m.by_field);
+    EXPECT_EQ(m.fields, (std::vector<size_t>{1, 2}));
+
+    EXPECT_FALSE(match_topic("sensor_accel", fields, "gyro").shown);
+    // A topic without plottable fields can still be found by name.
+    EXPECT_TRUE(match_topic("vehicle_command", {}, "command").shown);
+}
+
+// ---------------------------------------------------------------------------
+// Log messages
+// ---------------------------------------------------------------------------
+
+TEST(Px4PanelHelpers, LogMessagesAreFilteredBySeverityAndText)
+{
+    std::vector<ULogLogMessage> logs;
+    const auto                  add = [&logs](uint8_t level, const char* text)
+    {
+        ULogLogMessage m;
+        m.log_level = level;
+        m.message   = text;
+        logs.push_back(m);
+    };
+    add('6', "Takeoff detected");
+    add('3', "Critical battery");
+    add('7', "debug: takeoff ramp");
+    add('4', "GPS glitch");
+    add('0', "Emergency");
+    add(9, "odd level");
+
+    using Rows = std::vector<size_t>;
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::All, ""), (Rows{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::Info, ""), (Rows{0, 1, 3, 4, 5}));
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::Warning, ""), (Rows{1, 3, 4, 5}));
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::Error, ""), (Rows{1, 4, 5}));
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::All, "TAKEOFF"), (Rows{0, 2}));
+    EXPECT_EQ(visible_log_messages(logs, LogSeverityFilter::Info, "takeoff"), (Rows{0}));
+    EXPECT_TRUE(visible_log_messages({}, LogSeverityFilter::All, "").empty());
+}
+
+TEST(Px4PanelHelpers, LogSeverityTones)
+{
+    for (const char level : {'0', '1', '2', '3'})
+        EXPECT_EQ(log_severity_tone(static_cast<uint8_t>(level)), LogSeverityTone::Error);
+    EXPECT_EQ(log_severity_tone('4'), LogSeverityTone::Warning);
+    EXPECT_EQ(log_severity_tone('5'), LogSeverityTone::Normal);
+    EXPECT_EQ(log_severity_tone('6'), LogSeverityTone::Normal);
+    EXPECT_EQ(log_severity_tone('7'), LogSeverityTone::Muted);
+    EXPECT_EQ(log_severity_tone(0), LogSeverityTone::Normal);
+}

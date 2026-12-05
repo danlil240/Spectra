@@ -1,10 +1,12 @@
 #pragma once
 
-// Subplot kinds of spectra-px4 and the pure data step behind the two that are
+// Subplot kinds of spectra-px4 and the pure data step behind the ones that are
 // not value-against-time: no ImGui, no Figure, so it is tested directly.
 //
 //   Time        every field is plotted against its log time (the default).
 //   Spectrum    X = frequency [Hz], Y = Welch PSD [dB], one line per field.
+//   Spectrogram X = log time, Y = frequency [Hz], colour = PSD [dB], of the
+//               group's first field.  It shares the time axis of the Time plots.
 //   Trajectory  X = one field, Y = another.  A group's fields are consumed in
 //               pairs: fields[0] is X and fields[1] is Y of track 1, fields[2]
 //               and [3] are track 2, and so on.  Y is resampled onto X's times.
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,10 +34,18 @@ enum class SubplotKind
 {
     Time,
     Spectrum,
-    Trajectory
+    Trajectory,
+    Spectrogram
 };
 
-// Key stored in sessions and presets: "time", "spectrum", "trajectory".
+// True for the kinds whose X axis is the log time: they follow the time origin, the linked X
+// range and "centre on time".
+inline constexpr bool has_time_axis(SubplotKind kind)
+{
+    return kind == SubplotKind::Time || kind == SubplotKind::Spectrogram;
+}
+
+// Key stored in sessions and presets: "time", "spectrum", "trajectory", "spectrogram".
 inline const char* subplot_kind_name(SubplotKind kind)
 {
     switch (kind)
@@ -43,6 +54,8 @@ inline const char* subplot_kind_name(SubplotKind kind)
             return "spectrum";
         case SubplotKind::Trajectory:
             return "trajectory";
+        case SubplotKind::Spectrogram:
+            return "spectrogram";
         case SubplotKind::Time:
             break;
     }
@@ -56,6 +69,8 @@ inline SubplotKind subplot_kind_from_name(std::string_view name)
         return SubplotKind::Spectrum;
     if (name == "trajectory")
         return SubplotKind::Trajectory;
+    if (name == "spectrogram")
+        return SubplotKind::Spectrogram;
     return SubplotKind::Time;
 }
 
@@ -97,6 +112,146 @@ inline constexpr float kSpectrumFloorDb = -200.0f;
         out.db[i] =
             std::isfinite(d) ? std::max(static_cast<float>(d), kSpectrumFloorDb) : kSpectrumFloorDb;
     }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Spectrogram
+// ---------------------------------------------------------------------------
+
+// A spectrogram as a regular image: every column is `(t1 - t0) / cols` seconds wide.
+struct SpectrogramImage
+{
+    std::vector<float> db;   // row-major, row 0 = highest frequency; NaN where the log has a gap
+    size_t             cols{0};
+    size_t             rows{0};
+    double             t0{0.0};   // outer edges of the image: seconds on the log's clock ...
+    double             t1{0.0};
+    double             f0{0.0};   // ... and Hz
+    double             f1{0.0};
+    float              db_min{0.0f};   // colour range
+    float              db_max{0.0f};
+    std::string        error;   // empty on success
+
+    bool ok() const noexcept { return error.empty() && !db.empty(); }
+};
+
+// Images wider than this are not supported by every GPU.
+inline constexpr size_t kSpectrogramMaxColumns = 4096;
+// The colour range spans at most this much below the strongest cell.
+inline constexpr float kSpectrogramRangeDb = 100.0f;
+
+// Segment length for `n` samples: about as many time columns as frequency rows, so neither
+// axis is too coarse (the Welch default has long segments and only about seven columns).
+// 0 when the series is too short (fewer than 64 samples).
+inline size_t spectrogram_nperseg(size_t n)
+{
+    if (n < 64)
+        return 0;
+    const double target = 2.0 * std::sqrt(static_cast<double>(n));
+    size_t       p      = 16;
+    while (p < 4096 && static_cast<double>(p * 2) <= target)
+        p *= 2;
+    return p;
+}
+
+// The samples with one NaN inside every pause longer than `samples` sample periods.  Segments
+// with a NaN are skipped, so no segment joins the data before and after such a pause.
+inline std::pair<std::vector<double>, std::vector<float>> mark_gaps(std::span<const double> t,
+                                                                    std::span<const float>  v,
+                                                                    double                  samples)
+{
+    const size_t        n = std::min(t.size(), v.size());
+    std::vector<double> steps;
+    for (size_t i = 1; i < n; ++i)
+        if (t[i] > t[i - 1])
+            steps.push_back(t[i] - t[i - 1]);
+    double longest = std::numeric_limits<double>::infinity();
+    if (!steps.empty())
+    {
+        const auto mid = steps.begin() + static_cast<std::ptrdiff_t>(steps.size() / 2);
+        std::nth_element(steps.begin(), mid, steps.end());
+        longest = *mid * samples;
+    }
+    std::pair<std::vector<double>, std::vector<float>> out;
+    out.first.reserve(n);
+    out.second.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (i > 0 && t[i] - t[i - 1] > longest)
+        {
+            out.first.push_back(0.5 * (t[i - 1] + t[i]));
+            out.second.push_back(std::numeric_limits<float>::quiet_NaN());
+        }
+        out.first.push_back(t[i]);
+        out.second.push_back(v[i]);
+    }
+    return out;
+}
+
+[[nodiscard]] inline SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
+                                                        std::span<const float>  values)
+{
+    SpectrogramImage   out;
+    Px4SpectrumOptions opts;
+    opts.nperseg = spectrogram_nperseg(values.size());
+    const auto [gap_t, gap_v] =
+        mark_gaps(t_seconds, values, 0.5 * static_cast<double>(opts.nperseg));
+    const SpectrogramResult r = px4_spectrogram(gap_t, gap_v, opts);
+    if (!r.ok())
+    {
+        out.error = r.error.empty() ? std::string("no spectrogram") : r.error;
+        return out;
+    }
+
+    // The columns of the result are one segment apart in samples, not in time: after a dropout
+    // they are further apart.  The image has columns of equal width, so a gap stays a gap.
+    const double step  = static_cast<double>(r.nperseg) * (1.0 - opts.overlap) / r.sample_rate_hz;
+    const double first = r.time_s.front();
+    const double span  = std::max(0.0, r.time_s.back() - first);
+    const double want  = std::floor(span / step + 0.5) + 1.0;
+    out.cols = want < static_cast<double>(kSpectrogramMaxColumns) ? static_cast<size_t>(want)
+                                                                  : kSpectrogramMaxColumns;
+    const double width = out.cols > 1 ? span / static_cast<double>(out.cols - 1) : step;
+    out.rows           = r.rows;
+    out.t0             = first - 0.5 * width;
+    out.t1             = first + (static_cast<double>(out.cols) - 0.5) * width;
+    const double df    = r.sample_rate_hz / static_cast<double>(r.nfft);
+    out.f0             = -0.5 * df;
+    out.f1             = r.frequency_hz.front() + 0.5 * df;
+
+    out.db.assign(out.rows * out.cols, std::numeric_limits<float>::quiet_NaN());
+    size_t src = 0;
+    for (size_t c = 0; c < out.cols; ++c)
+    {
+        const double t = first + static_cast<double>(c) * width;
+        while (src + 1 < r.cols && std::abs(r.time_s[src + 1] - t) <= std::abs(r.time_s[src] - t))
+            ++src;
+        if (std::abs(r.time_s[src] - t) > std::max(width, step))
+            continue;
+        for (size_t row = 0; row < out.rows; ++row)
+            out.db[row * out.cols + c] = r.db[row * r.cols + src];
+    }
+
+    // Colours from the 5th percentile to the maximum: a constant stretch is at the -300 dB
+    // floor and would leave no contrast for the rest.
+    std::vector<float> sorted;
+    sorted.reserve(out.db.size());
+    for (float v : out.db)
+        if (std::isfinite(v))
+            sorted.push_back(v);
+    if (sorted.empty())
+    {
+        out.error = "no spectrogram";
+        return out;
+    }
+    const auto low = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 20);
+    std::nth_element(sorted.begin(), low, sorted.end());
+    const float p5 = *low;
+    out.db_max     = *std::max_element(low, sorted.end());
+    out.db_min     = std::max(p5, out.db_max - kSpectrogramRangeDb);
+    if (!(out.db_min < out.db_max))
+        out.db_min = out.db_max - 1.0f;
     return out;
 }
 

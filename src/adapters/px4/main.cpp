@@ -153,6 +153,9 @@ int main(int argc, char** argv)
         ui_ctx->imgui_ui->add_series_context_action("Show Spectrum",
                                                     [&shell](const spectra::Series* s)
                                                     { shell.show_spectrum_for_series(s); });
+        ui_ctx->imgui_ui->add_series_context_action("Show Spectrogram",
+                                                    [&shell](const spectra::Series* s)
+                                                    { shell.show_spectrogram_for_series(s); });
         // Long legend labels keep both the start and the end of the field name.
         if (ui_ctx->data_interaction)
             ui_ctx->data_interaction->legend().set_elide_middle(true);

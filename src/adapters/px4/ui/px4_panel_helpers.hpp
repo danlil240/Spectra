@@ -115,6 +115,61 @@ struct FieldKey
 FieldKey parse_field_key(std::string_view key);
 
 // ---------------------------------------------------------------------------
+// Topic tree of the ULog panel
+// ---------------------------------------------------------------------------
+
+// Mean rate of `samples` records between two timestamps; 0 when it has none.
+double topic_rate_hz(size_t samples, uint64_t first_us, uint64_t last_us) noexcept;
+
+// Tree-node label of a logged topic: "sensor_gyro[1] (12034, 200.0 Hz)"; the rate is left out
+// when it is 0.
+std::string log_topic_label(std::string_view topic_key, size_t samples, double rate_hz);
+
+// What the filter text leaves of a topic.
+struct TopicMatch
+{
+    bool                shown{false};
+    bool                by_field{false};   // only fields matched: the node opens to show them
+    std::vector<size_t> fields;            // indices into the topic's fields
+};
+
+// Case-insensitive.  A topic whose name contains `filter` is shown with all its fields;
+// otherwise with the fields whose "topic.field" contains it.  An empty filter shows everything.
+TopicMatch match_topic(std::string_view             topic_key,
+                       std::span<const std::string> fields,
+                       std::string_view             filter);
+
+// ---------------------------------------------------------------------------
+// Log messages of the ULog panel
+// ---------------------------------------------------------------------------
+
+// Severity filter: show messages at least this severe.
+enum class LogSeverityFilter
+{
+    All     = 0,
+    Info    = 1,   // without debug messages
+    Warning = 2,
+    Error   = 3,   // error, critical, alert, emergency
+};
+
+// Colour group of a message level as stored in the log ('0' emergency to '7' debug).
+enum class LogSeverityTone
+{
+    Muted,    // debug
+    Normal,   // info, notice and unknown levels
+    Warning,
+    Error,
+};
+LogSeverityTone log_severity_tone(uint8_t level) noexcept;
+
+// Indices of the messages that pass the severity filter and whose text contains `text`
+// (case-insensitive), in log order.  A message with an unknown level passes every severity
+// filter: it is better shown than lost.
+std::vector<size_t> visible_log_messages(std::span<const ULogLogMessage> messages,
+                                         LogSeverityFilter               severity,
+                                         std::string_view                text);
+
+// ---------------------------------------------------------------------------
 // Parameters table model: defaults, in-flight changes, comparison log, filters
 // and the QGroundControl .params text.
 // ---------------------------------------------------------------------------

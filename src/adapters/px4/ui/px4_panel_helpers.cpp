@@ -97,6 +97,96 @@ std::string live_field_label(std::string_view field, double value, std::string_v
                         field);
 }
 
+namespace
+{
+
+bool contains_ignoring_case(std::string_view text, std::string_view part)
+{
+    const auto same = [](char a, char b)
+    {
+        return std::tolower(static_cast<unsigned char>(a))
+               == std::tolower(static_cast<unsigned char>(b));
+    };
+    return std::search(text.begin(), text.end(), part.begin(), part.end(), same) != text.end();
+}
+
+}   // namespace
+
+double topic_rate_hz(size_t samples, uint64_t first_us, uint64_t last_us) noexcept
+{
+    if (samples < 2 || last_us <= first_us)
+        return 0.0;
+    return static_cast<double>(samples - 1) * 1e6 / static_cast<double>(last_us - first_us);
+}
+
+std::string log_topic_label(std::string_view topic_key, size_t samples, double rate_hz)
+{
+    if (!(rate_hz > 0.0))
+        return stable_label(std::format("{} ({})", topic_key, samples), topic_key);
+    // Slow topics need the decimals: 0.04 Hz is one message in 25 seconds.
+    const std::string rate =
+        rate_hz < 1.0 ? std::format("{:.2f}", rate_hz) : std::format("{:.1f}", rate_hz);
+    return stable_label(std::format("{} ({}, {} Hz)", topic_key, samples, rate), topic_key);
+}
+
+TopicMatch match_topic(std::string_view             topic_key,
+                       std::span<const std::string> fields,
+                       std::string_view             filter)
+{
+    TopicMatch m;
+    const bool whole = filter.empty() || contains_ignoring_case(topic_key, filter);
+    for (size_t i = 0; i < fields.size(); ++i)
+        if (whole || contains_ignoring_case(std::format("{}.{}", topic_key, fields[i]), filter))
+            m.fields.push_back(i);
+    m.shown    = whole || !m.fields.empty();
+    m.by_field = !whole && m.shown;
+    return m;
+}
+
+LogSeverityTone log_severity_tone(uint8_t level) noexcept
+{
+    if (level >= '0' && level <= '3')
+        return LogSeverityTone::Error;
+    if (level == '4')
+        return LogSeverityTone::Warning;
+    if (level == '7')
+        return LogSeverityTone::Muted;
+    return LogSeverityTone::Normal;
+}
+
+std::vector<size_t> visible_log_messages(std::span<const ULogLogMessage> messages,
+                                         LogSeverityFilter               severity,
+                                         std::string_view                text)
+{
+    uint8_t least = '7';   // highest level number shown
+    switch (severity)
+    {
+        case LogSeverityFilter::All:
+            break;
+        case LogSeverityFilter::Info:
+            least = '6';
+            break;
+        case LogSeverityFilter::Warning:
+            least = '4';
+            break;
+        case LogSeverityFilter::Error:
+            least = '3';
+            break;
+    }
+    std::vector<size_t> rows;
+    for (size_t i = 0; i < messages.size(); ++i)
+    {
+        const uint8_t level = messages[i].log_level;
+        const bool    known = level >= '0' && level <= '7';
+        if (known && level > least)
+            continue;
+        if (!text.empty() && !contains_ignoring_case(messages[i].message, text))
+            continue;
+        rows.push_back(i);
+    }
+    return rows;
+}
+
 Px4FieldDragPayload make_field_drag_payload(std::string_view topic,
                                             std::string_view field,
                                             int              array_idx,

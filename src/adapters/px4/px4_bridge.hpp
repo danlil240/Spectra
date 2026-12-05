@@ -247,6 +247,8 @@ class Px4Bridge
     // Messages per second (computed from last 1-second window); 0 once no
     // frame has arrived for a full window.
     double message_rate() const { return msg_rate_.load(std::memory_order_relaxed); }
+    // Seconds since the last valid frame (since the link opened, if there was none).
+    double silent_s() const { return now_s() - last_frame_s_.load(std::memory_order_relaxed); }
 
     // Appends the messages of a channel that arrived after `cursor` and
     // advances it (see TelemetryChannel::read_since).  0 for an unknown channel.

@@ -18,9 +18,11 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <cfloat>
 #include <cstdio>
 #include <format>
 #include <cstring>
+#include <tuple>
 
 namespace spectra::adapters::px4
 {
@@ -255,6 +257,39 @@ void ULogFilePanel::draw_metadata()
 // draw_topic_tree
 // ---------------------------------------------------------------------------
 
+const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULogReader&     reader,
+                                                                      const Px4PlotManager& mgr,
+                                                                      uint8_t               log_id)
+{
+    TopicRows& cache = topic_rows_[log_id == 0 ? 0 : 1];
+    // Without an open log the manager lists live channels, which come and go.
+    const bool reusable = reader.is_open() && cache.mgr == &mgr
+                          && cache.generation == reader.generation() && !cache.rows.empty();
+    if (reusable)
+        return cache.rows;
+
+    cache.mgr        = &mgr;
+    cache.generation = reader.generation();
+    cache.rows.clear();
+    for (const auto& key : mgr.available_topics())
+    {
+        TopicRow row;
+        row.key                           = key;
+        std::tie(row.topic, row.multi_id) = Px4PlotManager::split_topic_key(key);
+        size_t count                      = 0;
+        double rate                       = 0.0;
+        if (const auto* ts = reader.data_for(row.topic, row.multi_id); ts && !ts->rows.empty())
+        {
+            count = ts->rows.size();
+            rate = topic_rate_hz(count, ts->rows[0].timestamp_us, ts->rows[count - 1].timestamp_us);
+        }
+        row.label  = log_topic_label(key, count, rate);
+        row.fields = mgr.topic_fields(row.topic, row.multi_id);
+        cache.rows.push_back(std::move(row));
+    }
+    return cache.rows;
+}
+
 bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                                     const Px4PlotManager& mgr,
                                     uint8_t               log_id,
@@ -262,32 +297,24 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
 {
     bool any_shown = false;
 #ifdef SPECTRA_USE_IMGUI
-    auto topics = mgr.available_topics();
-
-    for (auto& topic_key : topics)
+    for (const TopicRow& row : topic_rows(reader, mgr, log_id))
     {
         // Instances of multi-instance topics are listed as "name[N]".
-        const auto&       split    = Px4PlotManager::split_topic_key(topic_key);
-        const std::string topic    = split.first;
-        const uint8_t     multi_id = split.second;
+        const std::string& topic_key = row.key;
+        const std::string& topic     = row.topic;
+        const uint8_t      multi_id  = row.multi_id;
 
-        // Apply filter.
-        if (!filter.empty())
-        {
-            std::string lower_topic = topic_key;
-            std::transform(lower_topic.begin(), lower_topic.end(), lower_topic.begin(), ::tolower);
-            if (lower_topic.find(filter) == std::string::npos)
-                continue;
-        }
+        const TopicMatch match = match_topic(topic_key, row.fields, filter);
+        if (!match.shown)
+            continue;
         any_shown = true;
 
-        // Get row count for this topic.
-        auto*  ts    = reader.data_for(topic, multi_id);
-        size_t count = ts ? ts->rows.size() : 0;
-
-        const std::string label = std::format("{} ({})", topic_key, count);
-
-        const bool open = ImGui::TreeNode(label.c_str());
+        // The filter found fields inside the topic: open it, so they can be seen.  The nodes
+        // opened this way have an id of their own, so they are closed again without the filter.
+        ImGui::PushID(match.by_field ? 1 : 0);
+        const bool open = ImGui::TreeNodeEx(
+            row.label.c_str(),
+            match.by_field ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
         // Drag a whole topic onto a plot to add all its fields.
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
@@ -299,9 +326,9 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
         }
         if (open)
         {
-            auto fields = mgr.topic_fields(topic, multi_id);
-            for (auto& field : fields)
+            for (const size_t field_index : match.fields)
             {
+                const std::string& field = row.fields[field_index];
                 // `field` is the full path ("q[2]", "pos.x"): the plot manager
                 // resolves paths directly, so no array index is split off.
                 const bool clicked =
@@ -327,6 +354,7 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
             }
             ImGui::TreePop();
         }
+        ImGui::PopID();
     }
 #else
     (void)reader;
@@ -341,7 +369,7 @@ void ULogFilePanel::draw_topic_tree()
 {
 #ifdef SPECTRA_USE_IMGUI
     ImGui::InputTextWithHint("##TopicFilter",
-                             "Filter topics...",
+                             "Filter topics and fields...",
                              topic_filter_buf_,
                              sizeof(topic_filter_buf_));
 
@@ -387,7 +415,7 @@ void ULogFilePanel::draw_topic_tree()
         else
         {
             ImGui::PushStyleColor(ImGuiCol_Text, muted);
-            ImGui::TextWrapped("No topics match \"%s\".", topic_filter_buf_);
+            ImGui::TextWrapped("No topics or fields match \"%s\".", topic_filter_buf_);
             ImGui::PopStyleColor();
         }
     }
@@ -707,7 +735,38 @@ void ULogFilePanel::draw_params_table()
 void ULogFilePanel::draw_log_messages()
 {
 #ifdef SPECTRA_USE_IMGUI
-    auto& logs = reader_.log_messages();
+    const auto&  logs  = reader_.log_messages();
+    const auto&  theme = spectra::ui::theme();
+    const ImVec4 muted = spectra::ui::to_imvec4(theme.text_secondary);
+
+    ImGui::SetNextItemWidth(170.0f);
+    int severity = static_cast<int>(log_severity_);
+    if (ImGui::Combo("##LogSeverity",
+                     &severity,
+                     "All messages\0Info and worse\0Warnings and worse\0Errors only\0"))
+        log_severity_ = static_cast<LogSeverityFilter>(severity);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##LogText",
+                             "Filter messages...",
+                             log_text_buf_,
+                             sizeof(log_text_buf_));
+
+    if (log_rows_generation_ != reader_.generation() || log_rows_total_ != logs.size()
+        || log_rows_severity_ != log_severity_ || log_rows_text_ != log_text_buf_)
+    {
+        log_rows_generation_ = reader_.generation();
+        log_rows_total_      = logs.size();
+        log_rows_severity_   = log_severity_;
+        log_rows_text_       = log_text_buf_;
+        log_rows_            = visible_log_messages(logs, log_severity_, log_rows_text_);
+    }
+    if (log_rows_.size() != logs.size())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::Text("Showing %zu of %zu messages", log_rows_.size(), logs.size());
+        ImGui::PopStyleColor();
+    }
 
     if (ImGui::BeginTable(
             "LogTable",
@@ -719,8 +778,9 @@ void ULogFilePanel::draw_log_messages()
         ImGui::TableSetupColumn("Message");
         ImGui::TableHeadersRow();
 
-        for (auto& log : logs)
+        for (const size_t row : log_rows_)
         {
+            const auto& log = logs[row];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             const double t = static_cast<double>(log.timestamp_us) * 1e-6;
@@ -734,10 +794,28 @@ void ULogFilePanel::draw_log_messages()
             if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
                 && log.timestamp_us > 0 && seek_cb_)
                 seek_cb_(t);
+            const spectra::ui::Color* tone = nullptr;
+            switch (log_severity_tone(log.log_level))
+            {
+                case LogSeverityTone::Error:
+                    tone = &theme.error;
+                    break;
+                case LogSeverityTone::Warning:
+                    tone = &theme.warning;
+                    break;
+                case LogSeverityTone::Muted:
+                    tone = &theme.text_secondary;
+                    break;
+                case LogSeverityTone::Normal:
+                    tone = &theme.text_primary;
+                    break;
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(*tone));
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(log.level_name());
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(log.message.c_str());
+            ImGui::PopStyleColor();
         }
 
         ImGui::EndTable();

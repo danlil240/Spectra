@@ -14,6 +14,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_image.hpp>
 
 #include "ui/workspace/binding_resolver.hpp"
 
@@ -416,6 +417,78 @@ TEST(Px4PresetsTest, APresetAppliedOverASpectrumRemovesItsLines)
     ASSERT_TRUE(shell.apply_preset("spec"));
     shell.poll();
     EXPECT_EQ(fig.axes()[0]->series().size(), 2u);
+}
+
+TEST(Px4PresetsTest, ASpectrogramIsDrawnOnTheTimeAxisAndComesBackFromASession)
+{
+    TempDir    dir("spectrogram");
+    const auto log  = write_acceleration_log(dir.path("flight.ulg"), 512);
+    auto       cfg  = Px4AppConfig{};
+    cfg.presets_dir = dir.path("presets");
+    fs::create_directories(cfg.presets_dir);
+    {
+        std::ofstream f(fs::path(cfg.presets_dir) / "time.json");
+        f << R"({"version":1,"groups":[{"title":"Accel","fields":[
+            {"topic":"vehicle_acceleration","field":"xyz[0]","label":"ax"}]}]})";
+    }
+    Px4AppShell     shell(cfg);
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    ASSERT_TRUE(shell.apply_preset("time"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    const spectra::Series* line = nullptr;
+    for (const auto& s : fig.axes()[0]->series())
+        if (shell.is_field_series(s.get()))
+            line = s.get();
+    ASSERT_NE(line, nullptr);
+
+    EXPECT_FALSE(shell.show_spectrogram_for_series(nullptr));
+    ASSERT_TRUE(shell.show_spectrogram_for_series(line));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 2u);
+    spectra::Axes& ax = *fig.axes_mut()[1];
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* img = dynamic_cast<const spectra::ImageSeries*>(ax.series()[0].get());
+    ASSERT_NE(img, nullptr);
+    EXPECT_FALSE(shell.is_field_series(img));
+    EXPECT_EQ(ax.title(), "ax spectrogram");
+    EXPECT_EQ(ax.get_ylabel(), "Frequency [Hz]");
+    EXPECT_TRUE(ax.colorbar_visible());
+    EXPECT_FALSE(fig.axes()[0]->colorbar_visible());
+    EXPECT_NEAR(img->x0(), 1.0, 20.0);   // samples at 1 s to 512 s
+    EXPECT_NEAR(img->x1(), 512.0, 20.0);
+    EXPECT_NEAR(img->y1(), 0.5, 0.05);   // half of the 1 Hz sample rate
+    // Linked with the time plot: the same X range.
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, fig.axes()[0]->x_limits().min);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, fig.axes()[0]->x_limits().max);
+
+    // Another time origin moves the image with the lines.
+    const double x0 = img->x0();
+    ASSERT_TRUE(shell.set_time_origin(TimeOrigin::LogStart));
+    shell.poll();
+    ASSERT_EQ(ax.series().size(), 1u);
+    img = dynamic_cast<const spectra::ImageSeries*>(ax.series()[0].get());
+    ASSERT_NE(img, nullptr);
+    EXPECT_NEAR(img->x0(), x0 - 1.0, 1e-9);
+    EXPECT_NEAR(ax.x_limits().min, fig.axes()[0]->x_limits().min, 1e-9);
+
+    // Saved with the session.
+    const Px4Session saved = shell.capture_session();
+    Px4Session       back;
+    std::string      err;
+    ASSERT_TRUE(back.from_json_text(saved.to_json_text(), err)) << err;
+    ASSERT_EQ(back.groups.size(), 2u);
+    EXPECT_EQ(back.groups[1].kind, SubplotKind::Spectrogram);
+
+    // A layout without it takes the image and the colorbar away.
+    ASSERT_TRUE(shell.apply_preset("time"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_FALSE(fig.axes()[0]->colorbar_visible());
+    for (const auto& s : fig.axes()[0]->series())
+        EXPECT_EQ(dynamic_cast<const spectra::ImageSeries*>(s.get()), nullptr);
 }
 
 // A field that moves to a later subplot used to shift the colours of the one it left.

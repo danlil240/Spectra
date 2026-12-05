@@ -144,6 +144,7 @@ struct Px4TimeSpan
 
 // First and last data timestamp over every topic of `reader`.  A row stamped 0 (not yet timed)
 // is not the first sample of a log, so it is skipped when looking for the first timestamp.
+// Samples from before logging started (latched topics) do not count either.
 // Nothing when the reader is closed or holds no data.
 std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader);
 

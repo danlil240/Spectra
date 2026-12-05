@@ -50,6 +50,105 @@ TEST(Px4PlotKindsTest, SpectrumOfASineSampledAtOneKilohertzPeaksAtItsFrequency)
         EXPECT_TRUE(std::isfinite(d));
 }
 
+TEST(Px4PlotKindsTest, SpectrogramShowsWhenAToneChanges)
+{
+    // 20 Hz for ten seconds, then 80 Hz, at 250 Hz.
+    std::vector<double> t(5000);
+    std::vector<float>  v(5000);
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        t[i]            = 100.0 + static_cast<double>(i) * 0.004;
+        const double hz = i < 2500 ? 20.0 : 80.0;
+        v[i]            = static_cast<float>(std::sin(2.0 * kPi * hz * t[i]));
+    }
+    const SpectrogramImage img = spectrogram_image(t, v);
+    ASSERT_TRUE(img.ok()) << img.error;
+    ASSERT_EQ(img.db.size(), img.cols * img.rows);
+    EXPECT_GT(img.cols, 30u);
+    EXPECT_GT(img.rows, 30u);
+    EXPECT_NEAR(img.t0, 100.0, 0.3);
+    EXPECT_NEAR(img.t1, 120.0, 0.6);
+    EXPECT_NEAR(img.f1, 125.0, 2.0);
+    EXPECT_LT(img.db_min, img.db_max);
+    EXPECT_LE(img.db_max - img.db_min, kSpectrogramRangeDb);
+
+    const auto peak_hz = [&](double time)
+    {
+        const size_t c    = static_cast<size_t>((time - img.t0) / (img.t1 - img.t0)
+                                             * static_cast<double>(img.cols));
+        size_t       best = 0;
+        for (size_t r = 1; r < img.rows; ++r)
+            if (img.db[r * img.cols + c] > img.db[best * img.cols + c])
+                best = r;
+        // Row 0 is the highest frequency.
+        return img.f1
+               - (static_cast<double>(best) + 0.5) * (img.f1 - img.f0)
+                     / static_cast<double>(img.rows);
+    };
+    EXPECT_NEAR(peak_hz(105.0), 20.0, 2.5);
+    EXPECT_NEAR(peak_hz(115.0), 80.0, 2.5);
+}
+
+TEST(Px4PlotKindsTest, ADropoutIsAHoleInTheSpectrogram)
+{
+    std::vector<double> t;
+    std::vector<float>  v;
+    for (size_t i = 0; i < 4000; ++i)
+    {
+        t.push_back(static_cast<double>(i) * 0.01 + (i < 2000 ? 0.0 : 30.0));
+        v.push_back(static_cast<float>(std::sin(static_cast<double>(i))));
+    }
+    const SpectrogramImage img = spectrogram_image(t, v);
+    ASSERT_TRUE(img.ok()) << img.error;
+    const auto column = [&](double time)
+    {
+        return static_cast<size_t>((time - img.t0) / (img.t1 - img.t0)
+                                   * static_cast<double>(img.cols));
+    };
+    EXPECT_TRUE(std::isfinite(img.db[column(10.0)]));
+    EXPECT_TRUE(std::isnan(img.db[column(35.0)]));   // the log stops from 20 s to 50 s
+    EXPECT_TRUE(std::isfinite(img.db[column(60.0)]));
+    EXPECT_TRUE(std::isfinite(img.db_min));
+}
+
+TEST(Px4PlotKindsTest, SpectrogramSizeStaysBounded)
+{
+    EXPECT_EQ(spectrogram_nperseg(0), 0u);
+    EXPECT_EQ(spectrogram_nperseg(63), 0u);
+    EXPECT_EQ(spectrogram_nperseg(64), 16u);
+    EXPECT_EQ(spectrogram_nperseg(75'000), 512u);
+    EXPECT_EQ(spectrogram_nperseg(100'000'000), 4096u);
+
+    // A gap of days must not make an image with millions of columns.
+    std::vector<double> t;
+    std::vector<float>  v;
+    for (size_t i = 0; i < 2000; ++i)
+    {
+        t.push_back(static_cast<double>(i) * 0.01 + (i < 1000 ? 0.0 : 1e6));
+        v.push_back(static_cast<float>(i % 7));
+    }
+    const SpectrogramImage img = spectrogram_image(t, v);
+    ASSERT_TRUE(img.ok()) << img.error;
+    EXPECT_LE(img.cols, kSpectrogramMaxColumns);
+}
+
+TEST(Px4PlotKindsTest, SpectrogramOfAConstantOrShortSeries)
+{
+    std::vector<double> t(1000);
+    std::vector<float>  v(1000, 3.0f);
+    for (size_t i = 0; i < t.size(); ++i)
+        t[i] = static_cast<double>(i) * 0.01;
+    const SpectrogramImage flat = spectrogram_image(t, v);
+    ASSERT_TRUE(flat.ok()) << flat.error;
+    EXPECT_LT(flat.db_min, flat.db_max);
+
+    const SpectrogramImage none = spectrogram_image(std::span<const double>(t).first(10),
+                                                    std::span<const float>(v).first(10));
+    EXPECT_FALSE(none.ok());
+    EXPECT_FALSE(none.error.empty());
+    EXPECT_TRUE(none.db.empty());
+}
+
 TEST(Px4PlotKindsTest, SpectrumOfATooShortSeriesIsAnErrorWithNoData)
 {
     std::vector<double> t(10);
@@ -126,7 +225,10 @@ TEST(Px4PlotKindsTest, TrajectoryWithAnEmptyInputIsEmpty)
 
 TEST(Px4PlotKindsTest, KindNamesRoundTripAndUnknownTextIsTime)
 {
-    for (SubplotKind k : {SubplotKind::Time, SubplotKind::Spectrum, SubplotKind::Trajectory})
+    for (SubplotKind k : {SubplotKind::Time,
+                          SubplotKind::Spectrum,
+                          SubplotKind::Trajectory,
+                          SubplotKind::Spectrogram})
         EXPECT_EQ(subplot_kind_from_name(subplot_kind_name(k)), k);
     EXPECT_STREQ(subplot_kind_name(SubplotKind::Spectrum), "spectrum");
     EXPECT_STREQ(subplot_kind_name(SubplotKind::Trajectory), "trajectory");

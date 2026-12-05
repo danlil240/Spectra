@@ -236,6 +236,17 @@ Spectra reads/writes bags through the rosbag2 version installed on the build hos
 | `libtinyxml2-dev` | URDF parsing |
 | ROS packages via `rosdep` | `rclcpp`, `std_msgs`, `geometry_msgs`, `nav_msgs`, `sensor_msgs`, `diagnostic_msgs`, `tf2_msgs`, `visualization_msgs`, `rosbag2_cpp`, `rosbag2_storage` |
 
+**The main app's ROS 2 plugin.** The same build also produces
+`build/plugins/libspectra_ros.so` and its manifest `spectra_ros.plugin.json`
+(`SPECTRA_BUILD_ROS_PLUGIN`, ON when `SPECTRA_USE_ROS2` is ON on Linux). The
+manifest names the distribution that was sourced at configure time, and
+`spectra` loads the plugin only when that distribution is sourced. The plugin
+links ROS but no Spectra library, so the `spectra` executable itself has no ROS
+dependency. Without ROS the plugin is skipped like the adapter; if CMake finds
+ROS but `ROS_DISTRO` is not set, configuring stops with an error (source the
+setup file, or pass `-DSPECTRA_BUILD_ROS_PLUGIN=OFF`). It is installed to
+`lib/spectra/plugins`.
+
 ---
 
 ## 5. Qt Adapter Build
@@ -391,6 +402,7 @@ binaries.
 | `SPECTRA_USE_QT` | OFF | `qt6-base-dev` | Qt6 adapter for embedding |
 | `SPECTRA_USE_ROS2` | ON* | Sourced ROS2 workspace | ROS2 adapter (auto-disables if not found) |
 | `SPECTRA_ROS2_BAG` | ON* | `rosbag2_cpp`, `rosbag2_storage` | rosbag2 playback/recording |
+| `SPECTRA_BUILD_ROS_PLUGIN` | ON* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
 | `SPECTRA_USE_PX4` | ON | None (POSIX only) | PX4 ULog adapter + MAVLink (the ULog parser itself is always built, for the main app's log browser) |
 | `SPECTRA_USE_MCAP` | ON | None (foxglove/mcap fetched) | MCAP files in the log browser; no zstd/lz4, so compressed chunks are skipped |
 | `SPECTRA_USE_WEBGPU` | OFF | Dawn or Emscripten | Experimental WebGPU backend |
@@ -416,6 +428,7 @@ binaries.
 
 > *`SPECTRA_USE_ROS2` and `SPECTRA_ROS2_BAG` default to ON in CMakeLists.txt but
 > **auto-disable** gracefully when `ament_cmake` is not found. They do **not** fail the build.
+> `SPECTRA_BUILD_ROS_PLUGIN` follows `SPECTRA_USE_ROS2` on Linux.
 >
 > When Spectra is a **subproject** (`add_subdirectory()` / `FetchContent`),
 > `SPECTRA_BUILD_EXAMPLES`, `SPECTRA_BUILD_TESTS`, `SPECTRA_USE_ROS2` and `SPECTRA_USE_PX4`

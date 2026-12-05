@@ -1,6 +1,6 @@
 # Spectra Plugin Developer Guide
 
-> **API version covered**: v2.2 (current stable)  
+> **API version covered**: v2.3 (current stable)  
 > **Custom Series Types** are available in API v2.0 via the `custom_series` registry.
 
 ---
@@ -17,6 +17,7 @@
    - [Overlay plugins (v1.2)](#overlay-plugins-v12)
    - [Export format plugins (v1.3)](#export-format-plugins-v13)
    - [Data source plugins (v1.3)](#data-source-plugins-v13)
+   - [Panels and menu items (v2.3)](#panels-and-menu-items-v23)
 6. [ABI rules](#abi-rules)
 7. [Lifetime and thread safety](#lifetime-and-thread-safety)
 8. [Troubleshooting](#troubleshooting)
@@ -199,7 +200,7 @@ A v1.0 plugin that requests only commands and shortcuts loads successfully even 
 | Constant | Value | Milestone |
 |---|---|---|
 | `SPECTRA_PLUGIN_API_VERSION_MAJOR` | 2 | Custom series types (`SpectraPluginContext` layout change) |
-| `SPECTRA_PLUGIN_API_VERSION_MINOR` | 2 | v2.1: overlay appearance fields (theme, UI scale, font size, text measuring); v2.2: vector (SVG) export of custom series |
+| `SPECTRA_PLUGIN_API_VERSION_MINOR` | 3 | v2.1: overlay appearance fields (theme, UI scale, font size, text measuring); v2.2: vector (SVG) export of custom series; v2.3: panels and menu items |
 
 v1.1 added the transform registry, v1.2 overlays, v1.3 data sources and export formats;
 a v2.x host provides all of them (check with `spectra_plugin_api_at_least()`).
@@ -528,6 +529,54 @@ Unregister:
 ```cpp
 spectra_unregister_data_source(ctx->data_source_registry, "Sine Generator");
 ```
+
+### Panels and menu items (v2.3)
+
+A plugin can add ImGui panels and menu items to the window it is loaded
+into (the window whose commands it registers). When that window closes,
+Spectra reloads the plugin into another open window, which registers them
+there. Unloading the plugin removes them; disabling it hides its panels and
+greys out its menu items. Both appear at the window's next frame.
+
+```cpp
+#include <imgui.h>
+
+static void draw_stats(void* user_data, void* imgui_context)
+{
+    // The plugin may carry its own copy of ImGui: use the host's context.
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_context));
+    ImGui::Text("Samples: %d", *static_cast<int*>(user_data));
+}
+
+if (spectra_plugin_api_at_least(ctx, 2, 3) && ctx->panel_registry)
+{
+    SpectraPanelDesc panel{};
+    panel.id              = "myplugin.stats";
+    panel.title           = "Stats";
+    panel.category        = "My Plugin";        // NULL: "Plugins"
+    panel.slot            = SPECTRA_DOCK_RIGHT;  // where it docks the first time
+    panel.default_visible = 1;
+    panel.imgui_version   = IMGUI_VERSION_NUM;   // must match the host's ImGui
+    panel.draw            = draw_stats;
+    panel.user_data       = &g_samples;
+    spectra_register_panel(ctx->panel_registry, &panel);
+
+    // "Menu/Item" or "Menu/Submenu/Item"; the command must be registered first.
+    spectra_register_menu_item(ctx->menu_registry, "Tools/Stats/Reset", "myplugin.reset");
+}
+```
+
+The host calls `ImGui::Begin(title)` and `ImGui::End()` around `draw`; draw
+only the contents. Dock slots are `SPECTRA_DOCK_FLOATING`, `_LEFT`, `_RIGHT`
+and `_BOTTOM`; once the user moves the panel, their layout wins.
+
+Both functions return `0` on success, `-1` for a bad argument (a null or empty
+id, title or draw function, an unknown slot, a menu path that is not
+`Menu/Item` or `Menu/Submenu/Item`), `-2` when `imgui_version` is not the
+host's `IMGUI_VERSION_NUM`, `-3` for an id or menu path already in use, and
+`-4` for a command that is not registered.
+
+See `examples/plugins/panel_hello.cpp` for a complete example.
 
 ---
 

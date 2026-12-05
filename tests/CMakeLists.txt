@@ -485,6 +485,44 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plugin_lifecycle.cpp)
     endif()
 endif()
 
+# C plugin (API 2.3) that adds a panel and a menu item: loaded by
+# test_plugin_panels.  It reads IMGUI_VERSION_NUM from imgui.h only.
+if(DEFINED imgui_SOURCE_DIR)
+    add_library(mock_panel_plugin SHARED unit/mock_panel_plugin.cpp)
+    target_include_directories(mock_panel_plugin PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_BINARY_DIR}/generated
+    )
+    target_include_directories(mock_panel_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_features(mock_panel_plugin PRIVATE cxx_std_20)
+    if(WIN32)
+        target_link_libraries(mock_panel_plugin PRIVATE spectra)
+    elseif(APPLE)
+        target_link_options(mock_panel_plugin PRIVATE -undefined dynamic_lookup)
+    else()
+        target_link_options(mock_panel_plugin PRIVATE "LINKER:--allow-shlib-undefined")
+    endif()
+    set_target_properties(mock_panel_plugin PROPERTIES PREFIX "")
+
+    add_spectra_test(unit test_plugin_panels)
+    target_include_directories(unit_test_plugin_panels SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_plugin_panels PRIVATE
+        SPECTRA_MOCK_PANEL_PLUGIN_PATH="$<TARGET_FILE:mock_panel_plugin>"
+    )
+    target_link_libraries(unit_test_plugin_panels PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(unit_test_plugin_panels mock_panel_plugin)
+    if(TARGET panel_hello)
+        target_compile_definitions(unit_test_plugin_panels PRIVATE
+            SPECTRA_EXAMPLE_PLUGIN_PANEL_HELLO_PATH="$<TARGET_FILE:panel_hello>"
+        )
+        add_dependencies(unit_test_plugin_panels panel_hello)
+    endif()
+    if(NOT WIN32)
+        # The plugin resolves the C ABI from the test executable.
+        target_link_options(unit_test_plugin_panels PRIVATE -rdynamic)
+    endif()
+endif()
+
 # Second, independent build of the same plug-in with non-colliding names
 # ("MockLeakyPluginB", "LeakyShiftB" = +10, ...) — loaded next to
 # mock_leaky_plugin by test_plugin_concurrent.

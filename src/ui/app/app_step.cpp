@@ -38,6 +38,7 @@
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "ui/workspace/native_plugin_loader.hpp"
+#include "ui/workspace/plugin_ui_registry.hpp"
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/app/file_open_handlers.hpp"
 #include "ui/app/window_host.hpp"
@@ -300,6 +301,7 @@ struct App::AppRuntime
     FileOpenHandlers        file_open_handlers;    // file types plugins open
     DataSourceRegistry      data_source_registry;
     SeriesTypeRegistry      series_type_registry;
+    PluginUiRegistry        plugin_ui;   // C plugins' panels and menu items (before plugin_manager)
     PluginManager           plugin_manager;
     // UI context whose command registry, shortcuts and undo stack the plugin
     // manager uses (headless context or a window's).  Plugins are unloaded
@@ -558,6 +560,29 @@ void update_simple_input(Runtime& rt, Backend& backend)
 }   // namespace
 #endif
 
+// Points C plugins' panels and menu items at @p ctx's window (or nowhere) and
+// syncs them there once per frame, outside drawing.
+static void host_plugin_ui(PluginUiRegistry& plugin_ui, WindowUIContext* ctx)
+{
+    if (!ctx)
+    {
+        plugin_ui.set_host(nullptr, nullptr, nullptr);
+        return;
+    }
+#ifdef SPECTRA_USE_IMGUI
+    if (ctx->app_shell)
+    {
+        ctx->app_shell->ensure_initialized();   // core menus come first
+        plugin_ui.set_host(&ctx->app_shell->panels(),
+                           &ctx->app_shell->menu_bar(),
+                           &ctx->cmd_registry);
+        ctx->add_background_tick([&plugin_ui]() { return plugin_ui.sync(); });
+        return;
+    }
+#endif
+    plugin_ui.set_host(nullptr, nullptr, &ctx->cmd_registry);
+}
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 // Called before `dying` (a window's UI context) is destroyed.  When it hosts
 // the plugin manager's command registry, shortcuts and undo stack, plugins
@@ -567,6 +592,7 @@ void update_simple_input(Runtime& rt, Backend& backend)
 // enabled state); with none left (the app is closing) they are unloaded now,
 // while every host object is still alive.  Main thread, GPU idle.
 static void release_plugin_ui_host(PluginManager&    plugin_manager,
+                                   PluginUiRegistry& plugin_ui,
                                    WindowUIContext*& host,
                                    WindowUIContext*  dying,
                                    WindowManager&    window_mgr)
@@ -604,6 +630,7 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
     plugin_manager.set_command_registry(next ? &next->cmd_registry : nullptr);
     plugin_manager.set_shortcut_manager(next ? &next->shortcut_mgr : nullptr);
     plugin_manager.set_undo_manager(next ? &next->undo_mgr : nullptr);
+    host_plugin_ui(plugin_ui, next);
     host = next;
 
     for (const auto& r : reload)
@@ -1017,6 +1044,8 @@ void App::init_runtime()
     rt.plugin_manager.set_command_registry(&rt.ui_ctx_ptr->cmd_registry);
     rt.plugin_manager.set_shortcut_manager(&rt.ui_ctx_ptr->shortcut_mgr);
     rt.plugin_manager.set_undo_manager(&rt.ui_ctx_ptr->undo_mgr);
+    rt.plugin_manager.set_plugin_ui_registry(&rt.plugin_ui);
+    host_plugin_ui(rt.plugin_ui, rt.ui_ctx_ptr);
     rt.plugin_manager.set_transform_registry(&TransformRegistry::instance());
     rt.plugin_manager.set_export_format_registry(&rt.export_format_registry);
     rt.plugin_manager.set_data_source_registry(&rt.data_source_registry);
@@ -1037,6 +1066,7 @@ void App::init_runtime()
                     rt.window_hosts.erase(it);
                 }
                 release_plugin_ui_host(rt.plugin_manager,
+                                       rt.plugin_ui,
                                        rt.plugin_host_ctx,
                                        wctx.ui_ctx.get(),
                                        *rt.window_mgr);
@@ -1733,6 +1763,7 @@ void App::shutdown_runtime()
     rt.window_hosts.clear();
     rt.plugin_manager.unload_all();
     rt.plugin_manager.detach_host();
+    rt.plugin_ui.set_host(nullptr, nullptr, nullptr);
     rt.plugin_host_ctx = nullptr;
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

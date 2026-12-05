@@ -3,14 +3,14 @@ Architecture: amd64
 Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.38), libvulkan1 (>= 1.3.204.0)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra/spectra_0.4.2-1~noble_amd64.deb
-Size: 61397094
-SHA256: f800be64f68ebe377ce3b2c7c1fe2a9dcf6d95f78f17107eae8edd9ceb9baec0
-SHA1: c1b97ee68e33a8798d0639c06f033a6602324a85
-MD5sum: ba34f9738110527b00962a6a6959bd43
+Filename: pool/main/s/spectra/spectra_0.5.0-1~noble_amd64.deb
+Size: 62542126
+SHA256: da9b67c6558fab2578f6ba060c1db110e9e2bb370a374b6cc894ee521f21a369
+SHA1: c80c8f728beb1538facc75cb4d7ac37d943f613b
+MD5sum: b99c3c77858595e829156178a49c1225
 Description: GPU-accelerated scientific plotting library
 Maintainer: danlil240
 Suggests: libvulkan-dev, pkg-config, cmake
-Version: 0.4.2-1~noble
-Installed-Size: 114291
+Version: 0.5.0-1~noble
+Installed-Size: 117680
 

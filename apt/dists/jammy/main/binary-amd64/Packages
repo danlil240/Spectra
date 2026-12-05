@@ -3,14 +3,14 @@ Architecture: amd64
 Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.35), libvulkan1 (>= 1.3.204.0)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra/spectra_0.4.2-1~jammy_amd64.deb
-Size: 61449030
-SHA256: 925a0cc6785befee5e9b1f972a85068a4c9a656d86a68a5e0412d47a486b146c
-SHA1: 2625e5f51eeb7288dac73c8693aa2c444b27c6fd
-MD5sum: 30292c0ada4a92c8e338f6c429b493ef
+Filename: pool/main/s/spectra/spectra_0.5.0-1~jammy_amd64.deb
+Size: 62569732
+SHA256: 6d66f0315f20e164f1ebf33120fcc160e9cab581f4f95900490a9ccbbdb0618a
+SHA1: f7e090a6e39583ece1f9ba35953b7ea49cbc6139
+MD5sum: f4165b2482a6498452c01357a50baa61
 Description: GPU-accelerated scientific plotting library
 Maintainer: danlil240
 Suggests: libvulkan-dev, pkg-config, cmake
-Version: 0.4.2-1~jammy
-Installed-Size: 114298
+Version: 0.5.0-1~jammy
+Installed-Size: 117676
 

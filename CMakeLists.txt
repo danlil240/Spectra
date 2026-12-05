@@ -168,6 +168,15 @@ option(SPECTRA_USE_MCAP    "Open MCAP logs in the log browser (fetches foxglove/
 # that add_subdirectory()/FetchContent consumers get just the library.
 option(SPECTRA_USE_ROS2    "Enable ROS2 adapter (requires sourced ROS2 workspace)" ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_ROS2_BAG    "Enable rosbag2 support (requires rosbag2 packages)"    ON)
+# The main app's ROS 2 plugin (lib/spectra/plugins/libspectra_ros.so), loaded
+# when ROS 2 is sourced.  Linux only: it resolves Spectra from the executable.
+if(SPECTRA_USE_ROS2 AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    set(_spectra_ros_plugin_default ON)
+else()
+    set(_spectra_ros_plugin_default OFF)
+endif()
+option(SPECTRA_BUILD_ROS_PLUGIN "Build the main app's ROS 2 plugin (needs SPECTRA_USE_ROS2, Linux)"
+       ${_spectra_ros_plugin_default})
 option(SPECTRA_USE_PX4     "Enable PX4 ULog adapter (ULog visualizer + MAVLink)"   ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
@@ -1100,6 +1109,12 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
     # Native plugins resolve Spectra's symbols from this executable.
     spectra_export_host_symbols(spectra-app)
+endif()
+
+# The main app's ROS 2 plugin: after spectra-app (it needs the build id and the
+# exported executable), before tests/.
+if(SPECTRA_BUILD_ROS_PLUGIN AND TARGET spectra_ros_core_objects AND TARGET spectra-app)
+    add_subdirectory(src/adapters/ros2/plugin)
 endif()
 
 # Multi-process daemon + window agent binaries

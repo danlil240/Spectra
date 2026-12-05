@@ -1,5 +1,7 @@
 #include "ros_panels.hpp"
 
+#include <algorithm>
+
 #include "bag_reader.hpp"
 #include "render/renderer.hpp"
 #include "scene/scene_renderer.hpp"
@@ -497,164 +499,65 @@ const std::vector<std::string>& RosPanels::tool_panel_ids()
 }
 
 #ifdef SPECTRA_USE_IMGUI
-namespace
-{
 using spectra::ui::Icon;
 using spectra::ui::shell::CallbackPanel;
 using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 using spectra::ui::shell::PanelRegistry;
 
-void add_panel(PanelRegistry&        registry,
-               const char*           id,
-               const char*           title,
-               const char*           category,
-               Icon                  icon,
-               DockSlot              slot,
-               bool                  default_visible,
-               CallbackPanel::DrawFn draw_fn)
+const std::vector<RosPanels::PanelSpec>& RosPanels::panel_specs()
 {
-    PanelInfo info;
-    info.id              = id;
-    info.title           = title;
-    info.category        = category;
-    info.icon            = icon;
-    info.slot            = slot;
-    info.default_visible = default_visible;
-    registry.add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
+    // clang-format off
+    static const std::vector<PanelSpec> specs{
+        {"ros.topic_list",     "Topic Monitor",  "Topics",      Icon::List,      DockSlot::Left,     true,  &RosPanels::draw_topic_list},
+        {"ros.topic_echo",     "Topic Echo",     "Topics",      Icon::Command,   DockSlot::Floating, false, &RosPanels::draw_topic_echo},
+        {"ros.topic_stats",    "Topic Stats",    "Topics",      Icon::BarChart,  DockSlot::Right,    false, &RosPanels::draw_topic_stats},
+        {"ros.bag_info",       "Bag Info",       "Bag",         Icon::Database,  DockSlot::Floating, false, &RosPanels::draw_bag_info},
+        {"ros.bag_playback",   "Bag Playback",   "Bag",         Icon::Play,      DockSlot::Bottom,   false, &RosPanels::draw_bag_playback},
+        {"ros.log_viewer",     "Log Viewer",     "Diagnostics", Icon::FileText,  DockSlot::Floating, false, &RosPanels::draw_log_viewer},
+        {"ros.diagnostics",    "Diagnostics",    "Diagnostics", Icon::Warning,   DockSlot::Floating, false, &RosPanels::draw_diagnostics},
+        {"ros.node_graph",     "Node Graph",     "Diagnostics", Icon::Link,      DockSlot::Floating, false, &RosPanels::draw_node_graph},
+        {"ros.displays",       "Displays",       "3D / RViz",   Icon::Eye,       DockSlot::Floating, false, &RosPanels::draw_displays},
+        {"ros.scene_viewport", "3D Scene",       "3D / RViz",   Icon::Maximize,  DockSlot::Center,   false, &RosPanels::draw_scene_viewport},
+        {"ros.inspector",      "Inspector",      "3D / RViz",   Icon::Search,    DockSlot::Right,    false, &RosPanels::draw_inspector},
+        {"ros.tf_tree",        "TF Tree",        "3D / RViz",   Icon::Timeline,  DockSlot::Floating, false, &RosPanels::draw_tf_tree},
+        {"ros.param_editor",   "Param Editor",   "Services",    Icon::Settings,  DockSlot::Floating, false, &RosPanels::draw_param_editor},
+        {"ros.service_caller", "Service Caller", "Services",    Icon::Wrench,    DockSlot::Floating, false, &RosPanels::draw_service_caller},
+    };
+    // clang-format on
+    return specs;
+}
+
+namespace
+{
+void add_panels(RosPanels& panels, PanelRegistry& registry, const std::vector<std::string>& ids)
+{
+    for (const RosPanels::PanelSpec& spec : RosPanels::panel_specs())
+    {
+        if (std::find(ids.begin(), ids.end(), spec.id) == ids.end())
+            continue;
+        PanelInfo info;
+        info.id              = spec.id;
+        info.title           = spec.title;
+        info.category        = spec.category;
+        info.icon            = spec.icon;
+        info.slot            = spec.slot;
+        info.default_visible = spec.default_visible;
+        registry.add(std::make_unique<CallbackPanel>(std::move(info),
+                                                     [&panels, draw = spec.draw](bool* p_open)
+                                                     { (panels.*draw)(p_open); }));
+    }
 }
 }   // namespace
 
 void RosPanels::register_topic_panels(PanelRegistry& registry)
 {
-    add_panel(registry,
-              "ros.topic_list",
-              "Topic Monitor",
-              "Topics",
-              Icon::List,
-              DockSlot::Left,
-              true,
-              [this](bool* p_open) { draw_topic_list(p_open); });
-
-    add_panel(registry,
-              "ros.topic_echo",
-              "Topic Echo",
-              "Topics",
-              Icon::Command,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_topic_echo(p_open); });
-
-    add_panel(registry,
-              "ros.topic_stats",
-              "Topic Stats",
-              "Topics",
-              Icon::BarChart,
-              DockSlot::Right,
-              false,
-              [this](bool* p_open) { draw_topic_stats(p_open); });
+    add_panels(*this, registry, topic_panel_ids());
 }
 
 void RosPanels::register_tool_panels(PanelRegistry& registry)
 {
-    add_panel(registry,
-              "ros.bag_info",
-              "Bag Info",
-              "Bag",
-              Icon::Database,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_bag_info(p_open); });
-
-    add_panel(registry,
-              "ros.bag_playback",
-              "Bag Playback",
-              "Bag",
-              Icon::Play,
-              DockSlot::Bottom,
-              false,
-              [this](bool* p_open) { draw_bag_playback(p_open); });
-
-    add_panel(registry,
-              "ros.log_viewer",
-              "Log Viewer",
-              "Diagnostics",
-              Icon::FileText,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_log_viewer(p_open); });
-
-    add_panel(registry,
-              "ros.diagnostics",
-              "Diagnostics",
-              "Diagnostics",
-              Icon::Warning,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_diagnostics(p_open); });
-
-    add_panel(registry,
-              "ros.node_graph",
-              "Node Graph",
-              "Diagnostics",
-              Icon::Link,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_node_graph(p_open); });
-
-    add_panel(registry,
-              "ros.displays",
-              "Displays",
-              "3D / RViz",
-              Icon::Eye,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_displays(p_open); });
-
-    add_panel(registry,
-              "ros.scene_viewport",
-              "3D Scene",
-              "3D / RViz",
-              Icon::Maximize,
-              DockSlot::Center,
-              false,
-              [this](bool* p_open) { draw_scene_viewport(p_open); });
-
-    add_panel(registry,
-              "ros.inspector",
-              "Inspector",
-              "3D / RViz",
-              Icon::Search,
-              DockSlot::Right,
-              false,
-              [this](bool* p_open) { draw_inspector(p_open); });
-
-    add_panel(registry,
-              "ros.tf_tree",
-              "TF Tree",
-              "3D / RViz",
-              Icon::Timeline,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_tf_tree(p_open); });
-
-    add_panel(registry,
-              "ros.param_editor",
-              "Param Editor",
-              "Services",
-              Icon::Settings,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_param_editor(p_open); });
-
-    add_panel(registry,
-              "ros.service_caller",
-              "Service Caller",
-              "Services",
-              Icon::Wrench,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_service_caller(p_open); });
+    add_panels(*this, registry, tool_panel_ids());
 }
 
 void RosPanels::register_panels(PanelRegistry& registry)

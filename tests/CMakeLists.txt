@@ -2962,3 +2962,31 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
         mock_native_plugin mock_native_plugin_bad mock_native_other
         mock_native_throw mock_native_throw_create)
 endif()
+
+# The main app's ROS 2 plugin, loaded from its manifest as the app loads it.
+# The test executable exports Spectra like the app and links rclcpp (to probe
+# the ROS graph) but no ROS adapter code.
+if(TARGET spectra_ros_plugin AND TARGET spectra-app)
+    find_package(rclcpp REQUIRED)
+    add_executable(unit_test_ros_plugin unit/test_ros_plugin.cpp)
+    target_link_libraries(unit_test_ros_plugin PRIVATE
+        spectra GTest::gtest rclcpp::rclcpp ${CMAKE_DL_LIBS})
+    target_compile_features(unit_test_ros_plugin PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_plugin PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/util
+        ${CMAKE_BINARY_DIR}/generated)
+    target_include_directories(unit_test_ros_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_ros_plugin PRIVATE
+        SPECTRA_TEST_ROS_PLUGIN_DIR="${SPECTRA_ROS_PLUGIN_DIR}"
+        SPECTRA_TEST_ROS_DISTRO="${SPECTRA_ROS_PLUGIN_DISTRO}")
+    spectra_export_host_symbols(unit_test_ros_plugin)
+    add_dependencies(unit_test_ros_plugin spectra_ros_plugin)
+    add_test(NAME unit_test_ros_plugin COMMAND unit_test_ros_plugin)
+    set_tests_properties(unit_test_ros_plugin PROPERTIES LABELS "ros2")
+
+    add_test(NAME ros_plugin_no_spectra_copy
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
+                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_ros_plugin>)
+    set_tests_properties(ros_plugin_no_spectra_copy PROPERTIES LABELS "ros2")
+endif()

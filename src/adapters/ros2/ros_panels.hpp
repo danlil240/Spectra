@@ -42,6 +42,10 @@
 #include "ui/topic_list_panel.hpp"
 #include "ui/topic_stats_overlay.hpp"
 
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/shell/panel.hpp"
+#endif
+
 namespace spectra
 {
 class Backend;
@@ -172,6 +176,21 @@ class RosPanels
     static const std::vector<std::string>& tool_panel_ids();
 
 #ifdef SPECTRA_USE_IMGUI
+    // How spectra-ros registers each panel, in registration order.  A host
+    // with its own layout (the main app's ROS plugin) registers from this
+    // table with its own visibility and dock slots.
+    struct PanelSpec
+    {
+        const char*                  id;
+        const char*                  title;
+        const char*                  category;
+        spectra::ui::Icon            icon;
+        spectra::ui::shell::DockSlot slot;
+        bool                         default_visible;
+        void (RosPanels::*draw)(bool* p_open);
+    };
+    static const std::vector<PanelSpec>& panel_specs();
+
     // Topic Monitor, Echo, Stats.
     void register_topic_panels(spectra::ui::shell::PanelRegistry& registry);
     // Bag Info … Service Caller.

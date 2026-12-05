@@ -162,8 +162,16 @@ class TopicStatsOverlay
     void draw_inline();
 
     // Per-series controls for plots matching the selected topic (requires subplot manager).
+    // Defined in topic_stats_series_controls.cpp, with spectra-ros's subplots.
     void draw_series_controls(class SubplotManager* subplot_mgr, int active_slot);
-    void set_subplot_manager(class SubplotManager* mgr) { subplot_mgr_ = mgr; }
+    void set_subplot_manager(class SubplotManager* mgr)
+    {
+        subplot_mgr_ = mgr;
+        if (mgr)
+            series_controls_ = [this](int slot) { draw_series_controls(subplot_mgr_, slot); };
+        else
+            series_controls_ = nullptr;
+    }
 
     using TopicActionCallback = std::function<void(const std::string& topic_name)>;
     void set_plot_callback(TopicActionCallback cb) { plot_cb_ = std::move(cb); }
@@ -258,7 +266,8 @@ class TopicStatsOverlay
     bool                  shown_{false};
     RateStateCallback     rate_state_cb_;
     MeasureCallback       measure_cb_;
-    class SubplotManager* subplot_mgr_{nullptr};
+    class SubplotManager*    subplot_mgr_{nullptr};
+    std::function<void(int)> series_controls_;   // set with the subplot manager
     TopicActionCallback   plot_cb_;
     TopicActionCallback   echo_cb_;
     TopicActionCallback   favorite_cb_;

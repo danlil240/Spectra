@@ -28,6 +28,8 @@
 
 #include <rclcpp/rclcpp.hpp>
 
+#include "ros_error.hpp"
+
 namespace spectra::adapters::ros2
 {
 
@@ -158,6 +160,10 @@ class TopicDiscovery
     using RefreshDoneCallback = std::function<void()>;
     void set_refresh_done_callback(RefreshDoneCallback cb);
 
+    // Exceptions on the discovery thread (graph queries, the callbacks above)
+    // are logged and passed here; discovery keeps running.
+    void set_error_handler(RosErrorFn fn);
+
    private:
     // Returns true if fq_name should be hidden from external consumers.
     bool is_self(const std::string& fq_name) const;
@@ -215,6 +221,7 @@ class TopicDiscovery
 
     std::atomic<bool> running_{false};
     std::atomic<bool> refresh_in_progress_{false};
+    RosErrorSink      errors_;
     std::atomic<bool> first_refresh_done_{false};
 
     std::atomic<uint64_t> generation_{0};

@@ -7,6 +7,8 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,9 +22,14 @@
 
 #define private public
 #include "callback_gate.hpp"
+#include "scene/scene_geometry.hpp"
+#include "scene/scene_gpu_cache.hpp"
+#include "scene_recording_backend.hpp"
 #include "ros_core.hpp"
+#include "ros2_bridge.hpp"
 #include "ros_panels.hpp"
 #include "subplot_manager.hpp"
+#include "topic_subscription_hub.hpp"
 #undef private
 
 #include "display/grid_display.hpp"
@@ -332,6 +339,73 @@ size_t hub_subscriptions(RosCore& core)
 }
 
 }   // namespace
+
+// A consumer that throws on the hub thread must not take the process down:
+// the error reaches the handler (the plugin shows it in the Plugins panel)
+// and every other consumer keeps receiving.
+TEST(RosCore, ThrowingConsumerIsReportedAndOthersKeepReceiving)
+{
+    RunningCore rc("ros_core_throwing_consumer");
+    ASSERT_TRUE(rc.ok);
+    std::mutex               errors_mutex;
+    std::vector<std::string> errors;
+    rc.core.set_error_handler(
+        [&](std::string_view, std::string_view what)
+        {
+            std::lock_guard<std::mutex> lock(errors_mutex);
+            errors.emplace_back(what);
+        });
+
+    auto*            hub = rc.core.bridge()->hub();
+    std::atomic<int> second{0};
+    auto             thrower = hub->attach("/core/throw",
+                               "std_msgs/msg/Float64",
+                                           {},
+                               [](const HubMessage&) { throw std::runtime_error("boom"); });
+    auto             counter = hub->attach("/core/throw",
+                               "std_msgs/msg/Float64",
+                                           {},
+                               [&](const HubMessage&) { ++second; });
+    ASSERT_TRUE(thrower.valid());
+    ASSERT_TRUE(counter.valid());
+
+    auto talker = rclcpp::Node::make_shared("ros_core_throwing_talker");
+    auto pub    = talker->create_publisher<std_msgs::msg::Float64>("/core/throw", 10);
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() == 1; }));
+    for (int i = 0; i < 3; ++i)
+    {
+        pub->publish(std_msgs::msg::Float64{});
+        ASSERT_TRUE(wait_for([&] { return second.load() == i + 1; }));
+    }
+
+    std::lock_guard<std::mutex> lock(errors_mutex);
+    ASSERT_FALSE(errors.empty());
+    EXPECT_EQ(errors.front(), "boom");
+    EXPECT_TRUE(rc.core.bridge()->is_ok());
+}
+
+TEST(RosPanels, ReleaseGpuFreesTheSceneImages)
+{
+    RunningCore rc("ros_panels_release_gpu");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions             actions;
+    RosPanels                    panels(rc.core, actions);
+    scene_test::RecordingBackend backend;
+
+    auto image    = std::make_shared<SceneImageData>();
+    image->width  = 2;
+    image->height = 2;
+    image->rgba.assign(16, 7);
+    panels.scene_images().request({next_scene_key(), 1}, image);
+    panels.scene_images().sync(backend);
+    ASSERT_EQ(backend.textures.size(), 1u);
+
+    panels.release_gpu(backend);
+    EXPECT_TRUE(backend.textures.empty());
+    EXPECT_EQ(panels.scene_images().texture_count(), 0u);
+    panels.release_gpu(backend);   // twice is harmless
+    EXPECT_EQ(backend.destroyed_textures.size(), 1u);
+}
 
 TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
 {

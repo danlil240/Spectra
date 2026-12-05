@@ -93,6 +93,12 @@ class RosCore
     bool start();
     bool initialized() const { return initialized_; }
 
+    // Exceptions on the ROS threads (executor, topic hub, discovery) are
+    // logged and passed here, on the thread that caught them, instead of
+    // ending the process.  Kept for the threads init() makes later.  The
+    // handler must outlive this core, or be replaced before it goes.
+    void set_error_handler(RosErrorFn fn);
+
     // App thread, once per main-loop pass: hands the topics that appeared or
     // left since the last call to every topic-events listener.
     void poll();
@@ -178,6 +184,7 @@ class RosCore
     void install_arrival_observer();
 
     RosCoreConfig cfg_;
+    RosErrorFn    error_fn_;
     bool          initialized_{false};
     bool          callbacks_stopped_{false};
 

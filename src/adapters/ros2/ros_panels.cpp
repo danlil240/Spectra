@@ -442,6 +442,12 @@ bool RosPanels::scene_canvas_valid() const
     return canvas.w >= 1.0f && canvas.h >= 1.0f;
 }
 
+void RosPanels::release_gpu(Backend& backend)
+{
+    scene_renderer_->release(backend);
+    scene_images_.release_all(backend);
+}
+
 void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
 {
     spectra::Rect rect{};

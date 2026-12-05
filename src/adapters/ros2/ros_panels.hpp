@@ -44,6 +44,7 @@
 
 namespace spectra
 {
+class Backend;
 class Renderer;
 namespace ui::shell
 {
@@ -159,6 +160,12 @@ class RosPanels
     // Inside the window's render pass: draw the scene into the viewport, or
     // keep the image textures alive while it is hidden.
     void render_scene(Renderer& renderer, bool scene_panel_visible);
+
+    // Frees this window's GPU objects of the 3D scene and the image panels:
+    // the backend defers the destruction until no frame in flight uses them.
+    // Call before the window's panels go while the process keeps running.
+    // Safe to call twice; drawing again makes them again.
+    void release_gpu(Backend& backend);
 
     // Panel ids, in registration order.
     static const std::vector<std::string>& topic_panel_ids();

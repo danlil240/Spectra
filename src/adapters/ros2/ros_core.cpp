@@ -40,6 +40,7 @@ bool RosCore::init_node(int argc, char** argv)
     bridge_ = std::make_unique<Ros2Bridge>();
     intr_   = std::make_unique<MessageIntrospector>();
     bridge_->set_use_sim_time(cfg_.use_sim_time);
+    bridge_->set_error_handler(error_fn_);
     if (!bridge_->init(cfg_.node_name, cfg_.node_ns, argc, argv))
     {
         bridge_.reset();
@@ -47,6 +48,15 @@ bool RosCore::init_node(int argc, char** argv)
         return false;
     }
     return true;
+}
+
+void RosCore::set_error_handler(RosErrorFn fn)
+{
+    error_fn_ = std::move(fn);
+    if (bridge_)
+        bridge_->set_error_handler(error_fn_);
+    if (discovery_)
+        discovery_->set_error_handler(error_fn_);
 }
 
 bool RosCore::init(int argc, char** argv)
@@ -58,6 +68,7 @@ bool RosCore::init(int argc, char** argv)
 
     discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
     discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
+    discovery_->set_error_handler(error_fn_);
     discovery_->set_topic_callback([this](const TopicInfo& info, bool added)
                                    { queue_topic_event(RosTopicEvent{info, added}); });
     // A publisher that appears later, or restarts, may offer another QoS.

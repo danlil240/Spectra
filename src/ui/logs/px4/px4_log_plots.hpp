@@ -115,6 +115,7 @@ struct Px4PresetPlot
 // unnamed instance reads the best one), then one subplot per group that kept a
 // field.  Time subplots show the fields (right_axis ones on the twin axis);
 // Spectrum, Spectrogram and Trajectory subplots show what is derived from them.
+// The time subplots share their X axis.
 Px4PresetPlot plot_px4_preset(Figure&                   figure,
                               std::vector<SubplotGroup> groups,
                               const Px4LogFields&       log);

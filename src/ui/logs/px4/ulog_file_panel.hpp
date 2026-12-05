@@ -102,6 +102,13 @@ class ULogFilePanel
     /// Draw the panel — handles ImGui Begin/End and controller state.
     void draw(bool* p_open = nullptr);
 
+    // The tabs (Topics, Metadata, Info, Parameters, Log) without a window or
+    // the Open... header, for a host that embeds the panel in its own window.
+    void draw_tabs();
+
+    // Written into the drag payloads of field rows (Px4FieldDragPayload::source_id).
+    void set_drag_source_id(uint32_t id) { drag_source_id_ = id; }
+
     /// Process deferred OS window create/destroy.
     void process_pending() { detach_ctrl_.process_pending(); }
 
@@ -164,6 +171,7 @@ class ULogFilePanel
 
     const ULogReader&     reader_;
     const Px4TopicLister* topics_;
+    uint32_t              drag_source_id_{0};
 
     std::string current_file_;
 

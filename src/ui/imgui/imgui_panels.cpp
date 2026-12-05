@@ -1534,6 +1534,32 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
         });
 }
 
+// ULog-field drop target: a field (or a whole topic) dragged from a ULog panel
+// of the Log Browser, plotted like a log field with the log's flight modes.
+void ImGuiIntegration::draw_px4_field_drop_target(Figure& figure)
+{
+    if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
+        return;
+
+    draw_canvas_drop_overlay(
+        figure,
+        px4::PX4_FIELD_DRAG_TYPE,
+        "##px4_field_drop_overlay",
+        [this, &figure](const ImGuiPayload* p, int hover_idx)
+        {
+            if (p->DataSize != sizeof(px4::Px4FieldDragPayload))
+                return;
+            const auto& dp  = *static_cast<const px4::Px4FieldDragPayload*>(p->Data);
+            Axes*       ax  = nullptr;
+            const auto& all = figure.all_axes();
+            if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
+                ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get());
+            if (!ax && !figure.axes().empty())
+                ax = figure.axes().front().get();
+            log_browser_panel_->plot_px4_payload(dp, ax);
+        });
+}
+
 // Data sidebar drop target for fields whose source has no drop target of its
 // own (CSV columns): plotted into the hovered 2D axes, else the first axes.
 void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
@@ -1689,6 +1715,21 @@ void ImGuiIntegration::draw_log_field_drop_target_welcome()
                                       return;
                                   log_browser_panel_->plot_payload(
                                       *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data));
+                              });
+}
+
+void ImGuiIntegration::draw_px4_field_drop_target_welcome()
+{
+    if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
+        return;
+
+    draw_welcome_drop_overlay(px4::PX4_FIELD_DRAG_TYPE,
+                              [this](const ImGuiPayload* p)
+                              {
+                                  if (p->DataSize != sizeof(px4::Px4FieldDragPayload))
+                                      return;
+                                  log_browser_panel_->plot_px4_payload(
+                                      *static_cast<const px4::Px4FieldDragPayload*>(p->Data));
                               });
 }
 

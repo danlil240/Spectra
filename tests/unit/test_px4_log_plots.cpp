@@ -265,6 +265,23 @@ TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
     EXPECT_NE(dynamic_cast<const ImageSeries*>(sg.series().front().get()), nullptr);
 }
 
+TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)
+{
+    const Px4LogFields log(reader_);
+    Px4Session         s = parse(R"({"version":1,"groups":[
+        {"title":"Volts","fields":[{"topic":"battery_status","field":"voltage_v"}]},
+        {"title":"PSD","kind":"spectrum","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Signal","fields":[{"topic":"sensor_test","field":"a"}]}]})");
+    Figure             fig;
+    Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
+    ASSERT_EQ(out.time_axes.size(), 2u);
+    out.time_axes[0]->xlim(2.0, 3.0);
+    EXPECT_DOUBLE_EQ(out.time_axes[1]->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(out.time_axes[1]->x_limits().max, 3.0);
+    // The spectrum keeps its frequency axis.
+    EXPECT_GT(fig.axes()[1]->x_limits().max, 10.0);
+}
+
 TEST_F(Px4LogPlotsTest, PresetWithNothingLoggedDrawsNothing)
 {
     const Px4LogFields log(reader_);

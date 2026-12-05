@@ -879,7 +879,7 @@ void SpectraAppShell::on_register_panels()
         [this](bool* /*p_open*/)
         {
             if (imgui_->log_browser_panel_)
-                imgui_->log_browser_panel_->draw();
+                imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
 
     add("core.settings",

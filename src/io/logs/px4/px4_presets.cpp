@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 
 namespace spectra::px4
@@ -81,6 +82,22 @@ const BuiltinPreset* find_builtin_preset(std::string_view name)
 const char* default_preset_name()
 {
     return builtins().front().name.c_str();
+}
+
+std::vector<std::string> list_preset_files(const std::string& dir)
+{
+    std::vector<std::string> names;
+    if (dir.empty())
+        return names;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const auto& p = it->path();
+        if (p.extension() == ".json" && it->is_regular_file(ec))
+            names.push_back(p.stem().string());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,

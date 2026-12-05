@@ -789,6 +789,9 @@ class ImGuiIntegration
     void draw_topic_drop_target_welcome();
     void draw_log_field_drop_target(Figure& figure);
     void draw_log_field_drop_target_welcome();
+    // The same for fields dragged from a ULog panel (px4::PX4_FIELD_DRAG_TYPE).
+    void draw_px4_field_drop_target(Figure& figure);
+    void draw_px4_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
     // Invisible canvas-wide drop overlay shared by the topic and log-field

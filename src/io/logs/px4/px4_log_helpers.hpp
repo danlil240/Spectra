@@ -95,6 +95,9 @@ struct Px4FieldDragPayload
     // Which open log a ULog field comes from: 0 primary, 1 comparison.  A
     // payload built before logs had ids is zero here, so it means the primary.
     uint8_t log_id{0};
+    // Which panel the drag started in, for a host with several logs open (the
+    // main app's log browser: its file id).  0 when the host has one log.
+    uint32_t source_id{0};
 };
 
 // Payload for one field, or for a whole topic when `field` is empty.  Names

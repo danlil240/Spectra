@@ -39,6 +39,7 @@
 #include "ui/workspace/plugin_api.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
+#include "ui/export_dialog.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -1070,6 +1071,32 @@ void App::init_runtime()
                 if (!fig->axes().empty() && fig->axes().front())
                     return fig->axes().front().get();
                 return &fig->subplot(1, 1, 1);
+            });
+        // ULog presets: each in a new figure, named after the preset and the log.
+        log_panel.set_figure_factory(
+            [&fig_mgr, this](const std::string& title) -> Figure*
+            {
+                const FigureId id = fig_mgr.create_figure(FigureConfig{});
+                if (!registry_.get(id))
+                    return nullptr;
+                fig_mgr.set_title(id, title);
+                fig_mgr.switch_to(id);
+                return registry_.get(id);
+            });
+        log_panel.set_save_path_callback(
+            [ui_ctx = rt.ui_ctx_ptr](const std::string& default_name) -> std::string
+            {
+                const char* patterns[] = {"*.csv"};
+                auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
+                                                     default_name.c_str(),
+                                                     1,
+                                                     patterns,
+                                                     "CSV file",
+                                                     ui_ctx->last_export_dir);
+                if (!path)
+                    return {};
+                ui_ctx->last_export_dir = std::filesystem::path(*path).parent_path().string();
+                return *path;
             });
 
         // Wire OS drag-and-drop: the window the file was dropped on opens it

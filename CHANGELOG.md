@@ -15,11 +15,13 @@ summarise the main changes rather than listing every commit.
 
 - Show Spectrum and Show Spectrogram of a line or scatter series in the main app: select one series, then right-click the plot or use the command palette. The result opens in a new figure (frequency in Hz from the series' x in seconds, power in dB). This is the same view as in spectra-px4.
 - Formulas in the main app (Custom Transform, the function plot overlay) and the derived channels of spectra-px4 gain `deriv`, `integ`, `lowpass(x, cutoff_hz)`, `norm`, and `roll` / `pitch` / `yaw` of a quaternion, the functions of the spectra-ros Expression Editor. `deriv`, `integ` and `lowpass` take the point's x as its time.
+- PX4 logs in the main app: a ULog opened in the Log Browser shows the ULog panel of spectra-px4 (topics with message counts, rates and a filter; metadata; info; parameters with their filters; logged messages by severity), and its fields plot with the derived signals. Plots of a ULog show its flight modes as shaded bands and arming, failsafe, parameter-change and warning events as dashed lines, switched with *Flight modes* and *Events*. *Preset...* draws a built-in or saved spectra-px4 preset in a new figure, *Export CSV...* writes the log's fields plotted in the current figure, and clicking a logged message centres the plots on its time. Fields plotted from the Data sidebar get the flight modes and events too.
 - `spectra-ros`: expressions gain the conditional `c ? a : b`, comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`), `%`, `cbrt`, `sign`, `sinh` / `cosh` / `tanh`, `log2`, `deg` / `rad`, `pow`, `fmod`, `min` / `max`, `clamp` and the constants `inf` and `nan`.
 
 ### Changed
 
 - The main app, spectra-px4 and spectra-ros evaluate formulas with one expression engine, in double precision (the main app used single precision).
+- The built-in spectra-px4 presets are data files (JSON, as saved presets are) instead of code.
 - `spectra-ros`: `-x^2` is now `-(x^2)` as in mathematics (it was `(-x)^2`), and `log` of zero or a negative number is NaN (it was -inf).
 
 ## [0.5.0] - 2026-12-05

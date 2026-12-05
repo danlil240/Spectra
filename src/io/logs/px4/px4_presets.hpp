@@ -42,6 +42,10 @@ const BuiltinPreset*           find_builtin_preset(std::string_view name);
 // Name of the preset Auto Plot uses when a log is opened.
 const char* default_preset_name();
 
+// Names of the presets saved in `dir` (Px4Session::default_presets_dir()), one
+// <name>.json file each, sorted.  Empty when the folder does not exist.
+std::vector<std::string> list_preset_files(const std::string& dir);
+
 // Does the log hold this field?  `path` is a field path ("roll", "q[2]").
 using HasFieldFn =
     std::function<bool(const std::string& topic, uint8_t multi_id, const std::string& path)>;

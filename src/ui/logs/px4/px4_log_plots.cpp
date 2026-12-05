@@ -333,6 +333,9 @@ Px4PresetPlot plot_px4_preset(Figure&                   figure,
         }
         ax.auto_fit();
     }
+    // The time subplots pan and zoom together; the others keep their own X axis.
+    for (size_t i = 1; i < out.time_axes.size(); ++i)
+        out.time_axes[i]->sharex(*out.time_axes.front());
     return out;
 }
 

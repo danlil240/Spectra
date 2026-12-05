@@ -137,7 +137,13 @@ void ULogFilePanel::draw_content()
 {
 #ifdef SPECTRA_USE_IMGUI
     draw_file_header();
+    draw_tabs();
+#endif
+}
 
+void ULogFilePanel::draw_tabs()
+{
+#ifdef SPECTRA_USE_IMGUI
     if (reader_.is_open())
     {
         if (ImGui::BeginTabBar("ULogTabs"))
@@ -318,8 +324,9 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
         // Drag a whole topic onto a plot to add all its fields.
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
-            const Px4FieldDragPayload payload =
+            Px4FieldDragPayload payload =
                 make_field_drag_payload(topic, {}, -1, false, multi_id, log_id);
+            payload.source_id = drag_source_id_;
             ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
             ImGui::Text("%s (all fields)", topic_key.c_str());
             ImGui::EndDragDropSource();
@@ -335,8 +342,9 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
-                    const Px4FieldDragPayload payload =
+                    Px4FieldDragPayload payload =
                         make_field_drag_payload(topic, field, -1, false, multi_id, log_id);
+                    payload.source_id = drag_source_id_;
                     ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
                     ImGui::Text("%s.%s", topic_key.c_str(), field.c_str());
                     ImGui::EndDragDropSource();

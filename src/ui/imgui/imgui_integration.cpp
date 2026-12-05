@@ -718,6 +718,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (command_bar_visible_)
         draw_command_bar();
     draw_nav_rail();
+    // Flight-mode bands and event lines of open ULogs follow the plots' Y ranges.
+    if (log_browser_panel_)
+        log_browser_panel_->update_figure(figure);
     if (canvas_visible_)
     {
         draw_canvas(figure);
@@ -733,6 +736,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_topic_drop_target(figure);
         draw_log_field_drop_target(figure);
+        draw_px4_field_drop_target(figure);
         draw_data_field_drop_target(figure);
     }
     if (canvas_visible_)
@@ -989,7 +993,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (topics_panel_)
             topics_panel_->draw();
         if (log_browser_panel_)
-            log_browser_panel_->draw();
+            log_browser_panel_->draw(current_figure_);
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1444,6 +1448,7 @@ void ImGuiIntegration::build_empty_ui()
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
+    draw_px4_field_drop_target_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).
     draw_file_model_overlays();

@@ -264,6 +264,44 @@ TEST(PluginPanelsExample, PanelHelloAddsPanelAndMenuItem)
     EXPECT_EQ(host.panels.find("hello.panel"), nullptr);
 }
 
+    #if defined(__linux__) && defined(SPECTRA_MOCK_OWN_UI_REGISTRY_PATH)
+namespace
+{
+void noop_draw(void*, void*) {}
+}   // namespace
+
+// On Windows a C plugin runs its own copy of PluginUiRegistry::add_panel.
+// Unloading that plugin must leave nothing behind that calls into its code:
+// the registry releases the panel afterwards, in the host.
+TEST(PluginPanelsOwnCopy, PanelAddedByUnloadedCodeIsReleasedSafely)
+{
+    void* lib = dlopen(SPECTRA_MOCK_OWN_UI_REGISTRY_PATH, RTLD_NOW | RTLD_LOCAL);
+    ASSERT_NE(lib, nullptr) << dlerror();
+    using AddFn = int (*)(PluginUiRegistry*, const SpectraPanelDesc*, const void*);
+    auto add    = reinterpret_cast<AddFn>(dlsym(lib, "mock_own_add_panel"));
+    ASSERT_NE(add, nullptr);
+
+    PluginUiRegistry reg;
+    SpectraPanelDesc desc{};
+    desc.id            = "own.panel";
+    desc.title         = "Own";
+    desc.slot          = SPECTRA_DOCK_RIGHT;
+    desc.imgui_version = IMGUI_VERSION_NUM;
+    desc.draw          = &noop_draw;
+    int owner          = 0;
+    ASSERT_EQ(add(&reg, &desc, &owner), 0);
+    EXPECT_EQ(reg.panel_count(), 1u);
+
+    reg.remove_owner(&owner);
+    dlclose(lib);
+    ASSERT_EQ(dlopen(SPECTRA_MOCK_OWN_UI_REGISTRY_PATH, RTLD_NOW | RTLD_NOLOAD), nullptr)
+        << "the library is still mapped: this test proves nothing";
+
+    reg.sync();
+    EXPECT_EQ(reg.panel_count(), 0u);
+}
+    #endif
+
 #else
 
 TEST(PluginPanels, NeedsImGui)

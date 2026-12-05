@@ -4,6 +4,7 @@
 #include <memory>
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/figure_registry.hpp>
 #include <type_traits>
 #include <vector>
 
@@ -712,3 +713,30 @@ TEST_F(WindowManagerTest, WindowContextAssignedFigureRoundTrip)
 // NOTE: create_window() calls glfwCreateWindow which requires glfwInit().
 // In headless mode GLFW is never initialized, so we cannot test create_window
 // without a display.  This is tested via the multi_figure_demo example instead.
+
+// ─── Window close order ─────────────────────────────────────────────────────
+
+// The destroying handler (native plugins detach from the window there) runs
+// while the window's figures still exist: a plugin may stop feeding or remove
+// the series it added to them.
+TEST_F(WindowManagerTest, DestroyingHandlerSeesTheWindowsFigures)
+{
+    FigureRegistry registry;
+    WindowManager  wm;
+    wm.init(vk_backend(), &registry);
+
+    auto* initial = wm.create_initial_window(nullptr);
+    ASSERT_NE(initial, nullptr);
+    initial->ui_ctx = std::make_unique<WindowUIContext>();
+
+    const auto id = registry.register_figure(std::make_unique<Figure>(FigureConfig{}));
+    initial->assigned_figures.push_back(id);
+
+    bool figure_alive_in_handler = false;
+    wm.set_window_ui_destroying_handler([&](WindowContext&)
+                                        { figure_alive_in_handler = registry.get(id) != nullptr; });
+    wm.destroy_window(initial->id);
+
+    EXPECT_TRUE(figure_alive_in_handler);
+    EXPECT_EQ(registry.get(id), nullptr);
+}

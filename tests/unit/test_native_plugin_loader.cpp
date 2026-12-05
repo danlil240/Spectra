@@ -295,3 +295,51 @@ TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
     void* h = dlopen((plugin_dir() + "/libmock_native_other.so").c_str(), RTLD_NOW | RTLD_NOLOAD);
     EXPECT_EQ(h, nullptr);
 }
+
+// A plugin that throws never takes the app down: it is dropped with a reason.
+TEST_F(NativeLoaderTest, ThrowFromCreateIsAReason)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest("mock_throw_create.plugin.json")}, no_env());
+    EXPECT_EQ(loader.loaded_count(), 0u);
+    const auto st = loader.status();
+    ASSERT_EQ(st.size(), 1u);
+    EXPECT_FALSE(st[0].loaded);
+    EXPECT_EQ(st[0].reason, "plugin refused to start: no ROS 2 daemon");
+}
+
+TEST_F(NativeLoaderTest, ThrowFromAttachAtLoadDropsOnlyThatPlugin)
+{
+    NativePluginLoader loader(host_);
+    loader.attach_window(window(0));
+    loader.load({mock_manifest("mock_throw.plugin.json"), mock_manifest()}, no_env());
+
+    EXPECT_EQ(loader.loaded_count(), 1u);
+    const auto st = loader.status();
+    ASSERT_EQ(st.size(), 2u);
+    EXPECT_FALSE(st[0].loaded);
+    EXPECT_EQ(st[0].reason, "plugin failed: attach failed");
+    EXPECT_TRUE(st[1].loaded) << st[1].reason;
+    EXPECT_EQ(mock_items(*ui_[0]), 5);
+
+    loader.attach_window(window(1));
+    EXPECT_EQ(mock_items(*ui_[1]), 5);
+    loader.shutdown();
+    EXPECT_EQ(mock_items(*ui_[0]), 0);
+}
+
+TEST_F(NativeLoaderTest, ThrowFromAttachLaterDropsThePlugin)
+{
+    NativePluginLoader loader(host_);
+    loader.load({mock_manifest("mock_throw.plugin.json")}, no_env());
+    ASSERT_EQ(loader.loaded_count(), 1u);
+
+    loader.attach_window(window(0));
+    EXPECT_EQ(loader.loaded_count(), 0u);
+    const auto st = loader.status();
+    ASSERT_EQ(st.size(), 1u);
+    EXPECT_FALSE(st[0].loaded);
+    EXPECT_EQ(st[0].reason, "plugin failed: attach failed");
+    loader.detach_window(*hosts_[0]);
+    loader.shutdown();
+}

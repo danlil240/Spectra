@@ -88,7 +88,8 @@ class NativePlugin
     virtual ~NativePlugin() = default;
 
     virtual void attach_window(WindowHost& window) = 0;
-    // Remove everything added through @p window.  The GPU is idle.
+    // Remove everything added through @p window.  The GPU is idle and the
+    // window's figures still exist.
     virtual void detach_window(WindowHost& window) = 0;
     // After every window is detached; the library stays loaded afterwards.
     virtual void shutdown() = 0;

@@ -292,6 +292,16 @@ void WindowManager::destroy_window(uint32_t window_id)
 
     auto& wctx = **it;
 
+    // Wait for all GPU work to complete before destroying any resources.
+    // Without this, ImGui shutdown frees descriptor sets / pipelines / buffers
+    // that are still referenced by in-flight command buffers.
+    if (backend_->device() != VK_NULL_HANDLE)
+        vkDeviceWaitIdle(backend_->device());
+
+    // Plugins detach here, while the window's figures still exist.
+    if (wctx.ui_ctx && window_ui_destroying_handler_)
+        window_ui_destroying_handler_(wctx);
+
     // Window close policy: destroy all figures owned by this window.
     // Closing a window (or its last tab) kills the figures — they do NOT
     // migrate to other windows.
@@ -319,15 +329,6 @@ void WindowManager::destroy_window(uint32_t window_id)
         }
         wctx.assigned_figures.clear();
     }
-
-    // Wait for all GPU work to complete before destroying any resources.
-    // Without this, ImGui shutdown frees descriptor sets / pipelines / buffers
-    // that are still referenced by in-flight command buffers.
-    if (backend_->device() != VK_NULL_HANDLE)
-        vkDeviceWaitIdle(backend_->device());
-
-    if (wctx.ui_ctx && window_ui_destroying_handler_)
-        window_ui_destroying_handler_(wctx);
 
     // Destroy UI context first (shuts down ImGui before Vulkan resources)
     if (wctx.ui_ctx)

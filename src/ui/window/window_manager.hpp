@@ -298,7 +298,8 @@ class WindowManager
     using FigureUnregisteringHandler = std::function<void(FigureId, Figure*)>;
     using InteractiveFrameHandler    = std::function<void()>;
     // Called once per window, after GPU idle and before its UI context is
-    // destroyed (window close and shutdown()), while the context is alive.
+    // destroyed (window close and shutdown()), while the context and the
+    // window's figures are alive.
     using WindowUIDestroyingHandler = std::function<void(WindowContext&)>;
     // Called once a window's UI context is complete (every window kind).
     using WindowUICreatedHandler = std::function<void(WindowContext&)>;

@@ -521,6 +521,22 @@ if(DEFINED imgui_SOURCE_DIR)
         # The plugin resolves the C ABI from the test executable.
         target_link_options(unit_test_plugin_panels PRIVATE -rdynamic)
     endif()
+    if(UNIX AND NOT APPLE)
+        # Its own hidden copy of the registry, unloadable (no GNU unique
+        # symbols): what a plugin with a static Spectra runs on Windows.
+        add_library(mock_own_ui_registry MODULE
+            unit/mock_own_ui_registry.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/workspace/plugin_ui_registry.cpp)
+        spectra_native_plugin_usage(mock_own_ui_registry)
+        set_target_properties(mock_own_ui_registry PROPERTIES
+            PREFIX "lib" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(mock_own_ui_registry PRIVATE -fno-gnu-unique)
+        endif()
+        target_compile_definitions(unit_test_plugin_panels PRIVATE
+            SPECTRA_MOCK_OWN_UI_REGISTRY_PATH="$<TARGET_FILE:mock_own_ui_registry>")
+        add_dependencies(unit_test_plugin_panels mock_own_ui_registry)
+    endif()
 endif()
 
 # Second, independent build of the same plug-in with non-colliding names
@@ -2885,16 +2901,23 @@ endif()
 # spectra executable does).  Linux only.
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
     set(_native_dir ${CMAKE_CURRENT_BINARY_DIR}/native_plugins)
-    foreach(_mock mock_native_plugin mock_native_plugin_bad mock_native_other)
+    foreach(_mock mock_native_plugin mock_native_plugin_bad mock_native_other
+                  mock_native_throw mock_native_throw_create)
         if(_mock STREQUAL "mock_native_other")
             add_library(${_mock} MODULE unit/mock_native_plugin.cpp)
+        elseif(_mock MATCHES "^mock_native_throw")
+            add_library(${_mock} MODULE unit/mock_native_plugin_throw.cpp)
+            if(_mock STREQUAL "mock_native_throw_create")
+                target_compile_definitions(${_mock} PRIVATE MOCK_THROW_IN_CREATE)
+            endif()
         else()
             add_library(${_mock} MODULE unit/${_mock}.cpp)
         endif()
         spectra_native_plugin_usage(${_mock})
         set_target_properties(${_mock} PROPERTIES PREFIX "lib" LIBRARY_OUTPUT_DIRECTORY ${_native_dir})
     endforeach()
-    foreach(_m IN ITEMS "mock|mock_native_plugin" "mock_bad|mock_native_plugin_bad" "mock_other|mock_native_other")
+    foreach(_m IN ITEMS "mock|mock_native_plugin" "mock_bad|mock_native_plugin_bad" "mock_other|mock_native_other"
+            "mock_throw|mock_native_throw" "mock_throw_create|mock_native_throw_create")
         string(REPLACE "|" ";" _m "${_m}")
         list(GET _m 0 _file)
         list(GET _m 1 _lib)
@@ -2910,5 +2933,6 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
         SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}")
     spectra_export_host_symbols(unit_test_native_plugin_loader)
     add_dependencies(unit_test_native_plugin_loader
-        mock_native_plugin mock_native_plugin_bad mock_native_other)
+        mock_native_plugin mock_native_plugin_bad mock_native_other
+        mock_native_throw mock_native_throw_create)
 endif()

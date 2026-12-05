@@ -24,7 +24,9 @@ std::vector<std::string> plugins_panel_native_rows(const std::vector<NativePlugi
 
 // Loads native plugins and attaches them to windows.  A loaded library is
 // never closed (RTLD_NODELETE, no dlclose): some (rclcpp) cannot be unloaded
-// and initialised again.  Main thread only.
+// and initialised again.  A plugin that throws is dropped (detached from every
+// window and shut down, further throws ignored) and its status says why; it
+// never ends the app.  Main thread only.
 class NativePluginLoader
 {
    public:
@@ -53,7 +55,14 @@ class NativePluginLoader
         std::string                   name;
         void*                         handle = nullptr;
         std::unique_ptr<NativePlugin> plugin;
+        size_t                        status_index = 0;
     };
+
+    // Calls @p fn on plugins_[index]; on a throw drops that plugin and
+    // returns false.
+    template <typename Fn>
+    bool call_or_drop(size_t index, Fn&& fn);
+    void drop(size_t index, const std::string& what);
 
     NativePluginHost&               host_;
     std::vector<Loaded>             plugins_;

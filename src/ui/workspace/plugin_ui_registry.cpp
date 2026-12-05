@@ -28,14 +28,23 @@ struct PluginUiRegistry::PanelState
     bool               enabled   = true;
 };
 
+// Plain data only until sync(): on Windows add_panel() runs in the plugin's
+// own copy of this code, and anything polymorphic it created (a shared_ptr
+// control block) would be released after the plugin is unloaded.  sync() runs
+// in the host and creates `state` there.
 struct PluginUiRegistry::PanelRecord
 {
     std::string                 id;
+    std::string                 title;
     std::string                 category;
+    SpectraPanelDrawFn          draw            = nullptr;
+    void*                       user_data       = nullptr;
     int                         slot            = SPECTRA_DOCK_FLOATING;
     bool                        default_visible = false;
+    bool                        alive           = true;
+    bool                        enabled         = true;
     const void*                 owner           = nullptr;
-    std::shared_ptr<PanelState> state;
+    std::shared_ptr<PanelState> state;   // created by sync()
     ui::shell::PanelRegistry*   installed_in = nullptr;
 };
 
@@ -88,7 +97,7 @@ int PluginUiRegistry::add_panel(const SpectraPanelDesc* desc, const void* owner)
     const std::string id = desc->id;
     for (const auto& rec : panel_records_)
     {
-        if (rec.state->alive && rec.id == id)
+        if (rec.alive && rec.id == id)
             return -3;
     }
 #ifdef SPECTRA_USE_IMGUI
@@ -97,15 +106,14 @@ int PluginUiRegistry::add_panel(const SpectraPanelDesc* desc, const void* owner)
 #endif
 
     PanelRecord rec;
-    rec.id               = id;
-    rec.category         = desc->category && desc->category[0] ? desc->category : "Plugins";
-    rec.slot             = desc->slot;
-    rec.default_visible  = desc->default_visible != 0;
-    rec.owner            = owner;
-    rec.state            = std::make_shared<PanelState>();
-    rec.state->title     = desc->title;
-    rec.state->draw      = desc->draw;
-    rec.state->user_data = desc->user_data;
+    rec.id              = id;
+    rec.title           = desc->title;
+    rec.category        = desc->category && desc->category[0] ? desc->category : "Plugins";
+    rec.draw            = desc->draw;
+    rec.user_data       = desc->user_data;
+    rec.slot            = desc->slot;
+    rec.default_visible = desc->default_visible != 0;
+    rec.owner           = owner;
     panel_records_.push_back(std::move(rec));
     dirty_ = true;
     return 0;
@@ -160,8 +168,10 @@ void PluginUiRegistry::remove_owner(const void* owner)
     {
         if (rec.owner == owner)
         {
-            rec.state->alive = false;
-            dirty_           = true;
+            rec.alive = false;
+            if (rec.state)
+                rec.state->alive = false;
+            dirty_ = true;
         }
     }
     for (auto& rec : item_records_)
@@ -180,8 +190,10 @@ void PluginUiRegistry::set_owner_enabled(const void* owner, bool enabled)
     {
         if (rec.owner == owner)
         {
-            rec.state->enabled = enabled;
-            dirty_             = true;
+            rec.enabled = enabled;
+            if (rec.state)
+                rec.state->enabled = enabled;
+            dirty_ = true;
         }
     }
 }
@@ -190,7 +202,7 @@ size_t PluginUiRegistry::panel_count() const
 {
     return static_cast<size_t>(std::count_if(panel_records_.begin(),
                                              panel_records_.end(),
-                                             [](const PanelRecord& r) { return r.state->alive; }));
+                                             [](const PanelRecord& r) { return r.alive; }));
 }
 
 size_t PluginUiRegistry::menu_item_count() const
@@ -270,10 +282,18 @@ bool PluginUiRegistry::sync()
     // Panels.
     for (auto& rec : panel_records_)
     {
-        if (!rec.state->alive)
+        if (!rec.alive)
         {
             changed = remove_panel_from_host(rec) || changed;
             continue;
+        }
+        if (!rec.state)
+        {
+            rec.state            = std::make_shared<PanelState>();
+            rec.state->title     = rec.title;
+            rec.state->draw      = rec.draw;
+            rec.state->user_data = rec.user_data;
+            rec.state->enabled   = rec.enabled;
         }
         if (!panels_)
             continue;
@@ -283,7 +303,7 @@ bool PluginUiRegistry::sync()
                 continue;   // a host panel took the id meanwhile
             ui::shell::PanelInfo info;
             info.id              = rec.id;
-            info.title           = rec.state->title;
+            info.title           = rec.title;
             info.category        = rec.category;
             info.slot            = to_dock_slot(rec.slot);
             info.default_visible = rec.default_visible;
@@ -304,7 +324,7 @@ bool PluginUiRegistry::sync()
             rec.installed_in = panels_;
             changed          = true;
         }
-        if (!rec.state->enabled)
+        if (!rec.enabled)
         {
             if (ui::shell::Panel* panel = panels_->find(rec.id); panel && panel->visible())
             {
@@ -313,7 +333,7 @@ bool PluginUiRegistry::sync()
             }
         }
     }
-    std::erase_if(panel_records_, [](const PanelRecord& r) { return !r.state->alive; });
+    std::erase_if(panel_records_, [](const PanelRecord& r) { return !r.alive; });
 
     // Menu items.
     for (auto& rec : item_records_)
@@ -397,7 +417,7 @@ bool PluginUiRegistry::remove_item_from_host(ItemRecord&)
 bool PluginUiRegistry::sync()
 {
     dirty_ = false;
-    std::erase_if(panel_records_, [](const PanelRecord& r) { return !r.state->alive; });
+    std::erase_if(panel_records_, [](const PanelRecord& r) { return !r.alive; });
     std::erase_if(item_records_, [](const ItemRecord& r) { return !r.alive; });
     return false;
 }

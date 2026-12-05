@@ -692,6 +692,22 @@ void SpectraAppShell::draw_registered_panels()
     panels_.draw_all();
 }
 
+void SpectraAppShell::draw_extension_panels()
+{
+    if (!imgui_)
+        return;
+    for (Panel* panel : panels_.all())
+    {
+        if (panel->visible() && !is_core_panel_id(panel->id()))
+            panel->draw();
+    }
+}
+
+bool SpectraAppShell::is_core_panel_id(std::string_view id)
+{
+    return id.rfind("core.", 0) == 0;
+}
+
 void SpectraAppShell::sync_status_bar_segments()
 {
     status_bar_.clear();

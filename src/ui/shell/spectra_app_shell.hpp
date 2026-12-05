@@ -40,6 +40,10 @@ class SpectraAppShell : public AppShell
     void draw_status_bar();
     void draw_menus_inline();
     void draw_registered_panels();
+    // Panels added by plugins and adapters (ids not starting "core."), for the
+    // start page, where ImGuiIntegration draws the core panels itself.
+    void        draw_extension_panels();
+    static bool is_core_panel_id(std::string_view id);
 
     SpectraNavRail&       spectra_nav_rail();
     const SpectraNavRail& spectra_nav_rail() const;

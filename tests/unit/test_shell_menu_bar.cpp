@@ -402,6 +402,41 @@ TEST(ShellMenuBar, MenuShortcutTextPrefersLiveBinding)
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_timeline"),
               "Ctrl+Alt+L");
 }
+TEST(ShellMenuBar, RemoveMenu)
+{
+    MenuBar bar;
+    bar.menu("File");
+    bar.menu("ROS");
+    bar.menu("View");
+    ASSERT_TRUE(bar.has_menu("ROS"));
+
+    EXPECT_TRUE(bar.remove_menu("ROS"));
+    EXPECT_FALSE(bar.has_menu("ROS"));
+    const auto names = bar.menu_names();
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_EQ(names[0], "File");
+    EXPECT_EQ(names[1], "View");
+    EXPECT_FALSE(bar.remove_menu("ROS"));
+}
+
+TEST(ShellMenuBar, RemoveItemByCommand)
+{
+    Menu       m("Tools");
+    MenuAction a;
+    a.label      = "A";
+    a.command_id = "cmd.a";
+    MenuAction b;
+    b.label      = "B";
+    b.command_id = "cmd.b";
+    m.add(a);
+    m.add(b);
+
+    EXPECT_TRUE(m.remove_item("cmd.a"));
+    ASSERT_EQ(m.items().size(), 1u);
+    EXPECT_EQ(m.items()[0].command_id, "cmd.b");
+    EXPECT_FALSE(m.remove_item("cmd.a"));
+}
+
 #else
     #include <gtest/gtest.h>
 TEST(ShellMenuBar, SkippedWithoutImGui)

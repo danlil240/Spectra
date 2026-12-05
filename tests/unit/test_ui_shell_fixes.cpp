@@ -665,4 +665,29 @@ TEST(UiShellButtons, EnsureContrastLeavesGoodPairsAlone)
               12.0f);
 }
 
+// Plugin and adapter panels draw on the start page too, where no figure is
+// open yet; core panels are left to ImGuiIntegration there.
+TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
+{
+    ImGuiIntegration           imgui;
+    ui::shell::SpectraAppShell shell(&imgui);
+    shell.set_current_figure(nullptr);
+
+    int                  draws = 0;
+    ui::shell::PanelInfo info;
+    info.id              = "test.panel";
+    info.title           = "Test";
+    info.default_visible = true;
+    shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info, [&](bool*) { ++draws; }));
+
+    int core_draws = 0;
+    info.id        = "core.fake";
+    shell.panels().add(
+        std::make_unique<ui::shell::CallbackPanel>(info, [&](bool*) { ++core_draws; }));
+
+    shell.draw_extension_panels();
+    EXPECT_EQ(draws, 1);
+    EXPECT_EQ(core_draws, 0);
+}
+
 #endif   // SPECTRA_USE_IMGUI

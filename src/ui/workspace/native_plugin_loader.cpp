@@ -119,4 +119,13 @@ void NativePluginLoader::shutdown()
     plugins_.clear();
 }
 
+std::vector<std::string> plugins_panel_native_rows(const std::vector<NativePluginStatus>& status)
+{
+    std::vector<std::string> rows;
+    rows.reserve(status.size());
+    for (const NativePluginStatus& s : status)
+        rows.push_back(s.name + " — " + (s.loaded ? std::string("loaded") : s.reason));
+    return rows;
+}
+
 }   // namespace spectra

@@ -2,6 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <vector>
+
+#include "ui/workspace/native_plugin_loader.hpp"
+
 #ifdef SPECTRA_USE_IMGUI
 
     #include <imgui.h>
@@ -267,3 +272,19 @@ TEST(PluginPanels, NeedsImGui)
 }
 
 #endif   // SPECTRA_USE_IMGUI
+
+// The Plugins panel's native section: one row per manifest found.
+TEST(PluginsPanel, ListsNativeStatus)
+{
+    std::vector<spectra::NativePluginStatus> status(2);
+    status[0].name   = "ROS 2";
+    status[0].path   = "/opt/spectra/plugins/ros2.plugin.json";
+    status[0].reason = "needs ROS 2 jazzy: source /opt/ros/jazzy/setup.bash";
+    status[1].name   = "Mock";
+    status[1].loaded = true;
+
+    const auto rows = spectra::plugins_panel_native_rows(status);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0], "ROS 2 — needs ROS 2 jazzy: source /opt/ros/jazzy/setup.bash");
+    EXPECT_EQ(rows[1], "Mock — loaded");
+}

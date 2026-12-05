@@ -1082,6 +1082,14 @@ void App::init_runtime()
             const uint32_t id             = wctx.id;
             wctx.ui_ctx->plugin_file_open = [&rt, id](const std::string& path)
             { return rt.file_open_handlers.open(id, path); };
+    #ifdef SPECTRA_USE_IMGUI
+            if (wctx.ui_ctx->imgui_ui)
+                wctx.ui_ctx->imgui_ui->set_native_plugin_status_provider(
+                    [&rt]() {
+                        return rt.native_plugins ? rt.native_plugins->status()
+                                                 : std::vector<NativePluginStatus>{};
+                    });
+    #endif
             if (!rt.native_plugins || rt.native_plugins->loaded_count() == 0
                 || rt.window_hosts.contains(id))
                 return;

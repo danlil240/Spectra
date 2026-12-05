@@ -18,6 +18,10 @@ struct NativePluginStatus
     bool        loaded = false;
 };
 
+// One line per plugin for the Plugins panel: "<name> — loaded" or
+// "<name> — <reason>".
+std::vector<std::string> plugins_panel_native_rows(const std::vector<NativePluginStatus>& status);
+
 // Loads native plugins and attaches them to windows.  A loaded library is
 // never closed (RTLD_NODELETE, no dlclose): some (rclcpp) cannot be unloaded
 // and initialised again.  Main thread only.

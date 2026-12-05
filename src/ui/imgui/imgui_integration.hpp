@@ -96,6 +96,7 @@ class KeyframeInterpolator;
 class ModeTransition;
 class OverlayRegistry;
 class PluginManager;
+struct NativePluginStatus;
 class Renderer;
 class ShortcutManager;
 class TabBar;
@@ -407,6 +408,11 @@ class ImGuiIntegration
     // Plugin manager (shared, not owned — owned by AppRuntime)
     void           set_plugin_manager(PluginManager* mgr) { plugin_manager_ = mgr; }
     PluginManager* plugin_manager() const { return plugin_manager_; }
+    // Native plugins found at start-up (loaded or why not), for the Plugins panel.
+    void set_native_plugin_status_provider(std::function<std::vector<NativePluginStatus>()> fn)
+    {
+        native_status_provider_ = std::move(fn);
+    }
 
     // Plugins panel visibility
     bool is_plugins_panel_visible() const { return show_plugins_panel_; }
@@ -975,7 +981,8 @@ class ImGuiIntegration
     ExportFormatRegistry* export_format_registry_ = nullptr;
 
     // Plugin manager (not owned)
-    PluginManager* plugin_manager_ = nullptr;
+    PluginManager*                                   plugin_manager_ = nullptr;
+    std::function<std::vector<NativePluginStatus>()> native_status_provider_;
 
     // Plugins panel state
     bool                     show_plugins_panel_ = false;

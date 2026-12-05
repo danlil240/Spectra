@@ -1709,7 +1709,8 @@ void ImGuiIntegration::open_file_with_dialog()
 bool ImGuiIntegration::open_path(const std::string& path)
 {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec))
+    // A directory is not missing: a plugin may open it (a ROS 2 bag folder).
+    if (!std::filesystem::exists(path, ec))
     {
         SPECTRA_LOG_WARN("app", "Cannot open {}: file not found", path);
         if (settings_store_)

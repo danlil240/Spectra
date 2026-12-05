@@ -16,42 +16,42 @@ namespace spectra::adapters::ros2
 
 void RosAppShell::wire_bag_time_clock()
 {
-    if (!bag_player_)
+    if (!core_->bag_player())
         return;
 
-    bag_player_->set_on_playhead(
+    core_->bag_player()->set_on_playhead(
         [this](double playhead_sec)
         {
-            if (!bag_player_ || !bag_player_->is_open())
+            if (!core_->bag_player() || !core_->bag_player()->is_open())
                 return;
             workspace_state_.clock.update_bag_transport(playhead_sec,
-                                                        bag_player_->is_playing(),
-                                                        bag_player_->rate());
+                                                        core_->bag_player()->is_playing(),
+                                                        core_->bag_player()->rate());
             sync_playhead_to_panels(playhead_sec);
         });
 
-    bag_player_->set_on_state_change(
+    core_->bag_player()->set_on_state_change(
         [this](PlayerState state)
         { workspace_state_.clock.is_playing = (state == PlayerState::Playing); });
 
 #ifdef SPECTRA_ROS2_BAG
-    bag_player_->set_on_raw_message(
+    core_->bag_player()->set_on_raw_message(
         [this](const BagMessage& msg)
         {
-            if (!topic_echo_ || !bag_player_ || !bag_player_->is_open())
+            if (!ros_panels_ || !bag_player() || !bag_player()->is_open())
                 return;
-            topic_echo_->ingest_bag_message(msg, *intr_, bag_player_->metadata().start_time_ns);
+            ros_panels_->ingest_bag_message(msg, bag_player()->metadata().start_time_ns);
         });
 #endif
 }
 
 void RosAppShell::on_bag_opened(const std::string& path)
 {
-    if (!bag_player_ || !bag_player_->is_open())
+    if (!core_->bag_player() || !core_->bag_player()->is_open())
         return;
 
-    workspace_state_.clock.enter_bag_mode(bag_player_->duration_sec(),
-                                          bag_player_->metadata().start_time_ns);
+    workspace_state_.clock.enter_bag_mode(core_->bag_player()->duration_sec(),
+                                          core_->bag_player()->metadata().start_time_ns);
 
     if (subplot_mgr_)
     {
@@ -62,28 +62,22 @@ void RosAppShell::on_bag_opened(const std::string& path)
         subplot_mgr_->set_now(0.0);
     }
 
-    if (topic_echo_)
-    {
-        topic_echo_->set_bag_echo_mode(true);
-        topic_echo_->set_bag_playhead(0.0);
-    }
+    if (ros_panels_)
+        ros_panels_->set_bag_mode(true);
 
-    if (bag_player_)
+    if (core_->bag_player())
     {
-        bag_player_->set_rate(cfg_.bag_rate);
-        bag_player_->set_loop(cfg_.bag_loop);
+        core_->bag_player()->set_rate(cfg_.bag_rate);
+        core_->bag_player()->set_loop(cfg_.bag_loop);
     }
 
     // The TF tree shows the bag's frames, not the live graph's: the live /tf
     // subscription pauses while the bag is open.
-    if (tf_tree_panel_)
-    {
-        tf_tree_panel_->stop();
-        tf_tree_panel_->clear();
-    }
+    core_->tf().stop();
+    core_->tf().buffer().clear();
 
-    if (bag_display_sync_)
-        bag_display_sync_->open(path);
+    if (core_->bag_display_sync())
+        core_->bag_display_sync()->open(path);
 
     set_panel_visible("ros.bag_playback", true);
 }
@@ -92,25 +86,14 @@ void RosAppShell::on_bag_closed()
 {
     workspace_state_.clock.enter_live_mode();
 
-    if (topic_echo_)
-        topic_echo_->set_bag_echo_mode(false);
+    if (ros_panels_)
+        ros_panels_->set_bag_mode(false);
 
-    if (bag_display_sync_)
+    if (auto* sync = core_->bag_display_sync())
     {
-        bag_display_sync_->close();
-
+        sync->close();
         // Drop what the bag put into the TF buffer and the displays.
-        if (tf_tree_panel_)
-        {
-            std::vector<DisplayPlugin*> display_ptrs;
-            display_ptrs.reserve(displays_.size());
-            for (auto& display : displays_)
-            {
-                if (display)
-                    display_ptrs.push_back(display.get());
-            }
-            bag_display_sync_->reset_playback_state(tf_tree_panel_->buffer(), display_ptrs);
-        }
+        core_->reset_bag_display_state();
     }
 
     // Plot X values are seconds from the shared origin: bag-relative while a
@@ -119,7 +102,7 @@ void RosAppShell::on_bag_closed()
     {
         for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
             subplot_mgr_->clear_slot_data(s);
-        const double now_s = bridge_ ? bridge_->now_seconds() : 0.0;
+        const double now_s = core_->bridge() ? core_->bridge()->now_seconds() : 0.0;
         subplot_mgr_->set_shared_time_origin(now_s);
         // Live subscriptions come back, under the new origin, with the scrolling window.
         subplot_mgr_->set_bag_mode(false);
@@ -131,20 +114,20 @@ void RosAppShell::on_bag_closed()
     }
 
     // The live /tf subscription comes back; the buffer starts from live data.
-    if (tf_tree_panel_)
+    if (core_->initialized())
     {
-        tf_tree_panel_->clear();
-        tf_tree_panel_->start();
+        core_->tf().buffer().clear();
+        core_->tf().start();
     }
 }
 
 void RosAppShell::begin_bag_plots()
 {
-    if (!subplot_mgr_ || !intr_)
+    if (!subplot_mgr_ || !core_->introspector())
         return;
 
     if (!bag_loader_)
-        bag_loader_ = std::make_unique<BagSeriesLoader>(*intr_);
+        bag_loader_ = std::make_unique<BagSeriesLoader>(*core_->introspector());
     bag_loader_->cancel();
 
     // A field added while the bag is open loads just that field.
@@ -202,9 +185,9 @@ std::vector<BagSeriesRequest> RosAppShell::plotted_bag_series() const
 
 void RosAppShell::queue_bag_series(std::vector<BagSeriesRequest> requests)
 {
-    if (!bag_loader_ || !bag_player_ || !bag_player_->is_open())
+    if (!bag_loader_ || !core_->bag_player() || !core_->bag_player()->is_open())
         return;
-    bag_loader_->request(bag_player_->bag_path(), std::move(requests));
+    bag_loader_->request(core_->bag_player()->bag_path(), std::move(requests));
 }
 
 void RosAppShell::poll_bag_series()
@@ -231,9 +214,9 @@ void RosAppShell::poll_bag_series()
 
 void RosAppShell::seek_bag(double sec)
 {
-    if (!bag_player_ || !bag_player_->is_open() || !std::isfinite(sec))
+    if (!core_->bag_player() || !core_->bag_player()->is_open() || !std::isfinite(sec))
         return;
-    bag_player_->seek(sec);
+    core_->bag_player()->seek(sec);
 }
 
 bool RosAppShell::show_log_time(int64_t stamp_ns)
@@ -241,11 +224,11 @@ bool RosAppShell::show_log_time(int64_t stamp_ns)
     if (!subplot_mgr_ || stamp_ns <= 0)
         return false;
 
-    if (bag_player_ && bag_player_->is_open())
+    if (core_->bag_player() && core_->bag_player()->is_open())
     {
         const double sec =
-            static_cast<double>(stamp_ns - bag_player_->metadata().start_time_ns) * 1e-9;
-        if (sec < 0.0 || sec > bag_player_->duration_sec())
+            static_cast<double>(stamp_ns - core_->bag_player()->metadata().start_time_ns) * 1e-9;
+        if (sec < 0.0 || sec > core_->bag_player()->duration_sec())
         {
             set_status("This log message is outside the open bag", 3.0f, StatusSeverity::Info);
             return false;
@@ -263,13 +246,13 @@ bool RosAppShell::show_log_time(int64_t stamp_ns)
 
 void RosAppShell::step_bag(int steps)
 {
-    if (!bag_player_ || !bag_player_->is_open() || steps == 0)
+    if (!core_->bag_player() || !core_->bag_player()->is_open() || steps == 0)
         return;
 
     const int       slot = bag_reference_slot();
     const PlotXAxis axis = slot >= 1 ? plot_x_axis(slot) : PlotXAxis{};
-    const double    step = playhead_key_step(axis, bag_player_->duration_sec());
-    seek_bag(bag_player_->playhead_sec() + static_cast<double>(steps) * step);
+    const double    step = playhead_key_step(axis, core_->bag_player()->duration_sec());
+    seek_bag(core_->bag_player()->playhead_sec() + static_cast<double>(steps) * step);
 }
 
 PlotXAxis RosAppShell::plot_x_axis(int slot) const
@@ -313,17 +296,17 @@ int RosAppShell::bag_reference_slot()
 
 void RosAppShell::seek_bag_to_pixel(int slot, float px)
 {
-    if (!bag_player_ || !bag_player_->is_open())
+    if (!core_->bag_player() || !core_->bag_player()->is_open())
         return;
     const double t =
-        pixel_to_bag_time(plot_x_axis(slot), static_cast<double>(px), bag_player_->duration_sec());
+        pixel_to_bag_time(plot_x_axis(slot), static_cast<double>(px), core_->bag_player()->duration_sec());
     if (std::isfinite(t))
         seek_bag(t);
 }
 
 bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
 {
-    if (!bag_player_ || !bag_info_)
+    if (!core_->bag_player() || !bag_info_panel())
         return false;
 
     std::error_code ec;
@@ -340,18 +323,18 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
     close_bag();
     layout_before_bag_ = layout_before;
 
-    if (!bag_info_->open_bag(path))
+    if (!bag_info_panel()->open_bag(path))
     {
-        set_status("Bag open failed: " + bag_info_->summary().last_error,
+        set_status("Bag open failed: " + bag_info_panel()->summary().last_error,
                    4.0f,
                    StatusSeverity::Error);
         restore_layout_after_bag();
         return false;
     }
-    if (!bag_player_->open(path))
+    if (!core_->bag_player()->open(path))
     {
-        set_status("Bag open failed: " + bag_player_->last_error(), 4.0f, StatusSeverity::Error);
-        bag_info_->close_bag();
+        set_status("Bag open failed: " + core_->bag_player()->last_error(), 4.0f, StatusSeverity::Error);
+        bag_info_panel()->close_bag();
         restore_layout_after_bag();
         return false;
     }
@@ -368,7 +351,7 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
     set_panel_visible("ros.bag_info", true);
 
     // Plots still waiting for a live topic (--topics) are answered by the bag.
-    const auto bag_topics = bag_player_->metadata().topics;
+    const auto bag_topics = core_->bag_player()->metadata().topics;
     for (const auto& topic : bag_topics)
     {
         if (!topic.type.empty())
@@ -385,8 +368,8 @@ bool RosAppShell::open_bag(const std::string& path, bool switch_layout)
 
 void RosAppShell::close_bag()
 {
-    const bool player_open = bag_player_ && bag_player_->is_open();
-    const bool info_open   = bag_info_ && bag_info_->is_open();
+    const bool player_open = core_->bag_player() && core_->bag_player()->is_open();
+    const bool info_open   = bag_info_panel() && bag_info_panel()->is_open();
     if (!player_open && !info_open && !workspace_state_.clock.is_bag_mode())
         return;
 
@@ -394,13 +377,13 @@ void RosAppShell::close_bag()
     if (bag_loader_)
         bag_loader_->cancel();
 
-    if (bag_player_)
+    if (core_->bag_player())
     {
-        bag_player_->stop();
-        bag_player_->close();
+        core_->bag_player()->stop();
+        core_->bag_player()->close();
     }
-    if (bag_info_)
-        bag_info_->close_bag();
+    if (bag_info_panel())
+        bag_info_panel()->close_bag();
 
     on_bag_closed();
     set_panel_visible("ros.bag_playback", false);
@@ -418,7 +401,7 @@ void RosAppShell::restore_layout_after_bag()
 
 bool RosAppShell::bag_needs_fields() const
 {
-    return bag_player_ && bag_player_->is_open() && active_plot_count() == 0;
+    return core_->bag_player() && core_->bag_player()->is_open() && active_plot_count() == 0;
 }
 
 void RosAppShell::sync_playhead_to_panels(double playhead_sec)
@@ -426,8 +409,8 @@ void RosAppShell::sync_playhead_to_panels(double playhead_sec)
     if (subplot_mgr_ && workspace_state_.clock.is_bag_mode())
         subplot_mgr_->set_now(playhead_sec);
 
-    if (topic_echo_ && workspace_state_.clock.is_bag_mode())
-        topic_echo_->set_bag_playhead(playhead_sec);
+    if (ros_panels_ && workspace_state_.clock.is_bag_mode())
+        ros_panels_->set_bag_playhead(playhead_sec);
 }
 
 }   // namespace spectra::adapters::ros2

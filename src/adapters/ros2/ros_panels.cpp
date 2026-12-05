@@ -108,6 +108,7 @@ void RosPanels::stop()
     core_.remove_topic_events_listener(topic_listener_);
     topic_monitors_.clear();
     diagnostics_->stop();
+    topic_list_->set_echo_panel(nullptr);
     topic_echo_.reset();
 }
 
@@ -320,7 +321,7 @@ void RosPanels::draw_topic_echo(bool* p_open)
 void RosPanels::draw_topic_stats(bool* p_open)
 {
 #ifdef SPECTRA_USE_IMGUI
-    topic_stats_->draw(p_open);
+    topic_stats_->draw(p_open, stats_plot_slot_ ? stats_plot_slot_() : -1);
 #else
     (void)p_open;
 #endif

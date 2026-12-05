@@ -495,6 +495,9 @@ RosAppShell::RosAppShell(const RosAppConfig& cfg)
     : cfg_(cfg)
 #endif
 {
+    core_ = std::make_unique<RosCore>(RosCoreConfig{.node_name    = cfg_.node_name,
+                                                    .node_ns      = cfg_.node_ns,
+                                                    .use_sim_time = cfg_.use_sim_time});
     screenshot_export_     = std::make_unique<RosScreenshotExport>();
     session_mgr_           = std::make_unique<RosSessionManager>();
     session_save_path_buf_ = RosSessionManager::default_session_path(cfg_.node_name);
@@ -625,30 +628,25 @@ void RosAppShell::sync_layout_chrome() {}
 
 bool RosAppShell::init(int argc, char** argv)
 {
-    bridge_ = std::make_unique<Ros2Bridge>();
-    intr_   = std::make_unique<MessageIntrospector>();
-
-    bridge_->set_use_sim_time(cfg_.use_sim_time);
-    if (!bridge_->init(cfg_.node_name, cfg_.node_ns, argc, argv))
+    if (!core_->init(argc, argv))
         return false;
+    Ros2Bridge&          bridge = *core_->bridge();
+    MessageIntrospector& intr   = *core_->introspector();
 
-    discovery_ = std::make_unique<TopicDiscovery>(bridge_->node());
-    discovery_->set_self_node_name(bridge_->node()->get_fully_qualified_name());
-
-    plot_mgr_    = std::make_unique<RosPlotManager>(*bridge_, *intr_);
-    subplot_mgr_ = std::make_unique<SubplotManager>(*bridge_,
-                                                    *intr_,
+    plot_mgr_    = std::make_unique<RosPlotManager>(bridge, intr);
+    subplot_mgr_ = std::make_unique<SubplotManager>(bridge,
+                                                    intr,
                                                     cfg_.subplot_rows,
                                                     cfg_.subplot_cols,
                                                     canvas_figure_);
     subplot_mgr_->set_time_window(cfg_.time_window_s);
     plot_mgr_->set_time_window(cfg_.time_window_s);
 
-    plot_mgr_->set_topic_discovery(discovery_.get());
-    subplot_mgr_->set_topic_discovery(discovery_.get());
+    plot_mgr_->set_topic_discovery(core_->discovery());
+    subplot_mgr_->set_topic_discovery(core_->discovery());
 
     // CSV / TSV export and bag recording work on the plots on screen.
-    export_ctl_->bind(subplot_mgr_.get(), bridge_->node(), discovery_.get());
+    export_ctl_->bind(subplot_mgr_.get(), bridge.node(), core_->discovery());
     export_ctl_->set_target_slots_provider([this]() { return target_slots(); });
     export_ctl_->set_status_sink(
         [this](const std::string& msg, bool error) {
@@ -656,7 +654,7 @@ bool RosAppShell::init(int argc, char** argv)
                        error ? 5.0f : 4.0f,
                        error ? StatusSeverity::Error : StatusSeverity::Success);
         });
-    export_ctl_->set_bag_open_probe([this]() { return bag_player_ && bag_player_->is_open(); });
+    export_ctl_->set_bag_open_probe([this]() { return bag_player() && bag_player()->is_open(); });
 
     // Wire the core InputHandler to the SubplotManager's figure so all
     // pan/zoom/scroll interactions use the existing, well-tested code path
@@ -665,92 +663,17 @@ bool RosAppShell::init(int argc, char** argv)
     input_handler_.set_figure(&subplot_mgr_->figure());
     input_handler_.set_axis_link_manager(&subplot_mgr_->link_manager());
 
-    topic_list_  = std::make_unique<TopicListPanel>();
-    topic_stats_ = std::make_unique<TopicStatsOverlay>();
-    topic_echo_  = std::make_unique<TopicEchoPanel>(bridge_->node(), *intr_, bridge_->hub());
-
-    topic_list_->set_title("Topic Monitor");
-    topic_stats_->set_title("Topic Statistics");
-    topic_stats_->set_subplot_manager(subplot_mgr_.get());
-    topic_echo_->set_title("Topic Echo");
-    topic_echo_->set_ask_before_large(true);
-
-    bag_info_ = std::make_unique<BagInfoPanel>();
-    bag_info_->set_title("Bag Info");
-
-    bag_player_         = std::make_unique<BagPlayer>(*plot_mgr_, *intr_);
-    bag_display_sync_   = std::make_unique<BagDisplaySync>();
-    bag_playback_panel_ = std::make_unique<BagPlaybackPanel>(bag_player_.get());
-    bag_playback_panel_->set_title("Bag Playback");
-
-    log_viewer_ = std::make_unique<RosLogViewer>(bridge_->node());
-    log_viewer_->subscribe();
-    log_viewer_panel_ = std::make_unique<LogViewerPanel>(*log_viewer_);
-    log_viewer_panel_->set_title("ROS2 Log");
-
-    diag_panel_ = std::make_unique<DiagnosticsPanel>();
-    diag_panel_->set_title("Diagnostics");
-    diag_panel_->set_node(bridge_->node().get());
-    diag_panel_->start();
-
-    displays_panel_ = std::make_unique<DisplaysPanel>();
-    displays_panel_->set_title("Displays");
-
-    node_graph_panel_ = std::make_unique<NodeGraphPanel>();
-    node_graph_panel_->set_title("Node Graph");
-    node_graph_panel_->set_topic_discovery(discovery_.get());
-
-    scene_viewport_ = std::make_unique<SceneViewport>();
-    scene_viewport_->set_title("Scene Viewport");
-    inspector_panel_ = std::make_unique<InspectorPanel>();
-    inspector_panel_->set_title("Inspector");
-
-    tf_tree_panel_ = std::make_unique<TfTreePanel>();
-    tf_tree_panel_->set_title("TF Tree");
-    tf_tree_panel_->set_node(bridge_->node());
-    tf_tree_panel_->start();
-
-    param_editor_ = std::make_unique<ParamEditorPanel>(bridge_->node());
-    param_editor_->set_title("Parameter Editor");
-    param_editor_->set_live_edit(true);
-
-    service_caller_ =
-        std::make_unique<ServiceCaller>(bridge_->node(), intr_.get(), discovery_.get());
-    service_caller_panel_ = std::make_unique<ServiceCallerPanel>(service_caller_.get());
-    service_caller_panel_->set_title("Service Caller");
+    ros_panels_ = std::make_unique<RosPanels>(*core_, static_cast<RosPanelActions&>(*this));
+    ros_panels_->topic_stats().set_subplot_manager(subplot_mgr_.get());
+    ros_panels_->set_stats_plot_slot(
+        [this]()
+        { return workspace_state_.active_subplot_idx >= 1 ? workspace_state_.active_subplot_idx : 1; });
 
     expression_editor_ = std::make_unique<ExpressionEditor>();
     wire_expression_editor();
 
-    register_builtin_displays();
+    wire_topic_events();
 
-    bag_info_->set_topic_select_callback(
-        [this](const std::string& topic, const std::string& type)
-        {
-            // Pass the bag-provided type directly so discovery is not needed.
-            on_topic_selected(topic, type);
-        });
-    bag_info_->set_topic_plot_callback([this](const std::string& topic, const std::string& type)
-                                       { add_topic_plot(topic, type); });
-    // Every way of opening a bag, a drop on this panel included, goes through
-    // open_bag(); the panel only loads metadata when open_bag() asks it to.
-    bag_info_->set_bag_open_request_callback([this](const std::string& path)
-                                             { return open_bag(path); });
-    bag_info_->set_bag_close_callback([this]() { close_bag(); });
-
-    topic_list_->set_topic_discovery(discovery_.get());
-
-    discovery_->set_topic_callback(
-        [this](const TopicInfo& info, bool added)
-        {
-            std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
-            pending_topic_events_.emplace_back(info, added);
-        });
-    // A publisher that appears later, or restarts, may offer another QoS.
-    discovery_->set_refresh_done_callback([hub = bridge_->hub()]() { hub->update_qos(); });
-
-    wire_topic_statistics();
-    wire_panel_callbacks();
     wire_bag_time_clock();
 
 #ifdef SPECTRA_USE_IMGUI
@@ -761,8 +684,7 @@ bool RosAppShell::init(int argc, char** argv)
     setup_layout_visibility();
     seed_default_rviz_displays_if_needed();
 
-    bridge_->start_spin();
-    discovery_->start();
+    core_->start();
 
     subscribe_initial_topics();
 
@@ -865,97 +787,58 @@ void RosAppShell::detach_canvas_figure()
     canvas_figure_ = nullptr;
 }
 
+void RosAppShell::wire_topic_events()
+{
+    if (topic_events_listener_ != 0)
+        return;
+    topic_events_listener_ = core_->add_topic_events_listener(
+        [this](const std::vector<RosTopicEvent>& events) { on_topic_events(events); });
+}
+
 void RosAppShell::shutdown()
 {
-    if (!bridge_)
+    if (!core_ || !core_->bridge())
         return;
 
     // Only the autosave is written on exit, never a loaded or saved session file.
     if (autosave_enabled_)
         write_autosave();
 
-    if (discovery_)
-    {
-        discovery_->set_topic_callback(nullptr);
-        discovery_->set_refresh_done_callback(nullptr);
-        discovery_->stop();
-    }
+    core_->remove_topic_events_listener(topic_events_listener_);
+    topic_events_listener_ = 0;
 
     // Stop a running bag recording (flushes its write queue) while the node is alive.
     if (export_ctl_)
         export_ctl_->unbind();
 
     // Tear down ROS subscriptions while the executor is still running.
-    if (bridge_->hub())
-        bridge_->hub()->set_arrival_observer(nullptr);
-    topic_monitors_.clear();
-    if (diag_panel_)
-        diag_panel_->stop();
-    if (tf_tree_panel_)
-        tf_tree_panel_->stop();
-    if (log_viewer_)
-        log_viewer_->unsubscribe();
-    for (auto& display : displays_)
-    {
-        if (display)
-            display->on_destroy();
-    }
-    display_activation_state_.clear();
-    displays_.clear();
-    scene_manager_.clear();
+    if (ros_panels_)
+        ros_panels_->stop();
+    core_->stop_callbacks();
     bag_loader_.reset();   // joins the worker before the plots go
     subplot_mgr_.reset();
     plot_mgr_.reset();
-    topic_echo_.reset();
 
-    bridge_->stop_spin();
+    core_->stop_spin();
 
-    bag_playback_panel_.reset();
-    bag_player_.reset();
-    service_caller_panel_.reset();
-    service_caller_.reset();
-    param_editor_.reset();
+#ifdef SPECTRA_USE_IMGUI
+    if (ros_panels_)
+        ros_panels_->unregister_panels(panels());
+#endif
+    ros_panels_.reset();
     expression_editor_.reset();
-    tf_tree_panel_.reset();
-    inspector_panel_.reset();
-    node_graph_panel_.reset();
-    diag_panel_.reset();
-    log_viewer_panel_.reset();
-    log_viewer_.reset();
-    bag_info_.reset();
-    scene_viewport_.reset();
-    displays_panel_.reset();
 
-    topic_stats_.reset();
-    topic_list_.reset();
-    drag_drop_.reset();
-
-    discovery_.reset();
-
-    bridge_->shutdown();
-    bridge_.reset();
-    intr_.reset();
+    core_->shutdown();
 }
 
-void RosAppShell::drain_pending_topic_events()
+void RosAppShell::on_topic_events(const std::vector<RosTopicEvent>& events)
 {
-    std::vector<std::pair<TopicInfo, bool>> pending;
+    for (const auto& ev : events)
     {
-        std::lock_guard<std::mutex> lk(pending_topic_events_mutex_);
-        pending.swap(pending_topic_events_);
+        if (ev.added && !ev.info.types.empty())
+            retry_pending_plots(ev.info.name, ev.info.types.front());
     }
-
-    for (const auto& [info, added] : pending)
-    {
-        if (!added)
-        {
-            monitor_policy_.forget(info.name);
-            topic_monitors_.erase(info.name);
-        }
-        else if (!info.types.empty())
-            retry_pending_plots(info.name, info.types.front());
-    }
-    if (!pending.empty() && !pending_expression_entries_.empty())
+    if (!events.empty() && !pending_expression_entries_.empty())
         retry_pending_expressions();
 }
 
@@ -1005,101 +888,9 @@ void RosAppShell::draw_pending_plot_notes() const
 #endif
 }
 
-void RosAppShell::wire_topic_statistics()
-{
-    // Runs on the hub thread.
-    bridge_->hub()->set_arrival_observer(
-        [this, stamped_types = std::unordered_map<std::string, bool>{}](
-            const TopicArrival& arrival) mutable
-        {
-            const size_t bytes = arrival.message.size();
-            ++total_messages_;
-            topic_list_->notify_message(arrival.topic, bytes);
-
-            // A stamped type (it starts with a std_msgs/Header) gets its latency from the
-            // stamp.
-            auto it = stamped_types.find(arrival.type);
-            if (it == stamped_types.end())
-            {
-                const auto schema  = intr_->introspect(arrival.type);
-                const bool stamped = schema && schema_starts_with_header_stamp(*schema);
-                it                 = stamped_types.emplace(arrival.type, stamped).first;
-            }
-            int64_t latency_us = -1;
-            if (it->second)
-            {
-                const auto& rcl      = arrival.message.get_rcl_serialized_message();
-                const auto  stamp_ns = cdr_leading_header_stamp_ns(
-                    std::span<const uint8_t>(rcl.buffer, rcl.buffer_length));
-                if (stamp_ns)
-                {
-                    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                               std::chrono::system_clock::now().time_since_epoch())
-                                               .count();
-                    latency_us = header_latency_us(now_ns, *stamp_ns);
-                }
-            }
-            topic_stats_->notify_message(arrival.topic, bytes, latency_us);
-        });
-
-    topic_list_->set_rate_state_callback(
-        [this](const TopicInfo& info) {
-            return topic_rate_state(info.name,
-                                    info.types.empty() ? std::string{} : info.types.front());
-        });
-    topic_list_->set_measure_callback([this](const std::string& topic, bool measure)
-                                      { monitor_policy_.set_requested(topic, measure); });
-    topic_stats_->set_rate_state_callback(
-        [this](const std::string& topic)
-        { return topic_rate_state(topic, detect_topic_type(topic)); });
-    topic_stats_->set_measure_callback([this](const std::string& topic)
-                                       { monitor_policy_.set_requested(topic, true); });
-}
-
-TopicRateState RosAppShell::topic_rate_state(const std::string& topic,
-                                             const std::string& type) const
-{
-    const TopicSubscriptionHub* hub = bridge_ ? bridge_->hub() : nullptr;
-    return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
-}
-
-void RosAppShell::update_topic_monitors(double now_s)
-{
-    std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
-    if (topic_stats_->take_shown())
-    {
-        // The selected topic is the one being looked at most closely.
-        const std::string topic = topic_stats_->topic();
-        const TopicInfo   info  = topic.empty() ? TopicInfo{} : discovery_->topic(topic);
-        if (!info.types.empty())
-            shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
-    }
-
-    const TopicMonitorPolicy::Changes changes = monitor_policy_.update(now_s, shown);
-    for (const std::string& topic : changes.stop)
-        topic_monitors_.erase(topic);
-    for (const MonitoredTopic& t : changes.start)
-    {
-        // The handle only keeps the subscription alive: the arrival observer does the counting.
-        TopicConsumer monitor = bridge_->hub()->attach(t.topic, t.type, {.decode = false}, {});
-        if (monitor.valid())
-            topic_monitors_[t.topic] = std::move(monitor);
-        else
-            monitor_policy_.start_failed(t.topic);
-    }
-}
-
-void RosAppShell::update_echo_subscription(double now_s)
-{
-    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
-    if (topic_echo_->take_shown())
-        echo_last_shown_s_ = now_s;
-    topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
-}
-
 void RosAppShell::poll()
 {
-    if (!bridge_)
+    if (!core_->bridge())
         return;
 
     if (!rclcpp::ok())
@@ -1108,39 +899,37 @@ void RosAppShell::poll()
         return;
     }
 
-    drain_pending_topic_events();
+    core_->poll();
 
     const double now_s =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
     // "Now" for the scroll controllers: the node clock, the same clock the
     // subscribers stamp received samples with.  Follows /clock under use_sim_time.
-    const double wall_now_s = bridge_->now_seconds();
+    const double wall_now_s = core_->bridge()->now_seconds();
 
     double dt = 1.0 / 60.0;
     if (last_poll_time_s_ > 0.0)
         dt = std::clamp(now_s - last_poll_time_s_, 1.0 / 300.0, 0.25);
     last_poll_time_s_ = now_s;
 
-    if (topic_list_ && topic_stats_)
-        update_topic_monitors(now_s);
-    if (topic_echo_)
-        update_echo_subscription(now_s);
+    if (ros_panels_)
+        ros_panels_->poll(now_s, static_cast<float>(dt));
 
     if (subplot_mgr_)
     {
-        if (bag_player_ && bag_player_->is_open())
+        if (core_->bag_player() && core_->bag_player()->is_open())
         {
             if (!workspace_state_.clock.is_bag_mode())
-                on_bag_opened(bag_player_->bag_path());
+                on_bag_opened(core_->bag_player()->bag_path());
 
-            const double ph = bag_player_->playhead_sec();
+            const double ph = core_->bag_player()->playhead_sec();
             workspace_state_.clock.update_bag_transport(ph,
-                                                        bag_player_->is_playing(),
-                                                        bag_player_->rate());
+                                                        core_->bag_player()->is_playing(),
+                                                        core_->bag_player()->rate());
             subplot_mgr_->set_now(ph);
-            if (topic_echo_)
-                topic_echo_->set_bag_playhead(ph);
+            if (ros_panels_)
+                ros_panels_->set_bag_playhead(ph);
         }
         else
         {
@@ -1158,14 +947,8 @@ void RosAppShell::poll()
     if (subplot_mgr_)
         subplot_mgr_->poll();
 
-    if (bag_player_)
-        bag_player_->advance(dt);
-
-    if (node_graph_panel_)
-        node_graph_panel_->tick(static_cast<float>(dt));
-
-    if (diag_panel_)
-        diag_panel_->poll();
+    if (core_->bag_player())
+        core_->bag_player()->advance(dt);
 
     if (screenshot_export_)
         screenshot_export_->tick(static_cast<float>(dt));
@@ -1191,8 +974,8 @@ void RosAppShell::draw()
     if (shutdown_requested())
         return;
 
-    if (scene_viewport_)
-        scene_viewport_->invalidate_canvas_rect();
+    if (scene_viewport())
+        scene_viewport()->invalidate_canvas_rect();
 
     // Reset per-frame workspace events so panels see a clean state.
     workspace_state_.reset_events();
@@ -1244,11 +1027,11 @@ void RosAppShell::draw()
     }
     plot_area_was_visible_ = plot_visible;
 
-    if (drag_drop_)
+    if (drag_drop())
     {
         FieldDragPayload p;
         PlotTarget       t = PlotTarget::CurrentAxes;
-        if (drag_drop_->consume_pending_request(p, t) && p.valid())
+        if (drag_drop()->consume_pending_request(p, t) && p.valid())
             handle_plot_request(p, t);
     }
 
@@ -1480,12 +1263,12 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         [this]()
         {
             // With a bag open the key plays and pauses the bag.
-            if (bag_player_ && bag_player_->is_open())
+            if (core_->bag_player() && core_->bag_player()->is_open())
             {
-                if (bag_player_->is_playing())
-                    bag_player_->pause();
+                if (core_->bag_player()->is_playing())
+                    core_->bag_player()->pause();
                 else
-                    bag_player_->play();
+                    core_->bag_player()->play();
                 return;
             }
             toggle_target_live();
@@ -1498,7 +1281,7 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         [this]()
         {
             // With a bag open the key goes to the bag start.
-            if (bag_player_ && bag_player_->is_open())
+            if (core_->bag_player() && core_->bag_player()->is_open())
             {
                 seek_bag(0.0);
                 return;
@@ -1525,8 +1308,8 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Bag: Go to End",
         [this]()
         {
-            if (bag_player_ && bag_player_->is_open())
-                seek_bag(bag_player_->duration_sec());
+            if (core_->bag_player() && core_->bag_player()->is_open())
+                seek_bag(core_->bag_player()->duration_sec());
         },
         "End",
         "Bag");
@@ -1625,10 +1408,10 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
             const auto& topic = workspace_state_.selected_topic;
             if (topic.empty())
                 return;
-            if (topic_echo_)
+            if (topic_echo_panel())
             {
-                topic_echo_->set_manually_pinned(false);
-                topic_echo_->set_topic(topic, workspace_state_.selected_type);
+                topic_echo_panel()->set_manually_pinned(false);
+                topic_echo_panel()->set_topic(topic, workspace_state_.selected_type);
             }
             set_panel_visible("ros.topic_echo", true);
         },
@@ -1640,8 +1423,8 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         "Refresh Topic Graph",
         [this]()
         {
-            if (discovery_)
-                discovery_->refresh();
+            if (core_->discovery())
+                core_->discovery()->refresh();
         },
         "",
         "ROS",
@@ -1752,9 +1535,9 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
             if (topic.empty())
                 return;
             std::string type_name = detect_topic_type(topic);
-            if (type_name.empty() || !intr_)
+            if (type_name.empty() || !core_->introspector())
                 return;
-            auto schema = intr_->introspect(type_name);
+            auto schema = core_->introspector()->introspect(type_name);
             if (!schema)
                 return;
             const auto paths = schema->numeric_paths();
@@ -1784,9 +1567,9 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
             if (topic.empty())
                 return;
             std::string type_name = detect_topic_type(topic);
-            if (type_name.empty() || !intr_)
+            if (type_name.empty() || !core_->introspector())
                 return;
-            auto schema = intr_->introspect(type_name);
+            auto schema = core_->introspector()->introspect(type_name);
             if (!schema)
                 return;
             const auto paths = schema->numeric_paths();
@@ -1854,36 +1637,20 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
 
 void RosAppShell::draw_topic_list(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (topic_list_)
-        topic_list_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_topic_list(p_open);
 }
 
 void RosAppShell::draw_topic_echo(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (topic_echo_)
-        topic_echo_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_topic_echo(p_open);
 }
 
 void RosAppShell::draw_topic_stats(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (topic_stats_)
-    {
-        const int slot =
-            workspace_state_.active_subplot_idx >= 1 ? workspace_state_.active_subplot_idx : 1;
-        topic_stats_->draw(p_open, slot);
-    }
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_topic_stats(p_open);
 }
 
 void RosAppShell::draw_plot_area(bool* p_open)
@@ -1898,7 +1665,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground;
 
     const RosPlotDropTargetContext drop_ctx{
-        .drag_drop             = drag_drop_.get(),
+        .drag_drop             = drag_drop(),
         .subplot_mgr           = subplot_mgr_.get(),
         .default_numeric_field = [this](const std::string& topic, const std::string& type)
         { return default_numeric_field(topic, type); },
@@ -2440,7 +2207,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 // start the same distance below their header (the figure reserves that space).
                 header_natural_max =
                     std::max(header_natural_max, ImGui::GetCursorPosY() - slot_start_y);
-                if (drag_drop_
+                if (drag_drop()
                     && plot_header_padding(ImGui::GetCursorPosY() - slot_start_y,
                                            plot_header_target_h_)
                            > 0.0f)
@@ -2455,13 +2222,13 @@ void RosAppShell::draw_plot_area(bool* p_open)
                     const float used_h    = ImGui::GetCursorPosY() - slot_start_y;
                     const float remaining = std::max(8.0f, slot_h - used_h);
                     const float drop_w    = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-                    const bool  dragging  = drag_drop_ && drag_drop_->is_dragging();
+                    const bool  dragging  = drag_drop() && drag_drop()->is_dragging();
 
                     // Fields that were asked for and are still on their way: show that, not
                     // the "pick fields" / "drop here" hints.
                     const bool          loader_busy = bag_loader_ && bag_loader_->busy();
                     const PlotEmptyKind empty_kind =
-                        plot_empty_kind(bag_player_ && bag_player_->is_open(),
+                        plot_empty_kind(core_->bag_player() && core_->bag_player()->is_open(),
                                         active_plot_count() > 0,
                                         loader_busy,
                                         pending_plot_requests_.size());
@@ -2517,8 +2284,8 @@ void RosAppShell::draw_plot_area(bool* p_open)
                             else
                             {
                                 set_panel_visible("ros.topic_list", true);
-                                if (topic_list_)
-                                    topic_list_->focus_search();
+                                if (topic_list_panel())
+                                    topic_list_panel()->focus_search();
                             }
                         }
                         else if (action == 1)
@@ -2920,7 +2687,7 @@ void RosAppShell::draw_subplot_legend(int slot)
             float       stored     = y_data.back();
             const auto* slot_entry = subplot_mgr_->slot_entry_pub(slot);
             const bool  time_x     = slot_entry && slot_entry->axis_mode == AxisMode::TimeSeries;
-            if (playhead_readout_applies(bag_player_ && bag_player_->is_open(),
+            if (playhead_readout_applies(core_->bag_player() && core_->bag_player()->is_open(),
                                          subplot_mgr_->bag_mode(),
                                          time_x))
             {
@@ -3029,9 +2796,9 @@ void RosAppShell::draw_expression_editor(bool* p_open)
 
             // Rebuild the `$` completion list when the topics or the bag change.
             std::string signature =
-                (bag_player_ && bag_player_->is_open()) ? bag_player_->bag_path() : std::string();
+                (core_->bag_player() && core_->bag_player()->is_open()) ? core_->bag_player()->bag_path() : std::string();
             signature += '|';
-            signature += std::to_string(discovery_ ? discovery_->topics().size() : 0);
+            signature += std::to_string(core_->discovery() ? core_->discovery()->topics().size() : 0);
             if (signature != expression_entries_signature_)
             {
                 expression_entries_signature_ = std::move(signature);
@@ -3099,10 +2866,10 @@ void RosAppShell::wire_expression_editor()
                 type = detect_topic_type(request.topic);
             if (type.empty())
                 return "Topic " + request.topic + " is not known yet (no type).";
-            const auto schema = intr_ ? intr_->introspect(type) : nullptr;
+            const auto schema = core_->introspector() ? core_->introspector()->introspect(type) : nullptr;
             if (!schema)
                 return "Cannot read the message type " + type + ".";
-            if (!intr_->make_accessor(*schema, request.field_path).valid())
+            if (!core_->introspector()->make_accessor(*schema, request.field_path).valid())
                 return request.field_path + " is not a numeric field of " + type + ".";
 
             VariableBindingRequest stored = request;
@@ -3118,17 +2885,17 @@ std::optional<VariableBindingRequest> RosAppShell::resolve_expression_variable_b
 {
     if (const auto it = expression_aliases_.find(variable); it != expression_aliases_.end())
         return it->second;
-    if (!intr_)
+    if (!core_->introspector())
         return std::nullopt;
 
-    const auto topics   = expression_topic_names(discovery_.get(), bag_player_.get());
+    const auto topics   = expression_topic_names(core_->discovery(), core_->bag_player());
     const auto field_ok = [this](const std::string& topic, const std::string& field)
     {
         const std::string type = detect_topic_type(topic);
         if (type.empty())
             return false;
-        const auto schema = intr_->introspect(type);
-        return schema && intr_->make_accessor(*schema, field).valid();
+        const auto schema = core_->introspector()->introspect(type);
+        return schema && core_->introspector()->make_accessor(*schema, field).valid();
     };
 
     const auto resolved = resolve_expression_variable(variable, topics, field_ok);
@@ -3146,19 +2913,19 @@ std::optional<VariableBindingRequest> RosAppShell::resolve_expression_variable_b
 std::vector<ExpressionEditor::FieldEntry> RosAppShell::build_expression_field_entries() const
 {
     std::vector<ExpressionEditor::FieldEntry> entries;
-    if (!intr_)
+    if (!core_->introspector())
         return entries;
 
     // A numeric array lists its first elements; any other index can be typed.
     constexpr size_t kCompletionElements = 8;
     constexpr size_t kMaxEntries         = 8000;
 
-    for (const auto& topic : expression_topic_names(discovery_.get(), bag_player_.get()))
+    for (const auto& topic : expression_topic_names(core_->discovery(), core_->bag_player()))
     {
         const std::string type = detect_topic_type(topic);
         if (type.empty())
             continue;
-        const auto schema = intr_->introspect(type);
+        const auto schema = core_->introspector()->introspect(type);
         if (!schema)
             continue;
         for (const auto& path : schema->numeric_paths())
@@ -3186,7 +2953,7 @@ std::vector<ExpressionEditor::FieldEntry> RosAppShell::build_expression_field_en
 
 std::string RosAppShell::apply_expression(const ExpressionEditor::ApplyRequest& request)
 {
-    if (!subplot_mgr_ || !intr_)
+    if (!subplot_mgr_ || !core_->introspector())
         return "Plots are not available.";
 
     ExpressionEngine    engine;
@@ -3682,13 +3449,13 @@ void RosAppShell::draw_plot_selection_overlay()
 void RosAppShell::draw_bag_playhead()
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!subplot_mgr_ || !subplot_mgr_->bag_mode() || !bag_player_ || !bag_player_->is_open())
+    if (!subplot_mgr_ || !subplot_mgr_->bag_mode() || !core_->bag_player() || !core_->bag_player()->is_open())
         return;
 
     const auto&    th       = spectra::ui::theme();
     const ImU32    color    = ImGui::ColorConvertFloat4ToU32(theme_to_imvec4(th.accent));
     ImDrawList*    dl       = spectra::ui::canvas_overlay_draw_list();
-    const double   playhead = bag_player_->playhead_sec();
+    const double   playhead = core_->bag_player()->playhead_sec();
     const ImGuiIO& io       = ImGui::GetIO();
 
     for (int s = 1; s <= subplot_mgr_->capacity(); ++s)
@@ -3764,7 +3531,7 @@ void RosAppShell::bridge_imgui_to_input_handler()
         mods |= MOD_SHIFT;
 
     // Plots of an open bag have a playhead: a click seeks, a drag on the line scrubs.
-    const bool bag_open = bag_player_ && bag_player_->is_open() && subplot_mgr_->bag_mode();
+    const bool bag_open = core_->bag_player() && core_->bag_player()->is_open() && subplot_mgr_->bag_mode();
 
     const auto sync_input_handler_slot = [&](int slot)
     {
@@ -3873,7 +3640,7 @@ void RosAppShell::bridge_imgui_to_input_handler()
             press_slot_ = slot;
             if (bag_open
                 && playhead_hit(plot_x_axis(slot),
-                                bag_player_->playhead_sec(),
+                                core_->bag_player()->playhead_sec(),
                                 static_cast<double>(press_x_)))
             {
                 // The press grabbed the playhead line: the drag scrubs, it does not pan.
@@ -3995,121 +3762,68 @@ void RosAppShell::bridge_imgui_to_input_handler()
 
 void RosAppShell::draw_bag_info(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (bag_info_)
-        bag_info_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_bag_info(p_open);
 }
 
 void RosAppShell::draw_bag_playback(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (bag_playback_panel_)
-        bag_playback_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_bag_playback(p_open);
 }
 
 void RosAppShell::draw_log_viewer(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (log_viewer_panel_)
-        log_viewer_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_log_viewer(p_open);
 }
 
 void RosAppShell::draw_diagnostics(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (diag_panel_)
-        diag_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_diagnostics(p_open);
 }
 
 void RosAppShell::draw_displays_panel(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (displays_panel_)
-    {
-        const DisplayContext context = display_context();
-        displays_panel_->draw(p_open, display_registry_, context, displays_);
-    }
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_displays(p_open);
 }
 
 void RosAppShell::draw_node_graph(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (node_graph_panel_)
-        node_graph_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_node_graph(p_open);
 }
 
 void RosAppShell::draw_scene_viewport(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (scene_viewport_)
-        scene_viewport_->draw(p_open,
-                              workspace_state_.fixed_frame,
-                              displays_.size(),
-                              scene_manager_);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_scene_viewport(p_open);
 }
 
 void RosAppShell::draw_inspector_panel(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (inspector_panel_)
-        inspector_panel_->draw(p_open,
-                               scene_manager_,
-                               workspace_state_.fixed_frame,
-                               displays_.size());
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_inspector(p_open);
 }
 
 void RosAppShell::draw_tf_tree(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (tf_tree_panel_)
-        tf_tree_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_tf_tree(p_open);
 }
 
 void RosAppShell::draw_param_editor(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (param_editor_)
-        param_editor_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_param_editor(p_open);
 }
 
 void RosAppShell::draw_service_caller(bool* p_open)
 {
-#ifdef SPECTRA_USE_IMGUI
-    if (service_caller_panel_)
-        service_caller_panel_->draw(p_open);
-#else
-    (void)p_open;
-#endif
+    if (ros_panels_)
+        ros_panels_->draw_service_caller(p_open);
 }
 
 std::string RosAppShell::window_title() const
@@ -4220,20 +3934,17 @@ void RosAppShell::on_topic_selected(const std::string& topic, const std::string&
     // Resolve the ROS type: prefer the caller-supplied hint (e.g. from a bag
     // file), falling back to live TopicDiscovery.
     std::string type = type_hint;
-    if (type.empty() && discovery_)
+    if (type.empty() && core_->discovery())
     {
-        TopicInfo info = discovery_->topic(topic);
+        TopicInfo info = core_->discovery()->topic(topic);
         if (!info.types.empty())
             type = info.types.front();
     }
 
     workspace_state_.select_topic(topic, type);
 
-    // A pinned Echo panel keeps its topic.
-    if (topic_echo_ && !topic_echo_->manually_pinned())
-        topic_echo_->set_topic(topic, type);
-    if (topic_stats_)
-        topic_stats_->set_topic(topic);
+    if (ros_panels_)
+        ros_panels_->show_topic(topic, type);
 }
 
 void RosAppShell::on_topic_plot(const std::string& topic)
@@ -4247,109 +3958,29 @@ void RosAppShell::subscribe_initial_topics()
         add_topic_plot(t);
 }
 
-DisplayContext RosAppShell::display_context()
-{
-    DisplayContext context;
-    context.fixed_frame     = workspace_state_.fixed_frame;
-    context.tf_buffer       = tf_tree_panel_ ? &tf_tree_panel_->buffer() : nullptr;
-    context.topic_discovery = discovery_.get();
-    context.images          = &scene_images_;
-    context.meshes          = &scene_meshes_;
-#ifdef SPECTRA_USE_ROS2
-    context.node = bridge_ ? bridge_->node() : nullptr;
-#endif
-    return context;
-}
-
 void RosAppShell::refresh_scene_displays(float dt)
 {
-    scene_manager_.clear();
-
-    if (tf_tree_panel_ && workspace_state_.fixed_frame.empty())
-    {
-        const TfTreeSnapshot snapshot = tf_tree_panel_->snapshot();
-        if (!snapshot.roots.empty())
-            workspace_state_.fixed_frame = snapshot.roots.front();
-        else if (!snapshot.frames.empty())
-            workspace_state_.fixed_frame = snapshot.frames.front().frame_id;
-    }
-
+    RosSceneFrame frame;
     // Entities are for the 3D view only, so nothing is submitted while it is hidden.
-    const spectra::Rect canvas = scene_viewport_ ? scene_viewport_->canvas_rect() : spectra::Rect{};
-    const bool          scene_on_screen =
-        panel_visible("ros.scene_viewport") && canvas.w >= 1.0f && canvas.h >= 1.0f;
+    frame.on_screen =
+        ros_panels_ && panel_visible("ros.scene_viewport") && ros_panels_->scene_canvas_valid();
+    frame.tf_tree_visible  = panel_visible("ros.tf_tree");
+    frame.bag_mode         = workspace_state_.clock.is_bag_mode();
+    frame.bag_playhead_sec = workspace_state_.clock.playhead_sec;
+    frame.images           = ros_panels_ ? &ros_panels_->scene_images() : nullptr;
+    core_->refresh_scene(dt, frame);
+}
 
-    DisplayContext context   = display_context();
-    context.bag_mode         = workspace_state_.clock.is_bag_mode();
-    context.bag_playhead_sec = workspace_state_.clock.playhead_sec;
-
-    if (bag_display_sync_ && bag_display_sync_->is_open() && bag_player_ && bag_player_->is_open()
-        && tf_tree_panel_)
-    {
-        const int64_t start_ns = bag_player_->metadata().start_time_ns;
-        context.bag_lookup_time_ns =
-            start_ns + static_cast<int64_t>(workspace_state_.clock.playhead_sec * 1e9);
-
-        std::vector<DisplayPlugin*> display_ptrs;
-        display_ptrs.reserve(displays_.size());
-        for (auto& display : displays_)
-        {
-            if (display)
-                display_ptrs.push_back(display.get());
-        }
-
-        bag_display_sync_->sync_to_playhead(workspace_state_.clock.playhead_sec,
-                                            start_ns,
-                                            tf_tree_panel_->buffer(),
-                                            display_ptrs,
-                                            panel_visible("ros.tf_tree"));
-    }
-
-    std::unordered_map<DisplayPlugin*, bool> next_activation_state;
-    next_activation_state.reserve(displays_.size());
-
-    for (auto& display : displays_)
-    {
-        if (!display)
-            continue;
-
-        auto it     = display_activation_state_.find(display.get());
-        bool active = (it != display_activation_state_.end()) ? it->second : display->enabled();
-
-        // A new fixed frame keeps the subscriptions: displays resolve their poses again.
-        display->update_context(context);
-
-        if (display->enabled() && !active)
-        {
-            display->on_enable(context);
-            active = true;
-        }
-        else if (!display->enabled() && active)
-        {
-            display->on_disable();
-            active = false;
-        }
-
-        if (display->enabled())
-        {
-            display->on_update(dt);
-            if (scene_on_screen)
-                display->submit_renderables(scene_manager_);
-        }
-
-        next_activation_state[display.get()] = active;
-    }
-
-    display_activation_state_.swap(next_activation_state);
+void RosAppShell::render_scene(spectra::Renderer& renderer)
+{
+    if (ros_panels_)
+        ros_panels_->render_scene(renderer, panel_visible("ros.scene_viewport"));
 }
 
 void RosAppShell::draw_display_auxiliary_windows()
 {
-    for (auto& display : displays_)
-    {
-        if (display)
-            display->draw_auxiliary_ui();
-    }
+    if (ros_panels_)
+        ros_panels_->draw_display_windows();
 }
 
 void RosAppShell::setup_layout_visibility()
@@ -4377,45 +4008,12 @@ void RosAppShell::setup_layout_visibility()
     }
 }
 
-void RosAppShell::register_builtin_displays()
-{
-    display_registry_.register_display<GridDisplay>();
-    display_registry_.register_display<TfDisplay>();
-    display_registry_.register_display<MarkerDisplay>();
-    display_registry_.register_display<PointCloudDisplay>();
-    display_registry_.register_display<LaserScanDisplay>();
-    display_registry_.register_display<ImageDisplay>();
-    display_registry_.register_display<PathDisplay>();
-    display_registry_.register_display<PoseDisplay>();
-    display_registry_.register_display<RobotModelDisplay>();
-    display_registry_.register_display<OccupancyGridDisplay>();
-    display_registry_.register_display<OdometryDisplay>();
-    display_registry_.register_display<PoseArrayDisplay>();
-    display_registry_.register_display<PoseCovarianceDisplay>();
-    display_registry_.register_display<PolygonDisplay>();
-    display_registry_.register_display<TwistDisplay>();
-    display_registry_.register_display<WrenchDisplay>();
-    display_registry_.register_display<RangeDisplay>();
-}
-
 void RosAppShell::seed_default_rviz_displays_if_needed()
 {
-    if (!is_rviz_layout(cfg_.layout) || !displays_.empty())
+    if (!is_rviz_layout(cfg_.layout) || !core_->displays().empty())
         return;
 
-    auto grid = display_registry_.create("grid");
-    if (!grid)
-        return;
-
-    const DisplayContext context = display_context();
-
-    if (grid->enabled())
-    {
-        grid->on_enable(context);
-        display_activation_state_[grid.get()] = true;
-    }
-
-    displays_.push_back(std::move(grid));
+    core_->add_display(core_->display_registry().create("grid"));
 }
 
 // ---------------------------------------------------------------------------
@@ -4483,14 +4081,14 @@ RosSession RosAppShell::capture_session() const
     s.subplot_rows = subplot_mgr_ ? subplot_mgr_->rows() : cfg_.subplot_rows;
     s.subplot_cols = subplot_mgr_ ? subplot_mgr_->cols() : cfg_.subplot_cols;
     s.link_x       = subplot_mgr_ ? subplot_mgr_->x_links_enabled() : true;
-    if (bag_player_ && bag_player_->is_open())
-        s.bag_path = bag_player_->bag_path();
+    if (core_->bag_player() && core_->bag_player()->is_open())
+        s.bag_path = core_->bag_player()->bag_path();
     s.time_window_s   = subplot_mgr_ ? subplot_mgr_->time_window() : cfg_.time_window_s;
     s.pruning_enabled = subplot_mgr_ ? subplot_mgr_->pruning_enabled()
                                      : (plot_mgr_ ? plot_mgr_->pruning_enabled() : true);
     s.prune_buffer_s  = subplot_mgr_ ? subplot_mgr_->prune_buffer()
                                      : (plot_mgr_ ? plot_mgr_->prune_buffer() : 20.0);
-    s.fixed_frame     = workspace_state_.fixed_frame;
+    s.fixed_frame     = core_->fixed_frame();
 
 #ifdef SPECTRA_USE_IMGUI
     s.panels.by_id = is_initialized()
@@ -4505,9 +4103,9 @@ RosSession RosAppShell::capture_session() const
     s.nav_rail_expanded = nav_rail_expanded();
     s.nav_rail_width    = nav_rail_width_;
 
-    if (topic_list_)
+    if (topic_list_panel())
     {
-        const auto columns        = topic_list_->column_visibility();
+        const auto columns        = topic_list_panel()->column_visibility();
         s.topic_monitor.show_type = columns.show_type;
         s.topic_monitor.show_hz   = columns.show_hz;
         s.topic_monitor.show_pubs = columns.show_pubs;
@@ -4515,9 +4113,9 @@ RosSession RosAppShell::capture_session() const
         s.topic_monitor.show_bw   = columns.show_bw;
     }
 
-    if (scene_viewport_)
+    if (scene_viewport())
     {
-        const auto& camera      = scene_viewport_->camera();
+        const auto& camera      = scene_viewport()->camera();
         s.camera_pose.azimuth   = camera.azimuth;
         s.camera_pose.elevation = camera.elevation;
         s.camera_pose.distance  = camera.distance;
@@ -4531,7 +4129,7 @@ RosSession RosAppShell::capture_session() const
                                                                                     : "perspective";
         s.camera_pose.fov = camera.fov;
 
-        const auto& background   = scene_viewport_->background_rgba();
+        const auto& background   = scene_viewport()->background_rgba();
         s.scene_background_color = {
             background[0],
             background[1],
@@ -4685,7 +4283,7 @@ RosSession RosAppShell::capture_session() const
         }
     }
 
-    for (const auto& display : displays_)
+    for (const auto& display : core_->displays())
     {
         if (!display)
             continue;
@@ -4822,15 +4420,15 @@ void RosAppShell::apply_session(const RosSession& session)
     }
 #endif
     set_nav_rail_visible(session.panels.nav_rail);
-    workspace_state_.fixed_frame = session.fixed_frame;
+    core_->set_fixed_frame(session.fixed_frame);
 
     set_nav_rail_expanded(session.nav_rail_expanded);
     set_nav_rail_width(static_cast<float>(session.nav_rail_width));
     sync_layout_chrome();
 
-    if (topic_list_)
+    if (topic_list_panel())
     {
-        topic_list_->set_column_visibility({
+        topic_list_panel()->set_column_visibility({
             .show_type = session.topic_monitor.show_type,
             .show_hz   = session.topic_monitor.show_hz,
             .show_pubs = session.topic_monitor.show_pubs,
@@ -4839,7 +4437,7 @@ void RosAppShell::apply_session(const RosSession& session)
         });
     }
 
-    if (scene_viewport_)
+    if (scene_viewport())
     {
         spectra::Camera camera;
         camera.reset();
@@ -4855,8 +4453,8 @@ void RosAppShell::apply_session(const RosSession& session)
         camera.set_projection(session.camera_pose.projection == "orthographic"
                                   ? spectra::Camera::ProjectionMode::Orthographic
                                   : spectra::Camera::ProjectionMode::Perspective);
-        scene_viewport_->set_camera(camera);
-        scene_viewport_->set_background_rgba({
+        scene_viewport()->set_camera(camera);
+        scene_viewport()->set_background_rgba({
             static_cast<float>(session.scene_background_color[0]),
             static_cast<float>(session.scene_background_color[1]),
             static_cast<float>(session.scene_background_color[2]),
@@ -4901,14 +4499,7 @@ void RosAppShell::apply_session(const RosSession& session)
     }
     if (plot_mgr_)
         plot_mgr_->clear();
-    for (auto& display : displays_)
-    {
-        if (display)
-            display->on_destroy();
-    }
-    display_activation_state_.clear();
-    displays_.clear();
-    scene_manager_.clear();
+    core_->clear_displays();
 
     for (const auto& e : session.subscriptions)
         apply_subscription_entry(e);
@@ -4927,28 +4518,22 @@ void RosAppShell::apply_session(const RosSession& session)
 
     // The bag is reopened only when none is open yet (an explicit --bag wins).
     std::error_code bag_ec;
-    if (!session.bag_path.empty() && bag_player_ && !bag_player_->is_open()
+    if (!session.bag_path.empty() && core_->bag_player() && !core_->bag_player()->is_open()
         && std::filesystem::exists(session.bag_path, bag_ec))
     {
         // The saved layout stays as it is; only the bag comes back.
         open_bag(session.bag_path, /*switch_layout=*/false);
     }
 
-    const DisplayContext context = display_context();
     for (const auto& e : session.displays)
     {
-        auto display = display_registry_.create(e.type_id);
+        auto display = core_->display_registry().create(e.type_id);
         if (!display)
             continue;
         display->set_topic(e.topic);
         display->deserialize_config_blob(e.config_blob);
         display->set_enabled(e.enabled);
-        if (display->enabled())
-        {
-            display->on_enable(context);
-            display_activation_state_[display.get()] = true;
-        }
-        displays_.push_back(std::move(display));
+        core_->add_display(std::move(display));
     }
 }
 
@@ -5177,29 +4762,7 @@ void RosAppShell::draw_session_merge_dialog()
 
 std::string RosAppShell::detect_topic_type(const std::string& topic) const
 {
-    // An open bag knows the type of its own topics, whether or not they are live.
-    if (bag_player_ && bag_player_->is_open())
-    {
-        for (const auto& info : bag_player_->metadata().topics)
-        {
-            if (info.name == topic && !info.type.empty())
-                return info.type;
-        }
-    }
-
-    if (discovery_ && discovery_->has_topic(topic))
-    {
-        const TopicInfo ti = discovery_->topic(topic);
-        if (!ti.types.empty())
-            return ti.types.front();
-    }
-
-    // Do NOT fall back to node_->get_topic_names_and_types() here — that
-    // call goes through the DDS graph layer and can block the render thread
-    // for hundreds of milliseconds (or indefinitely during discovery).
-    // The TopicDiscovery cache is refreshed periodically and is sufficient.
-
-    return {};
+    return core_->topic_type(topic);
 }
 
 std::string RosAppShell::default_numeric_field(const std::string& topic,
@@ -5209,10 +4772,10 @@ std::string RosAppShell::default_numeric_field(const std::string& topic,
     if (type_name.empty())
         type_name = detect_topic_type(topic);
 
-    if (type_name.empty() || !intr_)
+    if (type_name.empty() || !core_->introspector())
         return {};
 
-    auto schema = intr_->introspect(type_name);
+    auto schema = core_->introspector()->introspect(type_name);
     if (!schema)
         return {};
 

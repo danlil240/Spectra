@@ -208,14 +208,7 @@ void RosCore::stop_callbacks()
     tf_.stop();
     if (log_viewer_)
         log_viewer_->unsubscribe();
-    for (auto& display : displays_)
-    {
-        if (display)
-            display->on_destroy();
-    }
-    display_activation_state_.clear();
-    displays_.clear();
-    scene_.clear();
+    clear_displays();
 }
 
 void RosCore::stop_spin()
@@ -300,6 +293,18 @@ void RosCore::add_display(std::unique_ptr<DisplayPlugin> display)
         display_activation_state_[display.get()] = true;
     }
     displays_.push_back(std::move(display));
+}
+
+void RosCore::clear_displays()
+{
+    for (auto& display : displays_)
+    {
+        if (display)
+            display->on_destroy();
+    }
+    display_activation_state_.clear();
+    displays_.clear();
+    scene_.clear();
 }
 
 void RosCore::refresh_scene(float dt, const RosSceneFrame& frame)

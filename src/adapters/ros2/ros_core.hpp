@@ -138,6 +138,8 @@ class RosCore
 
     // Append a display; it is enabled now when it starts enabled.
     void add_display(std::unique_ptr<DisplayPlugin> display);
+    // Destroy every display and empty the scene.
+    void clear_displays();
 
     // Once per frame: the displays follow the context and, while a window
     // shows the scene, rebuild its entities.  Replays bag TF and display data

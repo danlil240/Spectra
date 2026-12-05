@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+The ROS 2 and PX4 release. `spectra-ros` and `spectra-px4` were reworked after a review of both
+apps: live MAVLink over every link type with all common messages, shared ROS subscriptions,
+a retained 3D scene with the robot model, precise live plots, spectrograms, and many fixes.
+Rendering no longer writes a GPU buffer that a frame in flight still reads.
+
 ### Added
 
 - spectra-px4: the live link decodes every message of MAVLink's common, standard, minimal and development definitions (250 messages instead of 11), MAVLink 1 and 2, with extension fields, arrays and text. Values are shown in plain units (V, A, m, m/s, deg) with the unit next to them.
@@ -443,7 +450,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/danlil240/Spectra/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/danlil240/Spectra/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/danlil240/Spectra/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/danlil240/Spectra/compare/v0.3.0...v0.4.0

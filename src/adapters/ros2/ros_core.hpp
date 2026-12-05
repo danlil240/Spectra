@@ -132,6 +132,10 @@ class RosCore
 
     DisplayContext display_context(SceneImageStore* images);
 
+    // The ROS type of `topic`: from the open bag first, then from discovery.
+    // Empty when neither knows it.  Never queries the ROS graph.
+    std::string topic_type(const std::string& topic) const;
+
     // Append a display; it is enabled now when it starts enabled.
     void add_display(std::unique_ptr<DisplayPlugin> display);
 

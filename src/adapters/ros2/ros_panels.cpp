@@ -1,0 +1,666 @@
+#include "ros_panels.hpp"
+
+#include "bag_reader.hpp"
+#include "render/renderer.hpp"
+#include "scene/scene_renderer.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/shell/panel.hpp"
+    #include "ui/shell/panel_registry.hpp"
+    #include "ui/theme/icons.hpp"
+#endif
+
+namespace spectra::adapters::ros2
+{
+
+RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
+    : core_(core), actions_(actions), scene_renderer_(std::make_unique<SceneRenderer>())
+{
+    Ros2Bridge* bridge = core_.bridge();
+
+    topic_list_  = std::make_unique<TopicListPanel>();
+    topic_stats_ = std::make_unique<TopicStatsOverlay>();
+    topic_echo_ =
+        std::make_unique<TopicEchoPanel>(bridge->node(), *core_.introspector(), bridge->hub());
+
+    topic_list_->set_title("Topic Monitor");
+    topic_stats_->set_title("Topic Statistics");
+    topic_echo_->set_title("Topic Echo");
+    topic_echo_->set_ask_before_large(true);
+
+    bag_info_ = std::make_unique<BagInfoPanel>();
+    bag_info_->set_title("Bag Info");
+
+    bag_playback_ = std::make_unique<BagPlaybackPanel>(core_.bag_player());
+    bag_playback_->set_title("Bag Playback");
+
+    log_viewer_ = std::make_unique<LogViewerPanel>(*core_.log_viewer());
+    log_viewer_->set_title("ROS2 Log");
+
+    diagnostics_ = std::make_unique<DiagnosticsPanel>();
+    diagnostics_->set_title("Diagnostics");
+    diagnostics_->set_node(bridge->node().get());
+    diagnostics_->start();
+
+    displays_ = std::make_unique<DisplaysPanel>();
+    displays_->set_title("Displays");
+
+    node_graph_ = std::make_unique<NodeGraphPanel>();
+    node_graph_->set_title("Node Graph");
+    node_graph_->set_topic_discovery(core_.discovery());
+
+    scene_viewport_ = std::make_unique<SceneViewport>();
+    scene_viewport_->set_title("Scene Viewport");
+    inspector_ = std::make_unique<InspectorPanel>();
+    inspector_->set_title("Inspector");
+
+    tf_tree_ = std::make_unique<TfTreePanel>(core_.tf());
+    tf_tree_->set_title("TF Tree");
+
+    param_editor_ = std::make_unique<ParamEditorPanel>(bridge->node());
+    param_editor_->set_title("Parameter Editor");
+    param_editor_->set_live_edit(true);
+
+    service_caller_ = std::make_unique<ServiceCallerPanel>(core_.service_caller());
+    service_caller_->set_title("Service Caller");
+
+    topic_list_->set_topic_discovery(core_.discovery());
+
+    wire_callbacks();
+
+    // Runs on the hub thread.
+    arrival_listener_ = core_.add_arrival_listener(
+        [list = topic_list_.get(), stats = topic_stats_.get()](const std::string& topic,
+                                                               size_t             bytes,
+                                                               int64_t            latency_us)
+        {
+            list->notify_message(topic, bytes);
+            stats->notify_message(topic, bytes, latency_us);
+        });
+
+    topic_listener_ = core_.add_topic_events_listener(
+        [this](const std::vector<RosTopicEvent>& events)
+        {
+            for (const auto& ev : events)
+            {
+                if (!ev.added)
+                {
+                    monitor_policy_.forget(ev.info.name);
+                    topic_monitors_.erase(ev.info.name);
+                }
+            }
+        });
+}
+
+RosPanels::~RosPanels()
+{
+    stop();
+}
+
+void RosPanels::stop()
+{
+    if (stopped_)
+        return;
+    stopped_ = true;
+
+    // The Topic Monitor and Stats go with the panels: no call may reach them after this.
+    core_.remove_arrival_listener(arrival_listener_);
+    core_.remove_topic_events_listener(topic_listener_);
+    topic_monitors_.clear();
+    diagnostics_->stop();
+    topic_echo_.reset();
+}
+
+void RosPanels::wire_callbacks()
+{
+    topic_list_->set_select_callback([this](const std::string& topic)
+                                     { actions_.request_select_topic(topic, {}); });
+    topic_list_->set_plot_callback([this](const std::string& topic)
+                                   { actions_.request_plot(topic, {}); });
+    topic_list_->set_field_plot_callback(
+        [this](const std::string& topic, const std::string& field, const std::string& type)
+        { actions_.request_plot_field(topic, field, type); });
+    topic_list_->set_favorite_callbacks(
+        [this](const std::string& topic) { return actions_.is_favorite_topic(topic); },
+        [this](const std::string& topic)
+        {
+            if (!topic.empty())
+                actions_.toggle_favorite_topic(topic);
+        });
+    topic_list_->set_rate_state_callback(
+        [this](const TopicInfo& info)
+        {
+            return topic_rate_state(info.name,
+                                    info.types.empty() ? std::string{} : info.types.front());
+        });
+    topic_list_->set_measure_callback([this](const std::string& topic, bool measure)
+                                      { monitor_policy_.set_requested(topic, measure); });
+
+    drag_drop_ = std::make_unique<FieldDragDrop>();
+    drag_drop_->set_plot_request_callback([this](const FieldDragPayload& payload, PlotTarget target)
+                                          { actions_.request_plot_drop(payload, target); });
+    topic_list_->set_drag_drop(drag_drop_.get());
+    topic_echo_->set_drag_drop(drag_drop_.get());
+
+    // The monitor shows the echo inline.
+    topic_list_->set_echo_panel(topic_echo_.get());
+
+    topic_stats_->set_plot_callback(
+        [this](const std::string& topic)
+        {
+            if (!topic.empty())
+                actions_.request_plot(topic, {});
+        });
+    topic_stats_->set_echo_callback(
+        [this](const std::string& topic)
+        {
+            if (!topic.empty())
+                actions_.request_select_topic(topic, {});
+            actions_.request_show_panel("ros.topic_echo");
+        });
+    topic_stats_->set_favorite_callback(
+        [this](const std::string& topic)
+        {
+            if (!topic.empty())
+                actions_.toggle_favorite_topic(topic);
+        });
+    topic_stats_->set_rate_state_callback(
+        [this](const std::string& topic)
+        { return topic_rate_state(topic, core_.topic_type(topic)); });
+    topic_stats_->set_measure_callback([this](const std::string& topic)
+                                       { monitor_policy_.set_requested(topic, true); });
+
+    // Pass the bag-provided type: discovery may not know the topic.
+    bag_info_->set_topic_select_callback([this](const std::string& topic, const std::string& type)
+                                         { actions_.request_select_topic(topic, type); });
+    bag_info_->set_topic_plot_callback([this](const std::string& topic, const std::string& type)
+                                       { actions_.request_plot(topic, type); });
+    // Every way of opening a bag, a drop on this panel included, goes through the
+    // window; the panel only loads metadata when the window asks it to.
+    bag_info_->set_bag_open_request_callback([this](const std::string& path)
+                                             { return actions_.request_open_bag(path); });
+    bag_info_->set_bag_close_callback([this]() { actions_.request_close_bag(); });
+
+    log_viewer_->set_seek_callback([this](int64_t stamp_ns)
+                                   { actions_.request_show_log_time(stamp_ns); });
+
+    node_graph_->set_select_callback(
+        [this](const GraphNode& n)
+        {
+            if (n.kind == GraphNodeKind::Topic)
+            {
+                actions_.request_select_topic(n.id, {});
+            }
+            else
+            {
+                param_editor_->set_target_node(n.id);
+                actions_.request_show_panel("ros.param_editor");
+            }
+        });
+    node_graph_->set_activate_callback(
+        [this](const GraphNode& n)
+        {
+            if (n.kind == GraphNodeKind::Topic)
+                actions_.request_plot(n.id, {});
+        });
+}
+
+TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
+{
+    const Ros2Bridge*           bridge = core_.bridge();
+    const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
+    return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
+}
+
+void RosPanels::poll(double now_s, float dt)
+{
+    if (stopped_)
+        return;
+    update_topic_monitors(now_s);
+    update_echo_subscription(now_s);
+    node_graph_->tick(dt);
+    diagnostics_->poll();
+}
+
+void RosPanels::update_topic_monitors(double now_s)
+{
+    Ros2Bridge* bridge = core_.bridge();
+    if (!bridge)
+        return;
+
+    std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
+    if (topic_stats_->take_shown())
+    {
+        // The selected topic is the one being looked at most closely.
+        const std::string     topic     = topic_stats_->topic();
+        const TopicDiscovery* discovery = core_.discovery();
+        const TopicInfo info = (topic.empty() || !discovery) ? TopicInfo{} : discovery->topic(topic);
+        if (!info.types.empty())
+            shown.insert(shown.begin(), MonitoredTopic{topic, info.types.front()});
+    }
+
+    const TopicMonitorPolicy::Changes changes = monitor_policy_.update(now_s, shown);
+    for (const std::string& topic : changes.stop)
+        topic_monitors_.erase(topic);
+    for (const MonitoredTopic& t : changes.start)
+    {
+        // The handle only keeps the subscription alive: the arrival listener does the counting.
+        TopicConsumer monitor = bridge->hub()->attach(t.topic, t.type, {.decode = false}, {});
+        if (monitor.valid())
+            topic_monitors_[t.topic] = std::move(monitor);
+        else
+            monitor_policy_.start_failed(t.topic);
+    }
+}
+
+void RosPanels::update_echo_subscription(double now_s)
+{
+    constexpr double GRACE_S = 3.0;   // switching tabs back and forth keeps the subscription
+    if (!topic_echo_)
+        return;
+    if (topic_echo_->take_shown())
+        echo_last_shown_s_ = now_s;
+    topic_echo_->set_wanted(echo_last_shown_s_ >= 0.0 && now_s - echo_last_shown_s_ <= GRACE_S);
+}
+
+void RosPanels::show_topic(const std::string& topic, const std::string& type)
+{
+    // A pinned Echo panel keeps its topic.
+    if (topic_echo_ && !topic_echo_->manually_pinned())
+        topic_echo_->set_topic(topic, type);
+    topic_stats_->set_topic(topic);
+}
+
+void RosPanels::set_bag_mode(bool on)
+{
+    if (!topic_echo_)
+        return;
+    topic_echo_->set_bag_echo_mode(on);
+    if (on)
+        topic_echo_->set_bag_playhead(0.0);
+}
+
+void RosPanels::set_bag_playhead(double sec)
+{
+    if (topic_echo_)
+        topic_echo_->set_bag_playhead(sec);
+}
+
+#ifdef SPECTRA_ROS2_BAG
+void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
+{
+    if (topic_echo_ && core_.introspector())
+        topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
+}
+#endif
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+void RosPanels::draw_topic_list(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    topic_list_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_topic_echo(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (topic_echo_)
+        topic_echo_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_topic_stats(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    topic_stats_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_bag_info(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    bag_info_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_bag_playback(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    bag_playback_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_log_viewer(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    log_viewer_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_diagnostics(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    diagnostics_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_displays(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    const DisplayContext context = core_.display_context(&scene_images_);
+    displays_->draw(p_open, core_.display_registry(), context, core_.displays());
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_node_graph(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    node_graph_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_scene_viewport(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    scene_viewport_->draw(p_open, core_.fixed_frame(), core_.displays().size(), core_.scene());
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_inspector(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    inspector_->draw(p_open, core_.scene(), core_.fixed_frame(), core_.displays().size());
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_tf_tree(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    tf_tree_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_param_editor(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    param_editor_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_service_caller(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    service_caller_->draw(p_open);
+#else
+    (void)p_open;
+#endif
+}
+
+void RosPanels::draw_display_windows()
+{
+    for (auto& display : core_.displays())
+    {
+        if (display)
+            display->draw_auxiliary_ui();
+    }
+}
+
+bool RosPanels::scene_canvas_valid() const
+{
+    const spectra::Rect canvas = scene_viewport_->canvas_rect();
+    return canvas.w >= 1.0f && canvas.h >= 1.0f;
+}
+
+void RosPanels::render_scene(Renderer& renderer, bool scene_panel_visible)
+{
+    spectra::Rect rect{};
+    if (scene_panel_visible)
+        rect = scene_viewport_->canvas_rect();
+    if (rect.w < 1.0f || rect.h < 1.0f)
+    {
+        // Image panels still need their textures.
+        scene_images_.sync(renderer.backend());
+        scene_renderer_->idle(renderer.backend());
+        return;
+    }
+    scene_renderer_->render(renderer,
+                            core_.scene(),
+                            scene_viewport_->camera(),
+                            rect,
+                            scene_viewport_->background_rgba(),
+                            scene_images_);
+}
+
+// ---------------------------------------------------------------------------
+// Panel registration
+// ---------------------------------------------------------------------------
+
+const std::vector<std::string>& RosPanels::topic_panel_ids()
+{
+    static const std::vector<std::string> ids{"ros.topic_list", "ros.topic_echo", "ros.topic_stats"};
+    return ids;
+}
+
+const std::vector<std::string>& RosPanels::tool_panel_ids()
+{
+    static const std::vector<std::string> ids{"ros.bag_info",
+                                              "ros.bag_playback",
+                                              "ros.log_viewer",
+                                              "ros.diagnostics",
+                                              "ros.node_graph",
+                                              "ros.displays",
+                                              "ros.scene_viewport",
+                                              "ros.inspector",
+                                              "ros.tf_tree",
+                                              "ros.param_editor",
+                                              "ros.service_caller"};
+    return ids;
+}
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+using spectra::ui::Icon;
+using spectra::ui::shell::CallbackPanel;
+using spectra::ui::shell::DockSlot;
+using spectra::ui::shell::PanelInfo;
+using spectra::ui::shell::PanelRegistry;
+
+void add_panel(PanelRegistry&              registry,
+               const char*                 id,
+               const char*                 title,
+               const char*                 category,
+               Icon                        icon,
+               DockSlot                    slot,
+               bool                        default_visible,
+               CallbackPanel::DrawFn       draw_fn)
+{
+    PanelInfo info;
+    info.id              = id;
+    info.title           = title;
+    info.category        = category;
+    info.icon            = icon;
+    info.slot            = slot;
+    info.default_visible = default_visible;
+    registry.add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
+}
+}   // namespace
+
+void RosPanels::register_topic_panels(PanelRegistry& registry)
+{
+    add_panel(registry,
+              "ros.topic_list",
+              "Topic Monitor",
+              "Topics",
+              Icon::List,
+              DockSlot::Left,
+              true,
+              [this](bool* p_open) { draw_topic_list(p_open); });
+
+    add_panel(registry,
+              "ros.topic_echo",
+              "Topic Echo",
+              "Topics",
+              Icon::Command,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_topic_echo(p_open); });
+
+    add_panel(registry,
+              "ros.topic_stats",
+              "Topic Stats",
+              "Topics",
+              Icon::BarChart,
+              DockSlot::Right,
+              false,
+              [this](bool* p_open) { draw_topic_stats(p_open); });
+}
+
+void RosPanels::register_tool_panels(PanelRegistry& registry)
+{
+    add_panel(registry,
+              "ros.bag_info",
+              "Bag Info",
+              "Bag",
+              Icon::Database,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_bag_info(p_open); });
+
+    add_panel(registry,
+              "ros.bag_playback",
+              "Bag Playback",
+              "Bag",
+              Icon::Play,
+              DockSlot::Bottom,
+              false,
+              [this](bool* p_open) { draw_bag_playback(p_open); });
+
+    add_panel(registry,
+              "ros.log_viewer",
+              "Log Viewer",
+              "Diagnostics",
+              Icon::FileText,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_log_viewer(p_open); });
+
+    add_panel(registry,
+              "ros.diagnostics",
+              "Diagnostics",
+              "Diagnostics",
+              Icon::Warning,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_diagnostics(p_open); });
+
+    add_panel(registry,
+              "ros.node_graph",
+              "Node Graph",
+              "Diagnostics",
+              Icon::Link,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_node_graph(p_open); });
+
+    add_panel(registry,
+              "ros.displays",
+              "Displays",
+              "3D / RViz",
+              Icon::Eye,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_displays(p_open); });
+
+    add_panel(registry,
+              "ros.scene_viewport",
+              "3D Scene",
+              "3D / RViz",
+              Icon::Maximize,
+              DockSlot::Center,
+              false,
+              [this](bool* p_open) { draw_scene_viewport(p_open); });
+
+    add_panel(registry,
+              "ros.inspector",
+              "Inspector",
+              "3D / RViz",
+              Icon::Search,
+              DockSlot::Right,
+              false,
+              [this](bool* p_open) { draw_inspector(p_open); });
+
+    add_panel(registry,
+              "ros.tf_tree",
+              "TF Tree",
+              "3D / RViz",
+              Icon::Timeline,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_tf_tree(p_open); });
+
+    add_panel(registry,
+              "ros.param_editor",
+              "Param Editor",
+              "Services",
+              Icon::Settings,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_param_editor(p_open); });
+
+    add_panel(registry,
+              "ros.service_caller",
+              "Service Caller",
+              "Services",
+              Icon::Wrench,
+              DockSlot::Floating,
+              false,
+              [this](bool* p_open) { draw_service_caller(p_open); });
+}
+
+void RosPanels::register_panels(PanelRegistry& registry)
+{
+    register_topic_panels(registry);
+    register_tool_panels(registry);
+}
+
+void RosPanels::unregister_panels(PanelRegistry& registry)
+{
+    for (const auto& id : topic_panel_ids())
+        registry.remove(id);
+    for (const auto& id : tool_panel_ids())
+        registry.remove(id);
+}
+#endif
+
+}   // namespace spectra::adapters::ros2

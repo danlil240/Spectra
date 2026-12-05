@@ -252,6 +252,30 @@ void RosCore::shutdown()
     initialized_ = false;
 }
 
+std::string RosCore::topic_type(const std::string& topic) const
+{
+    // An open bag knows the type of its own topics, whether or not they are live.
+    if (bag_player_ && bag_player_->is_open())
+    {
+        for (const auto& info : bag_player_->metadata().topics)
+        {
+            if (info.name == topic && !info.type.empty())
+                return info.type;
+        }
+    }
+
+    if (discovery_ && discovery_->has_topic(topic))
+    {
+        const TopicInfo ti = discovery_->topic(topic);
+        if (!ti.types.empty())
+            return ti.types.front();
+    }
+
+    // Not node_->get_topic_names_and_types(): that goes through the DDS graph
+    // layer and can block the render thread for hundreds of milliseconds.
+    return {};
+}
+
 DisplayContext RosCore::display_context(SceneImageStore* images)
 {
     DisplayContext context;

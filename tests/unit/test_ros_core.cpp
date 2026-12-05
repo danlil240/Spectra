@@ -13,11 +13,19 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
 
+#include <sensor_msgs/msg/image.hpp>
+
 #define private public
 #include "ros_core.hpp"
+#include "ros_panels.hpp"
+#include "subplot_manager.hpp"
 #undef private
 
 #include "display/grid_display.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/shell/panel.hpp"
+    #include "ui/shell/panel_registry.hpp"
+#endif
 
 using namespace spectra::adapters::ros2;
 
@@ -256,3 +264,302 @@ TEST(RosCore, FixedFrameFollowsTheFirstTfRoot)
     EXPECT_EQ(core.fixed_frame(), "odom");
     EXPECT_EQ(core.display_context(nullptr).fixed_frame, "odom");
 }
+
+// ---------------------------------------------------------------------------
+// RosPanels: one window's panels over the shared core
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// Records what the panels ask of their window.
+struct RecordingActions final : RosPanelActions
+{
+    std::vector<std::string> log;
+
+    void request_select_topic(const std::string& topic, const std::string&) override
+    {
+        log.push_back("select " + topic);
+    }
+    void request_plot(const std::string& topic_field, const std::string&) override
+    {
+        log.push_back("plot " + topic_field);
+    }
+    void request_plot_field(const std::string& topic,
+                            const std::string& field,
+                            const std::string&) override
+    {
+        log.push_back("plot_field " + topic + ":" + field);
+    }
+    void request_plot_drop(const FieldDragPayload& payload, PlotTarget) override
+    {
+        log.push_back("drop " + payload.topic_name);
+    }
+    void request_show_panel(const char* id) override { log.push_back(std::string("show ") + id); }
+    void request_show_log_time(int64_t) override { log.push_back("log_time"); }
+    bool request_open_bag(const std::string& path) override
+    {
+        log.push_back("open " + path);
+        return false;
+    }
+    void request_close_bag() override { log.push_back("close"); }
+    bool is_favorite_topic(const std::string&) const override { return false; }
+    void toggle_favorite_topic(const std::string& topic) override
+    {
+        log.push_back("favorite " + topic);
+    }
+};
+
+// A core that runs, as a process has one.
+struct RunningCore
+{
+    explicit RunningCore(const std::string& node) : core(core_cfg(node))
+    {
+        ok = core.init(0, nullptr) && core.start();
+    }
+    RosCore core;
+    bool    ok{false};
+};
+
+size_t hub_subscriptions(RosCore& core)
+{
+    return core.bridge()->hub()->subscription_count();
+}
+
+}   // namespace
+
+TEST(RosPanels, TopicMonitorSubscribesOnlyTheRowsOnScreen)
+{
+    RunningCore      rc("ros_panels_monitors");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+    SubplotManager   subplots(*rc.core.bridge(), *rc.core.introspector(), 1, 1);
+
+    auto talker = rclcpp::Node::make_shared("ros_panels_monitors_talker");
+    auto temp   = talker->create_publisher<std_msgs::msg::Float64>("/mon/temp", 10);
+    auto hidden = talker->create_publisher<std_msgs::msg::Float64>("/mon/hidden", 10);
+    auto image  = talker->create_publisher<sensor_msgs::msg::Image>("/mon/image", 10);
+
+    const std::vector<MonitoredTopic> rows{{"/mon/temp", "std_msgs/msg/Float64"},
+                                           {"/mon/image", "sensor_msgs/msg/Image"}};
+    double                            now  = 10.0;
+    const auto                        show = [&](double seconds, std::vector<MonitoredTopic> r)
+    {
+        for (const double end = now + seconds; now < end; now += 0.05)
+        {
+            panels.topic_list().shown_topics_ = r;
+            panels.update_topic_monitors(now);
+        }
+    };
+    const auto subscribers = [&](const auto& pub, size_t want)
+    { return wait_for([&] { return pub->get_subscription_count() == want; }); };
+
+    show(1.0, rows);
+    EXPECT_TRUE(subscribers(temp, 1));
+    EXPECT_TRUE(subscribers(hidden, 0));
+    EXPECT_TRUE(subscribers(image, 0));
+    EXPECT_EQ(panels.topic_rate_state("/mon/temp", rows[0].type), TopicRateState::Measured);
+    EXPECT_EQ(panels.topic_rate_state("/mon/hidden", rows[0].type), TopicRateState::NotMeasured);
+    EXPECT_EQ(panels.topic_rate_state("/mon/image", rows[1].type), TopicRateState::LargeType);
+
+    // Plotting the topic uses the same subscription, and a message counts once.
+    ASSERT_TRUE(subplots.add_plot(1, "/mon/temp", "data", rows[0].type).valid());
+    EXPECT_EQ(hub_subscriptions(rc.core), 1u);
+    temp->publish(std_msgs::msg::Float64{});
+    ASSERT_TRUE(wait_for([&] { return rc.core.total_messages() == 1; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(rc.core.total_messages(), 1u);
+    EXPECT_EQ(panels.topic_list().stats_for("/mon/temp").total_messages, 1u);
+
+    // A large topic is measured once the user asks for it.
+    panels.monitor_policy_.set_requested("/mon/image", true);
+    show(1.0, rows);
+    EXPECT_TRUE(subscribers(image, 1));
+
+    // Off screen: the monitors go after the grace period, the plot keeps its topic.
+    show(4.0, {});
+    EXPECT_TRUE(subscribers(image, 0));
+    EXPECT_TRUE(panels.topic_monitors_.empty());
+    EXPECT_EQ(hub_subscriptions(rc.core), 1u);
+    subplots.remove_plot(1);
+    EXPECT_TRUE(subscribers(temp, 0));
+}
+
+TEST(RosPanels, TwoWindowsHaveTheirOwnPanels)
+{
+    RunningCore rc("ros_panels_own");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        a(rc.core, actions);
+    RosPanels        b(rc.core, actions);
+
+    EXPECT_NE(&a.topic_list(), &b.topic_list());
+    EXPECT_NE(&a.scene_viewport(), &b.scene_viewport());
+    EXPECT_NE(&a.scene_images(), &b.scene_images());
+    EXPECT_NE(&a.tf_tree(), &b.tf_tree());
+}
+
+TEST(RosPanels, TfTreeShowsTheCoreFrames)
+{
+    RunningCore rc("ros_panels_tf");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        a(rc.core, actions);
+    RosPanels        b(rc.core, actions);
+
+    TransformStamp ts;
+    ts.parent_frame = "map";
+    ts.child_frame  = "base_link";
+    ts.qw           = 1.0;
+    rc.core.tf().buffer().inject_transform(ts);
+
+    EXPECT_TRUE(a.tf_tree().has_frame("base_link"));
+    EXPECT_TRUE(b.tf_tree().has_frame("base_link"));
+    EXPECT_FALSE(a.tf_tree().owns_listener());
+}
+
+TEST(RosPanels, TwoWindowsShareOneEchoSubscription)
+{
+    RunningCore rc("ros_panels_echo");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        a(rc.core, actions);
+    RosPanels        b(rc.core, actions);
+
+    auto talker = rclcpp::Node::make_shared("ros_panels_echo_talker");
+    auto pub    = talker->create_publisher<std_msgs::msg::Float64>("/mw/x", 10);
+
+    for (RosPanels* p : {&a, &b})
+    {
+        p->show_topic("/mw/x", "std_msgs/msg/Float64");
+        p->topic_echo()->note_shown();
+        p->poll(1.0, 1.0f / 60.0f);
+    }
+    ASSERT_TRUE(a.topic_echo()->is_subscribed());
+    ASSERT_TRUE(b.topic_echo()->is_subscribed());
+    EXPECT_EQ(hub_subscriptions(rc.core), 1u);
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() == 1; }));
+
+    pub->publish(std_msgs::msg::Float64{});
+    EXPECT_TRUE(wait_for([&] { return a.topic_echo()->total_received() == 1; }));
+    EXPECT_TRUE(wait_for([&] { return b.topic_echo()->total_received() == 1; }));
+}
+
+TEST(RosPanels, ClosingOneWindowKeepsTheOther)
+{
+    RunningCore rc("ros_panels_close");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    auto             a = std::make_unique<RosPanels>(rc.core, actions);
+    auto             b = std::make_unique<RosPanels>(rc.core, actions);
+
+    auto talker = rclcpp::Node::make_shared("ros_panels_close_talker");
+    auto pub    = talker->create_publisher<std_msgs::msg::Float64>("/mw/y", 10);
+    for (RosPanels* p : {a.get(), b.get()})
+    {
+        p->show_topic("/mw/y", "std_msgs/msg/Float64");
+        p->topic_echo()->note_shown();
+        p->poll(1.0, 1.0f / 60.0f);
+    }
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() == 1; }));
+
+    a.reset();   // window A closes
+    EXPECT_TRUE(rc.core.bridge()->is_ok());
+    EXPECT_TRUE(b->topic_echo()->is_subscribed());
+    EXPECT_EQ(hub_subscriptions(rc.core), 1u);
+
+    pub->publish(std_msgs::msg::Float64{});
+    EXPECT_TRUE(wait_for([&] { return b->topic_echo()->total_received() == 1; }));
+    EXPECT_TRUE(wait_for([&] { return b->topic_list().stats_for("/mw/y").total_messages == 1; }));
+
+    // Not shown any more: after the grace period nothing subscribes the topic.
+    b->poll(5.0, 1.0f / 60.0f);
+    EXPECT_TRUE(wait_for([&] { return pub->get_subscription_count() == 0; }));
+    EXPECT_EQ(hub_subscriptions(rc.core), 0u);
+}
+
+TEST(RosPanels, MonitorOfOneWindowOutlivesTheOther)
+{
+    RunningCore rc("ros_panels_monitor_mw");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    auto             a = std::make_unique<RosPanels>(rc.core, actions);
+    auto             b = std::make_unique<RosPanels>(rc.core, actions);
+
+    auto talker = rclcpp::Node::make_shared("ros_panels_monitor_mw_talker");
+    auto pub    = talker->create_publisher<std_msgs::msg::Float64>("/mw/t", 10);
+
+    // Shown in window a long enough to be measured; window b shows nothing.
+    for (double now = 1.0; now < 1.5; now += 0.05)
+    {
+        a->topic_list().shown_topics_ = {{"/mw/t", "std_msgs/msg/Float64"}};
+        a->poll(now, 0.05f);
+        b->poll(now, 0.05f);
+    }
+    ASSERT_TRUE(wait_for([&] { return pub->get_subscription_count() == 1; }));
+
+    b.reset();
+    EXPECT_EQ(hub_subscriptions(rc.core), 1u);
+    a.reset();
+    EXPECT_EQ(hub_subscriptions(rc.core), 0u);
+    EXPECT_TRUE(wait_for([&] { return pub->get_subscription_count() == 0; }));
+}
+
+TEST(RosPanels, RequestsGoToTheActions)
+{
+    RunningCore rc("ros_panels_actions");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+
+    GraphNode topic_node;
+    topic_node.kind = GraphNodeKind::Topic;
+    topic_node.id   = "/graph/topic";
+    panels.node_graph().activate_cb_(topic_node);
+    panels.topic_stats().plot_cb_("/stats/topic");
+    panels.topic_stats().echo_cb_("/stats/echo");
+    panels.bag_info().open_req_cb_("/tmp/some.bag");
+
+    const std::vector<std::string> want{"plot /graph/topic",
+                                        "plot /stats/topic",
+                                        "select /stats/echo",
+                                        "show ros.topic_echo",
+                                        "open /tmp/some.bag"};
+    EXPECT_EQ(actions.log, want);
+}
+
+#ifdef SPECTRA_USE_IMGUI
+TEST(RosPanels, RegistersTheSpectraRosPanelIds)
+{
+    RunningCore rc("ros_panels_ids");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    RosPanels        panels(rc.core, actions);
+
+    spectra::ui::shell::PanelRegistry registry;
+    panels.register_panels(registry);
+
+    std::vector<std::string> ids;
+    for (const auto* panel : registry.all())
+        ids.push_back(panel->id());
+    const std::vector<std::string> want{"ros.topic_list",
+                                        "ros.topic_echo",
+                                        "ros.topic_stats",
+                                        "ros.bag_info",
+                                        "ros.bag_playback",
+                                        "ros.log_viewer",
+                                        "ros.diagnostics",
+                                        "ros.node_graph",
+                                        "ros.displays",
+                                        "ros.scene_viewport",
+                                        "ros.inspector",
+                                        "ros.tf_tree",
+                                        "ros.param_editor",
+                                        "ros.service_caller"};
+    EXPECT_EQ(ids, want);
+
+    panels.unregister_panels(registry);
+    EXPECT_TRUE(registry.all().empty());
+}
+#endif

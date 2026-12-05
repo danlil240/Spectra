@@ -10,7 +10,7 @@
 
 #include "px4_plot_manager.hpp"
 #include "ui/theme/theme.hpp"
-#include "ui/ulog_file_panel.hpp"
+#include "ui/logs/px4/ulog_file_panel.hpp"
 #include "ulog_reader.hpp"
 
 #include <imgui.h>

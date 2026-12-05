@@ -2130,7 +2130,7 @@ void Px4AppShell::refresh_figure_targets()
     if (mgr != prev_mgr)
     {
         if (file_panel_)
-            file_panel_->set_plot_manager(*mgr);
+            file_panel_->set_topic_lister(*mgr);
         if (live_panel_)
             live_panel_->set_plot_manager(*mgr);
     }

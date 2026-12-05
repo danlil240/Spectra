@@ -25,7 +25,19 @@ class ULogLogReader;
 namespace spectra::px4
 {
 
-class Px4LogFields
+// What a topic tree lists: the topic keys ("name", "name[N]") and the field
+// paths of one instance.  Implemented over a log (Px4LogFields) and by
+// spectra-px4's plot manager, which also lists live MAVLink channels.
+class Px4TopicLister
+{
+   public:
+    virtual ~Px4TopicLister()                                                 = default;
+    virtual std::vector<std::string> available_topics() const                 = 0;
+    virtual std::vector<std::string> topic_fields(const std::string& topic,
+                                                  uint8_t            multi_id = 0) const = 0;
+};
+
+class Px4LogFields : public Px4TopicLister
 {
    public:
     Px4LogFields() = default;
@@ -40,11 +52,12 @@ class Px4LogFields
 
     // Every topic key of the log, sorted: "name", and "name[N]" for the
     // instances other than 0 (see split_topic_key()).
-    std::vector<std::string> topics() const;
+    std::vector<std::string> available_topics() const override;
 
     // Field paths of one instance of `topic` ("roll", "q[0]", "pos.x"), then the
     // derived signals the log can supply for it.
-    std::vector<std::string> topic_fields(const std::string& topic, uint8_t multi_id = 0) const;
+    std::vector<std::string> topic_fields(const std::string& topic,
+                                          uint8_t            multi_id = 0) const override;
 
     // The instances of `topic` in the log, ordered by id.
     std::vector<Px4TopicInstance> topic_instances(const std::string& topic) const;

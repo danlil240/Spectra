@@ -1,17 +1,19 @@
 #pragma once
 
-// Built-in plot presets of spectra-px4: JSON text embedded in the binary, in
-// the session file format (px4_session.hpp) so the same loader reads them and
-// the presets users save.  A preset is a list of subplot groups; each field
-// names {topic, field, multi_id, label?, scale?, right_axis?} and may give
-// "any_of" alternatives for topics renamed between PX4 versions:
+// Plot presets of PX4 logs: JSON files in the session file format
+// (px4_session.hpp), so the same loader reads the built-in presets and the ones
+// users save in <config dir>/presets.  The built-in ones are the files in
+// presets/, embedded at build time; each names itself:
 //
-//   {"version": 1, "groups": [
+//   {"version": 1, "name": "GPS / EKF Health", "description": "...", "groups": [
 //     {"title": "GPS", "ylabel": "m", "ylabel_right": "sats", "fields": [
 //       {"any_of": [{"topic": "sensor_gps"}, {"topic": "vehicle_gps_position"}],
 //        "field": "eph", "label": "eph"},
 //       {"topic": "sensor_gps", "field": "satellites_used", "right_axis": true}]}]}
 //
+// A preset is a list of subplot groups; each field names {topic, field,
+// multi_id, label?, scale?, right_axis?} and may give "any_of" alternatives for
+// topics renamed between PX4 versions.
 // A preset resolves against the primary log only.
 
 #include "io/logs/px4/px4_plot_groups.hpp"
@@ -28,9 +30,9 @@ namespace spectra::px4
 
 struct BuiltinPreset
 {
-    const char* name;
-    const char* description;   // menu tooltip
-    const char* json;
+    std::string name;
+    std::string description;   // menu tooltip
+    std::string json;          // the whole file
 };
 
 // Flight Overview (the auto-plot), Attitude Tracking, Rate Tracking, Position

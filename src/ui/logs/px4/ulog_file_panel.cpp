@@ -1,4 +1,4 @@
-#include "ulog_file_panel.hpp"
+#include "ui/logs/px4/ulog_file_panel.hpp"
 
 #include "io/logs/px4/px4_log_helpers.hpp"
 #include "io/logs/px4/px4_timeline.hpp"
@@ -24,15 +24,15 @@
 #include <cstring>
 #include <tuple>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // ---------------------------------------------------------------------------
 // Construction / destruction
 // ---------------------------------------------------------------------------
 
-ULogFilePanel::ULogFilePanel(ULogReader& reader, Px4PlotManager& plot_mgr)
-    : reader_(reader), plot_mgr_(&plot_mgr)
+ULogFilePanel::ULogFilePanel(const ULogReader& reader, const Px4TopicLister& topics)
+    : reader_(reader), topics_(&topics)
 {
     detach_ctrl_.set_title("ULog File");
     detach_ctrl_.set_detached_size(500.0f, 400.0f);
@@ -258,7 +258,7 @@ void ULogFilePanel::draw_metadata()
 // ---------------------------------------------------------------------------
 
 const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULogReader&     reader,
-                                                                      const Px4PlotManager& mgr,
+                                                                      const Px4TopicLister& mgr,
                                                                       uint8_t               log_id)
 {
     TopicRows& cache = topic_rows_[log_id == 0 ? 0 : 1];
@@ -275,7 +275,7 @@ const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULog
     {
         TopicRow row;
         row.key                           = key;
-        std::tie(row.topic, row.multi_id) = Px4PlotManager::split_topic_key(key);
+        std::tie(row.topic, row.multi_id) = Px4LogFields::split_topic_key(key);
         size_t count                      = 0;
         double rate                       = 0.0;
         if (const auto* ts = reader.data_for(row.topic, row.multi_id); ts && !ts->rows.empty())
@@ -291,7 +291,7 @@ const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULog
 }
 
 bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
-                                    const Px4PlotManager& mgr,
+                                    const Px4TopicLister& mgr,
                                     uint8_t               log_id,
                                     const std::string&    filter)
 {
@@ -347,8 +347,6 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                     {
                         if (field_cb_)
                             field_cb_(topic, field, -1, multi_id, log_id);
-                        else if (log_id == 0)
-                            plot_mgr_->add_field(topic, field, -1, multi_id);
                     }
                 }
             }
@@ -387,7 +385,7 @@ void ULogFilePanel::draw_topic_tree()
         ImGui::PushID(0);
         if (ImGui::TreeNodeEx(primary_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
         {
-            any_shown = draw_log_topics(reader_, *plot_mgr_, 0, filter) || any_shown;
+            any_shown = draw_log_topics(reader_, *topics_, 0, filter) || any_shown;
             ImGui::TreePop();
         }
         ImGui::PopID();
@@ -404,13 +402,13 @@ void ULogFilePanel::draw_topic_tree()
     }
     else
     {
-        any_shown = draw_log_topics(reader_, *plot_mgr_, 0, filter);
+        any_shown = draw_log_topics(reader_, *topics_, 0, filter);
     }
 
     if (!any_shown)
     {
         const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
-        if (plot_mgr_->available_topics().empty())
+        if (topics_->available_topics().empty())
             ImGui::TextColored(muted, "This log contains no topics.");
         else
         {
@@ -823,4 +821,4 @@ void ULogFilePanel::draw_log_messages()
 #endif
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

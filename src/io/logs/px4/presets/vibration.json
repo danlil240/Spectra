@@ -1,0 +1,205 @@
+{
+ "version": 1,
+ "name": "Vibration",
+ "description": "Accelerometer and gyro signals, and the IMU vibration metrics.",
+ "groups": [
+  {
+   "title": "Acceleration (m/s\u00b2)",
+   "ylabel": "m/s\u00b2",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "accelerometer_m_s2[0]",
+     "label": "ax"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "accelerometer_m_s2[1]",
+     "label": "ay"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "accelerometer_m_s2[2]",
+     "label": "az"
+    }
+   ]
+  },
+  {
+   "title": "Gyro (rad/s)",
+   "ylabel": "rad/s",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "gyro_rad[0]",
+     "label": "gx"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "gyro_rad[1]",
+     "label": "gy"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "gyro_rad[2]",
+     "label": "gz"
+    }
+   ]
+  },
+  {
+   "title": "IMU vibration metric",
+   "ylabel": "",
+   "fields": [
+    {
+     "topic": "vehicle_imu_status",
+     "field": "accel_vibration_metric",
+     "label": "accel vibration"
+    },
+    {
+     "topic": "vehicle_imu_status",
+     "field": "gyro_vibration_metric",
+     "label": "gyro vibration"
+    }
+   ]
+  },
+  {
+   "title": "Gyro spectrum",
+   "kind": "spectrum",
+   "ylabel": "",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "gyro_rad[0]",
+     "label": "gx"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "gyro_rad[1]",
+     "label": "gy"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_angular_velocity",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "gyro_rad[2]",
+     "label": "gz"
+    }
+   ]
+  },
+  {
+   "title": "Accel spectrum",
+   "kind": "spectrum",
+   "ylabel": "",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[0]"
+      }
+     ],
+     "field": "accelerometer_m_s2[0]",
+     "label": "ax"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[1]"
+      }
+     ],
+     "field": "accelerometer_m_s2[1]",
+     "label": "ay"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_combined"
+      },
+      {
+       "topic": "vehicle_acceleration",
+       "field": "xyz[2]"
+      }
+     ],
+     "field": "accelerometer_m_s2[2]",
+     "label": "az"
+    }
+   ]
+  }
+ ]
+}

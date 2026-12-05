@@ -22,7 +22,7 @@
 #include "ui/live_connection_panel.hpp"
 #include "ui/overlay/toast_queue.hpp"
 #include "io/logs/px4/px4_log_helpers.hpp"
-#include "ui/ulog_file_panel.hpp"
+#include "ui/logs/px4/ulog_file_panel.hpp"
 
 #include <atomic>
 #include <chrono>

@@ -1,14 +1,14 @@
 #pragma once
 
-// ULogFilePanel — ImGui panel for loading and browsing ULog files.
-//
-// Displays file metadata, message formats, info keys, parameters, and
-// log messages from a loaded ULog file.  Supports drag-and-drop of fields
-// to the plot area.
+// ULogFilePanel — ImGui panel for browsing one PX4 ULog: its topics (with
+// message counts and rates, filtered by topic or field), metadata, info keys,
+// parameters and logged messages.  Fields are dragged onto a plot (payload
+// PX4_FIELD_DRAG_TYPE) or double-clicked (the field callback).  Used by
+// spectra-px4 and by the main app's log browser.
 
-#include "../px4_plot_manager.hpp"
-#include "ulog_reader.hpp"
+#include "io/logs/px4/px4_log_fields.hpp"
 #include "io/logs/px4/px4_log_helpers.hpp"
+#include "io/logs/px4/px4_ulog.hpp"
 
 #include <ui/panel/panel_detach_controller.hpp>
 
@@ -22,7 +22,7 @@ namespace spectra
 class WindowManager;
 }
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // ---------------------------------------------------------------------------
@@ -32,10 +32,11 @@ namespace spectra::adapters::px4
 class ULogFilePanel
 {
    public:
-    explicit ULogFilePanel(ULogReader& reader, Px4PlotManager& plot_mgr);
+    // `topics` lists the topic tree (the log's fields, with its derived signals).
+    ULogFilePanel(const ULogReader& reader, const Px4TopicLister& topics);
 
-    // Retarget field adds/listing (spectra-px4 keeps one manager per figure).
-    void set_plot_manager(Px4PlotManager& plot_mgr) { plot_mgr_ = &plot_mgr; }
+    // Retarget the topic listing (spectra-px4 keeps one plot manager per figure).
+    void set_topic_lister(const Px4TopicLister& topics) { topics_ = &topics; }
     ~ULogFilePanel();
 
     ULogFilePanel(const ULogFilePanel&)            = delete;
@@ -56,12 +57,12 @@ class ULogFilePanel
     void set_file_callback(FileCallback cb) { file_cb_ = std::move(cb); }
 
     // The comparison log shown as a second root of the topic tree (a null
-    // reader removes it).  `plot_mgr` only lists its topics and fields; both
-    // must outlive the panel or be cleared first.  `name` is the file name.
-    void set_comparison(const ULogReader* reader, const Px4PlotManager* plot_mgr, std::string name)
+    // reader removes it).  `topics` lists its topics and fields; both must
+    // outlive the panel or be cleared first.  `name` is the file name.
+    void set_comparison(const ULogReader* reader, const Px4TopicLister* topics, std::string name)
     {
         comparison_reader_ = reader;
-        comparison_mgr_    = reader ? plot_mgr : nullptr;
+        comparison_mgr_    = reader ? topics : nullptr;
         comparison_name_   = std::move(name);
     }
     // File name of the primary log, shown as the first root while a
@@ -136,17 +137,17 @@ class ULogFilePanel
     };
     struct TopicRows
     {
-        const Px4PlotManager* mgr{nullptr};
+        const Px4TopicLister* mgr{nullptr};
         uint64_t              generation{static_cast<uint64_t>(-1)};
         std::vector<TopicRow> rows;
     };
     const std::vector<TopicRow>& topic_rows(const ULogReader&     reader,
-                                            const Px4PlotManager& mgr,
+                                            const Px4TopicLister& mgr,
                                             uint8_t               log_id);
 
     // Topics of one log; returns true when at least one passed the filter.
     bool draw_log_topics(const ULogReader&     reader,
-                         const Px4PlotManager& mgr,
+                         const Px4TopicLister& mgr,
                          uint8_t               log_id,
                          const std::string&    filter);
     void draw_info_table();
@@ -161,13 +162,13 @@ class ULogFilePanel
     // Track docked state for undock-transition detection.
     bool was_docked_{true};
 
-    ULogReader&     reader_;
-    Px4PlotManager* plot_mgr_;
+    const ULogReader&     reader_;
+    const Px4TopicLister* topics_;
 
     std::string current_file_;
 
     const ULogReader*     comparison_reader_{nullptr};
-    const Px4PlotManager* comparison_mgr_{nullptr};
+    const Px4TopicLister* comparison_mgr_{nullptr};
     std::string           comparison_name_;
     std::string           primary_name_;
 
@@ -210,4 +211,9 @@ class ULogFilePanel
     double        time_offset_s_{0.0};
 };
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

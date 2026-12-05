@@ -87,7 +87,7 @@ struct LiveDelta
 // Px4PlotManager
 // ---------------------------------------------------------------------------
 
-class Px4PlotManager
+class Px4PlotManager : public Px4TopicLister
 {
    public:
     Px4PlotManager();
@@ -179,12 +179,13 @@ class Px4PlotManager
     // Get all available topics from the loaded ULog or bridge.  Further
     // instances of a multi-instance ULog topic appear as "name[1]", "name[2]"
     // (see split_topic_key()).
-    std::vector<std::string> available_topics() const;
+    std::vector<std::string> available_topics() const override;
 
     // Get all field paths of a topic ("roll", "q[0]", "pos.x"); the ULog
     // timestamp, padding and char fields are omitted.  `multi_id` selects the
     // ULog instance and is ignored for live channels.
-    std::vector<std::string> topic_fields(const std::string& topic, uint8_t multi_id = 0) const;
+    std::vector<std::string> topic_fields(const std::string& topic,
+                                          uint8_t            multi_id = 0) const override;
 
     // The instances of `topic` the loaded ULog holds, ordered by id (empty for
     // a live source or an unknown topic).

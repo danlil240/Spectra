@@ -28,7 +28,7 @@ bool Px4LogFields::valid() const
     return ulog_ && ulog_->is_open() && index_;
 }
 
-std::vector<std::string> Px4LogFields::topics() const
+std::vector<std::string> Px4LogFields::available_topics() const
 {
     std::vector<std::string> result;
     if (!valid())

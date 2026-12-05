@@ -125,6 +125,27 @@ else()
 endif()
 
 
+# Built-in plot presets of PX4 logs (src/io/logs/px4/presets/*.json).  Editing
+# one re-runs the configure step, which embeds it again.
+foreach(_preset flight_overview attitude_tracking rate_tracking position_tracking
+                vibration power gps_ekf_health)
+    set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/io/logs/px4/presets/${_preset}.json)
+    string(REPLACE "_" ";" _words ${_preset})
+    set(_var "Px4Preset")
+    foreach(_w ${_words})
+        string(SUBSTRING ${_w} 0 1 _first)
+        string(SUBSTRING ${_w} 1 -1 _rest)
+        string(TOUPPER ${_first} _first)
+        string(APPEND _var "${_first}${_rest}")
+    endforeach()
+    embed_binary_file(
+        INPUT    ${_preset_json}
+        OUTPUT   ${CMAKE_CURRENT_BINARY_DIR}/generated/px4_preset_${_preset}.hpp
+        VARIABLE ${_var}
+    )
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_preset_json})
+endforeach()
+
 # Static by default.  Declared here because ROS2 Lyrical's ament_cmake_ros_core
 # otherwise defaults it to ON, and spectra-core does not link as a shared library.
 if(SPECTRA_IS_TOP_LEVEL)
@@ -306,6 +327,7 @@ foreach(_ui_src
     src/ui/animation/transition_engine.cpp
     src/ui/figures/figure_manager.cpp
     src/ui/figures/spectrum_figure.cpp
+    src/ui/logs/px4/px4_log_plots.cpp
     src/ui/viewmodel/figure_view_model.cpp
     src/ui/viewmodel/axes_view_model.cpp
     src/ui/viewmodel/series_view_model.cpp
@@ -799,6 +821,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/export_options_dialog.cpp
         src/ui/topics/topics_panel.cpp
         src/ui/logs/log_browser_panel.cpp
+        src/ui/logs/px4/ulog_file_panel.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
         src/ui/data_sidebar/data_sidebar.cpp
@@ -933,7 +956,6 @@ if(SPECTRA_USE_PX4)
         src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
-        src/adapters/px4/ui/ulog_file_panel.cpp
         src/adapters/px4/ui/live_connection_panel.cpp
     )
 

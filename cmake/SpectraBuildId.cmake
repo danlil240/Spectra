@@ -65,3 +65,25 @@ function(spectra_export_host_symbols target)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
         "${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/cmake/spectra_app_exports.map")
 endfunction()
+
+# Compile @p target (a native plugin MODULE) against Spectra's headers and
+# compile definitions without linking any Spectra library: its Spectra
+# symbols resolve from the executable that loads it.
+function(spectra_native_plugin_usage target)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_include_directories(${target} PRIVATE
+        ${SPECTRA_SOURCE_DIR_FOR_EXPORTS}/src
+        ${CMAKE_BINARY_DIR}/generated
+        $<TARGET_PROPERTY:spectra,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:spectra-core,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(${target} PRIVATE
+        $<TARGET_PROPERTY:spectra,INTERFACE_COMPILE_DEFINITIONS>
+        $<TARGET_PROPERTY:spectra-core,INTERFACE_COMPILE_DEFINITIONS>)
+    if(DEFINED imgui_SOURCE_DIR)
+        target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
+    if(TARGET Vulkan::Vulkan)
+        target_include_directories(${target} SYSTEM PRIVATE
+            $<TARGET_PROPERTY:Vulkan::Vulkan,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+endfunction()

@@ -231,6 +231,7 @@ set(SPECTRA_UNIT_TESTS
     test_shell_panel_registry
     test_shell_dock_slot
     test_file_open_handlers
+    test_native_plugin_manifest
     test_shell_menu_bar
     test_shell_nav_rail
     test_shell_app_shell
@@ -2839,4 +2840,37 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
     add_test(NAME app_exports_clean
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:spectra-app>)
     set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
+endif()
+
+# Native plugin loader: mock same-build plugins (no Spectra library linked;
+# they resolve Spectra from the test executable, which exports it like the
+# spectra executable does).  Linux only.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+    set(_native_dir ${CMAKE_CURRENT_BINARY_DIR}/native_plugins)
+    foreach(_mock mock_native_plugin mock_native_plugin_bad mock_native_other)
+        if(_mock STREQUAL "mock_native_other")
+            add_library(${_mock} MODULE unit/mock_native_plugin.cpp)
+        else()
+            add_library(${_mock} MODULE unit/${_mock}.cpp)
+        endif()
+        spectra_native_plugin_usage(${_mock})
+        set_target_properties(${_mock} PROPERTIES PREFIX "lib" LIBRARY_OUTPUT_DIRECTORY ${_native_dir})
+    endforeach()
+    foreach(_m IN ITEMS "mock|mock_native_plugin" "mock_bad|mock_native_plugin_bad" "mock_other|mock_native_other")
+        string(REPLACE "|" ";" _m "${_m}")
+        list(GET _m 0 _file)
+        list(GET _m 1 _lib)
+        file(CONFIGURE OUTPUT ${_native_dir}/${_file}.plugin.json
+            CONTENT "{\"name\": \"${_file}\", \"kind\": \"native\", \"library\": \"lib${_lib}.so\", \"version\": \"1.0\", \"build_id\": \"${SPECTRA_BUILD_ID}\"}
+")
+    endforeach()
+
+    add_spectra_test(unit test_native_plugin_loader)
+    target_link_libraries(unit_test_native_plugin_loader PRIVATE ${CMAKE_DL_LIBS})
+    target_include_directories(unit_test_native_plugin_loader SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_native_plugin_loader PRIVATE
+        SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}")
+    spectra_export_host_symbols(unit_test_native_plugin_loader)
+    add_dependencies(unit_test_native_plugin_loader
+        mock_native_plugin mock_native_plugin_bad mock_native_other)
 endif()

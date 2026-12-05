@@ -885,6 +885,8 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));
 
     wctx.ui_ctx = std::move(ui);
+    if (window_ui_created_handler_)
+        window_ui_created_handler_(wctx);
 #else
     (void)wctx;
     (void)initial_figure_id;

@@ -37,6 +37,10 @@
 #include "window_png_export.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "ui/workspace/native_plugin_loader.hpp"
+#include "ui/workspace/host_build_id.hpp"
+#include "ui/app/file_open_handlers.hpp"
+#include "ui/app/window_host.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
 #include "ui/export_dialog.hpp"
@@ -87,7 +91,11 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
+#ifdef __linux__
+    #include <dlfcn.h>
+#endif
 
 namespace spectra
 {
@@ -230,6 +238,50 @@ App::~App()
 #endif
 }
 
+// ─── Native plugin host ──────────────────────────────────────────────────────
+namespace
+{
+// What a native plugin sees of the process (see native_plugin.hpp).
+class AppNativePluginHost final : public NativePluginHost
+{
+   public:
+    AppNativePluginHost(logs::LogReaderRegistry& logs,
+                        DataSourceRegistry&      sources,
+                        FileOpenHandlers&        files,
+                        SessionRuntime&          session)
+        : logs_(logs), sources_(sources), files_(files), session_(session)
+    {
+    }
+    logs::LogReaderRegistry& log_readers() override { return logs_; }
+    DataSourceRegistry&      data_sources() override { return sources_; }
+    FileOpenHandlers&        file_open_handlers() override { return files_; }
+    std::string              config_dir() const override { return user_config_dir().string(); }
+    std::string_view         build_id() const override { return spectra_host_build_id(); }
+    void                     request_redraw(const char* reason) override
+    {
+        session_.redraw_tracker().mark_dirty(reason ? reason : "native plugin");
+    }
+
+   private:
+    logs::LogReaderRegistry& logs_;
+    DataSourceRegistry&      sources_;
+    FileOpenHandlers&        files_;
+    SessionRuntime&          session_;
+};
+
+// Native plugins resolve Spectra's symbols from the executable, so only an
+// executable that exports them can host one (the spectra app does; the
+// adapters' own executables and the window agent do not).
+bool host_exports_spectra_symbols()
+{
+#ifdef __linux__
+    return dlsym(RTLD_DEFAULT, "spectra_host_build_id") != nullptr;
+#else
+    return false;
+#endif
+}
+}   // namespace
+
 // ─── AppRuntime: all state that lives across frames ──────────────────────────
 struct App::AppRuntime
 {
@@ -245,6 +297,7 @@ struct App::AppRuntime
     // they outlive it even if ~AppRuntime has to unload plugins itself.
     ExportFormatRegistry    export_format_registry;
     logs::LogReaderRegistry log_reader_registry;   // log browser readers (ULog, MCAP)
+    FileOpenHandlers        file_open_handlers;    // file types plugins open
     DataSourceRegistry      data_source_registry;
     SeriesTypeRegistry      series_type_registry;
     PluginManager           plugin_manager;
@@ -278,6 +331,12 @@ struct App::AppRuntime
     std::unique_ptr<Sdl3Adapter>   sdl3;
     std::unique_ptr<WindowManager> window_mgr;
 #endif
+
+    // Native plugins (after window_mgr: destroyed before the windows).  The
+    // loader is declared last so it detaches from window_hosts first.
+    std::unique_ptr<NativePluginHost>               native_host;
+    std::map<uint32_t, std::unique_ptr<WindowHost>> window_hosts;
+    std::unique_ptr<NativePluginLoader>             native_plugins;
 
 #ifdef SPECTRA_USE_FFMPEG
     std::unique_ptr<VideoExporter> video_exporter;
@@ -971,11 +1030,57 @@ void App::init_runtime()
         rt.window_mgr->set_window_ui_destroying_handler(
             [&rt](WindowContext& wctx)
             {
+                if (auto it = rt.window_hosts.find(wctx.id); it != rt.window_hosts.end())
+                {
+                    if (rt.native_plugins)
+                        rt.native_plugins->detach_window(*it->second);
+                    rt.window_hosts.erase(it);
+                }
                 release_plugin_ui_host(rt.plugin_manager,
                                        rt.plugin_host_ctx,
                                        wctx.ui_ctx.get(),
                                        *rt.window_mgr);
             });
+
+        // Native plugins: loaded once, attached to every window (this one and
+        // every later one), detached from a window before it is destroyed.
+        Backend* backend = backend_.get();
+        auto     attach  = [&rt, backend](WindowContext& wctx)
+        {
+            if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx)
+                return;
+            const uint32_t id             = wctx.id;
+            wctx.ui_ctx->plugin_file_open = [&rt, id](const std::string& path)
+            { return rt.file_open_handlers.open(id, path); };
+            if (!rt.native_plugins || rt.native_plugins->loaded_count() == 0
+                || rt.window_hosts.contains(id))
+                return;
+            auto host = make_window_host(id, *wctx.ui_ctx, *backend);
+            if (!host)
+                return;
+            rt.native_plugins->attach_window(*host);
+            rt.window_hosts[id] = std::move(host);
+        };
+        if (!config_.headless && host_exports_spectra_symbols())
+        {
+            rt.native_host    = std::make_unique<AppNativePluginHost>(rt.log_reader_registry,
+                                                                   rt.data_source_registry,
+                                                                   rt.file_open_handlers,
+                                                                   rt.session);
+            rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
+            std::error_code ec;
+            const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+            rt.native_plugins->load_all(
+                native_plugin_search_dirs(exe.parent_path().string(),
+                                          std::getenv("SPECTRA_PLUGIN_PATH")),
+                [](const char* name) -> const char* { return std::getenv(name); });
+        }
+        for (auto* wctx : rt.window_mgr->windows())
+        {
+            if (wctx)
+                attach(*wctx);
+        }
+        rt.window_mgr->set_window_ui_created_handler(attach);
     }
 #endif
 
@@ -1621,6 +1726,11 @@ void App::shutdown_runtime()
     // Detaching afterwards keeps any later unload from walking dead hosts.
     if (backend_)
         backend_->wait_idle();
+    // Native plugins first: detach every window, then shut them down (their
+    // libraries stay loaded).
+    if (rt.native_plugins)
+        rt.native_plugins->shutdown();
+    rt.window_hosts.clear();
     rt.plugin_manager.unload_all();
     rt.plugin_manager.detach_host();
     rt.plugin_host_ctx = nullptr;

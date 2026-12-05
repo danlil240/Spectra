@@ -827,6 +827,9 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/plugin_guard.cpp
         src/ui/workspace/plugin_manifest.cpp
         src/ui/workspace/host_build_id.cpp
+        src/ui/workspace/native_plugin_manifest.cpp
+        src/ui/workspace/native_plugin_loader.cpp
+        src/ui/app/window_host.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp
@@ -1073,6 +1076,9 @@ if(SPECTRA_BUILD_EMBED_SHARED)
 endif()
 
 spectra_write_build_id("${_spectra_imgui_header}")
+# nlohmann/json for native plugin manifests.
+set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
+    PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # spectra — main application executable (welcome screen, no initial figure)
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)

@@ -140,6 +140,8 @@ class RosCore
     void add_display(std::unique_ptr<DisplayPlugin> display);
     // Destroy every display and empty the scene.
     void clear_displays();
+    // A window's image store is going: no display keeps a pointer to it.
+    void forget_image_store(const SceneImageStore* store);
 
     // Once per frame: the displays follow the context and, while a window
     // shows the scene, rebuild its entities.  Replays bag TF and display data

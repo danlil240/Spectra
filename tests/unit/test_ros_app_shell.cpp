@@ -1730,6 +1730,35 @@ TEST_F(RosBagOpenTest, OpenBagOpensThePlayerAndTheInfoPanelAndRemembersThePath)
     EXPECT_EQ(recent.front(), bag);
 }
 
+// Bag mode switches the TF that the 3D scene and the TF Tree share.
+TEST_F(RosBagOpenTest, BagModeSwitchesTheSharedTfBetweenLiveAndBag)
+{
+    const std::string bag = write_bag("bag_tf");
+    RosAppShell       shell(make_test_cfg("wo33_tf"));
+    init_bag_shell(shell);
+    ASSERT_TRUE(shell.core_->tf().is_started());
+
+    TransformStamp live;
+    live.parent_frame = "world";
+    live.child_frame  = "live_link";
+    live.stamp_ns     = 1;
+    shell.core_->tf().buffer().inject_transform(live);
+    ASSERT_TRUE(shell.tf_tree_panel()->has_frame("live_link"));
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_FALSE(shell.core_->tf().is_started());
+    EXPECT_FALSE(shell.tf_tree_panel()->has_frame("live_link"));
+
+    TransformStamp from_bag = live;
+    from_bag.child_frame    = "bag_link";
+    shell.core_->tf().buffer().inject_transform(from_bag);
+    ASSERT_TRUE(shell.tf_tree_panel()->has_frame("bag_link"));
+
+    shell.close_bag();
+    EXPECT_TRUE(shell.core_->tf().is_started());
+    EXPECT_FALSE(shell.tf_tree_panel()->has_frame("bag_link"));
+}
+
 TEST_F(RosBagOpenTest, OpeningABagWithAnEmptyLayoutAddsNoPlot)
 {
     const std::string bag = write_bag("bag_empty_layout");

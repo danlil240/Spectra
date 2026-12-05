@@ -105,6 +105,7 @@ void RosPanels::stop()
     // The Topic Monitor and Stats go with the panels: no call may reach them after this.
     core_.remove_arrival_listener(arrival_listener_);
     core_.remove_topic_events_listener(topic_listener_);
+    core_.forget_image_store(&scene_images_);
     topic_monitors_.clear();
     diagnostics_->stop();
     topic_list_->set_echo_panel(nullptr);

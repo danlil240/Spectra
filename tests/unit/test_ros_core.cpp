@@ -5,17 +5,21 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
 
 #include <sensor_msgs/msg/image.hpp>
 
 #define private public
+#include "callback_gate.hpp"
 #include "ros_core.hpp"
 #include "ros_panels.hpp"
 #include "subplot_manager.hpp"
@@ -505,6 +509,81 @@ TEST(RosPanels, MonitorOfOneWindowOutlivesTheOther)
     a.reset();
     EXPECT_EQ(hub_subscriptions(rc.core), 0u);
     EXPECT_TRUE(wait_for([&] { return pub->get_subscription_count() == 0; }));
+}
+
+// A window closing while its Diagnostics panel handles a message waits for it.
+TEST(RosPanels, ClosingAWindowWaitsForItsDiagnosticsCallback)
+{
+    RunningCore rc("ros_panels_diag_close");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    auto             a = std::make_unique<RosPanels>(rc.core, actions);
+
+    // Diagnostics still arrive through the gated callback.
+    auto talker = rclcpp::Node::make_shared("ros_panels_diag_close_talker");
+    auto pub = talker->create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
+    diagnostic_msgs::msg::DiagnosticArray msg;
+    msg.status.resize(1);
+    msg.status[0].name  = "motor";
+    msg.status[0].level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+    ASSERT_TRUE(wait_for(
+        [&]
+        {
+            pub->publish(msg);
+            a->diagnostics().poll();
+            return a->diagnostics().model().components.count("motor") > 0;
+        }));
+
+    // The executor is inside the callback when the window closes.
+    const std::shared_ptr<CallbackGate> gate = a->diagnostics().gate_;
+    ASSERT_TRUE(gate);
+    ASSERT_TRUE(gate->enter());
+    auto closed = std::async(std::launch::async, [&] { a.reset(); });
+    EXPECT_EQ(closed.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    gate->leave();
+    EXPECT_EQ(closed.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    EXPECT_FALSE(gate->enter());   // no call starts afterwards
+}
+
+// A window closing during a parameter refresh stops it; nothing reaches the panel later.
+TEST(RosPanels, ClosingAWindowStopsAParameterRefresh)
+{
+    RunningCore rc("ros_panels_param_close");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions  actions;
+    auto              a = std::make_unique<RosPanels>(rc.core, actions);
+    std::atomic<bool> done{false};
+    a->param_editor().set_on_refresh_done([&](bool) { done = true; });
+    a->param_editor().set_target_node("/ros_panels_no_such_node");
+    a->param_editor().refresh();   // waits about 2 s for a service that never comes
+
+    const auto t0 = std::chrono::steady_clock::now();
+    a.reset();
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    EXPECT_FALSE(done);
+}
+
+// Displays keep the image store of the window that refreshed the scene last.
+TEST(RosPanels, ClosingAWindowForgetsItsSceneImages)
+{
+    RunningCore rc("ros_panels_images");
+    ASSERT_TRUE(rc.ok);
+    RecordingActions actions;
+    auto             a = std::make_unique<RosPanels>(rc.core, actions);
+    auto             b = std::make_unique<RosPanels>(rc.core, actions);
+    rc.core.add_display(rc.core.display_registry().create("image"));
+    ASSERT_EQ(rc.core.displays().size(), 1u);
+
+    RosSceneFrame frame;
+    frame.images = &a->scene_images();
+    rc.core.refresh_scene(1.0f / 60.0f, frame);
+    ASSERT_EQ(rc.core.displays().front()->images(), &a->scene_images());
+
+    b.reset();   // another window's store stays
+    EXPECT_EQ(rc.core.displays().front()->images(), &a->scene_images());
+    a.reset();
+    EXPECT_EQ(rc.core.displays().front()->images(), nullptr);
 }
 
 TEST(RosPanels, RequestsGoToTheActions)

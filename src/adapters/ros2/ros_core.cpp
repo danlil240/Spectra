@@ -295,6 +295,15 @@ void RosCore::add_display(std::unique_ptr<DisplayPlugin> display)
     displays_.push_back(std::move(display));
 }
 
+void RosCore::forget_image_store(const SceneImageStore* store)
+{
+    for (auto& display : displays_)
+    {
+        if (display)
+            display->forget_images(store);
+    }
+}
+
 void RosCore::clear_displays()
 {
     for (auto& display : displays_)

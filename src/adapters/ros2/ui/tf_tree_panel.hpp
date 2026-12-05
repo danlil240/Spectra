@@ -40,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 
 // Forward-declare rclcpp types to avoid pulling in all ROS2 headers
 // in downstream code that only uses the panel's non-ROS2 API.
@@ -52,6 +53,14 @@
 
 namespace spectra::adapters::ros2
 {
+
+// The frames the TF tree lists: every frame that the filter text matches (its
+// own name or its parent's, in any case) and the Static / Dynamic boxes allow,
+// and the frames above them, so that a match is always reachable from its root.
+std::unordered_set<std::string> visible_tf_frames(const TfTreeSnapshot& snapshot,
+                                                  const std::string&    filter,
+                                                  bool                  show_static,
+                                                  bool                  show_dynamic);
 
 class TfTreePanel
 {

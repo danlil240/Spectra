@@ -1142,9 +1142,9 @@ TEST(EdgeCases, ColumnCountAlwaysTimestampPlusN)
 
 namespace
 {
-RosCsvExport::SeriesData make_series(const std::string& name,
-                                     std::vector<float> x,
-                                     std::vector<float> y)
+RosCsvExport::SeriesData make_series(const std::string&  name,
+                                     std::vector<double> x,
+                                     std::vector<double> y)
 {
     RosCsvExport::SeriesData sd;
     sd.column_name = name;
@@ -1153,6 +1153,36 @@ RosCsvExport::SeriesData make_series(const std::string& name,
     return sd;
 }
 }   // namespace
+
+TEST(ExportSeries, SeriesOffsetsAreInTheExportedValues)
+{
+    spectra::LineSeries a;
+    spectra::LineSeries b;
+    a.x_offset(3584.0);
+    a.y_offset(31.25);
+    b.x_offset(3520.0);
+    const std::vector<float> ax{0.5f, 1.5f};
+    const std::vector<float> bx{64.5f, 65.5f};
+    const std::vector<float> ay{0.0000001f, 0.0000002f};
+    const std::vector<float> by{7.0f, 8.0f};
+    a.set_x(std::span<const float>(ax)).set_y(std::span<const float>(ay));
+    b.set_x(std::span<const float>(bx)).set_y(std::span<const float>(by));
+
+    RosCsvExport::SeriesData da;
+    RosCsvExport::SeriesData db;
+    da.column_name = "a";
+    db.column_name = "b";
+    RosCsvExport::copy_samples(a, da);
+    RosCsvExport::copy_samples(b, db);
+    ASSERT_EQ(da.x.size(), 2u);
+    EXPECT_DOUBLE_EQ(da.x[0], 3584.5);
+    EXPECT_NEAR(da.y[1], 31.2500002, 1e-12);
+
+    // The same times under different offsets are one row each.
+    const auto r = RosCsvExport().export_series({da, db});
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(r.row_count, 2u);
+}
 
 TEST(ExportSeries, WorksWithoutPlotManager)
 {

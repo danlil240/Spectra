@@ -5,6 +5,7 @@
 #include "plot_area_visibility.hpp"
 #include "plot_loading_state.hpp"
 #include "plot_slot_layout.hpp"
+#include "plot_wheel_rule.hpp"
 #include "plot_y_autofit_rule.hpp"
 #include "ui/topic_header_stamp.hpp"
 #include "series_value_at.hpp"
@@ -1185,6 +1186,7 @@ void RosAppShell::draw()
 #ifdef SPECTRA_USE_IMGUI
     plot_area_focused_   = false;   // set again by draw_plot_area()
     plot_area_on_screen_ = false;   // set again by draw_plot_area()
+    plot_pointer_.reset();          // set again by bridge_imgui_to_input_handler()
 
     if (shutdown_requested())
         return;
@@ -2915,7 +2917,7 @@ void RosAppShell::draw_subplot_legend(int slot)
         if (!y_data.empty())
         {
             // With a bag open the number is the value at the playhead.
-            float       last_val   = y_data.back();
+            float       stored     = y_data.back();
             const auto* slot_entry = subplot_mgr_->slot_entry_pub(slot);
             const bool  time_x     = slot_entry && slot_entry->axis_mode == AxisMode::TimeSeries;
             if (playhead_readout_applies(bag_player_ && bag_player_->is_open(),
@@ -2928,10 +2930,10 @@ void RosAppShell::draw_subplot_legend(int slot)
                     y_data,
                     workspace_state_.clock.playhead_sec - entry->series->x_offset());
                 if (at_playhead)
-                    last_val = *at_playhead;
+                    stored = *at_playhead;
             }
-            float vmin = last_val;
-            float vmax = last_val;
+            float vmin = stored;
+            float vmax = stored;
             for (float v : y_data)
             {
                 if (v < vmin)
@@ -2942,13 +2944,16 @@ void RosAppShell::draw_subplot_legend(int slot)
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(th.text_primary.r, th.text_primary.g, th.text_primary.b, 0.95f));
-            ImGui::TextUnformatted(std::format("{:.3g}", last_val).c_str());
+            // Stored y values are offsets from y_offset().
+            const double y_off = entry->series->y_offset();
+            ImGui::TextUnformatted(std::format("{:.3g}", y_off + stored).c_str());
             ImGui::PopStyleColor();
             ImGui::SameLine(0.0f, spectra::ui::tokens::SPACE_2);
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ImVec4(th.text_tertiary.r, th.text_tertiary.g, th.text_tertiary.b, 0.85f));
-            ImGui::TextUnformatted(std::format("[{:.3g}, {:.3g}]", vmin, vmax).c_str());
+            ImGui::TextUnformatted(
+                std::format("[{:.3g}, {:.3g}]", y_off + vmin, y_off + vmax).c_str());
             ImGui::PopStyleColor();
         }
         else
@@ -3351,10 +3356,11 @@ void RosAppShell::retry_pending_expressions()
 // ROS2-specific behaviours preserved:
 //   - Left-click pan pauses auto-scroll on all subplots.
 //   - Zoom and manual Y changes do not pause follow mode on their own.
-//   - Scroll-wheel zoom in live (following) mode adjusts the global time
-//     window instead of zooming the X axis, keeping the "spread/compress"
-//     UX that lets users see more or less history without pausing.
-//   - Scroll-wheel zoom in paused mode forwards to InputHandler for normal
+//   - The scroll wheel in live (following) mode adjusts the global time
+//     window instead of zooming the axes, keeping the "spread/compress"
+//     UX that lets users see more or less history without pausing.  Shift or
+//     the Y axis labels make it a Y zoom of that plot.
+//   - The scroll wheel in paused mode forwards to InputHandler for normal
 //     anchor-based zoom (with animation).
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -3723,6 +3729,22 @@ void RosAppShell::bridge_imgui_to_input_handler()
     const int      y_drag_slot         = hit_test_subplot_slot(mx, my, true);
     const bool     plot_window_hovered = ImGui::IsWindowHovered(
         ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+
+    // A panel, menu or dialog on top of the plots keeps its clicks and its wheel, and so does the
+    // splitter at the edge of the window (plots that scroll reach past it): no gesture starts
+    // there.  One that began on a plot goes on wherever the pointer is.
+    constexpr float SPLITTER_PX = 6.0f;
+    const ImVec2    window_pos  = ImGui::GetWindowPos();
+    const ImVec2    window_size = ImGui::GetWindowSize();
+    const bool      plots_on_top =
+        mx >= window_pos.x + SPLITTER_PX && mx <= window_pos.x + window_size.x - SPLITTER_PX
+        && my >= window_pos.y && my <= window_pos.y + window_size.y - SPLITTER_PX
+        && ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows
+                                  | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
+                                  | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+    if (plots_on_top)
+        plot_pointer_.emplace(mx, my);
+
     if (!plot_window_hovered && hovered_slot <= 0 && y_drag_slot <= 0 && !prev_mouse_left_
         && !prev_mouse_right_)
         return;
@@ -3771,61 +3793,51 @@ void RosAppShell::bridge_imgui_to_input_handler()
             subplot_mgr_->set_slot_ylim(tracked_manual_y_slot_, current_y.min, current_y.max);
     };
 
-    // ── Scroll-wheel zoom ────────────────────────────────────────────────
-    if (io.MouseWheel != 0.0f)
+    // ── Scroll wheel (see plot_wheel_rule.hpp) ───────────────────────────
+    // Some platforms turn Shift + wheel into a horizontal scroll.
+    const float wheel = io.MouseWheel != 0.0f ? io.MouseWheel : io.KeyShift ? io.MouseWheelH : 0.0f;
+    const int   slot_under_wheel = hovered_slot > 0 ? hovered_slot : y_drag_slot;
+    if (wheel != 0.0f && plots_on_top && slot_under_wheel > 0)
     {
-        const int slot = hovered_slot;
-        if (slot > 0)
-        {
-            remember_active_subplot(slot);
-            sync_input_handler_slot(slot);
-            // Live mode: adjust the global time window (spread/compress UX).
-            if (!subplot_mgr_->is_scroll_paused(slot))
-            {
-                constexpr double SCROLL_SENSITIVITY = 0.1;
-                const double factor = 1.0 - static_cast<double>(io.MouseWheel) * SCROLL_SENSITIVITY;
-                const double clamped = std::clamp(factor, 0.8, 1.25);
-                const double new_w =
-                    std::clamp(subplot_mgr_->time_window() * clamped, 0.5, 86400.0);
-                subplot_mgr_->set_time_window(new_w);
+        const int             slot   = slot_under_wheel;
+        const PlotWheelAction action = plot_wheel_action(hovered_slot > 0,
+                                                         y_drag_slot > 0,
+                                                         io.KeyShift,
+                                                         subplot_mgr_->is_scroll_paused(slot));
+        remember_active_subplot(slot);
+        sync_input_handler_slot(slot);
 
-                // Also zoom Y axis for the hovered slot via InputHandler.
-                // We forward the scroll so the Y-axis gets the normal
-                // anchor-based animated zoom while X stays time-window-managed.
-                // But to avoid InputHandler also zooming X, we pause auto-scroll
-                // first so subsequent InputHandler X zoom has visible effect,
-                // then restore.  Simpler: just zoom Y directly.
-                const auto* se = subplot_mgr_->slot_entry_pub(slot);
-                if (se && se->axes)
-                {
-                    const auto&  vp       = se->axes->viewport();
-                    const auto   ylim     = se->axes->y_limits();
-                    const float  norm_y   = (vp.h > 0.0f) ? 1.0f - (my - vp.y) / vp.h : 0.5f;
-                    const double anchor_y = ylim.min + norm_y * (ylim.max - ylim.min);
-                    const double new_ymin = anchor_y - (anchor_y - ylim.min) * clamped;
-                    const double new_ymax = anchor_y + (ylim.max - anchor_y) * clamped;
-                    se->axes->ylim(new_ymin, new_ymax);
-                    subplot_mgr_->set_slot_ylim(slot, new_ymin, new_ymax);
-                }
-            }
-            else
+        constexpr double SCROLL_SENSITIVITY = 0.1;
+        const double     factor =
+            std::clamp(1.0 - static_cast<double>(wheel) * SCROLL_SENSITIVITY, 0.8, 1.25);
+        const auto* se = subplot_mgr_->slot_entry_pub(slot);
+
+        if (action == PlotWheelAction::TimeWindow)
+        {
+            subplot_mgr_->set_time_window(
+                std::clamp(subplot_mgr_->time_window() * factor, 0.5, 86400.0));
+        }
+        else if (action == PlotWheelAction::ZoomY && se && se->axes)
+        {
+            const auto&  vp     = se->axes->viewport();
+            const double up     = vp.h > 0.0f ? 1.0 - static_cast<double>((my - vp.y) / vp.h) : 0.5;
+            const auto   zoomed = zoomed_limits(se->axes->y_limits(), up, factor);
+            subplot_mgr_->set_slot_ylim(slot, zoomed.min, zoomed.max);
+        }
+        else if (action == PlotWheelAction::ZoomBoth)
+        {
+            // Full anchor-based animated zoom on both axes.
+            const auto y_before = (se && se->axes) ? se->axes->y_limits() : spectra::AxisLimits{};
+            input_handler_.on_scroll(0.0,
+                                     static_cast<double>(wheel),
+                                     static_cast<double>(mx),
+                                     static_cast<double>(my));
+            se = subplot_mgr_->slot_entry_pub(slot);
+            if (se && se->axes)
             {
-                // Paused mode: forward to InputHandler for full anchor-based
-                // animated zoom on both axes.
-                const auto* se = subplot_mgr_->slot_entry_pub(slot);
-                const auto  y_before =
-                    (se && se->axes) ? se->axes->y_limits() : spectra::AxisLimits{};
-                input_handler_.on_scroll(0.0,
-                                         static_cast<double>(io.MouseWheel),
-                                         static_cast<double>(mx),
-                                         static_cast<double>(my));
-                se = subplot_mgr_->slot_entry_pub(slot);
-                if (se && se->axes)
-                {
-                    const auto y_after = se->axes->y_limits();
-                    if (axis_limits_changed(y_after, y_before))
-                        subplot_mgr_->set_slot_ylim(slot, y_after.min, y_after.max);
-                }
+                const auto y_after = se->axes->y_limits();
+                if (axis_limits_changed(y_after, y_before))
+                    subplot_mgr_->set_slot_ylim(slot, y_after.min, y_after.max);
             }
         }
     }
@@ -3852,9 +3864,9 @@ void RosAppShell::bridge_imgui_to_input_handler()
         press_slot_          = -1;
         press_on_background_ = false;
         press_is_drag_       = false;
-        if (plot_chip_hovered_)
+        if (plot_chip_hovered_ || !plots_on_top)
         {
-            // The "PAUSED" chip owns this press.
+            // The "PAUSED" chip or a window on top owns this press.
         }
         else if (slot > 0)
         {
@@ -3925,7 +3937,7 @@ void RosAppShell::bridge_imgui_to_input_handler()
     {
         // Press — allow zoom while live; only pan or explicit pause exits follow mode.
         const int slot = y_drag_slot;
-        if (slot > 0)
+        if (slot > 0 && plots_on_top)
         {
             begin_manual_y_tracking(slot);
             sync_input_handler_slot(slot);

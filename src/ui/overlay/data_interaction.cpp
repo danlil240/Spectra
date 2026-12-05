@@ -134,8 +134,14 @@ void DataInteraction::set_transition_engine(TransitionEngine* te)
     legend_.set_transition_engine(te);
 }
 
-void DataInteraction::update(const CursorReadout& cursor, Figure& figure)
+void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
 {
+    CursorReadout cursor = pointer;
+    if (hover_suppressed_)
+    {
+        cursor.valid   = false;
+        cursor.over_3d = false;
+    }
     last_cursor_ = cursor;
     last_figure_ = &figure;
 

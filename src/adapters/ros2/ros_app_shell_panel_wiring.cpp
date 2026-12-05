@@ -97,6 +97,9 @@ void RosAppShell::wire_panel_callbacks()
             });
     }
 
+    if (log_viewer_panel_)
+        log_viewer_panel_->set_seek_callback([this](int64_t stamp_ns) { show_log_time(stamp_ns); });
+
     if (node_graph_panel_)
     {
         node_graph_panel_->set_select_callback(

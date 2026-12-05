@@ -690,6 +690,41 @@ spectra::NearestPointResult hover_pick(Figure& fig, double sx, double sy)
 
 }   // namespace
 
+TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 5.0f, 5.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 450.0;
+    cur.screen_y = 300.0;
+
+    di.update(cur, fig);
+    EXPECT_TRUE(di.nearest_point().found);
+
+    // A panel over the axes has the pointer.
+    di.set_hover_suppressed(true);
+    di.update(cur, fig);
+    EXPECT_FALSE(di.nearest_point().found);
+    EXPECT_EQ(di.active_axes(), nullptr);
+    EXPECT_FALSE(di.last_cursor().valid);
+
+    di.set_hover_suppressed(false);
+    di.update(cur, fig);
+    EXPECT_TRUE(di.nearest_point().found);
+    ImGui::DestroyContext();
+}
+
 TEST(DataInteractionLog, PicksPointInLogAxisSpace)
 {
     // Limits [1, 1000] on a log10 x axis: x = 10 is drawn one third across.

@@ -236,6 +236,31 @@ void RosAppShell::seek_bag(double sec)
     bag_player_->seek(sec);
 }
 
+bool RosAppShell::show_log_time(int64_t stamp_ns)
+{
+    if (!subplot_mgr_ || stamp_ns <= 0)
+        return false;
+
+    if (bag_player_ && bag_player_->is_open())
+    {
+        const double sec =
+            static_cast<double>(stamp_ns - bag_player_->metadata().start_time_ns) * 1e-9;
+        if (sec < 0.0 || sec > bag_player_->duration_sec())
+        {
+            set_status("This log message is outside the open bag", 3.0f, StatusSeverity::Info);
+            return false;
+        }
+        seek_bag(sec);
+        subplot_mgr_->show_time(sec, false);
+        return true;
+    }
+
+    if (subplot_mgr_->show_time(static_cast<double>(stamp_ns) * 1e-9, true))
+        return true;
+    set_status("No plotted data at the time of this log message", 3.0f, StatusSeverity::Info);
+    return false;
+}
+
 void RosAppShell::step_bag(int steps)
 {
     if (!bag_player_ || !bag_player_->is_open() || steps == 0)

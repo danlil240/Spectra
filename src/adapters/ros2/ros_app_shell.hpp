@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "bag_display_sync.hpp"
@@ -256,7 +257,10 @@ class RosAppShell
     /// True when the Plot Area window drew its content this frame (not closed, collapsed or
     /// hidden behind another dock tab). Gates all figure rendering.
     bool plot_area_on_screen() const { return plot_area_on_screen_; }
-    void set_panel_visible(const char* id, bool v);
+    /// Window position of the pointer while it is over the visible Plot Area, with no panel, menu
+    /// or dialog on top of it. Drives the hover tooltip.
+    const std::optional<std::pair<double, double>>& plot_pointer() const { return plot_pointer_; }
+    void                                            set_panel_visible(const char* id, bool v);
 
     bool init(int argc, char** argv);
     void shutdown();
@@ -385,6 +389,11 @@ class RosAppShell
     // Move the bag playhead (seconds from the bag start, clamped to the bag).
     // No-op when no bag is open.
     void seek_bag(double sec);
+
+    // Show the time of a log message: scrolls the plots there and, with a bag
+    // open, moves the playhead.  Returns false (with a status message) when the
+    // bag or the plots have nothing at that time.
+    bool show_log_time(int64_t stamp_ns);
 
     // Move the playhead by `steps` keyboard steps (negative = back); one step is
     // 1 % of the visible span of the reference plot.  No-op when no bag is open.
@@ -664,6 +673,8 @@ class RosAppShell
     // MRU topics for quick-plot in empty states.
     std::vector<std::string> recent_topics_;
     static constexpr size_t  MAX_RECENT_TOPICS = 8;
+
+    std::optional<std::pair<double, double>> plot_pointer_;
 
     bool  plot_area_on_screen_   = false;
     bool  plot_area_was_visible_ = true;   // tracks previous frame for close detection

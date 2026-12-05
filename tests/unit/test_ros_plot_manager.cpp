@@ -470,7 +470,7 @@ TEST_F(RosPlotManagerTest, PollFloat64SingleValue)
     auto* ls = dynamic_cast<spectra::LineSeries*>(h.axes->series()[0].get());
     ASSERT_NE(ls, nullptr);
     EXPECT_GE(ls->point_count(), 1u);
-    EXPECT_NEAR(ls->y_data()[0], 3.14f, 0.001f);
+    EXPECT_NEAR(ls->y_offset() + ls->y_data()[0], 3.14, 1e-6);
 }
 
 TEST_F(RosPlotManagerTest, PollFloat64MultipleValues)
@@ -558,7 +558,7 @@ TEST_F(RosPlotManagerTest, PollTwistLinearX)
     EXPECT_TRUE(got_data);
     auto* ls = dynamic_cast<spectra::LineSeries*>(h.axes->series()[0].get());
     ASSERT_NE(ls, nullptr);
-    EXPECT_NEAR(ls->y_data()[0], 2.5f, 0.001f);
+    EXPECT_NEAR(ls->y_offset() + ls->y_data()[0], 2.5, 1e-6);
 }
 
 TEST_F(RosPlotManagerTest, PollMultiplePlotsSameTopicDifferentFields)
@@ -588,8 +588,8 @@ TEST_F(RosPlotManagerTest, PollMultiplePlotsSameTopicDifferentFields)
         });
 
     EXPECT_TRUE(got_data);
-    EXPECT_NEAR(lsx->y_data()[0], 1.1f, 0.001f);
-    EXPECT_NEAR(lsy->y_data()[0], 2.2f, 0.001f);
+    EXPECT_NEAR(lsx->y_offset() + lsx->y_data()[0], 1.1, 1e-6);
+    EXPECT_NEAR(lsy->y_offset() + lsy->y_data()[0], 2.2, 1e-6);
 }
 
 // ===========================================================================

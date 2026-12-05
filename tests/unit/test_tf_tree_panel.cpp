@@ -848,3 +848,63 @@ TEST(TfFrameStats, HzComputedInWindow)
     s.compute(now, 500, hz_window);
     EXPECT_GT(s.hz, 0.0);
 }
+
+// ---------------------------------------------------------------------------
+// Suite: frames listed for a filter
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// map -> odom -> base_link -> { camera_link (static) -> camera_optical (static), wheel }
+TfTreeSnapshot robot_snapshot()
+{
+    TfTreePanel panel;
+    panel.inject_transform(make_ts("map", "odom"));
+    panel.inject_transform(make_ts("odom", "base_link"));
+    panel.inject_transform(make_ts("base_link", "camera_link", 0, 0, 0, 0, 0, 0, 1, true));
+    panel.inject_transform(make_ts("camera_link", "camera_optical", 0, 0, 0, 0, 0, 0, 1, true));
+    panel.inject_transform(make_ts("base_link", "wheel"));
+    return panel.snapshot();
+}
+
+}   // namespace
+
+TEST(TfTreePanel_Filter, AMatchKeepsEveryFrameAboveIt)
+{
+    const auto v = visible_tf_frames(robot_snapshot(), "OPTICAL", true, true);
+    for (const char* frame : {"map", "odom", "base_link", "camera_link", "camera_optical"})
+        EXPECT_TRUE(v.count(frame)) << frame;
+    EXPECT_FALSE(v.count("wheel"));
+}
+
+TEST(TfTreePanel_Filter, AHiddenKindStaysWhenItLeadsToAShownFrame)
+{
+    // Only static frames: the dynamic ones above the camera are still listed.
+    const auto v = visible_tf_frames(robot_snapshot(), "", true, false);
+    EXPECT_TRUE(v.count("camera_optical"));
+    EXPECT_TRUE(v.count("base_link"));
+    EXPECT_TRUE(v.count("odom"));
+    EXPECT_FALSE(v.count("wheel"));
+}
+
+TEST(TfTreePanel_Filter, NoMatchListsNothing)
+{
+    EXPECT_TRUE(visible_tf_frames(robot_snapshot(), "gripper", true, true).empty());
+}
+
+TEST(TfTreePanel_Filter, ALoopInTheTreeEnds)
+{
+    TfTreeSnapshot snap;
+    for (const auto& [parent, child] : {std::pair{"a", "b"}, std::pair{"b", "a"}})
+    {
+        TfFrameStats f;
+        f.frame_id        = child;
+        f.parent_frame_id = parent;
+        snap.frames.push_back(f);
+        snap.children[parent].push_back(child);
+    }
+    const auto v = visible_tf_frames(snap, "a", true, true);
+    EXPECT_TRUE(v.count("a"));
+    EXPECT_TRUE(v.count("b"));
+}

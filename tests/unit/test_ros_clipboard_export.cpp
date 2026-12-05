@@ -891,9 +891,9 @@ TEST(LastClipboardText, InitiallyEmpty)
 
 namespace
 {
-RosClipboardExport::SeriesData make_clip_series(const std::string& name,
-                                                std::vector<float> x,
-                                                std::vector<float> y)
+RosClipboardExport::SeriesData make_clip_series(const std::string&  name,
+                                                std::vector<double> x,
+                                                std::vector<double> y)
 {
     RosClipboardExport::SeriesData sd;
     sd.column_name = name;

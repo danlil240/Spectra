@@ -1946,6 +1946,33 @@ TEST_F(RosBagOpenTest, SeekAndKeyboardStepsMoveThePlayhead)
     EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), 0.0);
 }
 
+TEST_F(RosBagOpenTest, ALogRowMovesThePlayheadToItsTime)
+{
+    const std::string bag = write_bag("bag_log_seek");
+    RosAppShell       shell(make_test_cfg("log_seek"));
+    init_bag_shell(shell);
+    auto plot = shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(plot.valid());
+    ASSERT_TRUE(shell.open_bag(bag));
+    finish_bag_load(shell);
+
+    // The bag starts at 1000.0 s.
+    EXPECT_TRUE(shell.show_log_time(1'000'400'000'000));
+    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.4, 1e-9);
+
+    // Zoomed away from the message, the plot follows.
+    plot.axes->xlim(0.0, 0.2);
+    EXPECT_TRUE(shell.show_log_time(1'000'700'000'000));
+    EXPECT_NEAR(plot.axes->x_limits().min, 0.6, 1e-9);
+    EXPECT_NEAR(plot.axes->x_limits().max, 0.8, 1e-9);
+
+    // Outside the bag: the playhead stays.
+    EXPECT_FALSE(shell.show_log_time(900'000'000'000));
+    EXPECT_FALSE(shell.show_log_time(2'000'000'000'000));
+    EXPECT_FALSE(shell.show_log_time(0));
+    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.7, 1e-9);
+}
+
 TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages)
 {
     const std::string bag = write_bag("bag_close");

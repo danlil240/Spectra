@@ -181,10 +181,13 @@ class RosCsvExport
     struct SeriesData
     {
         std::string          column_name;
-        std::vector<float>   x;    // timestamp_s (from LineSeries::x_data())
-        std::vector<float>   y;    // value (from LineSeries::y_data())
+        std::vector<double>  x;    // timestamp_s
+        std::vector<double>  y;    // value
         std::vector<int64_t> ns;   // timestamp_ns per sample (may be empty)
     };
+
+    // Copy the samples of `series` as logical values, its x / y offsets included.
+    static void copy_samples(const spectra::LineSeries& series, SeriesData& out);
 
     // Export series the caller collected itself.  Same row policy as export_plots().
     CsvExportResult export_series(const std::vector<SeriesData>& series,

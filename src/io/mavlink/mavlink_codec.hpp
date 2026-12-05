@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 struct MavMessageDef;
@@ -98,4 +98,9 @@ std::vector<uint8_t> encode_set_message_interval(uint8_t  seq,
                                                  uint32_t msg_id,
                                                  int32_t  interval_us);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

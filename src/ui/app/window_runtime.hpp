@@ -54,9 +54,12 @@ class WindowRuntime
     // Returns true if the frame was successfully presented.
     bool render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfiler* profiler = nullptr);
 
-    // Timers that must run every loop iteration, also while the window is idle
-    // and update() is skipped (autosave debounce).  Cheap when nothing is due.
-    static void background_tick(WindowUIContext& ui_ctx);
+    // Work that must run every loop iteration, also while the window is idle
+    // and update() is skipped: the autosave debounce, and live MAVLink data for
+    // the figures on screen (`active_figure` and the other split panes).
+    // Cheap when nothing is due.  Returns true when the window must be drawn
+    // again because live data or a link state changed.
+    static bool background_tick(WindowUIContext& ui_ctx, Figure* active_figure);
 
    private:
     Backend&        backend_;

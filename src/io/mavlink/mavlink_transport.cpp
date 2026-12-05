@@ -40,7 +40,7 @@
 #include <utility>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 // ---------------------------------------------------------------------------
@@ -1024,4 +1024,4 @@ std::unique_ptr<MavlinkTransport> make_mavlink_transport(const MavlinkEndpoint& 
     return nullptr;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

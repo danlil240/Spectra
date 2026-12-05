@@ -29,6 +29,9 @@
     #include <filesystem>
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
 namespace spectra::ui::shell
 {
@@ -716,6 +719,10 @@ void SpectraAppShell::sync_panel_state_from_imgui()
         p->set_visible(imgui_->topics_panel_ && imgui_->topics_panel_->is_visible());
     if (auto* p = panels_.find("core.logs"))
         p->set_visible(imgui_->log_browser_panel_ && imgui_->log_browser_panel_->is_visible());
+    #ifdef SPECTRA_HAS_MAVLINK
+    if (auto* p = panels_.find("core.mavlink"))
+        p->set_visible(imgui_->mavlink_live_ && imgui_->mavlink_live_->is_visible());
+    #endif
 }
 
 void SpectraAppShell::sync_panel_state_to_imgui()
@@ -751,6 +758,13 @@ void SpectraAppShell::sync_panel_state_to_imgui()
         if (imgui_->log_browser_panel_)
             imgui_->log_browser_panel_->set_visible(p->visible());
     }
+    #ifdef SPECTRA_HAS_MAVLINK
+    if (const Panel* p = panels_.find("core.mavlink"))
+    {
+        if (imgui_->mavlink_live_)
+            imgui_->mavlink_live_->set_visible(p->visible());
+    }
+    #endif
 }
 
 std::unique_ptr<CanvasHost> SpectraAppShell::create_canvas_host()
@@ -881,6 +895,20 @@ void SpectraAppShell::on_register_panels()
             if (imgui_->log_browser_panel_)
                 imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
+
+    #ifdef SPECTRA_HAS_MAVLINK
+    add("core.mavlink",
+        "MAVLink",
+        "Panels",
+        Icon::Link,
+        DockSlot::Floating,
+        false,
+        [this](bool* /*p_open*/)
+        {
+            if (imgui_->mavlink_live_)
+                imgui_->mavlink_live_->draw();
+        });
+    #endif
 
     add("core.settings",
         "Settings",
@@ -1223,6 +1251,9 @@ const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels
         {"core.plugins", "Plugins", Icon::Wrench},
         {"core.topics", "Topics", Icon::Broadcast},
         {"core.logs", "Log Browser", Icon::FolderOpen},
+    #ifdef SPECTRA_HAS_MAVLINK
+        {"core.mavlink", "MAVLink", Icon::Link},
+    #endif
         {"core.settings", "Settings", Icon::Settings},
     };
     return panels;

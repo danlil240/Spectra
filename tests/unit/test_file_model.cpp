@@ -1037,7 +1037,7 @@ TEST_F(FileModelFixture, AutosaveRunsWhileTheWindowIsIdle)
     ui.document.detect_changes();
     const std::string path = ui.document.autosave().autosave_path();
     EXPECT_FALSE(fs::exists(path));
-    WindowRuntime::background_tick(ui);
+    WindowRuntime::background_tick(ui, nullptr);
     EXPECT_TRUE(fs::exists(path));
 
     ui.document.discard_autosave();

@@ -2,7 +2,7 @@
 
 #include "io/logs/px4/px4_log_helpers.hpp"
 
-#include "../mavlink_dialect.hpp"
+#include "io/mavlink/mavlink_dialect.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>

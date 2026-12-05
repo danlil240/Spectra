@@ -290,6 +290,8 @@ file(GLOB_RECURSE SPECTRA_RENDER_SOURCES src/render/*.cpp)
 file(GLOB_RECURSE SPECTRA_PLATFORM_SOURCES src/platform/*.cpp)
 file(GLOB_RECURSE SPECTRA_ANIM_SOURCES   src/anim/*.cpp)
 file(GLOB_RECURSE SPECTRA_IO_SOURCES     src/io/*.cpp)
+# MAVLink links (sockets, serial ports) belong to spectra, not to the headless core.
+list(FILTER SPECTRA_IO_SOURCES EXCLUDE REGEX "/src/io/mavlink/")
 file(GLOB_RECURSE SPECTRA_DATA_SOURCES  src/data/*.cpp)
 file(GLOB_RECURSE SPECTRA_MATH_SOURCES  src/math/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
@@ -523,6 +525,23 @@ target_compile_definitions(spectra PRIVATE
     $<$<BOOL:${SPECTRA_USE_EIGEN}>:SPECTRA_USE_EIGEN>
 )
 target_compile_definitions(spectra PRIVATE SPECTRA_PRESENT_MODE_${SPECTRA_PRESENT_MODE})
+
+# Live MAVLink (UDP, TCP, serial): the link and decoder behind spectra-px4's live
+# mode and the main app's MAVLink data source.  Not in wasm builds (no sockets).
+if(NOT EMSCRIPTEN)
+    target_sources(spectra PRIVATE
+        src/io/mavlink/mavlink_codec.cpp
+        src/io/mavlink/mavlink_dialect.cpp
+        src/io/mavlink/mavlink_transport.cpp
+        src/io/mavlink/px4_bridge.cpp
+        src/ui/live/mavlink_live.cpp
+        src/ui/data_sidebar/mavlink_provider.cpp
+    )
+    target_compile_definitions(spectra PUBLIC SPECTRA_HAS_MAVLINK)
+    if(WIN32)
+        target_link_libraries(spectra PRIVATE ws2_32)
+    endif()
+endif()
 
 # Emscripten: browsers have no Vulkan, so resolve the Vulkan backend's entry
 # points with generated stubs that fail cleanly at init.
@@ -948,11 +967,7 @@ endif()
 # No external dependencies beyond POSIX sockets — always buildable.
 if(SPECTRA_USE_PX4)
     add_library(spectra_px4_adapter
-        src/adapters/px4/mavlink_codec.cpp
-        src/adapters/px4/mavlink_dialect.cpp
-        src/adapters/px4/mavlink_transport.cpp
         src/adapters/px4/px4_adapter.cpp
-        src/adapters/px4/px4_bridge.cpp
         src/adapters/px4/px4_plot_manager.cpp
         src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp

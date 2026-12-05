@@ -66,6 +66,10 @@ namespace data_sidebar
 {
 class DataSidebar;
 }
+namespace live
+{
+class MavlinkLive;
+}
 namespace settings
 {
 class SettingsPanel;
@@ -420,6 +424,11 @@ class ImGuiIntegration
     // Docked Data sidebar (owned by WindowUIContext; drawn by the "core.data" shell panel).
     void set_data_sidebar(ui::data_sidebar::DataSidebar* s) { data_sidebar_ = s; }
     ui::data_sidebar::DataSidebar* data_sidebar() const { return data_sidebar_; }
+
+    // Live MAVLink connections and their plots (owned by WindowUIContext; null
+    // in builds without MAVLink).  Fed once per frame for the figure on screen.
+    void                   set_mavlink_live(ui::live::MavlinkLive* m) { mavlink_live_ = m; }
+    ui::live::MavlinkLive* mavlink_live() const { return mavlink_live_; }
 
     // Native "Open Log" dialog (File > Open Log...); opens the chosen file in
     // the log browser.  No-op without a log browser or native dialogs.
@@ -970,6 +979,7 @@ class ImGuiIntegration
     // Log browser panel — not owned.
     ui::logs::LogBrowserPanel*     log_browser_panel_ = nullptr;
     ui::data_sidebar::DataSidebar* data_sidebar_      = nullptr;
+    ui::live::MavlinkLive*         mavlink_live_      = nullptr;
 
     // Settings panel — not owned.
     ui::settings::SettingsPanel* settings_panel_ = nullptr;

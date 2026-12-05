@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 enum class MavlinkLinkType
@@ -85,4 +85,9 @@ class MavlinkTransport
 
 std::unique_ptr<MavlinkTransport> make_mavlink_transport(const MavlinkEndpoint& endpoint);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

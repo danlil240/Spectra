@@ -52,6 +52,9 @@
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
     #include "../settings/settings_store.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
     #ifndef M_PI
         #define M_PI 3.14159265358979323846
@@ -721,6 +724,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Flight-mode bands and event lines of open ULogs follow the plots' Y ranges.
     if (log_browser_panel_)
         log_browser_panel_->update_figure(figure);
+    #ifdef SPECTRA_HAS_MAVLINK
+    // New samples of live MAVLink series.
+    if (mavlink_live_)
+        mavlink_live_->update(figure);
+    #endif
     if (canvas_visible_)
     {
         draw_canvas(figure);
@@ -994,6 +1002,10 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             topics_panel_->draw();
         if (log_browser_panel_)
             log_browser_panel_->draw(current_figure_);
+    #ifdef SPECTRA_HAS_MAVLINK
+        if (mavlink_live_)
+            mavlink_live_->draw();
+    #endif
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1440,6 +1452,12 @@ void ImGuiIntegration::build_empty_ui()
     // So can the log browser (open a log, then drop a field to create a figure).
     if (log_browser_panel_)
         log_browser_panel_->draw();
+
+    #ifdef SPECTRA_HAS_MAVLINK
+    // And the MAVLink panel (connect first, plot later).
+    if (mavlink_live_)
+        mavlink_live_->draw();
+    #endif
 
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)

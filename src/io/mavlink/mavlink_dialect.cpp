@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -123,4 +123,4 @@ std::string_view mav_value_unit(const MavMessageDef& msg, std::string_view value
     return {};
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

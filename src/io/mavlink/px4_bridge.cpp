@@ -8,7 +8,7 @@
 #include <cmath>
 #include <tuple>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -944,4 +944,4 @@ std::string Px4Bridge::last_error() const
     return last_error_;
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

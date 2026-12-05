@@ -10,7 +10,7 @@
 #include <span>
 #include <string_view>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 enum class MavFieldType : uint8_t
@@ -90,4 +90,9 @@ std::span<const std::string_view> mav_value_names(const MavMessageDef& msg);
 // Unit of a decoded value ("roll", "q[2]"); "" when it has none.
 std::string_view mav_value_unit(const MavMessageDef& msg, std::string_view value_name);
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4
+
+namespace spectra::adapters::px4
+{
+using namespace spectra::px4;
+}

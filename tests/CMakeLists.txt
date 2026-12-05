@@ -300,6 +300,7 @@ set(SPECTRA_UNIT_TESTS
     test_log_readers
     test_log_browser_panel
     test_data_sidebar
+    test_mavlink_live
     test_series_stats
     test_bar_layout
     test_double_precision_data

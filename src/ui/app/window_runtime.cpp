@@ -16,6 +16,7 @@
 #include "ui/input/view_history.hpp"
 
 #include <limits>
+#include <vector>
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -986,15 +987,36 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #endif
 }
 
-void WindowRuntime::background_tick(WindowUIContext& ui_ctx)
+bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figure)
 {
+    bool redraw = false;
 #ifdef SPECTRA_USE_IMGUI
     // The idle loop skips update() but still wakes at least every 100 ms, so
     // the autosave debounce fires after the last edit.
     ui_ctx.document.tick_autosave();
+    #ifdef SPECTRA_HAS_MAVLINK
+    // Live MAVLink plots pull their samples here, so new data wakes an idle
+    // window instead of waiting for input.
+    if (!ui_ctx.mavlink_live.connections().empty() || ui_ctx.mavlink_live.feed_count() > 0)
+    {
+        std::vector<Figure*> shown{active_figure};
+        if (ui_ctx.fig_mgr && ui_ctx.dock_system.is_split())
+            for (const auto& pane : ui_ctx.dock_system.get_pane_infos())
+            {
+                Figure* f = ui_ctx.fig_mgr->registry().get(pane.figure_index);
+                if (f && f != active_figure)
+                    shown.push_back(f);
+            }
+        redraw = ui_ctx.mavlink_live.tick(shown);
+    }
+    #else
+    (void)active_figure;
+    #endif
 #else
     (void)ui_ctx;
+    (void)active_figure;
 #endif
+    return redraw;
 }
 
 // ─── render ───────────────────────────────────────────────────────────────────

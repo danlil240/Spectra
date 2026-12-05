@@ -33,6 +33,9 @@
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
     #include "ui/topics/topics_panel.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/workspace/document_session.hpp"
@@ -125,6 +128,12 @@ struct WindowUIContext
     // Log browser (ULog / MCAP files).  Readers come from the app's
     // LogReaderRegistry when one is wired, else the built-in set.
     ui::logs::LogBrowserPanel log_browser_panel;
+
+    #ifdef SPECTRA_HAS_MAVLINK
+    // Live MAVLink connections of this window (vehicles, PX4 SITL) and the
+    // series they feed.  A UDP port can be bound by one window at a time.
+    ui::live::MavlinkLive mavlink_live;
+    #endif
 
     // Docked Data sidebar: log files, CSV files, topics and plugin sources in
     // one searchable tree.  Declared after the panels its providers wrap.

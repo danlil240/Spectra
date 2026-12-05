@@ -18,6 +18,9 @@
     #include "ui/theme/glass_draw.hpp"
     #include "ui/ui_interaction_log.hpp"
     #include "ui/workspace/plugin_api.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
 namespace spectra
 {
@@ -245,6 +248,10 @@ ui::shell::MenuBar& ImGuiIntegration::fallback_menu_bar()
             return topics_panel_ && topics_panel_->is_visible();
         if (id == "core.logs")
             return log_browser_panel_ && log_browser_panel_->is_visible();
+    #ifdef SPECTRA_HAS_MAVLINK
+        if (id == "core.mavlink")
+            return mavlink_live_ && mavlink_live_->is_visible();
+    #endif
         if (id == "core.settings")
             return settings_panel_ && settings_panel_->is_visible();
         return false;

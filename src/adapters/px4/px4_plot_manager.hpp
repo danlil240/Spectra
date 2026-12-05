@@ -15,7 +15,8 @@
 //   mgr.add_live_field("ATTITUDE", "roll");
 //   mgr.poll();                  // per-frame update
 
-#include "px4_bridge.hpp"
+#include "io/mavlink/live_gap.hpp"
+#include "io/mavlink/px4_bridge.hpp"
 #include "io/logs/px4/px4_instances.hpp"
 #include "io/logs/px4/px4_log_fields.hpp"
 #include "io/logs/px4/px4_derived.hpp"
@@ -69,6 +70,7 @@ struct PlotField
     // them (take_live_delta), so it appends instead of re-setting whole arrays.
     bool                live{false};
     uint64_t            live_cursor{0};   // bridge channel sequence already drained
+    LiveGapDetector     live_gap;         // NaN breaks where the samples stopped
     std::vector<double> pending_times;
     std::vector<float>  pending_values;
     double              pending_keep_from{0.0};   // trim target for the series

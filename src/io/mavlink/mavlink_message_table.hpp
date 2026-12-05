@@ -11,7 +11,7 @@
 
 // clang-format off
 
-namespace spectra::adapters::px4::mavlink_table
+namespace spectra::px4::mavlink_table
 {
 
 using enum MavFieldType;
@@ -2587,6 +2587,6 @@ inline constexpr MavMessageDef k_messages[] = {
     {"HYGROMETER_SENSOR", 12920, 2058, 3, 20, 5, 5},
 };
 
-}   // namespace spectra::adapters::px4::mavlink_table
+}   // namespace spectra::px4::mavlink_table
 
 // clang-format on

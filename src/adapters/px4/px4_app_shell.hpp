@@ -5,7 +5,7 @@
 // Owns and wires PX4 adapter backends + panels into a dockspace-driven UI.
 // Supports both offline ULog analysis and real-time MAVLink inspection.
 
-#include "px4_bridge.hpp"
+#include "io/mavlink/px4_bridge.hpp"
 #include "io/logs/px4/px4_csv_export.hpp"
 #include "io/logs/px4/px4_plot_groups.hpp"
 #include "io/logs/px4/px4_session.hpp"

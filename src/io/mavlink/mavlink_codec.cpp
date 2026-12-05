@@ -5,7 +5,7 @@
 #include <chrono>
 #include <cstring>
 
-namespace spectra::adapters::px4
+namespace spectra::px4
 {
 
 namespace
@@ -236,4 +236,4 @@ std::vector<uint8_t> encode_set_message_interval(uint8_t  seq,
     return encode_frame(seq, MSG_COMMAND_LONG, p);
 }
 
-}   // namespace spectra::adapters::px4
+}   // namespace spectra::px4

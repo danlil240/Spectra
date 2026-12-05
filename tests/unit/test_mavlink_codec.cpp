@@ -2,8 +2,8 @@
 
 #include <gtest/gtest.h>
 
-#include "mavlink_codec.hpp"
-#include "mavlink_dialect.hpp"
+#include "io/mavlink/mavlink_codec.hpp"
+#include "io/mavlink/mavlink_dialect.hpp"
 #include "mavlink_vectors.hpp"
 
 #include <algorithm>

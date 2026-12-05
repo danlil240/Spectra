@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/adapters/px4/mavlink_message_table.hpp from the MAVLink XML.
+"""Generate src/io/mavlink/mavlink_message_table.hpp from the MAVLink XML.
 
 The table describes every message of development.xml and what it includes
 (common.xml, standard.xml, minimal.xml), which is the dialect PX4 builds: name,
@@ -29,7 +29,7 @@ ROOT_XML = "development.xml"
 URL = "https://raw.githubusercontent.com/mavlink/mavlink/{commit}/message_definitions/v1.0/{name}"
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-OUTPUT = REPO / "src" / "adapters" / "px4" / "mavlink_message_table.hpp"
+OUTPUT = REPO / "src" / "io" / "mavlink" / "mavlink_message_table.hpp"
 
 TYPES = {
     "uint8_t": ("U8", 1),
@@ -169,7 +169,7 @@ def render(messages, files, commit, date):
         "",
         "// clang-format off",
         "",
-        "namespace spectra::adapters::px4::mavlink_table",
+        "namespace spectra::px4::mavlink_table",
         "{",
         "",
         "using enum MavFieldType;",
@@ -200,7 +200,7 @@ def render(messages, files, commit, date):
         *rows,
         "};",
         "",
-        "}   // namespace spectra::adapters::px4::mavlink_table",
+        "}   // namespace spectra::px4::mavlink_table",
         "",
         "// clang-format on",
         "",

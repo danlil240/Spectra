@@ -3,6 +3,7 @@
 #include "io/logs/ulog_log_reader.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace spectra::adapters::px4
 {
@@ -104,6 +105,17 @@ void Px4PlotManager::append_live_samples(PlotField& f, const std::vector<Telemet
         {
             if (tf.name != f.field)
                 continue;
+            if (f.live_gap.gap_before(msg.time_s) && !f.times.empty())
+            {
+                // The samples stopped (lost link, reconnect): break the line
+                // instead of drawing it straight across the gap.
+                const double    mid = 0.5 * (f.times.back() + msg.time_s);
+                constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+                f.times.push_back(mid);
+                f.values.push_back(nan);
+                f.pending_times.push_back(mid);
+                f.pending_values.push_back(nan);
+            }
             const float v = static_cast<float>(tf.value);
             f.times.push_back(msg.time_s);
             f.values.push_back(v);

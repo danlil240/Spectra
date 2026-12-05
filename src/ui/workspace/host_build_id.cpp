@@ -2,7 +2,7 @@
 
 #include "spectra/build_id.hpp"
 
-extern "C" SPECTRA_PLUGIN_API const char* spectra_host_build_id()
+extern "C" SPECTRA_HOST_BUILD_ID_API const char* spectra_host_build_id()
 {
     return SPECTRA_BUILD_ID;
 }

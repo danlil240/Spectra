@@ -299,6 +299,9 @@ TEST_F(NativeLoaderTest, WrongBuildIdNeverDlopens)
 // A plugin that throws never takes the app down: it is dropped with a reason.
 TEST_F(NativeLoaderTest, ThrowFromCreateIsAReason)
 {
+#ifdef SPECTRA_TEST_STATIC_CXX_RUNTIME
+    GTEST_SKIP() << "static C++ runtime: exceptions cannot cross into the executable";
+#endif
     NativePluginLoader loader(host_);
     loader.load({mock_manifest("mock_throw_create.plugin.json")}, no_env());
     EXPECT_EQ(loader.loaded_count(), 0u);
@@ -310,6 +313,9 @@ TEST_F(NativeLoaderTest, ThrowFromCreateIsAReason)
 
 TEST_F(NativeLoaderTest, ThrowFromAttachAtLoadDropsOnlyThatPlugin)
 {
+#ifdef SPECTRA_TEST_STATIC_CXX_RUNTIME
+    GTEST_SKIP() << "static C++ runtime: exceptions cannot cross into the executable";
+#endif
     NativePluginLoader loader(host_);
     loader.attach_window(window(0));
     loader.load({mock_manifest("mock_throw.plugin.json"), mock_manifest()}, no_env());
@@ -330,6 +336,9 @@ TEST_F(NativeLoaderTest, ThrowFromAttachAtLoadDropsOnlyThatPlugin)
 
 TEST_F(NativeLoaderTest, ThrowFromAttachLaterDropsThePlugin)
 {
+#ifdef SPECTRA_TEST_STATIC_CXX_RUNTIME
+    GTEST_SKIP() << "static C++ runtime: exceptions cannot cross into the executable";
+#endif
     NativePluginLoader loader(host_);
     loader.load({mock_manifest("mock_throw.plugin.json")}, no_env());
     ASSERT_EQ(loader.loaded_count(), 1u);

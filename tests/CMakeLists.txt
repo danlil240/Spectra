@@ -2932,6 +2932,12 @@ if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui
     target_compile_definitions(unit_test_native_plugin_loader PRIVATE
         SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}")
     spectra_export_host_symbols(unit_test_native_plugin_loader)
+    if(CMAKE_EXE_LINKER_FLAGS MATCHES "static-libstdc")
+        # The executable carries its own C++ runtime (release builds): an
+        # exception thrown in a plugin cannot be caught in it.
+        target_compile_definitions(unit_test_native_plugin_loader PRIVATE
+            SPECTRA_TEST_STATIC_CXX_RUNTIME)
+    endif()
     add_dependencies(unit_test_native_plugin_loader
         mock_native_plugin mock_native_plugin_bad mock_native_other
         mock_native_throw mock_native_throw_create)

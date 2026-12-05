@@ -376,8 +376,12 @@ TEST_F(LogBrowserPx4Test, FieldsComeWithFlightModesAndEventsThatToggle)
     ax.ylim(-1000.0, 1000.0);
     panel_.update_figure(fig);
     for (const auto& s : ax.series())
+    {
         if (auto* band = dynamic_cast<const spectra::BandSeries*>(s.get()))
+        {
             EXPECT_LE(static_cast<double>(band->lower_values()[0]), -1000.0);
+        }
+    }
 
     EXPECT_EQ(panel_.plot_px4_field(id_, "battery_status", "nope", 0, &ax), nullptr);
     EXPECT_TRUE(panel_.status_is_error());

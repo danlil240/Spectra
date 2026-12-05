@@ -82,6 +82,10 @@ class NativePluginHost
 };
 
 // Implemented by the plugin.  All calls come on the main thread.
+// A plugin must not let exceptions escape create() or these methods.  Where
+// the C++ runtime is shared, the host catches one and drops the plugin; a
+// release build that links libstdc++ statically cannot catch it (the plugin
+// throws through its own runtime), and the app aborts.
 class NativePlugin
 {
    public:

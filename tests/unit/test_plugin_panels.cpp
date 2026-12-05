@@ -130,6 +130,7 @@ class PluginPanels : public ::testing::Test
     }
 
     HostWindow        a_;
+    HostWindow        b_;   // the next window, when a_ closes
     PluginUiRegistry  ui_;
     PluginManager     manager_;
     MockPanelCounters counters_;
@@ -224,15 +225,14 @@ TEST_F(PluginPanels, ReloadedIntoNextWindow)
 
     // The host window closes: plugins are unloaded, re-pointed at the next
     // window and loaded again (App's release_plugin_ui_host).
-    HostWindow b;
     manager_.unload_all();
-    manager_.set_command_registry(&b.commands);
-    ui_.set_host(&b.panels, &b.menus, &b.commands);
+    manager_.set_command_registry(&b_.commands);
+    ui_.set_host(&b_.panels, &b_.menus, &b_.commands);
     ASSERT_TRUE(load_and_bind());
     ui_.sync();
 
-    EXPECT_NE(b.panels.find("mock.hello"), nullptr);
-    EXPECT_NE(hello_item(b.menus), nullptr);
+    EXPECT_NE(b_.panels.find("mock.hello"), nullptr);
+    EXPECT_NE(hello_item(b_.menus), nullptr);
 }
 
 // The shipped example (examples/plugins/panel_hello.cpp).

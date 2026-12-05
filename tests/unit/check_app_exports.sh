@@ -18,7 +18,7 @@ for need in spectra_host_build_id _ZN7spectra _ZN5ImGui5BeginEPKcPbi; do
     fi
 done
 # Third-party names, outside Spectra's own namespace.
-bad=$(printf '%s\n' "$syms" | grep -v -E '^_Z(N|NK|TV|TI|TS|TVN|TIN|TSN)7spectra|^_Z(TV|TI|TS)N7spectra' \
+bad=$(printf '%s\n' "$syms" | grep -v -E '^_Z(N|NK|TV|TI|TS|TVN|TIN|TSN)7spectra|^_Z(TV|TI|TS)N7spectra|^_ZZNK?7spectra' \
     | grep -E 'ZSTD_|LZ4_|mcap|flatbuffers|tinyxml2|stbi_|glfw|msdf|_ZN7Eigen' | head -20)
 if [ -n "$bad" ]; then
     echo "unexpected exports:"

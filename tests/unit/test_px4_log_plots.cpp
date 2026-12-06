@@ -11,6 +11,7 @@
 #include <spectra/series_stats.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <numbers>
@@ -203,6 +204,26 @@ TEST_F(Px4LogPlotsTest, ModeBandsFollowTheYRange)
     std::vector<Series*> gone = decor;
     remove_series_from(ax, decor);
     EXPECT_FALSE(axes_hold(ax, gone.front()));
+}
+
+TEST_F(Px4LogPlotsTest, RefitNeverTouchesASeriesTheAxesNoLongerHold)
+{
+    // A decoration deleted in the Inspector leaves a freed pointer in the
+    // list.  Stand in for freed memory with zeroed bytes (no vtable): refit
+    // must reject the pointer before it dereferences it.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.ylim(0.0, 1.0);
+    std::vector<Series*> decor;
+    decor.push_back(add_mode_band(ax, 1.0, 2.0, 0, "Manual"));
+    alignas(std::max_align_t) unsigned char freed[256] = {};
+    decor.insert(decor.begin(), reinterpret_cast<Series*>(freed));
+
+    ax.ylim(-500.0, 500.0);
+    refit_mode_bands(ax, decor);
+    auto* band = dynamic_cast<BandSeries*>(decor.back());
+    ASSERT_NE(band, nullptr);
+    EXPECT_LE(static_cast<double>(band->lower_values()[0]), -500.0);
 }
 
 TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)

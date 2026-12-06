@@ -131,6 +131,9 @@ void Px4LogView::update(Figure& figure)
                           decor_.erase(it);
                           return;
                       }
+                      // Forget decorations removed by hand, so a series that
+                      // later reuses their address is never taken for one.
+                      std::erase_if(d.series, [&ax](const Series* s) { return !axes_hold(ax, s); });
                       if (d.modes != show_modes_ || d.events != show_events_)
                           redecorate(ax, d);
                       refit_mode_bands(ax, d.series);

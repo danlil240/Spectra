@@ -3217,8 +3217,11 @@ void Px4AppShell::update_timeline_bands()
             const spectra::AxisLimits yl = d.axes->y_limits();
             for (spectra::Series* s : d.series)
             {
+                // A band removed by hand is freed: compare the pointer first.
+                if (!axes_hold(*d.axes, s))
+                    continue;
                 auto* band = dynamic_cast<spectra::BandSeries*>(s);
-                if (!band || band->sample_count() != 2 || !axes_hold(*d.axes, s))
+                if (!band || band->sample_count() != 2)
                     continue;
                 if (!px4_band_needs_update(static_cast<double>(band->lower_values()[0]),
                                            static_cast<double>(band->upper_values()[0]),

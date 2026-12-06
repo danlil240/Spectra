@@ -105,8 +105,12 @@ void refit_mode_bands(Axes& ax, std::span<Series* const> series)
     const AxisLimits yl = ax.y_limits();
     for (Series* s : series)
     {
+        // A decoration removed by hand (Inspector) is freed: compare the
+        // pointer before touching the object.
+        if (!axes_hold(ax, s))
+            continue;
         auto* band = dynamic_cast<BandSeries*>(s);
-        if (!band || band->sample_count() != 2 || !axes_hold(ax, s))
+        if (!band || band->sample_count() != 2)
             continue;
         if (!px4_band_needs_update(static_cast<double>(band->lower_values()[0]),
                                    static_cast<double>(band->upper_values()[0]),

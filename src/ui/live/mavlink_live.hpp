@@ -113,10 +113,15 @@ class MavlinkLive
     size_t update(Figure& figure);
 
     // Once per pass of the main loop, also while the window is idle and does
-    // not draw: update() for each figure on screen.  True when the window must
-    // be drawn again: samples were appended, a connection changed state, or
-    // the panel is open on a connection and its numbers are due (2 Hz).
-    bool tick(std::span<Figure* const> figures);
+    // not draw: update() for every figure of the window, so a figure in a tab
+    // that is not shown keeps its history (the bridge holds less than a live
+    // series does).  @p shown are the figures on screen.  True when the window
+    // must be drawn again: samples were appended to a shown figure, a
+    // connection changed state, or the panel is open on a connection and its
+    // numbers are due (2 Hz).
+    bool tick(std::span<Figure* const> figures, std::span<Figure* const> shown);
+    // Every figure is shown.
+    bool tick(std::span<Figure* const> figures) { return tick(figures, figures); }
 
     // Live series being fed (some may belong to figures not on screen).
     size_t feed_count() const { return feeds_.size(); }

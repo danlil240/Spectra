@@ -319,14 +319,19 @@ size_t MavlinkLive::update(Figure& figure)
     return added;
 }
 
-bool MavlinkLive::tick(std::span<Figure* const> figures)
+bool MavlinkLive::tick(std::span<Figure* const> figures, std::span<Figure* const> shown)
 {
     if (connections_.empty() && last_states_.empty())
         return false;
-    size_t added = 0;
+    size_t added = 0;   // to shown figures
     for (Figure* fig : figures)
-        if (fig)
-            added += update(*fig);
+    {
+        if (!fig)
+            continue;
+        const size_t n = update(*fig);
+        if (std::find(shown.begin(), shown.end(), fig) != shown.end())
+            added += n;
+    }
 
     bool changed = connections_.size() != last_states_.size();
     last_states_.resize(connections_.size());

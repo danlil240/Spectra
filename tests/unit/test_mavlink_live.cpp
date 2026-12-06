@@ -378,6 +378,40 @@ TEST(MavlinkLive, TickAsksForADrawOnNewDataAndStateChanges)
     EXPECT_FALSE(rig.live.tick(shown));
 }
 
+TEST(MavlinkLive, AHiddenFigureKeepsItsSamplesWithoutAskingForADraw)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    rig.live.tick({});
+
+    Figure      shown_fig;
+    Figure      hidden_fig;
+    Axes&       shown_ax  = shown_fig.subplot(1, 1, 1);
+    Axes&       hidden_ax = hidden_fig.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* on_screen = rig.live.plot(rig.id, "ATTITUDE", "roll", shown_ax, error);
+    ASSERT_NE(on_screen, nullptr) << error;
+    LineSeries* in_tab = rig.live.plot(rig.id, "ATTITUDE", "roll", hidden_ax, error);
+    ASSERT_NE(in_tab, nullptr) << error;
+
+    Figure* const all[]   = {&shown_fig, &hidden_fig};
+    Figure* const shown[] = {&shown_fig};
+    EXPECT_FALSE(rig.live.tick(all, shown));
+
+    // The shown figure was drawn meanwhile; the hidden one is still fed, and
+    // its samples alone do not redraw the window.
+    rig.run(5);
+    EXPECT_EQ(rig.live.update(shown_fig), 5u);
+    EXPECT_FALSE(rig.live.tick(all, shown));
+    EXPECT_EQ(in_tab->point_count(), 15u);
+
+    rig.run(5);
+    EXPECT_TRUE(rig.live.tick(all, shown));
+    EXPECT_EQ(on_screen->point_count(), 20u);
+    EXPECT_EQ(in_tab->point_count(), 20u);
+}
+
 // ─── MavlinkProvider ─────────────────────────────────────────────────────────
 
 namespace ds = spectra::ui::data_sidebar;

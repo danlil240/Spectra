@@ -1015,10 +1015,20 @@ bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figu
     ui_ctx.document.tick_autosave();
     #ifdef SPECTRA_HAS_MAVLINK
     // Live MAVLink plots pull their samples here, so new data wakes an idle
-    // window instead of waiting for input.
+    // window instead of waiting for input.  Every figure of the window is fed
+    // (one in a hidden tab keeps its history); only shown ones ask for a draw.
     if (!ui_ctx.mavlink_live.connections().empty() || ui_ctx.mavlink_live.feed_count() > 0)
     {
-        redraw = ui_ctx.mavlink_live.tick(shown_figures(ui_ctx, active_figure));
+        std::vector<Figure*> all;
+        if (ui_ctx.fig_mgr)
+            for (const FigureId id : ui_ctx.fig_mgr->figure_ids())
+                if (Figure* fig = ui_ctx.fig_mgr->get_figure(id))
+                    all.push_back(fig);
+        const std::vector<Figure*> shown = shown_figures(ui_ctx, active_figure);
+        for (Figure* fig : shown)   // without a figure manager
+            if (std::find(all.begin(), all.end(), fig) == all.end())
+                all.push_back(fig);
+        redraw = ui_ctx.mavlink_live.tick(all, shown);
     }
     #else
     (void)active_figure;

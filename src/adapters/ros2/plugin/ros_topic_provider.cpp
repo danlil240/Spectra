@@ -2,7 +2,9 @@
 
 #include <algorithm>
 
+#include "default_plot_field.hpp"
 #include "message_introspector.hpp"
+#include "ros_bag_plots.hpp"
 #include "ros_core.hpp"
 #include "ros_live_plots.hpp"
 #include "topic_discovery.hpp"
@@ -15,7 +17,8 @@ using ui::data_sidebar::DataSource;
 using ui::data_sidebar::PlotResult;
 using ui::data_sidebar::PlotTarget;
 
-RosTopicProvider::RosTopicProvider(RosCore& core, RosLivePlots& plots) : core_(core), plots_(plots)
+RosTopicProvider::RosTopicProvider(RosCore& core, RosLivePlots& plots, RosBagPlots* bag_plots)
+    : core_(core), plots_(plots), bag_plots_(bag_plots)
 {
     if (const TopicDiscovery* discovery = core_.discovery())
     {
@@ -136,6 +139,38 @@ void RosTopicProvider::list_sources(std::vector<DataSource>& out)
     }
 }
 
+PlotResult RosTopicProvider::plot_topic(const std::string& topic,
+                                        std::string        field,
+                                        const std::string& type_hint,
+                                        const PlotTarget&  target)
+{
+    if (field.empty())
+    {
+        // The topic's most useful numeric field (Imu: linear acceleration, ...).
+        std::string type = type_hint;
+        if (type.empty() && bag_plots_)
+            type = bag_plots_->topic_type(topic);
+        if (type.empty())
+            type = core_.topic_type(topic);
+        std::vector<PlotFieldCandidate> candidates;
+        MessageIntrospector*            intr = core_.introspector();
+        if (const auto schema = (intr && !type.empty()) ? intr->introspect(type) : nullptr)
+        {
+            for (const std::string& path : schema->numeric_paths())
+            {
+                const FieldDescriptor* fd = schema->find_field(path);
+                const bool             floating =
+                    fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64);
+                candidates.push_back({path, floating});
+            }
+        }
+        field = pick_default_plot_field(candidates);
+        if (field.empty())
+            return {false, "No numeric field to plot in " + topic};
+    }
+    return plot_topic_field(topic, field, target);
+}
+
 PlotResult RosTopicProvider::plot_topic_field(const std::string& topic,
                                               const std::string& field,
                                               const PlotTarget&  target)
@@ -143,6 +178,13 @@ PlotResult RosTopicProvider::plot_topic_field(const std::string& topic,
     if (!target.axes)
         return {false, "Open or create a figure first"};
     std::string error;
+    if (bag_plots_ && !bag_plots_->topic_type(topic).empty())
+    {
+        // The open bag has the topic: its recording, not live data.
+        if (!bag_plots_->plot(topic, field, *target.axes, error))
+            return {false, error};
+        return {true, "Plotting " + topic + "/" + field + " from the bag"};
+    }
     if (!plots_.plot(topic, field, *target.axes, error))
         return {false, error};
     return {true, "Plotting " + topic + "/" + field};

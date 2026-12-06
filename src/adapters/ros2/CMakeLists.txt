@@ -262,6 +262,7 @@ list(APPEND SPECTRA_ROS_CORE_SOURCES
     plugin/ros_topic_provider.cpp
     plugin/ros_plugin_bag.cpp
     plugin/ros_bag_log_reader.cpp
+    plugin/ros_bag_plots.cpp
 )
 set(SPECTRA_ROS_SHELL_SOURCES
     ros_plot_manager.cpp

@@ -5,9 +5,8 @@
 #include <cstdlib>
 #include <string_view>
 
-#include "default_plot_field.hpp"
-#include "message_introspector.hpp"
 #include "plugin_guard.hpp"
+#include "ros_bag_plots.hpp"
 #include "ros_plugin.hpp"
 #include "ros_topic_provider.hpp"
 #include "ui/commands/command_registry.hpp"
@@ -116,12 +115,14 @@ void draw_guarded(PluginErrors& errors, const char* where, Fn&& fn)
 
 RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(plugin), host_(host)
 {
-    plots_  = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
+    plots_ = std::make_unique<RosLivePlots>(plugin_.core(), plugin_.origin_ns());
+    if (RosPluginBag* bag = plugin_.bag())
+        bag_plots_ = std::make_unique<RosBagPlots>(plugin_.core(), *bag);
     panels_ = std::make_unique<RosPanels>(plugin_.core(), *this);
     try
     {
         provider_ = static_cast<RosTopicProvider*>(host_.data_sidebar().add_provider(
-            std::make_unique<RosTopicProvider>(plugin_.core(), *plots_)));
+            std::make_unique<RosTopicProvider>(plugin_.core(), *plots_, bag_plots_.get())));
         if (RosPluginBag* bag = plugin_.bag())
             bag->add_window(*panels_);
         register_panels();
@@ -147,7 +148,10 @@ RosPluginWindow::RosPluginWindow(RosPlugin& plugin, WindowHost& host) : plugin_(
                         {
                             FieldDragPayload payload;
                             if (FieldDragDrop::parse_payload_bytes(data, size, payload))
-                                plot_topic(payload.topic_name, payload.field_path, axes);
+                                plot_topic(payload.topic_name,
+                                           payload.field_path,
+                                           payload.type_name,
+                                           axes);
                         });
             });
     }
@@ -168,6 +172,7 @@ RosPluginWindow::~RosPluginWindow()
     // Subscriptions and listeners go while the executor still runs.
     guarded(errors, "ROS detach window", [&] { panels_->stop(); });
     guarded(errors, "ROS detach window", [&] { panels_.reset(); });
+    guarded(errors, "ROS detach window", [&] { bag_plots_.reset(); });
     guarded(errors, "ROS detach window", [&] { plots_.reset(); });
 }
 
@@ -387,7 +392,14 @@ bool RosPluginWindow::background_tick()
 
     const std::vector<Figure*> shown = host_.shown_figures();
     const std::vector<Figure*> all   = all_figures();
-    const bool                 fed   = plots_->tick(shown, all);
+    bool                       fed   = plots_->tick(shown, all);
+    if (bag_plots_)
+    {
+        std::string error;
+        fed = bag_plots_->tick(all, &error) || fed;
+        if (!error.empty())
+            set_status(error, true);
+    }
 
     // What this frame showed, for the next process tick.
     scene_on_screen_ = panel_visible(kSceneId) && panels_->scene_canvas_valid();
@@ -415,36 +427,16 @@ std::vector<Figure*> RosPluginWindow::all_figures()
     return out;
 }
 
-void RosPluginWindow::plot_topic(const std::string& topic, std::string field, Axes* axes)
+void RosPluginWindow::plot_topic(const std::string& topic,
+                                 const std::string& field,
+                                 const std::string& type_hint,
+                                 Axes*              axes)
 {
-    if (field.empty())
-    {
-        // The topic's most useful numeric field (Imu: linear acceleration, ...).
-        std::vector<PlotFieldCandidate> candidates;
-        const std::string               type = plugin_.core().topic_type(topic);
-        MessageIntrospector*            intr = plugin_.core().introspector();
-        if (const auto schema = (intr && !type.empty()) ? intr->introspect(type) : nullptr)
-        {
-            for (const std::string& path : schema->numeric_paths())
-            {
-                const FieldDescriptor* fd = schema->find_field(path);
-                const bool             floating =
-                    fd && (fd->type == FieldType::Float32 || fd->type == FieldType::Float64);
-                candidates.push_back({path, floating});
-            }
-        }
-        field = pick_default_plot_field(candidates);
-        if (field.empty())
-        {
-            set_status("No numeric field to plot in " + topic, true);
-            return;
-        }
-    }
     ui::data_sidebar::PlotTarget target = host_.data_sidebar().current_target();
     if (axes)
         target.axes = axes;
     const ui::data_sidebar::PlotResult res =
-        provider_ ? provider_->plot_topic_field(topic, field, target)
+        provider_ ? provider_->plot_topic(topic, field, type_hint, target)
                   : ui::data_sidebar::PlotResult{false, "ROS is not running"};
     set_status(res.message, !res.ok);
 }
@@ -479,28 +471,28 @@ void RosPluginWindow::request_select_topic(const std::string& topic, const std::
     panels_->show_topic(topic, type);
 }
 
-void RosPluginWindow::request_plot(const std::string& topic_field, const std::string&)
+void RosPluginWindow::request_plot(const std::string& topic_field, const std::string& type_hint)
 {
     // "topic" or "topic:field".
     const size_t colon = topic_field.find(':');
     if (colon == std::string::npos)
-        plot_topic(topic_field, {}, nullptr);
+        plot_topic(topic_field, {}, type_hint, nullptr);
     else
-        plot_topic(topic_field.substr(0, colon), topic_field.substr(colon + 1), nullptr);
+        plot_topic(topic_field.substr(0, colon), topic_field.substr(colon + 1), type_hint, nullptr);
 }
 
 void RosPluginWindow::request_plot_field(const std::string& topic,
                                          const std::string& field,
-                                         const std::string&)
+                                         const std::string& type)
 {
-    plot_topic(topic, field, nullptr);
+    plot_topic(topic, field, type, nullptr);
 }
 
 void RosPluginWindow::request_plot_drop(const FieldDragPayload& payload, PlotTarget)
 {
     // Every target lands in the Data sidebar's: the main app has no "new
     // window" or "new subplot" for one live series.
-    plot_topic(payload.topic_name, payload.field_path, nullptr);
+    plot_topic(payload.topic_name, payload.field_path, payload.type_name, nullptr);
 }
 
 void RosPluginWindow::request_show_panel(const char* id)

@@ -25,6 +25,7 @@ class WindowHost;
 namespace spectra::adapters::ros2
 {
 
+class RosBagPlots;
 class RosPlugin;
 class RosTopicProvider;
 
@@ -81,15 +82,21 @@ class RosPluginWindow final : public RosPanelActions
     // ROS > Open Bag (a file) or Open Bag Folder: the native dialog, then the
     // app's open path.  A status line instead while dialogs are off.
     void open_bag_dialog(bool folder);
-    // Plots `field` of `topic` (its default field when empty) into `axes`, or
-    // the Data sidebar's target when null; the outcome goes to the status line.
-    void plot_topic(const std::string& topic, std::string field, Axes* axes);
+    // Plots `field` of `topic` (its default field when empty; `type_hint` may
+    // name the topic's type) into `axes`, or the Data sidebar's target when
+    // null: from the open bag when it has the topic, else live.  The outcome
+    // goes to the status line.
+    void plot_topic(const std::string& topic,
+                    const std::string& field,
+                    const std::string& type_hint,
+                    Axes*              axes);
     // The window's figures: on screen, and all of them.
     std::vector<Figure*> all_figures();
 
     RosPlugin&                    plugin_;
     WindowHost&                   host_;
     std::unique_ptr<RosLivePlots> plots_;
+    std::unique_ptr<RosBagPlots>  bag_plots_;   // null without bag support
     std::unique_ptr<RosPanels>    panels_;
     RosTopicProvider*             provider_{nullptr};   // owned by the Data sidebar
     std::vector<std::string>      panel_ids_;

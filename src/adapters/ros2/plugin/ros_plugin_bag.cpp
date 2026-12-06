@@ -75,6 +75,7 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
         return false;
     }
     path_ = path;
+    ++generation_;
 
     // The TF tree shows the bag's frames, not the live graph's.
     core_.tf().stop();
@@ -84,6 +85,19 @@ bool RosPluginBag::open(const std::string& path, std::string& error)
     for (RosPanels* panels : windows_)
         show_in(*panels);
     return true;
+}
+
+std::string RosPluginBag::topic_type(const std::string& topic) const
+{
+    const BagPlayer* player = core_.bag_player();
+    if (!player || !player->is_open())
+        return {};
+    for (const BagTopicInfo& info : player->metadata().topics)
+    {
+        if (info.name == topic)
+            return info.type;
+    }
+    return {};
 }
 
 void RosPluginBag::show_in(RosPanels& panels)
@@ -102,6 +116,7 @@ void RosPluginBag::close()
     player->stop();
     player->close();
     path_.clear();
+    ++generation_;
 
     for (RosPanels* panels : windows_)
     {

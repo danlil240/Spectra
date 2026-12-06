@@ -10,6 +10,7 @@
 //
 // Threading: app thread (the player's callbacks run on it, from advance()).
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,11 @@ class RosPluginBag
     void               close();
     bool               is_open() const;
     const std::string& path() const { return path_; }
+    // The type of `topic` in the open bag; empty when none is open or it
+    // does not have the topic.
+    std::string topic_type(const std::string& topic) const;
+    // Changes whenever a bag is opened or closed.
+    uint64_t generation() const { return generation_; }
 
     // Once per process tick: the player's step, and the playhead to the panels.
     void advance(double dt);
@@ -54,6 +60,7 @@ class RosPluginBag
     RosCore&                core_;
     std::vector<RosPanels*> windows_;
     std::string             path_;
+    uint64_t                generation_ = 0;
 };
 
 // The storage file of a bag folder (its first .db3 or .mcap); empty when none.

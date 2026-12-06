@@ -9,6 +9,9 @@
 // A topic's state is the live plots' (Stopped / Running / Faulted); starting
 // it from the sidebar subscribes without plotting.
 //
+// While a bag is open, a topic the bag has is plotted from the recording
+// (RosBagPlots), every other topic live.
+//
 // Threading: app thread.
 
 #include <cstdint>
@@ -22,14 +25,15 @@
 namespace spectra::adapters::ros2
 {
 
+class RosBagPlots;
 class RosCore;
 class RosLivePlots;
 
 class RosTopicProvider final : public ui::data_sidebar::DataProvider
 {
    public:
-    // Both must outlive the provider.
-    RosTopicProvider(RosCore& core, RosLivePlots& plots);
+    // All must outlive the provider; `bag_plots` may be null (live only).
+    RosTopicProvider(RosCore& core, RosLivePlots& plots, RosBagPlots* bag_plots = nullptr);
     ~RosTopicProvider() override;
 
     std::string_view id() const override { return "ros_topics"; }
@@ -42,6 +46,15 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
                                             const ui::data_sidebar::PlotTarget& target) override;
     bool                         set_source_running(uint64_t source_key, bool run) override;
     std::string                  empty_hint() const override { return "No ROS 2 topics seen yet"; }
+
+    // Plots `field` of `topic` into target.axes, or the topic's most useful
+    // numeric field when `field` is empty (its type: `type_hint`, else the
+    // open bag's, else the live graph's).  The status line's text in the
+    // result.
+    ui::data_sidebar::PlotResult plot_topic(const std::string&                  topic,
+                                            std::string                         field,
+                                            const std::string&                  type_hint,
+                                            const ui::data_sidebar::PlotTarget& target);
 
     // Plots `field` of `topic` into target.axes (the status line's text in
     // the result).
@@ -69,6 +82,7 @@ class RosTopicProvider final : public ui::data_sidebar::DataProvider
 
     RosCore&                     core_;
     RosLivePlots&                plots_;
+    RosBagPlots*                 bag_plots_ = nullptr;
     std::map<std::string, Topic> topics_;
     uint64_t                     listener_ = 0;
 };

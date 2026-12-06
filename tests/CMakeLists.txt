@@ -2255,6 +2255,23 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_ros_bag_log_reader COMMAND unit_test_ros_bag_log_reader)
         set_tests_properties(unit_test_ros_bag_log_reader PROPERTIES LABELS "ros2")
+
+        # ROS fields plotted from the open bag in the main app.
+        add_executable(unit_test_ros_bag_plots
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_plots.cpp
+        )
+        target_link_libraries(unit_test_ros_bag_plots PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_ros_bag_plots PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_bag_plots PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_bag_plots COMMAND unit_test_ros_bag_plots)
+        set_tests_properties(unit_test_ros_bag_plots PROPERTIES LABELS "ros2")
     endif()
 
     # BagPlayer tests (D2) — state machine / logic tests run without SPECTRA_ROS2_BAG;

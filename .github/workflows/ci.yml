@@ -804,7 +804,9 @@ jobs:
         run: |
           . /opt/ros/${{ matrix.ros_distro }}/setup.sh
           # Serial: ROS2 test binaries share one DDS domain; parallel ctest races discovery.
-          ctest --test-dir build -L ros2 -LE gpu --output-on-failure -j1
+          # A test that hangs is stopped after 5 minutes and named, instead of
+          # running into the job's limit without saying which one.
+          ctest --test-dir build -L ros2 -LE gpu --output-on-failure -j1 --timeout 300
 
       - name: Headless bag CSV export (Phase B9)
         run: |

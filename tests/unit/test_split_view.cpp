@@ -687,3 +687,112 @@ TEST(SplitViewEdgeCases, ConstFindByFigure)
     const SplitPane* found = croot.find_by_figure(1);
     EXPECT_NE(found, nullptr);
 }
+
+TEST(SplitPaneTabs, ReorderAndInsertAt)
+{
+    SplitPane pane(10);
+    pane.add_figure(20);
+    pane.add_figure(30);
+    ASSERT_EQ(pane.figure_indices().size(), 3u);
+
+    // Move 30 to front
+    pane.reorder_figure(30, 0);
+    EXPECT_EQ(pane.figure_indices()[0], 30u);
+    EXPECT_EQ(pane.figure_indices()[1], 10u);
+    EXPECT_EQ(pane.figure_indices()[2], 20u);
+    EXPECT_EQ(pane.figure_index(), 30u);
+
+    // Insert 40 at index 1
+    pane.insert_figure_at(40, 1);
+    ASSERT_EQ(pane.figure_indices().size(), 4u);
+    EXPECT_EQ(pane.figure_indices()[1], 40u);
+    EXPECT_EQ(pane.figure_index(), 40u);
+}
+
+TEST(SplitPaneSerialization, MultiTabRoundTrip)
+{
+    SplitPane root(10);
+    root.add_figure(11);
+    root.add_figure(12);
+    root.set_active_local_index(1);
+    SplitPane* right = root.split(SplitDirection::Horizontal, 20, 0.4f);
+    ASSERT_NE(right, nullptr);
+    right->add_figure(21);
+    right->set_active_local_index(0);
+
+    std::string data     = root.serialize();
+    auto        restored = SplitPane::deserialize(data);
+    ASSERT_NE(restored, nullptr);
+    ASSERT_TRUE(restored->is_split());
+    ASSERT_NE(restored->first(), nullptr);
+    ASSERT_NE(restored->second(), nullptr);
+    EXPECT_EQ(restored->first()->figure_indices(), (std::vector<FigureId>{10, 11, 12}));
+    EXPECT_EQ(restored->first()->active_local_index(), 1u);
+    EXPECT_EQ(restored->second()->figure_indices(), (std::vector<FigureId>{20, 21}));
+    EXPECT_EQ(restored->second()->active_local_index(), 0u);
+}
+
+TEST(SplitViewManagerTabs, ClosePaneMigratesTabsToSibling)
+{
+    SplitViewManager mgr;
+    mgr.root()->add_figure(10);
+    SplitPane* right = mgr.split_active(SplitDirection::Horizontal, 20, 0.5f);
+    ASSERT_NE(right, nullptr);
+    right->add_figure(21);
+    right->add_figure(22);
+
+    // Closing the right pane should migrate its tabs (20, 21, 22) into the sibling
+    // instead of orphaning them.
+    EXPECT_TRUE(mgr.close_pane(20));
+    EXPECT_FALSE(mgr.is_split());
+    ASSERT_NE(mgr.root(), nullptr);
+    EXPECT_TRUE(mgr.root()->has_figure(0));
+    EXPECT_TRUE(mgr.root()->has_figure(10));
+    EXPECT_TRUE(mgr.root()->has_figure(20));
+    EXPECT_TRUE(mgr.root()->has_figure(21));
+    EXPECT_TRUE(mgr.root()->has_figure(22));
+}
+
+TEST(SplitViewManagerTabs, SetActiveFigureSurfacesBackgroundTab)
+{
+    SplitViewManager mgr;
+    mgr.root()->add_figure(10);
+    mgr.root()->add_figure(20);
+    EXPECT_EQ(mgr.root()->figure_index(), 20u);
+
+    mgr.set_active_figure_index(10);
+    EXPECT_EQ(mgr.active_figure_index(), 10u);
+    EXPECT_EQ(mgr.root()->figure_index(), 10u);
+}
+
+TEST(SplitViewManagerTabs, FocusAdjacentPaneCyclesLeaves)
+{
+    SplitViewManager mgr;
+    mgr.split_active(SplitDirection::Horizontal, 1, 0.5f);
+    mgr.set_active_figure_index(0);
+
+    EXPECT_TRUE(mgr.focus_adjacent_pane(+1));
+    EXPECT_EQ(mgr.active_figure_index(), 1u);
+
+    EXPECT_TRUE(mgr.focus_adjacent_pane(+1));
+    EXPECT_EQ(mgr.active_figure_index(), 0u);
+
+    EXPECT_TRUE(mgr.focus_adjacent_pane(-1));
+    EXPECT_EQ(mgr.active_figure_index(), 1u);
+}
+
+TEST(SplitViewManagerSplitter, NarrowViewportDragDoesNotInvertBounds)
+{
+    SplitViewManager mgr;
+    mgr.split_active(SplitDirection::Horizontal, 1, 0.5f);
+    // Narrower than 2 * MIN_PANE_SIZE (200px) — previously caused std::clamp UB.
+    mgr.update_layout(Rect{0.0f, 0.0f, 120.0f, 300.0f});
+
+    auto* splitter = mgr.splitter_at_point(60.0f, 150.0f);
+    ASSERT_NE(splitter, nullptr);
+    mgr.begin_splitter_drag(splitter, 60.0f);
+    mgr.update_splitter_drag(10.0f);
+    EXPECT_GE(splitter->split_ratio(), SplitPane::MIN_RATIO);
+    EXPECT_LE(splitter->split_ratio(), SplitPane::MAX_RATIO);
+    mgr.end_splitter_drag();
+}

@@ -370,6 +370,13 @@ void DockSystem::activate_pane_at(float x, float y)
 
 bool DockSystem::move_figure_to_pane(FigureId figure_index, SplitPane::PaneId target_pane_id)
 {
+    return move_figure_to_pane_at(figure_index, target_pane_id, SIZE_MAX);
+}
+
+bool DockSystem::move_figure_to_pane_at(FigureId          figure_index,
+                                        SplitPane::PaneId target_pane_id,
+                                        size_t            insert_idx)
+{
     auto* root = split_view_.root();
     if (!root)
         return false;
@@ -389,14 +396,29 @@ bool DockSystem::move_figure_to_pane(FigureId figure_index, SplitPane::PaneId ta
             break;
         }
     }
-    if (!source || source == target)
+    if (!source)
         return false;
+
+    if (source == target)
+    {
+        if (insert_idx == SIZE_MAX)
+            return false;
+        if (!target->reorder_figure(figure_index, insert_idx))
+            return false;
+        split_view_.set_active_figure_index(figure_index);
+        if (on_layout_changed_)
+            on_layout_changed_();
+        return true;
+    }
 
     // Remove from source
     source->remove_figure(figure_index);
 
-    // Add to target
-    target->add_figure(figure_index);
+    // Add to target at the requested slot
+    if (insert_idx == SIZE_MAX)
+        target->add_figure(figure_index);
+    else
+        target->insert_figure_at(figure_index, insert_idx);
 
     // If source is now empty, collapse it (unsplit its parent, keeping sibling)
     if (source->figure_count() == 0 && source->parent())
@@ -410,6 +432,11 @@ bool DockSystem::move_figure_to_pane(FigureId figure_index, SplitPane::PaneId ta
     if (on_layout_changed_)
         on_layout_changed_();
     return true;
+}
+
+bool DockSystem::focus_adjacent_pane(int delta)
+{
+    return split_view_.focus_adjacent_pane(delta);
 }
 
 void DockSystem::activate_local_tab(SplitPane::PaneId pane_id, size_t local_index)
@@ -467,24 +494,26 @@ DropTarget DockSystem::compute_drop_target(float x, float y) const
     float rel_x = x - b.x;
     float rel_y = y - b.y;
 
-    DropZone zone = DropZone::Center;
-
-    if (rel_x < edge_w)
+    // Pick whichever edge is closest (normalized by its zone depth) so corners
+    // do not unconditionally bias Left/Right over Top/Bottom.
+    DropZone zone      = DropZone::Center;
+    float    best_norm = 1.0f;
+    auto     try_edge  = [&](float dist, float depth, DropZone z)
     {
-        zone = DropZone::Left;
-    }
-    else if (rel_x > b.w - edge_w)
-    {
-        zone = DropZone::Right;
-    }
-    else if (rel_y < edge_h)
-    {
-        zone = DropZone::Top;
-    }
-    else if (rel_y > b.h - edge_h)
-    {
-        zone = DropZone::Bottom;
-    }
+        if (depth > 0.0f && dist < depth)
+        {
+            float norm = dist / depth;
+            if (norm < best_norm)
+            {
+                best_norm = norm;
+                zone      = z;
+            }
+        }
+    };
+    try_edge(rel_x, edge_w, DropZone::Left);
+    try_edge(b.w - rel_x, edge_w, DropZone::Right);
+    try_edge(rel_y, edge_h, DropZone::Top);
+    try_edge(b.h - rel_y, edge_h, DropZone::Bottom);
 
     DropTarget target;
     target.zone           = zone;

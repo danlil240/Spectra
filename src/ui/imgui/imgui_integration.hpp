@@ -192,10 +192,10 @@ class ImGuiIntegration
     // Used by the event-driven render loop to avoid sleeping through UI animations.
     bool has_active_chrome_animations() const;
 
-    bool wants_capture_mouse() const;
-    bool wants_capture_keyboard() const;
-    bool is_tab_interacting() const { return pane_tab_hovered_ || pane_tab_drag_.dragging; }
-    bool is_menu_open() const { return !open_menu_label_.empty(); }
+    bool               wants_capture_mouse() const;
+    bool               wants_capture_keyboard() const;
+    bool               is_tab_interacting() const;
+    bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
     // Screen rect of a command-bar menu button as drawn last frame (automation
     // uses it to point at and click a menu).  Returns false when not drawn.
@@ -486,6 +486,14 @@ class ImGuiIntegration
 
     void set_pane_tab_duplicate_cb(PaneTabCallback cb) { pane_tab_duplicate_cb_ = std::move(cb); }
     void set_pane_tab_close_cb(PaneTabCallback cb) { pane_tab_close_cb_ = std::move(cb); }
+    void set_pane_tab_close_others_cb(PaneTabCallback cb)
+    {
+        pane_tab_close_others_cb_ = std::move(cb);
+    }
+    void set_pane_tab_close_right_cb(PaneTabCallback cb)
+    {
+        pane_tab_close_right_cb_ = std::move(cb);
+    }
     const PaneTabCallback& pane_tab_close_cb() const { return pane_tab_close_cb_; }
     void                   set_pane_tab_split_right_cb(PaneTabCallback cb)
     {
@@ -999,6 +1007,8 @@ class ImGuiIntegration
     // Pane tab context menu callbacks
     PaneTabCallback       pane_tab_duplicate_cb_;
     PaneTabCallback       pane_tab_close_cb_;
+    PaneTabCallback       pane_tab_close_others_cb_;
+    PaneTabCallback       pane_tab_close_right_cb_;
     PaneTabCallback       pane_tab_split_right_cb_;
     PaneTabCallback       pane_tab_split_down_cb_;
     PaneTabDetachCallback pane_tab_detach_cb_;
@@ -1051,6 +1061,8 @@ class ImGuiIntegration
         float    drag_start_y         = 0.0f;
         bool     cross_pane           = false;   // Dragged outside source pane header
         bool dock_dragging = false;   // Dragged far enough vertically → dock system handles split
+        uint32_t hover_pane_id    = 0;          // Target pane for header drop/reorder
+        size_t   hover_insert_idx = SIZE_MAX;   // 0-based insertion slot in hover_pane_id
 
         // Tearoff preview card animation
         float preview_scale   = 0.0f;   // 0→1 animated scale of the preview card

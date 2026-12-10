@@ -445,10 +445,11 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
                                        1.5f);
                     }
 
-                    // Handle close click
+                    // Handle close click — route through WindowManager::request_close
+                    // so process_pending_closes() destroys the OS window cleanly.
                     if (close_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
-                        wctx->should_close = true;
+                        window_mgr->request_close(wctx->id);
                     }
 
                     // ── Title bar drag to move ──
@@ -1023,15 +1024,26 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         // as OS cursor-pos / scroll / button events — checking io.MouseDelta or
         // io.MouseDown here would re-mark dirty every rendered frame and cause
         // a 100% CPU spin loop while the mouse is moving.
-        ImGuiIO& io = ImGui::GetIO();
+        // Aggregate across ALL open windows so an active text input or drag in
+        // window 1 isn't masked when window 2 happens to be last in the loop.
+        ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
+        for (auto* wctx : window_mgr->windows())
+        {
+            if (!wctx || wctx->should_close || !wctx->imgui_context)
+                continue;
+            ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
+            ImGuiIO& io = ImGui::GetIO();
 
-        // Active ImGui widget sustained across frames (slider drag, text input).
-        if (ImGui::IsAnyItemActive() || io.WantTextInput)
-            redraw_tracker_.mark_dirty("imgui_active");
+            // Active ImGui widget sustained across frames (slider drag, text input).
+            if (ImGui::IsAnyItemActive() || io.WantTextInput)
+                redraw_tracker_.mark_dirty("imgui_active");
 
-        // Queued keyboard characters (typing in the command bar, etc.).
-        if (io.InputQueueCharacters.Size > 0)
-            redraw_tracker_.mark_dirty("keyboard");
+            // Queued keyboard characters (typing in the command bar, etc.).
+            if (io.InputQueueCharacters.Size > 0)
+                redraw_tracker_.mark_dirty("keyboard");
+        }
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
 
         SPECTRA_PROFILE_BEGIN(profiler_, "poll_events");
         const bool keep_animating = has_any_animation || has_ui_chrome_animation;
@@ -1047,19 +1059,16 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
         }
         else if (keep_animating && redraw_tracker_.is_idle())
         {
-            // Poll so Win32 WM_ENTERSIZEMOVE keeps delivering refresh events,
-            // then sleep until the next animation tick (avoids a busy spin).
-            window_mgr->poll_events();
+            // Wait with timeout so OS mouse/keyboard events wake immediately
+            // instead of blocking inside sleep_for() for up to 100 ms.
             const double wait_s = vsync_mode ? animation_tick_gate_.wait_timeout_seconds(
                                                    AnimationTickGate::Clock::now(),
                                                    0.1)
                                              : 0.0;
             if (wait_s > 0.0)
-            {
-                std::this_thread::sleep_for(
-                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                        std::chrono::duration<double>(wait_s)));
-            }
+                window_mgr->wait_events_timeout(wait_s);
+            else
+                window_mgr->poll_events();
         }
         else
         {

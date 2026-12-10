@@ -69,6 +69,8 @@ class SplitPane
     size_t                       active_local_index() const { return active_local_; }
     void                         set_active_local_index(size_t local_idx);
     void                         add_figure(FigureId fig_id);
+    void                         insert_figure_at(FigureId fig_id, size_t insert_idx);
+    bool                         reorder_figure(FigureId fig_id, size_t target_idx);
     void                         remove_figure(FigureId fig_id);
     bool                         has_figure(FigureId fig_id) const;
     size_t                       figure_count() const { return figure_indices_.size(); }
@@ -189,6 +191,7 @@ class SplitViewManager
 
     FigureId         active_figure_index() const;
     void             set_active_figure_index(FigureId idx);
+    bool             focus_adjacent_pane(int delta);
     SplitPane*       active_pane();
     const SplitPane* active_pane() const;
 

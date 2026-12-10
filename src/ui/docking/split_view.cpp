@@ -44,6 +44,42 @@ void SplitPane::add_figure(FigureId fig_idx)
     }
 }
 
+void SplitPane::insert_figure_at(FigureId fig_id, size_t insert_idx)
+{
+    if (!is_leaf())
+        return;
+    for (size_t i = 0; i < figure_indices_.size(); ++i)
+    {
+        if (figure_indices_[i] == fig_id)
+        {
+            reorder_figure(fig_id, insert_idx);
+            return;
+        }
+    }
+    size_t pos = std::min(insert_idx, figure_indices_.size());
+    figure_indices_.insert(figure_indices_.begin() + static_cast<std::ptrdiff_t>(pos), fig_id);
+    set_active_local_index(pos);
+}
+
+bool SplitPane::reorder_figure(FigureId fig_id, size_t target_idx)
+{
+    if (!is_leaf() || figure_indices_.size() < 2)
+        return false;
+    auto it = std::find(figure_indices_.begin(), figure_indices_.end(), fig_id);
+    if (it == figure_indices_.end())
+        return false;
+    size_t old_idx = static_cast<size_t>(it - figure_indices_.begin());
+    size_t clamped = std::min(target_idx, figure_indices_.size() - 1);
+    if (old_idx == clamped)
+        return false;
+    figure_indices_.erase(it);
+    if (clamped > figure_indices_.size())
+        clamped = figure_indices_.size();
+    figure_indices_.insert(figure_indices_.begin() + static_cast<std::ptrdiff_t>(clamped), fig_id);
+    set_active_local_index(clamped);
+    return true;
+}
+
 void SplitPane::remove_figure(FigureId fig_idx)
 {
     auto it = std::find(figure_indices_.begin(), figure_indices_.end(), fig_idx);
@@ -209,7 +245,13 @@ void SplitPane::compute_layout(const Rect& bounds)
     if (split_direction_ == SplitDirection::Horizontal)
     {
         // Left | Right
-        float split_x  = bounds_.x + bounds_.w * split_ratio_;
+        float split_x = bounds_.x + bounds_.w * split_ratio_;
+        if (bounds_.w >= 2.0f * MIN_PANE_SIZE + SPLITTER_WIDTH)
+        {
+            const float min_x = bounds_.x + MIN_PANE_SIZE + half_splitter;
+            const float max_x = bounds_.x + bounds_.w - MIN_PANE_SIZE - half_splitter;
+            split_x           = std::clamp(split_x, min_x, max_x);
+        }
         float first_w  = split_x - bounds_.x - half_splitter;
         float second_x = split_x + half_splitter;
         float second_w = bounds_.x + bounds_.w - second_x;
@@ -229,7 +271,13 @@ void SplitPane::compute_layout(const Rect& bounds)
     else
     {
         // Top / Bottom
-        float split_y  = bounds_.y + bounds_.h * split_ratio_;
+        float split_y = bounds_.y + bounds_.h * split_ratio_;
+        if (bounds_.h >= 2.0f * MIN_PANE_SIZE + SPLITTER_WIDTH)
+        {
+            const float min_y = bounds_.y + MIN_PANE_SIZE + half_splitter;
+            const float max_y = bounds_.y + bounds_.h - MIN_PANE_SIZE - half_splitter;
+            split_y           = std::clamp(split_y, min_y, max_y);
+        }
         float first_h  = split_y - bounds_.y - half_splitter;
         float second_y = split_y + half_splitter;
         float second_h = bounds_.y + bounds_.h - second_y;
@@ -404,6 +452,17 @@ std::string SplitPane::serialize() const
     if (is_leaf())
     {
         ss << ",\"figure\":" << figure_index_;
+        if (!figure_indices_.empty())
+        {
+            ss << ",\"figures\":[";
+            for (size_t i = 0; i < figure_indices_.size(); ++i)
+            {
+                if (i > 0)
+                    ss << ",";
+                ss << figure_indices_[i];
+            }
+            ss << "],\"active_local\":" << active_local_;
+        }
     }
     else
     {
@@ -463,6 +522,24 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
             return "";
         }
 
+        if (data[pos] == '[')
+        {
+            int    depth = 0;
+            size_t start = pos;
+            for (size_t i = pos; i < data.size(); ++i)
+            {
+                if (data[i] == '[')
+                    ++depth;
+                else if (data[i] == ']')
+                {
+                    --depth;
+                    if (depth == 0)
+                        return data.substr(start, i - start + 1);
+                }
+            }
+            return "";
+        }
+
         // Number or bool
         auto end = data.find_first_of(",}", pos);
         if (end == std::string::npos)
@@ -480,7 +557,33 @@ std::unique_ptr<SplitPane> SplitPane::deserialize(const std::string& data)
         {
             fig_idx = static_cast<FigureId>(std::stoul(fig_str));
         }
-        return std::make_unique<SplitPane>(fig_idx);
+        auto        pane     = std::make_unique<SplitPane>(fig_idx);
+        std::string figs_str = find_value("figures");
+        if (figs_str.size() >= 2 && figs_str.front() == '[' && figs_str.back() == ']')
+        {
+            std::vector<FigureId> parsed_figs;
+            std::istringstream    iss(figs_str.substr(1, figs_str.size() - 2));
+            std::string           item;
+            while (std::getline(iss, item, ','))
+            {
+                if (!item.empty())
+                    parsed_figs.push_back(static_cast<FigureId>(std::stoul(item)));
+            }
+            if (!parsed_figs.empty())
+            {
+                pane = std::make_unique<SplitPane>(parsed_figs[0]);
+                for (size_t i = 1; i < parsed_figs.size(); ++i)
+                    pane->add_figure(parsed_figs[i]);
+                std::string active_str = find_value("active_local");
+                if (!active_str.empty())
+                {
+                    size_t active_idx = static_cast<size_t>(std::stoul(active_str));
+                    if (active_idx < pane->figure_count())
+                        pane->set_active_local_index(active_idx);
+                }
+            }
+        }
+        return pane;
     }
 
     // Internal node
@@ -582,22 +685,34 @@ bool SplitViewManager::close_pane(FigureId figure_index)
     // Determine which child to keep
     bool keep_first = (parent->second() == pane);
 
-    // Get the figure index of the kept pane (for active pane update)
+    // Migrate all figures from the closed pane into the kept sibling's first leaf
+    // so tabs are never silently orphaned in 3+ pane layouts.
     SplitPane* kept        = keep_first ? parent->first() : parent->second();
+    SplitPane* kept_leaf   = nullptr;
     FigureId   kept_figure = INVALID_FIGURE_ID;
     if (kept && kept->is_leaf())
     {
+        kept_leaf   = kept;
         kept_figure = kept->figure_index();
     }
     else if (kept)
     {
-        // Kept is an internal node — find its first leaf
         std::vector<SplitPane*> leaves;
         kept->collect_leaves(leaves);
         if (!leaves.empty())
         {
-            kept_figure = leaves[0]->figure_index();
+            kept_leaf   = leaves[0];
+            kept_figure = kept_leaf->figure_index();
         }
+    }
+    if (kept_leaf)
+    {
+        const size_t preserved_local = kept_leaf->active_local_index();
+        for (FigureId fid : pane->figure_indices())
+            kept_leaf->add_figure(fid);
+        if (preserved_local < kept_leaf->figure_count())
+            kept_leaf->set_active_local_index(preserved_local);
+        kept_figure = kept_leaf->figure_index();
     }
 
     if (on_unsplit_)
@@ -635,12 +750,58 @@ FigureId SplitViewManager::active_figure_index() const
 void SplitViewManager::set_active_figure_index(FigureId idx)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (root_)
+    {
+        if (auto* pane = root_->find_by_figure(idx))
+        {
+            const auto& figs = pane->figure_indices();
+            for (size_t i = 0; i < figs.size(); ++i)
+            {
+                if (figs[i] == idx)
+                {
+                    pane->set_active_local_index(i);
+                    break;
+                }
+            }
+        }
+    }
     if (idx != active_figure_index_)
     {
         active_figure_index_ = idx;
         if (on_active_changed_)
             on_active_changed_(idx);
     }
+}
+
+bool SplitViewManager::focus_adjacent_pane(int delta)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!root_ || root_->is_leaf())
+        return false;
+    std::vector<SplitPane*> leaves;
+    root_->collect_leaves(leaves);
+    if (leaves.size() < 2)
+        return false;
+    size_t cur = 0;
+    for (size_t i = 0; i < leaves.size(); ++i)
+    {
+        if (leaves[i]->has_figure(active_figure_index_))
+        {
+            cur = i;
+            break;
+        }
+    }
+    const int n    = static_cast<int>(leaves.size());
+    int       next = (static_cast<int>(cur) + delta) % n;
+    if (next < 0)
+        next += n;
+    const FigureId next_fig = leaves[static_cast<size_t>(next)]->figure_index();
+    if (next_fig == active_figure_index_)
+        return false;
+    active_figure_index_ = next_fig;
+    if (on_active_changed_)
+        on_active_changed_(active_figure_index_);
+    return true;
 }
 
 SplitPane* SplitViewManager::active_pane()
@@ -728,7 +889,18 @@ SplitPane* SplitViewManager::find_splitter_recursive(SplitPane* node, float x, f
     if (!node || node->is_leaf())
         return nullptr;
 
-    Rect sr = node->splitter_rect();
+    Rect            sr  = node->splitter_rect();
+    constexpr float pad = 3.0f;   // 12 px hit slop around the 6 px visual bar
+    if (node->split_direction() == SplitDirection::Horizontal)
+    {
+        sr.x -= pad;
+        sr.w += pad * 2.0f;
+    }
+    else
+    {
+        sr.y -= pad;
+        sr.h += pad * 2.0f;
+    }
     if (x >= sr.x && x < sr.x + sr.w && y >= sr.y && y < sr.y + sr.h)
     {
         return node;
@@ -775,12 +947,12 @@ void SplitViewManager::update_splitter_drag(float mouse_pos)
     float delta_ratio = delta / total_size;
     float new_ratio   = drag_start_ratio_ + delta_ratio;
 
-    // Enforce minimum pane sizes
+    // Enforce minimum pane sizes (guard lo > hi on narrow <200 px splits)
     float min_ratio = SplitPane::MIN_PANE_SIZE / total_size;
     float max_ratio = 1.0f - min_ratio;
-    new_ratio       = std::clamp(new_ratio,
-                           std::max(SplitPane::MIN_RATIO, min_ratio),
-                           std::min(SplitPane::MAX_RATIO, max_ratio));
+    float lo        = std::max(SplitPane::MIN_RATIO, min_ratio);
+    float hi        = std::min(SplitPane::MAX_RATIO, max_ratio);
+    new_ratio       = (lo > hi) ? 0.5f : std::clamp(new_ratio, lo, hi);
 
     dragging_splitter_->set_split_ratio(new_ratio);
     recompute_layout();

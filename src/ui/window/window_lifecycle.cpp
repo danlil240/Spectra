@@ -2,6 +2,7 @@
 // Split from window_manager.cpp.
 
 #include "window_manager.hpp"
+#include "window_placement.hpp"
 
 #include <spectra/event_bus.hpp>
 #include <spectra/logger.hpp>
@@ -45,6 +46,7 @@
 #endif
 
 #include <algorithm>
+#include <vector>
 
 namespace spectra
 {
@@ -814,9 +816,61 @@ WindowContext* WindowManager::create_window_with_ui(uint32_t           width,
     if (!wctx)
         return nullptr;
 
-    // Set window position (otherwise the OS / window manager places it)
+    // Set window position (clamped inside the target monitor's work area so
+    // tear-offs near screen edges never spawn mostly off-screen).
     if (explicit_pos)
-        set_window_position(*wctx, screen_x, screen_y);
+    {
+        int clamped_x = screen_x;
+        int clamped_y = screen_y;
+#ifdef SPECTRA_USE_GLFW
+        int           mon_count = 0;
+        GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
+        if (mons && mon_count > 0)
+        {
+            std::vector<ScreenWorkArea> areas;
+            areas.reserve(static_cast<size_t>(mon_count));
+            for (int i = 0; i < mon_count; ++i)
+            {
+                ScreenWorkArea a;
+                glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
+                areas.push_back(a);
+            }
+            int win_w = static_cast<int>(width);
+            int win_h = static_cast<int>(height);
+            if (wctx->glfw_window)
+                glfwGetWindowSize(static_cast<GLFWwindow*>(wctx->glfw_window), &win_w, &win_h);
+            int idx = work_area_with_most_overlap(screen_x, screen_y, win_w, win_h, areas);
+            if (idx < 0)
+            {
+                // Point may be near a monitor border: match by point containment
+                for (size_t i = 0; i < areas.size(); ++i)
+                {
+                    if (screen_x >= areas[i].x && screen_x < areas[i].x + areas[i].w
+                        && screen_y >= areas[i].y && screen_y < areas[i].y + areas[i].h)
+                    {
+                        idx = static_cast<int>(i);
+                        break;
+                    }
+                }
+            }
+            if (idx >= 0)
+            {
+                auto [kx, ky] = keep_window_in_work_area(screen_x,
+                                                         screen_y,
+                                                         win_w,
+                                                         win_h,
+                                                         0,
+                                                         32,
+                                                         0,
+                                                         0,
+                                                         areas[static_cast<size_t>(idx)]);
+                clamped_x     = kx;
+                clamped_y     = ky;
+            }
+        }
+#endif
+        set_window_position(*wctx, clamped_x, clamped_y);
+    }
 
     // Set figure assignment
     wctx->assigned_figure_index = initial_figure_id;
@@ -869,6 +923,9 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
     if (!ui)
         return false;
 
+    if (wctx.glfw_window)
+        ui->glfw_window = wctx.glfw_window;
+
     if (wctx.glfw_window && backend_ && ui->imgui_ui)
     {
         if (!init_window_imgui_integration(*backend_, wctx, *ui->imgui_ui, false))
@@ -881,6 +938,43 @@ bool WindowManager::init_window_ui(WindowContext& wctx, FigureId initial_figure_
     }
 
     wire_tab_drag_handlers(*ui);
+
+    // Peer-window parity: wire Detach to Window + CSV plot + Log Browser axes provider
+    // on secondary windows just like the initial window.
+    if (ui->imgui_ui && ui->fig_mgr)
+    {
+        auto* fig_mgr_ptr = ui->fig_mgr;
+        auto* reg         = registry_;
+        if (tab_detach_handler_)
+        {
+            auto handler = tab_detach_handler_;
+            ui->imgui_ui->set_pane_tab_detach_cb(
+                [fig_mgr_ptr, reg, handler](FigureId fid, float sx, float sy)
+                {
+                    Figure*     fig   = reg ? reg->get(fid) : nullptr;
+                    uint32_t    w     = (fig && fig->width() > 0) ? fig->width() : 800;
+                    uint32_t    h     = (fig && fig->height() > 0) ? fig->height() : 600;
+                    std::string title = fig_mgr_ptr->get_title(fid);
+                    handler(fid, w, h, title, static_cast<int>(sx), static_cast<int>(sy));
+                });
+        }
+        ui->log_browser_panel.set_axes_provider(
+            [fig_mgr_ptr, reg]() -> Axes*
+            {
+                FigureId active_id = fig_mgr_ptr->active_index();
+                Figure*  fig       = reg ? reg->get(active_id) : nullptr;
+                if (!fig)
+                {
+                    active_id = fig_mgr_ptr->create_figure(FigureConfig{});
+                    fig       = reg ? reg->get(active_id) : nullptr;
+                    if (!fig)
+                        return nullptr;
+                }
+                if (!fig->axes().empty() && fig->axes().front())
+                    return fig->axes().front().get();
+                return &fig->subplot(1, 1, 1);
+            });
+    }
 
     SPECTRA_LOG_DEBUG("imgui", "Created ImGui context for window " + std::to_string(wctx.id));
 

@@ -60,36 +60,71 @@ std::vector<int16_t> sonify_axes(const Axes& axes, const SonificationParams& par
 
     const std::span<const float> xd = line ? line->x_data() : scatter->x_data();
     const std::span<const float> yd = line ? line->y_data() : scatter->y_data();
-    if (xd.empty() || yd.empty())
+    const size_t                 m  = std::min(xd.size(), yd.size());
+    if (m == 0)
+        return {};
+
+    // Collect finite samples inside the visible X range (falling back to all finite
+    // samples if the axes have not yet been fitted or limits exclude all data).
+    const AxisLimits xlim = axes.x_limits();
+    const bool use_xlim = std::isfinite(xlim.min) && std::isfinite(xlim.max) && xlim.max > xlim.min;
+    const double x_off  = line ? line->x_offset() : scatter->x_offset();
+    const double y_off  = line ? line->y_offset() : scatter->y_offset();
+
+    std::vector<double> ys;
+    ys.reserve(m);
+    for (size_t i = 0; i < m; ++i)
+    {
+        const double xv = static_cast<double>(xd[i]) + x_off;
+        const double yv = static_cast<double>(yd[i]) + y_off;
+        if (!std::isfinite(xv) || !std::isfinite(yv))
+            continue;
+        if (use_xlim && (xv < xlim.min || xv > xlim.max))
+            continue;
+        ys.push_back(yv);
+    }
+    if (ys.empty())
+    {
+        for (size_t i = 0; i < m; ++i)
+        {
+            const double yv = static_cast<double>(yd[i]) + y_off;
+            if (std::isfinite(yv))
+                ys.push_back(yv);
+        }
+    }
+    if (ys.empty())
         return {};
 
     // Compute y range for frequency mapping.
-    float ymin = *std::min_element(yd.begin(), yd.end());
-    float ymax = *std::max_element(yd.begin(), yd.end());
-    if (ymax - ymin < std::numeric_limits<float>::epsilon())
-        ymax = ymin + 1.0f;   // degenerate — use constant pitch
+    double ymin = *std::min_element(ys.begin(), ys.end());
+    double ymax = *std::max_element(ys.begin(), ys.end());
+    if (ymax - ymin < std::numeric_limits<double>::epsilon())
+        ymax = ymin + 1.0;   // degenerate — use constant pitch
 
     const auto total_samples =
         static_cast<uint32_t>(params.duration_sec * static_cast<float>(params.sample_rate));
+    if (total_samples == 0)
+        return {};
     std::vector<int16_t> pcm(total_samples, 0);
 
     // Number of data points and total samples map linearly.
-    const size_t n     = xd.size();
+    const size_t n     = ys.size();
     double       phase = 0.0;   // accumulated phase in radians
 
     for (uint32_t si = 0; si < total_samples; ++si)
     {
         // Which data point does this sample correspond to?
-        double t    = static_cast<double>(si) / static_cast<double>(total_samples - 1);
-        auto   di   = static_cast<size_t>(t * static_cast<double>(n - 1));
-        di          = std::min(di, n - 1);
-        float y_val = yd[di];
+        double t     = total_samples > 1
+                           ? static_cast<double>(si) / static_cast<double>(total_samples - 1)
+                           : 0.0;
+        auto   di    = static_cast<size_t>(t * static_cast<double>(n - 1));
+        di           = std::min(di, n - 1);
+        double y_val = ys[di];
 
         // Map y_val to frequency (linear).
-        float  norm = (y_val - ymin) / (ymax - ymin);
+        double norm = (y_val - ymin) / (ymax - ymin);
         double freq = static_cast<double>(params.freq_lo_hz)
-                      + static_cast<double>(norm)
-                            * static_cast<double>(params.freq_hi_hz - params.freq_lo_hz);
+                      + norm * static_cast<double>(params.freq_hi_hz - params.freq_lo_hz);
 
         // Advance phase and generate sample.
         phase = std::fmod(phase + 2.0 * M_PI * freq / static_cast<double>(params.sample_rate),

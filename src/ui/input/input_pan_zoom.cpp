@@ -103,7 +103,8 @@ void InputHandler::animate_axes3d_camera(Axes3D*       axes3d,
                                        ax->camera() = target;
                                        ax->camera().update_position_from_orbit();
                                        set_axes3d_auto_ortho(ax, target_auto_ortho);
-                                   }});
+                                   },
+                                   figure_});
     }
 }
 
@@ -167,7 +168,8 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
                                        ax->camera() = after;
                                        ax->camera().update_position_from_orbit();
                                        set_axes3d_auto_ortho(ax, false);
-                                   }});
+                                   },
+                                   figure_});
     }
 }
 
@@ -305,7 +307,8 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
                                        {
                                            ax->camera() = after_camera;
                                            ax->camera().update_position_from_orbit();
-                                       }});
+                                       },
+                                       figure_});
         }
         drag3d_axes_ = nullptr;
         return;
@@ -410,26 +413,34 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         // Push undo for 1D zoom
         if (undo_mgr_ && drag3d_axes_ == axes3d)
         {
-            auto    before_xlim = drag3d_start_xlim_;
-            auto    before_ylim = drag3d_start_ylim_;
-            auto    before_zlim = drag3d_start_zlim_;
-            auto    after_xlim  = axes3d->x_limits();
-            auto    after_ylim  = axes3d->y_limits();
-            auto    after_zlim  = axes3d->z_limits();
-            Axes3D* ax          = axes3d;
-            undo_mgr_->push(UndoAction{"Zoom 1D 3D",
-                                       [ax, before_xlim, before_ylim, before_zlim]()
-                                       {
-                                           ax->xlim(before_xlim.min, before_xlim.max);
-                                           ax->ylim(before_ylim.min, before_ylim.max);
-                                           ax->zlim(before_zlim.min, before_zlim.max);
-                                       },
-                                       [ax, after_xlim, after_ylim, after_zlim]()
-                                       {
-                                           ax->xlim(after_xlim.min, after_xlim.max);
-                                           ax->ylim(after_ylim.min, after_ylim.max);
-                                           ax->zlim(after_zlim.min, after_zlim.max);
-                                       }});
+            auto       before_xlim = drag3d_start_xlim_;
+            auto       before_ylim = drag3d_start_ylim_;
+            auto       before_zlim = drag3d_start_zlim_;
+            auto       after_xlim  = axes3d->x_limits();
+            auto       after_ylim  = axes3d->y_limits();
+            auto       after_zlim  = axes3d->z_limits();
+            const bool changed =
+                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
+                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
+                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
+            Axes3D* ax = axes3d;
+            if (changed)
+            {
+                undo_mgr_->push(UndoAction{"Zoom 1D 3D",
+                                           [ax, before_xlim, before_ylim, before_zlim]()
+                                           {
+                                               ax->xlim(before_xlim.min, before_xlim.max);
+                                               ax->ylim(before_ylim.min, before_ylim.max);
+                                               ax->zlim(before_zlim.min, before_zlim.max);
+                                           },
+                                           [ax, after_xlim, after_ylim, after_zlim]()
+                                           {
+                                               ax->xlim(after_xlim.min, after_xlim.max);
+                                               ax->ylim(after_ylim.min, after_ylim.max);
+                                               ax->zlim(after_zlim.min, after_zlim.max);
+                                           },
+                                           figure_});
+            }
         }
         drag3d_axes_ = nullptr;
         return;
@@ -455,26 +466,34 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         // Push undo for middle-mouse pan
         if (undo_mgr_ && drag3d_axes_ == axes3d)
         {
-            auto    before_xlim = drag3d_start_xlim_;
-            auto    before_ylim = drag3d_start_ylim_;
-            auto    before_zlim = drag3d_start_zlim_;
-            auto    after_xlim  = axes3d->x_limits();
-            auto    after_ylim  = axes3d->y_limits();
-            auto    after_zlim  = axes3d->z_limits();
-            Axes3D* ax          = axes3d;
-            undo_mgr_->push(UndoAction{"Pan 3D",
-                                       [ax, before_xlim, before_ylim, before_zlim]()
-                                       {
-                                           ax->xlim(before_xlim.min, before_xlim.max);
-                                           ax->ylim(before_ylim.min, before_ylim.max);
-                                           ax->zlim(before_zlim.min, before_zlim.max);
-                                       },
-                                       [ax, after_xlim, after_ylim, after_zlim]()
-                                       {
-                                           ax->xlim(after_xlim.min, after_xlim.max);
-                                           ax->ylim(after_ylim.min, after_ylim.max);
-                                           ax->zlim(after_zlim.min, after_zlim.max);
-                                       }});
+            auto       before_xlim = drag3d_start_xlim_;
+            auto       before_ylim = drag3d_start_ylim_;
+            auto       before_zlim = drag3d_start_zlim_;
+            auto       after_xlim  = axes3d->x_limits();
+            auto       after_ylim  = axes3d->y_limits();
+            auto       after_zlim  = axes3d->z_limits();
+            const bool changed =
+                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
+                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
+                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
+            Axes3D* ax = axes3d;
+            if (changed)
+            {
+                undo_mgr_->push(UndoAction{"Pan 3D",
+                                           [ax, before_xlim, before_ylim, before_zlim]()
+                                           {
+                                               ax->xlim(before_xlim.min, before_xlim.max);
+                                               ax->ylim(before_ylim.min, before_ylim.max);
+                                               ax->zlim(before_zlim.min, before_zlim.max);
+                                           },
+                                           [ax, after_xlim, after_ylim, after_zlim]()
+                                           {
+                                               ax->xlim(after_xlim.min, after_xlim.max);
+                                               ax->ylim(after_ylim.min, after_ylim.max);
+                                               ax->zlim(after_zlim.min, after_zlim.max);
+                                           },
+                                           figure_});
+            }
         }
         drag3d_axes_ = nullptr;
         return;
@@ -1141,7 +1160,8 @@ void InputHandler::handle_scroll_3d(Axes3D* axes3d, double y_offset)
                                        ax->xlim(after_xlim.min, after_xlim.max);
                                        ax->ylim(after_ylim.min, after_ylim.max);
                                        ax->zlim(after_zlim.min, after_zlim.max);
-                                   }});
+                                   },
+                                   figure_});
     }
 }
 
@@ -1390,7 +1410,8 @@ void InputHandler::record_view_change(Figure*                             fig,
                                        return;
                                    finalize_pending_view();
                                    apply_view(fig, h->redo_entry(entry));
-                               }});
+                               },
+                               fig});
     view_undo_entry_    = entry;
     view_undo_revision_ = undo_mgr_->revision();
 }

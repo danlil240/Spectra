@@ -124,17 +124,41 @@ bool CommandPalette::handle_keyboard()
         return false;
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+    const int n = static_cast<int>(results_.size());
+    if (n > 0)
     {
-        selected_index_     = std::max(0, selected_index_ - 1);
-        scroll_to_selected_ = true;
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-    {
-        selected_index_ = std::min(static_cast<int>(results_.size()) - 1, selected_index_ + 1);
-        if (selected_index_ < 0)
-            selected_index_ = 0;
-        scroll_to_selected_ = true;
+        const int page_step =
+            std::max(1, static_cast<int>(visible_height_ / RESULT_ITEM_HEIGHT) - 1);
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+        {
+            selected_index_     = (selected_index_ <= 0) ? (n - 1) : (selected_index_ - 1);
+            scroll_to_selected_ = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+        {
+            selected_index_     = (selected_index_ + 1) % n;
+            scroll_to_selected_ = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
+        {
+            selected_index_     = std::max(0, selected_index_ - page_step);
+            scroll_to_selected_ = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
+        {
+            selected_index_     = std::min(n - 1, selected_index_ + page_step);
+            scroll_to_selected_ = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Home) && !ImGui::GetIO().WantTextInput)
+        {
+            selected_index_     = 0;
+            scroll_to_selected_ = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_End) && !ImGui::GetIO().WantTextInput)
+        {
+            selected_index_     = n - 1;
+            scroll_to_selected_ = true;
+        }
     }
 
     if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
@@ -419,8 +443,8 @@ bool CommandPalette::draw(float window_width, float window_height)
                ImVec2(palette_x + palette_w + 1, palette_y + palette_h + 4),
                IM_COL32(0, 0, 0, static_cast<int>(50 * opacity_)));
 
-    // ─── Click outside palette to dismiss ──────────────────────────────────
-    if (ImGui::IsMouseClicked(0))
+    // ─── Click outside palette to dismiss (any mouse button) ───────────────
+    if (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2))
     {
         ImVec2 mp         = ImGui::GetIO().MousePos;
         bool   on_palette = mp.x >= palette_x && mp.x <= palette_x + palette_w && mp.y >= palette_y
@@ -527,6 +551,9 @@ bool CommandPalette::draw(float window_width, float window_height)
 
             float            content_start_y = ImGui::GetCursorPosY();
             std::string_view current_category;
+            const bool       show_group_headers = last_query_.empty();
+            float            selected_item_y    = 0.0f;
+            bool             have_selected_y    = false;
 
             for (int i = 0; i < static_cast<int>(results_.size()); ++i)
             {
@@ -534,8 +561,8 @@ bool CommandPalette::draw(float window_width, float window_height)
                 if (!result.command)
                     continue;
 
-                // Category header
-                if (group_label(result) != current_category)
+                // Category header (empty query only — search results are score-ranked)
+                if (show_group_headers && group_label(result) != current_category)
                 {
                     current_category = group_label(result);
                     if (font_heading_)
@@ -555,9 +582,14 @@ bool CommandPalette::draw(float window_width, float window_height)
                         ImGui::PopFont();
                 }
 
-                bool   is_selected = (i == selected_index_);
-                ImVec2 item_pos    = ImGui::GetCursorScreenPos();
-                float  item_w      = ImGui::GetContentRegionAvail().x;
+                bool is_selected = (i == selected_index_);
+                if (is_selected)
+                {
+                    selected_item_y = ImGui::GetCursorPosY() - content_start_y;
+                    have_selected_y = true;
+                }
+                ImVec2 item_pos = ImGui::GetCursorScreenPos();
+                float  item_w   = ImGui::GetContentRegionAvail().x;
 
                 if (is_selected)
                 {
@@ -598,23 +630,30 @@ bool CommandPalette::draw(float window_width, float window_height)
                 if (font_body_)
                     ImGui::PushFont(font_body_);
 
+                std::string label_text = result.command->label;
+                if (!result.command->enabled)
+                    label_text += " (unavailable)";
                 ImGui::GetWindowDrawList()->AddText(
                     text_pos,
                     IM_COL32(static_cast<int>(colors.text_primary.r * 255),
                              static_cast<int>(colors.text_primary.g * 255),
                              static_cast<int>(colors.text_primary.b * 255),
-                             result.command->enabled ? 255 : 128),
-                    result.command->label.c_str());
+                             result.command->enabled ? 255 : 140),
+                    label_text.c_str());
 
-                if (!result.command->shortcut.empty())
+                const std::string live_shortcut =
+                    menu_shortcut_text(shortcuts_, registry_, result.command->id);
+                float right_edge = item_pos.x + item_w - ui::tokens::SPACE_3;
+                if (!live_shortcut.empty())
                 {
-                    ImVec2 shortcut_size = ImGui::CalcTextSize(result.command->shortcut.c_str());
+                    ImVec2 shortcut_size = ImGui::CalcTextSize(live_shortcut.c_str());
                     float  badge_x = item_pos.x + item_w - shortcut_size.x - ui::tokens::SPACE_4;
                     float  badge_y = text_pos.y;
 
                     ImVec2 badge_min(badge_x - ui::tokens::SPACE_2, badge_y - 3);
                     ImVec2 badge_max(badge_x + shortcut_size.x + ui::tokens::SPACE_2,
                                      badge_y + shortcut_size.y + 3);
+                    right_edge = badge_min.x - ui::tokens::SPACE_2;
 
                     ImGui::GetWindowDrawList()->AddRectFilled(
                         badge_min,
@@ -644,7 +683,29 @@ bool CommandPalette::draw(float window_width, float window_height)
                                  static_cast<int>(badge_ink.g * 255),
                                  static_cast<int>(badge_ink.b * 255),
                                  255),
-                        result.command->shortcut.c_str());
+                        live_shortcut.c_str());
+                }
+
+                // When searching, show the command's category inline as a subtle tag
+                // rather than repeating fragmented section headers between rows.
+                if (!show_group_headers && !result.command->category.empty())
+                {
+                    ImVec2 cat_sz  = ImGui::CalcTextSize(result.command->category.c_str());
+                    float  cat_x   = right_edge - cat_sz.x;
+                    float  label_r = text_pos.x + ImGui::CalcTextSize(label_text.c_str()).x
+                                    + ui::tokens::SPACE_3;
+                    if (cat_x > label_r)
+                    {
+                        const ui::Color cat_ink =
+                            ui::ensure_contrast(colors.text_tertiary, colors.bg_elevated, 4.5f);
+                        ImGui::GetWindowDrawList()->AddText(
+                            ImVec2(cat_x, text_pos.y),
+                            IM_COL32(static_cast<int>(cat_ink.r * 255),
+                                     static_cast<int>(cat_ink.g * 255),
+                                     static_cast<int>(cat_ink.b * 255),
+                                     255),
+                            result.command->category.c_str());
+                    }
                 }
 
                 if (font_body_)
@@ -652,26 +713,12 @@ bool CommandPalette::draw(float window_width, float window_height)
                 ImGui::PopID();
             }
 
-            // ─── Keyboard scroll-into-view (only on arrow key nav) ────────
-            if (scroll_to_selected_ && selected_index_ >= 0
-                && selected_index_ < static_cast<int>(results_.size()))
+            // ─── Keyboard scroll-into-view (using actual measured Y) ──────
+            if (scroll_to_selected_ && have_selected_y)
             {
-                scroll_to_selected_     = false;
-                float            item_y = 0.0f;
-                std::string_view cat;
-                for (int i = 0; i <= selected_index_; ++i)
-                {
-                    if (!results_[i].command)
-                        continue;
-                    if (group_label(results_[i]) != cat)
-                    {
-                        cat = group_label(results_[i]);
-                        item_y += CATEGORY_HEADER_HEIGHT;
-                    }
-                    if (i < selected_index_)
-                        item_y += RESULT_ITEM_HEIGHT;
-                }
-                float item_bottom = item_y + RESULT_ITEM_HEIGHT;
+                scroll_to_selected_ = false;
+                float item_y        = selected_item_y;
+                float item_bottom   = item_y + RESULT_ITEM_HEIGHT;
 
                 if (item_y < scroll_target_)
                 {

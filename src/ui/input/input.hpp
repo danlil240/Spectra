@@ -210,8 +210,16 @@ class InputHandler
     // Measure tool state (for overlay rendering)
     bool  is_tip_dragging() const { return tip_dragging_; }
     bool  is_measure_dragging() const { return measure_dragging_; }
+    bool  is_measure_tracking() const { return measure_click_state_ == 1; }
     bool  has_measure_result() const { return measure_click_state_ >= 1; }
     Axes* measure_axes() const { return measure_axes_; }
+
+    // True while any pointer drag is in progress (2D/3D pan, orbit, zoom,
+    // gutter pan, select marquee, ROI, measure, annotate, or marker drag).
+    bool is_any_drag_active() const;
+
+    // Clear cached modifiers and cancel in-progress drags when window focus is lost.
+    void on_focus_lost();
 
     // Select tool rectangle state (for overlay rendering)
     bool               is_select_rect_active() const { return select_rect_active_; }

@@ -168,8 +168,9 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                     }});
 
     // File > Exit. Closes every window this process owns through the same
-    // deferred path as the title-bar close button (WindowManager::request_close),
+    // deferred path as the title-bar close button (WindowManager::request_quit),
     // so figures are torn down and the main loop ends once no window is left.
+    // No window closes until every unsaved-changes prompt is answered.
     // Without a window manager (single-window runtime) the session stops instead.
     {
         SessionRuntime* session = ctx.session;
@@ -188,15 +189,7 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     #ifdef SPECTRA_USE_GLFW
                             if (quit_window_mgr && !quit_window_mgr->windows().empty())
                             {
-                                // request_close only queues ids; copy so the loop does
-                                // not depend on the live window list.
-                                const std::vector<WindowContext*> windows =
-                                    quit_window_mgr->windows();
-                                for (auto* wctx : windows)
-                                {
-                                    if (wctx)
-                                        quit_window_mgr->request_close(wctx->id);
-                                }
+                                quit_window_mgr->request_quit();
                                 return;
                             }
     #else
@@ -223,7 +216,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                         {
                             if (!window_mgr)
                                 return;
-                            FigureId dup_id = fig_mgr.duplicate_figure(active_figure_id);
+                            const FigureId source_id = active_figure_id;
+                            FigureId       dup_id    = fig_mgr.duplicate_figure(source_id);
                             if (dup_id == INVALID_FIGURE_ID)
                                 return;
                             Figure*     dup_fig   = registry.get(dup_id);
@@ -233,6 +227,10 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             // Remove the duplicate from the source FigureManager before handing
                             // it to the new window so the two windows never co-own one figure.
                             FigureState state = fig_mgr.remove_figure(dup_id);
+                            // duplicate_figure() switched to the copy and removing
+                            // it activated the last tab, often a hidden one: this
+                            // window keeps showing the figure it showed.
+                            fig_mgr.switch_to(source_id);
                             auto*       new_wctx =
                                 window_mgr->create_window_with_ui(w, h, win_title, dup_id);
                             if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)

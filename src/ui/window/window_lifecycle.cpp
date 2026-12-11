@@ -270,15 +270,45 @@ void WindowManager::request_close(uint32_t window_id)
     pending_close_ids_.push_back(window_id);
 }
 
+void WindowManager::request_quit()
+{
+    // Ask first, close after: a window closed before a later prompt is
+    // cancelled could not come back.
+    const std::vector<WindowContext*> windows = active_ptrs_;
+    for (WindowContext* wctx : windows)
+    {
+        if (wctx && !confirm_close(*wctx, [this]() { request_quit(); }))
+        {
+            // The prompt is in that window: bring it to the front.
+#ifdef SPECTRA_USE_GLFW
+            if (wctx->glfw_window)
+                glfwFocusWindow(static_cast<GLFWwindow*>(wctx->glfw_window));
+#endif
+            return;
+        }
+    }
+    for (WindowContext* wctx : windows)
+    {
+        if (wctx)
+            pending_close_ids_.push_back(wctx->id);
+    }
+}
+
 bool WindowManager::confirm_close(WindowContext& wctx)
+{
+    const uint32_t id = wctx.id;
+    return confirm_close(wctx, [this, id]() { request_close(id); });
+}
+
+bool WindowManager::confirm_close(WindowContext& wctx, std::function<void()> again)
 {
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->imgui_ui)
         return true;
-    const uint32_t id = wctx.id;
-    return wctx.ui_ctx->document.confirm_close_window([this, id]() { request_close(id); });
+    return wctx.ui_ctx->document.confirm_close_window(std::move(again));
 #else
     (void)wctx;
+    (void)again;
     return true;
 #endif
 }

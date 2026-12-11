@@ -87,10 +87,17 @@ class WindowManager
     // iteration.
     void request_close(uint32_t window_id);
 
+    // File > Exit: closes every window, but only once each window with
+    // unsaved changes has been answered (Save or Don't Save), one prompt at a
+    // time.  Cancel on a prompt leaves every window open as it was.
+    void request_quit();
+
     // Unsaved-changes guard for closing @p wctx: true = close now.  A window
     // whose document is modified shows Save / Don't Save / Cancel instead and
     // closes itself once the user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx);
+    // The same guard; @p again runs once the user picks Save or Don't Save.
+    bool confirm_close(WindowContext& wctx, std::function<void()> again);
 
     // Destroy a window immediately.  Waits for GPU idle on that window's
     // resources before cleanup.  Do NOT call while iterating windows().

@@ -109,6 +109,7 @@ set(SPECTRA_UNIT_TESTS
     test_window_png_export
     test_window_png_export_gpu
     test_window_export_extent
+    test_window_quit
     test_bugfix_app_topic
     test_bugfix_core_axes
     test_axes_limit_cache
@@ -609,6 +610,7 @@ set(SPECTRA_GPU_TESTS
     test_imgui_descriptor_pool_gpu
     test_in_flight_buffers_gpu
     test_window_export_extent
+    test_window_quit
     test_figure_export_gpu
     test_offscreen_export_gpu
     test_window_png_export_gpu

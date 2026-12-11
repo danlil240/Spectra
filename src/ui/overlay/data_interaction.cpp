@@ -412,7 +412,32 @@ void DataInteraction::draw_overlays(float       window_width,
 
     // Draw tooltip last (on top); the compare readout already lists the series.
     if (!compare_drawn_)
+    {
+        // Keep the tooltip inside the pane's plot area: the top of the
+        // highest subplot is the limit, so it flips below the point instead
+        // of covering the tab strip.
+        float top = 0.0f;
+        if (overlay_figure)
+        {
+            bool any = false;
+            for (const auto& a : overlay_figure->all_axes())
+            {
+                if (!a || a->viewport().h <= 0.0f)
+                    continue;
+                top = any ? std::min(top, a->viewport().y) : a->viewport().y;
+                any = true;
+            }
+            for (const auto& a : overlay_figure->axes())
+            {
+                if (!a || a->viewport().h <= 0.0f)
+                    continue;
+                top = any ? std::min(top, a->viewport().y) : a->viewport().y;
+                any = true;
+            }
+        }
+        tooltip_.set_top_limit(top);
         tooltip_.draw(nearest_, window_width, window_height, dl);
+    }
 }
 
 bool DataInteraction::draw_spikes_3d(ImDrawList* dl)

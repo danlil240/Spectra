@@ -630,6 +630,29 @@ TEST(ToastQueue, AutoDismissErrorsPersistAndCap)
     EXPECT_FALSE(q.activate(id));
 }
 
+// Stepping a value (Ctrl+= three times) shows one toast with the last value.
+TEST(ToastQueue, ReplacingToastKeepsOneEntryPerKey)
+{
+    ui::ToastQueue q;
+    q.info("Saved a.spectra");
+    const uint64_t first = q.info_replacing("ui_scale", "UI scale 110%");
+    q.update(3.0f);
+    const uint64_t second = q.info_replacing("ui_scale", "UI scale 125%");
+    EXPECT_EQ(first, second);
+    ASSERT_EQ(q.size(), 2u);
+    EXPECT_EQ(q.toasts()[1].title, "UI scale 125%");
+    // The countdown restarts: the replaced toast outlives the older one.
+    q.update(2.0f);
+    ASSERT_EQ(q.size(), 1u);
+    EXPECT_EQ(q.toasts()[0].title, "UI scale 125%");
+    q.update(ui::ToastQueue::DEFAULT_LIFETIME);
+    EXPECT_TRUE(q.empty());
+    // Once gone, the key starts a new toast; other keys do not collide.
+    EXPECT_NE(q.info_replacing("ui_scale", "UI scale 100%"), second);
+    q.info_replacing("zoom", "Zoom 200%");
+    EXPECT_EQ(q.size(), 2u);
+}
+
 TEST(ToastQueue, NeedsFramesOnlyWhileSomethingMoves)
 {
     ui::ToastQueue q;

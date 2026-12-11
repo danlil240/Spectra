@@ -164,7 +164,7 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
                 ui_ptr->settings_store->data_mut().ui_scale = tm_ptr->ui_scale();
                 ui_ptr->settings_store->notify_change();
             }
-            ui_ptr->toasts.info("UI scale " + std::to_string(pct) + "%");
+            ui_ptr->toasts.info_replacing("ui_scale", "UI scale " + std::to_string(pct) + "%");
         };
         cmds.push_back({"view.ui_scale_increase",
                         "Increase UI Scale",

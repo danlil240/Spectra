@@ -82,6 +82,9 @@ class Inspector
 
    private:
     void draw_figure_properties(Figure& fig);
+    void draw_legend_basics(LegendConfig& leg);
+    // Legend show / position in the Axes tab (the legend is per figure).
+    void draw_axes_legend_section(Figure& fig);
     bool draw_style_picker(Figure& fig);   // true when a style was applied
     void draw_axes_properties(Axes& ax, int index);
     void draw_axes3d_properties(Axes3D& ax, int index);

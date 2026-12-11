@@ -98,6 +98,7 @@ void Inspector::draw(Figure& figure)
             if (ctx_.axes)
             {
                 draw_axes_properties(*ctx_.axes, ctx_.axes_index);
+                draw_axes_legend_section(figure);
             }
             else if (auto* ax3d = dynamic_cast<Axes3D*>(ctx_.axes_base))
             {
@@ -356,32 +357,7 @@ void Inspector::draw_figure_properties(Figure& fig)
         if (widgets::begin_animated_section("LEGEND"))
         {
             widgets::begin_group("legend");
-            // LegendPosition::None is the old "Hidden" position: shown as the
-            // checkbox being off, not as a second way to hide the legend.
-            bool show_legend = leg.visible && leg.position != LegendPosition::None;
-            if (widgets::checkbox_field("Show Legend", show_legend))
-            {
-                leg.visible = show_legend;
-                if (show_legend && leg.position == LegendPosition::None)
-                    leg.position = LegendPosition::Best;
-            }
-
-            static constexpr const char* k_positions[] =
-                {"Best", "Top Right", "Top Left", "Bottom Right", "Bottom Left", "Outside Right"};
-            static constexpr LegendPosition k_position_values[] = {LegendPosition::Best,
-                                                                   LegendPosition::TopRight,
-                                                                   LegendPosition::TopLeft,
-                                                                   LegendPosition::BottomRight,
-                                                                   LegendPosition::BottomLeft,
-                                                                   LegendPosition::OutsideRight};
-            int                             pos                 = 0;
-            for (int i = 0; i < 6; ++i)
-                if (k_position_values[i] == leg.position)
-                    pos = i;
-            if (widgets::combo_field("Position", pos, k_positions, 6))
-            {
-                leg.position = k_position_values[pos];
-            }
+            draw_legend_basics(leg);
 
             // 0 means "automatic" (the Label text size): show and edit the
             // effective size; "Auto" returns to it.
@@ -471,6 +447,53 @@ void Inspector::draw_figure_properties(Figure& fig)
     }
 
     track_figure_edit(fig, props_before);
+}
+
+// Show / Position: shared by the Figure tab's LEGEND section and the Axes tab.
+void Inspector::draw_legend_basics(LegendConfig& leg)
+{
+    // LegendPosition::None is the old "Hidden" position: shown as the
+    // checkbox being off, not as a second way to hide the legend.
+    bool show_legend = leg.visible && leg.position != LegendPosition::None;
+    if (widgets::checkbox_field("Show Legend", show_legend))
+    {
+        leg.visible = show_legend;
+        if (show_legend && leg.position == LegendPosition::None)
+            leg.position = LegendPosition::Best;
+    }
+
+    static constexpr const char* k_positions[] =
+        {"Best", "Top Right", "Top Left", "Bottom Right", "Bottom Left", "Outside Right"};
+    static constexpr LegendPosition k_position_values[] = {LegendPosition::Best,
+                                                           LegendPosition::TopRight,
+                                                           LegendPosition::TopLeft,
+                                                           LegendPosition::BottomRight,
+                                                           LegendPosition::BottomLeft,
+                                                           LegendPosition::OutsideRight};
+    int                             pos                 = 0;
+    for (int i = 0; i < 6; ++i)
+        if (k_position_values[i] == leg.position)
+            pos = i;
+    if (widgets::combo_field("Position", pos, k_positions, 6))
+    {
+        leg.position = k_position_values[pos];
+    }
+}
+
+void Inspector::draw_axes_legend_section(Figure& fig)
+{
+    // Same open state and animation as the Figure tab's LEGEND section.
+    if (!widgets::section_header("LEGEND", &sec_legend_, font_heading_))
+        return;
+    if (!widgets::begin_animated_section("LEGEND"))
+        return;
+    const FigurePropsState before = capture_figure_props(fig);
+    widgets::begin_group("axes_legend");
+    draw_legend_basics(fig.legend());
+    widgets::end_group();
+    widgets::small_spacing();
+    widgets::end_animated_section();
+    track_figure_edit(fig, before);
 }
 
 // ─── Series Browser ─────────────────────────────────────────────────────────

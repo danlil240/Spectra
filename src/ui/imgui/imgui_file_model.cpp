@@ -4,6 +4,8 @@
 // crash-recovery prompt (DocumentSession, ToastQueue).
 
     #include <algorithm>
+    #include <cctype>
+    #include <string_view>
     #include <optional>
     #include <string>
     #include <vector>
@@ -456,13 +458,26 @@ void ImGuiIntegration::draw_recovery_prompt()
             || FileDialogService::instance().active()
             || ImGui::IsPopupOpen(nullptr,
                                   ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-        recovery_offered_ = true;
         if (busy && toasts_)
         {
-            std::string question = document_->recovery_question();
-            const auto  id       = toasts_->push(ui::ToastKind::Info,
-                                          std::move(question),
-                                          "Spectra was closed with unsaved changes.");
+            // Offered once; the modal below is re-opened while still pending.
+            recovery_offered_ = true;
+            // Toasts are narrow: a short title, the subject ("session1.spectra
+            // (2 figures, autosaved 14:03)") on the detail line.
+            std::string                       subject  = document_->recovery_question();
+            static constexpr std::string_view k_prefix = "Restore unsaved changes to ";
+            if (subject.rfind(k_prefix, 0) == 0)
+                subject.erase(0, k_prefix.size());
+            if (!subject.empty() && subject.back() == '?')
+                subject.pop_back();
+            if (!subject.empty())
+                subject[0] =
+                    static_cast<char>(std::toupper(static_cast<unsigned char>(subject[0])));
+            const auto id = toasts_->push(ui::ToastKind::Info,
+                                          "Restore unsaved changes?",
+                                          subject.empty() ? std::string("Spectra was closed with "
+                                                                        "unsaved changes.")
+                                                          : subject);
             toasts_->set_lifetime(id, 0.0f);   // stays until answered or dismissed
             toasts_->set_action(id,
                                 "Restore",

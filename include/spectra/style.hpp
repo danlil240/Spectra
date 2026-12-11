@@ -51,6 +51,9 @@ struct StyleSheet
     // ── Series (defaults for new series; see AxesBase::apply_style) ──
     float line_width  = 2.0f;
     float marker_size = 6.0f;
+
+    /// Tick label font size (px); <= 0 follows the theme (13).
+    float tick_size = AxisStyle{}.tick_size;
 };
 
 namespace style

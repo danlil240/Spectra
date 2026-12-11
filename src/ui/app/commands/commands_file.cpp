@@ -552,11 +552,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         // opened next to existing figures it just adds tabs.
         if (fresh)
         {
-            if (!data.theme_name.empty())
-            {
-                tm.set_theme(data.theme_name);
-                tm.apply_to_imgui();
-            }
+            // The theme is the user's choice (Settings), not the file's: the saved
+            // theme_name is not applied, so opening or restoring a file never
+            // switches e.g. Light back to Night.
             if (!data.data_palette_name.empty())
                 tm.set_data_palette(data.data_palette_name);
             if (imgui_ui)
@@ -644,11 +642,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
 
         if (fresh)
         {
-            if (!data.theme_name.empty())
-            {
-                tm.set_theme(data.theme_name);
-                tm.apply_to_imgui();
-            }
+            // The theme is the user's choice (Settings), not the file's: the saved
+            // theme_name is not applied, so opening or restoring a file never
+            // switches e.g. Light back to Night.
             if (!data.data_palette_name.empty())
                 tm.set_data_palette(data.data_palette_name);
             if (imgui_ui)
@@ -910,11 +906,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  {
                      fig_mgr.queue_switch(data.active_figure_index);
                  }
-                 if (!data.theme_name.empty())
-                 {
-                     tm.set_theme(data.theme_name);
-                     tm.apply_to_imgui();
-                 }
+                 // The theme is the user's choice (Settings), not the file's: the saved
+                 // theme_name is not applied, so opening or restoring a file never
+                 // switches e.g. Light back to Night.
                  if (imgui_ui)
                  {
                      auto& lm = imgui_ui->get_layout_manager();

@@ -179,6 +179,9 @@ TEST(StylePresets, NewAxesAndSeriesFollowTheStyle)
     EXPECT_EQ(line.width(), style::find("talk")->line_width);
     EXPECT_EQ(line.marker_size(), style::find("talk")->marker_size);
     EXPECT_EQ(sc.marker_size(), style::find("talk")->marker_size);
+    // Talk enlarges the tick labels too, not only title / labels (QA 2026-12).
+    EXPECT_EQ(ax.axis_style().tick_size, style::find("talk")->tick_size);
+    EXPECT_GT(style::find("talk")->tick_size, 13.0f);
 }
 
 TEST(StylePresets, RestylingKeepsExplicitWidths)

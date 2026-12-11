@@ -202,4 +202,60 @@ TEST(UiShellWelcomeGpu, EscLeavesZoomWhileTheInspectorIsOpen)
     #endif
 }
 
+// A series selected on one figure stays with that figure.  Switching to
+// another tab left it selected, so Show Spectrum and Delete Series on the
+// new tab acted on the series of the hidden one (QA S5-05, S5-06).
+TEST(UiShellWelcomeGpu, SeriesSelectionIsDroppedWhenAnotherFigureIsActive)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig1(FigureConfig{.width = 800, .height = 600});
+        fig1.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                                   std::vector<float>{0.0f, 1.0f, 4.0f});
+        Figure fig2(FigureConfig{.width = 800, .height = 600});
+        Axes&   ax2 = fig2.subplot(1, 1, 1);
+        Series& s2  = ax2.line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                              std::vector<float>{3.0f, 2.0f, 1.0f});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        auto frame = [&](Figure& active)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(active);
+            ImGui::EndFrame();
+        };
+
+        // Select the line on the second figure (its tab is active).
+        frame(fig2);
+        ui.select_series(&fig2, &ax2, 0, &s2, 0);
+        frame(fig2);
+        EXPECT_EQ(ui.selection_context().type, ui::SelectionType::Series)
+            << "the selection must stay while its own figure is active";
+        EXPECT_EQ(ui.selection_context().series, &s2);
+
+        // Switch to the first figure's tab: nothing is selected there.
+        frame(fig1);
+        EXPECT_EQ(ui.selection_context().type, ui::SelectionType::None);
+        EXPECT_TRUE(ui.selection_context().selected_series.empty());
+        EXPECT_EQ(ui.selection_context().series, nullptr);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 #endif   // SPECTRA_USE_IMGUI

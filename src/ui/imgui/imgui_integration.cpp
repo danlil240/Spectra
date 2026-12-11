@@ -926,6 +926,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
 
     current_figure_ = &figure;
+    // A series selection belongs to the figure it was made on.  Once another
+    // figure is active it is dropped, so Show Spectrum, Delete Series and the
+    // other selection actions never reach a series on a hidden tab or pane.
+    if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure != &figure)
+        selection_ctx_.clear();
     if (pending_log_reveal_)
     {
         // The log file's fields are in the Data sidebar: make sure it shows.

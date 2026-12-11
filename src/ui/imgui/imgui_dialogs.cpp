@@ -1086,7 +1086,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             context_menu_series_ ? find_series_owner(figure, context_menu_series_) : nullptr;
         if (!series_owner)
             context_menu_series_ = nullptr;
-        if (selection_ctx_.type == ui::SelectionType::Series && !context_menu_series_)
+        // Only a selection on this figure: the menu acts on the plot it opened on.
+        if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure == &figure
+            && !context_menu_series_)
             menu_state.selected_series = selection_ctx_.selected_series.size();
         // The spectrum opens as a new figure, so only where figures are shown.
         if (canvas_visible_ && menu_state.selected_series == 1)

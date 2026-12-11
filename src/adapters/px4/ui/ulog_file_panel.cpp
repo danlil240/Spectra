@@ -342,6 +342,11 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                 // resolves paths directly, so no array index is split off.
                 const bool clicked =
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
+                                         | ImGuiHoveredFlags_NoSharedDelay))
+                    ImGui::SetTooltip("Double-click: add to the plot you last clicked\n"
+                                      "Shift+double-click: new subplot\n"
+                                      "Drag: drop on any plot");
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
                     const Px4FieldDragPayload payload =

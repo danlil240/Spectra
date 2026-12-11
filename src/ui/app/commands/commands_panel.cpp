@@ -21,22 +21,16 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
 #ifdef SPECTRA_USE_IMGUI
     auto& ui_ctx   = ctx.ui_ctx;
     auto& imgui_ui = ui_ctx.imgui_ui;
-    auto& undo_mgr = ui_ctx.undo_mgr;
     // The command lambdas outlive this function: capture only references to
     // objects owned by ui_ctx, and copy the helper lambda into each command.
     auto& app_shell = ui_ctx.app_shell;
 
-    auto toggle_shell_panel =
-        [&app_shell, &undo_mgr](const char* id, const char* undo_show, const char* undo_hide)
+    // Showing or hiding a panel is not an edit of the document: it stays off
+    // the undo stack, so Ctrl+Z after a style edit undoes the edit.
+    auto toggle_shell_panel = [&app_shell](const char* id)
     {
-        auto* shell = app_shell.get();
-        if (!shell)
-            return;
-        const bool was = shell->panel_visible(id);
-        shell->toggle_panel(id);
-        undo_mgr.push(UndoAction{was ? undo_hide : undo_show,
-                                 [shell, id, was]() { shell->set_panel_visible(id, was); },
-                                 [shell, id, was]() { shell->set_panel_visible(id, !was); }});
+        if (auto* shell = app_shell.get())
+            shell->toggle_panel(id);
     };
 
     cmds.push_back({"panel.toggle_timeline",
@@ -47,24 +41,24 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     [&, toggle_shell_panel]()
                     {
                         if (app_shell)
-                            toggle_shell_panel("core.timeline", "Show timeline", "Hide timeline");
+                            toggle_shell_panel("core.timeline");
                         else if (imgui_ui)
                             imgui_ui->set_timeline_visible(!imgui_ui->is_timeline_visible());
                     }});
 
-    cmds.push_back(
-        {"panel.toggle_curve_editor",
-         "Toggle Curve Editor",
-         "",
-         "Panel",
-         0,
-         [&, toggle_shell_panel]()
-         {
-             if (app_shell)
-                 toggle_shell_panel("core.curve_editor", "Show curve editor", "Hide curve editor");
-             else if (imgui_ui)
-                 imgui_ui->set_curve_editor_visible(!imgui_ui->is_curve_editor_visible());
-         }});
+    cmds.push_back({"panel.toggle_curve_editor",
+                    "Toggle Curve Editor",
+                    "",
+                    "Panel",
+                    0,
+                    [&, toggle_shell_panel]()
+                    {
+                        if (app_shell)
+                            toggle_shell_panel("core.curve_editor");
+                        else if (imgui_ui)
+                            imgui_ui->set_curve_editor_visible(
+                                !imgui_ui->is_curve_editor_visible());
+                    }});
 
     cmds.push_back({"panel.toggle_plugins",
                     "Toggle Plugins Panel",
@@ -74,28 +68,27 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     [&, toggle_shell_panel]()
                     {
                         if (app_shell)
-                            toggle_shell_panel("core.plugins", "Show plugins", "Hide plugins");
+                            toggle_shell_panel("core.plugins");
                         else if (imgui_ui)
                             imgui_ui->set_plugins_panel_visible(
                                 !imgui_ui->is_plugins_panel_visible());
                     }});
 
-    cmds.push_back(
-        {"panel.toggle_data",
-         "Toggle Data Sidebar",
-         "Ctrl+B",
-         "Panel",
-         static_cast<uint16_t>(ui::Icon::Database),
-         [&, toggle_shell_panel]()
-         {
-             if (app_shell)
-                 toggle_shell_panel("core.data", "Show data sidebar", "Hide data sidebar");
-             else if (imgui_ui)
-             {
-                 auto& lm = imgui_ui->get_layout_manager();
-                 lm.set_left_panel_visible(!lm.is_left_panel_visible());
-             }
-         }});
+    cmds.push_back({"panel.toggle_data",
+                    "Toggle Data Sidebar",
+                    "Ctrl+B",
+                    "Panel",
+                    static_cast<uint16_t>(ui::Icon::Database),
+                    [&, toggle_shell_panel]()
+                    {
+                        if (app_shell)
+                            toggle_shell_panel("core.data");
+                        else if (imgui_ui)
+                        {
+                            auto& lm = imgui_ui->get_layout_manager();
+                            lm.set_left_panel_visible(!lm.is_left_panel_visible());
+                        }
+                    }});
 
     cmds.push_back({"panel.toggle_topics",
                     "Toggle Topics Panel",
@@ -105,7 +98,7 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     [&, toggle_shell_panel]()
                     {
                         if (app_shell)
-                            toggle_shell_panel("core.topics", "Show topics", "Hide topics");
+                            toggle_shell_panel("core.topics");
                         else
                             ui_ctx.topics_panel.set_visible(!ui_ctx.topics_panel.is_visible());
                     }});
@@ -118,7 +111,7 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     [&, toggle_shell_panel]()
                     {
                         if (app_shell)
-                            toggle_shell_panel("core.logs", "Show log browser", "Hide log browser");
+                            toggle_shell_panel("core.logs");
                         else
                             ui_ctx.log_browser_panel.set_visible(
                                 !ui_ctx.log_browser_panel.is_visible());
@@ -140,65 +133,39 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                         ui_ctx.settings_panel.open();
                     }});
 
-    cmds.push_back(
-        {"panel.toggle_inspector",
-         "Toggle Inspector Panel",
-         "",
-         "Panel",
-         0,
-         [&, toggle_shell_panel]()
-         {
-             if (app_shell)
-             {
-                 toggle_shell_panel("core.inspector", "Show inspector", "Hide inspector");
-             }
-             else if (imgui_ui)
-             {
-                 auto& lm      = imgui_ui->get_layout_manager();
-                 bool  old_val = lm.is_inspector_visible();
-                 lm.set_inspector_visible(!old_val);
-                 undo_mgr.push(UndoAction{
-                     old_val ? "Hide inspector" : "Show inspector",
-                     [&imgui_ui, old_val]()
-                     {
-                         if (imgui_ui)
-                             imgui_ui->get_layout_manager().set_inspector_visible(old_val);
-                     },
-                     [&imgui_ui, old_val]()
-                     {
-                         if (imgui_ui)
-                             imgui_ui->get_layout_manager().set_inspector_visible(!old_val);
-                     }});
-             }
-         }});
+    cmds.push_back({"panel.toggle_inspector",
+                    "Toggle Inspector Panel",
+                    "",
+                    "Panel",
+                    0,
+                    [&, toggle_shell_panel]()
+                    {
+                        if (app_shell)
+                        {
+                            toggle_shell_panel("core.inspector");
+                        }
+                        else if (imgui_ui)
+                        {
+                            auto& lm      = imgui_ui->get_layout_manager();
+                            bool  old_val = lm.is_inspector_visible();
+                            lm.set_inspector_visible(!old_val);
+                        }
+                    }});
 
-    cmds.push_back(
-        {"panel.toggle_nav_rail",
-         "Toggle Navigation Rail",
-         "",
-         "Panel",
-         static_cast<uint16_t>(ui::Icon::Menu),
-         [&]()
-         {
-             if (imgui_ui)
-             {
-                 auto& lm      = imgui_ui->get_layout_manager();
-                 bool  old_val = lm.is_nav_rail_expanded();
-                 lm.set_nav_rail_expanded(!old_val);
-                 undo_mgr.push(UndoAction{
-                     old_val ? "Collapse nav rail" : "Expand nav rail",
-                     [&imgui_ui, old_val]()
-                     {
-                         if (imgui_ui)
-                             imgui_ui->get_layout_manager().set_nav_rail_expanded(old_val);
-                     },
-                     [&imgui_ui, old_val]()
-                     {
-                         if (imgui_ui)
-                             imgui_ui->get_layout_manager().set_nav_rail_expanded(!old_val);
-                     }});
-             }
-         }});
+    cmds.push_back({"panel.toggle_nav_rail",
+                    "Toggle Navigation Rail",
+                    "",
+                    "Panel",
+                    static_cast<uint16_t>(ui::Icon::Menu),
+                    [&]()
+                    {
+                        if (imgui_ui)
+                        {
+                            auto& lm      = imgui_ui->get_layout_manager();
+                            bool  old_val = lm.is_nav_rail_expanded();
+                            lm.set_nav_rail_expanded(!old_val);
+                        }
+                    }});
 
     cmds.push_back({"panel.toggle_data_editor",
                     "Toggle Data Editor",
@@ -219,18 +186,6 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                             {
                                 lm.set_inspector_visible(true);
                             }
-                            undo_mgr.push(UndoAction{
-                                vis ? "Hide data editor" : "Show data editor",
-                                [&imgui_ui, vis]()
-                                {
-                                    if (imgui_ui)
-                                        imgui_ui->get_layout_manager().set_inspector_visible(vis);
-                                },
-                                [&imgui_ui, vis]()
-                                {
-                                    if (imgui_ui)
-                                        imgui_ui->get_layout_manager().set_inspector_visible(!vis);
-                                }});
                         }
                     }});
 #else

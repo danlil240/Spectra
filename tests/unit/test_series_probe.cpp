@@ -566,6 +566,31 @@ TEST(HoverHit, LineSegmentBetweenSamplesIsInterpolated)
     EXPECT_EQ(v.point_index, 2u);
 }
 
+TEST(HoverHit, ReferenceLineTooltipHasNoInterpolatedRow)
+{
+    // An event marker (vertical reference line): its X is the data; the
+    // height the cursor happens to be at is not.
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = make_axes(fig, 0.0, 10.0, 0.0, 10.0);
+    ax.vline(2.5);
+    const auto np = hover_pick(fig, 250.0, 300.0);
+    ASSERT_TRUE(np.found);
+    const auto rows = tooltip_rows(np);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows[0].label, "X");
+    EXPECT_EQ(rows[0].value, "2.5");
+
+    Figure fig2({.width = 1000, .height = 500});
+    auto&  ax2 = make_axes(fig2, 0.0, 10.0, 0.0, 10.0);
+    ax2.hline(4.0);
+    const auto h = hover_pick(fig2, 600.0, 300.0);
+    ASSERT_TRUE(h.found);
+    const auto hrows = tooltip_rows(h);
+    ASSERT_EQ(hrows.size(), 1u);
+    EXPECT_EQ(hrows[0].label, "Y");
+    EXPECT_EQ(hrows[0].value, "4");
+}
+
 TEST(HoverHit, LargeSortedLineUsesWindowedSearch)
 {
     Figure             fig({.width = 1000, .height = 500});

@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "legend_interaction.hpp"
+    #include "visibility_refit.hpp"
 
     #include <algorithm>
     #include <cfloat>
@@ -569,7 +570,9 @@ void LegendInteraction::toggle_series(Series& s)
     auto& state          = get_state(&s);
     state.user_visible   = !state.user_visible;
     state.target_opacity = state.user_visible ? 1.0f : HIDDEN_OPACITY;
-    s.visible(state.user_visible);   // apply visibility to the actual series
+    // Apply to the series; a view that was auto-fitted re-fits to what is
+    // still visible (a zoomed or panned view stays).
+    ui::change_visibility_refit(drawing_axes_, [&]() { s.visible(state.user_visible); });
 }
 
 bool LegendInteraction::draw_entry_row(Series&         s,
@@ -669,7 +672,7 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 toggle_series(s);
             last_toggled_   = nullptr;
             suppress_click_ = &s;
-            solo_.toggle(*drawing_axes_, s);
+            ui::change_visibility_refit(drawing_axes_, [&]() { solo_.toggle(*drawing_axes_, s); });
             clicked = true;
         }
         if (hovered)

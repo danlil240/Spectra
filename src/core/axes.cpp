@@ -951,6 +951,19 @@ static bool consume_sticky_extent(const Series& s, AxisExtent& x, AxisExtent& y)
     return false;
 }
 
+// Autoscale fits the visible series only: a hidden (or soloed-away) series
+// must not set the range of the ones still shown.  When nothing is visible
+// the hidden series are fitted instead, so the axes keep a sensible range.
+static bool autoscale_includes_hidden(const std::vector<std::unique_ptr<Series>>& series)
+{
+    for (const auto& s : series)
+    {
+        if (s && !s->excluded_from_autoscale() && s->visible())
+            return false;
+    }
+    return true;
+}
+
 // Compute the raw (unpadded) data extent across all series.  Every autoscale
 // mode shares this so they all cover the same series types.
 // `zoom_center` selects the view.zoom_in/out variant (see data_center()):
@@ -960,11 +973,12 @@ static void data_extent_raw(const std::vector<std::unique_ptr<Series>>& series,
                             AxisExtent&                                 y,
                             bool                                        zoom_center = false)
 {
+    const bool include_hidden = !zoom_center && autoscale_includes_hidden(series);
     for (const auto& s : series)
     {
         if (!s || s->excluded_from_autoscale())
             continue;
-        if (zoom_center && !s->visible())
+        if (!include_hidden && !s->visible())
             continue;
 
         // Per-series double offsets: logical x = x_offset + stored float
@@ -1269,9 +1283,12 @@ static bool windowed_y_extent(const std::vector<std::unique_ptr<Series>>& series
         }
     };
 
+    const bool include_hidden = autoscale_includes_hidden(series);
     for (const auto& s : series)
     {
-        if (s->excluded_from_autoscale())
+        if (!s || s->excluded_from_autoscale())
+            continue;
+        if (!include_hidden && !s->visible())
             continue;
         current_xoff = s->x_offset();
         current_yoff = s->y_offset();
@@ -1500,9 +1517,10 @@ const Axes::DataExtentCache& Axes::data_extent_cached() const
     data_extent_raw(series_, x, y);
     AxisExtent sx;
     AxisExtent sy;
+    const bool include_hidden = autoscale_includes_hidden(series_);
     for (const auto& s : series_)
     {
-        if (s && !s->excluded_from_autoscale())
+        if (s && !s->excluded_from_autoscale() && (include_hidden || s->visible()))
             consume_sticky_extent(*s, sx, sy);
     }
     extent_cache_.key   = std::move(key);

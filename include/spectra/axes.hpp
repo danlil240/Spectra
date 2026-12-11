@@ -537,6 +537,10 @@ class Axes : public AxesBase
 
     /// @brief Fit axis limits to the data of all visible series.
     void auto_fit() override;
+    /// @brief Limits auto_fit() would give for the current data and autoscale
+    /// mode; the view is not changed.  Hidden series are not fitted (unless
+    /// every series is hidden).
+    void fitted_limits(AxisLimits& x, AxisLimits& y) const { auto_limits(x, y); }
 
     // ── Continuous topic-driven auto-zoom ──
     //

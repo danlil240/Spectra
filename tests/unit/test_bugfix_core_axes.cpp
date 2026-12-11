@@ -308,3 +308,50 @@ TEST(BugfixCoreAxes, CachedAutoscaleFollowsDataChanges)
     ref.set_excluded_from_autoscale(true);
     EXPECT_DOUBLE_EQ(ax.y_limits().max, 5.0);
 }
+
+// ─── Auto-fit ignores hidden series (QA 2026-12 P1) ─────────────────────────
+
+TEST(BugfixCoreAxes, AutoFitSkipsHiddenSeries)
+{
+    Axes               ax;
+    std::vector<float> x     = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> small = {20.0f, 21.0f, 22.0f, 23.0f};
+    std::vector<float> big   = {0.0f, 1000.0f, 2000.0f, 3000.0f};
+    ax.line(x, small);
+    auto& rpm = ax.line(x, big);
+    ax.autoscale_mode(AutoscaleMode::Tight);
+
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 3000.0);
+
+    // Hiding the large series re-fits an auto view to the one still shown.
+    rpm.visible(false);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 23.0);
+
+    // An explicit auto_fit() (A, R, double-click) fits the same way.
+    ax.ylim(0.0, 5000.0);
+    ax.auto_fit();
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 23.0);
+
+    AxisLimits fx;
+    AxisLimits fy;
+    ax.fitted_limits(fx, fy);
+    EXPECT_DOUBLE_EQ(fy.min, 20.0);
+    EXPECT_DOUBLE_EQ(fy.max, 23.0);
+
+    rpm.visible(true);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 3000.0);
+}
+
+TEST(BugfixCoreAxes, AutoFitFallsBackToHiddenWhenNothingVisible)
+{
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y = {5.0f, 6.0f, 7.0f};
+    auto&              s = ax.line(x, y);
+    ax.autoscale_mode(AutoscaleMode::Tight);
+    s.visible(false);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 5.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 7.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 2.0);
+}

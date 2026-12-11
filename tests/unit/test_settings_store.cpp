@@ -1,6 +1,8 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+
+#include "core/axis_ticks.hpp"
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -280,4 +282,35 @@ TEST(PlotDefaults, NewAxesAndSeriesStartWithThem)
     spectra::Figure plain;
     spectra::ui::settings::apply_plot_defaults(plain, PlotDefaults{});
     EXPECT_FALSE(plain.style_sheet().has_value());
+}
+
+// Tick number format and decimal separator: saved, sanitized, and applied as
+// the process-wide tick label style.
+TEST(PlotDefaults, TickNumberFormatAndDecimalSeparator)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_tick_style_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed())
+           + ".json");
+    SettingsStore store;
+    EXPECT_EQ(store.data().plot.tick_number_format, 0);
+    EXPECT_FALSE(store.data().plot.decimal_comma);
+    store.data_mut().plot.tick_number_format = 1;
+    store.data_mut().plot.decimal_comma      = true;
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().plot.tick_number_format, 1);
+    EXPECT_TRUE(loaded.data().plot.decimal_comma);
+    std::filesystem::remove(path);
+
+    spectra::ui::settings::PlotDefaults bad;
+    bad.tick_number_format = 9;
+    EXPECT_EQ(spectra::ui::settings::sanitize_plot_defaults(bad).tick_number_format, 0);
+
+    spectra::ui::settings::apply_tick_label_settings(loaded.data().plot);
+    EXPECT_EQ(spectra::tick_label_style(),
+              (spectra::TickLabelStyle{spectra::TickNumberFormat::Plain, ','}));
+    spectra::ui::settings::apply_tick_label_settings({});
+    EXPECT_EQ(spectra::tick_label_style(), spectra::TickLabelStyle{});
 }

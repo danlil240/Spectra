@@ -27,12 +27,20 @@ struct PlotDefaults
     float text_size       = 14.0f;   // axis label px; ticks are 1 px smaller, titles 4 px larger
     bool  grid            = true;
     int   legend_position = 5;   // spectra::LegendPosition (5 = Best)
+    // Tick numbers of every plot (an app preference, applied at once):
+    // spectra::TickNumberFormat (0 Auto, 1 Plain, 2 Scientific) and "1,5" vs "1.5".
+    int  tick_number_format = 0;
+    bool decimal_comma      = false;
 
     bool operator==(const PlotDefaults&) const = default;
 };
 
 // Clamp to what the plot text / line code accepts.
 PlotDefaults sanitize_plot_defaults(PlotDefaults p);
+
+// Makes the tick number format / decimal separator the process-wide tick
+// label style (spectra::set_tick_label_style).
+void apply_tick_label_settings(const PlotDefaults& p);
 
 struct SettingsData
 {

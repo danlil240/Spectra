@@ -437,7 +437,7 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
         {2,
          "Plot Defaults",
          "line width thickness marker size plot text font label tick grid legend position new "
-         "figure default",
+         "figure default number format decimal separator comma point scientific exponent",
          &SettingsPanel::draw_plot_defaults_section},
     };
     count = sizeof(k_sections) / sizeof(k_sections[0]);
@@ -1348,6 +1348,22 @@ void SettingsPanel::draw_plot_defaults_section()
     }
     if (widgets::checkbox_field("Show grid", p.grid))
         changed = true;
+
+    // Tick numbers: an app preference that applies to every plot at once.
+    static constexpr const char* k_number_formats[] = {"Auto",
+                                                       "Plain (no exponent)",
+                                                       "Scientific (exponent)"};
+    ImGui::SetNextItemWidth(field_w);
+    if (ImGui::Combo("Tick number format", &p.tick_number_format, k_number_formats, 3))
+        changed = true;
+    static constexpr const char* k_separators[] = {"Point  1.5", "Comma  1,5"};
+    int                          sep_idx        = p.decimal_comma ? 1 : 0;
+    ImGui::SetNextItemWidth(field_w);
+    if (ImGui::Combo("Decimal separator", &sep_idx, k_separators, 2))
+    {
+        p.decimal_comma = sep_idx == 1;
+        changed         = true;
+    }
 
     const bool is_default = store_->data().plot == PlotDefaults{};
     ImGui::BeginDisabled(is_default);

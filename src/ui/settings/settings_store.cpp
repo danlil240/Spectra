@@ -11,6 +11,7 @@
 #include <spectra/style.hpp>
 #include <sstream>
 
+#include "core/axis_ticks.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra::ui::settings
@@ -168,7 +169,9 @@ std::string serialize(const SettingsData& d)
     os << "    \"plot_marker_size\": " << d.plot.marker_size << ",\n";
     os << "    \"plot_text_size\": " << d.plot.text_size << ",\n";
     os << "    \"plot_grid\": " << (d.plot.grid ? "true" : "false") << ",\n";
-    os << "    \"plot_legend_position\": " << d.plot.legend_position << "\n";
+    os << "    \"plot_legend_position\": " << d.plot.legend_position << ",\n";
+    os << "    \"plot_tick_number_format\": " << d.plot.tick_number_format << ",\n";
+    os << "    \"plot_decimal_comma\": " << (d.plot.decimal_comma ? "true" : "false") << "\n";
     os << "  },\n";
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
@@ -284,7 +287,10 @@ bool SettingsStore::load(const std::string& path)
         p.grid      = read_json_bool(json, "plot_grid", p.grid);
         p.legend_position =
             static_cast<int>(read_json_number(json, "plot_legend_position", p.legend_position));
-        data_.plot = sanitize_plot_defaults(p);
+        p.tick_number_format = static_cast<int>(
+            read_json_number(json, "plot_tick_number_format", p.tick_number_format));
+        p.decimal_comma = read_json_bool(json, "plot_decimal_comma", p.decimal_comma);
+        data_.plot      = sanitize_plot_defaults(p);
     }
 
     {
@@ -410,7 +416,16 @@ PlotDefaults sanitize_plot_defaults(PlotDefaults p)
     // legend is a per-figure choice.
     if (p.legend_position < 0 || p.legend_position > 6 || p.legend_position == 4)
         p.legend_position = d.legend_position;
+    if (p.tick_number_format < 0 || p.tick_number_format > 2)
+        p.tick_number_format = d.tick_number_format;
     return p;
+}
+
+void apply_tick_label_settings(const PlotDefaults& raw)
+{
+    const PlotDefaults p = sanitize_plot_defaults(raw);
+    spectra::set_tick_label_style({static_cast<spectra::TickNumberFormat>(p.tick_number_format),
+                                   p.decimal_comma ? ',' : '.'});
 }
 
 void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)
@@ -588,6 +603,8 @@ bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store)
 
 void SettingsStore::notify_change()
 {
+    // Tick number format / decimal separator apply to every plot at once.
+    apply_tick_label_settings(data_.plot);
     if (on_change_)
         on_change_();
 }

@@ -516,6 +516,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
     }
+    if (ui->settings_store)
+        ui::settings::apply_tick_label_settings(ui->settings_store->data().plot);
     if (ui->settings_store && ui->fig_mgr)
     {
         ui->fig_mgr->set_new_figure_hook(

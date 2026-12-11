@@ -432,10 +432,11 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     // v4: Mode transition state
     os << R"(  "mode_transition_state": ")" << escape_json(data.mode_transition_state) << "\",\n";
 
-    // Layouts: dock / split-pane arrangement, with figure positions as ids
-    // (optional key; brace-escaped so the minimal reader's object scanning
-    // never sees its JSON structure).  Workspaces do not store it.
-    if (data.layout_only && !data.dock_state.empty())
+    // Dock / split-pane arrangement, with figure positions as ids (optional
+    // key; brace-escaped so the minimal reader's object scanning never sees
+    // its JSON structure).  Layouts and workspaces both store it, so Save,
+    // autosave and crash recovery bring the panes back.
+    if (!data.dock_state.empty())
         os << R"(  "dock_state": ")" << escape_json_text(data.dock_state) << "\",\n";
 
     // Last export directory
@@ -1094,9 +1095,8 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
         data.mode_transition_state = read_string_value(json, "mode_transition_state");
     }
 
-    // Dock arrangement (layouts only)
-    if (data.layout_only)
-        data.dock_state = read_string_value(json, "dock_state");
+    // Dock arrangement (absent in files written before workspaces stored it)
+    data.dock_state = read_string_value(json, "dock_state");
 
     // Last export directory (versionless — graceful default for old files)
     data.last_export_dir = read_string_value(json, "last_export_dir");

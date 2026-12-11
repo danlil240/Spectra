@@ -442,19 +442,27 @@ TEST(LayoutFile, BindingsWithJsonCharactersSurviveTheFile)
     EXPECT_EQ(loaded.dock_state, data.dock_state);
 }
 
-TEST(LayoutFile, PlainWorkspaceSaveHasNoLayoutKeys)
+// A plain workspace (File > Save, autosave) is not a layout, but it keeps the
+// split-pane arrangement so reopening or recovering brings the panes back.
+TEST(LayoutFile, PlainWorkspaceSaveKeepsDockState)
 {
     auto                 fig  = make_dashboard();
     std::vector<Figure*> figs = {fig.get()};
     auto                 data = Workspace::capture(figs, 0, "dark", true, 300.0f, false);
-    data.dock_state           = "{\"active\":3}";   // session ids: not saved in workspaces
-    const auto path           = temp_path("plain.spectra");
+    data.dock_state =
+        "{\"active\":0,\"root\":{\"id\":1,\"split\":\"h\",\"ratio\":0.5,\"children\":[1,2]}}";
+    const auto path = temp_path("plain.spectra");
     ASSERT_TRUE(Workspace::save(path.string(), data));
     const std::string text = read_file(path);
+    WorkspaceData     loaded;
+    ASSERT_TRUE(Workspace::load(path.string(), loaded));
     fs::remove(path);
     EXPECT_EQ(text.find("layout_only"), std::string::npos);
-    EXPECT_EQ(text.find("dock_state"), std::string::npos);
+    EXPECT_NE(text.find("dock_state"), std::string::npos);
     EXPECT_NE(text.find("\"point_count\": 3"), std::string::npos);
+    EXPECT_FALSE(loaded.layout_only);
+    EXPECT_EQ(loaded.dock_state, data.dock_state);
+    ASSERT_EQ(loaded.figures.size(), 1u);
 }
 
 // A v3 workspace written by an older build: no layout keys, no axes_index,

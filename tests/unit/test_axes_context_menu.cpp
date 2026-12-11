@@ -239,9 +239,10 @@ TEST(AxesContextMenu, Axes3DMenu)
     EXPECT_NE(find_command(items, "file.export_png"), nullptr);
     EXPECT_NE(find_kind(items, AxesMenuItemKind::Link3D), nullptr);
     EXPECT_NE(find_command(items, "view.toggle_spikes_3d"), nullptr);
+    EXPECT_NE(find_command(items, "view.toggle_legend"), nullptr);
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::LinkX), nullptr);
     // 2D-only items
-    EXPECT_EQ(find_command(items, "view.toggle_legend"), nullptr);
+    EXPECT_EQ(find_command(items, "view.toggle_crosshair"), nullptr);
     EXPECT_EQ(find_command(items, "file.export_svg"), nullptr);
     EXPECT_EQ(find_command(items, "file.export_pdf"), nullptr);
     // The inspector has a 3D axes page, so 3D axes offer it too (issue #105).

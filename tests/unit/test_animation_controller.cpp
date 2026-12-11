@@ -186,3 +186,24 @@ TEST(AnimationController, UpdateWithNoAnimations)
     }
     EXPECT_FALSE(ctrl.has_active_animations());
 }
+
+TEST(AnimationController, CancelForCameraAndGcCameraAnims)
+{
+    AnimationController ctrl;
+    Camera              cam1;
+    Camera              cam2;
+    Camera              target;
+    target.azimuth = 120.0f;
+
+    ctrl.animate_camera(cam1, target, 0.2f, ease::linear);
+    ctrl.animate_camera(cam2, target, 0.2f, ease::linear);
+    EXPECT_EQ(ctrl.active_count(), 2u);
+
+    ctrl.cancel_for_camera(&cam1);
+    EXPECT_EQ(ctrl.active_count(), 1u);
+
+    ctrl.update(0.25f);
+    EXPECT_FALSE(ctrl.has_active_animations());
+    EXPECT_NEAR(cam2.azimuth, 120.0f, 1e-3f);
+    EXPECT_NEAR(cam1.azimuth, 45.0f, 1e-3f);   // unchanged because cancelled
+}

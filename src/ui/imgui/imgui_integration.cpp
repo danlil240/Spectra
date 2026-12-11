@@ -584,31 +584,41 @@ namespace
 
 // The view cube of every 3D axes of `figure` (geometry: ui/overlay/view_cube.hpp;
 // clicks are handled by InputHandler::handle_view_cube_click).
-void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font)
+void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font, float ui_scale)
 {
     if (!dl)
         return;
     const auto&  c     = ui::theme();
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     ImFont*      f     = font ? font : ImGui::GetFont();
+    const float  s     = std::clamp(ui_scale, 0.5f, 3.0f);
     for (auto& ax_base : figure.all_axes_mut())
     {
         const auto* ax3d = dynamic_cast<const Axes3D*>(ax_base.get());
         if (!ax3d)
             continue;
-        const view_cube::Layout layout = view_cube::compute_layout(*ax3d);
+        const view_cube::Layout layout = view_cube::compute_layout(*ax3d, s);
         if (!layout.valid)
             continue;
         const view_cube::Hit hit = view_cube::hit_test(layout, mouse.x, mouse.y);
 
+        const char* hovered_face_label = nullptr;
         for (int i = 0; i < layout.visible_count; ++i)
         {
             const view_cube::Face& face =
                 layout.faces[static_cast<size_t>(layout.order[static_cast<size_t>(i)])];
             const bool hovered = hit.kind == view_cube::HitKind::Face && hit.preset == face.preset;
-            ImVec2     pts[4];
+            if (hovered)
+                hovered_face_label = face.label;
+            ImVec2 pts[4];
+            float  min_fx = face.x[0];
+            float  max_fx = face.x[0];
             for (int k = 0; k < 4; ++k)
+            {
                 pts[k] = ImVec2(face.x[static_cast<size_t>(k)], face.y[static_cast<size_t>(k)]);
+                min_fx = std::min(min_fx, pts[k].x);
+                max_fx = std::max(max_fx, pts[k].x);
+            }
             // Faces turned away from the viewer are drawn fainter.
             const float shade = 0.55f + 0.45f * std::clamp(face.facing, 0.0f, 1.0f);
             const auto  fill  = hovered ? c.accent_muted.with_alpha(0.6f)
@@ -620,11 +630,19 @@ void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font)
                             ImDrawFlags_Closed,
                             1.0f);
 
-            // Label faces seen head-on enough to fit the word.
-            if (face.facing > 0.35f)
+            // Label faces seen head-on enough to fit the word; scale down to
+            // prevent longer labels (RIGHT, BACK, BOTTOM) from overflowing.
+            const float face_w = max_fx - min_fx;
+            if (face.facing > 0.35f && face_w > 10.0f * s)
             {
-                const float  size = 11.0f * std::clamp(face.facing, 0.8f, 1.0f);
-                const ImVec2 ts   = f->CalcTextSizeA(size, FLT_MAX, 0.0f, face.label);
+                float       size        = 10.5f * s * std::clamp(face.facing, 0.8f, 1.0f);
+                ImVec2      ts          = f->CalcTextSizeA(size, FLT_MAX, 0.0f, face.label);
+                const float max_label_w = face_w * 0.86f;
+                if (ts.x > max_label_w && ts.x > 1.0f)
+                {
+                    size = std::max(7.0f * s, size * (max_label_w / ts.x));
+                    ts   = f->CalcTextSizeA(size, FLT_MAX, 0.0f, face.label);
+                }
                 dl->AddText(f,
                             size,
                             ImVec2(face.center_x - ts.x * 0.5f, face.center_y - ts.y * 0.5f),
@@ -635,24 +653,27 @@ void draw_view_cubes(Figure& figure, ImDrawList* dl, ImFont* font)
             }
         }
 
-        // Projection toggle under the cube.
+        if (hovered_face_label)
+            ImGui::SetTooltip("Snap to %s view (or drag to orbit)", hovered_face_label);
+
+        // Projection toggle under the cube — uses exact layout.toggle rect.
         const Rect&  t       = layout.toggle;
         const bool   t_hover = hit.kind == view_cube::HitKind::ProjectionToggle;
         const bool   ortho = ax3d->camera().projection_mode == Camera::ProjectionMode::Orthographic;
         const char*  text  = ortho ? "ORTHO" : "PERSP";
-        const ImVec2 t0(t.x + t.w * 0.2f, t.y);
-        const ImVec2 t1(t.x + t.w * 0.8f, t.y + t.h);
+        const ImVec2 t0(t.x, t.y);
+        const ImVec2 t1(t.x + t.w, t.y + t.h);
         dl->AddRectFilled(t0,
                           t1,
                           ui::to_imu32(t_hover ? c.accent_muted : c.bg_elevated, 0.88f),
-                          4.0f);
+                          4.0f * s);
         dl->AddRect(t0,
                     t1,
                     ui::to_imu32(t_hover ? c.accent : c.border_default, 0.9f),
-                    4.0f,
+                    4.0f * s,
                     0,
                     1.0f);
-        const float  size = 9.5f;
+        const float  size = 9.5f * s;
         const ImVec2 ts   = f->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
         dl->AddText(f,
                     size,
@@ -687,6 +708,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
+    inspector_.set_input_handler(input_handler_);
+    if (input_handler_)
+        input_handler_->set_ui_scale(theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
 
     if (app_shell_)
         app_shell_->set_current_figure(&figure);
@@ -722,7 +746,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     // Update bottom panel height so canvas shrinks when timeline is open
     if (layout_manager_)
     {
-        float target_h = (show_timeline_ && timeline_editor_) ? 200.0f : 0.0f;
+        float target_h = (show_timeline_ && timeline_editor_) ? timeline_height_ : 0.0f;
         float cur_h    = layout_manager_->bottom_panel_height();
         float new_h    = cur_h + (target_h - cur_h) * std::min(1.0f, 12.0f * dt);
         if (std::abs(new_h - target_h) < 0.5f)
@@ -925,7 +949,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         data_interaction_->set_compare_suppressed(
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
         data_interaction_->draw_overlays(io.DisplaySize.x, io.DisplaySize.y, &figure, overlay_dl);
-        draw_view_cubes(figure, overlay_dl, font_heading_);
+        const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+        draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
 
         // In split mode, draw_overlays only draws legends for the active figure.
         // Draw the legend of every other pane's *visible* figure as well — not
@@ -942,7 +967,10 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
                 if (fig && fig != &figure)
                 {
                     data_interaction_->draw_legend_for_figure(*fig);
-                    draw_view_cubes(*fig, overlay_dl, font_heading_);
+                    draw_view_cubes(*fig,
+                                    overlay_dl,
+                                    font_heading_,
+                                    theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
                     // An empty figure keeps its "No data yet" hint in any pane.
                     draw_empty_axes_hints(*fig);
                 }

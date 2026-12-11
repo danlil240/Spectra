@@ -32,17 +32,27 @@ struct CurveHitResult
     float        value          = 0.0f;
 };
 
+// Snapshot of a single keyframe before a drag begins (for Esc revert & multi-select drag).
+struct CurveKeyframeSnapshot
+{
+    uint32_t      channel_id = 0;
+    size_t        index      = 0;
+    TypedKeyframe original;
+};
+
 // Drag state for interactive editing.
 struct CurveDragState
 {
-    bool         active         = false;
-    CurveHitType dragging       = CurveHitType::None;
-    uint32_t     channel_id     = 0;
-    size_t       keyframe_index = 0;
-    float        start_time     = 0.0f;
-    float        start_value    = 0.0f;
-    float        start_mouse_x  = 0.0f;
-    float        start_mouse_y  = 0.0f;
+    bool                               active         = false;
+    CurveHitType                       dragging       = CurveHitType::None;
+    uint32_t                           channel_id     = 0;
+    size_t                             keyframe_index = 0;
+    float                              start_time     = 0.0f;
+    float                              start_value    = 0.0f;
+    float                              start_mouse_x  = 0.0f;
+    float                              start_mouse_y  = 0.0f;
+    TypedKeyframe                      start_kf;
+    std::vector<CurveKeyframeSnapshot> selected_snapshots;
 };
 
 // View transform for the curve editor coordinate space.

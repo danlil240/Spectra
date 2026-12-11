@@ -397,25 +397,44 @@ void InputHandler::clear_figure_cache(Figure* fig)
                     transition_engine_->cancel_for_axes(twin);
             }
         }
+        for (const auto& ax_base : fig->all_axes())
+        {
+            if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+            {
+                if (anim_ctrl_)
+                    anim_ctrl_->cancel_for_camera(&ax3d->camera());
+                if (transition_engine_)
+                    transition_engine_->cancel_for_camera(&ax3d->camera());
+                set_axes3d_auto_ortho(ax3d, false);
+                if (zoom3d_burst_ && zoom3d_burst_->axes == ax3d)
+                    zoom3d_burst_.reset();
+            }
+        }
     }
-    else if (anim_ctrl_)
+    else
     {
-        anim_ctrl_->cancel_all();
+        if (anim_ctrl_)
+            anim_ctrl_->cancel_all();
+        if (transition_engine_)
+            transition_engine_->cancel_all();
+        auto_ortho_axes_.clear();
+        zoom3d_burst_.reset();
     }
 
     if (!fig || figure_ == fig)
     {
-        figure_            = nullptr;
-        active_axes_       = nullptr;
-        active_axes_base_  = nullptr;
-        last_pressed_axes_ = nullptr;
-        drag3d_axes_       = nullptr;
-        measure_axes_      = nullptr;
-        tip_dragging_      = false;
-        mode_              = InteractionMode::Idle;
-        is_3d_orbit_drag_  = false;
-        is_3d_pan_drag_    = false;
-        gutter_drag_       = AxisGutter::None;
+        figure_               = nullptr;
+        active_axes_          = nullptr;
+        active_axes_base_     = nullptr;
+        last_pressed_axes_    = nullptr;
+        drag3d_axes_          = nullptr;
+        measure_axes_         = nullptr;
+        tip_dragging_         = false;
+        mode_                 = InteractionMode::Idle;
+        is_3d_orbit_drag_     = false;
+        is_3d_pan_drag_       = false;
+        view_cube_face_armed_ = false;
+        gutter_drag_          = AxisGutter::None;
     }
 }
 
@@ -546,7 +565,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
     // Handle 3D axes camera interaction
     if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
     {
-        handle_mouse_button_3d(axes3d, button, action, x, y);
+        handle_mouse_button_3d(axes3d, button, action, mods, x, y);
         return;   // 3D axes don't support other interactions
     }
 

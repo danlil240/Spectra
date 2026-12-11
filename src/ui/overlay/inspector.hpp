@@ -16,6 +16,7 @@ struct ImFont;
 namespace spectra
 {
 class CommandRegistry;
+class InputHandler;
 class PluginManager;
 class UndoManager;
 }   // namespace spectra
@@ -56,6 +57,9 @@ class Inspector
     // Command registry (not owned): the Style picker runs style.<name> so the
     // change is undoable like the palette command.
     void set_command_registry(CommandRegistry* cr) { command_registry_ = cr; }
+
+    // Input handler (not owned): lets 3D camera controls keep auto_ortho in sync.
+    void set_input_handler(InputHandler* ih) { input_handler_ = ih; }
 
     // Axis range edited in the X / Y AXIS "Range" fields: @p ax already has
     // its new limits, @p old_x / @p old_y are the previous ones.  Calls of one
@@ -109,6 +113,7 @@ class Inspector
     AxisStyleEdit    axis_style_edit_;
     SeriesClipboard* clipboard_        = nullptr;
     CommandRegistry* command_registry_ = nullptr;
+    InputHandler*    input_handler_    = nullptr;
     DeferRemovalFn   defer_removal_;
     AxesLimitsEditFn on_limits_edited_;
 

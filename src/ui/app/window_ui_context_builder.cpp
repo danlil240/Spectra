@@ -282,6 +282,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_undo_manager(&ui->undo_mgr);
         ui->imgui_ui->set_axis_link_manager(&ui->axis_link_mgr);
         ui->imgui_ui->set_input_handler(&ui->input_handler);
+        ui->timeline_editor.set_interpolator(&ui->keyframe_interpolator);
+        ui->timeline_editor.set_camera_animator(&ui->camera_animator);
         ui->imgui_ui->set_timeline_editor(&ui->timeline_editor);
         ui->imgui_ui->set_keyframe_interpolator(&ui->keyframe_interpolator);
         ui->imgui_ui->set_curve_editor(&ui->curve_editor);

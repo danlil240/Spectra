@@ -50,7 +50,8 @@ struct KeyframeMarker
 // A named track in the timeline (e.g., "X Position", "Color", "Opacity").
 struct TimelineTrack
 {
-    uint32_t    id = 0;
+    uint32_t    id         = 0;
+    uint32_t    channel_id = 0;   // Linked KeyframeInterpolator channel (0 = unlinked)
     std::string name;
     Color       color    = colors::cyan;
     bool        visible  = true;
@@ -119,6 +120,9 @@ class TimelineEditor
 
     float fps() const;
     void  set_fps(float target_fps);
+
+    float playback_speed() const;
+    void  set_playback_speed(float speed);
 
     // Frame count derived from duration * fps.
     uint32_t frame_count() const;
@@ -265,12 +269,13 @@ class TimelineEditor
     mutable std::mutex mutex_;
 
     // Playback
-    PlaybackState state_         = PlaybackState::Stopped;
-    float         playhead_      = 0.0f;
-    float         duration_      = 10.0f;
-    float         fps_           = 60.0f;
-    LoopMode      loop_mode_     = LoopMode::None;
-    int           ping_pong_dir_ = 1;   // +1 forward, -1 backward
+    PlaybackState state_          = PlaybackState::Stopped;
+    float         playhead_       = 0.0f;
+    float         duration_       = 10.0f;
+    float         fps_            = 60.0f;
+    float         playback_speed_ = 1.0f;
+    LoopMode      loop_mode_      = LoopMode::None;
+    int           ping_pong_dir_  = 1;   // +1 forward, -1 backward
 
     // Loop region
     float loop_in_         = 0.0f;
@@ -289,6 +294,17 @@ class TimelineEditor
     float view_start_ = 0.0f;
     float view_end_   = 10.0f;
     float zoom_       = 100.0f;   // pixels per second
+
+    // Interactive ImGui timeline editing state (drag keyframes / box select / pan)
+    bool                                    kf_dragging_     = false;
+    float                                   kf_drag_start_t_ = 0.0f;
+    float                                   kf_drag_last_dt_ = 0.0f;
+    std::vector<std::pair<uint32_t, float>> kf_drag_originals_;
+    bool                                    box_selecting_ = false;
+    float                                   box_start_x_   = 0.0f;
+    float                                   box_start_y_   = 0.0f;
+    bool                                    pan_dragging_  = false;
+    float                                   pan_last_x_    = 0.0f;
 
     // KeyframeInterpolator (optional, not owned)
     KeyframeInterpolator* interpolator_    = nullptr;

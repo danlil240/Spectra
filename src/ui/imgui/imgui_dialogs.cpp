@@ -2,6 +2,10 @@
 
     #include <cstdio>
     #include <ranges>
+    #include <string>
+    #include <unordered_map>
+    #include <utility>
+    #include <vector>
 
     #include "imgui_integration_internal.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -14,6 +18,9 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/overlay/visibility_refit.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/input/tool_hints.hpp"
+    #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/command_registry.hpp"
 
 namespace spectra
 {
@@ -276,6 +283,101 @@ void ImGuiIntegration::draw_plot_overlay_dialog()
 {
     plot_overlay_dialog_.set_fonts(font_body_, font_heading_);
     plot_overlay_dialog_.draw();
+}
+
+void ImGuiIntegration::draw_shortcut_sheet()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2         size(std::min(640.0f, vp->WorkSize.x - 2.0f * ui::tokens::SPACE_4),
+                      std::min(620.0f, vp->WorkSize.y - 2.0f * ui::tokens::SPACE_4));
+    ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    if (ImGui::Begin("Keyboard Shortcuts and Mouse Gestures###shortcut_sheet",
+                     &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
+    {
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetWindowFocus();
+        const auto&           colors = theme_colors();
+        const ImVec4          dim(colors.text_secondary.r,
+                         colors.text_secondary.g,
+                         colors.text_secondary.b,
+                         1.0f);
+        const ImGuiTableFlags table_flags =
+            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
+        auto heading = [&](const char* text)
+        {
+            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
+            if (font_heading_)
+                ImGui::PushFont(font_heading_);
+            ImGui::TextUnformatted(text);
+            if (font_heading_)
+                ImGui::PopFont();
+            ImGui::Separator();
+        };
+        auto row = [&](const char* left, const char* right)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(left);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::PushStyleColor(ImGuiCol_Text, dim);
+            ImGui::TextWrapped("%s", right);
+            ImGui::PopStyleColor();
+        };
+
+        if (command_registry_ && command_registry_->find("help.show"))
+        {
+            if (ImGui::Button("Open the online documentation"))
+                command_registry_->execute("help.show");
+        }
+
+        // Commands that have a key, grouped by category in registry order.
+        if (command_registry_)
+        {
+            std::vector<std::string> categories;
+            std::unordered_map<std::string, std::vector<std::pair<std::string, std::string>>> rows;
+            for (const Command* cmd : command_registry_->all_commands())
+            {
+                if (!cmd || !cmd->enabled)
+                    continue;
+                const std::string key =
+                    menu_shortcut_text(shortcut_manager_, command_registry_, cmd->id);
+                if (key.empty())
+                    continue;
+                auto [it, added] = rows.try_emplace(cmd->category);
+                if (added)
+                    categories.push_back(cmd->category);
+                it->second.emplace_back(key, cmd->label);
+            }
+            for (const std::string& category : categories)
+            {
+                heading(category.c_str());
+                if (ImGui::BeginTable(("##keys_" + category).c_str(), 2, table_flags))
+                {
+                    ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                    ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+                    for (const auto& [key, label] : rows[category])
+                        row(key.c_str(), label.c_str());
+                    ImGui::EndTable();
+                }
+            }
+        }
+
+        heading("Mouse");
+        if (ImGui::BeginTable("##gestures", 2, table_flags))
+        {
+            ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+            for (const ui::GestureHint& g : ui::GESTURE_HINTS)
+                row(g.gesture, g.effect);
+            ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+    if (!open)
+        shortcut_sheet_open_ = false;
 }
 
 void ImGuiIntegration::draw_cvd_preview_badge()

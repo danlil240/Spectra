@@ -407,6 +407,10 @@ class ImGuiIntegration
     PluginManager* plugin_manager() const { return plugin_manager_; }
 
     // Plugins panel visibility
+    // Shortcut sheet (?, F1): every command that has a key, then the mouse
+    // gestures, with a link to the online documentation.
+    bool is_shortcut_sheet_open() const { return shortcut_sheet_open_; }
+    void set_shortcut_sheet_open(bool open) { shortcut_sheet_open_ = open; }
     bool is_plugins_panel_visible() const { return show_plugins_panel_; }
     void set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
 
@@ -793,6 +797,7 @@ class ImGuiIntegration
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
+    void draw_shortcut_sheet();
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
@@ -973,7 +978,8 @@ class ImGuiIntegration
     PluginManager* plugin_manager_ = nullptr;
 
     // Plugins panel state
-    bool                     show_plugins_panel_ = false;
+    bool                     show_plugins_panel_  = false;
+    bool                     shortcut_sheet_open_ = false;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
     std::string              plugin_panel_status_;

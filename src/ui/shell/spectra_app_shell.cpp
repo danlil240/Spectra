@@ -196,13 +196,13 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     help.icon       = Icon::Help;
     help.label      = "Help";
     help.id         = "help";
-    help.tooltip    = with_key("Help", "help.show");
+    help.tooltip    = with_key("Shortcuts and help", "help.shortcuts");
     help.pin_bottom = true;
     help.is_active  = []() { return false; };
     help.on_click   = [imgui = imgui_]()
     {
         if (imgui->command_registry())
-            imgui->command_registry()->execute("help.show");
+            imgui->command_registry()->execute("help.shortcuts");
     };
     out.push_back(std::move(help));
 }

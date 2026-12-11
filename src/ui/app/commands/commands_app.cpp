@@ -120,6 +120,11 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             cmd_palette.close();
                             return;
                         }
+                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_shortcut_sheet_open())
+                        {
+                            ui_ctx.imgui_ui->set_shortcut_sheet_open(false);
+                            return;
+                        }
                         if (ImGui::GetCurrentContext()
                             && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
                             return;
@@ -300,11 +305,25 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
          }});
     #endif   // SPECTRA_USE_ROS2
 
+    // ─── Help: the in-app shortcut sheet (F1, and ? bound in the shortcut
+    // manager), which links to the online documentation ──────────────────
+    cmds.push_back({"help.shortcuts",
+                    "Keyboard Shortcuts and Mouse Gestures",
+                    "F1",
+                    "App",
+                    static_cast<uint16_t>(ui::Icon::Help),
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->set_shortcut_sheet_open(
+                                !ui_ctx.imgui_ui->is_shortcut_sheet_open());
+                    }});
+
     // ─── Help: open documentation in the system browser ─────────────────
     cmds.push_back(
         {"help.show",
-         "Help / Documentation",
-         "F1",
+         "Online Documentation",
+         "",
          "App",
          static_cast<uint16_t>(ui::Icon::Help),
          []()

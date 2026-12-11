@@ -386,6 +386,9 @@ void ShortcutManager::register_defaults()
     bind({KEY_HOME, KeyMod::None}, "view.home");
     bind({KEY_END, KeyMod::None}, "view.follow_live");
 
+    // "?" (Shift+/ on a US layout) opens the shortcut sheet, like F1.
+    bind({KEY_SLASH, KeyMod::Shift}, "help.shortcuts");
+
     // Keyboard zoom (+/- keys) — accessible without mouse
     bind({KEY_EQUAL, KeyMod::None}, "view.zoom_in");
     bind({KEY_MINUS, KeyMod::None}, "view.zoom_out");

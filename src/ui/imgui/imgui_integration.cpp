@@ -981,6 +981,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_plot_overlay_dialog();
     }
 
+    if (shortcut_sheet_open_)
+        draw_shortcut_sheet();
+
     // Draw plugin / topics panels (legacy path when shell registry is unavailable).
     if (!app_shell_)
     {

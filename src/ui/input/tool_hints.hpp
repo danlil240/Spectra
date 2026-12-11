@@ -17,18 +17,20 @@ constexpr const char* tool_status_hint(ToolMode mode)
     switch (mode)
     {
         case ToolMode::Pan:
-            return "Drag: pan  \xC2\xB7  Wheel: zoom (Shift X, Ctrl Y)  \xC2\xB7  Ctrl+drag: box zoom"
+            return "?: shortcuts  \xC2\xB7  Drag: pan  \xC2\xB7  Wheel: zoom (Shift X, Ctrl Y)  "
+                   "\xC2\xB7  Ctrl+drag: box zoom"
                    "  \xC2\xB7  Right-drag: zoom  \xC2\xB7  Click: data tip";
         case ToolMode::BoxZoom:
-            return "Drag a box to zoom to it  \xC2\xB7  Esc: cancel";
+            return "?: shortcuts  \xC2\xB7  Drag a box to zoom to it  \xC2\xB7  Esc: cancel";
         case ToolMode::Select:
-            return "Drag a box to select points  \xC2\xB7  Esc: cancel";
+            return "?: shortcuts  \xC2\xB7  Drag a box to select points  \xC2\xB7  Esc: cancel";
         case ToolMode::Measure:
-            return "Drag between two points to measure  \xC2\xB7  Esc: cancel";
+            return "?: shortcuts  \xC2\xB7  Drag between two points to measure  \xC2\xB7  Esc: "
+                   "cancel";
         case ToolMode::Annotate:
-            return "Click the plot to place a note";
+            return "?: shortcuts  \xC2\xB7  Click the plot to place a note";
         case ToolMode::ROI:
-            return "Drag to draw a region  \xC2\xB7  Esc: cancel";
+            return "?: shortcuts  \xC2\xB7  Drag to draw a region  \xC2\xB7  Esc: cancel";
     }
     return "";
 }

@@ -1727,7 +1727,7 @@ void ImGuiIntegration::draw_nav_rail()
                    [this]()
                    {
                        if (command_registry_)
-                           command_registry_->execute("help.show");
+                           command_registry_->execute("help.shortcuts");
                    });
     }
     ImGui::End();

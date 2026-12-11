@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <gtest/gtest.h>
+#include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -117,6 +118,34 @@ TEST(MeasureSnap, LargeSortedSeriesUsesWindowAndStillFindsPoint)
 }
 
 // ─── Measurement ────────────────────────────────────────────────────────────
+
+TEST(MeasureMath, LocalExtremaAndHoverPreference)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    //                      0     1     2     3     4     5     6
+    std::vector<float> x = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    std::vector<float> y = {0.0f, 2.0f, 1.0f, 1.0f, 5.0f, 5.0f, 3.0f};
+    auto&              s = ax.line(x, y);
+    EXPECT_FALSE(measure::is_local_extremum(s, 0));   // ends never
+    EXPECT_TRUE(measure::is_local_extremum(s, 1));    // peak
+    EXPECT_TRUE(measure::is_local_extremum(s, 2));    // edge of a flat trough
+    EXPECT_TRUE(measure::is_local_extremum(s, 4));    // edge of a flat top
+    EXPECT_FALSE(measure::is_local_extremum(s, 6));
+
+    EXPECT_EQ(measure::next_local_extremum(s, 1, 1), std::optional<size_t>(2));
+    EXPECT_EQ(measure::next_local_extremum(s, 4, -1), std::optional<size_t>(3));
+    EXPECT_EQ(measure::next_local_extremum(s, 1, -1), std::nullopt);
+    EXPECT_EQ(measure::next_local_extremum(s, 5, 1), std::nullopt);
+
+    // A peak sample inside the radius wins even when the line is much nearer.
+    EXPECT_TRUE(measure::hover_prefers_sample(true, 1.0f, 7.0f, 0.5f));
+    // Samples that can be told apart on screen: the sample wins too.
+    EXPECT_TRUE(measure::hover_prefers_sample(false, 20.0f, 7.0f, 0.5f));
+    // Dense, not a peak: the line wins when clearly closer, else the sample.
+    EXPECT_FALSE(measure::hover_prefers_sample(false, 2.0f, 7.0f, 0.5f));
+    EXPECT_TRUE(measure::hover_prefers_sample(false, 2.0f, 2.0f, 0.5f));
+}
 
 TEST(MeasureMath, AxisUnitFromLabel)
 {

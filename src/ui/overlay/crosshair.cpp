@@ -410,7 +410,16 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
             // Map the hovered axes' data-Y into this subplot's screen coordinates
             auto sy = static_cast<float>(crosshair_mapping::data_to_screen_y(*axes_ptr, data_y));
 
-            if (sy >= vy0 && sy <= vy1)
+            // Only where the Y is the same quantity: a subplot showing the
+            // same Y range (e.g. Y-linked).  Another subplot's Y axis has
+            // its own units, and a line at "the same number" there misleads.
+            const AxisLimits hy    = hovered_axes->y_limits();
+            const AxisLimits ty    = axes_ptr->y_limits();
+            const double     y_tol = 1e-9 * std::max(1.0, std::abs(hy.max - hy.min));
+            const bool       same_y =
+                std::abs(hy.min - ty.min) <= y_tol && std::abs(hy.max - ty.max) <= y_tol;
+
+            if (same_y && sy >= vy0 && sy <= vy1)
             {
                 // Dimmer line for non-hovered axes
                 ImU32 dim_color =

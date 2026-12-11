@@ -353,6 +353,7 @@ foreach(_ui_src
     src/ui/animation/recording_export.cpp
     src/ui/docking/split_view.cpp
     src/ui/docking/dock_system.cpp
+    src/ui/docking/dock_arrange.cpp
     src/ui/panel/panel_detach_controller.cpp
     src/ui/shell/panel.cpp
     src/ui/shell/dock_slot.cpp
@@ -393,6 +394,7 @@ foreach(_ui_src
     src/ui/workspace/data_binding.cpp
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/series_clipboard.cpp
+    src/ui/commands/series_ops.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp
@@ -905,6 +907,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_app.cpp
         src/ui/app/commands/plugin_export_commands.cpp
         src/ui/app/commands/commands_style.cpp
+        src/ui/app/commands/commands_axes.cpp
         src/ui/app/offscreen_export.cpp
         src/ui/overlay/export_options_dialog.cpp
         src/ui/overlay/csv_export_dialog.cpp

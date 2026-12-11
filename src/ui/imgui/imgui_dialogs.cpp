@@ -2,6 +2,10 @@
 
     #include <cstdio>
     #include <ranges>
+    #include <string>
+    #include <unordered_map>
+    #include <utility>
+    #include <vector>
 
     #include "imgui_integration_internal.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -11,6 +15,12 @@
     #include "ui/docking/split_view.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/ui_interaction_log.hpp"
+    #include "ui/overlay/toast_queue.hpp"
+    #include "ui/overlay/visibility_refit.hpp"
+    #include "ui/data/axis_link.hpp"
+    #include "ui/input/tool_hints.hpp"
+    #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/command_registry.hpp"
 
 namespace spectra
 {
@@ -477,7 +487,9 @@ bool ImGuiIntegration::plot_csv_selection()
         return false;
     if (csv_plot_cb_)
     {
-        CsvPlotRequest request =
+        // Every series the callback creates is one undo step.
+        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
+        CsvPlotRequest                        request =
             csv_picker_.make_request(csv_file_path_, csv_target_has_other_data());
         if (auto it = csv_drop_points_.find(csv_file_path_); it != csv_drop_points_.end())
         {
@@ -690,6 +702,101 @@ void ImGuiIntegration::draw_transform_params_dialog()
     }
 
     ImGui::End();
+}
+
+void ImGuiIntegration::draw_shortcut_sheet()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2         size(std::min(640.0f, vp->WorkSize.x - 2.0f * ui::tokens::SPACE_4),
+                      std::min(620.0f, vp->WorkSize.y - 2.0f * ui::tokens::SPACE_4));
+    ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool open = true;
+    if (ImGui::Begin("Keyboard Shortcuts and Mouse Gestures###shortcut_sheet",
+                     &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings))
+    {
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetWindowFocus();
+        const auto&           colors = theme_colors();
+        const ImVec4          dim(colors.text_secondary.r,
+                         colors.text_secondary.g,
+                         colors.text_secondary.b,
+                         1.0f);
+        const ImGuiTableFlags table_flags =
+            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
+        auto heading = [&](const char* text)
+        {
+            ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
+            if (font_heading_)
+                ImGui::PushFont(font_heading_);
+            ImGui::TextUnformatted(text);
+            if (font_heading_)
+                ImGui::PopFont();
+            ImGui::Separator();
+        };
+        auto row = [&](const char* left, const char* right)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(left);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::PushStyleColor(ImGuiCol_Text, dim);
+            ImGui::TextWrapped("%s", right);
+            ImGui::PopStyleColor();
+        };
+
+        if (command_registry_ && command_registry_->find("help.show"))
+        {
+            if (ImGui::Button("Open the online documentation"))
+                command_registry_->execute("help.show");
+        }
+
+        // Commands that have a key, grouped by category in registry order.
+        if (command_registry_)
+        {
+            std::vector<std::string> categories;
+            std::unordered_map<std::string, std::vector<std::pair<std::string, std::string>>> rows;
+            for (const Command* cmd : command_registry_->all_commands())
+            {
+                if (!cmd || !cmd->enabled)
+                    continue;
+                const std::string key =
+                    menu_shortcut_text(shortcut_manager_, command_registry_, cmd->id);
+                if (key.empty())
+                    continue;
+                auto [it, added] = rows.try_emplace(cmd->category);
+                if (added)
+                    categories.push_back(cmd->category);
+                it->second.emplace_back(key, cmd->label);
+            }
+            for (const std::string& category : categories)
+            {
+                heading(category.c_str());
+                if (ImGui::BeginTable(("##keys_" + category).c_str(), 2, table_flags))
+                {
+                    ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                    ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+                    for (const auto& [key, label] : rows[category])
+                        row(key.c_str(), label.c_str());
+                    ImGui::EndTable();
+                }
+            }
+        }
+
+        heading("Mouse");
+        if (ImGui::BeginTable("##gestures", 2, table_flags))
+        {
+            ImGui::TableSetupColumn("gesture", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.66f);
+            for (const ui::GestureHint& g : ui::GESTURE_HINTS)
+                row(g.gesture, g.effect);
+            ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+    if (!open)
+        shortcut_sheet_open_ = false;
 }
 
 void ImGuiIntegration::draw_cvd_preview_badge()
@@ -1032,51 +1139,52 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
         auto link_all_2d = [&](LinkAxis axis, const char* what)
         {
+            // Same action as the Axes menu / axes.link_* commands: the other
+            // subplots take this one's range at once.
+            std::vector<Axes*> list;
             for (auto& other : figure.axes_mut())
-            {
-                if (other && other.get() != ax_2d)
-                    axis_link_mgr_->link(ax_2d, other.get(), axis);
-            }
+                if (other)
+                    list.push_back(other.get());
+            const size_t n = link_axes_synced(*axis_link_mgr_, list, axis, ax_2d);
+            if (toasts_ && n >= 2)
+                toasts_->success(std::string(axis == LinkAxis::X   ? "X"
+                                             : axis == LinkAxis::Y ? "Y"
+                                                                   : "X and Y")
+                                 + " axes linked (" + std::to_string(n) + " subplots)");
             SPECTRA_LOG_INFO(
                 "axes_link",
                 std::string("Linked ") + what + " of subplot " + std::to_string(axes_idx + 1));
         };
 
-        auto remove_selected_series = [this]()
+        // Selection actions share the checked, undoable paths of the
+        // series.* commands (ui/commands/series_ops.hpp).
+        auto remove_selected_series = [this](const char* verb)
         {
-            // Defer removal so on_frame callbacks (which may hold
-            // raw Series& refs, e.g. knob_demo) run safely next frame.
-            auto entries = selection_ctx_.selected_series;
+            auto live = series_ops::live_selection(series_ops_host_, selection_ctx_);
             selection_ctx_.clear();
-            for (auto& entry : std::ranges::reverse_view(entries))
+            std::vector<series_ops::SeriesRef> restorable;
+            for (const auto& ref : live)
             {
-                AxesBase* owner =
-                    entry.axes_base ? entry.axes_base : static_cast<AxesBase*>(entry.axes);
-                if (owner && entry.series)
-                    defer_series_removal(owner, const_cast<Series*>(entry.series));
+                if (series_ops::can_snapshot(*ref.series))
+                    restorable.push_back(ref);
+                else
+                    defer_series_removal(ref.owner.axes, ref.series);
             }
+            series_ops::remove_series(series_ops_host_, restorable, std::string(verb) + " series");
         };
 
         auto copy_selected_series = [this](bool cut)
         {
-            if (selection_ctx_.has_multi_selection())
-            {
-                std::vector<const Series*> list;
-                for (const auto& e : selection_ctx_.selected_series)
-                    if (e.series)
-                        list.push_back(e.series);
-                if (cut)
-                    series_clipboard_->cut_multi(list);
-                else
-                    series_clipboard_->copy_multi(list);
-            }
-            else if (selection_ctx_.series)
-            {
-                if (cut)
-                    series_clipboard_->cut(*selection_ctx_.series);
-                else
-                    series_clipboard_->copy(*selection_ctx_.series);
-            }
+            std::vector<const Series*> list;
+            for (const auto& ref : series_ops::live_selection(series_ops_host_, selection_ctx_))
+                if (series_ops::can_snapshot(*ref.series))
+                    list.push_back(ref.series);
+            if (list.empty() || !series_clipboard_)
+                return;
+            if (cut)
+                series_clipboard_->cut_multi(list);
+            else
+                series_clipboard_->copy_multi(list);
         };
 
         // Series under the right-click: Hide/Show, Rename, Remove.
@@ -1111,7 +1219,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_visibility", "ok");
-                target->visible(!target->visible());
+                ui::change_visibility_refit(series_owner,
+                                            [&]() { target->visible(!target->visible()); });
             }
             if (series_item("Rename...", "rename", false))
             {
@@ -1119,6 +1228,76 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 std::snprintf(rename_buf_, sizeof(rename_buf_), "%s", target->label().c_str());
                 rename_series_    = target;
                 rename_requested_ = true;
+            }
+            // Solo, Duplicate, Move to / Copy to another plot (undoable).
+            const series_ops::SeriesRef target_ref{
+                series_ops::find_axes(series_ops_host_, series_owner),
+                target};
+            if (data_interaction_ && series_owner && series_item("Solo", "solo", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_solo", "ok");
+                ui::change_visibility_refit(
+                    series_owner,
+                    [&]() { data_interaction_->legend().solo().toggle(*series_owner, *target); });
+            }
+            if (target_ref.owner.axes && series_ops::can_snapshot(*target))
+            {
+                if (series_item("Duplicate", "duplicate", false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_duplicate", "ok");
+                    series_ops::add_series(series_ops_host_,
+                                           target_ref.owner,
+                                           {SeriesClipboard::snapshot(*target)},
+                                           "Duplicate series");
+                }
+                const auto targets = series_ops::transfer_targets(series_ops_host_, target_ref);
+                auto       transfer_menu = [&](const char* label, bool copy)
+                {
+                    // Same row height as the Selectable items around it.
+                    const float pad = std::max(0.0f, (item_h - ImGui::GetTextLineHeight()) * 0.5f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                        ImVec2(ImGui::GetStyle().FramePadding.x, pad));
+                    ImGui::AlignTextToFramePadding();
+                    const bool open = ImGui::BeginMenu(label, !targets.empty());
+                    ImGui::PopStyleVar();
+                    if (!open)
+                    {
+                        if (targets.empty()
+                            && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("No other plot to %s", copy ? "copy to" : "move to");
+                        return;
+                    }
+                    for (size_t ti = 0; ti < targets.size(); ++ti)
+                    {
+                        const auto& t = targets[ti];
+                        std::string name =
+                            get_figure_title_ ? get_figure_title_(t.ref.figure) : std::string();
+                        if (name.empty())
+                            name = "Figure " + std::to_string(t.ref.figure);
+                        if (t.axes_count > 1)
+                            name += "  \xE2\x80\xBA  Subplot " + std::to_string(t.axes_index + 1);
+                        name += "##xfer" + std::to_string(ti);
+                        if (ImGui::MenuItem(name.c_str()))
+                        {
+                            ui::log_ui_action("axes_context_menu",
+                                              copy ? "series_copy_to" : "series_move_to",
+                                              "ok");
+                            if (!copy && selection_ctx_.type == ui::SelectionType::Series)
+                                selection_ctx_.clear();
+                            series_ops::transfer_series(series_ops_host_,
+                                                        {target_ref},
+                                                        t.ref,
+                                                        copy,
+                                                        copy ? "Copy series" : "Move series");
+                            if (!copy)
+                                context_menu_series_ = nullptr;
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                    ImGui::EndMenu();
+                };
+                transfer_menu("Move to", false);
+                transfer_menu("Copy to", true);
             }
             for (size_t i = 0; i < series_context_actions_.size(); ++i)
             {
@@ -1135,8 +1314,15 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 ui::log_ui_action("axes_context_menu", "series_remove", "ok");
                 if (selection_ctx_.type == ui::SelectionType::Series)
                     selection_ctx_.clear();
-                // Deferred like every other removal: on_frame callbacks may hold the series.
-                defer_series_removal(series_owner, target);
+                // Deferred like every other removal: on_frame callbacks may hold
+                // the series.  Undoable for line / scatter series.
+                if (series_ops::can_snapshot(*target))
+                    series_ops::remove_series(
+                        series_ops_host_,
+                        {{series_ops::find_axes(series_ops_host_, series_owner), target}},
+                        "Remove series");
+                else
+                    defer_series_removal(series_owner, target);
                 context_menu_series_ = nullptr;
             }
             draw_separator();
@@ -1307,13 +1493,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::CutSeries:
                     // Snapshot clipboard data from live series first
                     copy_selected_series(true);
-                    remove_selected_series();
+                    remove_selected_series("Cut");
                     break;
                 case AxesMenuItemKind::DeleteSeries:
-                    remove_selected_series();
+                    remove_selected_series("Delete");
                     break;
                 case AxesMenuItemKind::PasteSeries:
-                    series_clipboard_->paste_all(*ax_base);
+                    series_ops::add_series(series_ops_host_,
+                                           series_ops::find_axes(series_ops_host_, ax_base),
+                                           series_clipboard_->peek_all(),
+                                           "Paste series");
                     break;
                 case AxesMenuItemKind::Separator:
                 case AxesMenuItemKind::LinkGroupsInfo:

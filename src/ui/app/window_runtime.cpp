@@ -637,7 +637,10 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
                 if (ax_base)
                 {
                     if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                    {
                         ax3d->auto_fit();
+                        active_vm.restore_home_camera(*ax3d);
+                    }
                 }
             }
             imgui_ui->clear_reset_view();

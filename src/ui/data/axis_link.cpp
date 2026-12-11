@@ -775,4 +775,110 @@ std::vector<Axes*> AxisLinkManager::peers_in_group_unlocked(const LinkGroup& gro
     return result;
 }
 
+// ─── Whole-set link actions ──────────────────────────────────────────────────
+
+bool axes_all_linked(const AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis)
+{
+    if (axes.size() < 2)
+        return false;
+    const auto groups = mgr.groups();
+    for (const auto& [id, group] : groups)
+    {
+        if ((group.axis & axis) != axis)
+            continue;
+        if (std::all_of(axes.begin(), axes.end(), [&](const Axes* a) { return group.contains(a); }))
+            return true;
+    }
+    return false;
+}
+
+size_t link_axes_synced(AxisLinkManager&          mgr,
+                        const std::vector<Axes*>& axes,
+                        LinkAxis                  axis,
+                        Axes*                     anchor)
+{
+    std::vector<Axes*> list;
+    for (Axes* a : axes)
+        if (a && std::find(list.begin(), list.end(), a) == list.end())
+            list.push_back(a);
+    if (list.size() < 2)
+        return 0;
+    if (!anchor || std::find(list.begin(), list.end(), anchor) == list.end())
+        anchor = list.front();
+
+    // Read the anchor's view first: linking must not change it.
+    const AxisLimits xlim = anchor->x_limits();
+    const AxisLimits ylim = anchor->y_limits();
+    if (!axes_all_linked(mgr, list, axis))
+    {
+        const LinkGroupId gid = mgr.create_group(axis == LinkAxis::X   ? "X Link"
+                                                 : axis == LinkAxis::Y ? "Y Link"
+                                                                       : "XY Link",
+                                                 axis);
+        for (Axes* a : list)
+            mgr.add_to_group(gid, a);
+    }
+    for (Axes* a : list)
+    {
+        if (a == anchor)
+            continue;
+        if (has_flag(axis, LinkAxis::X))
+            a->xlim(xlim.min, xlim.max);
+        if (has_flag(axis, LinkAxis::Y))
+            a->ylim(ylim.min, ylim.max);
+    }
+    return list.size();
+}
+
+size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis)
+{
+    size_t     removed = 0;
+    const auto groups  = mgr.groups();   // copy: groups are edited below
+    for (const auto& [id, group] : groups)
+    {
+        if (!has_flag(group.axis, axis))
+            continue;
+        std::vector<Axes*> hit;
+        for (Axes* m : group.members)
+            if (std::find(axes.begin(), axes.end(), m) != axes.end())
+                hit.push_back(m);
+        if (hit.empty())
+            continue;
+        for (Axes* m : hit)
+            mgr.remove_from_group(id, m);
+        removed = std::max(removed, hit.size());
+        // A group left with a single member links nothing.
+        if (const LinkGroup* left = mgr.group(id); left && left->members.size() < 2)
+            mgr.remove_group(id);
+
+        // Keep the dimensions that were not asked to be unlinked.
+        const auto rest =
+            static_cast<uint8_t>(static_cast<uint8_t>(group.axis) & ~static_cast<uint8_t>(axis)
+                                 & static_cast<uint8_t>(LinkAxis::Both));
+        if (rest != 0 && hit.size() >= 2)
+        {
+            const LinkGroupId gid =
+                mgr.create_group(rest == static_cast<uint8_t>(LinkAxis::X) ? "X Link" : "Y Link",
+                                 static_cast<LinkAxis>(rest));
+            for (Axes* m : hit)
+                mgr.add_to_group(gid, m);
+        }
+    }
+    return removed;
+}
+
+size_t link_axes3d_synced(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis)
+{
+    std::vector<Axes3D*> list;
+    for (Axes3D* a : axes)
+        if (a && std::find(list.begin(), list.end(), a) == list.end())
+            list.push_back(a);
+    if (list.size() < 2)
+        return 0;
+    for (size_t i = 1; i < list.size(); ++i)
+        mgr.link_3d(list[0], list[i], axis);
+    mgr.propagate_from_3d(list[0]);
+    return list.size();
+}
+
 }   // namespace spectra

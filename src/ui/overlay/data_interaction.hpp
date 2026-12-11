@@ -170,7 +170,8 @@ class DataInteraction
     // Step every selected 2D tip of the current figure @p delta samples along
     // its series.  Returns true when any tip is selected (the key is consumed
     // even at the end of the series).
-    bool step_selected_markers(int delta);
+    // With @p to_extremum the tips jump to the next peak / trough instead.
+    bool step_selected_markers(int delta, bool to_extremum = false);
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }

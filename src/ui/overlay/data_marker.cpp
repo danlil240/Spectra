@@ -257,15 +257,18 @@ void DataMarkerManager::draw(const AxisMapping& map,
     ImDrawList* fg       = dl ? dl : ImGui::GetForegroundDrawList();
     ImFont*     font     = ImGui::GetFont();
     const float fs       = font->LegacySize;
-    const float fs_sm    = fs * 0.78f;   // small font for coordinates
-    const float pad_x    = 8.0f;         // horizontal padding inside box
-    const float pad_y    = 5.0f;         // vertical padding inside box
-    const float arrow_h  = 7.0f;         // height of the arrow triangle
-    const float arrow_w  = 7.0f;         // half-width of the arrow base
-    const float corner_r = 8.0f;         // r8: consistent with tooltips
-    const float dot_r    = 4.5f;         // marker dot radius
-    const float ring_r   = 6.0f;         // outer ring radius
-    const float gap      = 4.0f;         // gap between dot and arrow tip
+    const float fs_sm    = fs;     // body size: tips are read, not glanced at
+    const float pad_x    = 8.0f;   // horizontal padding inside box
+    const float pad_y    = 5.0f;   // vertical padding inside box
+    const float arrow_h  = 7.0f;   // height of the arrow triangle
+    const float arrow_w  = 7.0f;   // half-width of the arrow base
+    const float corner_r = 8.0f;   // r8: consistent with tooltips
+    const float dot_r    = 4.5f;   // marker dot radius
+    const float ring_r   = 6.0f;   // outer ring radius
+    const float gap      = 4.0f;   // gap between dot and arrow tip
+
+    std::vector<Rect> placed;   // label boxes drawn so far (collision avoidance)
+    placed.reserve(markers_.size());
 
     for (const auto& m : markers_)
     {
@@ -314,8 +317,8 @@ void DataMarkerManager::draw(const AxisMapping& map,
         // ── Build label text ────────────────────────────────────────────
         // Large values (epoch timestamps, big offsets) use fixed notation.
         const std::string coord_buf =
-            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 4)
-            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 4);
+            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6)
+            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
 
         std::string deriv_buf;
         bool        has_deriv = m.dy_dx_valid;
@@ -338,9 +341,30 @@ void DataMarkerManager::draw(const AxisMapping& map,
         float box_w = text_w + pad_x * 2.0f;
         float box_h = text_h + pad_y * 2.0f;
 
-        // ── Position the box above the point (flip below if too close to top)
-        bool  flip        = (sy - ring_r - gap - arrow_h - box_h) < viewport.y;
-        float box_cx      = sx;   // centered horizontally on point
+        // ── Position the box above the point; below when it would leave the
+        // plot at the top or cover a tip label already drawn this frame.
+        const float box_cx    = sx;   // centered horizontally on point
+        const float above_top = sy - ring_r - gap - arrow_h - box_h;
+        const float below_top = sy + ring_r + gap + arrow_h;
+        const auto  overlaps  = [&](float top)
+        {
+            const float l = box_cx - box_w * 0.5f;
+            const float r = box_cx + box_w * 0.5f;
+            for (const Rect& p : placed)
+            {
+                if (l < p.x + p.w && r > p.x && top < p.y + p.h && top + box_h > p.y)
+                    return true;
+            }
+            return false;
+        };
+        const bool above_fits = above_top >= viewport.y;
+        const bool below_fits = below_top + box_h <= viewport.y + viewport.h;
+        bool       flip       = !above_fits;
+        if (above_fits && below_fits && overlaps(above_top) && !overlaps(below_top))
+            flip = true;
+        else if (!above_fits && below_fits && overlaps(below_top) && !overlaps(above_top)
+                 && above_top >= viewport.y - box_h * 0.5f)
+            flip = false;
         float box_top     = NAN;
         float box_bot     = NAN;
         float arrow_tip_y = NAN;
@@ -376,6 +400,8 @@ void DataMarkerManager::draw(const AxisMapping& map,
             box_left -= shift;
             box_right -= shift;
         }
+
+        placed.push_back(Rect{box_left, box_top, box_right - box_left, box_bot - box_top});
 
         // ── Draw shadow ─────────────────────────────────────────────
         ImU32 shadow_col = ImGui::ColorConvertFloat4ToU32(ImVec4(0, 0, 0, 0.12f * opacity));
@@ -463,7 +489,7 @@ int DataMarkerManager::hit_test(float              screen_x,
     // Constants matching draw() for label box geometry
     ImFont*     font    = ImGui::GetFont();
     const float fs      = font->LegacySize;
-    const float fs_sm   = fs * 0.78f;
+    const float fs_sm   = fs;
     const float pad_x   = 8.0f;
     const float pad_y   = 5.0f;
     const float arrow_h = 7.0f;
@@ -497,8 +523,8 @@ int DataMarkerManager::hit_test(float              screen_x,
 
         // 2) Check the label box (replicate geometry from draw)
         const std::string coord_buf =
-            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 4)
-            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 4);
+            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6)
+            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
 
         std::string deriv_buf;
         bool        has_deriv = m.dy_dx_valid;
@@ -607,7 +633,7 @@ void DataMarkerManager::draw_3d(const Axes3D& axes3d, float opacity, ImDrawList*
         fg->AddCircleFilled(ImVec2(sx, sy), dot_r, fill_col);
 
         const std::string coord_buf =
-            std::format("{:.4g}, {:.4g}, {:.4g}", m.data_x, m.data_y, m.data_z);
+            std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
         bool has_name = !m.series_label.empty();
 
         ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
@@ -749,7 +775,7 @@ int DataMarkerManager::hit_test_3d(float         screen_x,
             return static_cast<int>(i);
 
         const std::string coord_buf =
-            std::format("{:.4g}, {:.4g}, {:.4g}", m.data_x, m.data_y, m.data_z);
+            std::format("{:.6g}, {:.6g}, {:.6g}", m.data_x, m.data_y, m.data_z);
         bool   has_name = !m.series_label.empty();
         ImVec2 name_sz = has_name ? font->CalcTextSizeA(fs_sm, 300.0f, 0.0f, m.series_label.c_str())
                                   : ImVec2(0, 0);

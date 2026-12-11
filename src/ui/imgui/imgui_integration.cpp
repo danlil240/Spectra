@@ -789,6 +789,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_log_field_drop_target(figure);
         draw_px4_field_drop_target(figure);
         draw_data_field_drop_target(figure);
+        draw_series_drop_target();
         draw_plugin_drop_targets(figure);
     }
     if (canvas_visible_)
@@ -1041,6 +1042,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_plot_overlay_dialog();
     }
+
+    if (shortcut_sheet_open_)
+        draw_shortcut_sheet();
 
     // Draw plugin / topics panels (legacy path when shell registry is unavailable).
     if (!app_shell_)

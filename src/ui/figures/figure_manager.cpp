@@ -796,9 +796,15 @@ bool FigureManager::process_pending()
             cfg.width  = current->width();
             cfg.height = current->height();
         }
-        create_figure(cfg);
-        pending_create_ = false;
-        changed         = true;
+        const FigureId created = create_figure(cfg);
+        pending_create_        = false;
+        changed                = true;
+        // Callbacks may queue again: run a moved-out copy.
+        auto callbacks = std::move(pending_create_callbacks_);
+        pending_create_callbacks_.clear();
+        for (auto& cb : callbacks)
+            if (cb)
+                cb(created);
     }
 
     if (pending_close_ != INVALID_FIGURE_ID)
@@ -825,9 +831,11 @@ bool FigureManager::process_pending()
     return changed;
 }
 
-void FigureManager::queue_create()
+void FigureManager::queue_create(std::function<void(FigureId)> on_created)
 {
     pending_create_ = true;
+    if (on_created)
+        pending_create_callbacks_.push_back(std::move(on_created));
 }
 
 void FigureManager::queue_close(FigureId index)

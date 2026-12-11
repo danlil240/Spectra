@@ -1,0 +1,327 @@
+// Undoable series add / remove / move (cut, paste, delete, plot) and the
+// selection check that keeps stale entries away from them.
+
+#include <gtest/gtest.h>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
+
+#include <map>
+#include <memory>
+#include <vector>
+
+#include "ui/commands/series_ops.hpp"
+#include "ui/commands/undo_manager.hpp"
+#include "ui/input/selection_context.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+// Two figures, removal applied at once (the app defers it to the frame end).
+struct Fixture
+{
+    std::map<FigureId, std::unique_ptr<Figure>> figures;
+    UndoManager                                 undo;
+    series_ops::Host                            host;
+
+    Fixture()
+    {
+        figures[1] = std::make_unique<Figure>();
+        figures[2] = std::make_unique<Figure>();
+        figures[1]->subplot(1, 1, 1);
+        figures[2]->subplot(1, 1, 1);
+        host.figure_ids = [this]()
+        {
+            std::vector<FigureId> ids;
+            for (const auto& [id, fig] : figures)
+                ids.push_back(id);
+            return ids;
+        };
+        host.figure = [this](FigureId id) -> Figure*
+        {
+            auto it = figures.find(id);
+            return it != figures.end() ? it->second.get() : nullptr;
+        };
+        host.remove = [](AxesBase* owner, Series* series)
+        {
+            auto& list = owner->series_mut();
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                if (list[i].get() == series)
+                {
+                    owner->remove_series(i);
+                    return;
+                }
+            }
+        };
+        host.undo = &undo;
+    }
+
+    Axes&               ax(FigureId id) { return *figures[id]->axes_mut()[0]; }
+    series_ops::AxesRef ref(FigureId id) { return {id, &ax(id)}; }
+
+    LineSeries& add_line(FigureId id, float y0, float y1, const char* label)
+    {
+        std::vector<float> x = {0.0f, 1.0f, 2.0f};
+        std::vector<float> y = {y0, (y0 + y1) * 0.5f, y1};
+        auto&              s = ax(id).line(x, y);
+        s.label(label);
+        return s;
+    }
+};
+
+}   // namespace
+
+TEST(SeriesOps, RemoveIsUndoableAndRedoable)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    f.add_line(1, 5.0f, 6.0f, "b");
+
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &a}}, "Cut series"), 1u);
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "b");
+    EXPECT_EQ(f.undo.undo_description(), "Cut series");
+
+    EXPECT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[1]->label(), "a");
+
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "b");
+}
+
+TEST(SeriesOps, PasteIsUndoableAndFitsEmptyTarget)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 100.0f, 200.0f, "a");
+    // The empty target sits on a stale explicit view.
+    f.ax(2).xlim(-1.0, 1.0);
+    f.ax(2).ylim(-1.0, 1.0);
+
+    const auto snaps   = std::vector<SeriesSnapshot>{SeriesClipboard::snapshot(a)};
+    const auto created = series_ops::add_series(f.host, f.ref(2), snaps, "Paste series");
+    ASSERT_EQ(created.size(), 1u);
+    ASSERT_EQ(f.ax(2).series().size(), 1u);
+    // The pasted data is in view without pressing A.
+    EXPECT_LE(f.ax(2).y_limits().min, 100.0);
+    EXPECT_GE(f.ax(2).y_limits().max, 200.0);
+    EXPECT_GE(f.ax(2).x_limits().max, 2.0);
+
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_TRUE(f.ax(2).series().empty());
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.ax(2).series().size(), 1u);
+    EXPECT_EQ(f.ax(2).series()[0]->label(), "a");
+}
+
+TEST(SeriesOps, SnapshotKeepsOffsets)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    a.x_offset(1.7e9);
+    a.y_offset(2.5e6);
+    const auto created =
+        series_ops::add_series(f.host, f.ref(2), {SeriesClipboard::snapshot(a)}, "Paste series");
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_DOUBLE_EQ(created[0]->x_offset(), 1.7e9);
+    EXPECT_DOUBLE_EQ(created[0]->y_offset(), 2.5e6);
+}
+
+TEST(SeriesOps, CutRefitsAutoFittedSource)
+{
+    Fixture f;
+    f.add_line(1, 20.0f, 23.0f, "temp");
+    auto& rpm = f.add_line(1, 0.0f, 3000.0f, "rpm");
+    f.ax(1).autoscale_mode(AutoscaleMode::Tight);
+    // An explicit view equal to the fit counts as "not zoomed by the user".
+    f.ax(1).ylim(0.0, 3000.0);
+    f.ax(1).xlim(0.0, 2.0);
+
+    series_ops::remove_series(f.host, {{f.ref(1), &rpm}}, "Cut series");
+    EXPECT_DOUBLE_EQ(f.ax(1).y_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(f.ax(1).y_limits().max, 23.0);
+}
+
+TEST(SeriesOps, CutKeepsUserZoomedSource)
+{
+    Fixture f;
+    f.add_line(1, 20.0f, 23.0f, "temp");
+    auto& rpm = f.add_line(1, 0.0f, 3000.0f, "rpm");
+    f.ax(1).ylim(100.0, 200.0);   // user zoom
+    series_ops::remove_series(f.host, {{f.ref(1), &rpm}}, "Cut series");
+    EXPECT_DOUBLE_EQ(f.ax(1).y_limits().min, 100.0);
+    EXPECT_DOUBLE_EQ(f.ax(1).y_limits().max, 200.0);
+}
+
+TEST(SeriesOps, MoveBetweenAxesIsOneUndoStep)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    EXPECT_EQ(series_ops::transfer_series(f.host, {{f.ref(1), &a}}, f.ref(2), false, "Move series"),
+              1u);
+    EXPECT_TRUE(f.ax(1).series().empty());
+    ASSERT_EQ(f.ax(2).series().size(), 1u);
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+
+    EXPECT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_TRUE(f.ax(2).series().empty());
+
+    EXPECT_TRUE(f.undo.redo());
+    EXPECT_TRUE(f.ax(1).series().empty());
+    EXPECT_EQ(f.ax(2).series().size(), 1u);
+}
+
+TEST(SeriesOps, CopyKeepsTheSource)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    series_ops::transfer_series(f.host, {{f.ref(1), &a}}, f.ref(2), true, "Copy series");
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(2).series().size(), 1u);
+    f.undo.undo();
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_TRUE(f.ax(2).series().empty());
+}
+
+TEST(SeriesOps, RecordAddedSinceMakesPlotUndoable)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "old");
+    const auto before = series_ops::count_series(f.host);
+    f.add_line(1, 2.0f, 3.0f, "new1");
+    f.add_line(2, 2.0f, 3.0f, "new2");
+    EXPECT_EQ(series_ops::record_added_since(f.host, before, "Plot CSV columns"), 2u);
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+
+    f.undo.undo();
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "old");
+    EXPECT_TRUE(f.ax(2).series().empty());
+
+    f.undo.redo();
+    EXPECT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(2).series().size(), 1u);
+}
+
+// Undoing a cut re-creates the series at a new address; the older "plot"
+// step must still remove it when it is undone next.
+TEST(SeriesOps, OlderStepFollowsRecreatedSeries)
+{
+    Fixture    f;
+    const auto before = series_ops::count_series(f.host);
+    f.add_line(1, 0.0f, 1.0f, "a");
+    auto& b = f.add_line(1, 2.0f, 3.0f, "b");
+    ASSERT_EQ(series_ops::record_added_since(f.host, before, "Plot"), 2u);
+    ASSERT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &b}}, "Cut series"), 1u);
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+
+    f.undo.undo();   // cut
+    EXPECT_EQ(f.ax(1).series().size(), 2u);
+    f.undo.undo();   // plot
+    EXPECT_TRUE(f.ax(1).series().empty());
+    f.undo.redo();
+    EXPECT_EQ(f.ax(1).series().size(), 2u);
+    f.undo.redo();
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
+}
+
+TEST(SeriesOps, AddedSeriesRecorderScope)
+{
+    Fixture f;
+    {
+        const series_ops::AddedSeriesRecorder rec(f.host, "Plot");
+        f.add_line(1, 0.0f, 1.0f, "a");
+    }
+    EXPECT_EQ(f.undo.undo_description(), "Plot");
+    {
+        const series_ops::AddedSeriesRecorder rec(f.host, "Nothing");
+    }
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+}
+
+// ─── Stale selections (crash on Ctrl+X, QA 2026-12) ─────────────────────────
+
+TEST(SeriesOps, LiveSelectionDropsStaleEntries)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&   b = f.add_line(1, 2.0f, 3.0f, "b");
+
+    ui::SelectionContext sel;
+    sel.add_series(f.figures[1].get(), &f.ax(1), &f.ax(1), 0, &a, 0);
+    sel.add_series(f.figures[1].get(), &f.ax(1), &f.ax(1), 0, &b, 1);
+    // An entry whose series never belonged to its axes, one with an axes
+    // that no figure owns, and a null one: none may be dereferenced.
+    Axes       stray_axes;
+    LineSeries stray_series;
+    sel.selected_series.push_back({&stray_series, &f.ax(1), &f.ax(1), 0, 7});
+    sel.selected_series.push_back({&a, &stray_axes, &stray_axes, 3, 0});
+    sel.selected_series.push_back({nullptr, nullptr, nullptr, -1, -1});
+    // A dangling pointer: never read, only compared.
+    sel.selected_series.push_back(
+        {reinterpret_cast<Series*>(static_cast<uintptr_t>(0x10)), &f.ax(1), &f.ax(1), 0, 9});
+
+    const auto live = series_ops::live_selection(f.host, sel);
+    ASSERT_EQ(live.size(), 2u);
+    EXPECT_EQ(live[0].series, &a);
+    EXPECT_EQ(live[1].series, &b);
+    EXPECT_EQ(live[0].owner.figure, 1u);
+}
+
+TEST(SeriesOps, LiveSelectionAfterSeriesWasRemoved)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    f.add_line(1, 2.0f, 3.0f, "b");
+
+    ui::SelectionContext sel;
+    sel.select_series(f.figures[1].get(), &f.ax(1), 0, &a, 0);
+    f.ax(1).remove_series(0);   // `a` is gone; the selection still points at it
+
+    EXPECT_TRUE(series_ops::live_selection(f.host, sel).empty());
+    // Cutting the stale selection is a no-op, not a crash.
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), sel.series}}, "Cut series"), 0u);
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.undo.undo_count(), 0u);
+}
+
+TEST(SeriesOps, LiveSelectionAfterFigureClosed)
+{
+    Fixture f;
+    auto&   a = f.add_line(2, 0.0f, 1.0f, "a");
+
+    ui::SelectionContext sel;
+    sel.select_series(f.figures[2].get(), &f.ax(2), 0, &a, 0);
+    const series_ops::AxesRef gone = f.ref(2);
+    f.figures.erase(2);
+
+    EXPECT_TRUE(series_ops::live_selection(f.host, sel).empty());
+    EXPECT_EQ(series_ops::resolve(f.host, gone), nullptr);
+}
+
+TEST(SeriesOps, UndoAfterFigureClosedIsHarmless)
+{
+    Fixture f;
+    auto&   a = f.add_line(2, 0.0f, 1.0f, "a");
+    series_ops::remove_series(f.host, {{f.ref(2), &a}}, "Cut series");
+    f.figures.erase(2);
+    EXPECT_TRUE(f.undo.undo());   // target figure is closed: nothing happens
+    EXPECT_TRUE(f.undo.redo());
+}
+
+TEST(SeriesOps, UnsupportedTypesAreLeftAlone)
+{
+    Fixture            f;
+    std::vector<float> values = {1.0f, 2.0f, 2.0f, 3.0f};
+    auto&              h      = f.ax(1).histogram(values, 3);
+    EXPECT_FALSE(series_ops::can_snapshot(h));
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Cut series"), 0u);
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+}

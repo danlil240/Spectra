@@ -63,10 +63,23 @@ bool CompareReadout::draw(const CursorReadout& cursor,
 
     bool drawn = draw_for_axes(hovered, data_x, cx, cy, opacity, window_width, window_height, dl);
 
-    // X-linked axes share the X: same markers and a readout at the same X.
+    // X-linked axes, and subplots showing the same X range, share the X:
+    // same markers and a readout (one box per subplot) at the same X.
+    std::vector<Axes*> peers;
+    {
+        const AxisLimits hx  = hovered.x_limits();
+        const double     tol = 1e-9 * std::max(1.0, std::abs(hx.max - hx.min));
+        for (const auto& p : figure.axes())
+        {
+            if (!p || p.get() == &hovered)
+                continue;
+            const AxisLimits px = p->x_limits();
+            if (std::abs(px.min - hx.min) <= tol && std::abs(px.max - hx.max) <= tol)
+                peers.push_back(p.get());
+        }
+    }
     if (links)
     {
-        std::vector<Axes*> peers;
         for (const LinkGroupId gid : links->groups_for(&hovered))
         {
             const LinkGroup* g = links->group(gid);
@@ -78,6 +91,8 @@ bool CompareReadout::draw(const CursorReadout& cursor,
                     peers.push_back(m);
             }
         }
+    }
+    {
         for (Axes* peer : peers)
         {
             // Only peers shown in this figure.

@@ -31,6 +31,7 @@
     #include "ui/overlay/inspector.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
+    #include "ui/commands/series_ops.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -391,6 +392,11 @@ class ImGuiIntegration
     }
     SeriesClipboard* series_clipboard() const { return series_clipboard_; }
 
+    // Undoable add / remove / move of series (cut, paste, delete, legend
+    // "Move to", drops): figure lookup, deferred removal and the undo stack.
+    void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
+    const series_ops::Host& series_ops_host() const { return series_ops_host_; }
+
     // Mode transition (owned externally by App)
     void            set_mode_transition(ModeTransition* mt) { mode_transition_ = mt; }
     ModeTransition* mode_transition() const { return mode_transition_; }
@@ -425,6 +431,10 @@ class ImGuiIntegration
     }
 
     // Plugins panel visibility
+    // Shortcut sheet (?, F1): every command that has a key, then the mouse
+    // gestures, with a link to the online documentation.
+    bool is_shortcut_sheet_open() const { return shortcut_sheet_open_; }
+    void set_shortcut_sheet_open(bool open) { shortcut_sheet_open_ = open; }
     bool is_plugins_panel_visible() const { return show_plugins_panel_; }
     void set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
 
@@ -544,6 +554,14 @@ class ImGuiIntegration
     void set_pane_tab_split_down_cb(PaneTabCallback cb) { pane_tab_split_down_cb_ = std::move(cb); }
     void set_pane_tab_detach_cb(PaneTabDetachCallback cb) { pane_tab_detach_cb_ = std::move(cb); }
     void set_pane_tab_rename_cb(PaneTabRenameCallback cb) { pane_tab_rename_cb_ = std::move(cb); }
+
+    // Runs a change of the pane layout as one undo step (description, action).
+    using DockStepFn = std::function<void(const std::string&, std::function<void()>)>;
+    void set_dock_step(DockStepFn fn) { dock_step_ = std::move(fn); }
+
+    // Move a tab into another pane of this window (undoable); the tab stays
+    // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
 
     // CSV plot callback: called when the user confirms the column picker.
     // The request names the file, the shared parsed data, the X / Y / Z
@@ -850,6 +868,7 @@ class ImGuiIntegration
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
+    void draw_shortcut_sheet();
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
@@ -865,6 +884,9 @@ class ImGuiIntegration
     void draw_px4_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
+    // A legend entry dragged onto another plot, of any visible pane: the
+    // series moves there (Ctrl: is copied), as one undo step.
+    void draw_series_drop_target();
     // The plugins' canvas drop targets (add_canvas_drop_target).
     void draw_plugin_drop_targets(Figure& figure);
     // Invisible canvas-wide drop overlay shared by the topic and log-field
@@ -1029,6 +1051,7 @@ class ImGuiIntegration
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
+    series_ops::Host series_ops_host_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;
@@ -1050,7 +1073,8 @@ class ImGuiIntegration
     std::function<void(const std::string&, bool)>    native_enable_handler_;
 
     // Plugins panel state
-    bool                     show_plugins_panel_ = false;
+    bool                     show_plugins_panel_  = false;
+    bool                     shortcut_sheet_open_ = false;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
     std::string              plugin_panel_status_;
@@ -1104,6 +1128,13 @@ class ImGuiIntegration
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab
     bool     pane_ctx_menu_open_            = false;
     bool     pane_ctx_menu_close_requested_ = false;
+
+    // "All tabs" list of a pane header (opened from its overflow button).
+    uint32_t   pane_overflow_menu_pane_ = 0;
+    bool       pane_overflow_menu_open_ = false;
+    float      pane_overflow_menu_x_    = 0.0f;
+    float      pane_overflow_menu_y_    = 0.0f;
+    DockStepFn dock_step_;
 
     // Pane tab rename state
     bool     pane_tab_renaming_        = false;

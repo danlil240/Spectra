@@ -1,0 +1,451 @@
+#include "series_ops.hpp"
+
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+
+#include "ui/commands/undo_manager.hpp"
+#include "ui/input/selection_context.hpp"
+#include "ui/overlay/visibility_refit.hpp"
+
+namespace spectra::series_ops
+{
+
+bool figure_owns_axes(Figure& fig, const AxesBase* axes)
+{
+    if (!axes)
+        return false;
+    for (auto& ax : fig.axes_mut())
+        if (static_cast<const AxesBase*>(ax.get()) == axes)
+            return true;
+    for (auto& ab : fig.all_axes_mut())
+        if (ab.get() == axes)
+            return true;
+    return false;
+}
+
+bool axes_owns_series(const AxesBase& axes, const Series* series)
+{
+    if (!series)
+        return false;
+    for (const auto& s : axes.series())
+        if (s.get() == series)
+            return true;
+    return false;
+}
+
+AxesBase* resolve(const Host& host, const AxesRef& ref)
+{
+    if (!ref.axes || !host.figure)
+        return nullptr;
+    Figure* fig = host.figure(ref.figure);
+    if (!fig || !figure_owns_axes(*fig, ref.axes))
+        return nullptr;
+    return ref.axes;
+}
+
+AxesRef find_axes(const Host& host, const AxesBase* axes)
+{
+    if (!axes || !host.figure_ids || !host.figure)
+        return {};
+    for (FigureId id : host.figure_ids())
+    {
+        Figure* fig = host.figure(id);
+        if (fig && figure_owns_axes(*fig, axes))
+            return {id, const_cast<AxesBase*>(axes)};
+    }
+    return {};
+}
+
+bool can_snapshot(const Series& series)
+{
+    return dynamic_cast<const LineSeries*>(&series) || dynamic_cast<const ScatterSeries*>(&series)
+           || dynamic_cast<const LineSeries3D*>(&series)
+           || dynamic_cast<const ScatterSeries3D*>(&series);
+}
+
+std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel)
+{
+    std::vector<SeriesRef> out;
+    if (sel.type != ui::SelectionType::Series)
+        return out;
+    auto consider = [&](Series* series, AxesBase* axes_base, Axes* axes)
+    {
+        if (!series)
+            return;
+        const AxesBase* owner = axes_base ? axes_base : static_cast<AxesBase*>(axes);
+        const AxesRef   ref   = find_axes(host, owner);
+        // The owner is alive: only now may it be read.
+        if (!ref.axes || !axes_owns_series(*ref.axes, series))
+            return;
+        for (const SeriesRef& have : out)
+            if (have.series == series)
+                return;
+        out.push_back({ref, series});
+    };
+    for (const auto& e : sel.selected_series)
+        consider(e.series, e.axes_base, e.axes);
+    if (out.empty())
+        consider(sel.series, sel.axes_base, sel.axes);
+    return out;
+}
+
+namespace
+{
+
+// One series of an operation.  `cell->live` is its current incarnation
+// (nullptr while it is removed); `snap` restores it.
+struct Item
+{
+    AxesRef                     owner;
+    SeriesSnapshot              snap;
+    std::shared_ptr<SeriesCell> cell = std::make_shared<SeriesCell>();
+};
+
+// The cell of a live series: the one an earlier step made for it, or a new one.
+std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series)
+{
+    if (host.cells)
+    {
+        if (auto it = host.cells->find(series); it != host.cells->end())
+        {
+            if (auto cell = it->second.lock(); cell && cell->live == series)
+                return cell;
+        }
+    }
+    auto cell  = std::make_shared<SeriesCell>();
+    cell->live = series;
+    if (host.cells)
+        (*host.cells)[series] = cell;
+    return cell;
+}
+
+void set_live(const Host& host, const std::shared_ptr<SeriesCell>& cell, Series* series)
+{
+    if (host.cells)
+    {
+        if (cell->live)
+            host.cells->erase(cell->live);
+        if (series)
+            (*host.cells)[series] = cell;
+        // Forget cells no undo step holds any more.
+        if (host.cells->size() > 4096)
+            std::erase_if(*host.cells, [](const auto& kv) { return kv.second.expired(); });
+    }
+    cell->live = series;
+}
+
+struct Transaction
+{
+    Host              host;
+    std::vector<Item> items;
+};
+
+void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& before)
+{
+    if (auto* ax = dynamic_cast<Axes*>(&axes))
+    {
+        if (was_empty)
+            ax->auto_fit();
+        else
+            ui::reapply_auto_fit(*ax, before);
+    }
+    else if (was_empty)
+    {
+        axes.auto_fit();
+    }
+}
+
+// Create every item that is not there.
+void make_present(Transaction& t)
+{
+    for (Item& it : t.items)
+    {
+        if (it.cell->live)
+            continue;
+        AxesBase* axes = resolve(t.host, it.owner);
+        if (!axes)
+            continue;
+        const bool             was_empty = axes->series().empty();
+        const auto*            ax2d      = dynamic_cast<Axes*>(axes);
+        const ui::AutoFitState before =
+            ax2d ? ui::capture_auto_fit_state(*ax2d) : ui::AutoFitState{};
+        Series* made = SeriesClipboard::paste_to(*axes, it.snap);
+        if (made)
+        {
+            set_live(t.host, it.cell, made);
+            fit_after_add(*axes, was_empty, before);
+        }
+    }
+}
+
+// Remove every item that is there, keeping its latest data and style.
+void make_absent(Transaction& t)
+{
+    for (Item& it : t.items)
+    {
+        if (!it.cell->live)
+            continue;
+        AxesBase* axes = resolve(t.host, it.owner);
+        Series*   live = it.cell->live;
+        set_live(t.host, it.cell, nullptr);
+        if (!axes || !axes_owns_series(*axes, live))
+            continue;
+        it.snap = SeriesClipboard::snapshot(*live);
+        // Hidden first: an auto-fitted view re-fits to what remains even
+        // though the removal itself is deferred to the end of the frame.
+        ui::change_visibility_refit(axes, [&]() { live->visible(false); });
+        if (t.host.remove)
+            t.host.remove(axes, live);
+    }
+}
+
+void push(const Host&                         host,
+          const std::string&                  description,
+          const std::shared_ptr<Transaction>& removed,
+          const std::shared_ptr<Transaction>& added)
+{
+    if (!host.undo)
+        return;
+    host.undo->push(UndoAction{description,
+                               [removed, added]()
+                               {
+                                   if (added)
+                                       make_absent(*added);
+                                   if (removed)
+                                       make_present(*removed);
+                               },
+                               [removed, added]()
+                               {
+                                   if (removed)
+                                       make_absent(*removed);
+                                   if (added)
+                                       make_present(*added);
+                               }});
+}
+
+std::shared_ptr<Transaction> removal_of(const Host& host, const std::vector<SeriesRef>& series)
+{
+    auto t  = std::make_shared<Transaction>();
+    t->host = host;
+    for (const SeriesRef& ref : series)
+    {
+        AxesBase* axes = resolve(host, ref.owner);
+        if (!axes || !axes_owns_series(*axes, ref.series) || !can_snapshot(*ref.series))
+            continue;
+        Item it;
+        it.owner = ref.owner;
+        it.cell  = cell_of(host, ref.series);
+        t->items.push_back(std::move(it));
+    }
+    return t;
+}
+
+}   // namespace
+
+std::vector<Series*> add_series(const Host&                        host,
+                                const AxesRef&                     target,
+                                const std::vector<SeriesSnapshot>& snaps,
+                                const std::string&                 description)
+{
+    std::vector<Series*> created;
+    if (snaps.empty() || !resolve(host, target))
+        return created;
+    auto t  = std::make_shared<Transaction>();
+    t->host = host;
+    for (const SeriesSnapshot& snap : snaps)
+    {
+        Item it;
+        it.owner = target;
+        it.snap  = snap;
+        t->items.push_back(std::move(it));
+    }
+    make_present(*t);
+    for (const Item& it : t->items)
+        if (it.cell->live)
+            created.push_back(it.cell->live);
+    if (!created.empty())
+        push(host, description, nullptr, t);
+    return created;
+}
+
+void record_added(const Host&                 host,
+                  const AxesRef&              owner,
+                  const std::vector<Series*>& created,
+                  const std::string&          description)
+{
+    AxesBase* axes = resolve(host, owner);
+    if (!axes)
+        return;
+    auto t  = std::make_shared<Transaction>();
+    t->host = host;
+    for (Series* s : created)
+    {
+        if (!axes_owns_series(*axes, s) || !can_snapshot(*s))
+            continue;
+        Item it;
+        it.owner = owner;
+        it.cell  = cell_of(host, s);
+        t->items.push_back(std::move(it));
+    }
+    if (!t->items.empty())
+        push(host, description, nullptr, t);
+}
+
+size_t remove_series(const Host&                   host,
+                     const std::vector<SeriesRef>& series,
+                     const std::string&            description)
+{
+    auto t = removal_of(host, series);
+    if (t->items.empty())
+        return 0;
+    const size_t n = t->items.size();
+    make_absent(*t);
+    push(host, description, t, nullptr);
+    return n;
+}
+
+size_t transfer_series(const Host&                   host,
+                       const std::vector<SeriesRef>& series,
+                       const AxesRef&                target,
+                       bool                          copy,
+                       const std::string&            description)
+{
+    if (!resolve(host, target))
+        return 0;
+    auto source = removal_of(host, series);
+    if (source->items.empty())
+        return 0;
+    auto added  = std::make_shared<Transaction>();
+    added->host = host;
+    for (const Item& src : source->items)
+    {
+        Item it;
+        it.owner = target;
+        it.snap  = SeriesClipboard::snapshot(*src.cell->live);
+        added->items.push_back(std::move(it));
+    }
+    if (copy)
+        source.reset();
+    else
+        make_absent(*source);
+    make_present(*added);
+    push(host, description, source, added);
+    return added->items.size();
+}
+
+std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series)
+{
+    std::vector<TransferTarget> out;
+    if (!host.figure_ids || !host.figure || !series.series)
+        return out;
+    const bool want_3d = dynamic_cast<const LineSeries3D*>(series.series)
+                         || dynamic_cast<const ScatterSeries3D*>(series.series);
+    for (FigureId id : host.figure_ids())
+    {
+        Figure* fig = host.figure(id);
+        if (!fig)
+            continue;
+        std::vector<AxesBase*> list;
+        if (want_3d)
+        {
+            for (auto& ab : fig->all_axes_mut())
+                if (dynamic_cast<Axes3D*>(ab.get()))
+                    list.push_back(ab.get());
+        }
+        else
+        {
+            for (auto& ax : fig->axes_mut())
+                if (ax)
+                    list.push_back(ax.get());
+        }
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i] != series.owner.axes)
+                out.push_back({{id, list[i]}, i, list.size()});
+    }
+    return out;
+}
+
+SeriesCounts count_series(const Host& host)
+{
+    SeriesCounts out;
+    if (!host.figure_ids || !host.figure)
+        return out;
+    for (FigureId id : host.figure_ids())
+    {
+        Figure* fig = host.figure(id);
+        if (!fig)
+            continue;
+        for (auto& ax : fig->axes_mut())
+            if (ax)
+                out.counts.push_back({{id, ax.get()}, ax->series().size()});
+        for (auto& ab : fig->all_axes_mut())
+            if (ab)
+                out.counts.push_back({{id, ab.get()}, ab->series().size()});
+    }
+    return out;
+}
+
+std::vector<SeriesRef> added_since(const Host& host, const SeriesCounts& before)
+{
+    std::vector<SeriesRef> out;
+    const SeriesCounts     now = count_series(host);
+    for (const auto& [ref, count] : now.counts)
+    {
+        size_t old = 0;
+        for (const auto& [bref, bcount] : before.counts)
+        {
+            if (bref.figure == ref.figure && bref.axes == ref.axes)
+            {
+                old = bcount;
+                break;
+            }
+        }
+        const auto& list = ref.axes->series();
+        for (size_t i = old; i < list.size(); ++i)
+        {
+            Series* s = list[i].get();
+            if (!s)
+                continue;
+            // An axes can be listed as 2D and in all_axes(): once is enough.
+            if (std::none_of(out.begin(),
+                             out.end(),
+                             [s](const SeriesRef& r) { return r.series == s; }))
+                out.push_back({ref, s});
+        }
+    }
+    return out;
+}
+
+size_t record_added_since(const Host&         host,
+                          const SeriesCounts& before,
+                          const std::string&  description)
+{
+    const auto added = added_since(host, before);
+    if (added.empty() || !host.undo)
+        return 0;
+    auto t  = std::make_shared<Transaction>();
+    t->host = host;
+    for (const SeriesRef& ref : added)
+    {
+        if (!can_snapshot(*ref.series))
+            continue;
+        Item it;
+        it.owner = ref.owner;
+        it.cell  = cell_of(host, ref.series);
+        t->items.push_back(std::move(it));
+    }
+    if (t->items.empty())
+        return 0;
+    const size_t n = t->items.size();
+    push(host, description, nullptr, t);
+    return n;
+}
+
+}   // namespace spectra::series_ops

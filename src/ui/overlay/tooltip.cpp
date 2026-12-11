@@ -263,7 +263,9 @@ void Tooltip::draw(const NearestPointResult& nearest,
                                                                 8.0f,
                                                                 16.0f,
                                                                 window_width,
-                                                                window_height);
+                                                                window_height,
+                                                                overlay_fit::WINDOW_MARGIN,
+                                                                top_limit_);
     const float            tx       = box.x;
     const float            ty       = box.y;
     const float            header_h = row_h * static_cast<float>(name_rows);
@@ -605,7 +607,9 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
                                                                 12.0f,
                                                                 20.0f,
                                                                 window_width,
-                                                                window_height);
+                                                                window_height,
+                                                                overlay_fit::WINDOW_MARGIN,
+                                                                top_limit_);
     const float            tx  = box.x;
     const float            ty  = box.y;
 

@@ -34,6 +34,10 @@ struct SeriesSnapshot
     std::vector<float> x_data;
     std::vector<float> y_data;
     std::vector<float> z_data;   // 3D only (empty for 2D)
+    // Logical value = offset + stored float (Series::x_offset / y_offset):
+    // epoch-scale or large-valued columns keep their place when moved.
+    double x_offset = 0.0;
+    double y_offset = 0.0;
 
     bool is_3d() const { return type == Type::Line3D || type == Type::Scatter3D; }
     bool is_2d() const { return type == Type::Line || type == Type::Scatter; }

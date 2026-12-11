@@ -312,6 +312,8 @@ set(SPECTRA_UNIT_TESTS
     test_bar_layout
     test_double_precision_data
     test_series_clipboard
+    test_series_ops
+    test_dock_arrange
     test_clipboard_export
     test_series_reorder
     test_data_editor

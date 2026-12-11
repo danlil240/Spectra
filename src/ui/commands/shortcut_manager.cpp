@@ -526,6 +526,9 @@ void ShortcutManager::register_defaults()
     bind({KEY_HOME, KeyMod::None}, "view.home");
     bind({KEY_END, KeyMod::None}, "view.follow_live");
 
+    // "?" (Shift+/ on a US layout) opens the shortcut sheet, like F1.
+    bind({KEY_SLASH, KeyMod::Shift}, "help.shortcuts");
+
     // Keyboard zoom (+/- keys, including Shift+= and NumPad +/-) — accessible without mouse
     bind({KEY_EQUAL, KeyMod::None}, "view.zoom_in");
     bind({KEY_EQUAL, KeyMod::Shift}, "view.zoom_in");
@@ -537,6 +540,8 @@ void ShortcutManager::register_defaults()
     bind({KEY_LEFT, KeyMod::None}, "view.pan_left");
     bind({KEY_RIGHT, KeyMod::None}, "view.pan_right");
     bind({KEY_UP, KeyMod::None}, "view.pan_up");
+    bind({KEY_LEFT, KeyMod::Control}, "view.tip_prev_extremum");
+    bind({KEY_RIGHT, KeyMod::Control}, "view.tip_next_extremum");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
     // Command palette
@@ -612,6 +617,7 @@ void ShortcutManager::register_defaults()
 
     // Escape
     bind({KEY_ESCAPE, KeyMod::None}, "app.cancel");
+    bind({KEY_ESCAPE, KeyMod::Shift}, "view.clear_data_tips");
 
     snapshot_defaults();
 }

@@ -17,6 +17,9 @@ struct MenuAction
     // Explicit shortcut text. When empty and command_id is set, the shortcut is
     // looked up from the live shortcut bindings at draw time (see ShortcutResolver).
     std::string shortcut{};
+    // Set = the label is computed each time the menu is drawn ("Undo Paste
+    // series"); `label` stays the fallback and the id used in logs.
+    std::function<std::string()> dynamic_label{};
     // Command-registry id this item runs; used only for the shortcut lookup.
     std::string command_id{};
     // ui::Icon codepoint drawn in the icon column (0 = none).

@@ -254,6 +254,11 @@ void capture_figure_home_limits(FigureRegistry& registry, FigureManager& fig_mgr
             if (ax)
                 vm.set_home_limit(ax.get(), {ax->x_limits(), ax->y_limits()});
         }
+        for (auto& ax_base : fig_ptr->all_axes_mut())
+        {
+            if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                vm.set_home_camera(ax3d, ax3d->camera());
+        }
     }
 }
 

@@ -172,6 +172,12 @@ class DockSystem
     // ── Callbacks ───────────────────────────────────────────────────────
 
     void set_on_layout_changed(DockCallback cb) { on_layout_changed_ = std::move(cb); }
+    // For code that edits the split tree directly (ui/docking/dock_arrange.hpp).
+    void notify_layout_changed()
+    {
+        if (on_layout_changed_)
+            on_layout_changed_();
+    }
 
    private:
     SplitViewManager split_view_;

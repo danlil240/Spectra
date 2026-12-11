@@ -8,6 +8,8 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace spectra::ui
 {
@@ -84,6 +86,71 @@ inline std::string fit_tab_title(std::string_view                              t
         best = hl;
     }
     return compose(best, {});
+}
+
+// Widths of the tabs of one pane header.
+//
+// `natural` holds the wished width of every tab, `avail` the room for tabs
+// when nothing is compressed and `avail_overflow` the (smaller) room once the
+// header also shows its "all tabs" button.  Tabs are compressed evenly when
+// they do not fit; the active tab keeps its natural width while it can.  When
+// they would get narrower than `min_w`, only a run of tabs around the active
+// one is shown: the others get width 0 and are reached from the list.
+struct TabStripLayout
+{
+    std::vector<float> widths;             // 0 = hidden
+    bool               overflow = false;   // show the "all tabs" button
+};
+
+inline TabStripLayout layout_tab_strip(std::vector<float> natural,
+                                       size_t             active,
+                                       float              avail,
+                                       float              avail_overflow,
+                                       float              min_w,
+                                       float              gap = 1.0f)
+{
+    TabStripLayout out;
+    out.widths         = std::move(natural);
+    auto&        w     = out.widths;
+    const size_t n     = w.size();
+    float        total = 0.0f;
+    for (float v : w)
+        total += v + gap;
+    if (n == 0 || total <= avail)
+        return out;
+
+    out.overflow = true;
+    avail        = std::max(avail_overflow, 1.0f);
+    if (active >= n)
+        active = 0;
+
+    const float  slot  = std::min(min_w, avail) + gap;
+    const size_t fit   = std::max<size_t>(1, static_cast<size_t>(avail / slot));
+    size_t       first = 0;
+    size_t       count = n;
+    if (n > fit)
+    {
+        count = fit;
+        first = active >= fit ? active - fit + 1 : 0;
+        for (size_t i = 0; i < n; ++i)
+            if (i < first || i >= first + count)
+                w[i] = 0.0f;
+    }
+
+    if (count == 1)
+    {
+        w[active] = std::min(w[active], avail - gap);
+        return out;
+    }
+    const float floor_w = std::min(min_w, avail / static_cast<float>(count) - gap);
+    const float room    = avail - static_cast<float>(count - 1) * (floor_w + gap) - gap;
+    w[active]           = std::max(floor_w, std::min(w[active], room));
+    const float others  = avail - (w[active] + gap);
+    const float cap     = std::max(floor_w, others / static_cast<float>(count - 1) - gap);
+    for (size_t i = first; i < first + count; ++i)
+        if (i != active)
+            w[i] = std::min(w[i], cap);
+    return out;
 }
 
 }   // namespace spectra::ui

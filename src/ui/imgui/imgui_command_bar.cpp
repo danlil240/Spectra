@@ -365,6 +365,21 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
         const ImVec2 popup_pos  = ImGui::GetWindowPos();
         const ImVec2 popup_size = ImGui::GetWindowSize();
 
+        // Esc closes the menu; Ctrl+K closes it and opens the command
+        // palette (an open popup otherwise keeps the keyboard).
+        const bool esc_pressed  = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        const bool palette_keys = ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
+                                  && !ImGui::GetIO().KeyAlt
+                                  && ImGui::IsKeyPressed(ImGuiKey_K, false);
+        if (esc_pressed || palette_keys)
+        {
+            ImGui::CloseCurrentPopup();
+            open_menu_label_.clear();
+            open_submenu_label_.clear();
+            if (palette_keys && command_registry_)
+                command_registry_->execute("app.command_palette");
+        }
+
         // Multi-layer soft shadow behind popup (elevation 3)
         ImDrawList* bg_dl        = ImGui::GetBackgroundDrawList();
         float       popup_shadow = ui::tokens::ELEVATION_3_SPREAD;
@@ -1007,7 +1022,7 @@ void ImGuiIntegration::draw_command_bar()
 
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             {
-                deferred_tooltip_ = "Reset View (Home)";
+                deferred_tooltip_ = "Original View (Home)";
             }
 
             ImGui::PopStyleColor(3);
@@ -1031,7 +1046,8 @@ void ImGuiIntegration::draw_command_bar()
 
         ImGui::SameLine();
 
-        // Axes menu — link/unlink axes across subplots (2D and 3D)
+        // Axes menu — link/unlink axes across subplots (2D and 3D).  Every
+        // item runs the axes.* registry command (also in the palette).
         {
             std::vector<MenuItem> axes_items;
 
@@ -1052,132 +1068,70 @@ void ImGuiIntegration::draw_command_bar()
                 axes_items.emplace_back("", nullptr);
             }
 
-            auto has_enough_axes = [this]() -> bool
+            std::vector<Axes*> axes2d;
+            size_t             n3d = 0;
+            if (current_figure_)
             {
-                if (!axis_link_mgr_ || !current_figure_)
-                    return false;
-                return current_figure_->all_axes().size() >= 2;
-            };
+                for (auto& ax : current_figure_->axes_mut())
+                    if (ax)
+                        axes2d.push_back(ax.get());
+                for (auto& ab : current_figure_->all_axes_mut())
+                    if (dynamic_cast<Axes3D*>(ab.get()))
+                        ++n3d;
+            }
+            const bool can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
+            const bool can_link_3d = axis_link_mgr_ && n3d >= 2;
 
-            axes_items.emplace_back(
-                "Link X Axes",
-                [this, has_enough_axes]()
-                {
-                    if (!has_enough_axes())
-                        return;
-                    if (current_figure_->axes().size() >= 2)
-                    {
-                        auto gid = axis_link_mgr_->create_group("X Link", LinkAxis::X);
-                        for (auto& ax : current_figure_->axes_mut())
-                        {
-                            if (ax)
-                                axis_link_mgr_->add_to_group(gid, ax.get());
-                        }
-                    }
-                    {
-                        std::vector<Axes3D*> axes3d_list;
-                        for (auto& ab : current_figure_->all_axes_mut())
-                        {
-                            if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                                axes3d_list.push_back(a3);
-                        }
-                        for (size_t i = 1; i < axes3d_list.size(); ++i)
-                            axis_link_mgr_->link_3d(axes3d_list[0], axes3d_list[i]);
-                    }
-                    SPECTRA_LOG_INFO("axes_link", "Linked all axes on X");
-                });
-            axes_items.emplace_back(
-                "Link Y Axes",
-                [this, has_enough_axes]()
-                {
-                    if (!has_enough_axes())
-                        return;
-                    if (current_figure_->axes().size() >= 2)
-                    {
-                        auto gid = axis_link_mgr_->create_group("Y Link", LinkAxis::Y);
-                        for (auto& ax : current_figure_->axes_mut())
-                        {
-                            if (ax)
-                                axis_link_mgr_->add_to_group(gid, ax.get());
-                        }
-                    }
-                    {
-                        std::vector<Axes3D*> axes3d_list;
-                        for (auto& ab : current_figure_->all_axes_mut())
-                        {
-                            if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                                axes3d_list.push_back(a3);
-                        }
-                        for (size_t i = 1; i < axes3d_list.size(); ++i)
-                            axis_link_mgr_->link_3d(axes3d_list[0], axes3d_list[i]);
-                    }
-                    SPECTRA_LOG_INFO("axes_link", "Linked all axes on Y");
-                });
-            axes_items.emplace_back(
-                "Link Z Axes",
-                [this, has_enough_axes]()
-                {
-                    if (!has_enough_axes())
-                        return;
-                    std::vector<Axes3D*> axes3d_list;
-                    for (auto& ab : current_figure_->all_axes_mut())
-                    {
-                        if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                            axes3d_list.push_back(a3);
-                    }
-                    for (size_t i = 1; i < axes3d_list.size(); ++i)
-                        axis_link_mgr_->link_3d(axes3d_list[0], axes3d_list[i], LinkAxis::Z);
-                    SPECTRA_LOG_INFO("axes_link", "Linked all 3D axes on Z");
-                });
-            axes_items.emplace_back(
-                "Link All Axes",
-                [this, has_enough_axes]()
-                {
-                    if (!has_enough_axes())
-                        return;
-                    if (current_figure_->axes().size() >= 2)
-                    {
-                        auto gid = axis_link_mgr_->create_group("XY Link", LinkAxis::Both);
-                        for (auto& ax : current_figure_->axes_mut())
-                        {
-                            if (ax)
-                                axis_link_mgr_->add_to_group(gid, ax.get());
-                        }
-                    }
-                    {
-                        std::vector<Axes3D*> axes3d_list;
-                        for (auto& ab : current_figure_->all_axes_mut())
-                        {
-                            if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                                axes3d_list.push_back(a3);
-                        }
-                        for (size_t i = 1; i < axes3d_list.size(); ++i)
-                            axis_link_mgr_->link_3d(axes3d_list[0], axes3d_list[i], LinkAxis::All);
-                    }
-                    SPECTRA_LOG_INFO("axes_link", "Linked all axes on X+Y+Z");
-                });
-            axes_items.emplace_back("", nullptr);
-            axes_items.emplace_back("Unlink All",
-                                    [this]()
-                                    {
-                                        if (!axis_link_mgr_)
-                                            return;
-                                        std::vector<LinkGroupId> ids;
-                                        for (auto& [id, group] : axis_link_mgr_->groups())
-                                            ids.push_back(id);
-                                        for (auto id : ids)
-                                            axis_link_mgr_->remove_group(id);
-                                        if (current_figure_)
-                                        {
-                                            for (auto& ab : current_figure_->all_axes_mut())
+            auto link_item = [&](const char* label, const char* id, LinkAxis axis, bool enabled)
+            {
+                MenuItem item(label,
+                              enabled ? std::function<void()>(
+                                            [this, id]()
                                             {
-                                                if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
-                                                    axis_link_mgr_->remove_from_all_3d(a3);
-                                            }
-                                        }
-                                        axis_link_mgr_->clear_shared_cursor();
-                                        SPECTRA_LOG_INFO("axes_link", "Unlinked all axes");
-                                    });
+                                                if (command_registry_)
+                                                    command_registry_->execute(id);
+                                            })
+                                      : nullptr);
+                if (shortcut_manager_ && command_registry_)
+                    item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, id);
+                const bool linked = axis_link_mgr_ && axes2d.size() >= 2
+                                    && axes_all_linked(*axis_link_mgr_, axes2d, axis);
+                item.checked = [linked]() { return linked; };
+                if (!enabled)
+                    item.tooltip = [axis]() -> std::string
+                    {
+                        return axis == LinkAxis::Z ? "Needs two or more 3D subplots in the figure"
+                                                   : "Needs two or more subplots in the figure";
+                    };
+                axes_items.push_back(std::move(item));
+            };
+            link_item("Link X Axes", "axes.link_x", LinkAxis::X, can_link);
+            link_item("Link Y Axes", "axes.link_y", LinkAxis::Y, can_link);
+            link_item("Link Z Axes", "axes.link_z", LinkAxis::Z, can_link_3d);
+            link_item("Link All Axes", "axes.link_all", LinkAxis::Both, can_link);
+            axes_items.emplace_back("", nullptr);
+            {
+                MenuItem item("Link X Across All Figures",
+                              [this]()
+                              {
+                                  if (command_registry_)
+                                      command_registry_->execute("axes.link_x_all_figures");
+                              });
+                axes_items.push_back(std::move(item));
+            }
+            {
+                const bool any_links =
+                    axis_link_mgr_ && (axis_link_mgr_->group_count() > 0 || n3d >= 2);
+                MenuItem item("Unlink All",
+                              any_links ? std::function<void()>(
+                                              [this]()
+                                              {
+                                                  if (command_registry_)
+                                                      command_registry_->execute("axes.unlink_all");
+                                              })
+                                        : nullptr);
+                axes_items.push_back(std::move(item));
+            }
 
             draw_menubar_menu("Axes", axes_items);
         }
@@ -1856,7 +1810,7 @@ void ImGuiIntegration::draw_nav_rail()
                    [this]()
                    {
                        if (command_registry_)
-                           command_registry_->execute("help.show");
+                           command_registry_->execute("help.shortcuts");
                    });
     }
     ImGui::End();

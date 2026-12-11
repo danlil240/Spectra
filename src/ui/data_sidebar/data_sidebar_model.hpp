@@ -132,6 +132,15 @@ class DataSidebarModel
                           uint64_t          source_key,
                           uint64_t          field_key,
                           const PlotTarget& target);
+    // Host hooks around every plot_field(): `before` runs first, `after`
+    // with the result.  The app uses them to make the plotted series one
+    // undo step (ui/commands/series_ops.hpp).
+    void set_plot_observer(std::function<void()>                  before,
+                           std::function<void(const PlotResult&)> after)
+    {
+        before_plot_ = std::move(before);
+        after_plot_  = std::move(after);
+    }
     // Plot a dropped generic payload into `target`.
     PlotResult plot_payload(const DataFieldDragPayload& payload, const PlotTarget& target);
 
@@ -168,6 +177,8 @@ class DataSidebarModel
     void select_first_field();
 
     std::vector<std::unique_ptr<DataProvider>> providers_;
+    std::function<void()>                      before_plot_;
+    std::function<void(const PlotResult&)>     after_plot_;
     std::vector<std::vector<DataSource>>       sources_;
     TargetFn                                   target_fn_;
 

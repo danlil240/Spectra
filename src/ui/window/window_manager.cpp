@@ -238,19 +238,37 @@ void WindowManager::set_window_position(WindowContext& wctx, int x, int y)
     #endif
 }
 
-bool WindowManager::is_mouse_button_held(int) const
+bool WindowManager::is_mouse_button_held(int button) const
 {
+    #ifdef SPECTRA_USE_SDL3
+    if (mouse_release_tracking_ && mouse_release_seen_)
+        return false;
+    const SDL_MouseButtonFlags mask = SDL_GetGlobalMouseState(nullptr, nullptr);
+    return (mask & SDL_BUTTON_MASK(button)) != 0;
+    #else
+    (void)button;
     return false;
+    #endif
 }
 
 bool WindowManager::get_global_cursor_pos(double&  screen_x,
                                           double&  screen_y,
                                           uint32_t reference_window_id) const
 {
+    #ifdef SPECTRA_USE_SDL3
+    (void)reference_window_id;
+    float gx = 0.0f;
+    float gy = 0.0f;
+    SDL_GetGlobalMouseState(&gx, &gy);
+    screen_x = static_cast<double>(gx);
+    screen_y = static_cast<double>(gy);
+    return true;
+    #else
     (void)screen_x;
     (void)screen_y;
     (void)reference_window_id;
     return false;
+    #endif
 }
 
 #endif
@@ -324,31 +342,56 @@ bool WindowManager::primary_work_area(ScreenWorkArea& out) const
 
 bool WindowManager::next_cascade_position(uint32_t width, uint32_t height, int& x, int& y) const
 {
-    const WindowContext* first = nullptr;
-    int                  count = 0;
+    const WindowContext* anchor = nullptr;
+    int                  count  = 0;
     for (const auto* w : active_ptrs_)
     {
         if (!w || w->is_preview || w->is_panel || w->should_close || !w->glfw_window)
             continue;
-        if (!first)
-            first = w;
+        if (!anchor || w->is_focused)
+            anchor = w;
         ++count;
     }
-    if (!first)
+    if (!anchor)
         return false;
 
     int base_x = 0;
     int base_y = 0;
 #ifdef SPECTRA_USE_GLFW
-    glfwGetWindowPos(static_cast<GLFWwindow*>(first->glfw_window), &base_x, &base_y);
+    glfwGetWindowPos(static_cast<GLFWwindow*>(anchor->glfw_window), &base_x, &base_y);
 #elif defined(SPECTRA_USE_SDL3)
-    SDL_GetWindowPosition(static_cast<SDL_Window*>(first->glfw_window), &base_x, &base_y);
+    SDL_GetWindowPosition(static_cast<SDL_Window*>(anchor->glfw_window), &base_x, &base_y);
 #else
     return false;
 #endif
     ScreenWorkArea wa;
-    if (!primary_work_area(wa))
-        wa = {};
+#ifdef SPECTRA_USE_GLFW
+    int           mon_count = 0;
+    GLFWmonitor** mons      = glfwGetMonitors(&mon_count);
+    if (mons && mon_count > 0)
+    {
+        std::vector<ScreenWorkArea> areas;
+        areas.reserve(static_cast<size_t>(mon_count));
+        for (int i = 0; i < mon_count; ++i)
+        {
+            ScreenWorkArea a;
+            glfwGetMonitorWorkarea(mons[i], &a.x, &a.y, &a.w, &a.h);
+            areas.push_back(a);
+        }
+        int aw = static_cast<int>(width);
+        int ah = static_cast<int>(height);
+        if (anchor->glfw_window)
+            glfwGetWindowSize(static_cast<GLFWwindow*>(anchor->glfw_window), &aw, &ah);
+        int idx = work_area_with_most_overlap(base_x, base_y, aw, ah, areas);
+        if (idx >= 0)
+            wa = areas[static_cast<size_t>(idx)];
+    }
+#endif
+    if (wa.w <= 0 || wa.h <= 0)
+    {
+        if (!primary_work_area(wa))
+            wa = {};
+    }
     auto pos = cascade_window_position(base_x,
                                        base_y,
                                        count,

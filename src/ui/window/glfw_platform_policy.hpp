@@ -23,4 +23,15 @@ inline GlfwPlatformPreference choose_glfw_platform(std::string_view wayland_disp
     return GlfwPlatformPreference::Automatic;
 }
 
+inline GlfwPlatformPreference choose_glfw_platform(std::string_view wayland_display,
+                                                   std::string_view x11_display,
+                                                   std::string_view wayland_native_env)
+{
+    if (wayland_native_env == "1" || wayland_native_env == "true")
+        return GlfwPlatformPreference::Automatic;
+    if (!wayland_display.empty() && !x11_display.empty())
+        return GlfwPlatformPreference::X11;
+    return GlfwPlatformPreference::Automatic;
+}
+
 }   // namespace spectra

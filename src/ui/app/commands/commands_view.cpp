@@ -860,6 +860,28 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     cmds.push_back({"view.reset_splits", "Reset All Splits", "", "View", 0, [&]() {
                         dock_system.reset_splits();
                     }});
+
+    cmds.push_back({"view.focus_next_pane",
+                    "Focus Next Split Pane",
+                    "Ctrl+Alt+Right",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (dock_system.focus_adjacent_pane(+1))
+                            fig_mgr.switch_to(dock_system.active_figure_index());
+                    }});
+
+    cmds.push_back({"view.focus_prev_pane",
+                    "Focus Previous Split Pane",
+                    "Ctrl+Alt+Left",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (dock_system.focus_adjacent_pane(-1))
+                            fig_mgr.switch_to(dock_system.active_figure_index());
+                    }});
 #else
     (void)ctx;
 #endif

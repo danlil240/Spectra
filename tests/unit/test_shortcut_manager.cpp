@@ -294,3 +294,21 @@ TEST(ShortcutManager, RegisterDefaultsPopulatesBindings)
     EXPECT_EQ(mgr.command_for_shortcut({82, KeyMod::None}), "view.reset");         // R
     EXPECT_EQ(mgr.command_for_shortcut({71, KeyMod::None}), "view.toggle_grid");   // G
 }
+
+// QA 2026-12: no macOS mapping -- menus said Ctrl and Cmd+S did nothing.
+TEST(ShortcutPlatform, MacUsesCommandForControlBindings)
+{
+    const Shortcut save{83 /* S */, KeyMod::Control | KeyMod::Shift};
+    EXPECT_EQ(save.to_string(), "Ctrl+Shift+S");   // stored form is portable
+    EXPECT_EQ(save.display_string(false), "Ctrl+Shift+S");
+    EXPECT_EQ(save.display_string(true), "Shift+Cmd+S");
+    const Shortcut pdf{69 /* E */, KeyMod::Control | KeyMod::Alt};
+    EXPECT_EQ(pdf.display_string(true), "Option+Cmd+E");
+
+    // GLFW: Shift 1, Control 2, Alt 4, Super 8.
+    EXPECT_EQ(Shortcut::platform_mods(8, true), KeyMod::Control);
+    EXPECT_EQ(Shortcut::platform_mods(8 | 1, true), KeyMod::Control | KeyMod::Shift);
+    EXPECT_EQ(Shortcut::platform_mods(2, true), KeyMod::Control);
+    EXPECT_EQ(Shortcut::platform_mods(8, false), KeyMod::Super);
+    EXPECT_EQ(Shortcut::platform_mods(0x10 | 2, false), KeyMod::Control);   // caps lock ignored
+}

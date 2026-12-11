@@ -6,6 +6,7 @@
     #include <cmath>
     #include <format>
     #include <imgui.h>
+    #include "ui/overlay/legend_layout.hpp"
     #include <limits>
     #include <numeric>
     #include <spectra/axes.hpp>
@@ -355,29 +356,45 @@ void Inspector::draw_figure_properties(Figure& fig)
         if (widgets::begin_animated_section("LEGEND"))
         {
             widgets::begin_group("legend");
-            bool show_legend = leg.visible;
+            // LegendPosition::None is the old "Hidden" position: shown as the
+            // checkbox being off, not as a second way to hide the legend.
+            bool show_legend = leg.visible && leg.position != LegendPosition::None;
             if (widgets::checkbox_field("Show Legend", show_legend))
             {
                 leg.visible = show_legend;
+                if (show_legend && leg.position == LegendPosition::None)
+                    leg.position = LegendPosition::Best;
             }
 
-            const char* positions[] = {"Top Right",
-                                       "Top Left",
-                                       "Bottom Right",
-                                       "Bottom Left",
-                                       "Hidden",
-                                       "Best",
-                                       "Outside Right"};
-            int         pos         = static_cast<int>(leg.position);
-            if (widgets::combo_field("Position", pos, positions, 7))
+            static constexpr const char* k_positions[] =
+                {"Best", "Top Right", "Top Left", "Bottom Right", "Bottom Left", "Outside Right"};
+            static constexpr LegendPosition k_position_values[] = {LegendPosition::Best,
+                                                                   LegendPosition::TopRight,
+                                                                   LegendPosition::TopLeft,
+                                                                   LegendPosition::BottomRight,
+                                                                   LegendPosition::BottomLeft,
+                                                                   LegendPosition::OutsideRight};
+            int                             pos                 = 0;
+            for (int i = 0; i < 6; ++i)
+                if (k_position_values[i] == leg.position)
+                    pos = i;
+            if (widgets::combo_field("Position", pos, k_positions, 6))
             {
-                leg.position = static_cast<LegendPosition>(pos);
+                leg.position = k_position_values[pos];
             }
 
-            float font_size = leg.font_size;
+            // 0 means "automatic" (the Label text size): show and edit the
+            // effective size; "Auto" returns to it.
+            float font_size = legend_layout::layout_font_px(leg);
             if (widgets::drag_field("Font Size", font_size, 0.5f, 6.0f, 32.0f, "%.0f px"))
             {
                 leg.font_size = font_size;
+            }
+            if (leg.font_size > 0.0f)
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Auto##legend_font"))
+                    leg.font_size = 0.0f;
             }
 
             float padding = leg.padding;
@@ -388,7 +405,14 @@ void Inspector::draw_figure_properties(Figure& fig)
 
             // A colour picked here is explicit (pure black included); "Theme"
             // returns to the theme's legend colours.
-            spectra::Color bg_color = leg.bg_color;
+            // Unset: the swatches show the theme colours the legend is drawn with.
+            const auto&    legend_theme = theme();
+            spectra::Color bg_color     = leg.bg_color;
+            if (!leg.uses_bg_color())
+                bg_color = spectra::Color{legend_theme.bg_elevated.r,
+                                          legend_theme.bg_elevated.g,
+                                          legend_theme.bg_elevated.b,
+                                          1.0f};
             if (widgets::color_field("Background", bg_color))
             {
                 leg.bg_color     = bg_color;
@@ -405,6 +429,11 @@ void Inspector::draw_figure_properties(Figure& fig)
             }
 
             spectra::Color border_color = leg.border_color;
+            if (!leg.uses_border_color())
+                border_color = spectra::Color{legend_theme.border_subtle.r,
+                                              legend_theme.border_subtle.g,
+                                              legend_theme.border_subtle.b,
+                                              1.0f};
             if (widgets::color_field("Border", border_color))
             {
                 leg.border_color     = border_color;

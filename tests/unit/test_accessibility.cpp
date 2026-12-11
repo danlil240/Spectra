@@ -106,6 +106,28 @@ TEST_F(HtmlTableTest, TheadWithScopePresent)
     EXPECT_NE(html.find("scope=\"col\""), std::string::npos);
 }
 
+// The HTML table writes each value as loaded: the series' x/y offsets added
+// back (GPS latitude, timestamps) and every digit of a plain float kept.  It
+// wrote only the stored float with 6 significant digits, so latitude
+// 47.3977419 came out as 0 and 1e-07 and 102.9989 as 102.999.
+TEST_F(HtmlTableTest, ValuesAreWrittenAsLoaded)
+{
+    auto& ax  = fig_.subplot(1, 1, 1);
+    float x[] = {0.0f, 1.0f};
+    float y[] = {0.0f, 1.0e-7f};
+    ax.line(x, y).label("lat").x_offset(1.7e9).y_offset(47.3977419);
+    float x2[] = {100000.0f, 2.0f};
+    float y2[] = {102.9989f, 16777216.0f};
+    ax.line(x2, y2).label("plain");
+
+    const std::string html = figure_to_html_table(fig_);
+    EXPECT_NE(html.find("<td>1700000000</td><td>47.3977419</td>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<td>47.397742"), std::string::npos);
+    EXPECT_NE(html.find("<td>102.9989</td>"), std::string::npos) << html;
+    EXPECT_NE(html.find("<td>100000</td>"), std::string::npos);
+    EXPECT_NE(html.find("<td>16777216</td>"), std::string::npos);
+}
+
 TEST_F(HtmlTableTest, MultipleAxesMultipleSections)
 {
     auto& ax1 = fig_.subplot(1, 2, 1);

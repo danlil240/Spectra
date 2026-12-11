@@ -106,6 +106,18 @@ void append_value(std::string& out, float stored, double offset, int digits)
 
 }   // namespace
 
+int export_digits_for_column(double offset, std::span<const float> stored)
+{
+    return offset == 0.0 ? 0 : digits_for_offset_column(offset, max_abs_finite(stored));
+}
+
+std::string format_export_value(float stored, double offset, int digits)
+{
+    std::string out;
+    append_value(out, stored, offset, digits);
+    return out;
+}
+
 std::string series_to_tsv(const std::vector<const Series*>& series)
 {
     return series_to_delimited(series, '\t');

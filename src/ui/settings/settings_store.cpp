@@ -156,7 +156,8 @@ std::string serialize(const SettingsData& d)
     os << R"(    "default_data_palette": ")" << escape_json(d.default_data_palette) << "\",\n";
     os << R"(    "last_dark_theme": ")" << escape_json(d.last_dark_theme) << "\",\n";
     os << R"(    "last_light_theme": ")" << escape_json(d.last_light_theme) << "\",\n";
-    os << "    \"inspector_visible\": " << (d.inspector_visible ? "true" : "false") << ",\n";
+    os << "    \"startup_inspector_visible\": " << (d.inspector_visible ? "true" : "false")
+       << ",\n";
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
@@ -265,10 +266,12 @@ bool SettingsStore::load(const std::string& path)
     if (!last_light.empty())
         data_.last_light_theme = last_light;
 
-    data_.inspector_visible = read_json_bool(json, "inspector_visible", data_.inspector_visible);
-    data_.nav_rail_visible  = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
-    data_.timeline_visible  = read_json_bool(json, "timeline_visible", data_.timeline_visible);
-    data_.ui_scale          = ui::ThemeManager::clamp_ui_scale(
+    // Not the legacy "inspector_visible" key (see SettingsData).
+    data_.inspector_visible =
+        read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
+    data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
+    data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
+    data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
     data_.transform_overwrite =
         read_json_bool(json, "transform_overwrite", data_.transform_overwrite);

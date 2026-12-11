@@ -41,11 +41,14 @@ struct SettingsData
     std::string default_theme        = "night";
     std::string default_data_palette = "default";
     // Last dark / light theme used, for "Toggle Dark/Light Theme".
-    std::string last_dark_theme   = "night";
-    std::string last_light_theme  = "light";
-    bool        inspector_visible = true;
-    bool        nav_rail_visible  = true;
-    bool        timeline_visible  = false;
+    std::string last_dark_theme  = "night";
+    std::string last_light_theme = "light";
+    // Saved as "startup_inspector_visible".  The older "inspector_visible" key
+    // was written as true for everyone and never applied, so it is not read:
+    // the inspector opens at startup only for users who ticked the box since.
+    bool inspector_visible = false;
+    bool nav_rail_visible  = true;
+    bool timeline_visible  = false;
     // App UI scale (1.0 = 100%); clamped to ThemeManager::UI_SCALE_MIN..MAX.
     float ui_scale = 1.0f;
     // Transforms menu: true replaces the series data in place, false (default,

@@ -200,6 +200,32 @@ TEST(RecentFiles, OldSettingsFilesHaveNoRecentFiles)
     std::filesystem::remove(path);
 }
 
+// "Show Inspector by default" used to be saved as true for everyone and never
+// applied.  Only the key written since it works opens the inspector at startup.
+TEST(StartupPanels, LegacyInspectorKeyDoesNotOpenInspector)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_startup_panels_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    {
+        std::ofstream f(path);
+        f << R"({"version":1,"ui":{"inspector_visible": true, "nav_rail_visible": true}})";
+    }
+    SettingsStore legacy;
+    ASSERT_TRUE(legacy.load(path.string()));
+    EXPECT_FALSE(legacy.data().inspector_visible);
+    EXPECT_FALSE(SettingsStore{}.data().inspector_visible);
+
+    SettingsStore chosen;
+    chosen.data_mut().inspector_visible = true;
+    ASSERT_TRUE(chosen.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_TRUE(loaded.data().inspector_visible);
+    std::filesystem::remove(path);
+}
+
 // ─── Plot defaults ───────────────────────────────────────────────────────────
 
 TEST(PlotDefaults, RoundTripAndSanitize)

@@ -12,10 +12,12 @@ set(spectra_SYSTEM_SDL3 @SPECTRA_CONFIG_SYSTEM_SDL3@)
 # Spectra always requires Vulkan.
 find_dependency(Vulkan)
 
-# Eigen3 is a PUBLIC dependency only when Spectra was built with
-# SPECTRA_USE_EIGEN (vector adapters in spectra/eigen.hpp).
+# Eigen3 is optional for consumers: only spectra/eigen.hpp and eigen_easy.hpp
+# (installed when Spectra was built with SPECTRA_USE_EIGEN) include it.  When
+# Eigen3 is found it is added to spectra::spectra below; when it is not, the
+# package still works and only those two headers are unusable.
 if(spectra_USE_EIGEN)
-    find_dependency(Eigen3)
+    find_package(Eigen3 QUIET)
 endif()
 
 # A system GLFW / SDL3 is linked into the static library and has to be
@@ -34,6 +36,15 @@ find_dependency(Threads)
 # Import targets (includes spectra::glfw when GLFW was bundled via FetchContent)
 if(NOT TARGET spectra::spectra)
     include("${CMAKE_CURRENT_LIST_DIR}/spectraTargets.cmake")
+endif()
+
+if(spectra_USE_EIGEN AND TARGET Eigen3::Eigen)
+    get_target_property(_spectra_links spectra::spectra INTERFACE_LINK_LIBRARIES)
+    if(NOT "Eigen3::Eigen" IN_LIST _spectra_links)
+        set_property(TARGET spectra::spectra APPEND PROPERTY
+            INTERFACE_LINK_LIBRARIES Eigen3::Eigen)
+    endif()
+    unset(_spectra_links)
 endif()
 
 check_required_components(spectra)

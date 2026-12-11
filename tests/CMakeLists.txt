@@ -2865,5 +2865,22 @@ if(NOT WIN32)
     endif()
 endif()
 
+# find_package(spectra) from a downstream project: configure and build
+# tests/consumer against the build-tree package.  Catches usage requirements
+# missing from the exported targets (C++ standard, include dirs, link deps).
+# (No build-tree package exists with a bundled SDL3, see the top-level file.)
+if(SPECTRA_INSTALL AND NOT (SPECTRA_USE_SDL3 AND NOT SPECTRA_SDL3_FROM_SYSTEM))
+    add_test(NAME package_consumer
+        COMMAND ${CMAKE_CTEST_COMMAND}
+            --build-and-test ${CMAKE_CURRENT_SOURCE_DIR}/consumer
+                             ${CMAKE_CURRENT_BINARY_DIR}/consumer_build
+            --build-generator ${CMAKE_GENERATOR}
+            --build-options -Dspectra_DIR=${CMAKE_BINARY_DIR}
+                            -DCMAKE_BUILD_TYPE=$<CONFIG>
+                            -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+            --test-command consumer)
+    set_tests_properties(package_consumer PROPERTIES TIMEOUT 600 LABELS "package")
+endif()
+
 # Manual (interactive, not run by CTest) test programs
 add_subdirectory(manual)

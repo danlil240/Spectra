@@ -435,6 +435,10 @@ if(SPECTRA_USE_MCAP)
     target_compile_definitions(spectra-core PRIVATE ${SPECTRA_MCAP_DEFINITIONS})
 endif()
 
+# The public headers need C++20 (std::span, concepts): consumers get it from
+# the target instead of having to set CMAKE_CXX_STANDARD themselves.
+target_compile_features(spectra-core PUBLIC cxx_std_20)
+
 target_compile_definitions(spectra-core PUBLIC
     $<$<BOOL:${SPECTRA_USE_FFMPEG}>:SPECTRA_USE_FFMPEG>
     SPECTRA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
@@ -821,7 +825,12 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
     # 32-bit ImWchar: code points above U+FFFF (emoji, maths alphanumerics,
     # CJK extension B) are decoded instead of shown as U+FFFD.  PUBLIC so every
     # translation unit that includes imgui.h agrees on sizeof(ImWchar).
-    target_compile_definitions(spectra PUBLIC SPECTRA_USE_IMGUI IMGUI_USE_WCHAR32)
+    # No public header depends on them, so they are build-tree only: targets of
+    # this project (app, tests, adapters) get them, installed-package consumers
+    # do not.
+    target_compile_definitions(spectra PUBLIC
+        $<BUILD_INTERFACE:SPECTRA_USE_IMGUI>
+        $<BUILD_INTERFACE:IMGUI_USE_WCHAR32>)
 endif()
 
 # ROS2 adapter (optional) — all ROS2 build logic lives in src/adapters/ros2/CMakeLists.txt
@@ -840,8 +849,12 @@ if(SPECTRA_USE_EIGEN)
         message(STATUS "Eigen3 not found — disabling Eigen adapters (SPECTRA_USE_EIGEN=OFF)")
         set(SPECTRA_USE_EIGEN OFF)
     else()
-        target_link_libraries(spectra PUBLIC Eigen3::Eigen)
-        target_compile_definitions(spectra PUBLIC SPECTRA_USE_EIGEN)
+        # Only spectra/eigen.hpp and eigen_easy.hpp need Eigen.  In-tree
+        # targets get it here; for installed-package consumers
+        # spectraConfig.cmake adds Eigen3::Eigen when it is found on their
+        # machine and does not fail when it is not.
+        target_link_libraries(spectra PUBLIC $<BUILD_INTERFACE:Eigen3::Eigen>)
+        target_compile_definitions(spectra PUBLIC $<BUILD_INTERFACE:SPECTRA_USE_EIGEN>)
     endif()
 endif()
 
@@ -1369,6 +1382,44 @@ if(SPECTRA_INSTALL)
         ${CMAKE_CURRENT_BINARY_DIR}/spectraConfigVersion.cmake
         DESTINATION ${SPECTRA_CMAKE_PACKAGE_DIR}
     )
+endif()
+
+# pkg-config file (for builds without CMake):
+#   c++ main.cpp $(pkg-config --cflags --libs spectra)
+set(SPECTRA_PC_REQUIRES "vulkan")
+set(SPECTRA_PC_CFLAGS " -DSPECTRA_RUNTIME_MODE_${SPECTRA_RUNTIME_MODE}")
+set(SPECTRA_PC_LIBS "")
+set(SPECTRA_PC_LIBS_PRIVATE "")
+if(SPECTRA_USE_FFMPEG)
+    string(APPEND SPECTRA_PC_CFLAGS " -DSPECTRA_USE_FFMPEG")
+endif()
+if(SPECTRA_USE_GLFW AND NOT EMSCRIPTEN)
+    string(APPEND SPECTRA_PC_CFLAGS " -DSPECTRA_USE_GLFW")
+    if(SPECTRA_GLFW_FROM_SYSTEM)
+        string(APPEND SPECTRA_PC_REQUIRES " glfw3")
+    else()
+        string(APPEND SPECTRA_PC_LIBS_PRIVATE " -L\${libdir}/spectra -lglfw3")
+    endif()
+endif()
+if(SPECTRA_USE_SDL3)
+    string(APPEND SPECTRA_PC_CFLAGS " -DSPECTRA_USE_SDL3")
+    if(SPECTRA_SDL3_FROM_SYSTEM)
+        string(APPEND SPECTRA_PC_REQUIRES " sdl3")
+    endif()
+endif()
+if(UNIX)
+    string(APPEND SPECTRA_PC_LIBS_PRIVATE " -lpthread -ldl -lm")
+endif()
+if(NOT BUILD_SHARED_LIBS)
+    # Static libraries: everything they depend on has to be on the link line.
+    string(APPEND SPECTRA_PC_LIBS "${SPECTRA_PC_LIBS_PRIVATE}")
+    set(SPECTRA_PC_LIBS_PRIVATE "")
+endif()
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/spectra.pc.in
+               ${CMAKE_CURRENT_BINARY_DIR}/spectra.pc @ONLY)
+if(SPECTRA_INSTALL)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/spectra.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 endif()
 
 # Namespaced aliases so add_subdirectory()/FetchContent consumers can use the

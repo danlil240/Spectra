@@ -130,6 +130,8 @@ jobs:
               libxi-dev \
               libxkbcommon-dev \
               libgl1-mesa-dev \
+              libzstd-dev \
+              liblz4-dev \
               glslang-tools \
               python3-pillow \
               ffmpeg \
@@ -360,6 +362,8 @@ jobs:
             libxi-dev \
             libxkbcommon-dev \
             libgl1-mesa-dev \
+            libzstd-dev \
+            liblz4-dev \
             glslang-tools
 
       - name: Install Vulkan SDK (macOS)
@@ -568,6 +572,8 @@ jobs:
               libxi-dev \
               libxkbcommon-dev \
               libgl1-mesa-dev \
+              libzstd-dev \
+              liblz4-dev \
               glslang-tools \
               python3-pillow && break
             if [ "$attempt" = 4 ]; then exit 1; fi

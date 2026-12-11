@@ -166,9 +166,8 @@ LineSeries* plot_csv_column(Axes&              ax,
 
     const std::vector<float>& y = data.columns[y_col];
     // A column against itself is not useful: plot it against the row number.
-    const bool use_index =
-        !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
-        || !data.plottable(static_cast<size_t>(x_col));
+    const bool use_index = !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
+                           || !data.plottable(static_cast<size_t>(x_col));
     const size_t       x_idx = use_index ? 0 : static_cast<size_t>(x_col);
     std::vector<float> index;
     if (use_index)
@@ -231,8 +230,8 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         const size_t             n     = data.num_rows;
         const std::vector<float> x =
             has_x ? absolute_values(data, static_cast<size_t>(request.x_col), n) : row_index(n);
-        const std::vector<float> z  = absolute_values(data, z_idx, n);
-        Axes3D&                  ax = fig.subplot3d(1, 1, 1);
+        const std::vector<float> z     = absolute_values(data, z_idx, n);
+        Axes3D&                  ax    = fig.subplot3d(1, 1, 1);
         size_t                   added = 0;
         for (int c : y_cols)
         {
@@ -247,7 +246,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         return added;
     }
 
-    size_t added = 0;
+    size_t     added = 0;
     const bool subplots =
         request.layout == CsvPlotLayout::Subplots
         || (request.layout == CsvPlotLayout::NewFigure && csv_ranges_differ(data, y_cols));

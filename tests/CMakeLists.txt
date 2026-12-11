@@ -562,7 +562,8 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         add_spectra_test(unit ${_test})
         # MCAP fixtures are written with the vendored foxglove/mcap writer.
         if(_test MATCHES "^test_log_(readers|browser_panel)$" AND SPECTRA_USE_MCAP)
-            target_include_directories(unit_${_test} SYSTEM PRIVATE ${SPECTRA_MCAP_INCLUDE_DIR})
+            target_include_directories(unit_${_test} SYSTEM PRIVATE
+                ${SPECTRA_MCAP_INCLUDE_DIR} ${SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS})
             target_compile_definitions(unit_${_test} PRIVATE ${SPECTRA_MCAP_DEFINITIONS})
         endif()
         # Tag GPU-dependent tests so they can be excluded with -LE gpu

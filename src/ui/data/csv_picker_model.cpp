@@ -216,7 +216,7 @@ CsvPlotLayout CsvPickerModel::suggested_layout(bool figure_has_other_data) const
         return CsvPlotLayout::NewFigure;
     if (!ranges_differ_valid_)
     {
-        ranges_differ_       = data_ && selected_.size() >= 2 && csv_ranges_differ(*data_, selected_);
+        ranges_differ_ = data_ && selected_.size() >= 2 && csv_ranges_differ(*data_, selected_);
         ranges_differ_valid_ = true;
     }
     return ranges_differ_ ? CsvPlotLayout::Subplots : CsvPlotLayout::SameAxes;

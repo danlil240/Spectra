@@ -9,8 +9,9 @@
 //   - "cdr" with a "ros2msg" schema: decoded by ros2msg_cdr.hpp from the
 //     schema text stored in the file, no ROS install needed.
 // Other encodings are skipped and listed in warnings().  Timestamps are the
-// messages' log times.  Chunk compression (zstd/lz4) is not supported in this
-// build; such chunks are skipped with a warning.
+// messages' log times.  Chunk compression (zstd, lz4) is read when the build
+// found the system libraries (see CMakeLists.txt); otherwise such a file is
+// reported with a hint to convert it (`mcap convert --compression none`).
 //
 // open() decodes the whole file once and keeps every field's samples in
 // memory, so read() is a copy.  Arrays longer than

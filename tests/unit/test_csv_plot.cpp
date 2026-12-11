@@ -94,9 +94,9 @@ TEST(CsvPlot, DatetimeColumnTurnsOnDatetimeAxis)
 
 TEST(CsvPlot, RefusesTextColumnsAndPlotsSelfAgainstRowIndex)
 {
-    const auto data = parse("t,state,v\n0,OK,1\n1,WARN,2\n2,OK,3\n");
-    Figure     fig;
-    Axes&      ax = fig.subplot(1, 1, 1);
+    const auto  data = parse("t,state,v\n0,OK,1\n1,WARN,2\n2,OK,3\n");
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
     std::string error;
     EXPECT_EQ(plot_csv_column(ax, *data, "f.csv", 0, 1, &error), nullptr);
     EXPECT_NE(error.find("text column"), std::string::npos);
@@ -110,9 +110,9 @@ TEST(CsvPlot, RefusesTextColumnsAndPlotsSelfAgainstRowIndex)
 
 TEST(CsvPlot, MissingCellsStayGapsThroughAutofit)
 {
-    const auto data = parse("t,v\n0,1\n1,\n2,3\n");
-    Figure     fig;
-    Axes&      ax   = fig.subplot(1, 1, 1);
+    const auto  data = parse("t,v\n0,1\n1,\n2,3\n");
+    Figure      fig;
+    Axes&       ax   = fig.subplot(1, 1, 1);
     LineSeries* line = plot_csv_column(ax, *data, "gaps.csv", 0, 1);
     ASSERT_NE(line, nullptr);
     EXPECT_TRUE(std::isnan(line->y_data()[1]));

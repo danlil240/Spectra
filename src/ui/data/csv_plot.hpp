@@ -37,9 +37,9 @@ struct CsvPlotRequest
 {
     std::string                    path;
     std::shared_ptr<const CsvData> data;
-    int                            x_col = 0;    // CSV_ROW_INDEX for row numbers
-    std::vector<int>               y_cols;       // in plot order
-    int                            z_col = -1;   // >= 0: 3D lines (x, y, z)
+    int                            x_col = 0;     // CSV_ROW_INDEX for row numbers
+    std::vector<int>               y_cols;        // in plot order
+    int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
     CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
 };
 

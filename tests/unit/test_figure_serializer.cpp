@@ -235,6 +235,38 @@ TEST_F(FigureSerializerTest, OverlaySpikes3DRoundTrip)
     EXPECT_TRUE(loaded_on.spikes3d_enabled);
 }
 
+// A dragged / automatically outside legend travels with the overlay state.
+TEST_F(FigureSerializerTest, OverlayLegendRoundTrip)
+{
+    Figure             src({.width = 400, .height = 300});
+    auto&              ax = src.subplot(1, 2, 1);
+    std::vector<float> xs = {0.0f, 1.0f}, ys = {0.0f, 1.0f};
+    ax.line(xs, ys);
+    src.subplot(1, 2, 2).line(xs, ys);
+
+    OverlaySnapshot snap;
+    snap.legends.push_back({.axes_index = 1, .outside = true, .dx = -42.5f, .dy = 17.0f});
+    snap.legends.push_back({.axes_index = 0, .outside = false, .dx = 3.0f, .dy = 0.0f});
+    ASSERT_TRUE(FigureSerializer::save(tmp_path_, src, &snap));
+
+    Figure          dst({.width = 400, .height = 300});
+    OverlaySnapshot loaded;
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, dst, &loaded));
+    ASSERT_EQ(loaded.legends.size(), 2u);
+    EXPECT_EQ(loaded.legends[0].axes_index, 1u);
+    EXPECT_TRUE(loaded.legends[0].outside);
+    EXPECT_FLOAT_EQ(loaded.legends[0].dx, -42.5f);
+    EXPECT_FLOAT_EQ(loaded.legends[0].dy, 17.0f);
+    EXPECT_EQ(loaded.legends[1].axes_index, 0u);
+    EXPECT_FALSE(loaded.legends[1].outside);
+    EXPECT_FLOAT_EQ(loaded.legends[1].dx, 3.0f);
+
+    // Loading without an overlay sink skips the chunks.
+    Figure plain({.width = 400, .height = 300});
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, plain));
+    EXPECT_EQ(plain.axes().size(), 2u);
+}
+
 TEST_F(FigureSerializerTest, SaveLoadRestoresTwinxAxes)
 {
     Figure             src({800, 600});

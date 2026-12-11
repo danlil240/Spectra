@@ -129,6 +129,10 @@ enum ChunkTag : uint16_t
     // Written only when shown.  Version-free: older readers skip it.  Readers
     // ignore bytes after the flag, so later fields can be appended.
     TAG_AXES_COLORBAR = 0x0068,
+    // Legend of one axes (OverlaySnapshot::LegendEntry): u32 axes index, u8
+    // shown outside, f32 drag dx, f32 drag dy.  Written with the overlay only
+    // for moved / outside legends.  Version-free: older readers skip it.
+    TAG_OVERLAY_LEGEND = 0x0069,
 
     TAG_END = 0xFFFF,
 };
@@ -1090,6 +1094,15 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             auto spos = w.begin_chunk(TAG_OVERLAY_SPIKES3D);
             w.write_u8(overlay->spikes3d_enabled ? 1 : 0);
             w.end_chunk(spos);
+        }
+        for (const auto& l : overlay->legends)
+        {
+            auto lpos = w.begin_chunk(TAG_OVERLAY_LEGEND);
+            w.write_u32(static_cast<uint32_t>(l.axes_index));
+            w.write_u8(l.outside ? 1 : 0);
+            w.write_f32(l.dx);
+            w.write_f32(l.dy);
+            w.end_chunk(lpos);
         }
 
         // Markers
@@ -2228,6 +2241,28 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 {
                     overlay->crosshair_enabled = r.read_u8() != 0;
                     overlay->tooltip_enabled   = r.read_u8() != 0;
+                }
+                else
+                {
+                    r.skip(len);
+                }
+                break;
+            }
+
+            case TAG_OVERLAY_LEGEND:
+            {
+                if (overlay && len >= 13)
+                {
+                    OverlaySnapshot::LegendEntry le;
+                    le.axes_index = r.read_u32();
+                    le.outside    = r.read_u8() != 0;
+                    le.dx         = r.read_f32();
+                    le.dy         = r.read_f32();
+                    if (!std::isfinite(le.dx) || !std::isfinite(le.dy))
+                        le.dx = le.dy = 0.0f;
+                    overlay->legends.push_back(le);
+                    if (len > 13)
+                        r.skip(len - 13);
                 }
                 else
                 {

@@ -71,6 +71,11 @@ class LegendInteraction
     // window names to the pool for reuse.
     void forget_figure(uintptr_t figure_id);
 
+    // Offset the user dragged the legend of (figure, axes) by; false (and
+    // zeros) when it was never moved.  Saved with the figure.
+    bool drag_offset(uintptr_t figure_id, size_t axes_index, float& dx, float& dy) const;
+    void set_drag_offset(uintptr_t figure_id, size_t axes_index, float dx, float dy);
+
     // Number of distinct legend ImGui windows ever named (pool size); bounded
     // by the number of legends visible at once, not by figures ever created.
     size_t legend_window_pool_size() const { return next_window_slot_; }

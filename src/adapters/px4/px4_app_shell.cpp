@@ -116,6 +116,7 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"
         "  --ulog FILE         Open ULog file on launch\n"
+        "  --compare FILE      Open a second ULog to compare with the first\n"
         "  --host HOST         Unused (kept for compatibility); the link listens on all "
         "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
@@ -166,6 +167,15 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         if (arg == "--ulog" && i + 1 < argc)
         {
             cfg.ulog_file = argv[++i];
+        }
+        else if (arg == "--compare")
+        {
+            if (i + 1 >= argc)
+            {
+                error_out = "--compare needs a ULog file";
+                return cfg;
+            }
+            cfg.compare_file = argv[++i];
         }
         else if (arg == "--host" && i + 1 < argc)
         {
@@ -270,6 +280,12 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
     }
 
+    if (!cfg.compare_file.empty() && cfg.ulog_file.empty())
+    {
+        error_out = "--compare needs a log to compare with (FILE.ulg or --ulog FILE)";
+        return cfg;
+    }
+
     if (!cfg.export_csv_path.empty())
     {
         if (cfg.ulog_file.empty())
@@ -370,6 +386,12 @@ bool Px4AppShell::init()
     // Open initial ULog file if specified.
     if (!cfg_.ulog_file.empty())
     {
+        // --compare: opened after the first log, like a restored comparison.
+        if (!cfg_.compare_file.empty())
+        {
+            pending_comparison_path_   = cfg_.compare_file;
+            pending_comparison_origin_ = TimeOrigin::Boot;
+        }
         // Blocking: the log must be there before the first frame.
         if (!open_ulog_blocking(cfg_.ulog_file))
         {

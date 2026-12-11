@@ -56,7 +56,8 @@ namespace spectra::adapters::px4
 
 struct Px4AppConfig
 {
-    std::string ulog_file;   // optional: open this ULog on launch
+    std::string ulog_file;      // optional: open this ULog on launch
+    std::string compare_file;   // optional (--compare): second log shown against ulog_file
     std::string host{"127.0.0.1"};
     uint16_t    port{14540};
     bool        port_from_cli{false};   // --port was given: goes before the session's link

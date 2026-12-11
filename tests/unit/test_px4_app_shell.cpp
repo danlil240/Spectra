@@ -151,6 +151,32 @@ TEST(Px4AppShellTest, ParseArgsAcceptsUlogAndConnectOptions)
     EXPECT_DOUBLE_EQ(cfg.time_window_s, 45.5);
 }
 
+TEST(Px4AppShellTest, ParseArgsCompare)
+{
+    {
+        std::string  err;
+        const char*  argv[] = {"spectra-px4", "/tmp/a.ulg", "--compare", "/tmp/b.ulg"};
+        Px4AppConfig cfg =
+            parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_TRUE(err.empty()) << err;
+        EXPECT_EQ(cfg.ulog_file, "/tmp/a.ulg");
+        EXPECT_EQ(cfg.compare_file, "/tmp/b.ulg");
+    }
+    {
+        // Nothing to compare with.
+        std::string err;
+        const char* argv[] = {"spectra-px4", "--compare", "/tmp/b.ulg"};
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_NE(err.find("--compare"), std::string::npos);
+    }
+    {
+        std::string err;
+        const char* argv[] = {"spectra-px4", "/tmp/a.ulg", "--compare"};
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_NE(err.find("--compare"), std::string::npos);
+    }
+}
+
 TEST(Px4AppShellTest, ParseArgsLink)
 {
     std::string err;

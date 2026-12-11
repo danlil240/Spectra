@@ -40,7 +40,8 @@ inline void undoable_axis_style(UndoManager*       mgr,
                                 AxesBase&          ax,
                                 const AxisStyle&   before,
                                 const AxisStyle&   after,
-                                const std::string& description = "Change axis style")
+                                const std::string& description = "Change axis style",
+                                const void*        owner       = nullptr)
 {
     ax.axis_style() = after;
     auto same_color = [](const Color& a, const Color& b)
@@ -57,7 +58,8 @@ inline void undoable_axis_style(UndoManager*       mgr,
     AxesBase* ptr = &ax;
     mgr->push(UndoAction{description,
                          [ptr, before]() { ptr->axis_style() = before; },
-                         [ptr, after]() { ptr->axis_style() = after; }});
+                         [ptr, after]() { ptr->axis_style() = after; },
+                         owner});
 }
 
 // ─── Axis limits ─────────────────────────────────────────────────────────────
@@ -117,7 +119,7 @@ inline void undoable_set_limits(UndoManager* mgr, Axes& ax, AxisLimits new_x, Ax
 
 // ─── Grid toggle ─────────────────────────────────────────────────────────────
 
-inline void undoable_toggle_grid(UndoManager* mgr, Axes& ax)
+inline void undoable_toggle_grid(UndoManager* mgr, Axes& ax, const void* owner = nullptr)
 {
     bool old_val = ax.grid_enabled();
     bool new_val = !old_val;
@@ -127,13 +129,14 @@ inline void undoable_toggle_grid(UndoManager* mgr, Axes& ax)
         Axes* ptr = &ax;
         mgr->push(UndoAction{new_val ? "Show grid" : "Hide grid",
                              [ptr, old_val]() { ptr->set_grid_enabled(old_val); },
-                             [ptr, new_val]() { ptr->set_grid_enabled(new_val); }});
+                             [ptr, new_val]() { ptr->set_grid_enabled(new_val); },
+                             owner});
     }
 }
 
 // ─── Border toggle ──────────────────────────────────────────────────────────
 
-inline void undoable_toggle_border(UndoManager* mgr, Axes& ax)
+inline void undoable_toggle_border(UndoManager* mgr, Axes& ax, const void* owner = nullptr)
 {
     bool old_val = ax.border_enabled();
     bool new_val = !old_val;
@@ -143,7 +146,8 @@ inline void undoable_toggle_border(UndoManager* mgr, Axes& ax)
         Axes* ptr = &ax;
         mgr->push(UndoAction{new_val ? "Show border" : "Hide border",
                              [ptr, old_val]() { ptr->set_border_enabled(old_val); },
-                             [ptr, new_val]() { ptr->set_border_enabled(new_val); }});
+                             [ptr, new_val]() { ptr->set_border_enabled(new_val); },
+                             owner});
     }
 }
 
@@ -290,7 +294,8 @@ inline void undoable_toggle_legend(UndoManager* mgr, Figure& fig)
         Figure* ptr = &fig;
         mgr->push(UndoAction{new_val ? "Show legend" : "Hide legend",
                              [ptr, old_val]() { ptr->legend().visible = old_val; },
-                             [ptr, new_val]() { ptr->legend().visible = new_val; }});
+                             [ptr, new_val]() { ptr->legend().visible = new_val; },
+                             ptr});
     }
 }
 
@@ -346,7 +351,7 @@ inline void undoable_toggle_grid_all(UndoManager* mgr, Figure& fig)
     for (auto& ax : fig.axes_mut())
     {
         if (ax)
-            undoable_toggle_grid(mgr, *ax);
+            undoable_toggle_grid(mgr, *ax, &fig);
     }
     if (mgr)
         mgr->end_group();
@@ -361,7 +366,7 @@ inline void undoable_toggle_border_all(UndoManager* mgr, Figure& fig)
     for (auto& ax : fig.axes_mut())
     {
         if (ax)
-            undoable_toggle_border(mgr, *ax);
+            undoable_toggle_border(mgr, *ax, &fig);
     }
     if (mgr)
         mgr->end_group();
@@ -451,7 +456,8 @@ inline void undoable_reset_view(UndoManager* mgr, Figure& fig)
     {
         mgr->push(UndoAction{"Reset view",
                              [before]() { restore_figure_axes(before); },
-                             [after]() { restore_figure_axes(after); }});
+                             [after]() { restore_figure_axes(after); },
+                             &fig});
     }
 }
 

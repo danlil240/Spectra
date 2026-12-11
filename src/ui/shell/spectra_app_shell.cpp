@@ -37,16 +37,20 @@ namespace
 {
 using spectra::ui::Icon;
 
+// command_id (optional) names the registry command the item stands for, so
+// the menu shows its shortcut.
 MenuAction make_toggle_action(const char*           label,
                               std::function<bool()> checked,
                               std::function<void()> on_click,
-                              Icon                  icon)
+                              Icon                  icon,
+                              const char*           command_id = "")
 {
     MenuAction action;
-    action.label    = label;
-    action.icon     = static_cast<uint16_t>(icon);
-    action.checked  = std::move(checked);
-    action.on_click = std::move(on_click);
+    action.command_id = command_id;
+    action.label      = label;
+    action.icon       = static_cast<uint16_t>(icon);
+    action.checked    = std::move(checked);
+    action.on_click   = std::move(on_click);
     return action;
 }
 }   // namespace
@@ -1056,8 +1060,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     }
 
     auto& view = bar.menu("View");
-    view.add(command("Zoom to Fit", "view.autofit"));
-    view.add(command("Reset View", "view.reset"));
+    view.add(command("Fit Active Axes", "view.autofit"));
+    view.add(command("Fit All Axes", "view.reset"));
+    view.add(command("Original View", "view.home"));
+    view.add(command("Zoom In", "view.zoom_in"));
+    view.add(command("Zoom Out", "view.zoom_out"));
     view.add(command("Previous View", "view.back"));
     view.add(command("Next View", "view.forward"));
     view.add(command("Toggle Grid", "view.toggle_grid"));
@@ -1069,10 +1076,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         { return imgui->data_interaction_ && imgui->data_interaction_->crosshair_active(); },
         [imgui]()
         {
-            if (imgui->data_interaction_)
-                imgui->data_interaction_->toggle_crosshair();
+            // Through the command: undoable, same as the C key.
+            if (imgui->command_registry_)
+                imgui->command_registry_->execute("view.toggle_crosshair");
         },
-        Icon::Crosshair));
+        Icon::Crosshair,
+        "view.toggle_crosshair"));
     view.add(make_toggle_action(
         "3D Spike Lines",
         [imgui]()
@@ -1095,7 +1104,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             if (imgui->command_registry_)
                 imgui->command_registry_->execute("view.toggle_compare_at_x");
         },
-        Icon::ChartLine));
+        Icon::ChartLine,
+        "view.toggle_compare_at_x"));
     view.add(make_toggle_action(
         "Compare: Nearest Sample",
         [imgui]()
@@ -1125,15 +1135,13 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         },
         Icon::List));
     // Undoable, like "Clear all" in the nav rail's data-tip popover.
-    view.add({.label = "Remove All Data Tips",
+    view.add({.label      = "Remove All Data Tips",
+              .command_id = "view.clear_data_tips",
               .on_click =
                   [imgui]()
               {
-                  if (imgui->data_interaction_ && imgui->current_figure_)
-                      clear_figure_markers_undoable(*imgui->data_interaction_,
-                                                    *imgui->current_figure_,
-                                                    imgui->undo_manager_,
-                                                    [imgui]() { return imgui->current_figure_; });
+                  if (imgui->command_registry_)
+                      imgui->command_registry_->execute("view.clear_data_tips");
               },
               .enabled =
                   [imgui]()

@@ -1133,7 +1133,16 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              // Zoom: only while the view is zoomed relative to the autoscaled
              // (fitted) view; a constant "Zoom: 100%" said nothing.  Click to fit.
-             if (std::abs(zoom_level_ - 1.0f) > 0.005f && std::isfinite(zoom_level_))
+             // Not for live data: the fitted extent grows with every sample,
+             // so the factor would only count up.
+             bool zoom_fig_live = false;
+             if (current_figure_)
+             {
+                 for (const auto& ax : current_figure_->axes())
+                     zoom_fig_live = zoom_fig_live || (ax && ax->has_presented_buffer());
+             }
+             if (!zoom_fig_live && std::abs(zoom_level_ - 1.0f) > 0.005f
+                 && std::isfinite(zoom_level_))
              {
                  ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
                  const double z = static_cast<double>(zoom_level_);

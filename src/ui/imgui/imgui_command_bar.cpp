@@ -1027,7 +1027,7 @@ void ImGuiIntegration::draw_command_bar()
 
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             {
-                deferred_tooltip_ = "Reset View (Home)";
+                deferred_tooltip_ = "Original View (Home)";
             }
 
             ImGui::PopStyleColor(3);

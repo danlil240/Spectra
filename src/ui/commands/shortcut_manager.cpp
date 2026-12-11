@@ -466,6 +466,7 @@ void ShortcutManager::register_defaults()
 
     // Escape
     bind({KEY_ESCAPE, KeyMod::None}, "app.cancel");
+    bind({KEY_ESCAPE, KeyMod::Shift}, "view.clear_data_tips");
 }
 
 size_t ShortcutManager::count() const

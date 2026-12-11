@@ -16,6 +16,7 @@
 #include "ui/docking/dock_arrange.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/overlay/live_status.hpp"
+#include "ui/overlay/marker_actions.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/theme/icons.hpp"
@@ -55,7 +56,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Reset View ──────────────────────────────────────────────────────
     cmds.push_back({"view.reset",
-                    "Reset View",
+                    "Fit All Axes",
                     "R",
                     "View",
                     static_cast<uint16_t>(ui::Icon::Home),
@@ -111,7 +112,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Auto-Fit ────────────────────────────────────────────────────────
     cmds.push_back({"view.autofit",
-                    "Auto-Fit Active Axes",
+                    "Fit Active Axes",
                     "A",
                     "View",
                     0,
@@ -224,18 +225,42 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "Shift+C",
                     "View",
                     static_cast<uint16_t>(ui::Icon::Crosshair),
-                    [&]()
+                    [&, brought_crosshair = std::make_shared<bool>(false)]()
                     {
                         if (!data_interaction)
                             return;
-                        // Turning it on also shows the crosshair it rides on.
+                        // Turning it on also shows the crosshair it rides on;
+                        // turning it off hides a crosshair this command showed
+                        // (one that was already on stays).
                         if (!data_interaction->crosshair_active())
                         {
                             data_interaction->set_crosshair(true);
                             data_interaction->set_compare_enabled(true);
+                            *brought_crosshair = true;
                             return;
                         }
-                        data_interaction->set_compare_enabled(!data_interaction->compare_enabled());
+                        const bool on = !data_interaction->compare_enabled();
+                        data_interaction->set_compare_enabled(on);
+                        if (!on && *brought_crosshair)
+                            data_interaction->set_crosshair(false);
+                        *brought_crosshair = false;
+                    }});
+
+    // ─── Remove all data tips and the measurement ────────────────────────
+    cmds.push_back({"view.clear_data_tips",
+                    "Remove All Data Tips and Measurements",
+                    "Shift+Escape",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        input_handler.dismiss_tool_results();
+                        if (data_interaction && active_figure)
+                            clear_figure_markers_undoable(*data_interaction,
+                                                          *active_figure,
+                                                          &undo_mgr,
+                                                          [&active_figure]()
+                                                          { return active_figure; });
                     }});
 
     cmds.push_back({"view.compare_toggle_nearest",
@@ -353,7 +378,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // ─── Home ────────────────────────────────────────────────────────────
     cmds.push_back(
         {"view.home",
-         "Home (Restore Original View)",
+         "Original View",
          "Home",
          "View",
          static_cast<uint16_t>(ui::Icon::Home),
@@ -451,7 +476,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // ─── Zoom In ─────────────────────────────────────────────────────────
     cmds.push_back({"view.zoom_in",
                     "Zoom In",
-                    "",
+                    "=",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ZoomIn),
                     [&, zoom_about_data_center, set_view_limits]()
@@ -470,7 +495,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // ─── Zoom Out ────────────────────────────────────────────────────────
     cmds.push_back({"view.zoom_out",
                     "Zoom Out",
-                    "",
+                    "-",
                     "View",
                     0,
                     [&, zoom_about_data_center, set_view_limits]()

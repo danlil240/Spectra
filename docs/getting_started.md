@@ -336,6 +336,10 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
   is written. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
   for the theme saved in the Spectra settings) or applied a plot style to the figure.
 - A series with a `label=` shows the legend; no `legend()` call is needed.
+- `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
+  (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.
+- pandas: `pd.options.plotting.backend = "spectra"` makes `df.plot(...)` draw with Spectra
+  (kinds line, scatter, bar, barh, hist, box, area).
 
 ```python
 import spectra.pyplot as plt

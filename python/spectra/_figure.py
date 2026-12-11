@@ -219,6 +219,10 @@ class Figure:
     ) -> str:
         """Write this figure to a PNG, SVG or PDF file and return its absolute path.
 
+        ``path`` may also be a binary file object (``io.BytesIO()``, an open
+        file): the image bytes are written to it (PNG unless ``format`` is
+        given) and ``""`` is returned.
+
         The backend renders the figure offscreen (no window has to be open)
         and replies once the file is written.  ``format`` is "png", "svg" or
         "pdf"; by default it follows the file extension (.png, .svg or .pdf).
@@ -233,6 +237,21 @@ class Figure:
         the file (bad directory, no GPU/Vulkan driver, ...).
         """
         import os
+
+        if hasattr(path, "write") and not isinstance(path, (str, bytes, os.PathLike)):
+            # A binary file object (io.BytesIO, an open file): render to a
+            # temporary file and copy the bytes.  PNG unless format= says else.
+            import tempfile
+
+            fmt = (format or "png").lower()
+            if fmt not in ("png", "svg", "pdf"):
+                raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
+            with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
+                tmp_path = os.path.join(tmp, "figure." + fmt)
+                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi)
+                with open(tmp_path, "rb") as f:
+                    path.write(f.read())
+            return ""
 
         target = os.path.abspath(os.path.expanduser(os.fspath(path)))
         fmt = (format or "").lower()

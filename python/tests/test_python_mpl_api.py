@@ -1034,3 +1034,61 @@ def test_native_axes_plot_methods_leave_easy_state_alone():
         ax.plot([1, 2])
     for name in ("plot", "step", "errorbar", "fill_between", "hline", "vline", "boxplot", "hist"):
         assert callable(getattr(Axes, name))
+
+
+def test_figure_savefig_to_file_object(tmp_path):
+    """savefig(io.BytesIO()) writes the image bytes into the object."""
+    import io
+
+    from spectra._figure import Figure
+
+    class _Writing(_CaptureSession):
+        def _request(self, msg_type, payload=b""):
+            if msg_type == P.REQ_EXPORT_FIGURE:
+                d = codec.decode_req_export_figure(payload)
+                self.requests.append((msg_type, payload))
+                with open(d["path"], "wb") as f:
+                    f.write(b"IMG:" + d["format"].encode())
+                return {"header": {}, "payload": b""}
+            return super()._request(msg_type, payload)
+
+    fig = Figure(_Writing(), 3)
+    buf = io.BytesIO()
+    assert fig.savefig(buf) == ""
+    assert buf.getvalue() == b"IMG:png"
+    buf = io.BytesIO()
+    fig.savefig(buf, format="svg")
+    assert buf.getvalue() == b"IMG:svg"
+    with pytest.raises(ValueError):
+        fig.savefig(io.BytesIO(), format="jpg")
+
+
+def test_pyplot_plot_category_names_on_x(fake_plt):
+    ax, _ = fake_plt
+    (line,) = plt.plot(["mon", "tue", "wed"], [1, 3, 2])
+    assert line.kw["x"] == [0, 1, 2]
+    assert ax.xticks == ([0, 1, 2], ["mon", "tue", "wed"])
+    plt.plot([0, 1], [1, 2])          # numbers: ticks untouched
+    assert ax.xticks == ([0, 1, 2], ["mon", "tue", "wed"])
+
+
+def test_pandas_plotting_backend(fake_plt):
+    pd = pytest.importorskip("pandas")
+    import spectra as sp
+    import spectra._pandas_backend as backend
+
+    ax, _ = fake_plt
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [3.0, 2.0, 1.0], "who": ["x", "y", "z"]})
+    out = backend.plot(df, kind="line", title="T")
+    assert out is not None
+    assert [s.kind for s in ax.created] == ["line", "line"]
+    assert [s.kw["label"] for s in ax.created] == ["a", "b"]
+    n = len(ax.created)
+    backend.plot(df["a"], kind="hist", bins=2)
+    assert ax.created[n].kind in ("histogram", "bar")
+    with pytest.raises(NotImplementedError, match="not supported yet"):
+        backend.plot(df, kind="pie")
+    # pandas without the entry point calls spectra.plot(data, kind=...).
+    n = len(ax.created)
+    sp.plot(df, kind="line")
+    assert len(ax.created) == n + 2

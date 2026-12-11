@@ -143,3 +143,9 @@ def test_windows_says_unsupported_instead_of_searching(isolated_runtime, monkeyp
     monkeypatch.setattr(_launcher, "_find_backend_binary", _no_search)
     with pytest.raises(RuntimeError, match="WSL2"):
         _launcher.ensure_backend("", timeout=1.0)
+
+
+def test_wrong_backend_path_warns(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPECTRA_BACKEND_PATH", str(tmp_path / "no-such-backend"))
+    with pytest.warns(RuntimeWarning, match="SPECTRA_BACKEND_PATH"):
+        _launcher._find_backend_binary()

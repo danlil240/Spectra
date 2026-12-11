@@ -780,6 +780,14 @@ def plot(
     """
     from ._style import resolve_style
 
+    if "kind" in kwargs and len(args) == 1 and hasattr(args[0], "index"):
+        # pandas calls spectra.plot(data, kind=...) when the plotting backend
+        # is named "spectra" and the package entry point is not installed.
+        from ._pandas_backend import plot as _pandas_plot
+
+        extra = {k: v for k, v in (("color", color), ("label", label)) if v}
+        return _pandas_plot(args[0], **extra, **kwargs)
+
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
         linestyle = kwargs.pop("ls")

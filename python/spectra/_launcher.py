@@ -227,6 +227,15 @@ def _find_backend_binary() -> Optional[str]:
     if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
         log.debug("launcher backend binary via env: %s", env_path)
         return env_path
+    if env_path:
+        import warnings
+
+        warnings.warn(
+            f"SPECTRA_BACKEND_PATH={env_path!r} is not an executable file; "
+            "looking for spectra-backend elsewhere",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     # 2. Bundled binary (pip install spectra-plot ships backend in _bin/)
     pkg_dir = os.path.dirname(os.path.abspath(__file__))

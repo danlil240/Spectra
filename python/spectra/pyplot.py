@@ -663,6 +663,10 @@ def plot(*args, **kwargs):
         color = style.get("color", fcolor)
         mk = _style_token("plot", "marker", marker if marker is not None else fmarker)
         ls = _style_token("plot", "linestyle", linestyle if linestyle is not None else fline)
+        names = _category_names(x)
+        if names is not None:
+            # Category names on x, like matplotlib: point i sits at x = i.
+            x = list(range(len(names)))
         pos = (y,) if x is None else (x, y)
         points_only = mk not in (None, "none") and ls is None
         size = float(markersize) if markersize is not None else None
@@ -675,7 +679,22 @@ def plot(*args, **kwargs):
             s = _sp.plot(*pos, color=color, width=width, label=style["label"], opacity=alpha,
                          linestyle=ls, marker=mk, size=size, **line_kw)
         out.append(s)
+        if names is not None:
+            _sp.xticks(list(range(len(names))), names)
     return out
+
+
+def _category_names(x) -> Optional[List[str]]:
+    """The values of ``x`` when they are all strings (category names), else None."""
+    if x is None or isinstance(x, (str, bytes)):
+        return None
+    try:
+        values = list(x)
+    except TypeError:
+        return None
+    if values and all(isinstance(v, str) for v in values):
+        return [str(v) for v in values]
+    return None
 
 
 def step(*args, where: str = "pre", **kwargs):

@@ -4,8 +4,15 @@
 
     #include <functional>
     #include <spectra/fwd.hpp>
+    #include <string>
+    #include <unordered_map>
 
 struct ImFont;
+
+namespace spectra
+{
+class UndoManager;
+}
 
 namespace spectra::ui
 {
@@ -24,6 +31,9 @@ class DataEditor
     // Set fonts (called once after font loading)
     void set_fonts(ImFont* body, ImFont* heading, ImFont* title);
 
+    // Optional UndoManager so cell edits support Ctrl+Z / Ctrl+Y.
+    void set_undo_manager(UndoManager* mgr) { undo_mgr_ = mgr; }
+
     // Selected axes index (-1 = auto-select first)
     int  selected_axes() const { return selected_axes_; }
     void select_axes(int idx) { selected_axes_ = idx; }
@@ -41,8 +51,8 @@ class DataEditor
    private:
     void draw_axes_selector(Figure& figure);
     void draw_series_selector(AxesBase& axes);
-    void draw_data_table_2d(Series& series, int series_idx);
-    void draw_data_table_3d(Series& series, int series_idx);
+    void draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode);
+    void draw_data_table_3d(Series& series, int series_idx, bool multi_series_mode);
 
     int selected_axes_   = -1;
     int selected_series_ = -1;
@@ -51,13 +61,18 @@ class DataEditor
     const Series*         highlighted_series_      = nullptr;
     size_t                highlighted_point_index_ = 0;
     PointSelectedCallback on_point_selected_;
+    UndoManager*          undo_mgr_ = nullptr;
+
+    // Persistent accordion open state for "All Series" view.
+    std::unordered_map<std::string, bool> section_open_;
 
     // Edit state
-    bool editing_      = false;
-    int  edit_row_     = -1;
-    int  edit_col_     = -1;
-    int  edit_series_  = -1;
-    char edit_buf_[64] = {};
+    bool editing_           = false;
+    bool edit_just_started_ = false;
+    int  edit_row_          = -1;
+    int  edit_col_          = -1;
+    int  edit_series_       = -1;
+    char edit_buf_[64]      = {};
 
     // Scroll tracking for large datasets
 

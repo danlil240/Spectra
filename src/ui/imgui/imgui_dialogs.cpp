@@ -513,6 +513,195 @@ void ImGuiIntegration::draw_plot_overlay_dialog()
 {
     plot_overlay_dialog_.set_fonts(font_body_, font_heading_);
     plot_overlay_dialog_.draw();
+    draw_transform_params_dialog();
+}
+
+void ImGuiIntegration::draw_transform_params_dialog()
+{
+    if (!xform_param_open_ || !current_figure_)
+        return;
+
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
+                            ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_FirstUseEver);
+    const std::string title = xform_param_name_ + " Parameters##xform_params";
+    if (!ImGui::Begin(title.c_str(),
+                      &xform_param_open_,
+                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::End();
+        return;
+    }
+
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+        && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        xform_param_open_ = false;
+        ImGui::End();
+        return;
+    }
+
+    bool submit = false;
+    if (xform_param_name_ == "Scale")
+    {
+        ImGui::TextUnformatted("Multiply Y values by a constant factor.");
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputFloat("Factor",
+                              &xform_param_scale_,
+                              0.1f,
+                              1.0f,
+                              "%.6g",
+                              ImGuiInputTextFlags_EnterReturnsTrue))
+            submit = true;
+    }
+    else if (xform_param_name_ == "Offset")
+    {
+        ImGui::TextUnformatted("Add a constant offset to Y values.");
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        if (ImGui::InputFloat("Offset",
+                              &xform_param_offset_,
+                              0.1f,
+                              1.0f,
+                              "%.6g",
+                              ImGuiInputTextFlags_EnterReturnsTrue))
+            submit = true;
+    }
+    else if (xform_param_name_ == "Clamp")
+    {
+        ImGui::TextUnformatted("Clamp Y values to [min, max].");
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        ImGui::InputFloat("Min", &xform_param_clamp_min_, 0.1f, 1.0f, "%.6g");
+        if (ImGui::InputFloat("Max",
+                              &xform_param_clamp_max_,
+                              0.1f,
+                              1.0f,
+                              "%.6g",
+                              ImGuiInputTextFlags_EnterReturnsTrue))
+            submit = true;
+        if (xform_param_clamp_max_ < xform_param_clamp_min_)
+            xform_param_clamp_max_ = xform_param_clamp_min_;
+    }
+    else if (xform_param_name_ == "FFT")
+    {
+        ImGui::TextUnformatted("Compute one-sided FFT magnitude spectrum.");
+        ImGui::Checkbox("Magnitude in dB (20 log10)", &xform_param_fft_db_);
+        ImGui::Checkbox("Hann window", &xform_param_fft_hann_);
+        ImGui::Checkbox("Remove DC offset", &xform_param_fft_rm_dc_);
+        ImGui::InputFloat("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0f, 0.0f, "%.6g");
+        if (xform_param_fft_fs_ < 0.0f)
+            xform_param_fft_fs_ = 0.0f;
+        ImGui::Checkbox("Plot in new subplot (Frequency axis)", &xform_param_fft_subplot_);
+    }
+
+    ImGui::Separator();
+    const auto& colors = ui::theme();
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
+    const bool clicked_apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)))
+        xform_param_open_ = false;
+
+    if (clicked_apply || submit)
+    {
+        TransformParams params;
+        TransformType   type = TransformType::Identity;
+        if (xform_param_name_ == "Scale")
+        {
+            type                = TransformType::Scale;
+            params.scale_factor = xform_param_scale_;
+        }
+        else if (xform_param_name_ == "Offset")
+        {
+            type                = TransformType::Offset;
+            params.offset_value = xform_param_offset_;
+        }
+        else if (xform_param_name_ == "Clamp")
+        {
+            type             = TransformType::Clamp;
+            params.clamp_min = xform_param_clamp_min_;
+            params.clamp_max = xform_param_clamp_max_;
+        }
+        else if (xform_param_name_ == "FFT")
+        {
+            type                   = TransformType::FFT;
+            params.fft_db          = xform_param_fft_db_;
+            params.fft_hann_window = xform_param_fft_hann_;
+            params.fft_remove_dc   = xform_param_fft_rm_dc_;
+            params.fft_sample_rate = xform_param_fft_fs_;
+        }
+
+        const auto targets =
+            resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
+        DataTransform xform(type, params);
+
+        if (type == TransformType::FFT && xform_param_fft_subplot_ && !targets.targets.empty())
+        {
+            // Place FFT spectra in a dedicated subplot with Frequency (Hz) axis
+            const int rows   = static_cast<int>(current_figure_->axes().size()) + 1;
+            Axes&     fft_ax = current_figure_->subplot(rows, 1, rows);
+            fft_ax.xlabel("Frequency (Hz)");
+            fft_ax.ylabel(params.fft_db ? "Magnitude (dB)" : "Magnitude");
+            fft_ax.grid(true);
+            for (const auto& t : targets.targets)
+            {
+                if (!t.series)
+                    continue;
+                std::span<const float> sx;
+                std::span<const float> sy;
+                if (auto* ls = dynamic_cast<const LineSeries*>(t.series))
+                {
+                    sx = ls->x_data();
+                    sy = ls->y_data();
+                }
+                else if (auto* ss = dynamic_cast<const ScatterSeries*>(t.series))
+                {
+                    sx = ss->x_data();
+                    sy = ss->y_data();
+                }
+                if (sx.empty() || sy.empty())
+                    continue;
+                std::vector<float> fx, fy;
+                xform.apply_y(sx, sy, fx, fy);
+                if (!fx.empty())
+                {
+                    std::string lbl =
+                        t.series->label().empty() ? "FFT" : (t.series->label() + " (FFT)");
+                    fft_ax.line(fx, fy).label(lbl);
+                }
+            }
+            fft_ax.auto_fit();
+        }
+        else if (!targets.targets.empty())
+        {
+            SeriesTransformSpec spec;
+            spec.fn = [xform](std::span<const float> x_in,
+                              std::span<const float> y_in,
+                              std::vector<float>&    x_out,
+                              std::vector<float>&    y_out)
+            { xform.apply_y(x_in, y_in, x_out, y_out); };
+            spec.suffix        = xform.description();
+            spec.description   = "Transform: " + xform.description();
+            spec.changes_units = (type == TransformType::FFT);
+            const auto mode =
+                transform_overwrite_ ? SeriesTransformMode::Overwrite : SeriesTransformMode::Copy;
+            apply_series_transform(targets.targets,
+                                   spec,
+                                   mode,
+                                   undo_manager_,
+                                   series_transform_hooks());
+        }
+        xform_param_open_ = false;
+    }
+
+    ImGui::End();
 }
 
 void ImGuiIntegration::draw_shortcut_sheet()

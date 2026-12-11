@@ -22,6 +22,7 @@ void OverlayRegistry::register_overlay(const std::string& name,
             entry.callback = std::move(callback);
             entry.owner    = owner;
             entry.enabled  = true;
+            entry.faulted  = false;
             return;
         }
     }

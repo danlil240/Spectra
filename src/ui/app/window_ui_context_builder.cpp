@@ -395,6 +395,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction = std::make_unique<DataInteraction>();
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
+    ui->data_interaction->set_undo_manager(&ui->undo_mgr);
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());

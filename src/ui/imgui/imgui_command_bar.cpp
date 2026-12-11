@@ -1192,10 +1192,15 @@ void ImGuiIntegration::draw_command_bar()
 
             for (const auto& name : names)
             {
+                if (name == "Identity")
+                    continue;   // No-op transform hidden from menu
+                const bool parameterized =
+                    (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT");
+                const std::string label = parameterized ? (name + "...") : name;
                 if (has_targets)
-                    xform_items.emplace_back(name, [this, name]() { apply_menu_transform(name); });
+                    xform_items.emplace_back(label, [this, name]() { apply_menu_transform(name); });
                 else
-                    xform_items.emplace_back(name, nullptr);
+                    xform_items.emplace_back(label, nullptr);
             }
 
             xform_items.emplace_back("", nullptr);
@@ -1250,6 +1255,12 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
 {
     if (!current_figure_)
         return;
+    if (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT")
+    {
+        xform_param_name_ = name;
+        xform_param_open_ = true;
+        return;
+    }
     SeriesTransformSpec spec;
     if (!make_registry_transform_spec(name, spec))
         return;

@@ -590,6 +590,11 @@ void DataTransform::apply_cumulative_sum(std::span<const float> x_in,
     double running = 0.0;
     for (size_t i = 0; i < n; ++i)
     {
+        if (!std::isfinite(y_in[i]))
+        {
+            y_out[i] = std::numeric_limits<float>::quiet_NaN();
+            continue;
+        }
         running += static_cast<double>(y_in[i]);
         y_out[i] = static_cast<float>(running);
     }
@@ -675,14 +680,37 @@ void DataTransform::apply_fft(std::span<const float> x_in,
         return;
     }
 
+    // Sanitize non-finite samples and optionally subtract finite mean (DC) and apply Hann window.
+    double finite_sum   = 0.0;
+    size_t finite_count = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (std::isfinite(y_in[i]))
+        {
+            finite_sum += static_cast<double>(y_in[i]);
+            ++finite_count;
+        }
+    }
+    const double mean_y =
+        (finite_count > 0) ? (finite_sum / static_cast<double>(finite_count)) : 0.0;
+
     // Zero-pad to next power of two
     const size_t N = next_power_of_two(n);
 
     // Fill complex buffer (real signal, zero imaginary)
     std::vector<std::complex<float>> buf(N, {0.0f, 0.0f});
+    double                           window_sum = 0.0;
+    const double                     denom_w    = (n > 1) ? static_cast<double>(n - 1) : 1.0;
     for (size_t i = 0; i < n; ++i)
     {
-        buf[i] = {y_in[i], 0.0f};
+        double sample = std::isfinite(y_in[i]) ? static_cast<double>(y_in[i]) : mean_y;
+        if (params_.fft_remove_dc)
+            sample -= mean_y;
+        double w = 1.0;
+        if (params_.fft_hann_window && n > 1)
+            w = 0.5 * (1.0 - std::cos(2.0 * M_PI * static_cast<double>(i) / denom_w));
+        window_sum += w;
+        buf[i] = {static_cast<float>(sample * w), 0.0f};
     }
 
     // In-place FFT
@@ -690,42 +718,46 @@ void DataTransform::apply_fft(std::span<const float> x_in,
 
     // Left-sided: output bins 0..N/2 (DC to Nyquist inclusive)
     const size_t out_n = N / 2 + 1;
-    // Normalize by the real sample count: zero padding adds no energy, so dividing by the
-    // padded length N would under-report amplitudes by n/N (down to ~-6 dB).
-    const float inv_n = 1.0f / static_cast<float>(n);
+    // Normalize by the coherent window sum (equals n for rectangular window;
+    // compensates for Hann window's 0.5 coherent gain).
+    const float inv_n =
+        (window_sum > 0.0) ? static_cast<float>(1.0 / window_sum) : (1.0f / static_cast<float>(n));
 
-    // Calculate sampling rate: use explicit parameter if provided, otherwise infer from x data
-    float sample_rate = 1.0f;   // default fallback
-    if (params_.fft_sample_rate > 0.0f)
+    // Calculate sampling rate: use explicit parameter if provided, otherwise infer in double
+    double sample_rate = 1.0;   // default fallback
+    if (params_.fft_sample_rate > 0.0f && std::isfinite(params_.fft_sample_rate))
     {
-        sample_rate = params_.fft_sample_rate;
+        sample_rate = static_cast<double>(params_.fft_sample_rate);
     }
     else if (x_in.size() >= 2)
     {
-        // Infer sampling rate from x data: 1 / (x[1] - x[0])
-
-        // calculat mean dt:
-        float dt = 0.0f;
+        double dt_sum   = 0.0;
+        size_t dt_count = 0;
         for (size_t i = 1; i < x_in.size(); ++i)
         {
-            dt += x_in[i] - x_in[i - 1];
+            const double d = static_cast<double>(x_in[i]) - static_cast<double>(x_in[i - 1]);
+            if (std::isfinite(d) && d > 0.0)
+            {
+                dt_sum += d;
+                ++dt_count;
+            }
         }
-        dt /= static_cast<float>(x_in.size() - 1);
-
-        if (dt > 0.0f)
+        if (dt_count > 0)
         {
-            sample_rate = 1.0f / dt;
+            const double dt = dt_sum / static_cast<double>(dt_count);
+            if (dt > 0.0)
+                sample_rate = 1.0 / dt;
         }
     }
 
-    const float freq_step = sample_rate / static_cast<float>(N);
+    const double freq_step = sample_rate / static_cast<double>(N);
 
     x_out.resize(out_n);
     y_out.resize(out_n);
 
     for (size_t i = 0; i < out_n; ++i)
     {
-        x_out[i] = static_cast<float>(i) * freq_step;
+        x_out[i] = static_cast<float>(static_cast<double>(i) * freq_step);
 
         float mag = std::abs(buf[i]) * inv_n;
         // Double the magnitude for non-DC, non-Nyquist bins (energy from negative freqs)
@@ -1175,10 +1207,14 @@ void TransformRegistry::register_builtins()
     // Built-in convenience transforms registered as custom entries
     // so they can be looked up by name
     register_transform("square", [](float v) { return v * v; }, "y²");
-    register_transform("sqrt", [](float v) { return (v >= 0.0f) ? std::sqrt(v) : 0.0f; }, "√y");
+    register_transform(
+        "sqrt",
+        [](float v)
+        { return (v >= 0.0f) ? std::sqrt(v) : std::numeric_limits<float>::quiet_NaN(); },
+        "√y");
     register_transform(
         "reciprocal",
-        [](float v) { return (v != 0.0f) ? (1.0f / v) : 0.0f; },
+        [](float v) { return (v != 0.0f) ? (1.0f / v) : std::numeric_limits<float>::quiet_NaN(); },
         "1/y");
     register_transform("exp", [](float v) { return std::exp(v); }, "e^y");
     register_transform("sin", [](float v) { return std::sin(v); }, "sin(y)");

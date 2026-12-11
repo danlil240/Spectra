@@ -49,6 +49,8 @@ struct TransformParams
     bool  skip_nan        = true;    // Skip NaN values in output
     bool  fft_db          = false;   // For FFT: output in dB (20*log10(mag))
     float fft_sample_rate = 0.0f;    // For FFT: sample rate for frequency axis
+    bool  fft_hann_window = false;   // For FFT: apply Hann window (coherent-gain compensated)
+    bool  fft_remove_dc   = false;   // For FFT: subtract finite mean before FFT
 };
 
 // ─── Single transform step ──────────────────────────────────────────────────

@@ -459,7 +459,7 @@ void ImGuiIntegration::draw_knobs_panel()
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize
                              | ImGuiWindowFlags_NoSavedSettings
-                             | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+                             | ImGuiWindowFlags_NoFocusOnAppearing;
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_LG);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
@@ -588,11 +588,11 @@ void ImGuiIntegration::draw_knobs_panel()
                     if (k.step > 0.0f)
                     {
                         // Discrete stepping — use drag float
-                        ImGui::DragFloat("##v", &k.value, k.step, k.min_val, k.max_val, "%.3f");
+                        ImGui::DragFloat("##v", &k.value, k.step, k.min_val, k.max_val, "%.6g");
                     }
                     else
                     {
-                        ImGui::SliderFloat("##v", &k.value, k.min_val, k.max_val, "%.3f");
+                        ImGui::SliderFloat("##v", &k.value, k.min_val, k.max_val, "%.6g");
                     }
                     k.value = std::clamp(k.value, k.min_val, k.max_val);
                     if (k.value != old_val)

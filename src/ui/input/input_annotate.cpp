@@ -59,6 +59,16 @@ void InputHandler::handle_mouse_button_annotate(int button, int action, double x
             data_interaction_->end_annotation_drag();
             annotate_dragging_ = false;
             mode_              = InteractionMode::Idle;
+            // If the pointer barely moved, treat press+release on an existing
+            // annotation as a click to re-edit its text instead of a drag.
+            const auto      dx_px              = static_cast<float>(x - annotate_start_x_);
+            const auto      dy_px              = static_cast<float>(y - annotate_start_y_);
+            const float     move_dist          = std::sqrt(dx_px * dx_px + dy_px * dy_px);
+            constexpr float CLICK_THRESHOLD_PX = 5.0f;
+            if (move_dist < CLICK_THRESHOLD_PX)
+            {
+                data_interaction_->on_mouse_click_annotate(0, x, y);
+            }
             return;
         }
         if (annotate_press_active_)

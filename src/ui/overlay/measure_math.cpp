@@ -342,7 +342,8 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
     { return std::format("  (\xC3\x97{:.3g}, {:.2f} dec)", r, std::log10(r)); };
 
     std::vector<std::string> lines;
-    std::string dx = "\xCE\x94x  " + with_unit(format_value(m.dx, fmt.x_resolution), fmt.x_unit);
+    const std::string        dx_val = format_value(m.dx, fmt.x_resolution);
+    std::string              dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
     if (m.x_ratio_valid)
         dx += ratio(m.x_ratio);
     lines.push_back(std::move(dx));
@@ -352,7 +353,8 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
         dy += ratio(m.y_ratio);
     lines.push_back(std::move(dy));
 
-    if (m.slope_valid)
+    // Avoid showing a contradictory finite slope when Δx rounded to "0".
+    if (m.slope_valid && dx_val != "0" && std::isfinite(m.slope))
     {
         std::string unit;
         if (!fmt.x_unit.empty() && !fmt.y_unit.empty())

@@ -303,6 +303,10 @@ static bool apply_property_update(FigureModel&              fig_model,
     {
         diff.ops.push_back(fig_model.set_colorbar_visible(figure_id, axes_index, bool_val));
     }
+    else if (property == "colorbar_label")
+    {
+        diff.ops.push_back(fig_model.set_colorbar_label(figure_id, axes_index, str_val));
+    }
     else if (property == "grid")
     {
         diff.ops.push_back(fig_model.set_grid_visible(figure_id, axes_index, bool_val));
@@ -774,6 +778,7 @@ HandleResult handle_req_update_property(DaemonContext&      ctx,
                                         "colormap_range",
                                         "color_values",
                                         "colorbar",
+                                        "colorbar_label",
                                         "ticks"};
     bool               known         = false;
     for (const auto* p : known_props)

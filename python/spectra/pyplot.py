@@ -1172,14 +1172,16 @@ def _set_yticklabels(labels, **kwargs):
 
 
 class Colorbar:
-    """What :func:`colorbar` returns.  Spectra draws the bar itself, so its
-    label and ticks cannot be changed; those calls warn once."""
+    """What :func:`colorbar` returns.  Spectra draws the bar itself:
+    ``set_label`` sets the text along it; its ticks are automatic."""
 
     def __init__(self, ax: Any) -> None:
         self.ax = ax
 
     def set_label(self, label, **kwargs) -> None:
-        _ignore("colorbar", {"set_label": True})
+        """Text along the colorbar."""
+        _ignore("colorbar.set_label", kwargs)
+        self.ax.set_colorbar_label("" if label is None else str(label))
 
     def remove(self) -> None:
         self.ax.colorbar(False)
@@ -1190,13 +1192,13 @@ def colorbar(mappable=None, cax=None, ax=None, **kwargs) -> Colorbar:
     if cax is not None:
         _ignore("colorbar", {"cax": True})
     label = kwargs.pop("label", None)
-    if label:
-        _ignore("colorbar", {"label": True})
     _ignore("colorbar", kwargs)
     if isinstance(ax, (list, tuple)):
         ax = ax[0] if ax else None
     target = ax._ax if isinstance(ax, Axes) else _sp._current_axes_any()
     target.colorbar(True)
+    if label:
+        target.set_colorbar_label(str(label))
     return Colorbar(target)
 
 

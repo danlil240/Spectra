@@ -1900,6 +1900,16 @@ impl Axes {
         self.send(self.prop("colorbar").b(visible))
     }
 
+    /// Text along the colorbar, e.g. `"Temperature (K)"` (empty removes it).
+    pub fn colorbar_label(&self, label: &str) -> Result<&Self> {
+        self.send(self.prop("colorbar_label").s(label))
+    }
+
+    /// matplotlib-style name for [`Axes::violin`].
+    pub fn violinplot<V: Values>(&self, datasets: &[V]) -> Result<Series> {
+        self.violin(datasets)
+    }
+
     /// Show or hide the legend.
     pub fn legend(&self, visible: bool) -> Result<&Self> {
         self.send(self.prop("legend").b(visible))

@@ -178,6 +178,10 @@ void apply_diff_op_to_figure(spectra::Figure&                         fig,
             if (base)
                 base->show_colorbar(op.bool_val);
             break;
+        case spectra::ipc::DiffOp::Type::SET_COLORBAR_LABEL:
+            if (base)
+                base->set_colorbar_label(op.str_val);
+            break;
         case spectra::ipc::DiffOp::Type::SET_GRID_VISIBLE:
             if (ax2d)
                 ax2d->grid(op.bool_val);

@@ -197,6 +197,11 @@ class AxesBase
     bool colorbar_visible() const { return colorbar_visible_; }
     void show_colorbar(bool visible) { colorbar_visible_ = visible; }
 
+    /// Text along the colorbar (what its values are, e.g. "Temperature (K)").
+    /// Empty: no label.  Shown when the colorbar is.
+    const std::string& colorbar_label() const { return colorbar_label_; }
+    void               set_colorbar_label(const std::string& label) { colorbar_label_ = label; }
+
     /// @brief Mutable tick/label/grid style.
     AxisStyle&       axis_style() { return axis_style_; }
     const AxisStyle& axis_style() const { return axis_style_; }
@@ -209,6 +214,7 @@ class AxesBase
    protected:
     std::vector<std::unique_ptr<Series>> series_;
     std::string                          title_;
+    std::string                          colorbar_label_;
     bool                                 grid_enabled_        = true;
     bool                                 border_enabled_      = true;
     bool                                 colorbar_visible_    = false;

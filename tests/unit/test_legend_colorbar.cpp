@@ -416,6 +416,19 @@ TEST(ColorbarLayout, ReservesSpaceOnlyForColormappedSeriesWithFlag)
     EXPECT_FLOAT_EQ(cm_ax.viewport().h, cell.h);
     EXPECT_FLOAT_EQ(cm_ax.viewport().w, cell.w - colorbar_layout::RESERVED_WIDTH);
 
+    // A colorbar label gets its own strip right of the tick labels.
+    cm_ax.set_colorbar_label("Temperature (K)");
+    cm_ax.set_viewport(cell);
+    EXPECT_FLOAT_EQ(cm_ax.viewport().w,
+                    cell.w - colorbar_layout::RESERVED_WIDTH - colorbar_layout::TITLE_WIDTH);
+    float cx = 0.0f, cy = 0.0f;
+    colorbar_layout::label_center(colorbar_layout::bar_rect(cm_ax.viewport(), false), cx, cy);
+    EXPECT_GT(cx, cell.x + cell.w - colorbar_layout::TITLE_WIDTH);
+    EXPECT_LT(cx, cell.x + cell.w);
+    cm_ax.set_colorbar_label("");
+    cm_ax.set_viewport(cell);
+    EXPECT_FLOAT_EQ(cm_ax.viewport().w, cell.w - colorbar_layout::RESERVED_WIDTH);
+
     // Idempotent: re-applying the same cell does not shrink again.
     cm_ax.set_viewport(cell);
     EXPECT_FLOAT_EQ(cm_ax.viewport().w, cell.w - colorbar_layout::RESERVED_WIDTH);

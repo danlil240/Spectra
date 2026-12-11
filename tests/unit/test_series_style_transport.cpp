@@ -616,6 +616,38 @@ TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
     EXPECT_FALSE(model.snapshot().figures[0].axes[0].colorbar_visible);
 }
 
+TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
+{
+    // App snapshot -> wire -> window rebuild.
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> xs = {0.0f, 1.0f, 2.0f};
+    ax.scatter(xs, xs).color_values(xs).colormap(ColormapType::Viridis);
+    ax.show_colorbar(true);
+    ax.set_colorbar_label("Temperature (K)");
+    auto snap = round_trip(figure_to_snapshot(fig, 1));
+    ASSERT_EQ(snap.axes.size(), 1u);
+    EXPECT_EQ(snap.axes[0].colorbar_label, "Temperature (K)");
+    auto built = agent::build_figure_from_snapshot(snap);
+    EXPECT_EQ(built->axes()[0]->colorbar_label(), "Temperature (K)");
+
+    // Python property -> daemon model -> op -> window cache.
+    daemon::FigureModel model;
+    const auto          fid = model.create_figure("f");
+    model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
+    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
+    const auto               op    = round_trip(model.set_colorbar_label(fid, 0, "Depth (m)"));
+    EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_LABEL);
+    EXPECT_EQ(op.str_val, "Depth (m)");
+    EXPECT_EQ(model.snapshot().figures[0].axes[0].colorbar_label, "Depth (m)");
+    agent::apply_diff_op_to_cache(cache, op);
+    EXPECT_EQ(cache.axes[0].colorbar_label, "Depth (m)");
+    ipc::DiffOp clear = op;
+    clear.str_val.clear();
+    EXPECT_TRUE(model.apply_diff_op(clear));
+    EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_label.empty());
+}
+
 TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
 {
     // App snapshot -> wire -> window rebuild.

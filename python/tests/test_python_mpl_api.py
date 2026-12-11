@@ -154,8 +154,13 @@ class _FakeAxes:
     def legend(self, v=True):
         self.legend_on = v
 
-    def colorbar(self, v=True):
+    def colorbar(self, v=True, label=None):
         self.colorbar_on = v
+        if label is not None:
+            self.colorbar_label = label
+
+    def set_colorbar_label(self, label):
+        self.colorbar_label = label
 
     def set_xticks(self, ticks=None, labels=None):
         self.xticks = (ticks, labels)
@@ -903,7 +908,7 @@ def test_pyplot_colorbar_turns_on_the_axes_colorbar(monkeypatch, fake_plt):
         cb = plt.colorbar(sc, label="speed")
         cb.set_label("speed")
     assert ax.colorbar_on is True
-    assert len(w) == 2  # label= and set_label are not drawn
+    assert not w and ax.colorbar_label == "speed"   # label= and set_label are drawn
     cb.remove()
     assert ax.colorbar_on is False
     other = _FakeAxes(3)
@@ -1092,3 +1097,19 @@ def test_pandas_plotting_backend(fake_plt):
     n = len(ax.created)
     sp.plot(df, kind="line")
     assert len(ax.created) == n + 2
+
+
+def test_colorbar_label(fake_plt):
+    ax, _ = fake_plt
+    cb = plt.colorbar(label="Temperature (K)")
+    assert ax.colorbar_on is True and ax.colorbar_label == "Temperature (K)"
+    cb.set_label("Depth (m)")
+    assert ax.colorbar_label == "Depth (m)"
+
+    from spectra._axes import Axes
+
+    sess = _CaptureSession()
+    native = Axes(sess, 4, 1)
+    native.colorbar(label="K")
+    props = [codec.decode_req_update_property(p) for _, p in sess.requests]
+    assert [(d["prop"], d["str_val"]) for d in props] == [("colorbar", ""), ("colorbar_label", "K")]

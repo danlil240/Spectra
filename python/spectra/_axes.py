@@ -731,14 +731,27 @@ class Axes:
         self._series_list.append(series)
         return series
 
-    def colorbar(self, visible: bool = True) -> None:
+    def colorbar(self, visible: bool = True, label: Optional[str] = None) -> None:
         """Show (or hide) a colorbar for this axes' colormapped series
-        (colormapped scatters, surfaces, images)."""
+        (colormapped scatters, surfaces, images).  ``label`` is the text
+        along the bar, e.g. ``ax.colorbar(label="Temperature (K)")``."""
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,
             prop="colorbar",
             bool_val=bool(visible),
+        )
+        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        if label is not None:
+            self.set_colorbar_label(label)
+
+    def set_colorbar_label(self, label: str) -> None:
+        """Text along the colorbar (``""`` removes it)."""
+        payload = codec.encode_req_update_property(
+            figure_id=self._figure_id,
+            axes_index=self._index,
+            prop="colorbar_label",
+            str_val=str(label),
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 

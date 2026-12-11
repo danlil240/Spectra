@@ -738,6 +738,20 @@ inline void colorbar(bool visible = true)
     detail::easy_state().ensure_axes().show_colorbar(visible);
 }
 
+/// Show the colorbar of the current axes with a label along it, e.g.
+/// colorbar("Temperature (K)").
+inline void colorbar(const std::string& label)
+{
+    auto& ax = detail::easy_state().ensure_axes();
+    ax.show_colorbar(true);
+    ax.set_colorbar_label(label);
+}
+
+inline void colorbar(const char* label)
+{
+    colorbar(std::string(label ? label : ""));
+}
+
 // ─── Shape Annotations ──────────────────────────────────────────────────────
 
 /// Create an empty shape series. Add shapes with .rect(), .circle(), .arrow(), etc.

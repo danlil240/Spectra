@@ -2375,10 +2375,14 @@ def _grid_shape(values: Any):
     return _grid(values, allow_rgb=True)
 
 
-def colorbar(visible: bool = True):
+def colorbar(visible: bool = True, label: Optional[str] = None):
     """Show (or hide) a colorbar for the current axes' colormapped series,
-    e.g. after ``scatter(x, y, c=z)`` or ``surf(..., cmap=...)``."""
-    _current_axes_any().colorbar(visible)
+    e.g. after ``scatter(x, y, c=z)`` or ``surf(..., cmap=...)``.
+    ``label`` is the text along the bar: ``sp.colorbar(label="Temperature (K)")``."""
+    if label is None:
+        _current_axes_any().colorbar(visible)
+    else:
+        _current_axes_any().colorbar(visible, label=str(label))
 
 
 def title(text: str):

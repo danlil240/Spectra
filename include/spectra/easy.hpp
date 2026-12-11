@@ -103,6 +103,7 @@
 #include <spectra/style.hpp>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <spectra/knob_manager.hpp>
 
@@ -274,6 +275,17 @@ inline EasyState& easy_state()
 {
     static EasyState s;
     return s;
+}
+
+/// Narrows double data to the float storage every series uses (explicitly, so
+/// consumers building with conversion warnings stay clean).
+inline std::vector<float> to_floats(std::span<const double> values)
+{
+    std::vector<float> out;
+    out.reserve(values.size());
+    for (const double v : values)
+        out.push_back(static_cast<float>(v));
+    return out;
 }
 
 }   // namespace detail
@@ -629,7 +641,7 @@ inline HistogramSeries& histogram(std::initializer_list<float> values, int bins 
 /// Histogram of double values (stored as float, like every histogram).
 inline HistogramSeries& histogram(std::span<const double> values, int bins = 30)
 {
-    const std::vector<float> v(values.begin(), values.end());
+    const std::vector<float> v = detail::to_floats(values);
     return histogram(std::span<const float>(v), bins);
 }
 
@@ -664,8 +676,8 @@ inline BarSeries& bar(std::initializer_list<float> positions, std::initializer_l
 /// Bar chart from double positions and heights (stored as float).
 inline BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
 {
-    const std::vector<float> p(positions.begin(), positions.end());
-    const std::vector<float> h(heights.begin(), heights.end());
+    const std::vector<float> p = detail::to_floats(positions);
+    const std::vector<float> h = detail::to_floats(heights);
     return bar(std::span<const float>(p), std::span<const float>(h));
 }
 
@@ -677,7 +689,7 @@ inline BarSeries& bar(const std::vector<std::string>& categories, std::span<cons
 
 inline BarSeries& bar(const std::vector<std::string>& categories, std::span<const double> heights)
 {
-    const std::vector<float> h(heights.begin(), heights.end());
+    const std::vector<float> h = detail::to_floats(heights);
     return bar(categories, std::span<const float>(h));
 }
 

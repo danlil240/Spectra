@@ -11,8 +11,37 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+Fixes for the 2026-12-10 UI/UX QA (data loading, arranging, navigation, styling, export and the Python, C++ and Rust APIs).
+
+### Added
+
+- CSV: rebuilt Column Picker with filter, shift-range selection, preview table, Enter to plot, and a choice of Same axes / One subplot per column / New figure (3D via a Z column); large files load in the background with progress. Datetime columns give a date/time X axis, with an "X Axis as Date/Time" toggle. New commands Add Subplot Below / Right.
+- MCAP: zstd and lz4 compressed files are read, with a clear message when a build lacks them.
+- Log scale in the GUI (inspector, axes menu, commands); Plot Defaults in Settings (line width, marker size, text size, grid, legend position, tick number format, decimal separator); `Ctrl+=` / `Ctrl+-` / `Ctrl+0` UI scale; double-click a title or axis label to edit it in place; legend control in the Axes tab; editable slider value boxes.
+- Undo for cut, paste, plot, new figure, splits, tab rename and inspector edits; the Edit menu names the step. Panel toggles no longer take undo steps.
+- Series menu on legend entries (Solo, Duplicate, Move to, Copy to, colour, width, style); drag a legend entry to another plot. View > Arrange (Side by Side / Stacked / Grid), Equalize Pane Sizes, Split and Close Pane in the View menu.
+- `?` / `F1` open an in-app sheet of keyboard shortcuts and mouse gestures; the status bar shows the gestures of the active tool. `Space` pauses or resumes live follow; `Shift+Esc` clears data tips and measurements; `Ctrl+Left` / `Ctrl+Right` jump a data tip to the next peak or trough.
+- File > Export > Export Figure… (`Ctrl+Shift+E`) with `Ctrl+E` repeating the last export; CSV export options for visible x-range, shared x column and selected series; ROI toolbar Copy and Export CSV.
+- spectra-px4: `--compare FILE`, flight-mode name strip, empty topics hidden behind a toggle, double-click adds to the selected subplot (Shift for a new one).
+- Python: real pyplot Axes methods with signatures and many more matplotlib calls, `py.typed`, `savefig` to file objects, category names in `plot` / `bar`, a pandas plotting backend, `sp.live(title=, label=)`, more methods on `spectra.Axes`. C++: `spectra::use_headless()` / `SPECTRA_HEADLESS=1`, `spectra::savefig()`, `hist` / `boxplot` / `violinplot` names, double data for histogram and bar. Colorbar label in C++, Python and Rust. CMake: `spectra.pc`, consumers get C++20 from the target.
+
+### Changed
+
+- `Ctrl+E` and Copy as Image export the figure only; the window grab is Tools > Screenshot (Window). C++ `save_png()` writes a figure-only image immediately.
+- pyplot opens windows only on `show` / `pause` / `draw` / `ion`, honours `show(block=False)`, and an auto-started backend exits when unused. `savefig` to a file defaults to the light theme unless a theme or style is set.
+- Selection is a soft halo under the series; legend rows show line, dash and marker samples; the command palette ranks exact and prefix matches first; opening or restoring a file keeps the user's theme; UI scale covers the command bar, tab bar, nav rail, status bar, inspector and legend; the light palette is hue-aligned with the dark one; "Show Inspector by default" is applied at startup and is off unless chosen.
+- Split Right / Down move the active tab; `F1` opens the in-app sheet (online docs are linked inside). macOS: the Command key drives the Ctrl bindings.
+
 ### Fixed
 
+- CSV: values above 1e6 are plotted correctly; comment and blank lines, `;` / `|` / tab delimiters, quoted headers, missing cells (gaps) and text columns are handled; empty, binary or missing files show a clear toast.
+- Axes > Link X / Y / All work on 2D subplots; auto-fit ignores hidden series and re-fits on legend hide or solo; hovering a peak reads the peak sample; tooltips stay off the tab strip; pinned data tips are readable; compare-at-X covers subplots sharing the X range; the auto-placed legend no longer jumps on live data; a fast drag on a slow frame is not taken for a click; Home restores the starting 3D camera.
+- Split panes, colorbars, legend position and the last view survive save, autosave, recovery and reopen; crash recovery names the file and keeps its path; layouts find their CSVs in relative, absolute and recent folders.
+- Colorbars are included in SVG, PDF and PNG exports; styled raster exports have one background colour; PNG size is exactly inches × dpi × scale and carries its resolution; the export dialog fits 1280×720.
+- File dialogs never block the UI and fall back to kdialog and an in-app path prompt; failures always show a toast.
+- Tab strip keeps the active tab and "+" visible, lists all tabs in an overflow menu and moves tabs between panes; the Data sidebar no longer shifts rows after plotting; dropping onto an empty figure works; Esc closes Settings, popovers and menus; modals block plot input.
+- Crash from stale icon fonts when a second window drew icons; hardened series cut and copy against stale selections.
+- Python: `BackendAnimator` ticks and `FramePacer.pace()` works without a session argument; the live recipes and topic docs match the API, and doc snippets run in tests. C++: no display fails fast with a hint instead of spinning; `save_png` rejects a mismatched extension and queues several requests; `subplot` index out of range throws `std::out_of_range`.
 - Input & shortcuts: prevent `Delete`, `Ctrl+C`/`X`/`V`/`Z`, and live shortcuts from firing while typing in text fields or capturing keybindings in Settings; fix SDL3 double-firing every shortcut and add NumPad key support; allow key-repeat for pan/zoom/frame-step navigation and bind `Shift+=` and NumPad `+`/`-`.
 - Input & overlays: release Select marquee and ROI drags cleanly when released outside plot bounds; prevent open Command Palette and completed Measure overlays from leaking mouse events to the canvas; cancel active drags and modifiers on window focus loss; clamp 1D box-zoom labels and stop triple-click firing double-click auto-fit twice.
 - Settings → Shortcuts & Command Palette: show all commands by human label/category, restore defaults immediately on Reset/Revert, warn before replacing conflicting bindings, support punctuation/NumPad capture and `Esc` to close Settings, keep Command Palette shortcuts live, fix scroll-into-view math, and add `PageUp`/`PageDown`/`Home`/`End`/wrap navigation.

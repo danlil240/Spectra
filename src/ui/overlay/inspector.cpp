@@ -1267,10 +1267,10 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             widgets::begin_group("xaxis");
             auto xlim = ax.x_limits();
             // Doubles: epoch-second and other large ranges keep their digits.
-            double xmin_f        = xlim.min;
-            double xmax_f        = xlim.max;
+            double xmin_d        = xlim.min;
+            double xmax_d        = xlim.max;
             bool   xrange_active = false;
-            if (widgets::range_field("Range", xmin_f, xmax_f, &xrange_active))
+            if (widgets::range_field("Range", xmin_d, xmax_d, &xrange_active))
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1314,10 +1314,10 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             widgets::begin_group("yaxis");
             auto ylim = ax.y_limits();
             // Doubles: epoch-second and other large ranges keep their digits.
-            double ymin_f        = ylim.min;
-            double ymax_f        = ylim.max;
+            double ymin_d        = ylim.min;
+            double ymax_d        = ylim.max;
             bool   yrange_active = false;
-            if (widgets::range_field("Range", ymin_f, ymax_f, &yrange_active))
+            if (widgets::range_field("Range", ymin_d, ymax_d, &yrange_active))
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();

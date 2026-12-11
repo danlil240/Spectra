@@ -633,9 +633,9 @@ void FigureManager::switch_to(FigureId index)
     save_active_state();
 
     active_index_ = index;
-
-    // Restore state for the new active figure
-    restore_state(index);
+    // The axes limits are not restored from the snapshot: each figure keeps
+    // its own limits on its axes, and they can change while another figure
+    // is active (a drop on its split pane, live data, a script).
 
     // Sync tab bar
     if (tab_bar_)
@@ -874,21 +874,6 @@ void FigureManager::save_active_state()
     // Ensure the ViewModel has the model pointer, then delegate.
     it->second.set_model(fig);
     it->second.save_axes_state();
-}
-
-void FigureManager::restore_state(FigureId index)
-{
-    Figure* fig = registry_.get(index);
-    if (!fig)
-        return;
-
-    auto it = states_.find(index);
-    if (it == states_.end())
-        return;
-
-    // Ensure the ViewModel has the model pointer, then delegate.
-    it->second.set_model(fig);
-    it->second.restore_axes_state();
 }
 
 std::string FigureManager::default_title(FigureId index)

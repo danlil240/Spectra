@@ -84,6 +84,7 @@ class SettingsStore;
 namespace spectra
 {
 
+struct AxesMenuItem;
 class AnimationCurveEditor;
 class DocumentSession;
 class LayoutSession;
@@ -206,8 +207,10 @@ class ImGuiIntegration
     // Used by the event-driven render loop to avoid sleeping through UI animations.
     bool has_active_chrome_animations() const;
 
-    bool               wants_capture_mouse() const;
-    bool               wants_capture_keyboard() const;
+    bool wants_capture_mouse() const;
+    bool wants_capture_keyboard() const;
+    // A popup modal (Settings, export dialog, confirm prompt) is open.
+    bool               modal_open() const;
     bool               is_tab_interacting() const;
     bool               is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }
@@ -303,6 +306,13 @@ class ImGuiIntegration
     DataInteraction* data_interaction() const { return data_interaction_; }
 
     // Plot labels the renderer ellipsized last frame; hovering one shows its full text.
+    // Titles / axis labels drawn in the previous frame: double-click edits one
+    // in place (Enter commits as one undo step, Esc cancels).
+    void set_plot_label_regions(std::vector<PlotLabelRegion> regions)
+    {
+        plot_label_regions_ = std::move(regions);
+    }
+    bool plot_label_edit_active() const { return plot_label_edit_.axes != nullptr; }
     void set_truncated_text_regions(std::vector<TruncatedTextRegion> regions)
     {
         truncated_text_regions_ = std::move(regions);
@@ -629,6 +639,9 @@ class ImGuiIntegration
     bool is_curve_editor_visible() const { return show_curve_editor_; }
     void set_curve_editor_visible(bool v) { show_curve_editor_ = v; }
     bool is_nav_rail_visible() const { return show_nav_rail_; }
+    // Settings -> Startup Panels.  init() replaces the LayoutManager, so the
+    // choice is kept here and applied to each new one.
+    void set_startup_inspector_visible(bool v);
     void set_nav_rail_visible(bool v);
 
     // Chrome visibility — set to false by adapters that provide their own UI
@@ -692,6 +705,13 @@ class ImGuiIntegration
 
     // Select series without toggle behavior (for right-click context menu)
     void select_series_no_toggle(Figure* fig, Axes* ax, int ax_idx, Series* s, int s_idx);
+    // Select @p series and show its properties in the inspector's Series tab
+    // (opens the inspector when hidden).
+    void show_series_in_inspector(Figure& figure, Series* series);
+    // Show the inspector panel; no-op when it is visible.
+    void open_inspector_panel();
+    // Run a choice of the axes context menu's scale / legend submenus.
+    void apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const AxesMenuItem& item);
 
     // Add/toggle a series in multi-selection (shift-click)
     void toggle_series_in_selection(Figure*   fig,
@@ -942,8 +962,13 @@ class ImGuiIntegration
     std::vector<PendingSeriesRemoval> pending_series_removals_;
 
     // Panel state
-    bool panel_open_    = false;
-    bool show_nav_rail_ = true;   // Nav rail toolbar visibility
+    bool panel_open_                = false;
+    bool show_nav_rail_             = true;   // Nav rail toolbar visibility
+    bool startup_inspector_visible_ = false;
+    // ThemeManager::theme_version() last applied to this window's ImGui style.
+    uint32_t applied_theme_version_ = ~0u;
+    void     restyle_if_theme_changed();
+    void     apply_startup_panels();
 
     // Adapter chrome suppression flags (all default true — safe for normal builds)
     bool command_bar_visible_  = true;    // Spectra command bar / menu
@@ -1253,8 +1278,15 @@ class ImGuiIntegration
 
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
     // Owned by WindowUIContext.  Without them nothing is drawn.
-    void             set_document_session(DocumentSession* doc) { document_ = doc; }
-    void             set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
+    void set_document_session(DocumentSession* doc) { document_ = doc; }
+    void set_toast_queue(ui::ToastQueue* toasts)
+    {
+        toasts_ = toasts;
+        inspector_.set_toast_queue(toasts);
+    }
+    // Figures alive right now (all windows): undo steps of inspector edits
+    // resolve their target through it.
+    void set_live_figures(ui::LiveFiguresFn fn) { inspector_.set_live_figures(std::move(fn)); }
     DocumentSession* document_session() const { return document_; }
     void             set_recovery_quiet(bool quiet) { recovery_quiet_ = quiet; }
     ui::ToastQueue*  toast_queue() const { return toasts_; }
@@ -1358,6 +1390,17 @@ class ImGuiIntegration
 
     // Ellipsized plot labels (screen rects + full text), see set_truncated_text_regions().
     std::vector<TruncatedTextRegion> truncated_text_regions_;
+    std::vector<PlotLabelRegion>     plot_label_regions_;
+    struct PlotLabelEdit
+    {
+        Axes*         axes = nullptr;
+        PlotLabelKind kind = PlotLabelKind::Title;
+        Rect          rect;
+        std::string   text;
+        bool          focus = false;
+    };
+    PlotLabelEdit plot_label_edit_;
+    void          draw_plot_label_edit(Figure& figure);
 
     // Knobs panel screen rect (updated each frame) — used to suppress tab bar
     // foreground rendering when the mouse is over the knobs panel.

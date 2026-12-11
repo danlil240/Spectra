@@ -490,6 +490,14 @@ TEST(SettingsSearch, MatchesEveryTermInTitleOrKeywords)
     EXPECT_TRUE(settings_query_matches("vision deut", "Color Vision Preview", "deuteranopia"));
     EXPECT_FALSE(settings_query_matches("vision glass", "Color Vision Preview", "deuteranopia"));
     EXPECT_FALSE(settings_query_matches("shortcut", "Theme", "dark"));
+    // Terms match at word starts only: "line width" must not find the
+    // Startup Panels section through "timeline" (QA 2026-12).
+    EXPECT_FALSE(settings_query_matches("line", "Startup Panels", "inspector timeline"));
+    EXPECT_FALSE(settings_query_matches("line width", "Startup Panels", "timeline width"));
+    EXPECT_TRUE(settings_query_matches("line width", "Plot Defaults", "line width marker"));
+    EXPECT_TRUE(settings_query_matches("pal", "Data Palette", ""));
+    EXPECT_TRUE(settings_query_matches("time", "Startup Panels", "timeline"));
+    EXPECT_TRUE(settings_query_matches("cvd-safe", "Palette", "cvd-safe colours"));
     EXPECT_FALSE(settings_query_active(" \t"));
     EXPECT_TRUE(settings_query_active(" a"));
 }

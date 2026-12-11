@@ -33,6 +33,27 @@ uint64_t ToastQueue::push(ToastKind kind, std::string title, std::string detail)
     return toasts_.back().id;
 }
 
+uint64_t ToastQueue::info_replacing(const std::string& key, std::string title, std::string detail)
+{
+    for (auto& t : toasts_)
+    {
+        if (!key.empty() && t.replace_key == key)
+        {
+            t.kind     = ToastKind::Info;
+            t.title    = std::move(title);
+            t.detail   = std::move(detail);
+            t.lifetime = lifetime_for(ToastKind::Info);
+            t.age      = std::min(t.age, FADE_IN);
+            return t.id;
+        }
+    }
+    const uint64_t id = push(ToastKind::Info, std::move(title), std::move(detail));
+    for (auto& t : toasts_)
+        if (t.id == id)
+            t.replace_key = key;
+    return id;
+}
+
 bool ToastQueue::set_lifetime(uint64_t id, float seconds)
 {
     auto it =

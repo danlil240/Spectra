@@ -58,6 +58,25 @@ struct TickFormat
     int    decimals = 0;
 };
 
+/// How linear tick numbers are written (Settings -> Plot Defaults).
+enum class TickNumberFormat
+{
+    Auto  = 0,   ///< plain values; shared ×10ⁿ / offset for very large, small or narrow ranges
+    Plain = 1,   ///< always the full value, never a shared exponent or offset
+    Scientific = 2,   ///< always a shared ×10ⁿ exponent (when the values are not within 1..10)
+};
+
+/// Process-wide tick label style: an app preference, not saved with a figure.
+struct TickLabelStyle
+{
+    TickNumberFormat format            = TickNumberFormat::Auto;
+    char             decimal_separator = '.';   ///< '.' or ','
+
+    bool operator==(const TickLabelStyle&) const = default;
+};
+void           set_tick_label_style(TickLabelStyle style);
+TickLabelStyle tick_label_style();
+
 /// Pick offset, exponent and precision for ticks at multiples of @p step
 /// inside the limits [@p lo, @p hi].
 TickFormat choose_tick_format(const std::vector<double>& positions,

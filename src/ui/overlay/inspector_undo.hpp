@@ -1,0 +1,468 @@
+#pragma once
+
+// inspector_undo.hpp — undo for property edits made in the Inspector.
+//
+// The Inspector edits a series, an axes or a figure through many small
+// widgets.  Instead of one undo helper per widget, it captures the editable
+// state of the target before and after drawing its widgets; a difference
+// opens an edit, and the edit is pushed as ONE undo step once no widget is
+// active any more (so a slider drag, a colour-picker drag or a typed label is
+// one step).
+//
+// An undo step can outlive its target (series removed, figure tab closed), so
+// the step holds ids, not pointers it would dereference: it resolves the
+// target again through an InspectorTargets lookup and does nothing when the
+// target is gone.  Without a lookup (tests, embedders) the captured pointer is
+// trusted.
+
+#include <cstdint>
+#include <functional>
+#include <spectra/axes.hpp>
+#include <spectra/color.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <string>
+#include <vector>
+
+#include "ui/commands/undo_manager.hpp"
+
+namespace spectra::ui
+{
+
+inline bool same_color(const spectra::Color& a, const spectra::Color& b)
+{
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+/// Returns the figures that are alive right now (all windows).
+using LiveFiguresFn = std::function<std::vector<Figure*>()>;
+
+// ─── Series ──────────────────────────────────────────────────────────────────
+
+struct SeriesStyleState
+{
+    spectra::Color color;
+    int            auto_color_index = -1;
+    char           color_letter     = 0;
+    bool           visible          = true;
+    LineStyle      line_style       = LineStyle::Solid;
+    MarkerStyle    marker_style     = MarkerStyle::None;
+    float          marker_size      = 0.0f;
+    float          opacity          = 1.0f;
+    std::string    label;
+    // LineSeries only
+    bool          is_line    = false;
+    float         line_width = 0.0f;
+    DrawStyle     draw_style = DrawStyle::Default;
+    DenseLineMode dense_mode = DenseLineMode::Auto;
+    // ScatterSeries only
+    bool  is_scatter = false;
+    float point_size = 0.0f;
+};
+
+inline SeriesStyleState capture_series_style(const Series& s)
+{
+    SeriesStyleState st;
+    st.color            = s.color();
+    st.auto_color_index = s.auto_color_index();
+    st.color_letter     = s.color_letter();
+    st.visible          = s.visible();
+    st.line_style       = s.line_style();
+    st.marker_style     = s.marker_style();
+    st.marker_size      = s.marker_size();
+    st.opacity          = s.opacity();
+    st.label            = s.label();
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        st.is_line    = true;
+        st.line_width = line->width();
+        st.draw_style = line->draw_style();
+        st.dense_mode = line->dense_mode();
+    }
+    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
+    {
+        st.is_scatter = true;
+        st.point_size = scatter->size();
+    }
+    return st;
+}
+
+inline void apply_series_style(Series& s, const SeriesStyleState& st)
+{
+    if (!same_color(s.color(), st.color) || s.auto_color_index() != st.auto_color_index
+        || s.color_letter() != st.color_letter)
+    {
+        // set_color() marks the colour explicit; restoring the palette index /
+        // format letter afterwards makes it follow the theme again.
+        s.set_color(st.color);
+        s.set_auto_color_index(st.auto_color_index);
+        s.set_color_letter(st.color_letter);
+    }
+    if (s.visible() != st.visible)
+        s.visible(st.visible);
+    if (s.line_style() != st.line_style)
+        s.line_style(st.line_style);
+    if (s.marker_style() != st.marker_style)
+        s.marker_style(st.marker_style);
+    if (s.marker_size() != st.marker_size)
+        s.marker_size(st.marker_size);
+    if (s.opacity() != st.opacity)
+        s.opacity(st.opacity);
+    if (s.label() != st.label)
+        s.label(st.label);
+    if (auto* line = dynamic_cast<LineSeries*>(&s); line && st.is_line)
+    {
+        if (line->width() != st.line_width)
+            line->width(st.line_width);
+        if (line->draw_style() != st.draw_style)
+            line->draw_style(st.draw_style);
+        if (line->dense_mode() != st.dense_mode)
+            line->dense_mode(st.dense_mode);
+    }
+    else if (auto* scatter = dynamic_cast<ScatterSeries*>(&s); scatter && st.is_scatter)
+    {
+        if (scatter->size() != st.point_size)
+            scatter->size(st.point_size);
+    }
+}
+
+/// Names what differs between @p a and @p b ("Line colour", "Line width",
+/// ...); "Series style" when several fields differ and "" when none does.
+inline std::string describe_series_change(const SeriesStyleState& a, const SeriesStyleState& b)
+{
+    std::vector<const char*> what;
+    if (!same_color(a.color, b.color) || a.auto_color_index != b.auto_color_index
+        || a.color_letter != b.color_letter)
+        what.push_back(a.is_scatter ? "Marker colour" : "Line colour");
+    if (a.visible != b.visible)
+        what.push_back(b.visible ? "Show series" : "Hide series");
+    if (a.line_style != b.line_style)
+        what.push_back("Line style");
+    if (a.marker_style != b.marker_style)
+        what.push_back("Marker");
+    if (a.marker_size != b.marker_size)
+        what.push_back("Marker size");
+    if (a.opacity != b.opacity)
+        what.push_back("Opacity");
+    if (a.label != b.label)
+        what.push_back("Series label");
+    if (a.line_width != b.line_width)
+        what.push_back("Line width");
+    if (a.draw_style != b.draw_style)
+        what.push_back("Draw style");
+    if (a.dense_mode != b.dense_mode)
+        what.push_back("Dense data mode");
+    if (a.point_size != b.point_size)
+        what.push_back("Point size");
+    if (what.empty())
+        return {};
+    return what.size() == 1 ? what.front() : "Series style";
+}
+
+// ─── Axes (2D) ───────────────────────────────────────────────────────────────
+
+struct AxesPropsState
+{
+    std::string   title;
+    std::string   xlabel;
+    std::string   ylabel;
+    bool          grid        = true;
+    bool          border      = true;
+    bool          minor_grid  = false;
+    bool          minor_ticks = false;
+    bool          despine     = false;
+    TickDirection tick_dir    = TickDirection::Out;
+    AutoscaleMode autoscale   = AutoscaleMode::Padded;
+    BarMode       bar_mode    = BarMode::Grouped;
+};
+
+inline AxesPropsState capture_axes_props(const Axes& ax)
+{
+    AxesPropsState st;
+    st.title       = ax.get_title();
+    st.xlabel      = ax.get_xlabel();
+    st.ylabel      = ax.get_ylabel();
+    st.grid        = ax.grid_enabled();
+    st.border      = ax.border_enabled();
+    st.minor_grid  = ax.minor_grid_enabled();
+    st.minor_ticks = ax.minor_ticks_enabled();
+    st.despine     = ax.despined();
+    st.tick_dir    = ax.tick_direction();
+    st.autoscale   = ax.get_autoscale_mode();
+    st.bar_mode    = ax.bar_mode();
+    return st;
+}
+
+inline void apply_axes_props(Axes& ax, const AxesPropsState& st)
+{
+    if (ax.get_title() != st.title)
+        ax.title(st.title);
+    if (ax.get_xlabel() != st.xlabel)
+        ax.xlabel(st.xlabel);
+    if (ax.get_ylabel() != st.ylabel)
+        ax.ylabel(st.ylabel);
+    if (ax.grid_enabled() != st.grid)
+        ax.set_grid_enabled(st.grid);
+    if (ax.border_enabled() != st.border)
+        ax.set_border_enabled(st.border);
+    if (ax.minor_grid_enabled() != st.minor_grid)
+        ax.minor_grid(st.minor_grid);
+    if (ax.minor_ticks_enabled() != st.minor_ticks)
+        ax.minor_ticks(st.minor_ticks);
+    if (ax.despined() != st.despine)
+        ax.despine(st.despine);
+    if (ax.tick_direction() != st.tick_dir)
+        ax.tick_direction(st.tick_dir);
+    if (ax.get_autoscale_mode() != st.autoscale)
+        ax.autoscale_mode(st.autoscale);
+    if (ax.bar_mode() != st.bar_mode)
+        ax.bar_mode(st.bar_mode);
+}
+
+inline std::string describe_axes_change(const AxesPropsState& a, const AxesPropsState& b)
+{
+    std::vector<const char*> what;
+    if (a.title != b.title)
+        what.push_back("Axes title");
+    if (a.xlabel != b.xlabel)
+        what.push_back("X label");
+    if (a.ylabel != b.ylabel)
+        what.push_back("Y label");
+    if (a.grid != b.grid)
+        what.push_back(b.grid ? "Show grid" : "Hide grid");
+    if (a.border != b.border)
+        what.push_back(b.border ? "Show border" : "Hide border");
+    if (a.minor_grid != b.minor_grid)
+        what.push_back("Minor grid");
+    if (a.minor_ticks != b.minor_ticks)
+        what.push_back("Minor ticks");
+    if (a.despine != b.despine)
+        what.push_back("Top/right spines");
+    if (a.tick_dir != b.tick_dir)
+        what.push_back("Tick direction");
+    if (a.autoscale != b.autoscale)
+        what.push_back("Autoscale mode");
+    if (a.bar_mode != b.bar_mode)
+        what.push_back("Bar mode");
+    if (what.empty())
+        return {};
+    return what.size() == 1 ? what.front() : "Axes properties";
+}
+
+// ─── Figure ──────────────────────────────────────────────────────────────────
+
+struct FigurePropsState
+{
+    std::string  suptitle;
+    FigureStyle  style;
+    LegendConfig legend;
+    ShareAxes    share_x = ShareAxes::None;
+    ShareAxes    share_y = ShareAxes::None;
+};
+
+inline FigurePropsState capture_figure_props(const Figure& fig)
+{
+    FigurePropsState st;
+    st.suptitle = fig.suptitle();
+    st.style    = fig.style();
+    st.legend   = fig.legend();
+    st.share_x  = fig.share_x();
+    st.share_y  = fig.share_y();
+    return st;
+}
+
+inline bool same_figure_style(const FigureStyle& a, const FigureStyle& b)
+{
+    return same_color(a.background, b.background) && a.background_override == b.background_override
+           && a.margin_top == b.margin_top && a.margin_bottom == b.margin_bottom
+           && a.margin_left == b.margin_left && a.margin_right == b.margin_right
+           && a.subplot_hgap == b.subplot_hgap && a.subplot_vgap == b.subplot_vgap
+           && a.min_subplot_height == b.min_subplot_height
+           && a.constrained_layout == b.constrained_layout && a.palette == b.palette;
+}
+
+inline bool same_legend(const LegendConfig& a, const LegendConfig& b)
+{
+    return a.position == b.position && a.visible == b.visible && a.font_size == b.font_size
+           && same_color(a.bg_color, b.bg_color) && same_color(a.border_color, b.border_color)
+           && a.padding == b.padding && a.has_bg_color == b.has_bg_color
+           && a.has_border_color == b.has_border_color;
+}
+
+inline void apply_figure_props(Figure& fig, const FigurePropsState& st)
+{
+    if (fig.suptitle() != st.suptitle)
+        fig.suptitle(st.suptitle);
+    fig.style()  = st.style;
+    fig.legend() = st.legend;
+    if (fig.share_x() != st.share_x)
+        fig.share_x(st.share_x);
+    if (fig.share_y() != st.share_y)
+        fig.share_y(st.share_y);
+}
+
+inline std::string describe_figure_change(const FigurePropsState& a, const FigurePropsState& b)
+{
+    std::vector<const char*> what;
+    if (a.suptitle != b.suptitle)
+        what.push_back("Figure title");
+    if (!same_color(a.style.background, b.style.background)
+        || a.style.background_override != b.style.background_override)
+        what.push_back("Background colour");
+    {
+        FigureStyle la         = a.style;
+        la.background          = b.style.background;
+        la.background_override = b.style.background_override;
+        if (!same_figure_style(la, b.style))
+            what.push_back("Figure layout");
+    }
+    if (a.legend.visible != b.legend.visible)
+        what.push_back(b.legend.visible ? "Show legend" : "Hide legend");
+    if (a.legend.position != b.legend.position)
+        what.push_back("Legend position");
+    {
+        LegendConfig la = a.legend;
+        la.visible      = b.legend.visible;
+        la.position     = b.legend.position;
+        if (!same_legend(la, b.legend))
+            what.push_back("Legend style");
+    }
+    if (a.share_x != b.share_x || a.share_y != b.share_y)
+        what.push_back("Shared axes");
+    if (what.empty())
+        return {};
+    return what.size() == 1 ? what.front() : "Figure properties";
+}
+
+// ─── Target lookup ───────────────────────────────────────────────────────────
+
+inline Series* find_live_series(const LiveFiguresFn& live, std::uint64_t id, Series* fallback)
+{
+    if (!live)
+        return fallback;
+    for (Figure* fig : live())
+    {
+        if (!fig)
+            continue;
+        Series* found = nullptr;
+        fig->for_each_axes(
+            [&](AxesBase* ax)
+            {
+                if (found || !ax)
+                    return;
+                for (auto& sp : ax->series_mut())
+                    if (sp && sp->instance_id() == id)
+                    {
+                        found = sp.get();
+                        return;
+                    }
+            });
+        if (found)
+            return found;
+    }
+    return nullptr;
+}
+
+inline Axes* find_live_axes(const LiveFiguresFn& live, Axes* axes)
+{
+    if (!live)
+        return axes;
+    for (Figure* fig : live())
+    {
+        if (!fig)
+            continue;
+        for (auto& ax : fig->axes_mut())
+            if (ax.get() == axes)
+                return axes;
+    }
+    return nullptr;
+}
+
+inline Figure* find_live_figure(const LiveFiguresFn& live, Figure* figure)
+{
+    if (!live)
+        return figure;
+    for (Figure* fig : live())
+        if (fig == figure)
+            return figure;
+    return nullptr;
+}
+
+// ─── Undo steps ──────────────────────────────────────────────────────────────
+
+/// Push one undo step that moves series @p s between @p before and @p after
+/// (already applied).  Returns the step's description, "" when nothing differs.
+inline std::string push_series_style_undo(UndoManager*            mgr,
+                                          Series&                 s,
+                                          const SeriesStyleState& before,
+                                          const SeriesStyleState& after,
+                                          const LiveFiguresFn&    live = {})
+{
+    const std::string what = describe_series_change(before, after);
+    if (!mgr || what.empty())
+        return what;
+    const std::uint64_t id  = s.instance_id();
+    Series*             ptr = &s;
+    mgr->push(UndoAction{what,
+                         [live, id, ptr, before]()
+                         {
+                             if (Series* t = find_live_series(live, id, ptr))
+                                 apply_series_style(*t, before);
+                         },
+                         [live, id, ptr, after]()
+                         {
+                             if (Series* t = find_live_series(live, id, ptr))
+                                 apply_series_style(*t, after);
+                         }});
+    return what;
+}
+
+inline std::string push_axes_props_undo(UndoManager*          mgr,
+                                        Axes&                 ax,
+                                        const AxesPropsState& before,
+                                        const AxesPropsState& after,
+                                        const LiveFiguresFn&  live = {})
+{
+    const std::string what = describe_axes_change(before, after);
+    if (!mgr || what.empty())
+        return what;
+    Axes* ptr = &ax;
+    mgr->push(UndoAction{what,
+                         [live, ptr, before]()
+                         {
+                             if (Axes* t = find_live_axes(live, ptr))
+                                 apply_axes_props(*t, before);
+                         },
+                         [live, ptr, after]()
+                         {
+                             if (Axes* t = find_live_axes(live, ptr))
+                                 apply_axes_props(*t, after);
+                         }});
+    return what;
+}
+
+inline std::string push_figure_props_undo(UndoManager*            mgr,
+                                          Figure&                 fig,
+                                          const FigurePropsState& before,
+                                          const FigurePropsState& after,
+                                          const LiveFiguresFn&    live = {})
+{
+    const std::string what = describe_figure_change(before, after);
+    if (!mgr || what.empty())
+        return what;
+    Figure* ptr = &fig;
+    mgr->push(UndoAction{what,
+                         [live, ptr, before]()
+                         {
+                             if (Figure* t = find_live_figure(live, ptr))
+                                 apply_figure_props(*t, before);
+                         },
+                         [live, ptr, after]()
+                         {
+                             if (Figure* t = find_live_figure(live, ptr))
+                                 apply_figure_props(*t, after);
+                         }});
+    return what;
+}
+
+}   // namespace spectra::ui

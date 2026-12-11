@@ -12,6 +12,9 @@
 
     #include "../../../third_party/tinyfiledialogs.h"
     #include "axes_context_menu_model.hpp"
+    #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/overlay/inspector_undo.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/docking/split_view.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/ui_interaction_log.hpp"
@@ -1087,7 +1090,14 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         }
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
-        const auto items = build_axes_context_menu(menu_state, command_registry_);
+        if (ax_2d)
+        {
+            menu_state.x_log = axis_scale_is_log(ax_2d->xscale());
+            menu_state.y_log = axis_scale_is_log(ax_2d->yscale());
+        }
+        menu_state.legend_visible  = figure.legend().visible;
+        menu_state.legend_position = static_cast<int>(figure.legend().position);
+        const auto items           = build_axes_context_menu(menu_state, command_registry_);
 
         // Header
         ImGui::PushFont(font_heading_);
@@ -1299,6 +1309,78 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 transfer_menu("Move to", false);
                 transfer_menu("Copy to", true);
             }
+            // Style of the clicked series, without a trip to the inspector.
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+            ImGui::PushStyleColor(
+                ImGuiCol_Text,
+                ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, 1.0f));
+            if (theme_mgr_ && ImGui::BeginMenu("Colour##series_ctx_colour"))
+            {
+                const ui::DataPalette palette =
+                    theme_mgr_->displayed_data_palette(figure.style().palette);
+                const float sw   = ImGui::GetTextLineHeight() + 4.0f;
+                const int   cols = 5;
+                for (size_t i = 0; i < palette.colors.size(); ++i)
+                {
+                    const ui::Color& pc = palette.colors[i];
+                    if (i % cols != 0)
+                        ImGui::SameLine(0.0f, 4.0f);
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::ColorButton(
+                            "##slot",
+                            ImVec4(pc.r, pc.g, pc.b, 1.0f),
+                            ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoAlpha,
+                            ImVec2(sw, sw)))
+                    {
+                        ui::log_ui_action("axes_context_menu", "series_colour", "ok");
+                        const auto before = ui::capture_series_style(*target);
+                        // A palette slot keeps following the theme and palette.
+                        target->set_auto_color_index(static_cast<int>(i));
+                        ui::push_series_style_undo(undo_manager_,
+                                                   *target,
+                                                   before,
+                                                   ui::capture_series_style(*target),
+                                                   inspector_.live_figures());
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::PopID();
+                }
+                if (ImGui::MenuItem("More..."))
+                    show_series_in_inspector(figure, target);
+                ImGui::EndMenu();
+            }
+            if (auto* line = dynamic_cast<LineSeries*>(target))
+            {
+                if (ImGui::BeginMenu("Width##series_ctx_width"))
+                {
+                    static constexpr float WIDTHS[] = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};
+                    for (float w : WIDTHS)
+                    {
+                        char label[32];
+                        std::snprintf(label, sizeof(label), "%g px", static_cast<double>(w));
+                        if (ImGui::MenuItem(label, nullptr, line->width() == w))
+                        {
+                            ui::log_ui_action("axes_context_menu", "series_width", "ok");
+                            const auto before = ui::capture_series_style(*target);
+                            line->width(w);
+                            ui::push_series_style_undo(undo_manager_,
+                                                       *target,
+                                                       before,
+                                                       ui::capture_series_style(*target),
+                                                       inspector_.live_figures());
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+            if (menu_state.has_inspector && series_item("Style...", "style", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_style", "ok");
+                show_series_in_inspector(figure, target);
+            }
             for (size_t i = 0; i < series_context_actions_.size(); ++i)
             {
                 const std::string id = "action" + std::to_string(i);
@@ -1374,6 +1456,38 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 continue;
             }
 
+            if (it.kind == AxesMenuItemKind::Submenu)
+            {
+                // Same row pitch as the Selectable items around it.
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+                ImGui::PushStyleColor(ImGuiCol_Text,
+                                      ImVec4(colors.text_primary.r,
+                                             colors.text_primary.g,
+                                             colors.text_primary.b,
+                                             1.0f));
+                const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
+                if (ImGui::BeginMenu(menu_id.c_str()))
+                {
+                    for (const auto& child : it.children)
+                    {
+                        if (child.kind == AxesMenuItemKind::Separator)
+                        {
+                            ImGui::Separator();
+                            continue;
+                        }
+                        if (!ImGui::MenuItem(child.label.c_str(), nullptr, child.checked))
+                            continue;
+                        ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
+                        apply_axes_menu_choice(figure, ax_2d, child);
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                continue;
+            }
+
             const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
             const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
@@ -1417,22 +1531,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         selection_ctx_.select_axes(&figure, ax_2d, axes_idx);
                         selection_ctx_.axes_base = ax_base;
                         active_section_          = Section::Axes;
-                        bool inspector_visible   = app_shell_
-                                                       ? app_shell_->panel_visible("core.inspector")
-                                                       : layout_manager_->is_inspector_visible();
-                        if (!inspector_visible)
-                        {
-                            if (command_registry_
-                                && command_registry_->find("panel.toggle_inspector"))
-                            {
-                                command_registry_->execute("panel.toggle_inspector");
-                            }
-                            else
-                            {
-                                layout_manager_->set_inspector_visible(true);
-                                panel_open_ = true;
-                            }
-                        }
+                        open_inspector_panel();
                     }
                     break;
                 case AxesMenuItemKind::LinkX:
@@ -1506,7 +1605,12 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     break;
                 case AxesMenuItemKind::Separator:
                 case AxesMenuItemKind::LinkGroupsInfo:
-                    break;
+                case AxesMenuItemKind::Submenu:
+                case AxesMenuItemKind::XScale:
+                case AxesMenuItemKind::YScale:
+                case AxesMenuItemKind::LegendVisible:
+                case AxesMenuItemKind::LegendPosition:
+                    break;   // submenu choices run through apply_axes_menu_choice()
             }
         }
 
@@ -1518,6 +1622,109 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
     ImGui::PopStyleColor(2);   // PopupBg, Border
     ImGui::PopStyleVar(4);     // WindowPadding, PopupRounding, PopupBorderSize, ItemSpacing
+}
+
+// A choice of the axes menu's "Y Scale", "X Scale" and "Legend" submenus.
+void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const AxesMenuItem& item)
+{
+    switch (item.kind)
+    {
+        case AxesMenuItemKind::XScale:
+        case AxesMenuItemKind::YScale:
+        {
+            if (!ax_2d)
+                return;
+            const bool            x_axis = item.kind == AxesMenuItemKind::XScale;
+            const AxisScaleResult res =
+                set_axis_scale(undo_manager_,
+                               *ax_2d,
+                               x_axis,
+                               item.value == 1 ? ScaleType::Log10 : ScaleType::Linear);
+            if (toasts_ && res.non_positive > 0)
+                toasts_->warning(non_positive_message(res.non_positive, x_axis),
+                                 "A log axis only shows values above zero");
+            break;
+        }
+        case AxesMenuItemKind::LegendVisible:
+        case AxesMenuItemKind::LegendPosition:
+        {
+            const auto before = ui::capture_figure_props(figure);
+            if (item.kind == AxesMenuItemKind::LegendVisible)
+            {
+                figure.legend().visible = !figure.legend().visible;
+            }
+            else
+            {
+                figure.legend().position = static_cast<LegendPosition>(item.value);
+                figure.legend().visible  = true;
+            }
+            ui::push_figure_props_undo(undo_manager_,
+                                       figure,
+                                       before,
+                                       ui::capture_figure_props(figure),
+                                       inspector_.live_figures());
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+// Show the inspector panel (no-op when it is already visible).
+void ImGuiIntegration::open_inspector_panel()
+{
+    const bool inspector_visible = app_shell_ ? app_shell_->panel_visible("core.inspector")
+                                              : layout_manager_->is_inspector_visible();
+    if (inspector_visible)
+        return;
+    if (command_registry_ && command_registry_->find("panel.toggle_inspector"))
+    {
+        command_registry_->execute("panel.toggle_inspector");
+    }
+    else
+    {
+        layout_manager_->set_inspector_visible(true);
+        panel_open_ = true;
+    }
+}
+
+// Select @p series and show its properties in the inspector's Series tab.
+void ImGuiIntegration::show_series_in_inspector(Figure& figure, Series* series)
+{
+    if (!series)
+        return;
+    auto try_select = [&](AxesBase* axes_ptr, int ax_idx) -> bool
+    {
+        if (!axes_ptr)
+            return false;
+        int s_idx = 0;
+        for (auto& sp : axes_ptr->series())
+        {
+            if (sp.get() == series)
+            {
+                selection_ctx_.select_series(&figure,
+                                             dynamic_cast<Axes*>(axes_ptr),
+                                             ax_idx,
+                                             sp.get(),
+                                             s_idx);
+                selection_ctx_.axes_base = axes_ptr;
+                if (!selection_ctx_.selected_series.empty())
+                    selection_ctx_.selected_series[0].axes_base = axes_ptr;
+                return true;
+            }
+            ++s_idx;
+        }
+        return false;
+    };
+    bool found = false;
+    for (size_t i = 0; !found && i < figure.axes().size(); ++i)
+        found = try_select(figure.axes()[i].get(), static_cast<int>(i));
+    for (size_t i = 0; !found && i < figure.all_axes().size(); ++i)
+        found = try_select(figure.all_axes()[i].get(), static_cast<int>(i));
+    if (!found)
+        return;
+    active_section_ = Section::Series;
+    open_inspector_panel();
 }
 
 // ─── Axis Link Indicators (colored chain icon on linked axes) ────────────────

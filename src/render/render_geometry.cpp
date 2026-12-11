@@ -386,6 +386,9 @@ void Renderer::render_plot_text(Figure& figure)
                                      TextAlign::Center,
                                      TextVAlign::Top,
                                      sf.scale);
+            plot_label_regions_.push_back({Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
+                                           &axes,
+                                           PlotLabelKind::XLabel});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back(
@@ -415,6 +418,12 @@ void Renderer::render_plot_text(Figure& figure)
                                              TextAlign::Center,
                                              TextVAlign::Middle,
                                              sf.scale);
+            plot_label_regions_.push_back({Rect{center_x - label_ext.height * 0.5f,
+                                                center_y - label_ext.width * 0.5f,
+                                                label_ext.height,
+                                                label_ext.width},
+                                           &axes,
+                                           PlotLabelKind::YLabel});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back({Rect{center_x - label_ext.height * 0.5f,
@@ -456,6 +465,9 @@ void Renderer::render_plot_text(Figure& figure)
                                      TextAlign::Center,
                                      TextVAlign::Top,
                                      sf.scale);
+            plot_label_regions_.push_back({Rect{cx - ext.width * 0.5f, py, ext.width, ext.height},
+                                           &axes,
+                                           PlotLabelKind::Title});
             if (fit.truncated)
             {
                 truncated_text_regions_.push_back(

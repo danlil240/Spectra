@@ -7,8 +7,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <spectra/figure.hpp>
+#include <spectra/style.hpp>
 #include <sstream>
 
+#include "core/axis_ticks.hpp"
 #include "ui/theme/theme.hpp"
 
 namespace spectra::ui::settings
@@ -180,11 +183,21 @@ std::string serialize(const SettingsData& d)
     os << R"(    "default_data_palette": ")" << escape_json(d.default_data_palette) << "\",\n";
     os << R"(    "last_dark_theme": ")" << escape_json(d.last_dark_theme) << "\",\n";
     os << R"(    "last_light_theme": ")" << escape_json(d.last_light_theme) << "\",\n";
-    os << "    \"inspector_visible\": " << (d.inspector_visible ? "true" : "false") << ",\n";
+    os << "    \"startup_inspector_visible\": " << (d.inspector_visible ? "true" : "false")
+       << ",\n";
     os << "    \"nav_rail_visible\": " << (d.nav_rail_visible ? "true" : "false") << ",\n";
     os << "    \"timeline_visible\": " << (d.timeline_visible ? "true" : "false") << ",\n";
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
     os << "    \"transform_overwrite\": " << (d.transform_overwrite ? "true" : "false") << "\n";
+    os << "  },\n";
+    os << "  \"plot_defaults\": {\n";
+    os << "    \"plot_line_width\": " << d.plot.line_width << ",\n";
+    os << "    \"plot_marker_size\": " << d.plot.marker_size << ",\n";
+    os << "    \"plot_text_size\": " << d.plot.text_size << ",\n";
+    os << "    \"plot_grid\": " << (d.plot.grid ? "true" : "false") << ",\n";
+    os << "    \"plot_legend_position\": " << d.plot.legend_position << ",\n";
+    os << "    \"plot_tick_number_format\": " << d.plot.tick_number_format << ",\n";
+    os << "    \"plot_decimal_comma\": " << (d.plot.decimal_comma ? "true" : "false") << "\n";
     os << "  },\n";
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
@@ -287,13 +300,29 @@ bool SettingsStore::load(const std::string& path)
     if (!last_light.empty())
         data_.last_light_theme = last_light;
 
-    data_.inspector_visible = read_json_bool(json, "inspector_visible", data_.inspector_visible);
-    data_.nav_rail_visible  = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
-    data_.timeline_visible  = read_json_bool(json, "timeline_visible", data_.timeline_visible);
-    data_.ui_scale          = ui::ThemeManager::clamp_ui_scale(
+    // Not the legacy "inspector_visible" key (see SettingsData).
+    data_.inspector_visible =
+        read_json_bool(json, "startup_inspector_visible", data_.inspector_visible);
+    data_.nav_rail_visible = read_json_bool(json, "nav_rail_visible", data_.nav_rail_visible);
+    data_.timeline_visible = read_json_bool(json, "timeline_visible", data_.timeline_visible);
+    data_.ui_scale         = ui::ThemeManager::clamp_ui_scale(
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
     data_.transform_overwrite =
         read_json_bool(json, "transform_overwrite", data_.transform_overwrite);
+    {
+        PlotDefaults p;
+        p.line_width = static_cast<float>(read_json_number(json, "plot_line_width", p.line_width));
+        p.marker_size =
+            static_cast<float>(read_json_number(json, "plot_marker_size", p.marker_size));
+        p.text_size = static_cast<float>(read_json_number(json, "plot_text_size", p.text_size));
+        p.grid      = read_json_bool(json, "plot_grid", p.grid);
+        p.legend_position =
+            static_cast<int>(read_json_number(json, "plot_legend_position", p.legend_position));
+        p.tick_number_format = static_cast<int>(
+            read_json_number(json, "plot_tick_number_format", p.tick_number_format));
+        p.decimal_comma = read_json_bool(json, "plot_decimal_comma", p.decimal_comma);
+        data_.plot      = sanitize_plot_defaults(p);
+    }
 
     {
         ExportDialogSettings& e   = data_.export_dialog;
@@ -417,6 +446,54 @@ bool SettingsStore::migrate_legacy_glass(const ui::ThemeManager& tm)
     data_.glass_theme = theme;
     notify_change();
     return true;
+}
+
+PlotDefaults sanitize_plot_defaults(PlotDefaults p)
+{
+    const PlotDefaults d;
+    auto               fix = [](float v, float lo, float hi, float def)
+    { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+    p.line_width  = fix(p.line_width, 0.5f, 10.0f, d.line_width);
+    p.marker_size = fix(p.marker_size, 1.0f, 30.0f, d.marker_size);
+    p.text_size   = fix(p.text_size, 8.0f, 32.0f, d.text_size);
+    // LegendPosition: TopRight..OutsideRight without None (4): hiding the
+    // legend is a per-figure choice.
+    if (p.legend_position < 0 || p.legend_position > 6 || p.legend_position == 4)
+        p.legend_position = d.legend_position;
+    if (p.tick_number_format < 0 || p.tick_number_format > 2)
+        p.tick_number_format = d.tick_number_format;
+    return p;
+}
+
+void apply_tick_label_settings(const PlotDefaults& raw)
+{
+    const PlotDefaults p = sanitize_plot_defaults(raw);
+    spectra::set_tick_label_style({static_cast<spectra::TickNumberFormat>(p.tick_number_format),
+                                   p.decimal_comma ? ',' : '.'});
+}
+
+void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)
+{
+    const PlotDefaults p = sanitize_plot_defaults(raw);
+    if (p == PlotDefaults{})
+        return;
+    // The built-in "default" style with the user's values: axes and series
+    // added later start from it (Figure::subplot, AxesBase::apply_style).
+    spectra::StyleSheet sheet;
+    if (const spectra::StyleSheet* base = spectra::style::find("default"))
+        sheet = *base;
+    sheet.line_width  = p.line_width;
+    sheet.marker_size = p.marker_size;
+    sheet.grid        = p.grid;
+    if (p.text_size != PlotDefaults{}.text_size)
+    {
+        sheet.label_size       = p.text_size;
+        sheet.tick_size        = p.text_size - 1.0f;
+        sheet.title_size       = p.text_size + 4.0f;
+        sheet.legend_font_size = p.text_size - 1.0f;
+    }
+    fig.apply_style(sheet);
+    fig.legend().position = static_cast<spectra::LegendPosition>(p.legend_position);
 }
 
 void apply_startup_appearance(ui::ThemeManager&   tm,
@@ -570,6 +647,8 @@ bool remember_toggle_themes(const ui::ThemeManager& tm, SettingsStore& store)
 
 void SettingsStore::notify_change()
 {
+    // Tick number format / decimal separator apply to every plot at once.
+    apply_tick_label_settings(data_.plot);
     if (on_change_)
         on_change_();
 }

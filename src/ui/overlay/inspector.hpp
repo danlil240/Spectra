@@ -9,6 +9,7 @@
     #include <string>
 
     #include "ui/input/selection_context.hpp"
+    #include "ui/overlay/inspector_undo.hpp"
     #include "ui/viewmodel/figure_view_model.hpp"
 
 struct ImFont;
@@ -23,6 +24,8 @@ class UndoManager;
 
 namespace spectra::ui
 {
+
+class ToastQueue;
 
 class Inspector
 {
@@ -58,6 +61,14 @@ class Inspector
     // change is undoable like the palette command.
     void set_command_registry(CommandRegistry* cr) { command_registry_ = cr; }
 
+    // Toasts for edits that need a word of explanation (log scale hiding
+    // non-positive points).  Not owned; may be null.
+    void set_toast_queue(ToastQueue* toasts) { toasts_ = toasts; }
+    // Figures alive right now: undo steps of inspector edits resolve their
+    // target through it, so a step is a no-op once its series / axes / figure
+    // is gone.  Without it the figure being drawn is searched.
+    void                 set_live_figures(LiveFiguresFn fn) { live_figures_ = std::move(fn); }
+    const LiveFiguresFn& live_figures() const { return live_figures_; }
     // Input handler (not owned): lets 3D camera controls keep auto_ortho in sync.
     void set_input_handler(InputHandler* ih) { input_handler_ = ih; }
 
@@ -74,7 +85,10 @@ class Inspector
 
    private:
     void draw_figure_properties(Figure& fig);
-    void draw_style_picker(Figure& fig);
+    void draw_legend_basics(LegendConfig& leg);
+    // Legend show / position in the Axes tab (the legend is per figure).
+    void draw_axes_legend_section(Figure& fig);
+    bool draw_style_picker(Figure& fig);   // true when a style was applied
     void draw_axes_properties(Axes& ax, int index);
     void draw_axes3d_properties(Axes3D& ax, int index);
 
@@ -110,7 +124,44 @@ class Inspector
         AxisStyle before;
         bool      open = false;
     };
-    AxisStyleEdit    axis_style_edit_;
+    AxisStyleEdit axis_style_edit_;
+
+    // Property edits in progress (see inspector_undo.hpp): the state before
+    // the first change of an interaction, pushed as one undo step by
+    // commit_pending_edits() once no widget is active.
+    struct SeriesEdit
+    {
+        bool             open   = false;
+        Series*          series = nullptr;   // resolved again by id before use
+        std::uint64_t    id     = 0;
+        SeriesStyleState before;
+    };
+    struct AxesEdit
+    {
+        bool           open = false;
+        Axes*          axes = nullptr;
+        AxesPropsState before;
+    };
+    struct FigureEdit
+    {
+        bool             open   = false;
+        Figure*          figure = nullptr;
+        FigurePropsState before;
+    };
+    SeriesEdit    series_edit_;
+    AxesEdit      axes_edit_;
+    FigureEdit    figure_edit_;
+    LiveFiguresFn live_figures_;
+    // Series whose properties were shown last; still shown after a deselect.
+    std::uint64_t last_series_id_ = 0;
+    ToastQueue*   toasts_         = nullptr;
+    // Open an edit when the target's state changed while its widgets were drawn.
+    void track_series_edit(Series& s, const SeriesStyleState& before);
+    void track_axes_edit(Axes& ax, const AxesPropsState& before);
+    void track_figure_edit(Figure& fig, const FigurePropsState& before);
+    void commit_pending_edits(Figure& drawn);
+    // "Scale" combo (Linear / Log) of the X AXIS / Y AXIS sections.
+    void             draw_scale_field(Axes& ax, bool x_axis);
     SeriesClipboard* clipboard_        = nullptr;
     CommandRegistry* command_registry_ = nullptr;
     InputHandler*    input_handler_    = nullptr;

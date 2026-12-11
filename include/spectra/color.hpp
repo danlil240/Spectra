@@ -92,17 +92,20 @@ inline constexpr size_t default_cycle_size = sizeof(default_cycle) / sizeof(defa
 
 // Default colour cycle for light backgrounds (Tableau 10): darker, saturated
 // values that stay readable on white and give readable translucent fills.
+// The slots are ordered by hue family like default_cycle, so a series keeps
+// its hue when the theme switches between dark and light (the lime series
+// turns green, not red).  Slot 7 has no counterpart (emerald / brown).
 inline constexpr Color light_cycle[] = {
     {0x1F / 255.0f, 0x77 / 255.0f, 0xB4 / 255.0f},   // blue
     {0xFF / 255.0f, 0x7F / 255.0f, 0x0E / 255.0f},   // orange
-    {0x2C / 255.0f, 0xA0 / 255.0f, 0x2C / 255.0f},   // green
-    {0xD6 / 255.0f, 0x27 / 255.0f, 0x28 / 255.0f},   // red
-    {0x94 / 255.0f, 0x67 / 255.0f, 0xBD / 255.0f},   // purple
-    {0x8C / 255.0f, 0x56 / 255.0f, 0x4B / 255.0f},   // brown
     {0xE3 / 255.0f, 0x77 / 255.0f, 0xC2 / 255.0f},   // pink
-    {0x7F / 255.0f, 0x7F / 255.0f, 0x7F / 255.0f},   // gray
-    {0xBC / 255.0f, 0xBD / 255.0f, 0x22 / 255.0f},   // olive
+    {0x2C / 255.0f, 0xA0 / 255.0f, 0x2C / 255.0f},   // green
     {0x17 / 255.0f, 0xBE / 255.0f, 0xCF / 255.0f},   // cyan
+    {0xD6 / 255.0f, 0x27 / 255.0f, 0x28 / 255.0f},   // red
+    {0xBC / 255.0f, 0xBD / 255.0f, 0x22 / 255.0f},   // olive
+    {0x8C / 255.0f, 0x56 / 255.0f, 0x4B / 255.0f},   // brown
+    {0x94 / 255.0f, 0x67 / 255.0f, 0xBD / 255.0f},   // purple
+    {0x7F / 255.0f, 0x7F / 255.0f, 0x7F / 255.0f},   // gray
 };
 inline constexpr size_t light_cycle_size = sizeof(light_cycle) / sizeof(light_cycle[0]);
 }   // namespace palette

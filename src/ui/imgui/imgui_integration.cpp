@@ -3,7 +3,9 @@
     #include "imgui_integration_internal.hpp"
 
     #include <filesystem>
+    #include <algorithm>
     #include <cmath>
+    #include <cstdio>
     #include <format>
 
     #define GLFW_INCLUDE_NONE
@@ -165,6 +167,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
 
     glfw_window_    = window;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     // In ImGui 1.92.x with RendererHasTextures the atlas must be owned by
@@ -250,6 +253,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
 
     glfw_window_    = window;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     imgui_context_ = ImGui::CreateContext(nullptr);
@@ -299,6 +303,7 @@ bool ImGuiIntegration::init_headless(VulkanBackend& backend, uint32_t width, uin
 
     headless_       = true;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     imgui_context_ = ImGui::CreateContext(nullptr);
@@ -473,6 +478,8 @@ void ImGuiIntegration::update_layout(float window_width, float window_height, fl
 {
     if (layout_manager_)
     {
+        if (theme_mgr_)
+            layout_manager_->set_ui_scale(theme_mgr_->ui_scale());
         layout_manager_->update(window_width, window_height, dt);
     }
 }
@@ -523,6 +530,21 @@ void ImGuiIntegration::set_nav_rail_visible(bool v)
         layout_manager_->set_nav_rail_visible(v);
 }
 
+void ImGuiIntegration::set_startup_inspector_visible(bool v)
+{
+    startup_inspector_visible_ = v;
+    apply_startup_panels();
+}
+
+void ImGuiIntegration::apply_startup_panels()
+{
+    if (!layout_manager_)
+        return;
+    layout_manager_->set_nav_rail_visible(show_nav_rail_);
+    layout_manager_->set_inspector_visible(startup_inspector_visible_);
+    panel_open_ = startup_inspector_visible_;
+}
+
 void ImGuiIntegration::new_frame()
 {
     if (!initialized_)
@@ -535,15 +557,139 @@ void ImGuiIntegration::new_frame()
     #elif defined(SPECTRA_USE_SDL3)
     ImGui_ImplSDL3_NewFrame();
     #endif
-    // Follow the app UI scale (Settings -> Appearance) in every ImGui context:
-    // a change made in another window re-styles this one before its frame.
-    if (theme_mgr_ && ImGui::GetStyle().FontScaleMain != theme_mgr_->ui_scale())
-        theme_mgr_->apply_to_imgui();
+    restyle_if_theme_changed();
     ImGui::NewFrame();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
     update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+}
+
+// Double-click on a drawn axes title / axis label edits it where it is.
+void ImGuiIntegration::draw_plot_label_edit(Figure& figure)
+{
+    auto find_axes = [&](const Axes* target) -> Axes*
+    {
+        for (auto& ax : figure.axes_mut())
+        {
+            if (ax.get() == target)
+                return ax.get();
+            if (ax && ax->twin() == target)
+                return ax->twin();
+        }
+        return nullptr;
+    };
+    PlotLabelEdit& edit = plot_label_edit_;
+
+    if (!edit.axes && canvas_visible_ && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+        && !ImGui::IsAnyItemActive() && !ImGui::IsAnyItemHovered()
+        && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow)
+        && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        for (const auto& region : plot_label_regions_)
+        {
+            const Rect& r = region.rect;
+            if (mouse.x < r.x || mouse.x >= r.x + r.w || mouse.y < r.y || mouse.y >= r.y + r.h)
+                continue;
+            Axes* ax = find_axes(region.axes);
+            if (!ax)
+                continue;
+            edit.axes  = ax;
+            edit.kind  = region.kind;
+            edit.rect  = r;
+            edit.focus = true;
+            edit.text  = region.kind == PlotLabelKind::Title    ? ax->get_title()
+                         : region.kind == PlotLabelKind::XLabel ? ax->get_xlabel()
+                                                                : ax->get_ylabel();
+            break;
+        }
+    }
+    if (!edit.axes)
+        return;
+    // The axes may be gone (figure switched, axes removed) while editing.
+    if (find_axes(edit.axes) != edit.axes)
+    {
+        edit = {};
+        return;
+    }
+
+    // A text box centred on the label (the Y label is vertical: the box sits
+    // on its centre, horizontal, kept inside the window).
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float  scale   = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float  text_w  = ImGui::CalcTextSize(edit.text.c_str()).x;
+    const float  box_w   = std::clamp(text_w + 48.0f * scale, 180.0f * scale, 480.0f * scale);
+    const float  box_h   = ImGui::GetFrameHeight();
+    float        x       = edit.rect.x + edit.rect.w * 0.5f - box_w * 0.5f;
+    float        y       = edit.rect.y + edit.rect.h * 0.5f - box_h * 0.5f;
+    x                    = std::clamp(x, 4.0f, std::max(4.0f, display.x - box_w - 4.0f));
+    y                    = std::clamp(y, 4.0f, std::max(4.0f, display.y - box_h - 4.0f));
+
+    ImGui::SetNextWindowPos(ImVec2(x, y));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+                                   | ImGuiWindowFlags_NoSavedSettings
+                                   | ImGuiWindowFlags_AlwaysAutoResize;
+    bool commit = false;
+    bool cancel = false;
+    if (ImGui::Begin("##plot_label_edit", nullptr, flags))
+    {
+        char buf[512];
+        std::snprintf(buf, sizeof(buf), "%s", edit.text.c_str());
+        ImGui::SetNextItemWidth(box_w);
+        if (edit.focus)
+            ImGui::SetKeyboardFocusHere();
+        const bool entered = ImGui::InputText(
+            "##label",
+            buf,
+            sizeof(buf),
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        edit.text = buf;
+        if (entered)
+            commit = true;
+        else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            cancel = true;
+        else if (!edit.focus && !ImGui::IsItemActive())
+            commit = true;   // clicked elsewhere: keep the text, like a spreadsheet cell
+        edit.focus = false;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+
+    if (commit)
+    {
+        Axes&                    ax     = *edit.axes;
+        const ui::AxesPropsState before = ui::capture_axes_props(ax);
+        if (edit.kind == PlotLabelKind::Title)
+            ax.title(edit.text);
+        else if (edit.kind == PlotLabelKind::XLabel)
+            ax.xlabel(edit.text);
+        else
+            ax.ylabel(edit.text);
+        ui::push_axes_props_undo(undo_manager_, ax, before, ui::capture_axes_props(ax));
+    }
+    if (commit || cancel)
+        edit = {};
+}
+
+// Every theme change goes through ThemeManager (set_theme, transitions, glass,
+// UI scale), which bumps theme_version().  ThemeManager can only style the
+// ImGui context that is current at that moment, so each window re-applies the
+// style before its own frame when the version or the UI scale moved: a theme
+// chosen in another window, by undo, by a file or by automation never leaves
+// this window with the old widget colours (dark text on a dark panel).
+void ImGuiIntegration::restyle_if_theme_changed()
+{
+    if (!theme_mgr_)
+        return;
+    const uint32_t version = theme_mgr_->theme_version();
+    if (version == applied_theme_version_
+        && ImGui::GetStyle().FontScaleMain == theme_mgr_->ui_scale())
+        return;
+    theme_mgr_->apply_to_imgui();
+    applied_theme_version_ = version;
 }
 
 void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
@@ -569,10 +715,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     io.DisplayFramebufferScale = ImVec2(input.dpi_scale, input.dpi_scale);
 
     ImGui_ImplVulkan_NewFrame();
-    // Follow the app UI scale (Settings -> Appearance) in every ImGui context:
-    // a change made in another window re-styles this one before its frame.
-    if (theme_mgr_ && ImGui::GetStyle().FontScaleMain != theme_mgr_->ui_scale())
-        theme_mgr_->apply_to_imgui();
+    restyle_if_theme_changed();
     ImGui::NewFrame();
 
     // Update layout with current display size and delta time
@@ -828,6 +971,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (show_curve_editor_ && curve_editor_)
             draw_curve_editor_panel();
     }
+
+    draw_plot_label_edit(figure);
 
     // Full text of an ellipsized plot title / axis label under the cursor.
     if (!deferred_tooltip_ && canvas_visible_ && !ImGui::IsAnyItemActive()
@@ -2383,6 +2528,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
     if (!initialized_)
         return false;
 
+    // A modal (Settings, export, confirm prompts) owns all pointer input, also
+    // over its dimmed surroundings: no wheel zoom or pan of the plot behind it.
+    if (ImGui::GetTopMostPopupModal() != nullptr)
+        return true;
+
     bool wants_capture      = ImGui::GetIO().WantCaptureMouse;
     bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     bool any_item_hovered   = ImGui::IsAnyItemHovered();
@@ -2413,6 +2563,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
 
     return wants_capture && (any_window_hovered || any_item_hovered);
 }
+bool ImGuiIntegration::modal_open() const
+{
+    return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;
+}
+
 bool ImGuiIntegration::wants_capture_keyboard() const
 {
     return initialized_ && ImGui::GetIO().WantCaptureKeyboard;

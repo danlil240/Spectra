@@ -3,6 +3,7 @@
 #include "core/axis_scale.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -312,6 +313,33 @@ bool sqrt_tick_values(double               lo,
 
 }   // namespace
 
+namespace
+{
+std::atomic<int>  g_tick_number_format{0};
+std::atomic<char> g_tick_decimal_separator{'.'};
+
+void use_decimal_separator(std::string& text)
+{
+    const char sep = g_tick_decimal_separator.load(std::memory_order_relaxed);
+    if (sep != '.')
+        std::replace(text.begin(), text.end(), '.', sep);
+}
+}   // namespace
+
+void set_tick_label_style(TickLabelStyle style)
+{
+    const int f = static_cast<int>(style.format);
+    g_tick_number_format.store(f >= 0 && f <= 2 ? f : 0, std::memory_order_relaxed);
+    g_tick_decimal_separator.store(style.decimal_separator == ',' ? ',' : '.',
+                                   std::memory_order_relaxed);
+}
+
+TickLabelStyle tick_label_style()
+{
+    return {static_cast<TickNumberFormat>(g_tick_number_format.load(std::memory_order_relaxed)),
+            g_tick_decimal_separator.load(std::memory_order_relaxed)};
+}
+
 TickFormat choose_tick_format(const std::vector<double>& positions,
                               double                     step,
                               double                     lo,
@@ -321,10 +349,12 @@ TickFormat choose_tick_format(const std::vector<double>& positions,
     if (positions.empty() || !(step > 0.0) || !std::isfinite(step))
         return fmt;
 
+    const TickNumberFormat number_format = tick_label_style().format;
+
     const double span     = std::max(hi - lo, step);
     const double abs_max  = std::max(std::abs(lo), std::abs(hi));
     const bool   one_side = (lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0);
-    if (one_side && abs_max >= OFFSET_MIN_RATIO * span)
+    if (number_format == TickNumberFormat::Auto && one_side && abs_max >= OFFSET_MIN_RATIO * span)
     {
         // Round the centre to the decade above the span so the labels count
         // from a short, round offset (1e7 ± 3 -> -3..3 with "+10⁷").
@@ -338,7 +368,9 @@ TickFormat choose_tick_format(const std::vector<double>& positions,
     if (mag > 0.0 && std::isfinite(mag))
     {
         const int e = static_cast<int>(std::floor(std::log10(mag) + 1e-9));
-        if (e >= SCI_MAX_EXP || e <= SCI_MIN_EXP)
+        if (number_format == TickNumberFormat::Scientific)
+            fmt.exponent = e;
+        else if (number_format == TickNumberFormat::Auto && (e >= SCI_MAX_EXP || e <= SCI_MIN_EXP))
             fmt.exponent = e;
     }
 
@@ -360,7 +392,9 @@ std::string format_tick_label(double value, const TickFormat& fmt)
     // Values that round to zero print as "0", never "-0" / "-0.0".
     if (std::abs(x) < 0.5 * pow10i(-fmt.decimals))
         x = 0.0;
-    return std::format("{:.{}f}", x, fmt.decimals);
+    std::string text = std::format("{:.{}f}", x, fmt.decimals);
+    use_decimal_separator(text);
+    return text;
 }
 
 std::string format_tick_offset(const TickFormat& fmt)
@@ -373,7 +407,9 @@ std::string format_tick_offset(const TickFormat& fmt)
         if (!out.empty())
             out += ' ';
         out += fmt.offset > 0.0 ? '+' : '-';
-        out += compact_number(std::abs(fmt.offset));
+        std::string number = compact_number(std::abs(fmt.offset));
+        use_decimal_separator(number);
+        out += number;
     }
     return out;
 }

@@ -9,7 +9,7 @@
 #include "theme.hpp"
 
 struct ImVec4;   // Forward declaration for ImGui
-struct ImFont;   // Forward declarations for ImGui
+struct ImFont;   // Forward declaration for ImGui
 struct ImFontAtlas;
 
 namespace spectra::ui
@@ -186,7 +186,7 @@ class IconFont
    public:
     static IconFont& instance();
 
-    // Bind the icon fonts of the current ImGui context (call after its fonts load)
+    // Initialize the icon font; call when each ImGui context is set up
     bool initialize();
     bool is_initialized() const { return initialized_; }
 
@@ -212,15 +212,16 @@ class IconFont
    private:
     IconFont() = default;
 
-    // Points the size slots at the current ImGui context's fonts.
-    void bind_fonts() const;
+    // Looks the icon fonts up in the current ImGui context's atlas.
+    void resolve_fonts() const;
 
-    bool                 initialized_ = false;
-    mutable ImFontAtlas* bound_atlas_ = nullptr;
-    mutable ImFont*      font_16_     = nullptr;
-    mutable ImFont*      font_20_     = nullptr;
-    mutable ImFont*      font_24_     = nullptr;
-    mutable ImFont*      font_32_     = nullptr;
+    bool initialized_ = false;
+    // Cache for the atlas of the ImGui context that was current last.
+    mutable ImFontAtlas* atlas_   = nullptr;
+    mutable ImFont*      font_16_ = nullptr;
+    mutable ImFont*      font_20_ = nullptr;
+    mutable ImFont*      font_24_ = nullptr;
+    mutable ImFont*      font_32_ = nullptr;
 
     // Icon to Unicode codepoint mapping
     std::unordered_map<Icon, uint32_t> icon_map_;

@@ -7,6 +7,8 @@
 // startup default stays a Settings decision.  "view.cvd.<type>" commands set
 // the colour vision deficiency preview (a view-only setting, not undoable).
 
+#include <cmath>
+#include <iterator>
 #include "command_context.hpp"
 #include "command_descriptor.hpp"
 
@@ -130,6 +132,58 @@ std::vector<CommandDescriptor> make_theme_commands(CommandContext& ctx)
                                 [old_palette, tm_ptr]() { tm_ptr->set_data_palette(old_palette); },
                                 [id, tm_ptr]() { tm_ptr->set_data_palette(id); }});
                         }});
+    }
+
+    // UI scale steps (the Settings -> Appearance list); saved like a choice there.
+    {
+        auto step_scale = [tm_ptr, ui_ptr](int direction)
+        {
+            static constexpr int k_scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
+            const int            cur = static_cast<int>(std::lround(tm_ptr->ui_scale() * 100.0f));
+            int                  pct = 100;
+            if (direction > 0)
+            {
+                pct = k_scales[std::size(k_scales) - 1];
+                for (int v : k_scales)
+                    if (v > cur)
+                    {
+                        pct = v;
+                        break;
+                    }
+            }
+            else if (direction < 0)
+            {
+                pct = k_scales[0];
+                for (int v : k_scales)
+                    if (v < cur)
+                        pct = v;
+            }
+            tm_ptr->set_ui_scale(static_cast<float>(pct) / 100.0f);
+            if (ui_ptr->settings_store)
+            {
+                ui_ptr->settings_store->data_mut().ui_scale = tm_ptr->ui_scale();
+                ui_ptr->settings_store->notify_change();
+            }
+            ui_ptr->toasts.info_replacing("ui_scale", "UI scale " + std::to_string(pct) + "%");
+        };
+        cmds.push_back({"view.ui_scale_increase",
+                        "Increase UI Scale",
+                        "Ctrl+=",
+                        "View",
+                        static_cast<uint16_t>(ui::Icon::ZoomIn),
+                        [step_scale]() { step_scale(+1); }});
+        cmds.push_back({"view.ui_scale_decrease",
+                        "Decrease UI Scale",
+                        "Ctrl+-",
+                        "View",
+                        static_cast<uint16_t>(ui::Icon::ZoomIn),
+                        [step_scale]() { step_scale(-1); }});
+        cmds.push_back({"view.ui_scale_reset",
+                        "Reset UI Scale (100%)",
+                        "Ctrl+0",
+                        "View",
+                        static_cast<uint16_t>(ui::Icon::ZoomIn),
+                        [step_scale]() { step_scale(0); }});
     }
 
     // Colour vision deficiency preview (view only; never exported).

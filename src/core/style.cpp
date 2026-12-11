@@ -55,6 +55,7 @@ StyleSheet make_talk()
     s.label_size       = 20.0f;
     s.title_size       = 24.0f;
     s.legend_font_size = 18.0f;
+    s.tick_size        = 17.0f;   // readable from the back of the room
     s.line_width       = 3.5f;
     s.marker_size      = 9.0f;
     return s;
@@ -138,6 +139,7 @@ void AxesBase::apply_style(const StyleSheet& style)
     axis_style_.grid_width  = style.grid_width;
     axis_style_.label_size  = style.label_size;
     axis_style_.title_size  = style.title_size;
+    axis_style_.tick_size   = style.tick_size;
 
     // Series that still carry the previous default follow the new one; a
     // width / size the user set explicitly is kept.

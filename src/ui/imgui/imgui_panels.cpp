@@ -505,7 +505,8 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             {
                 float right_edge = bounds.x + bounds.w;
                 float new_width  = right_edge - ImGui::GetIO().MousePos.x;
-                layout_manager_->set_inspector_width(new_width);
+                // The saved width is unscaled; the drawn width follows the UI scale.
+                layout_manager_->set_inspector_width(new_width / layout_manager_->ui_scale());
             }
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {

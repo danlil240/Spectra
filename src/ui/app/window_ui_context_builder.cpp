@@ -317,6 +317,21 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);
         ui->imgui_ui->set_toast_queue(&ui->toasts);
+        // Right-click on a line: Colour / Width / Style... for that series.
+        ui->imgui_ui->set_series_context_menu();
+        if (options.registry)
+        {
+            FigureRegistry* registry = options.registry;
+            ui->imgui_ui->set_live_figures(
+                [registry]()
+                {
+                    std::vector<Figure*> figures;
+                    for (auto id : registry->all_ids())
+                        if (Figure* f = registry->get(id))
+                            figures.push_back(f);
+                    return figures;
+                });
+        }
         ui->layout_session.set_figure_registry(options.registry);
         ui->layout_session.topic_names_fn = [ui_raw = ui.get()]()
         { return ui_raw->topics_panel.topic_names(); };
@@ -621,6 +636,24 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
         ui->imgui_ui->set_csv_export_dialog(&ui->csv_export_dialog);
+    }
+    if (ui->settings_store)
+        ui::settings::apply_tick_label_settings(ui->settings_store->data().plot);
+    if (ui->settings_store && ui->fig_mgr)
+    {
+        ui->fig_mgr->set_new_figure_hook(
+            [store = ui->settings_store](Figure& fig)
+            { ui::settings::apply_plot_defaults(fig, store->data().plot); });
+    }
+    // Settings -> UI Defaults: which panels a new window starts with.
+    if (ui->settings_store && ui->imgui_ui)
+    {
+        const auto& d = ui->settings_store->data();
+        ui->imgui_ui->set_nav_rail_visible(d.nav_rail_visible);
+        // The app shell mirrors these into its panel registry every frame
+        // (sync_panel_state_from_imgui); its panels do not exist yet here.
+        ui->imgui_ui->set_startup_inspector_visible(d.inspector_visible);
+        ui->imgui_ui->set_timeline_visible(d.timeline_visible);
     }
 #endif
 

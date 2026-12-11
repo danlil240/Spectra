@@ -52,6 +52,18 @@ class LayoutManager
     void set_left_panel_visible(bool visible);
     void set_left_panel_width(float width);   // clamped to LEFT_PANEL_MIN/MAX_WIDTH
 
+    // UI scale (Settings -> Appearance, 1.0 = 100%).  The chrome that holds
+    // text scales with it: nav rail width and cells, command / tab / status bar
+    // heights and the inspector's drawn width.  Saved widths (inspector_width()) stay unscaled.
+    void  set_ui_scale(float scale);
+    float ui_scale() const { return ui_scale_; }
+    float status_bar_height() const { return STATUS_BAR_HEIGHT * ui_scale_; }
+    float command_bar_height() const { return COMMAND_BAR_HEIGHT * ui_scale_; }
+    float tab_bar_height() const { return TAB_BAR_HEIGHT * ui_scale_; }
+    // Cell scale for a rail of this many buttons / separators: the UI scale,
+    // reduced when the rail is too short to fit them at full size.
+    float nav_rail_cell_scale(int button_count, int separator_count) const;
+
     // Canvas rect override — allows adapter shells (e.g. spectra-ros) to
     // specify the exact canvas region instead of computing it from chrome zones.
     void set_canvas_override(Rect r)
@@ -196,6 +208,8 @@ class LayoutManager
     bool  left_panel_visible_       = false;
     float left_panel_width_         = LEFT_PANEL_DEFAULT_WIDTH;
     float left_fit_width_           = 0.0f;   // drawn width (0 when hidden / no room)
+
+    float ui_scale_ = 1.0f;
 
     // Animated state (smoothly interpolated toward targets)
     float inspector_anim_width_ = 0.0f;   // 0 when hidden

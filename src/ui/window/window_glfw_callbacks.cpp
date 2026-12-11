@@ -505,7 +505,15 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     constexpr int GLFW_MOD_CTRL_   = 0x0002;
     constexpr int GLFW_KEY_DELETE_ = 261;
     constexpr int GLFW_KEY_ESC_    = 256;
-    bool          is_app_shortcut  = false;
+    // A modal dialog (Settings, export, confirm prompts) owns the keyboard:
+    // no shortcut may act on the plot behind it.
+    if (imgui_ui && imgui_ui->modal_open())
+    {
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
+        return;
+    }
+    bool is_app_shortcut = false;
     if (action == GLFW_PRESS_VAL_)
     {
         if (want_text_input)

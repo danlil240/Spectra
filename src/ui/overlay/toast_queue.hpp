@@ -30,10 +30,13 @@ struct Toast
     uint64_t    id   = 0;
     ToastKind   kind = ToastKind::Info;
     std::string title;
-    std::string detail;             // optional second line (path, reason)
-    float       age      = 0.0f;    // seconds shown
-    float       lifetime = 0.0f;    // seconds; 0 = until dismissed
-    bool        paused   = false;   // true while hovered so toast doesn't vanish mid-read
+    std::string detail;            // optional second line (path, reason)
+    float       age      = 0.0f;   // seconds shown
+    float       lifetime = 0.0f;   // seconds; 0 = until dismissed
+    // Non-empty: a later toast with the same key replaces this one in place
+    // ("UI scale 110%" then "UI scale 125%" is one toast, not a stack).
+    std::string replace_key;
+    bool        paused = false;   // true while hovered so toast doesn't vanish mid-read
     // Optional action button ("Show", "Undo"); runs then dismisses the toast.
     std::string           action_label;
     std::function<void()> action;
@@ -62,6 +65,11 @@ class ToastQueue
     {
         return push(ToastKind::Error, std::move(title), std::move(detail));
     }
+
+    // Info toast for a value the user steps through (UI scale, zoom level):
+    // replaces the toast pushed earlier with the same @p key, keeping its
+    // place in the stack and restarting its countdown without a new fade-in.
+    uint64_t info_replacing(const std::string& key, std::string title, std::string detail = {});
 
     // Changes how long toast @p id stays (0 = until dismissed).  False if it is gone.
     bool set_lifetime(uint64_t id, float seconds);

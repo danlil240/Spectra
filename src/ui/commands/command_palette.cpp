@@ -105,6 +105,18 @@ void CommandPalette::update_search()
     else
     {
         results_ = registry_->search(query, 50);
+        // One header per category: categories in the order of their best
+        // result, results inside a category by score.
+        std::vector<std::string_view> order;
+        for (const auto& r : results_)
+            if (std::find(order.begin(), order.end(), group_label(r)) == order.end())
+                order.push_back(group_label(r));
+        auto rank = [&order](const CommandSearchResult& r)
+        { return std::find(order.begin(), order.end(), group_label(r)) - order.begin(); };
+        std::stable_sort(results_.begin(),
+                         results_.end(),
+                         [&rank](const CommandSearchResult& a, const CommandSearchResult& b)
+                         { return rank(a) < rank(b); });
     }
 
     // Clamp selected index

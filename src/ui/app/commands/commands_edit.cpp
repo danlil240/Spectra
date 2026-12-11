@@ -9,6 +9,8 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <string>
+
 namespace spectra
 {
 
@@ -19,15 +21,33 @@ std::vector<CommandDescriptor> make_edit_commands(CommandContext& ctx)
 #ifdef SPECTRA_USE_IMGUI
     auto& undo_mgr = ctx.ui_ctx.undo_mgr;
 
-    cmds.push_back(
-        {"edit.undo", "Undo", "Ctrl+Z", "Edit", static_cast<uint16_t>(ui::Icon::Undo), [&]() {
-             undo_mgr.undo();
-         }});
+    // The toast names what changed: an undone edit may be in a collapsed
+    // inspector section or off screen.
+    auto& toasts = ctx.ui_ctx.toasts;
 
-    cmds.push_back(
-        {"edit.redo", "Redo", "Ctrl+Y", "Edit", static_cast<uint16_t>(ui::Icon::Redo), [&]() {
-             undo_mgr.redo();
-         }});
+    cmds.push_back({"edit.undo",
+                    "Undo",
+                    "Ctrl+Z",
+                    "Edit",
+                    static_cast<uint16_t>(ui::Icon::Undo),
+                    [&]()
+                    {
+                        const std::string what = undo_mgr.undo_description();
+                        if (undo_mgr.undo() && !what.empty())
+                            toasts.info("Undid: " + what);
+                    }});
+
+    cmds.push_back({"edit.redo",
+                    "Redo",
+                    "Ctrl+Y",
+                    "Edit",
+                    static_cast<uint16_t>(ui::Icon::Redo),
+                    [&]()
+                    {
+                        const std::string what = undo_mgr.redo_description();
+                        if (undo_mgr.redo() && !what.empty())
+                            toasts.info("Redid: " + what);
+                    }});
 #else
     (void)ctx;
 #endif

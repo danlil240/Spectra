@@ -334,8 +334,8 @@ TEST_F(PaletteVisibilityTest, TableauOliveAndCyanReadableOnWhite)
     const DataPalette& src = tm_.current_data_palette();
     ASSERT_EQ(src.colors.size(), spectra::palette::light_cycle_size);
 
-    constexpr size_t OLIVE = 8;
-    constexpr size_t CYAN  = 9;
+    constexpr size_t OLIVE = 6;
+    constexpr size_t CYAN  = 4;
     const UiColor    white(1.0f, 1.0f, 1.0f);
     EXPECT_LT(contrast(src.colors[OLIVE], white), 3.0);   // weak as authored
     EXPECT_LT(contrast(src.colors[CYAN], white), 3.0);

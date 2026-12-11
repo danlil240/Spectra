@@ -9,6 +9,8 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_shapes3d.hpp>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "daemon/figure_model.hpp"
@@ -266,6 +268,46 @@ TEST_F(ThemePaletteTest, DefaultPaletteFollowsTheme)
     const auto& light = tm_.current_data_palette();
     ASSERT_EQ(light.colors.size(), spectra::palette::light_cycle_size);
     EXPECT_TRUE(same_rgb(spectra::palette::light_cycle[0], light.colors[0]));
+}
+
+// Switching Night <-> Light keeps every auto-coloured series in its hue family
+// (the 4th series is lime on dark and green on light, not red).
+TEST(DefaultCycles, LightAndDarkSlotsShareTheHueFamily)
+{
+    auto hue_deg = [](const spectra::Color& c)
+    {
+        const float mx = std::max({c.r, c.g, c.b});
+        const float mn = std::min({c.r, c.g, c.b});
+        const float d  = mx - mn;
+        if (d < 0.08f)
+            return -1.0f;   // gray: no hue
+        float h = 0.0f;
+        if (mx == c.r)
+            h = std::fmod((c.g - c.b) / d, 6.0f);
+        else if (mx == c.g)
+            h = (c.b - c.r) / d + 2.0f;
+        else
+            h = (c.r - c.g) / d + 4.0f;
+        h *= 60.0f;
+        return h < 0.0f ? h + 360.0f : h;
+    };
+    ASSERT_EQ(spectra::palette::default_cycle_size, spectra::palette::light_cycle_size);
+    for (size_t i = 0; i < spectra::palette::default_cycle_size; ++i)
+    {
+        if (i == 7)
+            continue;   // emerald / brown: Tableau 10 has no second green
+        const float dark  = hue_deg(spectra::palette::default_cycle[i]);
+        const float light = hue_deg(spectra::palette::light_cycle[i]);
+        if (dark < 0.0f || light < 0.0f)
+        {
+            EXPECT_EQ(dark < 0.0f, light < 0.0f) << "slot " << i << ": gray on one theme only";
+            continue;
+        }
+        float diff = std::fabs(dark - light);
+        diff       = std::min(diff, 360.0f - diff);
+        EXPECT_LE(diff, 45.0f) << "slot " << i << " changes hue family: " << dark << " vs "
+                               << light;
+    }
 }
 
 TEST_F(ThemePaletteTest, LightDefaultPaletteIsReadableOnLightCanvas)

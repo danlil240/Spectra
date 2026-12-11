@@ -483,3 +483,50 @@ TEST(TickFormatting, LabelsMatchPositionsWithoutOffset)
         EXPECT_DOUBLE_EQ(std::stod(t.labels[i]), t.positions[i]);
     }
 }
+
+// Settings -> Plot Defaults: tick number format and decimal separator.
+TEST(TickLabelStyle, FormatAndDecimalSeparator)
+{
+    using namespace spectra;
+    struct Restore
+    {
+        ~Restore() { set_tick_label_style({}); }
+    } restore;
+
+    const std::vector<double> small{0.0, 0.5, 1.0, 1.5};
+    const std::vector<double> big{0.0, 2.0e6, 4.0e6};
+    const std::vector<double> narrow{1.0e7 - 2.0, 1.0e7, 1.0e7 + 2.0};
+
+    // Auto: plain small values, shared exponent for big ones, offset for narrow.
+    TickFormat f = choose_tick_format(small, 0.5, 0.0, 1.5);
+    EXPECT_EQ(format_tick_label(1.5, f), "1.5");
+    EXPECT_NE(choose_tick_format(big, 2.0e6, 0.0, 4.0e6).exponent, 0);
+    EXPECT_NE(choose_tick_format(narrow, 2.0, 1.0e7 - 2.0, 1.0e7 + 2.0).offset, 0.0);
+
+    // Comma separator.
+    set_tick_label_style({TickNumberFormat::Auto, ','});
+    EXPECT_EQ(format_tick_label(1.5, f), "1,5");
+    EXPECT_EQ(format_tick_label(-0.5, f), "-0,5");
+
+    // Plain: full values, no exponent, no offset.
+    set_tick_label_style({TickNumberFormat::Plain, '.'});
+    f = choose_tick_format(big, 2.0e6, 0.0, 4.0e6);
+    EXPECT_EQ(f.exponent, 0);
+    EXPECT_EQ(format_tick_label(4.0e6, f), "4000000");
+    f = choose_tick_format(narrow, 2.0, 1.0e7 - 2.0, 1.0e7 + 2.0);
+    EXPECT_EQ(f.offset, 0.0);
+    EXPECT_EQ(f.exponent, 0);
+    EXPECT_EQ(format_tick_label(1.0e7 + 2.0, f), "10000002");
+
+    // Scientific: always a shared exponent (none needed within 1..10).
+    set_tick_label_style({TickNumberFormat::Scientific, '.'});
+    const std::vector<double> hundreds{0.0, 200.0, 400.0};
+    f = choose_tick_format(hundreds, 200.0, 0.0, 400.0);
+    EXPECT_EQ(f.exponent, 2);
+    EXPECT_EQ(format_tick_label(400.0, f), "4");
+    EXPECT_EQ(choose_tick_format(small, 0.5, 0.0, 1.5).exponent, 0);
+
+    // Anything but ',' is a point; unknown formats fall back to Auto.
+    set_tick_label_style({static_cast<TickNumberFormat>(7), ';'});
+    EXPECT_EQ(tick_label_style(), TickLabelStyle{});
+}

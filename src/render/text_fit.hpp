@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
 
 #include "core/label_layout.hpp"
@@ -26,6 +27,21 @@ struct TruncatedTextRegion
 {
     Rect        rect;
     std::string full_text;
+};
+
+// Screen-space rectangle of a drawn 2D axes title or axis label.  The UI uses
+// it to edit the text in place on double-click.
+enum class PlotLabelKind
+{
+    Title,
+    XLabel,
+    YLabel,
+};
+struct PlotLabelRegion
+{
+    Rect          rect;
+    const Axes*   axes = nullptr;
+    PlotLabelKind kind = PlotLabelKind::Title;
 };
 
 // Measures the rendered width (pixels) of text at a given font size.

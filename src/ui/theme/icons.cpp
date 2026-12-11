@@ -48,24 +48,32 @@ bool IconFont::initialize()
     if (!initialized_)
         build_icon_map();
     initialized_ = true;
-    // Called once per ImGui context (each window, each App in one process):
-    // always rebind, the previous context's fonts may be gone.
-    bind_fonts();
+
+    // Fonts belong to one ImGui font atlas.  Every window (and every App in a
+    // process that creates several, one after another) has its own, so the
+    // fonts are looked up again for the context that is current now: pointers
+    // kept from a destroyed atlas crashed the first PushFont().
+    resolve_fonts();
     return true;
 }
 
-void IconFont::bind_fonts() const
+void IconFont::resolve_fonts() const
 {
+    atlas_   = nullptr;
+    font_16_ = font_20_ = font_24_ = font_32_ = nullptr;
+    if (!ImGui::GetCurrentContext())
+        return;
+
     // The icon font glyphs are merged into every ImGui font by load_fonts()
     // in imgui_integration.cpp. We just grab the current font (which has icons).
-    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-    bound_atlas_       = atlas;
-    font_16_           = ImGui::GetFont();
-    font_20_           = font_16_;
-    font_24_           = font_16_;
-    font_32_           = font_16_;
+    font_16_ = ImGui::GetFont();
+    font_20_ = ImGui::GetFont();
+    font_24_ = ImGui::GetFont();
+    font_32_ = ImGui::GetFont();
 
     // Try to find size-specific fonts from the atlas
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    atlas_             = atlas;
     if (atlas)
     {
         for (ImFont* font : atlas->Fonts)
@@ -98,10 +106,10 @@ ImFont* IconFont::get_font(float size) const
 {
     if (!initialized_)
         return nullptr;
-    // The fonts belong to one ImGui context's atlas; a window with its own
-    // context must not be handed another context's (possibly freed) fonts.
-    if (ImGui::GetCurrentContext() && ImGui::GetIO().Fonts != bound_atlas_)
-        bind_fonts();
+
+    // Another window's context is current: use its atlas, not the cached one.
+    if (ImGui::GetCurrentContext() && ImGui::GetIO().Fonts != atlas_)
+        resolve_fonts();
 
     if (size <= 16.0f)
         return font_16_;

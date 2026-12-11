@@ -486,6 +486,13 @@ bool color_field(const char* label, spectra::Color& color)
     {
         float col[4] = {color.r, color.g, color.b, color.a};
 
+        // Enter accepts and closes (Esc closes through app.cancel); while the
+        // hex / RGB field is being typed in, Enter belongs to that field.
+        if (!ImGui::IsAnyItemActive()
+            && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+            ImGui::CloseCurrentPopup();
+
         // Hue wheel color picker with alpha bar
         if (ImGui::ColorPicker4("##picker",
                                 col,
@@ -559,6 +566,8 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     // Side-by-side label-value layout: label column | remaining width input
     field_label(label);
 
+    const float frame_padding_y = ImGui::GetStyle().FramePadding.y;
+
     // Slider visual: 4px track height via reduced frame padding, pill-shaped thumb
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
     ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
@@ -579,9 +588,27 @@ bool slider_field(const char* label, float& value, float min, float max, const c
                           ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
     ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,
                           ImVec4(c.accent_hover.r, c.accent_hover.g, c.accent_hover.b, 1.0f));
-    ImGui::PushItemWidth(-1);
+    // Track and value box are one item for the caller (item rect, hover,
+    // active state of the whole field).
+    ImGui::BeginGroup();
+    // Track on the left, editable value box on the right.  The track is
+    // thinner than a normal frame, so it is centred on the row to share the
+    // label's and the box's baseline.
+    const float scale     = ImGui::GetFontSize() / 16.0f;
+    const float box_w     = 68.0f * scale;
+    const float gap       = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float avail_w   = ImGui::GetContentRegionAvail().x;
+    const bool  with_box  = avail_w > box_w * 2.0f;
+    const float track_w   = with_box ? avail_w - box_w - gap : avail_w;
+    const float row_y     = ImGui::GetCursorPosY();
+    const float row_x_end = ImGui::GetCursorPosX() + track_w + gap;
+    const float slider_h  = ImGui::GetFontSize() + 2.0f * 2.0f;
+    const float full_h    = ImGui::GetFontSize() + 2.0f * frame_padding_y;
+    ImGui::SetCursorPosY(row_y + std::max(0.0f, (full_h - slider_h) * 0.5f));
+    ImGui::PushItemWidth(track_w);
 
-    bool changed = ImGui::SliderFloat("##slider", &value, min, max, fmt);
+    // The value is shown in the box, not over the 4 px track.
+    bool changed = ImGui::SliderFloat("##slider", &value, min, max, with_box ? "" : fmt);
 
     update_widget_hover(wid, ImGui::IsItemHovered());
 
@@ -642,6 +669,34 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     ImGui::PopItemWidth();
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(4);
+
+    if (with_box)
+    {
+        ImGui::SetCursorPos(ImVec2(row_x_end, row_y));
+        ImGui::SetNextItemWidth(box_w);
+        float typed = value;
+        if (ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt)
+            && ImGui::IsItemDeactivatedAfterEdit() == false)
+        {
+            // Applied while typing only when in range; the final value is
+            // clamped when the box loses focus (below).
+            if (typed >= min && typed <= max)
+            {
+                value   = typed;
+                changed = true;
+            }
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit())
+        {
+            const float clamped = std::clamp(typed, min, max);
+            if (clamped != value)
+            {
+                value   = clamped;
+                changed = true;
+            }
+        }
+    }
+    ImGui::EndGroup();
     ImGui::PopID();
     return changed;
 }
@@ -716,6 +771,50 @@ bool drag_field2(const char* label, float& v0, float& v1, float speed, const cha
     ImGui::PopStyleVar();
     ImGui::PopID();
     return changed;
+}
+
+// ─── Range Field ────────────────────────────────────────────────────────────
+
+bool range_field(const char* label, double& v0, double& v1, bool* active)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+    field_label(label);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleColor(
+        ImGuiCol_FrameBg,
+        ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
+
+    const float gap        = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float box_w      = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    double      v[2]       = {v0, v1};
+    bool        edited[2]  = {false, false};
+    bool        any_active = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (i == 1)
+            ImGui::SameLine(0.0f, gap);
+        ImGui::SetNextItemWidth(box_w);
+        edited[i] = ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, "%.6g");
+        any_active |= ImGui::IsItemActive();
+        draw_focus_ring_if_needed();
+    }
+
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    if (active)
+        *active = any_active;
+    // Half-typed numbers pass through invalid ranges ("1" on the way to
+    // "100"): only a proper range is reported.
+    if ((edited[0] || edited[1]) && std::isfinite(v[0]) && std::isfinite(v[1]) && v[0] < v[1])
+    {
+        v0 = v[0];
+        v1 = v[1];
+        return true;
+    }
+    return false;
 }
 
 bool drag_field2(const char* label, double& v0, double& v1, float speed, const char* fmt)

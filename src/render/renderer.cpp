@@ -684,6 +684,7 @@ void Renderer::begin_render_pass()
 
     text_renderer_.begin_frame_recording(backend_.current_flight_frame());
     truncated_text_regions_.clear();
+    plot_label_regions_.clear();
     ++render_pass_serial_;
 
     // The clear is the theme canvas every plot without a background override
@@ -701,6 +702,7 @@ void Renderer::begin_render_pass(const Color& clear_color)
 {
     text_renderer_.begin_frame_recording(backend_.current_flight_frame());
     truncated_text_regions_.clear();
+    plot_label_regions_.clear();
     ++render_pass_serial_;
     backend_.begin_render_pass(clear_color);
     backend_.set_line_width(1.0f);
@@ -1662,11 +1664,13 @@ void Renderer::render_axes(AxesBase&   axes,
                 upload_series_data(*series_ptr, view_cx, view_cy, xscale, yscale);
             }
 
+            // Selection halo under the series, so its own style stays visible.
+            if (!selected_series_.empty() && is_series_selected(series_ptr.get()))
+                render_selection_halo(axes, *series_ptr);
+
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
         }
 
-        // Selection highlight on top of all 2D series
-        render_selection_highlight(axes, viewport);
         line_view_ = LineView{};
     }
 

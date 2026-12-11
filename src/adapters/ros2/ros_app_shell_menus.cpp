@@ -175,6 +175,65 @@ void RosAppShell::sync_recent_bags_menu()
     }
 }
 
+void RosAppShell::sync_recent_sessions_menu()
+{
+    if (!menu_bar_.has_menu("File"))
+        return;
+
+    std::vector<spectra::ui::shell::MenuAction> items;
+    const auto sessions = session_mgr_ ? session_mgr_->load_recent() : std::vector<RecentEntry>{};
+    if (sessions.empty())
+    {
+        items.push_back({.label = "No Recent Sessions", .enabled = []() { return false; }});
+    }
+    else
+    {
+        for (const auto& entry : sessions)
+        {
+            const std::filesystem::path p(entry.path);
+            std::string                 label = p.filename().string();
+            if (label.empty())
+                label = entry.path;
+            const std::string path = entry.path;
+            items.push_back(
+                {.label    = label,
+                 .shortcut = entry.node,
+                 .on_click =
+                     [this, path]()
+                 {
+                     const LoadResult lr = load_session(path);
+                     if (!lr.ok)
+                         set_status("Load failed: " + lr.error, 3.0f, StatusSeverity::Error);
+                     else
+                         sync_recent_sessions_menu();
+                 },
+                 .enabled =
+                     [path]()
+                 {
+                     std::error_code ec;
+                     return std::filesystem::exists(path, ec);
+                 }});
+        }
+        items.push_back({.separator = true});
+        items.push_back({.label    = "Clear Recent Sessions",
+                         .on_click = [this]()
+                         {
+                             if (session_mgr_)
+                                 session_mgr_->clear_recent();
+                             sync_recent_sessions_menu();
+                         }});
+    }
+
+    for (auto& action : menu_bar_.menu("File").items_mut())
+    {
+        if (action.label == "Recent Sessions")
+        {
+            action.submenu = std::move(items);
+            break;
+        }
+    }
+}
+
 void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 {
     auto& file = bar.menu("File");
@@ -195,7 +254,21 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         [this]() { close_bag(); },
         {},
         [this]() { return core_->bag_player() && core_->bag_player()->is_open(); }));
+    file.add_separator();
+    file.add(
+        {.label = "Save Session...", .on_click = [this]() { show_session_save_dialog_ = true; }});
+    file.add(
+        {.label = "Load Session...", .on_click = [this]() { show_session_load_dialog_ = true; }});
+    file.add({.label    = "Import Session...",
+              .on_click = [this]() { show_session_merge_dialog_ = true; }});
+    {
+        spectra::ui::shell::MenuAction recent_sessions;
+        recent_sessions.label   = "Recent Sessions";
+        recent_sessions.cascade = true;
+        file.add(std::move(recent_sessions));
+    }
     sync_recent_bags_menu();
+    sync_recent_sessions_menu();
 
     auto& view = bar.menu("View");
     view.add(make_menu_action(
@@ -525,7 +598,10 @@ void build_default_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Node Graph###NodeGraphPanel", dock_right_bottom);
     ImGui::DockBuilderDockWindow("Topic Echo", dock_bottom);
     ImGui::DockBuilderDockWindow("ROS2 Log", dock_bottom);
-    dock_ros_orphan_windows(root);
+    // Dock remaining optional tool windows into leaf nodes (never into split parent `root`).
+    ImGui::DockBuilderDockWindow("Expression Editor", dock_bottom);
+    ImGui::DockBuilderDockWindow("Parameter Editor", dock_right);
+    ImGui::DockBuilderDockWindow("Service Caller", dock_right);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -534,17 +610,20 @@ void build_debug_ros_dock(unsigned int dockspace_id)
     ImGuiID root = 0;
     begin_ros_dock_layout(dockspace_id, root);
 
-    ImGuiID dock_left  = 0;
-    ImGuiID dock_main  = 0;
-    ImGuiID dock_right = 0;
+    ImGuiID dock_left   = 0;
+    ImGuiID dock_main   = 0;
+    ImGuiID dock_right  = 0;
+    ImGuiID dock_bottom = 0;
     ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.26f, &dock_left, &dock_main);
+    ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Down, 0.35f, &dock_bottom, &dock_main);
     ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.28f, &dock_right, &dock_main);
 
     ImGui::DockBuilderDockWindow("Topic Monitor", dock_left);
     ImGui::DockBuilderDockWindow("Topic Echo", dock_main);
     ImGui::DockBuilderDockWindow("Topic Statistics", dock_right);
-    ImGui::DockBuilderDockWindow("ROS2 Log", dock_right);
-    dock_ros_orphan_windows(root);
+    // Place ROS2 Log in the wide bottom pane so its filter bar and columns never overlap.
+    ImGui::DockBuilderDockWindow("ROS2 Log", dock_bottom);
+    dock_ros_orphan_windows(dock_right);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -563,7 +642,7 @@ void build_monitor_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Plot Area", dock_main);
     ImGui::DockBuilderDockWindow("Topic Statistics", dock_right);
     ImGui::DockBuilderDockWindow("Diagnostics", dock_right);
-    dock_ros_orphan_windows(root);
+    dock_ros_orphan_windows(dock_right);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -582,7 +661,7 @@ void build_bag_review_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Bag Playback", dock_bottom);
     ImGui::DockBuilderDockWindow("Bag Info", dock_left);
     ImGui::DockBuilderDockWindow("Plot Area", dock_main);
-    dock_ros_orphan_windows(root);
+    dock_ros_orphan_windows(dock_bottom);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -602,7 +681,7 @@ void build_rviz_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Topic Monitor", dock_left);
     ImGui::DockBuilderDockWindow("Scene Viewport", dock_main);
     ImGui::DockBuilderDockWindow("Inspector", dock_right);
-    dock_ros_orphan_windows(root);
+    dock_ros_orphan_windows(dock_right);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -613,18 +692,21 @@ void build_rviz_plot_ros_dock(unsigned int dockspace_id)
 
     ImGuiID dock_left  = 0;
     ImGuiID dock_main  = 0;
+    ImGuiID dock_plot  = 0;
     ImGuiID dock_right = 0;
-    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.24f, &dock_left, &dock_main);
-    ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.28f, &dock_right, &dock_main);
+    ImGui::DockBuilderSplitNode(root, ImGuiDir_Left, 0.22f, &dock_left, &dock_main);
+    ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.24f, &dock_right, &dock_main);
+    // Split center so 3D Scene Viewport and Plot Area are visible side-by-side.
+    ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Right, 0.45f, &dock_plot, &dock_main);
 
     ImGui::DockBuilderDockWindow("Displays", dock_left);
     ImGui::DockBuilderDockWindow("TF Tree", dock_left);
     ImGui::DockBuilderDockWindow("Topic Monitor", dock_left);
     ImGui::DockBuilderDockWindow("Scene Viewport", dock_main);
-    ImGui::DockBuilderDockWindow("Plot Area", dock_main);
+    ImGui::DockBuilderDockWindow("Plot Area", dock_plot);
     ImGui::DockBuilderDockWindow("Inspector", dock_right);
     ImGui::DockBuilderDockWindow("Topic Statistics", dock_right);
-    dock_ros_orphan_windows(root);
+    dock_ros_orphan_windows(dock_right);
     finish_ros_dock_layout(dockspace_id);
 }
 
@@ -904,6 +986,7 @@ void RosAppShell::draw_recent_sessions_menu()
 #ifndef SPECTRA_USE_IMGUI
 void RosAppShell::open_bag_with_dialog(bool) {}
 void RosAppShell::sync_recent_bags_menu() {}
+void RosAppShell::sync_recent_sessions_menu() {}
 #endif
 
 }   // namespace spectra::adapters::ros2

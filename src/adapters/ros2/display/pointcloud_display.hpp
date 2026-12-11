@@ -54,6 +54,7 @@ class PointCloudDisplay : public DisplayPlugin
     void                                   ingest_pointcloud_frame(PointCloudFrame frame);
     void                                   clear_playback_frame();
     std::shared_ptr<const PointCloudFrame> latest_frame() const;
+    int                                    max_points() const { return max_points_; }
 
    private:
     // The last message and what was made of it.

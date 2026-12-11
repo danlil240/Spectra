@@ -191,6 +191,19 @@ TEST(ParseArgs, EmptyArgv)
     EXPECT_TRUE(err.empty());
     EXPECT_EQ(cfg.node_name, "spectra_ros");
     EXPECT_EQ(cfg.layout, LayoutMode::Default);
+    EXPECT_FALSE(cfg.layout_explicit);
+}
+
+TEST(ParseArgs, LayoutFlagMarksLayoutExplicit)
+{
+    std::vector<std::string> args = {"spectra-ros", "--layout", "rviz-plot", "--bag", "run.mcap"};
+    auto                     ptrs = make_argv(args);
+    std::string              err;
+    auto                     cfg = parse_args(static_cast<int>(ptrs.size()), ptrs.data(), err);
+    EXPECT_TRUE(err.empty());
+    EXPECT_EQ(cfg.layout, LayoutMode::RVizPlot);
+    EXPECT_TRUE(cfg.layout_explicit);
+    EXPECT_EQ(cfg.bag_file, "run.mcap");
 }
 
 TEST(ParseArgs, SimTimeFlag)

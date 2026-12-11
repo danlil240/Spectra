@@ -53,6 +53,7 @@ class MarkerDisplay : public DisplayPlugin
     void        deserialize_config_blob(const std::string& blob) override;
 
     void   ingest_marker_data(const MarkerData& marker);
+    void   clear_playback() override;
     size_t marker_count() const;
 
    private:

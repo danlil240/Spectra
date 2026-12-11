@@ -109,10 +109,11 @@ void BagPlaybackPanel::draw_inline()
 
 void BagPlaybackPanel::draw_toolbar()
 {
-    const bool has_player = (player_ != nullptr && player_->is_open());
+    const bool   has_player = (player_ != nullptr && player_->is_open());
+    const ImVec2 kTransportBtn(28.0f, 22.0f);
 
     // Seek-to-start button.
-    if (ImGui::Button("##seek_start"))
+    if (ImGui::Button("##seek_start", kTransportBtn))
     {
         if (has_player)
             player_->seek_begin();
@@ -124,15 +125,12 @@ void BagPlaybackPanel::draw_toolbar()
         const ImVec2 btn_max = ImGui::GetItemRectMax();
         const float  cx      = (btn_min.x + btn_max.x) * 0.5f;
         const float  cy      = (btn_min.y + btn_max.y) * 0.5f;
-        const float  r       = (btn_max.y - btn_min.y) * 0.30f;
+        const float  r       = (btn_max.y - btn_min.y) * 0.26f;
         const ImU32  col     = ImGui::GetColorU32(ImGuiCol_Text);
         // Two left-pointing triangles side by side.
+        dl->AddTriangleFilled({cx, cy}, {cx + r, cy - r}, {cx + r, cy + r}, col);
         dl->AddTriangleFilled({cx - r, cy}, {cx, cy - r}, {cx, cy + r}, col);
-        dl->AddTriangleFilled({cx - r * 2.0f, cy}, {cx - r, cy - r}, {cx - r, cy + r}, col);
-        dl->AddLine({btn_min.x + 2.0f, btn_min.y + 2.0f},
-                    {btn_min.x + 2.0f, btn_max.y - 2.0f},
-                    col,
-                    2.0f);
+        dl->AddLine({cx - r - 2.0f, cy - r}, {cx - r - 2.0f, cy + r}, col, 1.8f);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Seek to start");
@@ -140,7 +138,7 @@ void BagPlaybackPanel::draw_toolbar()
     ImGui::SameLine();
 
     // Step back button.
-    if (ImGui::Button("##step_back"))
+    if (ImGui::Button("##step_back", kTransportBtn))
     {
         if (has_player)
             player_->step_backward();
@@ -151,9 +149,12 @@ void BagPlaybackPanel::draw_toolbar()
         const ImVec2 bmax = ImGui::GetItemRectMax();
         const float  cx   = (bmin.x + bmax.x) * 0.5f;
         const float  cy   = (bmin.y + bmax.y) * 0.5f;
-        const float  r    = (bmax.y - bmin.y) * 0.30f;
+        const float  r    = (bmax.y - bmin.y) * 0.28f;
         const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
-        dl->AddTriangleFilled({cx, cy}, {cx + r, cy - r}, {cx + r, cy + r}, col);
+        dl->AddTriangleFilled({cx - r * 0.6f, cy},
+                              {cx + r * 0.8f, cy - r},
+                              {cx + r * 0.8f, cy + r},
+                              col);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Step back");
@@ -163,7 +164,7 @@ void BagPlaybackPanel::draw_toolbar()
     // Play / Pause toggle button.
     const bool  playing = has_player && player_->is_playing();
     const char* pp_lbl  = playing ? "##pause" : "##play";
-    if (ImGui::Button(pp_lbl))
+    if (ImGui::Button(pp_lbl, kTransportBtn))
     {
         if (has_player)
             player_->toggle_play();
@@ -174,7 +175,7 @@ void BagPlaybackPanel::draw_toolbar()
         const ImVec2 bmax = ImGui::GetItemRectMax();
         const float  cx   = (bmin.x + bmax.x) * 0.5f;
         const float  cy   = (bmin.y + bmax.y) * 0.5f;
-        const float  r    = (bmax.y - bmin.y) * 0.32f;
+        const float  r    = (bmax.y - bmin.y) * 0.30f;
         const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
         if (playing)
         {
@@ -186,7 +187,10 @@ void BagPlaybackPanel::draw_toolbar()
         else
         {
             // Play icon (right-pointing triangle).
-            dl->AddTriangleFilled({cx - r, cy - r}, {cx + r, cy}, {cx - r, cy + r}, col);
+            dl->AddTriangleFilled({cx - r * 0.7f, cy - r},
+                                  {cx + r * 0.9f, cy},
+                                  {cx - r * 0.7f, cy + r},
+                                  col);
         }
     }
     if (ImGui::IsItemHovered())
@@ -195,7 +199,7 @@ void BagPlaybackPanel::draw_toolbar()
     ImGui::SameLine();
 
     // Stop button.
-    if (ImGui::Button("##stop"))
+    if (ImGui::Button("##stop", kTransportBtn))
     {
         if (has_player)
             player_->stop();
@@ -204,7 +208,7 @@ void BagPlaybackPanel::draw_toolbar()
         ImDrawList*  dl   = ImGui::GetWindowDrawList();
         const ImVec2 bmin = ImGui::GetItemRectMin();
         const ImVec2 bmax = ImGui::GetItemRectMax();
-        const float  r    = (bmax.y - bmin.y) * 0.28f;
+        const float  r    = (bmax.y - bmin.y) * 0.26f;
         const float  cx   = (bmin.x + bmax.x) * 0.5f;
         const float  cy   = (bmin.y + bmax.y) * 0.5f;
         dl->AddRectFilled({cx - r, cy - r}, {cx + r, cy + r}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -215,7 +219,7 @@ void BagPlaybackPanel::draw_toolbar()
     ImGui::SameLine();
 
     // Step forward button.
-    if (ImGui::Button("##step_fwd"))
+    if (ImGui::Button("##step_fwd", kTransportBtn))
     {
         if (has_player)
             player_->step_forward();
@@ -226,9 +230,12 @@ void BagPlaybackPanel::draw_toolbar()
         const ImVec2 bmax = ImGui::GetItemRectMax();
         const float  cx   = (bmin.x + bmax.x) * 0.5f;
         const float  cy   = (bmin.y + bmax.y) * 0.5f;
-        const float  r    = (bmax.y - bmin.y) * 0.30f;
+        const float  r    = (bmax.y - bmin.y) * 0.28f;
         const ImU32  col  = ImGui::GetColorU32(ImGuiCol_Text);
-        dl->AddTriangleFilled({cx, cy}, {cx - r, cy - r}, {cx - r, cy + r}, col);
+        dl->AddTriangleFilled({cx + r * 0.6f, cy},
+                              {cx - r * 0.8f, cy - r},
+                              {cx - r * 0.8f, cy + r},
+                              col);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Step forward");
@@ -410,10 +417,11 @@ void BagPlaybackPanel::draw_status_line()
     const uint64_t injected = player_->total_injected();
 
     ImGui::Separator();
-    ImGui::TextDisabled("%s  |  %.1f s  |  %llu msgs  |  %s",
+    ImGui::TextDisabled("%s  |  %.1f s  |  %llu / %llu played  |  %s",
                         meta.path.empty() ? "(no bag)" : meta.path.c_str(),
                         meta.duration_sec(),
                         static_cast<unsigned long long>(injected),
+                        static_cast<unsigned long long>(meta.message_count),
                         state_str);
 }
 

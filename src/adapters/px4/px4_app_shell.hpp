@@ -198,6 +198,7 @@ class Px4AppShell
     // timeline bands and event lines and for series it did not create.  The series
     // context menu (Hide, Rename, Remove) is offered for these only.
     bool is_field_series(const spectra::Series* s) const;
+    bool is_derived_series(const spectra::Series* s) const;
 
     // Figures with their own px4 plot set (for tests / status display).
     size_t plotted_figure_count() const { return plots_.size(); }
@@ -340,7 +341,13 @@ class Px4AppShell
     double     comparison_origin_offset() const { return comparison_offset_; }
     // Sets the comparison log's own origin; false (warning toast, nothing
     // changed) when it cannot provide it.
-    bool set_comparison_time_origin(TimeOrigin origin);
+    bool   set_comparison_time_origin(TimeOrigin origin);
+    void   set_comparison_manual_offset(double offset_s);
+    double comparison_manual_offset() const { return comparison_manual_offset_s_; }
+    bool   live_paused() const { return live_paused_; }
+    void   set_live_paused(bool paused) { live_paused_ = paused; }
+    void   set_history_window(double seconds);
+    double history_window() const { return cfg_.time_window_s; }
     // Plots > Align Logs at Arming: both logs get the Arming origin.  When
     // either log has no arming event a toast says so and nothing changes.
     bool align_logs_at_arming();
@@ -650,6 +657,7 @@ class Px4AppShell
     Px4Timeline    comparison_timeline_;
     TimeOrigin     comparison_origin_{TimeOrigin::Boot};
     double         comparison_offset_{0.0};
+    double         comparison_manual_offset_s_{0.0};
     std::string    comparison_file_;
     // From a restored session: opened once the primary log is in.
     std::string pending_comparison_path_;
@@ -686,6 +694,7 @@ class Px4AppShell
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
     bool                      link_x_{true};
     bool                      follow_live_{true};
+    bool                      live_paused_{false};
     bool                      show_modes_{true};
     bool                      show_events_{true};
     Px4Timeline               timeline_;
@@ -710,10 +719,16 @@ class Px4AppShell
     bool                                     presets_menu_dirty_{true};
     bool                                     preset_popup_requested_{false};
     char                                     preset_name_buf_[64]{};
+    std::string                              preset_error_;
+    bool                                     preset_overwrite_armed_{false};
     bool                                     formula_popup_requested_{false};
     char                                     formula_name_buf_[64]{};
     char                                     formula_expr_buf_[256]{};
     std::string                              formula_error_;
+    bool                                     comparison_offset_popup_requested_{false};
+    double                                   comparison_offset_edit_{0.0};
+    void                                     draw_comparison_offset_popup();
+    bool                                     export_csv_with_dialog();
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

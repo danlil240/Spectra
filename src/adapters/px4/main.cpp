@@ -148,9 +148,11 @@ int main(int argc, char** argv)
         // Right-click on a plot: remove series, link axes, export.
         ui_ctx->imgui_ui->set_axes_context_menu_enabled(true);
         // Right-click on a line or a legend entry: Hide/Show, Rename, Remove for that series.
-        // Only the series of plotted fields qualify, never the flight-mode bands or event lines.
-        ui_ctx->imgui_ui->set_series_context_menu([&shell](const spectra::Series* s)
-                                                  { return shell.is_field_series(s); });
+        // Only the series of plotted fields or derived views qualify, never the flight-mode bands
+        // or event lines.
+        ui_ctx->imgui_ui->set_series_context_menu(
+            [&shell](const spectra::Series* s)
+            { return shell.is_field_series(s) || shell.is_derived_series(s); });
         ui_ctx->imgui_ui->add_series_context_action("Show Spectrum",
                                                     [&shell](const spectra::Series* s)
                                                     { shell.show_spectrum_for_series(s); });

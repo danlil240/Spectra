@@ -149,6 +149,9 @@ class FieldDragDrop
     // `popup_id` must be unique per call site (used as ImGui popup label).
     void show_context_menu(const FieldDragPayload& payload, const char* popup_id = "##field_ctx");
 
+    // Emit the plot menu items inside an already-open BeginPopupContextItem().
+    void draw_context_menu_items(const FieldDragPayload& payload);
+
     // ---------- empty-area drop zone -----------------------------------------
 
     // Render an invisible drop zone that covers the full content region.

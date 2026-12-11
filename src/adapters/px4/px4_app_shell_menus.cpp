@@ -1,4 +1,5 @@
 #include "px4_app_shell.hpp"
+#include "io/logs/px4/px4_csv_export.hpp"
 #include "io/logs/px4/px4_presets.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -25,6 +26,7 @@
     #include <cstdlib>
     #include <filesystem>
     #include <functional>
+    #include <sstream>
     #include <string_view>
     #include <utility>
     #include <vector>
@@ -51,6 +53,7 @@ constexpr const char* kOpenRecentMenu     = "Open Recent";
 constexpr const char* kApplyPresetMenu    = "Presets";
 constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
 constexpr const char* kFormulaPopup       = "Add Formula";
+constexpr const char* kCompOffsetPopup    = "Comparison Time Offset";
 constexpr float       kDefaultLeftDockFraction =
     0.36f;   // share of the window for the ULog / Live panels
 
@@ -241,6 +244,10 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     file.add_separator();
     file.add(shared("Export PNG", "file.export_png", Icon::Export));
     file.add(shared("Export SVG", "file.export_svg", Icon::Export));
+    file.add({.label    = "Export CSV...",
+              .icon     = static_cast<uint16_t>(Icon::Export),
+              .on_click = [this]() { export_csv_with_dialog(); },
+              .enabled = [this]() { return reader_.is_open() && !active_plots().groups.empty(); }});
     file.add_separator();
     // The main app's quit closes the windows, which ends the px4 loop.
     file.add(shared("Exit", "app.quit", Icon::Close));
@@ -268,10 +275,10 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                .on_click   = [this]() { set_show_events(!show_events_); },
                .checked    = [this]() { return show_events_; }});
     {
-        // Plots > Time Origin: what X = 0 means on the log plots.
+        // Plots > Time Origin: cascading submenu so Plots menu fits 1280x720.
         spectra::ui::shell::MenuAction origin_menu;
-        origin_menu.label           = "Time Origin";
-        origin_menu.section_heading = true;
+        origin_menu.label   = "Time Origin";
+        origin_menu.cascade = true;
         for (const TimeOrigin origin :
              {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
         {
@@ -285,6 +292,29 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             origin_menu.submenu.push_back(std::move(item));
         }
         plots.add(std::move(origin_menu));
+    }
+    {
+        // Plots > Comparison Time Origin + manual Δt offset for dual-log alignment.
+        spectra::ui::shell::MenuAction comp_origin;
+        comp_origin.label   = "Comparison Time Origin";
+        comp_origin.cascade = true;
+        comp_origin.enabled = [this]() { return comparison_open(); };
+        for (const TimeOrigin origin :
+             {TimeOrigin::Boot, TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        {
+            spectra::ui::shell::MenuAction item;
+            item.label    = time_origin_name(origin);
+            item.on_click = [this, origin]() { set_comparison_time_origin(origin); };
+            item.enabled  = [this]() { return comparison_open(); };
+            item.checked  = [this, origin]() { return comparison_origin_ == origin; };
+            comp_origin.submenu.push_back(std::move(item));
+        }
+        comp_origin.submenu.push_back({.separator = true});
+        comp_origin.submenu.push_back(
+            {.label    = "Manual Time Offset (Δt)...",
+             .on_click = [this]() { comparison_offset_popup_requested_ = true; },
+             .enabled  = [this]() { return comparison_open(); }});
+        plots.add(std::move(comp_origin));
     }
     {
         // Both logs get the Arming origin, so the two flights line up.
@@ -331,7 +361,7 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                .on_click = [this]() { preset_popup_requested_ = true; },
                .enabled  = [this]()
                { return !cfg_.presets_dir.empty() && !active_plots().groups.empty(); }});
-    plots.add({.label = kApplyPresetMenu, .section_heading = true});
+    plots.add({.label = kApplyPresetMenu, .cascade = true});
     presets_menu_dirty_ = true;
 
     auto& view = bar.menu("View");
@@ -490,8 +520,28 @@ void Px4AppShell::refresh_presets_menu()
         {
             // A saved preset named like a built-in one gets its own menu label.
             const std::string label = find_builtin_preset(name) ? name + " (saved)" : name;
-            items.push_back({.label = label, .on_click = [this, name]() { apply_preset(name); }});
+            items.push_back({.label    = label,
+                             .on_click = [this, name]() { apply_preset(name); },
+                             .enabled  = needs_log,
+                             .tooltip  = log_hint});
         }
+        spectra::ui::shell::MenuAction del_menu;
+        del_menu.label   = "Delete Saved Preset";
+        del_menu.cascade = true;
+        for (const std::string& name : names)
+        {
+            del_menu.submenu.push_back({.label    = name,
+                                        .on_click = [this, name]()
+                                        {
+                                            std::error_code ec;
+                                            std::filesystem::remove(
+                                                std::filesystem::path(cfg_.presets_dir)
+                                                    / (name + ".json"),
+                                                ec);
+                                            presets_menu_dirty_ = true;
+                                        }});
+        }
+        items.push_back(std::move(del_menu));
     }
     for (auto& action : menu_bar().menu("Plots").items_mut())
     {
@@ -511,6 +561,8 @@ void Px4AppShell::draw_preset_popup()
     {
         preset_popup_requested_ = false;
         preset_name_buf_[0]     = '\0';
+        preset_error_.clear();
+        preset_overwrite_armed_ = false;
         ImGui::OpenPopup(kSavePresetPopup);
     }
     if (!ImGui::BeginPopupModal(kSavePresetPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
@@ -518,22 +570,63 @@ void Px4AppShell::draw_preset_popup()
 
     if (ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere();
-    const bool entered = ImGui::InputText("Name",
-                                          preset_name_buf_,
-                                          sizeof(preset_name_buf_),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
-    const bool save    = ImGui::Button("Save") || entered;
+    const bool edited  = ImGui::InputText("Name",
+                                         preset_name_buf_,
+                                         sizeof(preset_name_buf_),
+                                         ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool entered = edited && ImGui::IsKeyPressed(ImGuiKey_Enter);
+    if (ImGui::IsItemEdited())
+    {
+        preset_error_.clear();
+        preset_overwrite_armed_ = false;
+    }
+
+    const std::string trimmed(preset_name_buf_);
+    const auto        existing = list_presets();
+    const bool        exists =
+        !trimmed.empty() && std::find(existing.begin(), existing.end(), trimmed) != existing.end();
+    if (exists)
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning),
+                           "Preset '%s' already exists. Click Overwrite to replace it.",
+                           trimmed.c_str());
+    if (!preset_error_.empty())
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           preset_error_.c_str());
+
+    const char* btn_label =
+        (exists && preset_overwrite_armed_) ? "Confirm Overwrite" : (exists ? "Overwrite" : "Save");
+    const bool save = ImGui::Button(btn_label) || entered;
     ImGui::SameLine();
-    const bool cancel = ImGui::Button("Cancel");
-    if (save && save_preset(preset_name_buf_))
-        ImGui::CloseCurrentPopup();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (save)
+    {
+        if (trimmed.empty())
+        {
+            preset_error_ = "Enter a preset name.";
+        }
+        else if (exists && !preset_overwrite_armed_)
+        {
+            preset_overwrite_armed_ = true;
+        }
+        else if (save_preset(preset_name_buf_))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            preset_error_ =
+                last_session_error_.empty() ? "Could not save preset." : last_session_error_;
+        }
+    }
     else if (cancel)
+    {
         ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
 }
 
-// The formula popup: one expression, an optional label, an error line.  Drawn
-// every frame at the top level, opened by Plots > Add Formula...
+// The formula popup: one expression, an optional label, field quick-insert, an error line.
 void Px4AppShell::draw_formula_popup()
 {
     if (formula_popup_requested_)
@@ -551,12 +644,48 @@ void Px4AppShell::draw_formula_popup()
     if (ImGui::IsWindowAppearing())
         ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(480.0f);
-    const bool entered = ImGui::InputText("Formula",
-                                          formula_expr_buf_,
-                                          sizeof(formula_expr_buf_),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool entered_expr = ImGui::InputText("Formula",
+                                               formula_expr_buf_,
+                                               sizeof(formula_expr_buf_),
+                                               ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SetNextItemWidth(480.0f);
-    ImGui::InputText("Label", formula_name_buf_, sizeof(formula_name_buf_));
+    const bool entered_name = ImGui::InputText("Label",
+                                               formula_name_buf_,
+                                               sizeof(formula_name_buf_),
+                                               ImGuiInputTextFlags_EnterReturnsTrue);
+
+    // Quick-insert field picker from loaded ULog so users don't have to memorize topic.field names
+    if (reader_.is_open())
+    {
+        ImGui::SetNextItemWidth(480.0f);
+        if (ImGui::BeginCombo("Insert Field", "Pick topic.field...", ImGuiComboFlags_HeightLarge))
+        {
+            const auto& mgr = active_plots().mgr;
+            for (const auto& tkey : mgr.available_topics())
+            {
+                const auto [topic, multi_id] = Px4PlotManager::split_topic_key(tkey);
+                for (const auto& fname : mgr.topic_fields(topic, multi_id))
+                {
+                    if (fname == "timestamp")
+                        continue;
+                    const std::string full = tkey + "." + fname;
+                    if (ImGui::Selectable(full.c_str()))
+                    {
+                        std::string cur(formula_expr_buf_);
+                        if (!cur.empty() && cur.back() != ' ' && cur.back() != '(')
+                            cur += " ";
+                        cur += full;
+                        std::snprintf(formula_expr_buf_,
+                                      sizeof(formula_expr_buf_),
+                                      "%s",
+                                      cur.c_str());
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+
     ImGui::TextColored(muted,
                        "Fields as topic.field, e.g. vehicle_local_position.vx * 2 + "
                        "sqrt(vehicle_local_position.vy)");
@@ -565,9 +694,9 @@ void Px4AppShell::draw_formula_popup()
                            "%s",
                            formula_error_.c_str());
 
-    const bool ok = ImGui::Button("OK") || entered;
+    const bool ok = ImGui::Button("OK") || entered_expr || entered_name;
     ImGui::SameLine();
-    const bool cancel = ImGui::Button("Cancel");
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
     if (ok)
     {
         if (add_formula(formula_name_buf_, formula_expr_buf_, formula_error_))
@@ -576,6 +705,83 @@ void Px4AppShell::draw_formula_popup()
     else if (cancel)
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+void Px4AppShell::draw_comparison_offset_popup()
+{
+    if (comparison_offset_popup_requested_)
+    {
+        comparison_offset_popup_requested_ = false;
+        comparison_offset_edit_            = comparison_manual_offset_s_;
+        ImGui::OpenPopup(kCompOffsetPopup);
+    }
+    if (!ImGui::BeginPopupModal(kCompOffsetPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    ImGui::TextUnformatted("Shift comparison log X time by Δt seconds (subtracted from Log B):");
+    ImGui::SetNextItemWidth(220.0f);
+    const bool entered = ImGui::InputDouble("Offset [s]",
+                                            &comparison_offset_edit_,
+                                            0.1,
+                                            1.0,
+                                            "%.3f",
+                                            ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool apply   = ImGui::Button("Apply") || entered;
+    ImGui::SameLine();
+    if (ImGui::Button("Reset 0"))
+        comparison_offset_edit_ = 0.0;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (apply)
+    {
+        set_comparison_manual_offset(comparison_offset_edit_);
+        ImGui::CloseCurrentPopup();
+    }
+    else if (cancel)
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+bool Px4AppShell::export_csv_with_dialog()
+{
+    if (!reader_.is_open() || active_plots().groups.empty())
+        return false;
+    Px4CsvExportOptions opts;
+    opts.boot_time = (time_origin_ == TimeOrigin::Boot);
+    for (const auto& g : active_plots().groups)
+    {
+        for (const auto& f : g.fields)
+        {
+            if (f.live || f.log_id != 0 || f.topic.empty())
+                continue;
+            const std::string tkey =
+                f.multi_id > 0 ? (f.topic + "[" + std::to_string(f.multi_id) + "]") : f.topic;
+            const std::string col = tkey + "." + f.key().path();
+            if (std::find(opts.columns.begin(), opts.columns.end(), col) == opts.columns.end())
+                opts.columns.push_back(col);
+        }
+    }
+    if (opts.columns.empty())
+    {
+        if (toasts_)
+            toasts_->warning("No logged fields to export", "Plot at least one ULog field first.");
+        return false;
+    }
+    const std::filesystem::path src(reader_.metadata().path);
+    const std::string           out_path =
+        (src.parent_path() / (src.stem().string() + "_export.csv")).string();
+    std::ostringstream err_stream;
+    if (px4_export_csv_file(reader_.metadata().path, out_path, opts, err_stream) == 0)
+    {
+        if (toasts_)
+            toasts_->success("Exported CSV", out_path);
+        return true;
+    }
+    if (toasts_)
+        toasts_->warning("CSV export failed", err_stream.str());
+    return false;
 }
 
 void Px4AppShell::run_command(const char* id)
@@ -632,6 +838,66 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         [this]() { set_show_events(!show_events_); },
         "",
         "Plots");
+    registry.register_command(
+        "px4.plots.auto_plot",
+        "Auto Plot ULog",
+        [this]() { auto_plot_ulog(); },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.plots.link_x",
+        "Toggle Link X Axes",
+        [this]() { set_link_x(!link_x_); },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.plots.follow_live",
+        "Toggle Follow Live Data",
+        [this]() { set_follow_live(!follow_live_); },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.plots.add_formula",
+        "Add Formula...",
+        [this]() { formula_popup_requested_ = true; },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.plots.add_trajectory",
+        "Add Trajectory (XY)",
+        [this]() { add_trajectory_xy(); },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.plots.close_all",
+        "Close All Plots",
+        [this]() { close_all_plots(); },
+        "",
+        "Plots");
+    registry.register_command(
+        "px4.file.export_csv",
+        "Export Plotted Fields to CSV",
+        [this]() { export_csv_with_dialog(); },
+        "",
+        "File");
+    registry.register_command(
+        "px4.live.connect",
+        "Connect Live MAVLink",
+        [this]() { connect_live(); },
+        "",
+        "Connection");
+    registry.register_command(
+        "px4.live.disconnect",
+        "Disconnect Live MAVLink",
+        [this]() { disconnect_live(); },
+        "",
+        "Connection");
+    registry.register_command(
+        "px4.view.reset_layout",
+        "Reset Dock Layout",
+        [this]() { request_dock_layout_reset(); },
+        "",
+        "View");
 }
 
 void Px4AppShell::unregister_commands()
@@ -646,6 +912,16 @@ void Px4AppShell::unregister_commands()
         cmd_registry_->unregister_command(kCmdAlignLogs);
         cmd_registry_->unregister_command(kCmdShowModes);
         cmd_registry_->unregister_command(kCmdShowEvents);
+        cmd_registry_->unregister_command("px4.plots.auto_plot");
+        cmd_registry_->unregister_command("px4.plots.link_x");
+        cmd_registry_->unregister_command("px4.plots.follow_live");
+        cmd_registry_->unregister_command("px4.plots.add_formula");
+        cmd_registry_->unregister_command("px4.plots.add_trajectory");
+        cmd_registry_->unregister_command("px4.plots.close_all");
+        cmd_registry_->unregister_command("px4.file.export_csv");
+        cmd_registry_->unregister_command("px4.live.connect");
+        cmd_registry_->unregister_command("px4.live.disconnect");
+        cmd_registry_->unregister_command("px4.view.reset_layout");
     }
     shortcut_mgr_ = nullptr;
     cmd_registry_ = nullptr;
@@ -680,7 +956,8 @@ void Px4AppShell::on_populate_nav_rail(spectra::ui::shell::NavRail& rail)
 
     spectra::ui::shell::NavItem reset_item;
     reset_item.id       = "px4.nav.reset_layout";
-    reset_item.label    = "Reset Layout";
+    reset_item.label    = "Layout";
+    reset_item.tooltip  = "Reset Dock Layout";
     reset_item.icon     = Icon::Refresh;
     reset_item.on_click = [this]() { request_dock_layout_reset(); };
     rail.add_custom_item(std::move(reset_item));
@@ -782,26 +1059,29 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
                  return items;
              })});
 
-    bar.add_segment(
-        {.align   = spectra::ui::shell::StatusAlign::Right,
-         .draw_fn = column(
-             [this]()
-             {
-                 std::vector<StatusItem> items;
-                 if (bridge_.is_receiving())
-                 {
-                     char buf[160];
-                     std::snprintf(buf,
-                                   sizeof(buf),
-                                   "Live: %s (%.0f msg/s)",
-                                   bridge_.endpoint().to_string().c_str(),
-                                   bridge_.message_rate());
-                     items.push_back({buf, 0});
-                 }
-                 items.push_back(
-                     {"Fields: " + std::to_string(active_plots().mgr.field_count()), 1});
-                 return items;
-             })});
+    bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Right,
+                     .draw_fn = column(
+                         [this]()
+                         {
+                             std::vector<StatusItem> items;
+                             if (bridge_.is_receiving())
+                             {
+                                 char buf[160];
+                                 std::snprintf(buf,
+                                               sizeof(buf),
+                                               "Live: %s (%.0f msg/s)",
+                                               bridge_.endpoint().to_string().c_str(),
+                                               bridge_.message_rate());
+                                 items.push_back({buf, 0});
+                             }
+                             size_t field_total = 0;
+                             for (const auto& g : active_plots().groups)
+                                 field_total += g.fields.size();
+                             if (field_total == 0)
+                                 field_total = active_plots().mgr.field_count();
+                             items.push_back({"Fields: " + std::to_string(field_total), 1});
+                             return items;
+                         })});
 }
 #endif
 

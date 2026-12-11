@@ -843,7 +843,7 @@ TEST(ParamEditorPanelNoRos, ConstructionWithNullNode)
     ParamEditorPanel panel(nullptr);
     EXPECT_EQ(panel.target_node(), "");
     EXPECT_EQ(panel.title(), "Parameter Editor");
-    EXPECT_TRUE(panel.live_edit());
+    EXPECT_FALSE(panel.live_edit());
     EXPECT_FALSE(panel.is_loaded());
     EXPECT_FALSE(panel.is_refreshing());
     EXPECT_TRUE(panel.last_error().empty());

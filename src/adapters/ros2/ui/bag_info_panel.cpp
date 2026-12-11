@@ -275,63 +275,68 @@ void BagInfoPanel::draw_inline()
 void BagInfoPanel::draw_metadata_section()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const float label_w = 130.0f;
+    // Compact 2-line summary strip so the Topics table stays above the fold even at 720p.
+    std::string bag_name = summary_.path;
+    const auto  slash    = bag_name.find_last_of("/\\");
+    if (slash != std::string::npos && slash + 1 < bag_name.size())
+        bag_name = bag_name.substr(slash + 1);
 
     ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().accent));
-    ImGui::TextUnformatted("  Bag Metadata");
+    ImGui::TextUnformatted(bag_name.empty() ? "Bag" : bag_name.c_str());
     ImGui::PopStyleColor();
-    ImGui::Separator();
+    if (ImGui::IsItemHovered() && !summary_.path.empty())
+        ImGui::SetTooltip("%s", summary_.path.c_str());
 
-    auto row = [&](const char* label, const std::string& value)
-    {
-        ImGui::SetNextItemWidth(label_w);
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              spectra::ui::to_imvec4(spectra::ui::theme().text_secondary));
-        ImGui::TextUnformatted(label);
-        ImGui::PopStyleColor();
-        ImGui::SameLine(label_w + 8.0f);
-        ImGui::TextUnformatted(value.c_str());
-    };
-
-    // Shorten path for display — show at most the last 50 characters.
-    std::string display_path = summary_.path;
-    if (display_path.size() > 50)
-        display_path = "..." + display_path.substr(display_path.size() - 50);
-
-    row("Path", display_path);
-    row("Format", summary_.storage_id.empty() ? "—" : summary_.storage_id);
-    row("Duration", summary_.duration_string());
-    row("Start", BagSummary::format_time(summary_.start_time_sec));
-    row("End", BagSummary::format_time(summary_.end_time_sec));
-
-    {
-        row("Messages", std::format("{}", summary_.message_count));
-    }
-    row("Size", BagSummary::format_size(summary_.compressed_size));
-
-    {
-        row("Topics", std::format("{}", summary_.topic_count()));
-    }
-
-    // Show last error (e.g. from a failed seek) if any.
-    if (!summary_.last_error.empty())
-    {
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
-        ImGui::TextWrapped("Error: %s", summary_.last_error.c_str());
-        ImGui::PopStyleColor();
-    }
-
-    // Close button.
-    ImGui::Spacing();
-    // The owner closes the bag everywhere (player, plots, clock); this panel
-    // only blanks itself when it is used on its own.
-    if (ImGui::SmallButton("Close Bag"))
+    const float close_w = ImGui::CalcTextSize("Close").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float right_x = ImGui::GetWindowContentRegionMax().x - close_w;
+    if (right_x > ImGui::GetCursorPosX() + 40.0f)
+        ImGui::SameLine(right_x);
+    else
+        ImGui::SameLine();
+    if (ImGui::SmallButton("Close"))
     {
         if (close_cb_)
             close_cb_();
         else
             close_bag();
+    }
+
+    ImGui::TextDisabled("%s  |  %s  |  %llu msgs  |  %s  |  %zu topics",
+                        summary_.storage_id.empty() ? "bag" : summary_.storage_id.c_str(),
+                        summary_.duration_string().c_str(),
+                        static_cast<unsigned long long>(summary_.message_count),
+                        BagSummary::format_size(summary_.compressed_size).c_str(),
+                        summary_.topic_count());
+
+    if (ImGui::TreeNode("Details##bag_meta_details"))
+    {
+        const float label_w = 88.0f;
+        auto        row     = [&](const char* label, const std::string& value)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  spectra::ui::to_imvec4(spectra::ui::theme().text_secondary));
+            ImGui::TextUnformatted(label);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(label_w + 8.0f);
+            ImGui::TextWrapped("%s", value.c_str());
+        };
+        row("Path", summary_.path);
+        row("Format", summary_.storage_id.empty() ? "—" : summary_.storage_id);
+        row("Duration", summary_.duration_string());
+        row("Start", BagSummary::format_time(summary_.start_time_sec));
+        row("End", BagSummary::format_time(summary_.end_time_sec));
+        row("Messages", std::format("{}", summary_.message_count));
+        row("Size", BagSummary::format_size(summary_.compressed_size));
+        row("Topics", std::format("{}", summary_.topic_count()));
+        ImGui::TreePop();
+    }
+
+    // Show last error (e.g. from a failed seek) if any.
+    if (!summary_.last_error.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
+        ImGui::TextWrapped("Error: %s", summary_.last_error.c_str());
+        ImGui::PopStyleColor();
     }
 #endif
 }
@@ -344,20 +349,35 @@ void BagInfoPanel::draw_topic_table()
 {
 #ifdef SPECTRA_USE_IMGUI
     ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().accent));
-    ImGui::TextUnformatted("  Topics");
+    ImGui::TextUnformatted("Topics");
     ImGui::PopStyleColor();
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(spectra::ui::theme().text_tertiary));
-    ImGui::Text("(%zu  — click to select, double-click to plot)", summary_.topic_count());
+    ImGui::Text("(%zu — double-click to plot)", summary_.topic_count());
     ImGui::PopStyleColor();
-    ImGui::Separator();
+
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##bag_topic_filter",
+                             "Filter topics or types...",
+                             topic_filter_buf_,
+                             sizeof(topic_filter_buf_));
+
+    auto to_lower = [](std::string s)
+    {
+        std::transform(s.begin(),
+                       s.end(),
+                       s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    const std::string filter_lower = to_lower(topic_filter_buf_);
 
     const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
                                   | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
 
     // Reserve height — leave room for metadata above.
-    const float table_height = ImGui::GetContentRegionAvail().y - 4.0f;
+    const float table_height = std::max(80.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
     if (!ImGui::BeginTable("##bag_topics", 3, flags, ImVec2(0.0f, table_height)))
         return;
@@ -371,6 +391,14 @@ void BagInfoPanel::draw_topic_table()
     for (int i = 0; i < static_cast<int>(summary_.topics.size()); ++i)
     {
         const auto& row = summary_.topics[static_cast<size_t>(i)];
+        if (!filter_lower.empty())
+        {
+            if (to_lower(row.name).find(filter_lower) == std::string::npos
+                && to_lower(row.type).find(filter_lower) == std::string::npos)
+            {
+                continue;
+            }
+        }
 
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);

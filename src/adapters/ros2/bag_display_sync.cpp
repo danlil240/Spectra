@@ -1,11 +1,17 @@
 #include "bag_display_sync.hpp"
 
+#include "display/image_display.hpp"
 #include "display/laserscan_display.hpp"
+#include "display/marker_display.hpp"
+#include "display/occupancy_grid_display.hpp"
 #include "display/path_display.hpp"
 #include "display/pointcloud_display.hpp"
 #include "display/pose_display.hpp"
 #include "display/serialized_message.hpp"
+#include "messages/image_adapter.hpp"
 #include "messages/laserscan_adapter.hpp"
+#include "messages/marker_adapter.hpp"
+#include "messages/occupancy_grid_adapter.hpp"
 #include "messages/path_adapter.hpp"
 #include "messages/pointcloud_adapter.hpp"
 #include "messages/tf_adapter.hpp"
@@ -17,11 +23,16 @@
     #include <utility>
 
     #include <geometry_msgs/msg/pose_stamped.hpp>
+    #include <nav_msgs/msg/occupancy_grid.hpp>
     #include <nav_msgs/msg/odometry.hpp>
     #include <nav_msgs/msg/path.hpp>
+    #include <sensor_msgs/msg/compressed_image.hpp>
+    #include <sensor_msgs/msg/image.hpp>
     #include <sensor_msgs/msg/laser_scan.hpp>
     #include <sensor_msgs/msg/point_cloud2.hpp>
     #include <tf2_msgs/msg/tf_message.hpp>
+    #include <visualization_msgs/msg/marker.hpp>
+    #include <visualization_msgs/msg/marker_array.hpp>
 
 namespace spectra::adapters::ros2
 {
@@ -35,48 +46,20 @@ void inject_tf_message(const tf2_msgs::msg::TFMessage& tf_msg, bool is_static, T
         tf_buffer.inject_transform(adapt_tf_transform(transform, is_static));
 }
 
-LaserScanDisplay* find_laserscan(std::vector<DisplayPlugin*>& displays, const std::string& topic)
+template <typename DisplayT>
+std::vector<DisplayT*> find_displays(std::vector<DisplayPlugin*>& displays,
+                                     const char*                  type_id,
+                                     const std::string&           topic)
 {
+    std::vector<DisplayT*> matches;
     for (auto* display : displays)
     {
-        if (!display || display->type_id() != "laserscan" || display->topic() != topic)
+        if (!display || display->type_id() != type_id || display->topic() != topic)
             continue;
-        return dynamic_cast<LaserScanDisplay*>(display);
+        if (auto* typed = dynamic_cast<DisplayT*>(display))
+            matches.push_back(typed);
     }
-    return nullptr;
-}
-
-PathDisplay* find_path(std::vector<DisplayPlugin*>& displays, const std::string& topic)
-{
-    for (auto* display : displays)
-    {
-        if (!display || display->type_id() != "path" || display->topic() != topic)
-            continue;
-        return dynamic_cast<PathDisplay*>(display);
-    }
-    return nullptr;
-}
-
-PoseDisplay* find_pose(std::vector<DisplayPlugin*>& displays, const std::string& topic)
-{
-    for (auto* display : displays)
-    {
-        if (!display || display->type_id() != "pose" || display->topic() != topic)
-            continue;
-        return dynamic_cast<PoseDisplay*>(display);
-    }
-    return nullptr;
-}
-
-PointCloudDisplay* find_pointcloud(std::vector<DisplayPlugin*>& displays, const std::string& topic)
-{
-    for (auto* display : displays)
-    {
-        if (!display || display->type_id() != "pointcloud" || display->topic() != topic)
-            continue;
-        return dynamic_cast<PointCloudDisplay*>(display);
-    }
-    return nullptr;
+    return matches;
 }
 
 std::optional<PoseFrame> adapt_odometry_pose(const nav_msgs::msg::Odometry& message,
@@ -298,13 +281,20 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
 
     if (msg.type == "sensor_msgs/msg/LaserScan")
     {
-        if (auto* display = find_laserscan(displays, msg.topic))
+        auto matches = find_displays<LaserScanDisplay>(displays, "laserscan", msg.topic);
+        if (!matches.empty())
         {
             sensor_msgs::msg::LaserScan scan;
             if (deserialize_cdr(msg.serialized_data, scan))
             {
-                if (auto frame = adapt_laserscan_message(scan, msg.topic, 0.0f, 100.0f))
-                    display->ingest_scan_frame(*frame);
+                for (auto* display : matches)
+                {
+                    if (auto frame = adapt_laserscan_message(scan,
+                                                             msg.topic,
+                                                             display->min_range_filter(),
+                                                             display->max_range_filter()))
+                        display->ingest_scan_frame(*frame);
+                }
             }
         }
         return;
@@ -312,13 +302,17 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
 
     if (msg.type == "nav_msgs/msg/Path")
     {
-        if (auto* display = find_path(displays, msg.topic))
+        auto matches = find_displays<PathDisplay>(displays, "path", msg.topic);
+        if (!matches.empty())
         {
             nav_msgs::msg::Path path;
             if (deserialize_cdr(msg.serialized_data, path))
             {
                 if (auto frame = adapt_path_message(path, msg.topic))
-                    display->ingest_path_frame(*frame);
+                {
+                    for (auto* display : matches)
+                        display->ingest_path_frame(*frame);
+                }
             }
         }
         return;
@@ -326,13 +320,17 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
 
     if (msg.type == "geometry_msgs/msg/PoseStamped")
     {
-        if (auto* display = find_pose(displays, msg.topic))
+        auto matches = find_displays<PoseDisplay>(displays, "pose", msg.topic);
+        if (!matches.empty())
         {
             geometry_msgs::msg::PoseStamped pose;
             if (deserialize_cdr(msg.serialized_data, pose))
             {
                 if (auto frame = adapt_pose_stamped_message(pose, msg.topic))
-                    display->ingest_pose_frame(*frame);
+                {
+                    for (auto* display : matches)
+                        display->ingest_pose_frame(*frame);
+                }
             }
         }
         return;
@@ -340,13 +338,17 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
 
     if (msg.type == "nav_msgs/msg/Odometry")
     {
-        if (auto* display = find_pose(displays, msg.topic))
+        auto matches = find_displays<PoseDisplay>(displays, "pose", msg.topic);
+        if (!matches.empty())
         {
             nav_msgs::msg::Odometry odom;
             if (deserialize_cdr(msg.serialized_data, odom))
             {
                 if (auto frame = adapt_odometry_pose(odom, msg.topic))
-                    display->ingest_pose_frame(*frame);
+                {
+                    for (auto* display : matches)
+                        display->ingest_pose_frame(*frame);
+                }
             }
         }
         return;
@@ -354,15 +356,110 @@ void BagDisplaySync::process_message(const BagMessage&            msg,
 
     if (msg.type == "sensor_msgs/msg/PointCloud2")
     {
-        if (auto* display = find_pointcloud(displays, msg.topic))
+        auto matches = find_displays<PointCloudDisplay>(displays, "pointcloud", msg.topic);
+        if (!matches.empty())
         {
             sensor_msgs::msg::PointCloud2 cloud;
             if (deserialize_cdr(msg.serialized_data, cloud))
             {
-                if (auto frame = adapt_pointcloud_message(cloud, msg.topic, 500000))
-                    display->ingest_pointcloud_frame(*frame);
+                for (auto* display : matches)
+                {
+                    const size_t limit = static_cast<size_t>(std::max(1, display->max_points()));
+                    if (auto frame = adapt_pointcloud_message(cloud, msg.topic, limit))
+                        display->ingest_pointcloud_frame(*frame);
+                }
             }
         }
+        return;
+    }
+
+    if (msg.type == "sensor_msgs/msg/Image")
+    {
+        auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
+        if (!matches.empty())
+        {
+            sensor_msgs::msg::Image image;
+            if (deserialize_cdr(msg.serialized_data, image))
+            {
+                if (auto frame = adapt_image_message(image, msg.topic))
+                {
+                    for (auto* display : matches)
+                        display->ingest_image_frame(*frame);
+                }
+            }
+        }
+        return;
+    }
+
+    if (msg.type == "sensor_msgs/msg/CompressedImage")
+    {
+        auto matches = find_displays<ImageDisplay>(displays, "image", msg.topic);
+        if (!matches.empty())
+        {
+            sensor_msgs::msg::CompressedImage image;
+            if (deserialize_cdr(msg.serialized_data, image))
+            {
+                if (auto frame = adapt_compressed_image_message(image, msg.topic))
+                {
+                    for (auto* display : matches)
+                        display->ingest_image_frame(*frame);
+                }
+            }
+        }
+        return;
+    }
+
+    if (msg.type == "visualization_msgs/msg/Marker")
+    {
+        auto matches = find_displays<MarkerDisplay>(displays, "marker", msg.topic);
+        if (!matches.empty())
+        {
+            visualization_msgs::msg::Marker marker;
+            if (deserialize_cdr(msg.serialized_data, marker))
+            {
+                if (auto data = adapt_marker_message(marker, msg.topic))
+                {
+                    for (auto* display : matches)
+                        display->ingest_marker_data(*data);
+                }
+            }
+        }
+        return;
+    }
+
+    if (msg.type == "visualization_msgs/msg/MarkerArray")
+    {
+        auto matches = find_displays<MarkerDisplay>(displays, "marker", msg.topic);
+        if (!matches.empty())
+        {
+            visualization_msgs::msg::MarkerArray array;
+            if (deserialize_cdr(msg.serialized_data, array))
+            {
+                const auto markers = adapt_marker_array_message(array, msg.topic);
+                for (auto* display : matches)
+                {
+                    for (const auto& marker : markers)
+                        display->ingest_marker_data(marker);
+                }
+            }
+        }
+        return;
+    }
+
+    if (msg.type == "nav_msgs/msg/OccupancyGrid")
+    {
+        auto matches = find_displays<OccupancyGridDisplay>(displays, "occupancy_grid", msg.topic);
+        if (!matches.empty())
+        {
+            nav_msgs::msg::OccupancyGrid grid;
+            if (deserialize_cdr(msg.serialized_data, grid))
+            {
+                auto frame = decode_occupancy_grid(grid, msg.topic);
+                for (auto* display : matches)
+                    display->ingest_grid_frame(frame);
+            }
+        }
+        return;
     }
 }
 

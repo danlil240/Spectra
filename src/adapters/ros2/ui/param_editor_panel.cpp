@@ -4,6 +4,7 @@
 #include "ui/floating_window_placement.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <format>
@@ -1603,14 +1604,23 @@ void ParamEditorPanel::draw_param_table()
         names = param_names_;
     }
 
-    // Apply search filter
+    // Apply case-insensitive search filter
     std::string filter(search_buf_);
     if (!filter.empty())
     {
+        auto to_lower = [](std::string s)
+        {
+            std::transform(s.begin(),
+                           s.end(),
+                           s.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return s;
+        };
+        const std::string filter_lower = to_lower(filter);
         names.erase(std::remove_if(names.begin(),
                                    names.end(),
                                    [&](const std::string& n)
-                                   { return n.find(filter) == std::string::npos; }),
+                                   { return to_lower(n).find(filter_lower) == std::string::npos; }),
                     names.end());
     }
 
@@ -1702,18 +1712,22 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
     if (entry.set_error)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
-        ImGui::TextUnformatted("Error");
+        ImGui::TextUnformatted("[!]");
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Set failed: %s", entry.set_error_reason.c_str());
+            ImGui::SetTooltip("Set failed: %s\nEdit the value below to retry.",
+                              entry.set_error_reason.c_str());
+        ImGui::SameLine();
     }
-    else if (entry.descriptor.read_only)
+
+    if (entry.descriptor.read_only)
     {
         // Read-only: display value, no widget
         ImGui::TextDisabled("%s", entry.current.to_display_string(48).c_str());
     }
     else
     {
+        const ParamValue prev_staged = entry.staged;
         switch (entry.type)
         {
             case ParamType::Bool:
@@ -1731,6 +1745,11 @@ void ParamEditorPanel::draw_param_row(ParamEntry& entry)
             default:
                 draw_array_widget(entry);
                 break;
+        }
+        if (entry.set_error && entry.staged != prev_staged)
+        {
+            entry.set_error = false;
+            entry.set_error_reason.clear();
         }
     }
 
@@ -1840,10 +1859,11 @@ void ParamEditorPanel::draw_array_widget(ParamEntry& entry)
 
 void ParamEditorPanel::draw_preset_popup()
 {
-    if (!show_preset_popup_)
-        return;
-    ImGui::OpenPopup("##presets_popup");
-    show_preset_popup_ = false;
+    if (show_preset_popup_)
+    {
+        ImGui::OpenPopup("##presets_popup");
+        show_preset_popup_ = false;
+    }
 
     if (!ImGui::BeginPopup("##presets_popup"))
         return;

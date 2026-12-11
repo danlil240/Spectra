@@ -135,6 +135,15 @@ void OccupancyGridDisplay::set_topic(const std::string& topic)
     subscribe_retry_.request();
 }
 
+void OccupancyGridDisplay::clear_playback()
+{
+    std::lock_guard<std::mutex> lock(frame_mutex_);
+    frame_.reset();
+    pose_.reset();
+    built_frame_.reset();
+    entity_.reset();
+}
+
 void OccupancyGridDisplay::draw_inspector_ui()
 {
 #ifdef SPECTRA_USE_IMGUI
@@ -153,14 +162,33 @@ void OccupancyGridDisplay::draw_inspector_ui()
 
 std::string OccupancyGridDisplay::serialize_config_blob() const
 {
-    return std::format("alpha={:.3f}", alpha_);
+    return std::format("topic={};alpha={:.3f}", topic_, alpha_);
 }
 
 void OccupancyGridDisplay::deserialize_config_blob(const std::string& blob)
 {
-    float a = alpha_;
-    if (std::sscanf(blob.c_str(), "alpha=%f", &a) == 1)
-        alpha_ = a;
+    if (blob.empty())
+        return;
+
+    size_t pos = 0;
+    while (pos < blob.size())
+    {
+        size_t semi = blob.find(';', pos);
+        if (semi == std::string::npos)
+            semi = blob.size();
+        const std::string token = blob.substr(pos, semi - pos);
+        if (token.rfind("topic=", 0) == 0)
+        {
+            set_topic(token.substr(6));
+        }
+        else if (token.rfind("alpha=", 0) == 0)
+        {
+            float a = alpha_;
+            if (std::sscanf(token.c_str(), "alpha=%f", &a) == 1)
+                alpha_ = a;
+        }
+        pos = semi + 1;
+    }
 }
 
 void OccupancyGridDisplay::ingest_grid_frame(OccupancyGridFrame frame)

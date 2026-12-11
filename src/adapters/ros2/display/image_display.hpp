@@ -62,6 +62,7 @@ class ImageDisplay : public DisplayPlugin
     void        deserialize_config_blob(const std::string& blob) override;
 
     void                              ingest_image_frame(ImageFrame frame);
+    void                              clear_playback() override;
     std::shared_ptr<const ImageFrame> latest_frame() const;
 
    private:

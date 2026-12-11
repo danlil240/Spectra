@@ -5,6 +5,7 @@
 #include "expression_editor.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <format>
 #include <string>
@@ -295,14 +296,24 @@ bool ExpressionEditor::draw_expression_input()
         if (ImGui::BeginPopup("##field_ac",
                               ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
         {
-            // Build the filtered list; a long graph shows the first matches only.
+            // Build the filtered list (case-insensitive); a long graph shows the first matches.
+            auto to_lower = [](std::string s)
+            {
+                std::transform(s.begin(),
+                               s.end(),
+                               s.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return s;
+            };
+            const std::string prefix_lower = to_lower(autocomplete_prefix_);
+
             constexpr size_t kMaxShown = 200;
             std::vector<int> matches;
             for (int i = 0; i < static_cast<int>(field_entries_.size()); ++i)
             {
                 const auto& e = field_entries_[static_cast<size_t>(i)];
-                if (autocomplete_prefix_.empty()
-                    || e.display.find(autocomplete_prefix_) != std::string::npos)
+                if (prefix_lower.empty()
+                    || to_lower(e.display).find(prefix_lower) != std::string::npos)
                 {
                     matches.push_back(i);
                     if (matches.size() >= kMaxShown)
@@ -319,6 +330,33 @@ bool ExpressionEditor::draw_expression_input()
                 // Clamp selection.
                 if (autocomplete_selected_ >= static_cast<int>(matches.size()))
                     autocomplete_selected_ = static_cast<int>(matches.size()) - 1;
+                if (autocomplete_selected_ < 0)
+                    autocomplete_selected_ = 0;
+
+                auto accept_match = [&](const FieldEntry& e)
+                {
+                    // Replace only the current $token so trailing expression text is preserved.
+                    const std::string insert = e.display;   // "$/topic/field"
+                    const size_t      len    = std::strlen(expr_buf_raw_);
+                    const size_t      start  = static_cast<size_t>(
+                        std::clamp(autocomplete_trigger_pos_, 0, static_cast<int>(len)));
+                    size_t token_end = start + (start < len && expr_buf_raw_[start] == '$' ? 1 : 0);
+                    while (token_end < len
+                           && (expr_buf_raw_[token_end] == '/'
+                               || !std::strchr(" \t\n+-*()^,", expr_buf_raw_[token_end])))
+                    {
+                        ++token_end;
+                    }
+                    std::string new_expr = std::string(expr_buf_raw_, start) + insert
+                                           + std::string(expr_buf_raw_ + token_end);
+                    const size_t copy_len = std::min(new_expr.size(), EXPR_BUF_SIZE - 1);
+                    std::memcpy(expr_buf_raw_, new_expr.c_str(), copy_len);
+                    expr_buf_raw_[copy_len] = '\0';
+                    expr_buf_               = expr_buf_raw_;
+                    validate();
+                    autocomplete_open_ = false;
+                    ImGui::CloseCurrentPopup();
+                };
 
                 for (int mi = 0; mi < static_cast<int>(matches.size()); ++mi)
                 {
@@ -326,29 +364,26 @@ bool ExpressionEditor::draw_expression_input()
                     const bool  sel = (mi == autocomplete_selected_);
                     if (ImGui::Selectable(e.display.c_str(), sel))
                     {
-                        // Replace from the '$' to the end of the text.
-                        const std::string insert        = e.display;   // "$/topic/field"
-                        const int         before_dollar = autocomplete_trigger_pos_;
-                        std::string       new_expr =
-                            std::string(expr_buf_raw_, static_cast<size_t>(before_dollar)) + insert;
-                        const size_t copy_len = std::min(new_expr.size(), EXPR_BUF_SIZE - 1);
-                        std::memcpy(expr_buf_raw_, new_expr.c_str(), copy_len);
-                        expr_buf_raw_[copy_len] = '\0';
-                        expr_buf_               = expr_buf_raw_;
-                        validate();
-                        autocomplete_open_ = false;
-                        ImGui::CloseCurrentPopup();
+                        accept_match(e);
                     }
                     if (sel)
                         ImGui::SetScrollHereY();
                 }
 
-                // Keyboard navigation.
+                // Keyboard navigation and acceptance.
                 if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
                     autocomplete_selected_ =
                         std::min(autocomplete_selected_ + 1, static_cast<int>(matches.size()) - 1);
                 if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
                     autocomplete_selected_ = std::max(autocomplete_selected_ - 1, 0);
+                if ((ImGui::IsKeyPressed(ImGuiKey_Enter)
+                     || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)
+                     || ImGui::IsKeyPressed(ImGuiKey_Tab))
+                    && !ctrl_enter)
+                {
+                    accept_match(
+                        field_entries_[static_cast<size_t>(matches[autocomplete_selected_])]);
+                }
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape))
                 {
                     autocomplete_open_ = false;

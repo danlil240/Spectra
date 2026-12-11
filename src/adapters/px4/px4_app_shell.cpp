@@ -348,6 +348,14 @@ bool Px4AppShell::init()
     bridge_.set_send_heartbeat(cfg_.send_heartbeat);
     bridge_.set_rate_requests_allowed(cfg_.rate_requests);
     live_panel_->set_disconnect_callback([this]() { disconnect_live(); });
+    live_panel_->set_live_view_hooks({
+        .is_paused            = [this]() { return live_paused(); },
+        .set_paused           = [this](bool p) { set_live_paused(p); },
+        .is_following         = [this]() { return follow_live_; },
+        .set_following        = [this](bool f) { set_follow_live(f); },
+        .history_window_s     = [this]() { return history_window(); },
+        .set_history_window_s = [this](double s) { set_history_window(s); },
+    });
     file_panel_->set_file_callback(
         [this](const std::string& path)
         {
@@ -591,6 +599,7 @@ void Px4AppShell::draw()
     draw_field_drop_target();
     draw_preset_popup();
     draw_formula_popup();
+    draw_comparison_offset_popup();
 #endif
 }
 
@@ -1231,7 +1240,7 @@ bool Px4AppShell::extract_group_field(const FigurePlots&   fp,
 
 double Px4AppShell::offset_for_log(uint8_t log_id) const
 {
-    return log_id == 1 ? comparison_offset_ : origin_offset_;
+    return log_id == 1 ? (comparison_offset_ + comparison_manual_offset_s_) : origin_offset_;
 }
 
 double Px4AppShell::view_offset_for(const std::vector<AutoPlotField>& fields) const
@@ -1241,8 +1250,29 @@ double Px4AppShell::view_offset_for(const std::vector<AutoPlotField>& fields) co
             return origin_offset_;
     for (const auto& f : fields)
         if (!f.live && f.log_id == 1)
-            return comparison_offset_;
+            return comparison_offset_ + comparison_manual_offset_s_;
     return 0.0;
+}
+
+void Px4AppShell::set_history_window(double seconds)
+{
+    const double clamped = std::clamp(seconds, 1.0, 3600.0);
+    cfg_.time_window_s   = clamped;
+    for (auto& fp : plots_)
+        fp->mgr.set_time_window(clamped);
+    session_dirty_ = true;
+}
+
+void Px4AppShell::set_comparison_manual_offset(double offset_s)
+{
+    if (!std::isfinite(offset_s) || offset_s == comparison_manual_offset_s_)
+        return;
+    const double prev           = comparison_manual_offset_s_;
+    comparison_manual_offset_s_ = offset_s;
+    if (comparison_open())
+        apply_origins(time_origin_, origin_offset_, comparison_origin_, comparison_offset_);
+    if (prev != comparison_manual_offset_s_)
+        session_dirty_ = true;
 }
 bool Px4AppShell::is_live_field(const PlotField& pf) const
 {
@@ -1337,13 +1367,15 @@ bool has_log_fields(const std::vector<SubplotGroup>& groups)
 Px4Session Px4AppShell::capture_session() const
 {
     Px4Session s;
-    s.last_file        = last_file_;
-    s.link_x           = link_x_;
-    s.history_window_s = cfg_.time_window_s;
-    s.time_origin      = time_origin_;
-    s.link             = live_link().to_string();
-    s.send_heartbeat   = bridge_.send_heartbeat();
-    s.rate_requests    = bridge_.rate_requests_allowed();
+    s.last_file         = last_file_;
+    s.link_x            = link_x_;
+    s.show_flight_modes = show_modes_;
+    s.show_events       = show_events_;
+    s.history_window_s  = cfg_.time_window_s;
+    s.time_origin       = time_origin_;
+    s.link              = live_link().to_string();
+    s.send_heartbeat    = bridge_.send_heartbeat();
+    s.rate_requests     = bridge_.rate_requests_allowed();
     if (load_job_ && load_job_->log_id == 1)
         s.comparison_file = load_job_->path;   // still loading: it comes back next time
     else if (!comparison_file_.empty())
@@ -1351,6 +1383,7 @@ Px4Session Px4AppShell::capture_session() const
     else
         s.comparison_file = pending_comparison_path_;
     s.comparison_time_origin = comparison_open() ? comparison_origin_ : pending_comparison_origin_;
+    s.comparison_manual_offset_s = comparison_manual_offset_s_;
     for (const auto& g : active_plots().groups)
     {
         SubplotGroup out;
@@ -1452,7 +1485,10 @@ bool Px4AppShell::restore_session()
     }
     last_session_error_.clear();
 
-    link_x_ = s.link_x;
+    link_x_                     = s.link_x;
+    show_modes_                 = s.show_flight_modes;
+    show_events_                = s.show_events;
+    comparison_manual_offset_s_ = s.comparison_manual_offset_s;
     if (!cfg_.window_from_cli)
     {
         cfg_.time_window_s = s.history_window_s;
@@ -2399,6 +2435,22 @@ bool Px4AppShell::is_field_series(const spectra::Series* s) const
     return false;
 }
 
+bool Px4AppShell::is_derived_series(const spectra::Series* s) const
+{
+    if (!s)
+        return false;
+    for (const auto& fp : plots_)
+    {
+        if (!fp->figure)
+            continue;
+        if (std::find(fp->derived_drawn.begin(), fp->derived_drawn.end(), s)
+                != fp->derived_drawn.end()
+            && figure_holds(*fp->figure, s))
+            return true;
+    }
+    return false;
+}
+
 std::string Px4AppShell::y_label_for(const SubplotGroup& group)
 {
     if (group.kind == SubplotKind::Spectrum && group.ylabel.empty())
@@ -2782,6 +2834,31 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 fp.mgr.remove_field(k);
         }
     }
+    // Also detect user removal of derived series (Spectrum, Spectrogram, Trajectory)
+    // so individual derived subplots can be dismissed without "Close All Plots".
+    for (auto& group : fp.groups)
+    {
+        if (group.kind == SubplotKind::Time || group.derived_series.empty())
+            continue;
+        bool removed_any = false;
+        for (size_t ds = group.derived_series.size(); ds-- > 0;)
+        {
+            const spectra::Series* s = group.derived_series[ds];
+            if (!figure_holds(*fig, s))
+            {
+                std::erase(fp.derived_drawn, s);
+                group.derived_series.erase(group.derived_series.begin()
+                                           + static_cast<ptrdiff_t>(ds));
+                removed_any = true;
+            }
+        }
+        if (removed_any)
+        {
+            user_removed = true;
+            if (group.derived_series.empty())
+                group.fields.clear();
+        }
+    }
     if (user_removed)
     {
         for (size_t g = fp.groups.size(); g-- > 0;)
@@ -2880,7 +2957,13 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                 continue;
             const spectra::AxisLimits xl = axes_vec[i]->x_limits();
             if (!same(xl.min, fp.follow_lo) || !same(xl.max, fp.follow_hi))
+            {
                 follow_live_ = false;
+                if (toasts_)
+                    toasts_->info(
+                        "Follow Live paused",
+                        "You panned or zoomed a live plot. Click 'Follow Live' to resume.");
+            }
         }
     }
     bool live_changed = false;   // a live series got new points or was (re)built
@@ -3062,6 +3145,11 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             }
             else if (live_src)
             {
+                if (live_paused_)
+                {
+                    fp.mgr.discard_live_delta(live_idx);
+                    continue;
+                }
                 LiveDelta delta;
                 fp.mgr.take_live_delta(live_idx, delta);
                 if (force)
@@ -3383,7 +3471,17 @@ bool Px4AppShell::set_time_origin(TimeOrigin origin)
     }
     if (origin == time_origin_ && *offset == origin_offset_)
         return true;
-    apply_origins(origin, *offset, comparison_origin_, comparison_offset_);
+    TimeOrigin next_comp_origin = comparison_origin_;
+    double     next_comp_offset = comparison_offset_;
+    if (comparison_open())
+    {
+        if (const auto comp_off = origin_offset_s(comparison_reader_, comparison_timeline_, origin))
+        {
+            next_comp_origin = origin;
+            next_comp_offset = *comp_off;
+        }
+    }
+    apply_origins(origin, *offset, next_comp_origin, next_comp_offset);
     return true;
 }
 

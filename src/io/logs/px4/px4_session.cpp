@@ -146,11 +146,13 @@ std::string Px4Session::default_presets_dir()
 std::string Px4Session::to_json_text() const
 {
     json root;
-    root["version"]          = version;
-    root["last_file"]        = last_file;
-    root["link_x"]           = link_x;
-    root["history_window_s"] = history_window_s;
-    root["time_origin"]      = time_origin_key(time_origin);
+    root["version"]           = version;
+    root["last_file"]         = last_file;
+    root["link_x"]            = link_x;
+    root["show_flight_modes"] = show_flight_modes;
+    root["show_events"]       = show_events;
+    root["history_window_s"]  = history_window_s;
+    root["time_origin"]       = time_origin_key(time_origin);
     if (!link.empty())
     {
         root["link"]           = link;
@@ -159,8 +161,9 @@ std::string Px4Session::to_json_text() const
     }
     if (!comparison_file.empty())
     {
-        root["comparison_file"]        = comparison_file;
-        root["comparison_time_origin"] = time_origin_key(comparison_time_origin);
+        root["comparison_file"]            = comparison_file;
+        root["comparison_time_origin"]     = time_origin_key(comparison_time_origin);
+        root["comparison_manual_offset_s"] = comparison_manual_offset_s;
     }
 
     json groups_json = json::array();
@@ -214,17 +217,20 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
     }
 
     Px4Session s;
-    s.last_file        = get_string(root, "last_file");
-    s.link_x           = get_bool(root, "link_x", true);
-    s.history_window_s = get_number(root, "history_window_s", 60.0);
+    s.last_file         = get_string(root, "last_file");
+    s.link_x            = get_bool(root, "link_x", true);
+    s.show_flight_modes = get_bool(root, "show_flight_modes", true);
+    s.show_events       = get_bool(root, "show_events", true);
+    s.history_window_s  = get_number(root, "history_window_s", 60.0);
     if (s.history_window_s <= 0.0)
         s.history_window_s = 60.0;
-    s.time_origin            = time_origin_from_key(get_string(root, "time_origin"));
-    s.link                   = get_string(root, "link");
-    s.send_heartbeat         = get_bool(root, "send_heartbeat", false);
-    s.rate_requests          = get_bool(root, "rate_requests", true);
-    s.comparison_file        = get_string(root, "comparison_file");
-    s.comparison_time_origin = time_origin_from_key(get_string(root, "comparison_time_origin"));
+    s.time_origin                = time_origin_from_key(get_string(root, "time_origin"));
+    s.link                       = get_string(root, "link");
+    s.send_heartbeat             = get_bool(root, "send_heartbeat", false);
+    s.rate_requests              = get_bool(root, "rate_requests", true);
+    s.comparison_file            = get_string(root, "comparison_file");
+    s.comparison_time_origin     = time_origin_from_key(get_string(root, "comparison_time_origin"));
+    s.comparison_manual_offset_s = get_number(root, "comparison_manual_offset_s", 0.0);
 
     const auto groups_it = root.find("groups");
     if (groups_it != root.end())

@@ -61,6 +61,7 @@ bool Ros2Bridge::init(const std::string& node_name,
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
     executor_->add_node(node_);
     hub_ = std::make_unique<TopicSubscriptionHub>(node_);
+    hub_->set_error_handler(error_fn_);
 
     set_state(BridgeState::Initialized);
     return true;
@@ -159,7 +160,11 @@ void Ros2Bridge::spin_thread_func()
 {
     while (rclcpp::ok() && !stop_requested_.load(std::memory_order_acquire))
     {
-        executor_->spin_once(std::chrono::milliseconds(10));
+        // An exception from a callback on the node (rosout, TF, services)
+        // is reported and the executor keeps running.
+        if (!errors_.guard("ROS executor",
+                           [this] { executor_->spin_once(std::chrono::milliseconds(10)); }))
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     // State transition to ShuttingDown/Stopped is handled by shutdown().
@@ -168,6 +173,14 @@ void Ros2Bridge::spin_thread_func()
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+void Ros2Bridge::set_error_handler(RosErrorFn fn)
+{
+    error_fn_ = fn;
+    errors_.set(fn);
+    if (hub_)
+        hub_->set_error_handler(std::move(fn));
+}
 
 void Ros2Bridge::set_state(BridgeState s)
 {

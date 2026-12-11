@@ -17,6 +17,12 @@ add_spectra_plugin(transform_smooth)
 add_spectra_plugin(export_csv)
 add_spectra_plugin(overlay_crosshair)
 
+# Panel + menu item (API v2.3): reads IMGUI_VERSION_NUM and draws with ImGui.
+if(DEFINED imgui_SOURCE_DIR)
+    add_spectra_plugin(panel_hello)
+    target_include_directories(panel_hello SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+endif()
+
 # ─── Heatmap series type plugin (requires shader compilation) ─────────────────
 
 set(HEATMAP_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)

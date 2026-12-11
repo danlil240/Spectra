@@ -665,4 +665,63 @@ TEST(UiShellButtons, EnsureContrastLeavesGoodPairsAlone)
               12.0f);
 }
 
+// Plugin and adapter panels draw on the start page too, where no figure is
+// open yet; core panels are left to ImGuiIntegration there.
+TEST(UiShellPanels, ExtensionPanelsDrawWithoutFigure)
+{
+    ImGuiIntegration           imgui;
+    ui::shell::SpectraAppShell shell(&imgui);
+    shell.set_current_figure(nullptr);
+
+    int                  draws = 0;
+    ui::shell::PanelInfo info;
+    info.id              = "test.panel";
+    info.title           = "Test";
+    info.default_visible = true;
+    shell.panels().add(std::make_unique<ui::shell::CallbackPanel>(info, [&](bool*) { ++draws; }));
+
+    int core_draws = 0;
+    info.id        = "core.fake";
+    shell.panels().add(
+        std::make_unique<ui::shell::CallbackPanel>(info, [&](bool*) { ++core_draws; }));
+
+    shell.draw_extension_panels();
+    EXPECT_EQ(draws, 1);
+    EXPECT_EQ(core_draws, 0);
+}
+
+// Several scene renderers can share a window (adapter shell, plugins); the
+// legacy single slot still works and runs first.
+TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
+{
+    ImGuiIntegration imgui;
+    std::vector<int> calls;
+    const auto       a = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(1); });
+    const auto       b = imgui.add_scene_render_callback([&](Renderer&) { calls.push_back(2); });
+    imgui.set_scene_render_callback([&](Renderer&) { calls.push_back(0); });
+    EXPECT_NE(a, b);
+
+    auto run = [&]
+    {
+        calls.clear();
+        imgui.for_each_scene_render_callback([&](const ImGuiIntegration::SceneRenderCallback& cb)
+                                             { cb(*renderer_); });
+    };
+    run();
+    EXPECT_EQ(calls, (std::vector<int>{0, 1, 2}));
+
+    EXPECT_TRUE(imgui.remove_scene_render_callback(a));
+    EXPECT_FALSE(imgui.remove_scene_render_callback(a));
+    run();
+    EXPECT_EQ(calls, (std::vector<int>{0, 2}));
+
+    imgui.set_scene_render_callback({});
+    run();
+    EXPECT_EQ(calls, (std::vector<int>{2}));
+
+    const auto c = imgui.add_scene_render_callback([](Renderer&) {});
+    EXPECT_NE(c, a);   // ids are never reused
+    EXPECT_NE(c, b);
+}
+
 #endif   // SPECTRA_USE_IMGUI

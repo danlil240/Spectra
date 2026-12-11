@@ -6,7 +6,6 @@
 #include <cstring>
 #include <numeric>
 
-#include "subplot_manager.hpp"
 #include "ui/topic_list_panel.hpp"
 
 #include <spectra/color.hpp>
@@ -513,71 +512,9 @@ void TopicStatsOverlay::draw(bool* p_open, int active_subplot_slot)
         return;
     }
     draw_inline();
-    draw_series_controls(subplot_mgr_, active_subplot_slot);
+    if (series_controls_)
+        series_controls_(active_subplot_slot);
     spectra::ui::shell::end_panel();
-}
-void TopicStatsOverlay::draw_series_controls(SubplotManager* subplot_mgr, int active_slot)
-{
-    if (!subplot_mgr || active_slot < 1)
-        return;
-
-    const StatsSnapshot snap = snapshot();
-    if (snap.topic.empty())
-        return;
-
-    const int n_series = subplot_mgr->slot_series_count(active_slot);
-    if (n_series <= 0)
-        return;
-
-    bool any_for_topic = false;
-    for (int i = 0; i < n_series; ++i)
-    {
-        const SeriesEntry* entry = subplot_mgr->slot_series(active_slot, i);
-        if (entry && entry->topic == snap.topic)
-        {
-            any_for_topic = true;
-            break;
-        }
-    }
-    if (!any_for_topic)
-        return;
-
-    ImGui::Separator();
-    ImGui::TextDisabled("Series on plot %d", active_slot);
-
-    for (int i = 0; i < n_series; ++i)
-    {
-        const SeriesEntry* entry = subplot_mgr->slot_series(active_slot, i);
-        if (!entry || entry->topic != snap.topic || !entry->series)
-            continue;
-
-        ImGui::PushID(i);
-        auto&                series  = *entry->series;
-        const spectra::Color c       = series.color();
-        float                rgba[4] = {c.r, c.g, c.b, c.a};
-        if (ImGui::ColorEdit4("##color", rgba, ImGuiColorEditFlags_NoInputs))
-            series.set_color({rgba[0], rgba[1], rgba[2], rgba[3]});
-
-        ImGui::SameLine();
-        ImGui::TextUnformatted(entry->field_path.c_str());
-
-        ImGui::SameLine();
-        bool visible = series.visible();
-        if (ImGui::Checkbox("##vis", &visible))
-            series.visible(visible);
-
-        ImGui::SameLine();
-        float width = series.width();
-        ImGui::SetNextItemWidth(60.0f);
-        if (ImGui::SliderFloat("##width", &width, 0.5f, 6.0f, "%.1f"))
-            series.width(width);
-
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Remove"))
-            subplot_mgr->remove_series_from_slot(active_slot, entry->topic, entry->field_path);
-
-        ImGui::PopID();
-    }
 }
 
 #else   // SPECTRA_USE_IMGUI
@@ -591,7 +528,6 @@ void TopicStatsOverlay::draw_stat_row(const char* /*label*/,
 void TopicStatsOverlay::draw_inline() {}
 
 void TopicStatsOverlay::draw(bool* /*p_open*/, int /*active_subplot_slot*/) {}
-void TopicStatsOverlay::draw_series_controls(SubplotManager*, int) {}
 
 #endif   // SPECTRA_USE_IMGUI
 

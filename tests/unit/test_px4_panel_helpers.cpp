@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "ui/px4_panel_helpers.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
 
 #include <string>
 #include <vector>

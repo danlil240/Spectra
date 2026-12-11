@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-#include "px4_timeline.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
 #include "ulog_reader.hpp"
 
 #include <cmath>

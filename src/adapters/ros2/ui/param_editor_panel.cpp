@@ -373,6 +373,11 @@ ParamEditorPanel::ParamEditorPanel(rclcpp::Node::SharedPtr node) : node_(std::mo
 
 ParamEditorPanel::~ParamEditorPanel()
 {
+    // A refresh in progress gives up at its next wait.
+    abort_refresh_.store(true, std::memory_order_release);
+    if (refresh_thread_.joinable())
+        refresh_thread_.join();
+
     // Signal the set-worker thread to stop and join.
     stop_worker_.store(true, std::memory_order_release);
     set_cv_.notify_one();
@@ -489,7 +494,15 @@ void ParamEditorPanel::refresh()
     if (!refreshing_.compare_exchange_strong(expected, true))
         return;
 
-    std::thread([this]() { do_refresh(); }).detach();
+    // The previous refresh has finished; it may still be returning from its callback.
+    if (refresh_thread_.joinable())
+    {
+        if (refresh_thread_.get_id() == std::this_thread::get_id())
+            refresh_thread_.detach();   // refresh() from the refresh-done callback
+        else
+            refresh_thread_.join();
+    }
+    refresh_thread_ = std::thread([this]() { do_refresh(); });
 }
 
 void ParamEditorPanel::do_refresh()
@@ -511,6 +524,11 @@ void ParamEditorPanel::do_refresh()
 
     auto finish = [&](bool ok, const std::string& err = {})
     {
+        if (abort_refresh_.load(std::memory_order_acquire))
+        {
+            refreshing_.store(false);   // the panel is going: no callback
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(mutex_);
             if (!err.empty())
@@ -539,13 +557,27 @@ void ParamEditorPanel::do_refresh()
     // graph from this detached thread, which fights FastDDS's discovery
     // thread for the participant mutex and deadlocks when namespaced
     // nodes are present.
-    auto poll_service_ready = [](auto& client, int max_attempts, int sleep_ms) -> bool
+    auto poll_service_ready = [this](auto& client, int max_attempts, int sleep_ms) -> bool
     {
         for (int i = 0; i < max_attempts; ++i)
         {
+            if (abort_refresh_.load(std::memory_order_acquire))
+                return false;
             if (client->service_is_ready())
                 return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
+        }
+        return false;
+    };
+    // Up to 5 s for a reply, given up early when the panel goes.
+    auto reply_ready = [this](auto& future) -> bool
+    {
+        for (int i = 0; i < 100; ++i)
+        {
+            if (abort_refresh_.load(std::memory_order_acquire))
+                return false;
+            if (future.wait_for(50ms) == std::future_status::ready)
+                return true;
         }
         return false;
     };
@@ -559,7 +591,7 @@ void ParamEditorPanel::do_refresh()
         return;
     }
     auto list_future = lc->async_send_request(list_req);
-    if (list_future.wait_for(5s) != std::future_status::ready)
+    if (!reply_ready(list_future))
     {
         finish(false, "ListParameters timed out");
         return;
@@ -588,7 +620,7 @@ void ParamEditorPanel::do_refresh()
         auto desc_req    = std::make_shared<rcl_interfaces::srv::DescribeParameters::Request>();
         desc_req->names  = names;
         auto desc_future = dc->async_send_request(desc_req);
-        if (desc_future.wait_for(5s) == std::future_status::ready)
+        if (reply_ready(desc_future))
         {
             auto desc_resp = desc_future.get();
             if (desc_resp)
@@ -610,7 +642,7 @@ void ParamEditorPanel::do_refresh()
     auto get_req    = std::make_shared<rcl_interfaces::srv::GetParameters::Request>();
     get_req->names  = names;
     auto get_future = gc->async_send_request(get_req);
-    if (get_future.wait_for(5s) != std::future_status::ready)
+    if (!reply_ready(get_future))
     {
         finish(false, "GetParameters timed out");
         return;

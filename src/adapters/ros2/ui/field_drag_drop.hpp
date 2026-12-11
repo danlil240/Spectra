@@ -28,9 +28,11 @@
 //   All draw methods are no-ops when SPECTRA_USE_IMGUI is not defined.
 //   The pure data types (FieldDragPayload, PlotTarget) are always available.
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
 struct ImGuiPayload;
@@ -169,6 +171,11 @@ class FieldDragDrop
     // Returns true if a pending plot request was queued by the context menu
     // and clears the pending state.  Call once per frame.
     bool consume_pending_request(FieldDragPayload& payload_out, PlotTarget& target_out);
+
+    // The bytes begin_drag_source() hands ImGui for `payload`, and back.
+    // parse_payload_bytes() is false when the bytes are too short or name no topic.
+    static std::vector<unsigned char> encode_payload(const FieldDragPayload& payload);
+    static bool parse_payload_bytes(const void* data, size_t size, FieldDragPayload& out);
 
 #ifdef SPECTRA_USE_IMGUI
     // Parse an ImGui drag-drop payload emitted by FieldDragDrop::begin_drag_source.

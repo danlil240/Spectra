@@ -4,10 +4,13 @@
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "ui/app/launch_files.hpp"
+#include "ui/workspace/native_plugin_manifest.hpp"
 #include "ui/figures/empty_axes_hint.hpp"
 
 using namespace spectra;
@@ -130,6 +133,87 @@ TEST(OpenFileRouting, KindLabels)
 }
 
 // ─── Empty-axes hint ─────────────────────────────────────────────────────────
+
+// ─── Plugin file types ───────────────────────────────────────────────────────
+
+namespace
+{
+
+struct LaunchTempDir
+{
+    std::filesystem::path root;
+    LaunchTempDir()
+    {
+        root =
+            std::filesystem::temp_directory_path()
+            / ("spectra_launch_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed())
+               + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+    }
+    ~LaunchTempDir() { std::filesystem::remove_all(root); }
+    std::string file(const std::string& name) const
+    {
+        const auto p = root / name;
+        std::ofstream(p) << "x";
+        return p.string();
+    }
+};
+
+NativePluginManifest ros_manifest(bool opens_directories)
+{
+    NativePluginManifest m;
+    m.name              = "ROS 2";
+    m.file_extensions   = {"db3", "MCAP"};
+    m.opens_directories = opens_directories;
+    return m;
+}
+
+}   // namespace
+
+TEST(LaunchFiles, PluginTypesCollectLowerCaseExtensions)
+{
+    const NativeFileTypes none = native_file_types({});
+    EXPECT_TRUE(none.extensions.empty());
+    EXPECT_FALSE(none.directories);
+    EXPECT_FALSE(none.any_loadable);
+
+    const NativeFileTypes ros = native_file_types({ros_manifest(false)});
+    EXPECT_TRUE(ros.any_loadable);
+    EXPECT_FALSE(ros.directories);
+    ASSERT_EQ(ros.extensions.size(), 2u);
+    EXPECT_EQ(ros.extensions[0], "db3");
+    EXPECT_EQ(ros.extensions[1], "mcap");
+}
+
+TEST(LaunchFiles, PluginExtensionAccepted)
+{
+    LaunchTempDir     dir;
+    const std::string bag = dir.file("bag.db3");
+    EXPECT_FALSE(accept_launch_path(bag, native_file_types({})));
+    EXPECT_TRUE(accept_launch_path(bag, native_file_types({ros_manifest(false)})));
+    // Built-in kinds stay accepted without plugins.
+    EXPECT_TRUE(accept_launch_path(dir.file("data.csv"), native_file_types({})));
+    EXPECT_TRUE(accept_launch_path(dir.file("flight.ulg"), native_file_types({})));
+}
+
+TEST(LaunchFiles, DirectoryOnlyWithPluginThatOpensDirectories)
+{
+    LaunchTempDir dir;
+    const auto    folder = (dir.root / "bag_folder").string();
+    std::filesystem::create_directories(folder);
+    EXPECT_FALSE(accept_launch_path(folder, native_file_types({})));
+    EXPECT_FALSE(accept_launch_path(folder, native_file_types({ros_manifest(false)})));
+    EXPECT_TRUE(accept_launch_path(folder, native_file_types({ros_manifest(true)})));
+}
+
+TEST(LaunchFiles, UnknownStillRejected)
+{
+    LaunchTempDir dir;
+    const auto    types = native_file_types({ros_manifest(true)});
+    EXPECT_FALSE(accept_launch_path(dir.file("notes.docx"), types));
+    EXPECT_FALSE(accept_launch_path((dir.root / "missing.db3").string(), types));
+}
 
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
 {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <thread>
 
 #include <rclcpp/generic_subscription.hpp>
 #include <rclcpp/serialization.hpp>
@@ -38,6 +39,7 @@ struct HubObserverSlot
     };
     std::mutex             mutex;
     std::shared_ptr<Entry> entry;
+    RosErrorSink           errors;   // exceptions of consumers and of the hub thread
 
     std::shared_ptr<Entry> get()
     {
@@ -368,7 +370,13 @@ void TopicSubscription::on_message(sub_compat::SerializedMessageCallbackArg mess
     {
         if (const auto entry = observer_->get())
             call_through_gate(entry->gate,
-                              [&] { entry->callback(TopicArrival{topic_, type_, *message}); });
+                              [&]
+                              {
+                                  observer_->errors.guard(
+                                      topic_,
+                                      [&]
+                                      { entry->callback(TopicArrival{topic_, type_, *message}); });
+                              });
     }
 
     std::shared_ptr<const ConsumerList> consumers;
@@ -427,7 +435,16 @@ void TopicSubscription::dispatch(const ConsumerList&              consumers,
         if (!c->callback)
             continue;
         m.data = c->decode ? data : nullptr;
-        call_through_gate(*c->gate, [&] { c->callback(m); });
+        // A consumer that throws keeps its subscription; the others still get
+        // the message.
+        call_through_gate(*c->gate,
+                          [&]
+                          {
+                              if (observer_)
+                                  observer_->errors.guard(topic_, [&] { c->callback(m); });
+                              else
+                                  RosErrorSink{}.guard(topic_, [&] { c->callback(m); });
+                          });
     }
 }
 
@@ -447,6 +464,11 @@ TopicSubscriptionHub::TopicSubscriptionHub(rclcpp::Node::SharedPtr node)
 TopicSubscriptionHub::~TopicSubscriptionHub()
 {
     stop();
+}
+
+void TopicSubscriptionHub::set_error_handler(RosErrorFn fn)
+{
+    observer_->errors.set(std::move(fn));
 }
 
 void TopicSubscriptionHub::start()
@@ -472,8 +494,15 @@ void TopicSubscriptionHub::thread_func()
 {
     while (rclcpp::ok() && !stop_requested_.load(std::memory_order_acquire))
     {
-        executor_->spin_once(std::chrono::milliseconds(10));
-        deliver_replays();
+        const bool ok =
+            observer_->errors.guard("ROS topic thread",
+                                    [&]
+                                    {
+                                        executor_->spin_once(std::chrono::milliseconds(10));
+                                        deliver_replays();
+                                    });
+        if (!ok)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 

@@ -183,6 +183,10 @@ class Renderer
         return truncated_text_regions_;
     }
 
+    // Titles and axis labels of 2D axes drawn by render_plot_text() since the
+    // last begin_render_pass() (double-click edits them in place).
+    const std::vector<PlotLabelRegion>& plot_label_regions() const { return plot_label_regions_; }
+
     // Render screen-space plot geometry (2D grid, border, tick marks).
     // Uses Vulkan grid pipeline with a screen-space ortho projection.
     // 3D arrows are rendered inside render_axes() with depth testing.
@@ -417,6 +421,7 @@ class Renderer
 
     // Labels ellipsized during the current frame (see truncated_text_regions()).
     std::vector<TruncatedTextRegion> truncated_text_regions_;
+    std::vector<PlotLabelRegion>     plot_label_regions_;
 
     // Active FigureViewModel for the current render pass (set by render_figure_content).
     // Enables ViewModel-based rendering: axes limits read via AxesViewModel,

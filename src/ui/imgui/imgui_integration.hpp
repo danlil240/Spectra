@@ -292,6 +292,13 @@ class ImGuiIntegration
     DataInteraction* data_interaction() const { return data_interaction_; }
 
     // Plot labels the renderer ellipsized last frame; hovering one shows its full text.
+    // Titles / axis labels drawn in the previous frame: double-click edits one
+    // in place (Enter commits as one undo step, Esc cancels).
+    void set_plot_label_regions(std::vector<PlotLabelRegion> regions)
+    {
+        plot_label_regions_ = std::move(regions);
+    }
+    bool plot_label_edit_active() const { return plot_label_edit_.axes != nullptr; }
     void set_truncated_text_regions(std::vector<TruncatedTextRegion> regions)
     {
         truncated_text_regions_ = std::move(regions);
@@ -1225,6 +1232,17 @@ class ImGuiIntegration
 
     // Ellipsized plot labels (screen rects + full text), see set_truncated_text_regions().
     std::vector<TruncatedTextRegion> truncated_text_regions_;
+    std::vector<PlotLabelRegion>     plot_label_regions_;
+    struct PlotLabelEdit
+    {
+        Axes*         axes = nullptr;
+        PlotLabelKind kind = PlotLabelKind::Title;
+        Rect          rect;
+        std::string   text;
+        bool          focus = false;
+    };
+    PlotLabelEdit plot_label_edit_;
+    void          draw_plot_label_edit(Figure& figure);
 
     // Knobs panel screen rect (updated each frame) — used to suppress tab bar
     // foreground rendering when the mouse is over the knobs panel.

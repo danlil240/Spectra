@@ -684,6 +684,7 @@ void Renderer::begin_render_pass()
 
     text_renderer_.begin_frame_recording(backend_.current_flight_frame());
     truncated_text_regions_.clear();
+    plot_label_regions_.clear();
     ++render_pass_serial_;
 
     // The clear is the theme canvas every plot without a background override
@@ -701,6 +702,7 @@ void Renderer::begin_render_pass(const Color& clear_color)
 {
     text_renderer_.begin_frame_recording(backend_.current_flight_frame());
     truncated_text_regions_.clear();
+    plot_label_regions_.clear();
     ++render_pass_serial_;
     backend_.begin_render_pass(clear_color);
     backend_.set_line_width(1.0f);

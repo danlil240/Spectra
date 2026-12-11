@@ -11,7 +11,10 @@
     #include <vector>
     #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
+    #include <spectra/chunked_series.hpp>
     #include <spectra/series.hpp>
+    #include <spectra/series3d.hpp>
+    #include <spectra/series_stats.hpp>
     #include <string>
 
     #include "ui/theme/design_tokens.hpp"
@@ -26,7 +29,8 @@ namespace spectra
 
 namespace
 {
-constexpr float SWATCH_SIZE      = 10.0f;
+constexpr float SWATCH_SIZE      = 20.0f;   // swatch column: a line sample fits its dash pattern
+constexpr float FILL_SWATCH      = 10.0f;   // square of a fill-type series, centred in the column
 constexpr float SWATCH_GAP       = 6.0f;
 constexpr float EYE_WIDTH        = 16.0f;
 constexpr float MAX_LABEL_BUDGET = 300.0f;   // legend box label width before ellipsizing
@@ -39,6 +43,212 @@ template <typename C>
 ImU32 to_u32(const C& c, float alpha_scale = 1.0f)
 {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, c.a * alpha_scale));
+}
+
+// What a legend row shows for a series (the same split as the PNG / SVG
+// legends): a line sample in the series' dash pattern (+ its marker), a single
+// marker, or a filled square for bars, histograms, bands, surfaces...
+enum class SwatchKind
+{
+    Line,
+    Marker,
+    Fill,
+};
+
+SwatchKind swatch_kind(const Series& s)
+{
+    if (dynamic_cast<const ScatterSeries*>(&s) || dynamic_cast<const ScatterSeries3D*>(&s))
+        return SwatchKind::Marker;
+    if (dynamic_cast<const LineSeries3D*>(&s))
+        return SwatchKind::Line;
+    if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s)
+        || dynamic_cast<const StemSeries*>(&s))
+    {
+        const auto& st = s.plot_style();
+        return (st.has_line() || !st.has_marker()) ? SwatchKind::Line : SwatchKind::Marker;
+    }
+    return SwatchKind::Fill;
+}
+
+float sample_line_width(const Series& s)
+{
+    float w = 2.0f;
+    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
+        w = l->width();
+    else if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
+        w = c->width();
+    else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+        w = l3->width();
+    return std::clamp(w, 1.5f, 4.0f);
+}
+
+// Horizontal line sample from x0 to x1 in the dash pattern of @p style.
+void draw_line_sample(ImDrawList* dl,
+                      float       x0,
+                      float       x1,
+                      float       y,
+                      LineStyle   style,
+                      float       w,
+                      ImU32       col)
+{
+    // on / off run lengths in pixels, repeated; short enough that a repeat
+    // fits the swatch.
+    float pattern[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    int   n          = 0;
+    switch (style)
+    {
+        case LineStyle::Dashed:
+            pattern[0] = 5.0f, pattern[1] = 2.5f, n = 2;
+            break;
+        case LineStyle::Dotted:
+            pattern[0] = 2.0f, pattern[1] = 2.5f, n = 2;
+            break;
+        case LineStyle::DashDot:
+            pattern[0] = 6.0f, pattern[1] = 2.5f, pattern[2] = 2.0f, pattern[3] = 2.5f, n = 4;
+            break;
+        case LineStyle::DashDotDot:
+            pattern[0] = 5.0f, pattern[1] = 2.0f, pattern[2] = 2.0f, pattern[3] = 2.0f;
+            pattern[4] = 2.0f, pattern[5] = 2.0f, n = 6;
+            break;
+        case LineStyle::None:
+        case LineStyle::Solid:
+            break;
+    }
+    if (n == 0)
+    {
+        dl->AddLine(ImVec2(x0, y), ImVec2(x1, y), col, w);
+        return;
+    }
+    float x = x0;
+    for (int k = 0; x < x1; k = (k + 1) % n)
+    {
+        const float end = std::min(x + pattern[k], x1);
+        if (k % 2 == 0)
+            dl->AddLine(ImVec2(x, y), ImVec2(end, y), col, w);
+        x += pattern[k];
+    }
+}
+
+// Marker glyph of radius @p r centred on @p c.
+void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 col)
+{
+    constexpr float t    = 1.3f;   // outline thickness
+    auto            ngon = [&](int sides, float rot, bool filled)
+    {
+        ImVec2 pts[6];
+        for (int i = 0; i < sides; ++i)
+        {
+            const float a = rot + 6.2831853f * static_cast<float>(i) / static_cast<float>(sides);
+            pts[i]        = ImVec2(c.x + r * std::cos(a), c.y + r * std::sin(a));
+        }
+        if (filled)
+            dl->AddConvexPolyFilled(pts, sides, col);
+        else
+            dl->AddPolyline(pts, sides, col, ImDrawFlags_Closed, t);
+    };
+    constexpr float up = -1.5707963f;   // first vertex pointing up
+    switch (m)
+    {
+        case MarkerStyle::None:
+        case MarkerStyle::FilledCircle:
+            dl->AddCircleFilled(c, r, col, 12);
+            break;
+        case MarkerStyle::Point:
+            dl->AddCircleFilled(c, std::max(1.5f, r * 0.5f), col, 8);
+            break;
+        case MarkerStyle::Circle:
+            dl->AddCircle(c, r, col, 12, t);
+            break;
+        case MarkerStyle::Plus:
+            dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), col, t);
+            dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), col, t);
+            break;
+        case MarkerStyle::Cross:
+        {
+            const float d = r * 0.75f;
+            dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), col, t);
+            dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), col, t);
+            break;
+        }
+        case MarkerStyle::Star:
+            for (int i = 0; i < 3; ++i)
+            {
+                const float a = up + 3.1415927f * static_cast<float>(i) / 3.0f;
+                dl->AddLine(ImVec2(c.x - r * std::cos(a), c.y - r * std::sin(a)),
+                            ImVec2(c.x + r * std::cos(a), c.y + r * std::sin(a)),
+                            col,
+                            t);
+            }
+            break;
+        case MarkerStyle::Square:
+            ngon(4, 0.7853982f, false);
+            break;
+        case MarkerStyle::FilledSquare:
+            ngon(4, 0.7853982f, true);
+            break;
+        case MarkerStyle::Diamond:
+            ngon(4, up, false);
+            break;
+        case MarkerStyle::FilledDiamond:
+            ngon(4, up, true);
+            break;
+        case MarkerStyle::TriangleUp:
+            ngon(3, up, false);
+            break;
+        case MarkerStyle::FilledTriangleUp:
+            ngon(3, up, true);
+            break;
+        case MarkerStyle::TriangleDown:
+            ngon(3, -up, false);
+            break;
+        case MarkerStyle::TriangleLeft:
+            ngon(3, 3.1415927f, false);
+            break;
+        case MarkerStyle::TriangleRight:
+            ngon(3, 0.0f, false);
+            break;
+        case MarkerStyle::Pentagon:
+            ngon(5, up, false);
+            break;
+        case MarkerStyle::Hexagon:
+            ngon(6, up, false);
+            break;
+    }
+}
+
+// The swatch of one legend row, in the SWATCH_SIZE wide column starting at
+// (@p x, row centre @p cy).
+void draw_series_swatch(ImDrawList* dl, const Series& s, float x, float cy, ImU32 col)
+{
+    const auto& st = s.plot_style();
+    switch (swatch_kind(s))
+    {
+        case SwatchKind::Line:
+            draw_line_sample(dl, x, x + SWATCH_SIZE, cy, st.line_style, sample_line_width(s), col);
+            if (st.has_marker())
+                draw_marker_sample(dl,
+                                   ImVec2(x + SWATCH_SIZE * 0.5f, cy),
+                                   std::clamp(st.marker_size, 5.0f, 9.0f) * 0.5f,
+                                   st.marker_style,
+                                   col);
+            break;
+        case SwatchKind::Marker:
+            draw_marker_sample(dl,
+                               ImVec2(x + SWATCH_SIZE * 0.5f, cy),
+                               4.0f,
+                               st.has_marker() ? st.marker_style : MarkerStyle::FilledCircle,
+                               col);
+            break;
+        case SwatchKind::Fill:
+        {
+            const float sx = x + (SWATCH_SIZE - FILL_SWATCH) * 0.5f;
+            dl->AddRectFilled(ImVec2(sx, cy - FILL_SWATCH * 0.5f),
+                              ImVec2(sx + FILL_SWATCH, cy + FILL_SWATCH * 0.5f),
+                              col,
+                              2.0f);
+            break;
+        }
+    }
 }
 }   // namespace
 
@@ -413,14 +623,19 @@ bool LegendInteraction::draw(AxesBase&           axes,
             ImDrawList* wdl = ImGui::GetWindowDrawList();
             ImVec2      wp0 = ImGui::GetWindowPos();
             ImVec2      wsz = ImGui::GetWindowSize();
-            ImVec2      wp1 = ImVec2(wp0.x + wsz.x, wp0.y + wsz.y);
+            // Readable over curves: nearly opaque, fully in High Contrast.
+            const bool high_contrast = theme_mgr_
+                                       && theme_mgr_->theme_kind(theme_mgr_->current_theme_name())
+                                              == ui::ThemeKind::HighContrast;
+            const float legend_fill_alpha = high_contrast ? 1.0f : 0.88f;
+            ImVec2      wp1               = ImVec2(wp0.x + wsz.x, wp0.y + wsz.y);
             wdl->PushClipRectFullScreen();
             ui::glass_draw::draw_glass_card(wdl,
                                             wp0,
                                             wp1,
                                             ui::tokens::RADIUS_LG,
                                             theme_colors,
-                                            0.52f,
+                                            legend_fill_alpha,
                                             theme_colors.glow_intensity);
             wdl->PopClipRect();
         }
@@ -602,11 +817,7 @@ bool LegendInteraction::draw_entry_row(Series&         s,
     // Color swatch
     const Color sc = theme_mgr_->cvd_view_color(
         ui::adapt_series_color_to_theme(legend_layout::swatch_color(s), tc));
-    const float swatch_y = row_y + (row_h - SWATCH_SIZE) * 0.5f;
-    dl->AddRectFilled(ImVec2(row_x, swatch_y),
-                      ImVec2(row_x + SWATCH_SIZE, swatch_y + SWATCH_SIZE),
-                      to_u32(sc, vis_alpha),
-                      2.0f);
+    draw_series_swatch(dl, s, row_x, row_y + row_h * 0.5f, to_u32(sc, vis_alpha));
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
@@ -801,11 +1012,7 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
             const float  a  = s.visible() ? 1.0f : HIDDEN_OPACITY;
             const ImVec2 p  = ImGui::GetCursorScreenPos();
             const float  lh = ImGui::GetTextLineHeight();
-            const float  sy = p.y + (lh - SWATCH_SIZE) * 0.5f;
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, sy),
-                                                      ImVec2(p.x + SWATCH_SIZE, sy + SWATCH_SIZE),
-                                                      to_u32(sc, a),
-                                                      2.0f);
+            draw_series_swatch(ImGui::GetWindowDrawList(), s, p.x, p.y + lh * 0.5f, to_u32(sc, a));
             ImGui::Dummy(ImVec2(SWATCH_SIZE, lh));
             ImGui::SameLine(0.0f, SWATCH_GAP);
             ImGui::PushStyleColor(ImGuiCol_Text,

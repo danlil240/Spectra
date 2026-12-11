@@ -837,9 +837,11 @@ TEST_F(FileModelFixture, FileCommandsAndShortcuts)
         {"file.open", "Ctrl+O"},
         {"file.save", "Ctrl+S"},
         {"file.save_as", "Ctrl+Shift+S"},
-        {"file.export_png", "Ctrl+E"},
-        {"file.export_svg", "Ctrl+Shift+E"},
-        {"file.export_pdf", ""},
+        {"file.export_again", "Ctrl+E"},
+        {"file.export_dialog", "Ctrl+Shift+E"},
+        {"file.export_png", ""},
+        {"file.export_svg", ""},
+        {"file.export_pdf", "Ctrl+Alt+E"},
         {"file.export_csv", ""},
         {"figure.close", "Ctrl+W"},
     };
@@ -898,9 +900,16 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     std::vector<std::string> export_ids;
     for (const auto& sub : exp->submenu)
         export_ids.push_back(sub.command_id);
-    for (const char* id :
-         {"file.export_png", "file.export_svg", "file.export_pdf", "file.export_csv"})
+    for (const char* id : {"file.export_dialog",
+                           "file.export_again",
+                           "file.export_png",
+                           "file.export_svg",
+                           "file.export_pdf",
+                           "file.export_csv"})
         EXPECT_NE(std::find(export_ids.begin(), export_ids.end(), id), export_ids.end()) << id;
+    // The dialog with size / DPI / theme / style comes first.
+    ASSERT_FALSE(exp->submenu.empty());
+    EXPECT_EQ(exp->submenu.front().command_id, "file.export_dialog");
 
     // The command bar draws Export as a cascading submenu with shortcuts.
     const auto items =
@@ -916,8 +925,10 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     }
     ASSERT_NE(exp_item, nullptr);
     ASSERT_GE(exp_item->children.size(), 4u);
-    EXPECT_EQ(exp_item->children[0].label, "PNG Image...");
-    EXPECT_EQ(exp_item->children[0].shortcut, "Ctrl+E");
+    EXPECT_EQ(exp_item->children[0].label, "Export Figure...");
+    EXPECT_EQ(exp_item->children[0].shortcut, "Ctrl+Shift+E");
+    EXPECT_EQ(exp_item->children[1].label, "Export Again");
+    EXPECT_EQ(exp_item->children[1].shortcut, "Ctrl+E");
     ASSERT_NE(save_item, nullptr);
     EXPECT_EQ(save_item->shortcut, "Ctrl+S");
 

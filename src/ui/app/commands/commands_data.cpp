@@ -14,12 +14,11 @@
 #include "ui/data/html_table_export.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
-    #include "ui/theme/icons.hpp"
-#endif
+    #include <imgui.h>
 
-#ifdef SPECTRA_USE_GLFW
-    #define GLFW_INCLUDE_NONE
-    #include <GLFW/glfw3.h>
+    #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/csv_export_dialog.hpp"
+    #include "ui/theme/icons.hpp"
 #endif
 
 #include <string>
@@ -45,50 +44,24 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     {
                         if (!active_figure)
                             return;
-                        std::vector<const Series*> to_export;
+                        // The selection when there is one, else every series;
+                        // only what is on screen when zoomed in.  Reports what
+                        // was copied (or why not) in a toast.
+                        CsvExportOptions options;
+                        options.visible_range_only = figure_is_x_zoomed(*active_figure);
                         if (imgui_ui)
                         {
-                            const auto& sel = imgui_ui->selection_context();
-                            if (!sel.selected_series.empty())
+                            for (const auto& e : imgui_ui->selection_context().selected_series)
                             {
-                                for (const auto& e : sel.selected_series)
-                                {
-                                    if (e.series && e.series->visible())
-                                        to_export.push_back(e.series);
-                                }
+                                if (e.series && e.series->visible())
+                                    options.only_series.push_back(e.series);
                             }
                         }
-                        if (to_export.empty())
-                        {
-                            for (auto& ax : active_figure->axes_mut())
-                            {
-                                if (!ax)
-                                    continue;
-                                for (const auto& sp : ax->series())
-                                {
-                                    if (sp && sp->visible())
-                                        to_export.push_back(sp.get());
-                                }
-                            }
-                        }
-                        std::string tsv = series_to_tsv(to_export);
-                        if (!tsv.empty())
-                        {
-    #ifdef SPECTRA_USE_GLFW
-                            constexpr size_t kMaxClipboardBytes = 4 * 1024 * 1024;
-                            if (tsv.size() <= kMaxClipboardBytes)
-                            {
-                                glfwSetClipboardString(nullptr, tsv.c_str());
-                            }
-                            else
-                            {
-                                SPECTRA_LOG_WARN("clipboard",
-                                                 "TSV too large for clipboard ({} bytes, max {})",
-                                                 tsv.size(),
-                                                 kMaxClipboardBytes);
-                            }
-    #endif
-                        }
+                        CsvExportDialog::copy_table(*active_figure,
+                                                    options,
+                                                    imgui_ui ? imgui_ui->toast_queue() : nullptr,
+                                                    [](const char* text)
+                                                    { ImGui::SetClipboardText(text); });
                     }});
 
     cmds.push_back(

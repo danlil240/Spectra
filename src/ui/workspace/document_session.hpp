@@ -64,6 +64,9 @@ class UnsavedChangesPrompt
     // Don't Save: proceeds.  Cancel: forgets the request.
     // Returns true if the pending action ran.
     bool resolve(Choice choice, const std::function<bool()>& save = {});
+    // Closes the prompt and hands back the pending action without running it
+    // (Save with a non-blocking dialog: it runs once the file is written).
+    std::function<void()> take_pending();
 
    private:
     bool                  open_   = false;
@@ -80,6 +83,11 @@ class DocumentSession
     using EncodeFn = std::function<std::string()>;
     // Native save dialog: returns the chosen path or nullopt (cancelled).
     using AskSavePathFn = std::function<std::optional<std::string>(const std::string& suggested)>;
+    // Non-blocking save dialog: calls @p done with the chosen path once the
+    // user picks one (never when cancelled).  When set it is used instead of
+    // AskSavePathFn, so the UI thread never waits on a dialog.
+    using AskSavePathAsyncFn = std::function<void(const std::string&                      suggested,
+                                                  std::function<void(const std::string&)> done)>;
     // Opens a document file into the window (used by recovery).
     using OpenFn = std::function<bool(const std::string& path)>;
 
@@ -90,9 +98,13 @@ class DocumentSession
     DocumentSession& operator=(const DocumentSession&) = delete;
 
     // ─── Wiring ──────────────────────────────────────────────────────────
-    void            set_snapshot_fn(SnapshotFn fn) { snapshot_fn_ = std::move(fn); }
-    void            set_encode_fn(EncodeFn fn);
-    void            set_ask_save_path_fn(AskSavePathFn fn) { ask_save_path_fn_ = std::move(fn); }
+    void set_snapshot_fn(SnapshotFn fn) { snapshot_fn_ = std::move(fn); }
+    void set_encode_fn(EncodeFn fn);
+    void set_ask_save_path_fn(AskSavePathFn fn) { ask_save_path_fn_ = std::move(fn); }
+    void set_ask_save_path_async_fn(AskSavePathAsyncFn fn)
+    {
+        ask_save_path_async_fn_ = std::move(fn);
+    }
     void            set_open_fn(OpenFn fn) { open_fn_ = std::move(fn); }
     void            set_toasts(ui::ToastQueue* toasts) { toasts_ = toasts; }
     ui::ToastQueue* toasts() const { return toasts_; }
@@ -107,10 +119,13 @@ class DocumentSession
     // Suggested file name for Save As.
     std::string suggested_file_name() const;
 
-    // File > Save: writes to path() or asks for one (Save As).
-    bool save();
+    // File > Save: writes to path() or asks for one (Save As).  Returns true
+    // when the file was written before returning; with a non-blocking save
+    // dialog it returns false and @p done (optional) reports the outcome
+    // later (only when a path was chosen).
+    bool save(std::function<void(bool saved)> done = {});
     // File > Save As...: always asks.
-    bool save_as();
+    bool save_as(std::function<void(bool saved)> done = {});
     // Writes the document to @p path; on success it becomes path() and the
     // document is clean.  Shows a toast either way.
     bool save_to(const std::string& path);
@@ -196,6 +211,7 @@ class DocumentSession
     SnapshotFn                              snapshot_fn_;
     EncodeFn                                encode_fn_;
     AskSavePathFn                           ask_save_path_fn_;
+    AskSavePathAsyncFn                      ask_save_path_async_fn_;
     OpenFn                                  open_fn_;
     ui::ToastQueue*                         toasts_ = nullptr;
     std::function<void(const std::string&)> on_saved_;

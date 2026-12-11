@@ -3,7 +3,15 @@
 // window_png_export.hpp — services Figure::save_png() / copy_to_clipboard()
 // requests in windowed mode (inproc App::step and the multiproc window agent).
 //
-// A windowed PNG is read back from the swapchain image of a later frame, right
+// Figure::save_png() / copy_to_clipboard() write the figure alone: it is
+// rendered offscreen by a headless copy (export_figure_png_offscreen), so no
+// menus, toasts or status bar end up in the image and explicit sizes, themes
+// and a transparent background all apply.  A window screenshot is only taken
+// when the request asks for one (FigureExportRequest::png_window_capture,
+// Tools > Screenshot (Window)), when the figure holds plugin series (which
+// the copy cannot carry) or when no second render device is available.
+//
+// A window screenshot is read back from the swapchain image of a later frame, right
 // before it is presented.  The window can change size between the request and
 // that frame (minimum-size enforcement after the first frame, a user resize, a
 // DPI change), so the capture size is resolved when the capture executes, from
@@ -75,6 +83,28 @@ class WindowPngExport
     bool        awaiting_gpu_capture_ = false;
 };
 
+// True if any axes of @p fig holds a plugin (custom) series.
+bool figure_has_plugin_series(const Figure& fig);
+
+// Render @p fig alone with a headless copy and write it to @p path as a PNG
+// of @p width x @p height pixels (0 = the figure's size), or put it on the
+// clipboard when @p path is empty.  @p theme "" = the app theme.  Blocks for
+// the duration of the render.  Returns false (with @p error) when the copy or
+// the offscreen render is not available; nothing is written then.
+bool export_figure_png_offscreen(const Figure&      fig,
+                                 ui::ThemeManager*  theme_mgr,
+                                 const std::string& path,
+                                 uint32_t           width,
+                                 uint32_t           height,
+                                 const std::string& theme,
+                                 bool               transparent,
+                                 std::string*       error = nullptr);
+
+// Serve the pending PNG / clipboard request of @p fig with the offscreen
+// render.  Returns true when the request was consumed (written or failed for
+// good); false leaves it for a window capture.
+bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr);
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 // The window whose assigned figures contain @p fig_id, or null.
 WindowContext* find_window_for_figure(WindowManager* window_mgr, uint64_t fig_id);
@@ -95,8 +125,9 @@ bool write_pending_pdf(Figure&              fig,
 // One frame of windowed export servicing, shared by App::step() (inproc) and
 // the multiproc window agent, called after the frame has been rendered:
 //  - writes a finished PNG / clipboard capture,
-//  - schedules a capture for the active figure's pending PNG / clipboard
-//    request (aimed at the window showing it),
+//  - writes every figure's pending PNG / clipboard request with the offscreen
+//    figure render; a request that asks for (or needs) a window screenshot is
+//    scheduled as a capture of the active figure's window,
 //  - writes every figure's pending SVG / PDF request right away.
 // @p active_id may be INVALID / unknown (no PNG scheduled).  Returns true when
 // a PNG capture was scheduled: the caller must make the next frame render.

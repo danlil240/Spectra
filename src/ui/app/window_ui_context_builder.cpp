@@ -500,6 +500,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
+        ui->imgui_ui->set_csv_export_dialog(&ui->csv_export_dialog);
     }
 #endif
 

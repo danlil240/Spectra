@@ -1,0 +1,186 @@
+// File dialog helper (ui/dialogs/file_dialog.hpp): command lines of the native
+// helpers, the in-app path prompt (validation, Tab completion, overwrite
+// confirmation) and the fallback to it when native dialogs are off.
+
+#include "ui/dialogs/file_dialog.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "ui/native_dialog_policy.hpp"
+
+using namespace spectra;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+class FileDialogTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        dir_ = fs::temp_directory_path()
+               / ("spectra_file_dialog_" + std::to_string(::testing::UnitTest::GetInstance()
+                                                              ->random_seed())
+                  + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        fs::remove_all(dir_);
+        fs::create_directories(dir_ / "data");
+        std::ofstream(dir_ / "data" / "sensors.csv") << "t,v\n0,1\n";
+        std::ofstream(dir_ / "data" / "sensors_old.csv") << "t,v\n";
+        std::ofstream(dir_ / "plot.png") << "x";
+    }
+    void TearDown() override
+    {
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+    }
+    FileDialogRequest save_request() const
+    {
+        FileDialogRequest req;
+        req.kind         = FileDialogRequest::Kind::Save;
+        req.title        = "Export Figure";
+        req.start_dir    = dir_.string();
+        req.default_name = "figure.png";
+        req.patterns     = {"*.png"};
+        req.description  = "PNG Image";
+        return req;
+    }
+    fs::path dir_;
+};
+
+bool has_arg(const std::vector<std::string>& args, const std::string& value)
+{
+    return std::find(args.begin(), args.end(), value) != args.end();
+}
+
+}   // namespace
+
+TEST_F(FileDialogTest, ZenityCommandLineSavesWithoutAttach)
+{
+    const auto args = file_dialog_zenity_args(save_request());
+    ASSERT_FALSE(args.empty());
+    EXPECT_EQ(args[0], "zenity");
+    EXPECT_TRUE(has_arg(args, "--file-selection"));
+    EXPECT_TRUE(has_arg(args, "--save"));
+    EXPECT_TRUE(has_arg(args, "--confirm-overwrite"));
+    EXPECT_TRUE(has_arg(args, "--filename=" + (dir_ / "figure.png").string()));
+    for (const auto& a : args)
+        EXPECT_EQ(a.find("--attach"), std::string::npos) << a;
+
+    FileDialogRequest open = save_request();
+    open.kind              = FileDialogRequest::Kind::Open;
+    const auto open_args   = file_dialog_zenity_args(open);
+    EXPECT_FALSE(has_arg(open_args, "--save"));
+    EXPECT_TRUE(has_arg(open_args, "--filename=" + dir_.string() + "/"));
+}
+
+TEST_F(FileDialogTest, KdialogCommandLine)
+{
+    const auto args = file_dialog_kdialog_args(save_request());
+    ASSERT_FALSE(args.empty());
+    EXPECT_EQ(args[0], "kdialog");
+    EXPECT_TRUE(has_arg(args, "--getsavefilename"));
+}
+
+TEST_F(FileDialogTest, MissingStartFolderFallsBackToHome)
+{
+    FileDialogRequest req = save_request();
+    req.start_dir         = (dir_ / "nope").string();
+    const std::string p   = file_dialog_default_path(req);
+    EXPECT_EQ(p.find((dir_ / "nope").string()), std::string::npos);
+    EXPECT_EQ(fs::path(p).filename().string(), "figure.png");
+}
+
+TEST_F(FileDialogTest, TabCompletion)
+{
+    std::vector<std::string> candidates;
+    // One match that is a folder gets a trailing slash.
+    EXPECT_EQ(complete_path((dir_ / "da").string(), &candidates), (dir_ / "data").string() + "/");
+    EXPECT_TRUE(candidates.empty());
+    // Two matches: the common prefix, both listed.
+    EXPECT_EQ(complete_path((dir_ / "data" / "s").string(), &candidates),
+              (dir_ / "data" / "sensors").string());
+    ASSERT_EQ(candidates.size(), 2u);
+    EXPECT_EQ(candidates[0], "sensors.csv");
+    // No match: unchanged.
+    EXPECT_EQ(complete_path((dir_ / "zzz").string(), &candidates), (dir_ / "zzz").string());
+}
+
+TEST_F(FileDialogTest, PromptValidationForSave)
+{
+    const FileDialogRequest req = save_request();
+    // Relative names land in the start folder and get the extension.
+    auto v = validate_prompt_path(req, "new_plot", false);
+    EXPECT_TRUE(v.ok);
+    EXPECT_EQ(v.path, (dir_ / "new_plot.png").string());
+    // A missing folder is refused with a reason.
+    v = validate_prompt_path(req, (dir_ / "missing" / "a.png").string(), false);
+    EXPECT_FALSE(v.ok);
+    EXPECT_NE(v.message.find("does not exist"), std::string::npos);
+    // An existing file asks before it is replaced.
+    v = validate_prompt_path(req, "plot.png", false);
+    EXPECT_FALSE(v.ok);
+    EXPECT_TRUE(v.needs_overwrite_confirm);
+    v = validate_prompt_path(req, "plot.png", true);
+    EXPECT_TRUE(v.ok);
+    // A folder is not a file name.
+    EXPECT_FALSE(validate_prompt_path(req, (dir_ / "data").string(), false).ok);
+    EXPECT_FALSE(validate_prompt_path(req, "  ", false).ok);
+}
+
+TEST_F(FileDialogTest, PromptValidationForOpen)
+{
+    FileDialogRequest req = save_request();
+    req.kind              = FileDialogRequest::Kind::Open;
+    EXPECT_TRUE(validate_prompt_path(req, "data/sensors.csv", false).ok);
+    const auto missing = validate_prompt_path(req, "data/none.csv", false);
+    EXPECT_FALSE(missing.ok);
+    EXPECT_NE(missing.message.find("not found"), std::string::npos);
+    EXPECT_FALSE(validate_prompt_path(req, "data", false).ok);
+}
+
+// With native dialogs off (automation) a request opens the in-app prompt, so
+// saving still works; Enter on an existing file needs a second Enter.
+TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
+{
+    const bool was_enabled = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    FileDialogService service;
+    std::string       chosen;
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    ASSERT_TRUE(service.prompt_open());
+    EXPECT_FALSE(service.waiting_for_native());
+    EXPECT_EQ(service.prompt_text(), (dir_ / "figure.png").string());
+
+    // A second request while one is open is refused and reported.
+    bool second = false;
+    service.request(save_request(), [&](const std::string&) { second = true; });
+    EXPECT_EQ(service.take_reports().size(), 1u);
+
+    service.set_prompt_text((dir_ / "da").string());
+    service.complete_prompt();
+    EXPECT_EQ(service.prompt_text(), (dir_ / "data").string() + "/");
+
+    service.set_prompt_text((dir_ / "plot.png").string());
+    EXPECT_FALSE(service.submit_prompt());   // exists: asks first
+    EXPECT_TRUE(service.prompt_open());
+    EXPECT_FALSE(service.prompt_message().empty());
+    EXPECT_TRUE(service.submit_prompt());
+    EXPECT_FALSE(service.active());
+    EXPECT_EQ(chosen, (dir_ / "plot.png").string());
+    EXPECT_FALSE(second);
+
+    // Cancel runs no callback.
+    chosen.clear();
+    service.request(save_request(), [&](const std::string& p) { chosen = p; });
+    service.cancel();
+    EXPECT_FALSE(service.active());
+    EXPECT_TRUE(chosen.empty());
+    set_native_dialogs_enabled(was_enabled);
+}

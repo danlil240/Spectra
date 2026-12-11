@@ -403,8 +403,11 @@ void ShortcutManager::register_defaults()
     bind({KEY_O, KeyMod::Control}, "file.open");
     bind({KEY_S, KeyMod::Control}, "file.save");
     bind({KEY_S, KeyMod::Control | KeyMod::Shift}, "file.save_as");
-    bind({KEY_E, KeyMod::Control}, "file.export_png");
-    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_svg");
+    // Ctrl+Shift+E opens the Export Figure dialog, Ctrl+E repeats the last
+    // export (the dialog the first time), Ctrl+Alt+E goes straight to PDF.
+    bind({KEY_E, KeyMod::Control}, "file.export_again");
+    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_dialog");
+    bind({KEY_E, KeyMod::Control | KeyMod::Alt}, "file.export_pdf");
     bind({KEY_C, KeyMod::Control | KeyMod::Shift}, "file.copy_to_clipboard");
 
     // Figure management

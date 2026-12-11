@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
 #include <string>
@@ -22,6 +23,64 @@ std::string series_to_tsv(const std::vector<const Series*>& series);
 // Same table with @p sep between cells; with ',' (File > Export > CSV Data)
 // header cells holding a comma, quote or newline are quoted (RFC 4180).
 std::string series_to_delimited(const std::vector<const Series*>& series, char sep);
+
+// ─── Table options (CSV export dialog, Copy Data) ───────────────────────────
+
+struct SeriesTableOptions
+{
+    char sep = '\t';
+    // One x column followed by one y column per series, when every exported
+    // series has the same x values (e.g. columns of one CSV file).  Series
+    // with different x keep the <label>_x / <label>_y pairs.
+    bool shared_x = false;
+    // Header of the shared x column ("" = "x").
+    std::string x_header;
+    // Keep only the rows whose x lies in the range this returns for the
+    // series (false / unset = all rows).
+    std::function<bool(const Series&, double& x_min, double& x_max)> x_range;
+};
+
+struct SeriesTableStats
+{
+    size_t series   = 0;       // series written
+    size_t rows     = 0;       // data rows (the longest series)
+    bool   shared_x = false;   // a single x column was written
+};
+
+std::string series_to_table(const std::vector<const Series*>& series,
+                            const SeriesTableOptions&         options,
+                            SeriesTableStats*                 stats = nullptr);
+
+struct CsvExportOptions
+{
+    // Only the rows inside each axes' current x range (what is on screen).
+    bool visible_range_only = false;
+    // A single x column named after the data's x column when the series share it.
+    bool shared_x = true;
+    // Non-empty: export only these series (the selection).
+    std::vector<const Series*> only_series;
+};
+
+// True when any 2D axes of @p figure shows less than the x extent of its
+// line / scatter data (the user zoomed or panned in): the CSV dialog then
+// defaults to the visible range.
+bool figure_is_x_zoomed(const Figure& figure);
+
+// The table File > Export > CSV Data writes and Copy Data copies.  Empty when
+// the figure has no 2D line / scatter series (or none of only_series).
+std::string figure_series_table(const Figure&           figure,
+                                const CsvExportOptions& options,
+                                char                    sep,
+                                SeriesTableStats*       stats = nullptr);
+
+bool export_figure_csv(const Figure&           figure,
+                       const std::string&      path,
+                       const CsvExportOptions& options,
+                       SeriesTableStats*       stats,
+                       std::string*            error = nullptr);
+
+// "6 series × 8,300 rows" for toasts.
+std::string describe_table(const SeriesTableStats& stats);
 
 // Writes every 2D line / scatter series of @p figure as CSV (File > Export >
 // CSV Data).  False with a reason in @p error when there is nothing to export

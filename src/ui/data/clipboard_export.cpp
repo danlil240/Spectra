@@ -8,6 +8,9 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace spectra
 {
@@ -82,23 +85,39 @@ std::string header_cell(const std::string& text, char sep)
 
 std::string series_to_delimited(const std::vector<const Series*>& series, char sep)
 {
+    SeriesTableOptions options;
+    options.sep = sep;
+    return series_to_table(series, options);
+}
+
+std::string series_to_table(const std::vector<const Series*>& series,
+                            const SeriesTableOptions&         options,
+                            SeriesTableStats*                 stats)
+{
+    if (stats)
+        *stats = {};
     if (series.empty())
         return {};
+    const char sep = options.sep;
 
     std::string result;
     result.reserve(4096);
 
-    // Collect typed pointers and max row count
+    // Collect typed data and the rows each series contributes.
     struct Col
     {
-        const LineSeries*    line    = nullptr;
-        const ScatterSeries* scatter = nullptr;
-        std::string          label;
-        size_t               count    = 0;
-        double               x_off    = 0.0;
-        double               y_off    = 0.0;
-        int                  x_digits = 6;
-        int                  y_digits = 6;
+        std::span<const float> xs;
+        std::span<const float> ys;
+        std::string            label;
+        size_t                 first = 0;   // first row kept
+        size_t                 count = 0;   // rows kept
+        std::vector<uint32_t>  rows;        // kept rows when not one contiguous run
+        double                 x_off    = 0.0;
+        double                 y_off    = 0.0;
+        int                    x_digits = 6;
+        int                    y_digits = 6;
+
+        size_t index(size_t row) const { return rows.empty() ? first + row : rows[row]; }
     };
     std::vector<Col> cols;
     size_t           max_rows = 0;
@@ -107,52 +126,128 @@ std::string series_to_delimited(const std::vector<const Series*>& series, char s
     {
         if (!s)
             continue;
-        Col c;
-        c.label = s->label().empty() ? "series" : s->label();
+        Col    c;
+        size_t n = 0;
+        c.label  = s->label().empty() ? "series" : s->label();
         if (auto* ls = dynamic_cast<const LineSeries*>(s))
         {
-            c.line  = ls;
-            c.count = ls->point_count();
+            n    = ls->point_count();
+            c.xs = ls->x_data();
+            c.ys = ls->y_data();
         }
         else if (auto* ss = dynamic_cast<const ScatterSeries*>(s))
         {
-            c.scatter = ss;
-            c.count   = ss->point_count();
+            n    = ss->point_count();
+            c.xs = ss->x_data();
+            c.ys = ss->y_data();
         }
         else
         {
             continue;   // 3D series not supported in TSV export yet
         }
-        c.x_off       = s->x_offset();
-        c.y_off       = s->y_offset();
-        const auto xs = c.line ? c.line->x_data() : c.scatter->x_data();
-        const auto ys = c.line ? c.line->y_data() : c.scatter->y_data();
+        n       = std::min({n, c.xs.size(), c.ys.size()});
+        c.xs    = c.xs.first(n);
+        c.ys    = c.ys.first(n);
+        c.x_off = s->x_offset();
+        c.y_off = s->y_offset();
+        c.count = n;
+
+        double lo = 0.0;
+        double hi = 0.0;
+        if (options.x_range && options.x_range(*s, lo, hi))
+        {
+            if (hi < lo)
+                std::swap(lo, hi);
+            // Sorted x (the usual case) gives one contiguous run; otherwise
+            // the kept rows are listed.
+            std::vector<uint32_t> kept;
+            bool                  contiguous = true;
+            for (size_t i = 0; i < n; ++i)
+            {
+                const double x = c.x_off + static_cast<double>(c.xs[i]);
+                if (!(x >= lo && x <= hi))
+                    continue;
+                if (!kept.empty() && kept.back() + 1 != i)
+                    contiguous = false;
+                kept.push_back(static_cast<uint32_t>(i));
+            }
+            c.count = kept.size();
+            c.first = kept.empty() ? 0 : kept.front();
+            if (!contiguous)
+                c.rows = std::move(kept);
+        }
+
         if (c.x_off != 0.0)
-            c.x_digits = digits_for_offset_column(c.x_off, max_abs_finite(xs.first(c.count)));
+            c.x_digits = digits_for_offset_column(c.x_off, max_abs_finite(c.xs));
         if (c.y_off != 0.0)
-            c.y_digits = digits_for_offset_column(c.y_off, max_abs_finite(ys.first(c.count)));
-        if (c.count > max_rows)
-            max_rows = c.count;
+            c.y_digits = digits_for_offset_column(c.y_off, max_abs_finite(c.ys));
+        max_rows = std::max(max_rows, c.count);
         cols.push_back(std::move(c));
     }
 
     if (cols.empty())
         return {};
 
-    // Header row
-    for (size_t ci = 0; ci < cols.size(); ++ci)
+    // A single x column when every series has the same x values.
+    bool shared = options.shared_x && cols.size() >= 1;
+    for (size_t ci = 1; shared && ci < cols.size(); ++ci)
     {
-        if (ci > 0)
+        const Col& a = cols.front();
+        const Col& b = cols[ci];
+        if (a.count != b.count)
+        {
+            shared = false;
+            break;
+        }
+        for (size_t row = 0; row < a.count; ++row)
+        {
+            if (a.x_off + static_cast<double>(a.xs[a.index(row)])
+                != b.x_off + static_cast<double>(b.xs[b.index(row)]))
+            {
+                shared = false;
+                break;
+            }
+        }
+    }
+
+    // Header row
+    if (shared)
+    {
+        result += header_cell(options.x_header.empty() ? std::string("x") : options.x_header, sep);
+        for (const Col& c : cols)
+        {
             result += sep;
-        result += header_cell(cols[ci].label + "_x", sep);
-        result += sep;
-        result += header_cell(cols[ci].label + "_y", sep);
+            result += header_cell(c.label, sep);
+        }
+    }
+    else
+    {
+        for (size_t ci = 0; ci < cols.size(); ++ci)
+        {
+            if (ci > 0)
+                result += sep;
+            result += header_cell(cols[ci].label + "_x", sep);
+            result += sep;
+            result += header_cell(cols[ci].label + "_y", sep);
+        }
     }
     result += '\n';
 
     // Data rows
     for (size_t row = 0; row < max_rows; ++row)
     {
+        if (shared)
+        {
+            const Col& x = cols.front();
+            append_value(result, x.xs[x.index(row)], x.x_off, x.x_digits);
+            for (const Col& c : cols)
+            {
+                result += sep;
+                append_value(result, c.ys[c.index(row)], c.y_off, c.y_digits);
+            }
+            result += '\n';
+            continue;
+        }
         for (size_t ci = 0; ci < cols.size(); ++ci)
         {
             if (ci > 0)
@@ -161,21 +256,10 @@ std::string series_to_delimited(const std::vector<const Series*>& series, char s
             const auto& col = cols[ci];
             if (row < col.count)
             {
-                float x = 0.0f;
-                float y = 0.0f;
-                if (col.line)
-                {
-                    x = col.line->x_data()[row];
-                    y = col.line->y_data()[row];
-                }
-                else if (col.scatter)
-                {
-                    x = col.scatter->x_data()[row];
-                    y = col.scatter->y_data()[row];
-                }
-                append_value(result, x, col.x_off, col.x_digits);
+                const size_t i = col.index(row);
+                append_value(result, col.xs[i], col.x_off, col.x_digits);
                 result += sep;
-                append_value(result, y, col.y_off, col.y_digits);
+                append_value(result, col.ys[i], col.y_off, col.y_digits);
             }
             else
             {
@@ -185,7 +269,167 @@ std::string series_to_delimited(const std::vector<const Series*>& series, char s
         result += '\n';
     }
 
+    if (stats)
+    {
+        stats->series   = cols.size();
+        stats->rows     = max_rows;
+        stats->shared_x = shared;
+    }
     return result;
+}
+
+namespace
+{
+
+bool is_table_series(const Series* s)
+{
+    return dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
+}
+
+// x extent (absolute) of a line / scatter series; false when it has no finite x.
+bool series_x_extent(const Series& s, double& lo, double& hi)
+{
+    std::span<const float> xs;
+    if (auto* ls = dynamic_cast<const LineSeries*>(&s))
+        xs = ls->x_data();
+    else if (auto* ss = dynamic_cast<const ScatterSeries*>(&s))
+        xs = ss->x_data();
+    bool any = false;
+    for (float x : xs)
+    {
+        if (!std::isfinite(x))
+            continue;
+        const double v = s.x_offset() + static_cast<double>(x);
+        lo             = any ? std::min(lo, v) : v;
+        hi             = any ? std::max(hi, v) : v;
+        any            = true;
+    }
+    return any;
+}
+
+}   // namespace
+
+bool figure_is_x_zoomed(const Figure& figure)
+{
+    for (const auto& ax : figure.axes())
+    {
+        if (!ax)
+            continue;
+        const auto lim = ax->x_limits();
+        for (const auto& sp : ax->series())
+        {
+            double lo = 0.0;
+            double hi = 0.0;
+            if (!sp || !sp->visible() || !is_table_series(sp.get())
+                || !series_x_extent(*sp, lo, hi))
+                continue;
+            // A tolerance of 0.1% of the span: autoscale padding never counts.
+            const double tol = (hi - lo) * 1e-3;
+            if (lim.min > lo + tol || lim.max < hi - tol)
+                return true;
+        }
+    }
+    return false;
+}
+
+std::string figure_series_table(const Figure&           figure,
+                                const CsvExportOptions& options,
+                                char                    sep,
+                                SeriesTableStats*       stats)
+{
+    if (stats)
+        *stats = {};
+    std::vector<const Series*> series;
+    // Series -> the axes showing it (visible range) and the x column's name.
+    std::vector<std::pair<const Series*, const Axes*>> owners;
+    std::string                                        x_header;
+    for (const auto& ax : figure.axes())
+    {
+        if (!ax)
+            continue;
+        for (const auto& sp : ax->series())
+        {
+            const Series* s = sp.get();
+            if (!is_table_series(s))
+                continue;
+            if (!options.only_series.empty()
+                && std::find(options.only_series.begin(), options.only_series.end(), s)
+                       == options.only_series.end())
+                continue;
+            if (std::find(series.begin(), series.end(), s) != series.end())
+                continue;
+            series.push_back(s);
+            owners.emplace_back(s, ax.get());
+            if (x_header.empty())
+                x_header = ax->xlabel();
+        }
+    }
+    if (series.empty())
+        return {};
+
+    SeriesTableOptions table;
+    table.sep      = sep;
+    table.shared_x = options.shared_x;
+    table.x_header = x_header;
+    if (options.visible_range_only)
+    {
+        table.x_range = [&owners](const Series& s, double& lo, double& hi)
+        {
+            for (const auto& [series_ptr, axes] : owners)
+            {
+                if (series_ptr != &s)
+                    continue;
+                const auto lim = axes->x_limits();
+                lo             = lim.min;
+                hi             = lim.max;
+                return true;
+            }
+            return false;
+        };
+    }
+    return series_to_table(series, table, stats);
+}
+
+std::string describe_table(const SeriesTableStats& stats)
+{
+    // Thousands separators: 8300 -> "8,300".
+    std::string rows = std::to_string(stats.rows);
+    for (int i = static_cast<int>(rows.size()) - 3; i > 0; i -= 3)
+        rows.insert(static_cast<size_t>(i), ",");
+    return std::to_string(stats.series) + " series \xc3\x97 " + rows
+           + (stats.rows == 1 ? " row" : " rows");
+}
+
+bool export_figure_csv(const Figure&           figure,
+                       const std::string&      path,
+                       const CsvExportOptions& options,
+                       SeriesTableStats*       stats,
+                       std::string*            error)
+{
+    auto fail = [error](std::string why)
+    {
+        if (error)
+            *error = std::move(why);
+        return false;
+    };
+    SeriesTableStats  local;
+    const std::string csv = figure_series_table(figure, options, ',', &local);
+    if (stats)
+        *stats = local;
+    if (csv.empty() || local.series == 0)
+        return fail(options.only_series.empty()
+                        ? "This figure has no 2D line or scatter series to export"
+                        : "The selection has no 2D line or scatter series to export");
+    if (local.rows == 0)
+        return fail("No data points in the visible x-range");
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f.is_open())
+        return fail("Cannot write " + path);
+    f << csv;
+    f.flush();
+    if (!f.good())
+        return fail("Write error on " + path);
+    return true;
 }
 
 bool export_figure_csv(const Figure& figure, const std::string& path, std::string* error)

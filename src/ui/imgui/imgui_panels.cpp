@@ -1,5 +1,6 @@
 #ifdef SPECTRA_USE_IMGUI
 
+    #include "render/vulkan/vk_backend.hpp"
     #include "imgui_integration_internal.hpp"
 
     #include <array>
@@ -1179,7 +1180,9 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              const float right_x =
                  ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
              const float center_end = ImGui::GetCursorPosX();
-             const bool  show_perf  = right_x > center_end + ui::tokens::SPACE_3;
+             // Not in a window screenshot: the frame rate is not part of the picture.
+             const bool capturing = backend_ && backend_->has_pending_surface_capture();
+             const bool show_perf = !capturing && right_x > center_end + ui::tokens::SPACE_3;
              if (!show_perf)
              {
                  ImGui::PopFont();

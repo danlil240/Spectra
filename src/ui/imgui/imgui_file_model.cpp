@@ -9,6 +9,8 @@
     #include <vector>
 
     #include "imgui_integration_internal.hpp"
+    #include "render/vulkan/vk_backend.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -133,6 +135,16 @@ void ImGuiIntegration::draw_file_model_overlays()
         draw_recovery_prompt();
         draw_unsaved_changes_prompt();
     }
+    // File dialogs: polls the native dialog process and draws the waiting
+    // veil or the in-app path prompt.
+    // Its failures (no native helper, a helper that crashed) are toasts of the
+    // window being drawn.
+    FileDialogService::instance().draw();
+    if (toasts_)
+    {
+        for (const auto& [title, detail] : FileDialogService::instance().take_reports())
+            toasts_->warning(title, detail);
+    }
     draw_toasts();
 }
 
@@ -145,6 +157,10 @@ void ImGuiIntegration::draw_toasts()
     ImGuiIO& io = ImGui::GetIO();
     toasts_->update(io.DeltaTime);
     if (toasts_->empty())
+        return;
+    // A window screenshot is read back from this frame: keep transient
+    // notifications out of the picture.
+    if (backend_ && backend_->has_pending_surface_capture())
         return;
 
     const auto& c        = theme_colors();

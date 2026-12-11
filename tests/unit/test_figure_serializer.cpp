@@ -264,3 +264,24 @@ TEST_F(FigureSerializerTest, SaveLoadRestoresTwinxAxes)
     EXPECT_EQ(dst.axes()[1]->series()[0]->label(), "other");
     EXPECT_EQ(dst.axes()[1]->twin(), nullptr);
 }
+
+// QA 2026-12: a saved figure lost its colorbars (show_colorbar was not written).
+TEST_F(FigureSerializerTest, SaveLoadKeepsColorbars)
+{
+    Figure             src({800, 600});
+    std::vector<float> values(16);
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<float>(i);
+    auto& with = src.subplot(1, 2, 1);
+    with.imshow(values, 4, 4);
+    with.show_colorbar(true);
+    auto& without = src.subplot(1, 2, 2);
+    without.imshow(values, 4, 4);
+
+    ASSERT_TRUE(FigureSerializer::save(tmp_path_, src));
+    Figure dst({800, 600});
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, dst));
+    ASSERT_EQ(dst.axes().size(), 2u);
+    EXPECT_TRUE(dst.axes()[0]->colorbar_visible());
+    EXPECT_FALSE(dst.axes()[1]->colorbar_visible());
+}

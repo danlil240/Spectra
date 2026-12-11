@@ -341,6 +341,7 @@ foreach(_ui_src
     src/ui/accessibility/sonification.cpp
     src/ui/accessibility/accessible_summary.cpp
     src/ui/native_dialog_policy.cpp
+    src/ui/dialogs/file_dialog.cpp
     src/ui/ui_interaction_log.cpp
     src/ui/workspace/figure_serializer.cpp
     src/ui/workspace/data_binding.cpp
@@ -796,6 +797,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/app/commands/commands_style.cpp
         src/ui/app/offscreen_export.cpp
         src/ui/overlay/export_options_dialog.cpp
+        src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
         src/ui/logs/log_browser_panel.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp

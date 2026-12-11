@@ -192,6 +192,7 @@ std::string serialize(const SettingsData& d)
         os << "    \"glass_blur_enabled\": " << (g.blur_enabled ? "true" : "false");
     }
     os << "\n  },\n";
+    os << R"(  "last_export_dir": ")" << escape_json(d.last_export_dir) << "\",\n";
     os << "  \"recent_files\": [";
     for (size_t i = 0; i < d.recent_files.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.recent_files[i]) << '"';
@@ -311,6 +312,8 @@ bool SettingsStore::load(const std::string& path)
             data_.glass_theme = glass_theme;
         }
     }
+
+    data_.last_export_dir = read_json_string(json, "last_export_dir");
 
     data_.recent_files.clear();
     for (const std::string& f : read_json_string_array(json, "recent_files"))

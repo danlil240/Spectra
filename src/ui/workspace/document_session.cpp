@@ -99,6 +99,14 @@ bool UnsavedChangesPrompt::resolve(Choice choice, const std::function<bool()>& s
     return true;
 }
 
+std::function<void()> UnsavedChangesPrompt::take_pending()
+{
+    auto proceed = std::move(proceed_);
+    proceed_     = nullptr;
+    open_        = false;
+    return proceed;
+}
+
 // ─── DocumentSession ─────────────────────────────────────────────────────────
 
 DocumentSession::DocumentSession()
@@ -149,24 +157,47 @@ void DocumentSession::toast_error(const std::string& title, const std::string& d
         toasts_->error(title, detail);
 }
 
-bool DocumentSession::save()
+bool DocumentSession::save(std::function<void(bool)> done)
 {
     if (path_.empty())
-        return save_as();
-    return save_to(path_);
+        return save_as(std::move(done));
+    const bool ok = save_to(path_);
+    if (done)
+        done(ok);
+    return ok;
 }
 
-bool DocumentSession::save_as()
+bool DocumentSession::save_as(std::function<void(bool)> done)
 {
+    auto with_extension = [](std::string path)
+    {
+        if (!fs::path(path).has_extension())
+            path += SPECTRA_EXT;
+        return path;
+    };
+    if (ask_save_path_async_fn_)
+    {
+        ask_save_path_async_fn_(
+            suggested_file_name(),
+            [this, with_extension, done = std::move(done)](const std::string& chosen)
+            {
+                if (chosen.empty())
+                    return;
+                const bool ok = save_to(with_extension(chosen));
+                if (done)
+                    done(ok);
+            });
+        return false;
+    }
     if (!ask_save_path_fn_)
         return false;
     auto chosen = ask_save_path_fn_(suggested_file_name());
     if (!chosen || chosen->empty())
         return false;
-    std::string path = *chosen;
-    if (!fs::path(path).has_extension())
-        path += SPECTRA_EXT;
-    return save_to(path);
+    const bool ok = save_to(with_extension(*chosen));
+    if (done)
+        done(ok);
+    return ok;
 }
 
 bool DocumentSession::save_to(const std::string& path)
@@ -259,6 +290,21 @@ bool DocumentSession::confirm_close_window(std::function<void()> close_again)
 
 bool DocumentSession::resolve_prompt(UnsavedChangesPrompt::Choice choice)
 {
+    if (choice == UnsavedChangesPrompt::Choice::Save && path_.empty() && ask_save_path_async_fn_
+        && prompt_.is_open())
+    {
+        // Save As through a non-blocking dialog: the pending action (close,
+        // quit, open) runs once the file is written; a cancelled dialog or a
+        // failed write keeps everything as it was.
+        auto proceed = prompt_.take_pending();
+        save_as(
+            [proceed = std::move(proceed)](bool saved)
+            {
+                if (saved && proceed)
+                    proceed();
+            });
+        return false;
+    }
     const bool discard = choice == UnsavedChangesPrompt::Choice::DontSave;
     const bool ran     = prompt_.resolve(choice, [this]() { return save(); });
     if (ran && discard)

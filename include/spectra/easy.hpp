@@ -1054,49 +1054,63 @@ inline KnobManager& knobs()
 }
 
 // ─── Export ─────────────────────────────────────────────────────────────────
+//
+// save_png / save_svg / save_pdf write the file before they return: the
+// figure is rendered alone (no window, no UI chrome), so a script that only
+// saves never needs show().  Without a render device the request stays queued
+// and is written when show() runs.  They return false if the request was
+// rejected (empty path, missing or unwritable directory).
 
-/// Save current figure as PNG.  The file is written when show() runs; returns
-/// false if the request was rejected (empty path, missing or unwritable
-/// directory).  See Figure::save_png().
+namespace detail
+{
+inline bool flush_export(bool queued)
+{
+    if (queued)
+        easy_state().ensure_app().flush_exports();
+    return queued;
+}
+}   // namespace detail
+
+/// Save current figure as PNG (the figure only).  See Figure::save_png().
 inline bool save_png(const std::string& path)
 {
-    return detail::easy_state().ensure_figure().save_png(path);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_png(path));
 }
 
 /// Save current figure as PNG with explicit resolution.
 inline bool save_png(const std::string& path, uint32_t width, uint32_t height)
 {
-    return detail::easy_state().ensure_figure().save_png(path, width, height);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_png(path, width, height));
 }
 
 /// Save current figure as SVG.  Returns false if the request was rejected.
 inline bool save_svg(const std::string& path)
 {
-    return detail::easy_state().ensure_figure().save_svg(path);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_svg(path));
 }
 
 /// Save current figure as PNG with per-export options, e.g. {.theme = "light"}.
 inline bool save_png(const std::string& path, const ExportOptions& options)
 {
-    return detail::easy_state().ensure_figure().save_png(path, options);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_png(path, options));
 }
 
 /// Save current figure as SVG with per-export options, e.g. {.theme = "light"}.
 inline bool save_svg(const std::string& path, const ExportOptions& options)
 {
-    return detail::easy_state().ensure_figure().save_svg(path, options);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_svg(path, options));
 }
 
 /// Save current figure as a vector PDF.  Returns false if the request was rejected.
 inline bool save_pdf(const std::string& path)
 {
-    return detail::easy_state().ensure_figure().save_pdf(path);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_pdf(path));
 }
 
 /// Save current figure as PDF with per-export options, e.g. {.theme = "light"}.
 inline bool save_pdf(const std::string& path, const ExportOptions& options)
 {
-    return detail::easy_state().ensure_figure().save_pdf(path, options);
+    return detail::flush_export(detail::easy_state().ensure_figure().save_pdf(path, options));
 }
 
 /// Copy current figure to the system clipboard as a PNG image.

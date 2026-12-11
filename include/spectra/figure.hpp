@@ -147,6 +147,9 @@ struct FigureExportRequest
     std::string png_theme;   ///< empty = active app theme
     bool        png_transparent   = false;
     bool        copy_to_clipboard = false;
+    /// Windowed apps only: read the PNG / clipboard image back from the window
+    /// (a screenshot, UI chrome included) instead of rendering the figure alone.
+    bool        png_window_capture = false;
     std::string svg_path;
     std::string svg_theme;   ///< empty = active app theme
     bool        svg_transparent = false;

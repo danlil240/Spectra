@@ -13,6 +13,7 @@
     #include <cstdint>
     #include <functional>
     #include <future>
+    #include <optional>
     #include <string>
     #include <vector>
 
@@ -46,6 +47,20 @@ class ExportOptionsDialog
     void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     void set_last_export_dir(std::string* dir) { last_dir_ = dir; }
+    /// File name (no extension) suggested in the save dialog, e.g. the figure
+    /// tab title or the data file's stem.  Empty / unset: "spectra_export".
+    void set_default_name_fn(std::function<std::string()> fn) { default_name_fn_ = std::move(fn); }
+    /// Called after every successful export (dialog or export_with()) with
+    /// the written path.
+    void set_on_exported(std::function<void(const std::string&)> fn)
+    {
+        on_exported_ = std::move(fn);
+    }
+    /// Reports a failed export (title, detail); the dialog also shows it.
+    void set_on_error(std::function<void(const std::string&, const std::string&)> fn)
+    {
+        on_error_ = std::move(fn);
+    }
 
     /// Upload / release an RGBA preview image as an ImGui texture (the window's
     /// ImGuiIntegration).  Without them the preview is not shown.
@@ -57,8 +72,9 @@ class ExportOptionsDialog
         destroy_texture_ = std::move(destroy);
     }
 
-    /// Open for the active figure (loads the remembered choices).
-    void open();
+    /// Open for the active figure (loads the remembered choices).  @p format
+    /// preselects a format (File > Export > PNG Image...).
+    void open(std::optional<ui::settings::ExportFormat> format = std::nullopt);
     void close();
     bool is_open() const { return open_; }
     /// True while a preview is waiting to start or still rendering: the app
@@ -79,6 +95,27 @@ class ExportOptionsDialog
     /// Export `figure` to `path` with the current choices, synchronously.
     bool export_to(const Figure& figure, const std::string& path, std::string* error = nullptr);
 
+    /// The choices remembered in settings.json (the last export's), whether or
+    /// not the dialog is open.
+    ui::settings::ExportDialogSettings stored_settings() const;
+    /// Job for `figure` with explicit choices.
+    OffscreenExportJob make_job(const Figure&                             figure,
+                                const ui::settings::ExportDialogSettings& s) const;
+    /// Export `figure` to `path` with `s` (quick export: no dialog), synchronously.
+    bool export_with(const Figure&                             figure,
+                     const ui::settings::ExportDialogSettings& s,
+                     const std::string&                        path,
+                     std::string*                              error = nullptr);
+    /// Render `figure` as a PNG with `s` (format ignored) and put it on the
+    /// clipboard.  `width` / `height` receive the image size.
+    bool copy_image(const Figure&                             figure,
+                    const ui::settings::ExportDialogSettings& s,
+                    uint32_t*                                 width  = nullptr,
+                    uint32_t*                                 height = nullptr,
+                    std::string*                              error  = nullptr);
+    /// Suggested file name (with extension) for `format`.
+    std::string default_file_name(ui::settings::ExportFormat format) const;
+
    private:
     void draw_options(const Figure& figure);
     void draw_preview(Figure& figure);
@@ -87,12 +124,18 @@ class ExportOptionsDialog
     void release_preview_texture();
     void remember_settings();
     void do_export(Figure& figure);
+    void finish_export(Figure& figure, const std::string& path);
 
-    ui::settings::SettingsStore* store_     = nullptr;
-    ui::ThemeManager*            theme_mgr_ = nullptr;
-    std::string*                 last_dir_  = nullptr;
-    CreateTextureFn              create_texture_;
-    DestroyTextureFn             destroy_texture_;
+    ui::settings::SettingsStore*                                store_     = nullptr;
+    ui::ThemeManager*                                           theme_mgr_ = nullptr;
+    std::string*                                                last_dir_  = nullptr;
+    std::function<std::string()>                                default_name_fn_;
+    std::function<void(const std::string&)>                     on_exported_;
+    std::function<void(const std::string&, const std::string&)> on_error_;
+    // Path chosen in the (non-blocking) save dialog, exported on the next draw.
+    std::string      pending_export_path_;
+    CreateTextureFn  create_texture_;
+    DestroyTextureFn destroy_texture_;
 
     ui::settings::ExportDialogSettings settings_;
     bool                               open_          = false;

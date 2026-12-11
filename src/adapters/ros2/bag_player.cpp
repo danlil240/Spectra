@@ -182,6 +182,7 @@ void BagPlayer::play()
             bag_time_ns_  = metadata_.start_time_ns;
             lookahead_msg_.reset();
             reader_.seek_begin();
+            total_injected_ = 0;
         }
     }
 
@@ -213,6 +214,7 @@ void BagPlayer::stop()
             bag_time_ns_  = metadata_.start_time_ns;
             lookahead_msg_.reset();
             reader_.seek_begin();
+            total_injected_ = 0;
         }
         sync_timeline_playhead();
     }
@@ -271,7 +273,8 @@ bool BagPlayer::seek(double offset_sec)
     bag_time_ns_         = offset_to_ns(clamped);
 
     lookahead_msg_.reset();
-    const bool ok = reader_.seek(bag_time_ns_);
+    total_injected_ = 0;   // a seek starts a new playback pass
+    const bool ok   = reader_.seek(bag_time_ns_);
     if (!ok)
         last_error_ = reader_.last_error();
 

@@ -307,7 +307,8 @@ class BagPlayer
     uint32_t max_inject_per_frame() const { return config_.max_inject_per_frame; }
     void     set_max_inject_per_frame(uint32_t n);
 
-    // Total messages injected since the last open() or seek_begin().
+    // Messages played in this pass: since the last open(), seek(), stop(),
+    // loop restart or play() from the end.
     uint64_t total_injected() const noexcept;
 
     // Messages skipped because their bytes could not be decoded (truncated,

@@ -897,6 +897,38 @@ TEST_F(BagPlayerBagTest, AdvanceReachesEndStops)
     EXPECT_TRUE(player_->is_stopped());
 }
 
+// S7-R1: the played count grew over replays ("756 / 126 played").
+TEST_F(BagPlayerBagTest, PlayedCountRestartsWithEachPass)
+{
+    bag_dir_ = write_float64_bag("played_count", 10, 1000.0, 0.1);
+    ASSERT_TRUE(player_->open(bag_dir_));
+    const uint64_t total = player_->metadata().message_count;
+    ASSERT_EQ(total, 10u);
+
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    ASSERT_TRUE(player_->is_stopped());
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Play at the end starts over from the beginning.
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Rewinding starts a new pass.
+    player_->seek_begin();
+    EXPECT_EQ(player_->total_injected(), 0u);
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Stop rewinds too.
+    player_->play();
+    player_->advance(player_->duration_sec() * 0.5);
+    player_->stop();
+    EXPECT_EQ(player_->total_injected(), 0u);
+}
+
 TEST_F(BagPlayerBagTest, AdvanceLoopsWhenEnabled)
 {
     bag_dir_ = write_float64_bag("advance_loop", 10, 1000.0, 0.1);

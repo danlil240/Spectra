@@ -4,6 +4,7 @@
 
 #include "bag_playback_panel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -414,7 +415,8 @@ void BagPlaybackPanel::draw_status_line()
                             : player_->is_paused() ? "Paused"
                                                    : "Stopped";
 
-    const uint64_t injected = player_->total_injected();
+    const uint64_t injected =
+        std::min<uint64_t>(player_->total_injected(), meta.message_count);
 
     ImGui::Separator();
     ImGui::TextDisabled("%s  |  %.1f s  |  %llu / %llu played  |  %s",

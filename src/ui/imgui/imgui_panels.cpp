@@ -7,6 +7,7 @@
     #include <algorithm>
     #include <cstdint>
     #include <format>
+    #include <string_view>
     #include <unordered_map>
 
     #include "../data_sidebar/data_sidebar.hpp"
@@ -16,6 +17,7 @@
     #include "ui/figures/empty_axes_hint.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/input/axes_selection.hpp"
+    #include "ui/input/tool_hints.hpp"
     #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/live_status.hpp"
     #include "ui/overlay/readout_format.hpp"
@@ -1178,6 +1180,45 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  }
              }
 
+             ImGui::PopFont();
+         }});
+
+    // Centre: the gestures of the active tool (they have no menu item).  Only
+    // the part that fits the column is shown; the full line is the tooltip.
+    bar.add_segment(
+        {.align   = ui::shell::StatusAlign::Center,
+         .draw_fn = [this]()
+         {
+             if (!current_figure_)
+                 return;
+             const char* hint = ui::tool_status_hint(interaction_mode_);
+             if (!hint || !*hint)
+                 return;
+             const auto& colors = theme_colors();
+             ImGui::PushFont(font_heading_);
+             const float     avail = ImGui::GetContentRegionAvail().x;
+             const ui::Color ink   = ui::ensure_contrast(colors.text_secondary,
+                                                       colors.bg_primary.with_alpha(1.0f),
+                                                       5.5f);
+             // Cut at a separator so no gesture is shown half.
+             std::string_view           text(hint);
+             constexpr std::string_view sep = "  \xC2\xB7  ";
+             while (!text.empty()
+                    && ImGui::CalcTextSize(text.data(), text.data() + text.size()).x > avail)
+             {
+                 const size_t cut = text.rfind(sep);
+                 text = cut == std::string_view::npos ? std::string_view{} : text.substr(0, cut);
+             }
+             if (!text.empty())
+             {
+                 ImGui::SetCursorPosY((ImGui::GetWindowHeight() - ImGui::GetTextLineHeight())
+                                      * 0.5f);
+                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(ink.r, ink.g, ink.b, 1.0f));
+                 ImGui::TextUnformatted(text.data(), text.data() + text.size());
+                 ImGui::PopStyleColor();
+                 if (text.size() < std::string_view(hint).size() && ImGui::IsItemHovered())
+                     ImGui::SetTooltip("%s", hint);
+             }
              ImGui::PopFont();
          }});
 

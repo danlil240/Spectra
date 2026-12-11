@@ -622,28 +622,30 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                 if (ImGui::InvisibleButton(btn_id.c_str(), ImVec2(tab_w, seg_max.y - seg_min.y)))
                 {
                     active_section_ = tabs[i].section;
-                    if (tabs[i].section != Section::Series)
-                        selection_ctx_.clear();
                 }
                 bool hovered = ImGui::IsItemHovered();
 
-                // Active segment: raised accent-tinted pill with soft glow.
+                // Active segment: High Contrast uses solid accent fill + inverse text;
+                // other themes use raised accent-tinted pill with high-contrast label.
+                const bool is_hc =
+                    (theme_mgr_ && theme_mgr_->current_theme_name() == "high_contrast");
                 if (is_active)
                 {
-                    dl->AddRectFilled(
-                        seg_min,
-                        seg_max,
-                        ImGui::ColorConvertFloat4ToU32(
-                            ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.20f)),
-                        ui::tokens::RADIUS_SM);
+                    dl->AddRectFilled(seg_min,
+                                      seg_max,
+                                      ImGui::ColorConvertFloat4ToU32(ImVec4(colors.accent.r,
+                                                                            colors.accent.g,
+                                                                            colors.accent.b,
+                                                                            is_hc ? 1.0f : 0.22f)),
+                                      ui::tokens::RADIUS_SM);
                     dl->AddRect(
                         seg_min,
                         seg_max,
                         ImGui::ColorConvertFloat4ToU32(
-                            ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.55f)),
+                            ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 0.75f)),
                         ui::tokens::RADIUS_SM,
                         0,
-                        1.0f);
+                        is_hc ? 2.0f : 1.0f);
                 }
                 else if (hovered)
                 {
@@ -657,12 +659,18 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
                 }
 
                 // Centered label.
-                ImVec4 txt = is_active
-                                 ? ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f)
-                                 : ImVec4(colors.text_secondary.r,
-                                          colors.text_secondary.g,
-                                          colors.text_secondary.b,
-                                          hovered ? 1.0f : 0.80f);
+                ImVec4 txt = is_active ? (is_hc ? ImVec4(colors.text_inverse.r,
+                                                         colors.text_inverse.g,
+                                                         colors.text_inverse.b,
+                                                         1.0f)
+                                                : ImVec4(colors.accent_hover.r,
+                                                         colors.accent_hover.g,
+                                                         colors.accent_hover.b,
+                                                         1.0f))
+                                       : ImVec4(colors.text_secondary.r,
+                                                colors.text_secondary.g,
+                                                colors.text_secondary.b,
+                                                hovered ? 1.0f : 0.85f);
                 ImVec2 tsz = ImGui::CalcTextSize(tabs[i].label);
                 dl->AddText(ImVec2(seg_x + (tab_w - tsz.x) * 0.5f,
                                    seg_min.y + (seg_max.y - seg_min.y - tsz.y) * 0.5f),
@@ -1052,6 +1060,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                            colors.bg_tertiary,
                            0.32f,
                            colors.border_subtle);
+                 if (cursor_data_valid_ && status_pill_clicked("Click to copy coordinates"))
+                     ImGui::SetClipboardText(cursor_buf.c_str());
              }
 
              ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
@@ -1265,6 +1275,10 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  ImGui::PushStyleColor(ImGuiCol_Text,
                                        ImVec4(fps_text.r, fps_text.g, fps_text.b, 1.0f));
                  ImGui::TextUnformatted(fps_buf.c_str());
+                 if (ImGui::IsItemHovered())
+                     ImGui::SetTooltip(fps_live
+                                           ? "Active rendering frame rate"
+                                           : "Idle: Spectra renders on demand to save CPU/GPU");
                  ImGui::PopStyleColor();
              }
 

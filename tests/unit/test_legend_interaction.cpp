@@ -5,6 +5,7 @@
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include "ui/overlay/legend_solo.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -337,4 +338,25 @@ TEST_F(LegendInteractionTest, AnimationMidwayInterrupt)
     }
 
     EXPECT_NEAR(legend.series_opacity(s), 1.0f, 0.01f);
+}
+
+TEST(LegendSoloTwinY, SoloIncludesAndRestoresTwinYSeries)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f};
+    std::vector<float> y1 = {1.0f, 2.0f};
+    std::vector<float> y2 = {10.0f, 20.0f};
+    auto&              s1 = ax.line(x, y1).label("left");
+    auto&              tx = ax.twinx();
+    auto&              s2 = tx.line(x, y2).label("right");
+
+    LegendSolo solo;
+    EXPECT_TRUE(solo.toggle(ax, s2));
+    EXPECT_FALSE(s1.visible());
+    EXPECT_TRUE(s2.visible());
+
+    EXPECT_FALSE(solo.toggle(ax, s2));
+    EXPECT_TRUE(s1.visible());
+    EXPECT_TRUE(s2.visible());
 }

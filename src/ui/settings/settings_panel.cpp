@@ -339,12 +339,14 @@ void SettingsPanel::draw()
 
     // Size to content, but never past the viewport work area (audit Q04): the
     // tab body scrolls inside a child region and the footer stays pinned.
-    const ImGuiViewport*       vp    = ImGui::GetMainViewport();
-    const ImGuiStyle&          style = ImGui::GetStyle();
-    const float                scale = style.FontScaleMain * style.FontScaleDpi;
-    const SettingsVec2         work_pos{vp->WorkPos.x, vp->WorkPos.y};
-    const SettingsVec2         work_size{vp->WorkSize.x, vp->WorkSize.y};
-    const SettingsWindowLimits lim = compute_settings_window_limits(work_size, scale);
+    const ImGuiViewport* vp    = ImGui::GetMainViewport();
+    const ImGuiStyle&    style = ImGui::GetStyle();
+    const float          scale = style.FontScaleMain * style.FontScaleDpi;
+    const SettingsVec2   work_pos{vp->WorkPos.x, vp->WorkPos.y};
+    const SettingsVec2   work_size{vp->WorkSize.x, vp->WorkSize.y};
+    SettingsWindowLimits lim = compute_settings_window_limits(work_size, scale);
+    // Keep top command bar & status bar clear on compact viewports (e.g. 1280x720).
+    lim.max_size.y = std::min(lim.max_size.y, std::max(320.0f, work_size.y - 96.0f));
 
     // Position before Begin (moving the window mid-frame misplaces its
     // contents).  Centre with a pivot, so it uses the size Begin computes,
@@ -1097,8 +1099,10 @@ void SettingsPanel::draw_files_section()
         DialogEnvGuard env_guard;
         char const*    filters[1] = {"*.json"};
         const char*    home       = std::getenv("HOME");
-        std::string    start      = home ? std::string(home) + "/" : "/";
-        const char*    path       = tinyfd_openFileDialog("Import Theme or Palette",
+        if (!home || !*home)
+            home = std::getenv("USERPROFILE");
+        std::string start = (home && *home) ? std::string(home) + "/" : "/";
+        const char* path  = tinyfd_openFileDialog("Import Theme or Palette",
                                                  start.c_str(),
                                                  1,
                                                  filters,
@@ -1215,14 +1219,6 @@ void SettingsPanel::draw_glass_section()
     glass_slider("Toolbar Transparency", &glass.toolbar_alpha);
     glass_slider("Glow Strength", &glass.glow_strength);
 
-    if (widgets::checkbox_field("Blur Enabled (experimental)", glass.blur_enabled))
-        glass_changed = true;
-    if (ImGui::IsItemHovered())
-    {
-        ImGui::SetTooltip("Real backdrop blur is not enabled in this build.\n"
-                          "Glass styling uses layered translucency and glow instead.");
-    }
-
     // Saved to settings.json for the active theme (restored at startup).
     if (glass_changed)
     {
@@ -1242,19 +1238,32 @@ void SettingsPanel::draw_appearance_footer()
     if (!store_ || !theme_mgr_)
         return;
 
-    auto& d = store_->data_mut();
-    if (ImGui::Button("Reset to Defaults"))
+    auto&       d                      = store_->data_mut();
+    static bool confirm_reset_defaults = false;
+    if (!confirm_reset_defaults)
     {
-        d.default_theme        = "night";
-        d.default_data_palette = "default";
-        theme_mgr_->set_theme("night");
-        theme_mgr_->set_data_palette("default");
-        d.ui_scale = 1.0f;
-        theme_mgr_->set_ui_scale(1.0f);
-        theme_mgr_->reset_glass_defaults();
-        d.glass.reset();
-        d.glass_theme.clear();
-        store_->notify_change();
+        if (ImGui::Button("Reset to Defaults"))
+            confirm_reset_defaults = true;
+    }
+    else
+    {
+        if (ImGui::Button("Confirm Reset"))
+        {
+            confirm_reset_defaults = false;
+            d.default_theme        = "night";
+            d.default_data_palette = "default";
+            theme_mgr_->set_theme("night");
+            theme_mgr_->set_data_palette("default");
+            d.ui_scale = 1.0f;
+            theme_mgr_->set_ui_scale(1.0f);
+            theme_mgr_->reset_glass_defaults();
+            d.glass.reset();
+            d.glass_theme.clear();
+            store_->notify_change();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel##reset_defaults"))
+            confirm_reset_defaults = false;
     }
 }
 
@@ -1552,11 +1561,24 @@ void SettingsPanel::draw_shortcuts_footer()
     if (!shortcut_cfg_)
         return;
 
-    if (ImGui::Button("Reset All Shortcuts"))
+    static bool confirm_reset_shortcuts = false;
+    if (!confirm_reset_shortcuts)
     {
-        shortcut_cfg_->reset_all();
-        shortcut_cfg_->apply_overrides();
-        shortcut_cfg_->save(ShortcutConfig::default_path());
+        if (ImGui::Button("Reset All Shortcuts"))
+            confirm_reset_shortcuts = true;
+    }
+    else
+    {
+        if (ImGui::Button("Confirm Reset Shortcuts"))
+        {
+            confirm_reset_shortcuts = false;
+            shortcut_cfg_->reset_all();
+            shortcut_cfg_->apply_overrides();
+            shortcut_cfg_->save(ShortcutConfig::default_path());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel##reset_shortcuts"))
+            confirm_reset_shortcuts = false;
     }
 }
 

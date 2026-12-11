@@ -65,9 +65,10 @@ FieldDragPayload from_raw(const RawPayload& raw)
 
 std::vector<unsigned char> FieldDragDrop::encode_payload(const FieldDragPayload& payload)
 {
-    const RawPayload raw = to_raw(payload);
-    const auto*      p   = reinterpret_cast<const unsigned char*>(&raw);
-    return std::vector<unsigned char>(p, p + sizeof(raw));
+    const RawPayload           raw = to_raw(payload);
+    std::vector<unsigned char> bytes(sizeof(raw));
+    std::memcpy(bytes.data(), &raw, sizeof(raw));
+    return bytes;
 }
 
 bool FieldDragDrop::parse_payload_bytes(const void* data, size_t size, FieldDragPayload& out)

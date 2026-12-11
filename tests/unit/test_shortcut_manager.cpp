@@ -295,6 +295,17 @@ TEST(ShortcutManager, RegisterDefaultsPopulatesBindings)
     EXPECT_EQ(mgr.command_for_shortcut({71, KeyMod::None}), "view.toggle_grid");   // G
 }
 
+// QA S3-05: Shift+Left / Shift+Right reach the data-tip step (10 samples)
+// on the canvas; they were unbound, so nothing happened.
+TEST(ShortcutManager, ShiftArrowsStepDataTipsCoarse)
+{
+    ShortcutManager mgr;
+    mgr.register_defaults();
+    EXPECT_EQ(mgr.command_for_shortcut({263, KeyMod::Shift}), "view.pan_left");    // Shift+Left
+    EXPECT_EQ(mgr.command_for_shortcut({262, KeyMod::Shift}), "view.pan_right");   // Shift+Right
+    EXPECT_EQ(mgr.command_for_shortcut({262, KeyMod::Control}), "view.tip_next_extremum");
+}
+
 // QA 2026-12: no macOS mapping -- menus said Ctrl and Cmd+S did nothing.
 TEST(ShortcutPlatform, MacUsesCommandForControlBindings)
 {

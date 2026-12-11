@@ -773,7 +773,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Pan commands ────────────────────────────────────────────────────
     // Left / Right step the selected data tip(s) along their series when
-    // there are any (Esc deselects), and pan the view otherwise.
+    // there are any (Esc deselects), and pan the view otherwise.  With Shift
+    // (also bound) a tip steps 10 samples.
     cmds.push_back({"view.pan_left",
                     "Pan Left",
                     "Left",

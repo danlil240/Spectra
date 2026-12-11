@@ -4570,6 +4570,10 @@ class QAAgent
         }
 
         // ── 9. Split view (2 panes) ─────────────────────────────────────
+        // Splitting moves the active tab into the new pane and, when that pane
+        // is split again, focuses the empty figure opened for it.  Remember
+        // the figure with data so the captures after the reset show it again.
+        const FigureId figure_before_splits = design_active_figure_id();
         {
             auto* ui = app_->ui_context();
             if (ui)
@@ -4586,7 +4590,7 @@ class QAAgent
             auto* ui = app_->ui_context();
             if (ui)
             {
-                // view.split_down splits only the active (left) pane -> 3 panes.
+                // view.split_down splits only the active pane -> 3 panes.
                 ui->cmd_registry.execute("view.split_down");
                 pump_frames(2);
                 split_right_column_down();
@@ -4596,6 +4600,12 @@ class QAAgent
                 // Reset splits
                 ui->cmd_registry.execute("view.reset_splits");
                 pump_frames(5);
+                if (ui->fig_mgr && figure_before_splits != INVALID_FIGURE_ID
+                    && ui->fig_mgr->active_index() != figure_before_splits)
+                {
+                    ui->fig_mgr->queue_switch(figure_before_splits);
+                    pump_frames(5);
+                }
             }
         }
 

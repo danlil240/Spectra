@@ -110,15 +110,22 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("view.forward", "Next View");
     }
     m.command("view.toggle_grid");
+    m.command("view.toggle_legend");
     if (!state.is_3d)
     {
-        m.command("view.toggle_legend");
         m.command("view.toggle_crosshair");
         m.command("view.toggle_compare_at_x", "Compare at X");
     }
     else
     {
         m.command("view.toggle_spikes_3d", "Spike Lines");
+        m.separator();
+        m.command("view.3d_iso", "Isometric View");
+        m.command("view.3d_top", "Top View");
+        m.command("view.3d_front", "Front View");
+        m.command("view.3d_right", "Right View");
+        m.command("view.3d_toggle_projection", "Toggle Perspective / Orthographic");
+        m.command("view.3d_equal_aspect", "Toggle Equal Aspect");
     }
     if (!state.is_3d)
     {

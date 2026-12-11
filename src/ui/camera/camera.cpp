@@ -99,7 +99,7 @@ void Camera::orbit(float d_azimuth, float d_elevation)
         if (vec3_length(right) < 1e-4f)
         {
             const vec3 fallback =
-                (std::abs(world_up.y) < 0.9f) ? vec3{1.0f, 0.0f, 0.0f} : vec3{0.0f, 1.0f, 0.0f};
+                (std::abs(world_up.x) < 0.9f) ? vec3{1.0f, 0.0f, 0.0f} : vec3{0.0f, 0.0f, 1.0f};
             right = vec3_cross(world_up, fallback);
         }
         right = vec3_normalize(right);
@@ -126,7 +126,7 @@ void Camera::orbit(float d_azimuth, float d_elevation)
     }
 }
 
-void Camera::pan(float dx, float dy, float /*viewport_width*/, float /*viewport_height*/)
+void Camera::pan(float dx, float dy, float /*viewport_width*/, float viewport_height)
 {
     apply_orbit_changes();
     vec3 forward = vec3_normalize(target - position);
@@ -136,7 +136,13 @@ void Camera::pan(float dx, float dy, float /*viewport_width*/, float /*viewport_
     float scale = distance * 0.002f;
     if (projection_mode == ProjectionMode::Orthographic)
     {
-        scale = ortho_size * 0.002f;
+        scale = (viewport_height > 1.0f) ? (2.0f * ortho_size / viewport_height)
+                                         : (ortho_size * 0.002f);
+    }
+    else if (viewport_height > 1.0f)
+    {
+        const float half_h_world = distance * std::tan(deg_to_rad(fov) * 0.5f);
+        scale                    = (2.0f * half_h_world) / viewport_height;
     }
 
     vec3 offset = right * (-dx * scale) + cam_up * (dy * scale);

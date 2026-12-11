@@ -3,6 +3,8 @@
 #include "command_context.hpp"
 #include "command_descriptor.hpp"
 
+#include <spectra/figure.hpp>
+
 #include "ui/app/window_ui_context.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -17,14 +19,35 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
     std::vector<CommandDescriptor> cmds;
 
 #ifdef SPECTRA_USE_IMGUI
-    auto& timeline_editor = ctx.ui_ctx.timeline_editor;
+    auto& ui_ctx          = ctx.ui_ctx;
+    auto& timeline_editor = ui_ctx.timeline_editor;
+    auto& active_figure   = *ctx.active_figure;
 
     cmds.push_back({"anim.toggle_play",
                     "Toggle Play/Pause",
                     "Space",
                     "Animation",
                     static_cast<uint16_t>(ui::Icon::Play),
-                    [&]() { timeline_editor.toggle_play(); }});
+                    [&timeline_editor, &ui_ctx, &active_figure]()
+                    {
+                        // Always allow pausing/stopping if already playing.
+                        if (timeline_editor.is_playing())
+                        {
+                            timeline_editor.pause();
+                            return;
+                        }
+                        // Guard against Space silently spinning a closed, empty
+                        // timeline at 60 FPS on static plots.
+                        const bool panel_open =
+                            ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_timeline_visible();
+                        const bool has_tracks =
+                            timeline_editor.track_count() > 0 || !ui_ctx.camera_animator.empty();
+                        const bool has_fig_anim =
+                            active_figure && static_cast<bool>(active_figure->anim_.on_frame);
+                        if (!panel_open && !has_tracks && !has_fig_anim)
+                            return;
+                        timeline_editor.toggle_play();
+                    }});
 
     cmds.push_back({"anim.step_back",
                     "Step Frame Back",

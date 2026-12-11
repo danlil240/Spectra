@@ -24,9 +24,10 @@ inline bool series_content_key_matches(const std::vector<std::uint64_t>&        
     std::size_t i = 0;
     for (const auto& s : series)
     {
+        const std::uint64_t flags =
+            s ? ((s->excluded_from_autoscale() ? 1u : 0u) | (s->visible() ? 2u : 0u)) : 0u;
         if (key[i] != reinterpret_cast<std::uintptr_t>(s.get())
-            || key[i + 1] != (s ? s->change_generation() : 0)
-            || key[i + 2] != (s && s->excluded_from_autoscale() ? 1u : 0u))
+            || key[i + 1] != (s ? s->change_generation() : 0) || key[i + 2] != flags)
             return false;
         i += SERIES_KEY_STRIDE;
     }
@@ -40,9 +41,11 @@ inline std::vector<std::uint64_t> make_series_content_key(
     key.reserve(series.size() * SERIES_KEY_STRIDE);
     for (const auto& s : series)
     {
+        const std::uint64_t flags =
+            s ? ((s->excluded_from_autoscale() ? 1u : 0u) | (s->visible() ? 2u : 0u)) : 0u;
         key.push_back(reinterpret_cast<std::uintptr_t>(s.get()));
         key.push_back(s ? s->change_generation() : 0);
-        key.push_back(s && s->excluded_from_autoscale() ? 1 : 0);
+        key.push_back(flags);
     }
     return key;
 }

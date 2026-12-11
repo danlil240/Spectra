@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include "ui/animation/animation_curve_editor.hpp"
+#include "ui/animation/camera_animator.hpp"
+#include "ui/animation/keyframe_interpolator.hpp"
 #include "ui/animation/timeline_editor.hpp"
 
 using namespace spectra;
@@ -823,4 +826,104 @@ TEST(TimelineEditorEdgeCases, PingPongBounceAtStart)
     te.advance(2.0f);   // 1.8 - 2.0 = -0.2 -> bounce to 0.2
     EXPECT_NEAR(te.playhead(), 0.2f, 0.05f);
     EXPECT_TRUE(te.is_playing());
+}
+
+TEST(TimelineEditorQA, SerializeDeserializePreservesTracksAndChannelId)
+{
+    KeyframeInterpolator interp;
+    interp.add_channel("PreExisting", 0.0f);   // Channel 1 — forces track_id != channel_id
+
+    TimelineEditor te;
+    te.set_interpolator(&interp);
+    te.set_duration(12.0f);
+    te.set_playback_speed(2.0f);
+
+    const uint32_t tid = te.add_animated_track("Opacity", 1.0f, Color{0.2f, 0.8f, 0.4f, 1.0f});
+    ASSERT_NE(te.get_track(tid), nullptr);
+    EXPECT_NE(te.get_track(tid)->channel_id, 0u);
+    EXPECT_NE(te.get_track(tid)->channel_id, tid);
+
+    te.add_animated_keyframe(tid, 0.0f, 0.0f);
+    te.add_animated_keyframe(tid, 4.0f, 1.0f);
+    // Keyframes must land on the track's true channel_id, not channel 1
+    EXPECT_NEAR(interp.evaluate_channel(te.get_track(tid)->channel_id, 2.0f), 0.5f, 1e-3f);
+
+    const std::string json = te.serialize();
+    TimelineEditor    restored;
+    ASSERT_TRUE(restored.deserialize(json));
+    EXPECT_FLOAT_EQ(restored.duration(), 12.0f);
+    EXPECT_FLOAT_EQ(restored.playback_speed(), 2.0f);
+    ASSERT_EQ(restored.track_count(), 1u);
+    EXPECT_EQ(restored.tracks()[0].name, "Opacity");
+    EXPECT_EQ(restored.tracks()[0].channel_id, te.get_track(tid)->channel_id);
+    ASSERT_EQ(restored.tracks()[0].keyframes.size(), 2u);
+    EXPECT_FLOAT_EQ(restored.tracks()[0].keyframes[1].time, 4.0f);
+}
+
+TEST(TimelineEditorQA, AdvanceEvaluatesCameraAnimator)
+{
+    Camera         cam;
+    CameraAnimator cam_anim;
+    cam_anim.set_target_camera(&cam);
+    Camera c0;
+    c0.azimuth = 0.0f;
+    c0.update_position_from_orbit();
+    Camera c1;
+    c1.azimuth = 90.0f;
+    c1.update_position_from_orbit();
+    cam_anim.add_keyframe(0.0f, c0);
+    cam_anim.add_keyframe(2.0f, c1);
+
+    TimelineEditor te;
+    te.set_duration(2.0f);
+    te.set_camera_animator(&cam_anim);
+    te.play();
+    te.advance(1.0f);
+    EXPECT_NEAR(cam.azimuth, 45.0f, 1.0f);
+}
+
+TEST(CurveEditorQA, CancelDragRestoresValuesAndFlatKeepsHandles)
+{
+    KeyframeInterpolator interp;
+    const uint32_t       cid = interp.add_channel("X", 0.0f);
+    interp.add_keyframe(cid, TypedKeyframe(0.0f, 0.0f, InterpMode::CubicBezier));
+    interp.add_keyframe(cid, TypedKeyframe(3.0f, 1.0f, InterpMode::CubicBezier));
+    interp.add_keyframe(cid, TypedKeyframe(6.0f, 0.0f, InterpMode::Linear));
+
+    AnimationCurveEditor ce;
+    ce.set_interpolator(&interp);
+    ce.view().time_min  = 0.0f;
+    ce.view().time_max  = 10.0f;
+    ce.view().value_min = -1.0f;
+    ce.view().value_max = 2.0f;
+    ce.view().width     = 500.0f;
+    ce.view().height    = 300.0f;
+
+    // Flat tangent mode must keep handles extended (non-zero dt, zero dv)
+    ce.select_keyframe(cid, 1);
+    ce.set_selected_tangent_mode(TangentMode::Flat);
+    const auto& kf1 = interp.channel(cid)->keyframes()[1];
+    EXPECT_LT(kf1.in_tangent.dt, -0.1f);
+    EXPECT_FLOAT_EQ(kf1.in_tangent.dv, 0.0f);
+    EXPECT_GT(kf1.out_tangent.dt, 0.1f);
+    EXPECT_FLOAT_EQ(kf1.out_tangent.dv, 0.0f);
+
+    // Dragging and cancelling with Esc restores original keyframe time & value
+    const float sx = ce.view().time_to_x(3.0f);
+    const float sy = ce.view().value_to_y(1.0f);
+    ce.begin_drag(sx, sy);
+    ASSERT_TRUE(ce.is_dragging());
+    ce.update_drag(sx + 50.0f, sy - 40.0f);
+    ce.cancel_drag();
+    EXPECT_FALSE(ce.is_dragging());
+    EXPECT_NEAR(interp.channel(cid)->keyframes()[1].time, 3.0f, 1e-4f);
+    EXPECT_NEAR(interp.channel(cid)->keyframes()[1].value, 1.0f, 1e-4f);
+
+    // Linear keyframe tangents must NOT be hit-testable even if non-zero
+    auto& lin_kf        = const_cast<TypedKeyframe&>(interp.channel(cid)->keyframes()[2]);
+    lin_kf.in_tangent   = TangentHandle{-1.0f, 0.5f};
+    const float tan_x   = ce.view().time_to_x(lin_kf.time + lin_kf.in_tangent.dt);
+    const float tan_y   = ce.view().value_to_y(lin_kf.value + lin_kf.in_tangent.dv);
+    const auto  lin_hit = ce.hit_test(tan_x, tan_y);
+    EXPECT_NE(lin_hit.type, CurveHitType::InTangent);
 }

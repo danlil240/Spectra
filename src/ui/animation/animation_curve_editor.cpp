@@ -6,6 +6,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
+    #include "ui/theme/theme.hpp"
 #endif
 
 namespace spectra
@@ -329,15 +330,22 @@ void AnimationCurveEditor::set_selected_tangent_mode(TangentMode mode)
     for (auto& [id, ch] :
          const_cast<std::vector<std::pair<uint32_t, AnimationChannel>>&>(interpolator_->channels()))
     {
-        for (auto& kf : const_cast<std::vector<TypedKeyframe>&>(ch.keyframes()))
+        auto& kfs = const_cast<std::vector<TypedKeyframe>&>(ch.keyframes());
+        for (size_t i = 0; i < kfs.size(); ++i)
         {
+            auto& kf = kfs[i];
             if (kf.selected)
             {
                 kf.tangent_mode = mode;
                 if (mode == TangentMode::Flat)
                 {
-                    kf.in_tangent  = TangentHandle{0.0f, 0.0f};
-                    kf.out_tangent = TangentHandle{0.0f, 0.0f};
+                    // Keep Flat handles horizontally extended (dv = 0) so they
+                    // remain visible and grabbable instead of collapsing to (0, 0).
+                    const float prev_dt = (i > 0) ? (kf.time - kfs[i - 1].time) : 0.75f;
+                    const float next_dt =
+                        (i + 1 < kfs.size()) ? (kfs[i + 1].time - kf.time) : 0.75f;
+                    kf.in_tangent  = TangentHandle{-std::max(0.05f, prev_dt / 3.0f), 0.0f};
+                    kf.out_tangent = TangentHandle{std::max(0.05f, next_dt / 3.0f), 0.0f};
                 }
             }
         }
@@ -384,8 +392,8 @@ CurveHitResult AnimationCurveEditor::hit_test(float screen_x, float screen_y, fl
                 best.value          = kf.value;
             }
 
-            // Test tangent handles (only if tangents are shown)
-            if (show_tangents_)
+            // Test tangent handles (only when tangents are shown and CubicBezier)
+            if (show_tangents_ && kf.interp == InterpMode::CubicBezier)
             {
                 // In tangent
                 float in_x    = view_.time_to_x(kf.time + kf.in_tangent.dt);
@@ -432,6 +440,7 @@ void AnimationCurveEditor::begin_drag(float screen_x, float screen_y)
     if (hit.type == CurveHitType::None || hit.type == CurveHitType::Background)
         return;
 
+    drag_                = CurveDragState{};
     drag_.active         = true;
     drag_.dragging       = hit.type;
     drag_.channel_id     = hit.channel_id;
@@ -440,6 +449,27 @@ void AnimationCurveEditor::begin_drag(float screen_x, float screen_y)
     drag_.start_value    = hit.value;
     drag_.start_mouse_x  = screen_x;
     drag_.start_mouse_y  = screen_y;
+
+    if (interpolator_)
+    {
+        if (auto* ch = interpolator_->channel(hit.channel_id))
+        {
+            const auto& kfs = ch->keyframes();
+            if (hit.keyframe_index < kfs.size())
+                drag_.start_kf = kfs[hit.keyframe_index];
+        }
+        for (const auto& [id, ch] : interpolator_->channels())
+        {
+            const auto& kfs = ch.keyframes();
+            for (size_t i = 0; i < kfs.size(); ++i)
+            {
+                if (kfs[i].selected || (id == hit.channel_id && i == hit.keyframe_index))
+                {
+                    drag_.selected_snapshots.push_back(CurveKeyframeSnapshot{id, i, kfs[i]});
+                }
+            }
+        }
+    }
 }
 
 void AnimationCurveEditor::update_drag(float screen_x, float screen_y)
@@ -470,6 +500,37 @@ void AnimationCurveEditor::update_drag(float screen_x, float screen_y)
     {
         case CurveHitType::Keyframe:
         {
+            const float dt = new_time - drag_.start_time;
+            const float dv = new_value - drag_.start_value;
+            if (drag_.selected_snapshots.size() > 1)
+            {
+                // Multi-selection drag: shift every selected keyframe from its
+                // pre-drag snapshot by (dt, dv) together.
+                for (auto& [cid, cch] :
+                     const_cast<std::vector<std::pair<uint32_t, AnimationChannel>>&>(
+                         interpolator_->channels()))
+                {
+                    auto& ckfs    = const_cast<std::vector<TypedKeyframe>&>(cch.keyframes());
+                    bool  touched = false;
+                    for (const auto& snap : drag_.selected_snapshots)
+                    {
+                        if (snap.channel_id == cid && snap.index < ckfs.size())
+                        {
+                            ckfs[snap.index].time  = snap.original.time + dt;
+                            ckfs[snap.index].value = snap.original.value + dv;
+                            touched                = true;
+                        }
+                    }
+                    if (touched)
+                        cch.compute_auto_tangents();
+                }
+                if (on_value_changed_)
+                {
+                    on_value_changed_(drag_.channel_id, new_time, drag_.start_value, new_value);
+                }
+                break;
+            }
+
             float old_value = kf.value;
             kf.time         = new_time;
             kf.value        = new_value;
@@ -551,6 +612,21 @@ void AnimationCurveEditor::update_drag(float screen_x, float screen_y)
 
 void AnimationCurveEditor::end_drag()
 {
+    if (drag_.active && interpolator_ && drag_.dragging == CurveHitType::Keyframe
+        && drag_.selected_snapshots.size() > 1)
+    {
+        // Re-sort channels after multi-selection drag finishes
+        for (auto& [cid, cch] : const_cast<std::vector<std::pair<uint32_t, AnimationChannel>>&>(
+                 interpolator_->channels()))
+        {
+            auto& ckfs = const_cast<std::vector<TypedKeyframe>&>(cch.keyframes());
+            std::sort(ckfs.begin(),
+                      ckfs.end(),
+                      [](const TypedKeyframe& a, const TypedKeyframe& b)
+                      { return a.time < b.time; });
+            cch.compute_auto_tangents();
+        }
+    }
     if (drag_.active && on_keyframe_moved_ && drag_.dragging == CurveHitType::Keyframe)
     {
         on_keyframe_moved_(drag_.channel_id, drag_.keyframe_index);
@@ -560,6 +636,42 @@ void AnimationCurveEditor::end_drag()
 
 void AnimationCurveEditor::cancel_drag()
 {
+    if (drag_.active && interpolator_)
+    {
+        if (drag_.dragging == CurveHitType::Keyframe && drag_.selected_snapshots.size() > 1)
+        {
+            for (const auto& snap : drag_.selected_snapshots)
+            {
+                if (auto* ch = interpolator_->channel(snap.channel_id))
+                {
+                    auto& kfs = const_cast<std::vector<TypedKeyframe>&>(ch->keyframes());
+                    if (snap.index < kfs.size())
+                        kfs[snap.index] = snap.original;
+                }
+            }
+            for (auto& [cid, cch] : const_cast<std::vector<std::pair<uint32_t, AnimationChannel>>&>(
+                     interpolator_->channels()))
+            {
+                cch.compute_auto_tangents();
+            }
+        }
+        else if (auto* ch = interpolator_->channel(drag_.channel_id))
+        {
+            auto& kfs = const_cast<std::vector<TypedKeyframe>&>(ch->keyframes());
+            if (drag_.keyframe_index < kfs.size())
+            {
+                kfs[drag_.keyframe_index] = drag_.start_kf;
+                if (drag_.dragging == CurveHitType::Keyframe)
+                {
+                    std::sort(kfs.begin(),
+                              kfs.end(),
+                              [](const TypedKeyframe& a, const TypedKeyframe& b)
+                              { return a.time < b.time; });
+                    ch->compute_auto_tangents();
+                }
+            }
+        }
+    }
     drag_ = CurveDragState{};
 }
 
@@ -698,7 +810,10 @@ void AnimationCurveEditor::draw(float width, float height)
         box_select_active_ = false;
     }
 
-    if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
+    if (hovered
+        && (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)
+            || (io.KeyShift && !is_dragging() && !box_select_active_
+                && ImGui::IsMouseDragging(ImGuiMouseButton_Left))))
     {
         view_.pan(io.MouseDelta.x, io.MouseDelta.y);
     }
@@ -714,22 +829,31 @@ void AnimationCurveEditor::draw(float width, float height)
         delete_selected();
     }
 
+    const auto& theme_c = spectra::ui::theme();
+    auto        tcol    = [](const spectra::ui::Color& c, float a = 1.0f) -> ImU32
+    {
+        return IM_COL32(static_cast<int>(c.r * 255.0f),
+                        static_cast<int>(c.g * 255.0f),
+                        static_cast<int>(c.b * 255.0f),
+                        static_cast<int>(a * 255.0f));
+    };
+
     // ─── Background ──────────────────────────────────────────────
     draw_list->AddRectFilled(origin,
                              ImVec2(origin.x + width, origin.y + height),
-                             IM_COL32(25, 25, 30, 255));
+                             tcol(theme_c.bg_canvas, 1.0f));
 
-    // ─── Grid ────────────────────────────────────────────────────
+    // ─── Grid + Axis Tick Labels ─────────────────────────────────
     if (show_grid_)
     {
-        float time_range  = view_.time_max - view_.time_min;
-        float value_range = view_.value_max - view_.value_min;
+        float time_range  = std::max(1e-4f, view_.time_max - view_.time_min);
+        float value_range = std::max(1e-4f, view_.value_max - view_.value_min);
 
         // Adaptive tick spacing
         auto compute_tick = [](float range, float pixels) -> float
         {
-            float ideal     = range / (pixels / 60.0f);
-            float magnitude = std::pow(10.0f, std::floor(std::log10(ideal)));
+            float ideal     = range / std::max(1.0f, pixels / 60.0f);
+            float magnitude = std::pow(10.0f, std::floor(std::log10(std::max(1e-6f, ideal))));
             if (ideal / magnitude < 2.0f)
                 return magnitude;
             if (ideal / magnitude < 5.0f)
@@ -740,25 +864,34 @@ void AnimationCurveEditor::draw(float width, float height)
         float time_tick  = compute_tick(time_range, width);
         float value_tick = compute_tick(value_range, height);
 
-        // Vertical grid lines (time)
+        const ImU32 grid_col = tcol(theme_c.grid_line, 0.65f);
+        const ImU32 zero_col = tcol(theme_c.border_strong, 0.85f);
+        const ImU32 tick_col = tcol(theme_c.text_tertiary, 0.90f);
+
+        // Vertical grid lines (time) + bottom time labels
         float t = std::floor(view_.time_min / time_tick) * time_tick;
         while (t <= view_.time_max)
         {
             float x = view_.time_to_x(t);
-            draw_list->AddLine(ImVec2(x, origin.y),
-                               ImVec2(x, origin.y + height),
-                               IM_COL32(50, 50, 55, 255));
+            draw_list->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), grid_col);
+            const std::string tbuf = std::format("{:.2g}s", t);
+            draw_list->AddText(
+                ImVec2(x + 3.0f, origin.y + height - ImGui::GetTextLineHeight() - 2.0f),
+                tick_col,
+                tbuf.c_str());
             t += time_tick;
         }
 
-        // Horizontal grid lines (value)
+        // Horizontal grid lines (value) + left value labels
         float v = std::floor(view_.value_min / value_tick) * value_tick;
         while (v <= view_.value_max)
         {
             float y = view_.value_to_y(v);
-            draw_list->AddLine(ImVec2(origin.x, y),
-                               ImVec2(origin.x + width, y),
-                               IM_COL32(50, 50, 55, 255));
+            draw_list->AddLine(ImVec2(origin.x, y), ImVec2(origin.x + width, y), grid_col);
+            const std::string vbuf = std::format("{:.3g}", v);
+            draw_list->AddText(ImVec2(origin.x + 4.0f, y - ImGui::GetTextLineHeight() * 0.5f),
+                               tick_col,
+                               vbuf.c_str());
             v += value_tick;
         }
 
@@ -769,13 +902,13 @@ void AnimationCurveEditor::draw(float width, float height)
         {
             draw_list->AddLine(ImVec2(zero_x, origin.y),
                                ImVec2(zero_x, origin.y + height),
-                               IM_COL32(80, 80, 90, 255));
+                               zero_col);
         }
         if (zero_y >= origin.y && zero_y <= origin.y + height)
         {
             draw_list->AddLine(ImVec2(origin.x, zero_y),
                                ImVec2(origin.x + width, zero_y),
-                               IM_COL32(80, 80, 90, 255));
+                               zero_col);
         }
     }
 
@@ -791,7 +924,7 @@ void AnimationCurveEditor::draw(float width, float height)
         ImU32 curve_col = IM_COL32(static_cast<int>(col.r * 255),
                                    static_cast<int>(col.g * 255),
                                    static_cast<int>(col.b * 255),
-                                   200);
+                                   220);
 
         // Sample the curve
         auto  samples = ch.sample(view_.time_min, view_.time_max, curve_resolution_);
@@ -818,16 +951,15 @@ void AnimationCurveEditor::draw(float width, float height)
             // Tangent handles
             if (show_tangents_ && kf.interp == InterpMode::CubicBezier)
             {
+                const ImU32 tan_line   = tcol(theme_c.text_tertiary, 0.65f);
+                const ImU32 tan_handle = tcol(theme_c.text_secondary, 0.90f);
                 // In tangent
                 if (kf.in_tangent.dt != 0.0f || kf.in_tangent.dv != 0.0f)
                 {
                     float ix = view_.time_to_x(kf.time + kf.in_tangent.dt);
                     float iy = view_.value_to_y(kf.value + kf.in_tangent.dv);
-                    draw_list->AddLine(ImVec2(kx, ky),
-                                       ImVec2(ix, iy),
-                                       IM_COL32(150, 150, 150, 150),
-                                       1.0f);
-                    draw_list->AddCircleFilled(ImVec2(ix, iy), 3.0f, IM_COL32(180, 180, 180, 200));
+                    draw_list->AddLine(ImVec2(kx, ky), ImVec2(ix, iy), tan_line, 1.0f);
+                    draw_list->AddCircleFilled(ImVec2(ix, iy), 3.5f, tan_handle);
                 }
 
                 // Out tangent
@@ -835,17 +967,14 @@ void AnimationCurveEditor::draw(float width, float height)
                 {
                     float ox = view_.time_to_x(kf.time + kf.out_tangent.dt);
                     float oy = view_.value_to_y(kf.value + kf.out_tangent.dv);
-                    draw_list->AddLine(ImVec2(kx, ky),
-                                       ImVec2(ox, oy),
-                                       IM_COL32(150, 150, 150, 150),
-                                       1.0f);
-                    draw_list->AddCircleFilled(ImVec2(ox, oy), 3.0f, IM_COL32(180, 180, 180, 200));
+                    draw_list->AddLine(ImVec2(kx, ky), ImVec2(ox, oy), tan_line, 1.0f);
+                    draw_list->AddCircleFilled(ImVec2(ox, oy), 3.5f, tan_handle);
                 }
             }
 
             // Diamond keyframe marker
             float sz     = kf.selected ? 6.0f : 4.5f;
-            ImU32 kf_col = kf.selected ? IM_COL32(255, 255, 100, 255) : curve_col;
+            ImU32 kf_col = kf.selected ? tcol(theme_c.accent, 1.0f) : curve_col;
             draw_list->AddQuadFilled(ImVec2(kx, ky - sz),
                                      ImVec2(kx + sz, ky),
                                      ImVec2(kx, ky + sz),
@@ -858,7 +987,7 @@ void AnimationCurveEditor::draw(float width, float height)
                                    ImVec2(kx + sz + 1, ky),
                                    ImVec2(kx, ky + sz + 1),
                                    ImVec2(kx - sz - 1, ky),
-                                   IM_COL32(255, 255, 255, 200));
+                                   tcol(theme_c.text_primary, 0.90f));
             }
 
             // Value label
@@ -866,7 +995,7 @@ void AnimationCurveEditor::draw(float width, float height)
             {
                 const std::string buf = std::format("{:.2f}", kf.value);
                 draw_list->AddText(ImVec2(kx + 8, ky - 8),
-                                   IM_COL32(200, 200, 200, 180),
+                                   tcol(theme_c.text_primary, 0.85f),
                                    buf.c_str());
             }
         }
@@ -878,7 +1007,7 @@ void AnimationCurveEditor::draw(float width, float height)
     {
         draw_list->AddLine(ImVec2(ph_x, origin.y),
                            ImVec2(ph_x, origin.y + height),
-                           IM_COL32(255, 80, 80, 200),
+                           tcol(theme_c.error, 0.85f),
                            1.5f);
     }
 
@@ -887,10 +1016,10 @@ void AnimationCurveEditor::draw(float width, float height)
     {
         draw_list->AddRect(ImVec2(box_select_start_x_, box_select_start_y_),
                            ImVec2(mx, my),
-                           IM_COL32(255, 255, 255, 180));
+                           tcol(theme_c.accent, 0.85f));
         draw_list->AddRectFilled(ImVec2(box_select_start_x_, box_select_start_y_),
                                  ImVec2(mx, my),
-                                 IM_COL32(255, 255, 255, 20));
+                                 tcol(theme_c.accent, 0.14f));
     }
 
     ImGui::EndChild();

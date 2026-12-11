@@ -527,13 +527,37 @@ inline Nearest3DPickCandidate pick_surface_3d_in_axes(const Axes3D& axes,
                     try_tri(series_ptr.get(), p[0], p[1], p[2], id);
             }
         }
+        else if (auto* sh = dynamic_cast<const ShapeSeries3D*>(series_ptr.get()))
+        {
+            const auto   v  = sh->vertices();
+            const auto   ix = sh->indices();
+            const size_t nv = v.size() / 6;
+            if (nv == 0 || ix.size() < 3)
+                continue;
+            vec3 bmin, bmax;
+            sh->get_bounds(bmin, bmax);
+            if (!ray_hits_aabb(bmin, bmax))
+                continue;
+            for (size_t t = 0; t + 2 < ix.size(); t += 3)
+            {
+                const size_t id[3] = {ix[t], ix[t + 1], ix[t + 2]};
+                if (id[0] >= nv || id[1] >= nv || id[2] >= nv)
+                    continue;
+                vec3 p[3];
+                for (int k = 0; k < 3; ++k)
+                    p[k] = {v[id[k] * 6], v[id[k] * 6 + 1], v[id[k] * 6 + 2]};
+                if (finite3(p[0]) && finite3(p[1]) && finite3(p[2]))
+                    try_tri(series_ptr.get(), p[0], p[1], p[2], id);
+            }
+        }
     }
     return best;
 }
 
 // Find the nearest pickable 3D point in screen space within the given axes:
-// scatter / line vertices near the cursor, or the surface / mesh under it
-// (pick_surface_3d_in_axes) unless a point near the cursor lies in front of it.
+// scatter / line vertices (and sparse line segments) near the cursor inside the
+// axes box, or the surface / mesh / shape under it (pick_surface_3d_in_axes)
+// unless an unoccluded point near the cursor lies in front of it.
 inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
                                                       float         cursor_x,
                                                       float         cursor_y)
@@ -547,11 +571,36 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
     if (cursor_x < vp.x || cursor_x > vp.x + vp.w || cursor_y < vp.y || cursor_y > vp.y + vp.h)
         return best;
 
+    // Test surfaces/meshes/shapes first so points occluded behind an opaque
+    // surface cannot override foreground points or the surface itself.
+    const Nearest3DPickCandidate surf = pick_surface_3d_in_axes(axes, cursor_x, cursor_y);
+
+    const AxisLimits lim[3] = {axes.x_limits(), axes.y_limits(), axes.z_limits()};
+    auto             in_box = [&](double x, double y, double z) -> bool
+    {
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+            return false;
+        const double c[3] = {x, y, z};
+        for (int a = 0; a < 3; ++a)
+        {
+            const double lo  = std::min(lim[a].min, lim[a].max);
+            const double hi  = std::max(lim[a].min, lim[a].max);
+            const double eps = (hi - lo) * 1e-6;
+            if (!(c[a] >= lo - eps && c[a] <= hi + eps))
+                return false;
+        }
+        return true;
+    };
+
     const Axes3DProjector project(axes);
     auto consider_point = [&](const Series* series, size_t index, float x, float y, float z)
     {
+        if (!in_box(x, y, z))
+            return;
         const Projected3DPoint proj = project({x, y, z});
         if (!proj.visible)
+            return;
+        if (surf.found && surf.distance_px == 0.0f && proj.ndc_depth > surf.ndc_depth)
             return;
 
         const float dx    = cursor_x - proj.screen_x;
@@ -578,6 +627,12 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
         }
     };
 
+    // Segment candidate for sparse 3D lines (interpolates between endpoints when
+    // cursor is near the drawn segment rather than right on a vertex).
+    constexpr float        LINE_SEGMENT_PICK_PX = 8.0f;
+    Nearest3DPickCandidate best_seg;
+    float                  best_seg_dist2 = LINE_SEGMENT_PICK_PX * LINE_SEGMENT_PICK_PX;
+
     for (const auto& series_ptr : axes.series())
     {
         if (!series_ptr || !series_ptr->visible())
@@ -602,15 +657,72 @@ inline Nearest3DPickCandidate find_nearest_3d_in_axes(const Axes3D& axes,
             const auto n  = ls->point_count();
             if (xd.empty() || yd.empty() || zd.empty())
                 continue;
+            Projected3DPoint prev_proj;
+            bool             prev_valid = false;
             for (size_t i = 0; i < n; ++i)
+            {
                 consider_point(series_ptr.get(), i, xd[i], yd[i], zd[i]);
+                const bool cur_finite =
+                    std::isfinite(xd[i]) && std::isfinite(yd[i]) && std::isfinite(zd[i]);
+                Projected3DPoint cur_proj;
+                if (cur_finite)
+                    cur_proj = project({xd[i], yd[i], zd[i]});
+                if (prev_valid && cur_finite && cur_proj.visible)
+                {
+                    const float ex   = cur_proj.screen_x - prev_proj.screen_x;
+                    const float ey   = cur_proj.screen_y - prev_proj.screen_y;
+                    const float len2 = ex * ex + ey * ey;
+                    if (len2 > 1e-6f)
+                    {
+                        const float f     = std::clamp(((cursor_x - prev_proj.screen_x) * ex
+                                                    + (cursor_y - prev_proj.screen_y) * ey)
+                                                       / len2,
+                                                   0.0f,
+                                                   1.0f);
+                        const float px    = prev_proj.screen_x + f * ex;
+                        const float py    = prev_proj.screen_y + f * ey;
+                        const float dx    = cursor_x - px;
+                        const float dy    = cursor_y - py;
+                        const float dist2 = dx * dx + dy * dy;
+                        const float depth =
+                            prev_proj.ndc_depth + f * (cur_proj.ndc_depth - prev_proj.ndc_depth);
+                        const double ix = xd[i - 1] + f * (xd[i] - xd[i - 1]);
+                        const double iy = yd[i - 1] + f * (yd[i] - yd[i - 1]);
+                        const double iz = zd[i - 1] + f * (zd[i] - zd[i - 1]);
+                        const bool   occluded =
+                            surf.found && surf.distance_px == 0.0f && depth > surf.ndc_depth;
+                        if (!occluded && in_box(ix, iy, iz)
+                            && (dist2 < best_seg_dist2 - 1e-4f
+                                || (best_seg.found && std::abs(dist2 - best_seg_dist2) <= 4.0f
+                                    && depth < best_seg.ndc_depth - 1e-6f)))
+                        {
+                            best_seg.found       = true;
+                            best_seg.series      = series_ptr.get();
+                            best_seg.point_index = (f >= 0.5f) ? i : (i - 1);
+                            best_seg.data_x      = static_cast<float>(ix);
+                            best_seg.data_y      = static_cast<float>(iy);
+                            best_seg.data_z      = static_cast<float>(iz);
+                            best_seg.screen_x    = px;
+                            best_seg.screen_y    = py;
+                            best_seg.ndc_depth   = depth;
+                            best_seg.distance_px = std::sqrt(dist2);
+                            best_seg_dist2       = dist2;
+                        }
+                    }
+                }
+                prev_proj  = cur_proj;
+                prev_valid = cur_finite && cur_proj.visible;
+            }
         }
     }
 
-    // A surface under the cursor wins unless a point within the hover radius
-    // is in front of it.
-    constexpr float              POINT_OVER_SURFACE_PX = 12.0f;
-    const Nearest3DPickCandidate surf = pick_surface_3d_in_axes(axes, cursor_x, cursor_y);
+    // Prefer an explicit line-segment hit when no vertex is closer than it.
+    if (best_seg.found && (!best.found || best_seg.distance_px < best.distance_px))
+        best = best_seg;
+
+    // A surface under the cursor wins unless an unoccluded point within the
+    // hover radius is in front of it.
+    constexpr float POINT_OVER_SURFACE_PX = 12.0f;
     if (surf.found
         && (!best.found || best.distance_px > POINT_OVER_SURFACE_PX
             || best.ndc_depth > surf.ndc_depth))

@@ -64,22 +64,31 @@ struct Hit
     Camera::ViewPreset preset = Camera::ViewPreset::Front;
 };
 
-inline bool viewport_fits(const Rect& vp)
+inline bool viewport_fits(const Rect& vp, float scale = 1.0f)
 {
-    return vp.w >= MIN_VIEWPORT_W && vp.h >= MIN_VIEWPORT_H;
+    const float s = std::clamp(scale, 0.5f, 3.0f);
+    return vp.w >= MIN_VIEWPORT_W * s && vp.h >= MIN_VIEWPORT_H * s;
 }
 
 // Layout of the view cube of `axes` (invalid when the viewport is too small).
-inline Layout compute_layout(const Axes3D& axes)
+inline Layout compute_layout(const Axes3D& axes, float scale = 1.0f)
 {
     Layout      out;
     const Rect& vp = axes.viewport();
-    if (!viewport_fits(vp))
+    const float s  = std::clamp(scale, 0.5f, 3.0f);
+    if (!viewport_fits(vp, s))
         return out;
 
-    out.valid  = true;
-    out.box    = Rect{vp.x + vp.w - SIZE - MARGIN, vp.y + MARGIN, SIZE, SIZE};
-    out.toggle = Rect{out.box.x, out.box.y + SIZE + TOGGLE_GAP, SIZE, TOGGLE_HEIGHT};
+    const float sz     = SIZE * s;
+    const float margin = MARGIN * s;
+    const float tog_h  = TOGGLE_HEIGHT * s;
+    const float tog_g  = TOGGLE_GAP * s;
+
+    out.valid = true;
+    out.box   = Rect{vp.x + vp.w - sz - margin, vp.y + margin, sz, sz};
+    // Match visual toggle pill width (80% of cube box, centered) so hit-test and
+    // rendered button always agree.
+    out.toggle = Rect{out.box.x + sz * 0.1f, out.box.y + sz + tog_g, sz * 0.8f, tog_h};
 
     const Camera& cam = axes.camera();
     const mat4    v   = cam.view_matrix();
@@ -91,9 +100,9 @@ inline Layout compute_layout(const Axes3D& axes)
                     v.m[2] * x + v.m[6] * y + v.m[10] * z};
     };
 
-    const float cx   = out.box.x + SIZE * 0.5f;
-    const float cy   = out.box.y + SIZE * 0.5f;
-    const float half = SIZE * HALF_EDGE_FRACTION;
+    const float cx   = out.box.x + sz * 0.5f;
+    const float cy   = out.box.y + sz * 0.5f;
+    const float half = sz * HALF_EDGE_FRACTION;
 
     const bool z_up = cam.up_axis == Camera::UpAxis::Z;
     using P         = Camera::ViewPreset;
@@ -222,9 +231,9 @@ inline Hit hit_test(const Layout& layout, float px, float py)
     return hit;
 }
 
-inline Hit hit_test(const Axes3D& axes, float px, float py)
+inline Hit hit_test(const Axes3D& axes, float px, float py, float scale = 1.0f)
 {
-    return hit_test(compute_layout(axes), px, py);
+    return hit_test(compute_layout(axes, scale), px, py);
 }
 
 }   // namespace spectra::view_cube

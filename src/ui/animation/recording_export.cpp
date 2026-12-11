@@ -586,10 +586,12 @@ std::vector<Color> RecordingSession::median_cut(const uint8_t* rgba,
         }
     };
 
-    // Build initial box with all pixels
-    ColorBox initial;
-    initial.indices.resize(pixel_count);
-    std::iota(initial.indices.begin(), initial.indices.end(), 0u);
+    // Build initial box (stride-sample large frames so palette generation stays fast)
+    ColorBox     initial;
+    const size_t step = std::max<size_t>(1, pixel_count / 65536);
+    initial.indices.reserve((pixel_count + step - 1) / step);
+    for (size_t i = 0; i < pixel_count; i += step)
+        initial.indices.push_back(static_cast<uint32_t>(i));
     initial.compute_bounds(rgba);
 
     std::vector<ColorBox> boxes;
@@ -746,7 +748,9 @@ bool RecordingSession::validate_config() const
     if (config_.format == RecordingFormat::MP4)
     {
 #ifndef SPECTRA_USE_FFMPEG
-        const_cast<RecordingSession*>(this)->set_error("MP4 export requires SPECTRA_USE_FFMPEG");
+        const_cast<RecordingSession*>(this)->set_error(
+            "MP4 export requires FFmpeg support, which is not enabled in this build. "
+            "Export as animated GIF or PNG Sequence instead.");
         return false;
 #endif
     }
@@ -813,7 +817,8 @@ bool RecordingSession::prepare_output()
             }
             return true;
 #else
-            set_error("MP4 export requires SPECTRA_USE_FFMPEG");
+            set_error("MP4 export requires FFmpeg support, which is not enabled in this build. "
+                      "Export as animated GIF or PNG Sequence instead.");
             return false;
 #endif
         }
@@ -849,12 +854,15 @@ bool RecordingSession::accumulate_gif_frame()
     if (!gif_state_)
         return false;
 
-    // Compute global palette from first frame
+    const size_t pixel_count = static_cast<size_t>(config_.width) * config_.height;
+
+    // Compute global palette once from frame 0 and map EVERY frame against it
+    // (otherwise frames 1..N index into the wrong global color table!).
     if (!gif_state_->palette_computed)
     {
-        auto colors = median_cut(frame_buffer_.data(),
-                                 static_cast<size_t>(config_.width) * config_.height,
-                                 config_.gif_palette_size);
+        gif_state_->global_palette_colors =
+            median_cut(frame_buffer_.data(), pixel_count, config_.gif_palette_size);
+        const auto& colors = gif_state_->global_palette_colors;
         gif_state_->global_palette.resize(colors.size() * 3);
         for (size_t i = 0; i < colors.size(); ++i)
         {
@@ -865,17 +873,60 @@ bool RecordingSession::accumulate_gif_frame()
         gif_state_->palette_computed = true;
     }
 
-    // Quantize this frame using the global palette
-    size_t pixel_count    = static_cast<size_t>(config_.width) * config_.height;
-    auto   palette_colors = median_cut(frame_buffer_.data(), pixel_count, config_.gif_palette_size);
-
+    const auto&          palette_colors = gif_state_->global_palette_colors;
     std::vector<uint8_t> indexed(pixel_count);
-    for (size_t i = 0; i < pixel_count; ++i)
+
+    if (config_.gif_dither && config_.width > 0 && config_.height > 0 && !palette_colors.empty())
     {
-        indexed[i] = nearest_palette_index(palette_colors,
-                                           frame_buffer_[i * 4 + 0],
-                                           frame_buffer_[i * 4 + 1],
-                                           frame_buffer_[i * 4 + 2]);
+        // Floyd-Steinberg error-diffusion dithering against the shared global palette
+        const uint32_t     w = config_.width;
+        const uint32_t     h = config_.height;
+        std::vector<float> err_r(pixel_count, 0.0f);
+        std::vector<float> err_g(pixel_count, 0.0f);
+        std::vector<float> err_b(pixel_count, 0.0f);
+        for (uint32_t y = 0; y < h; ++y)
+        {
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                const size_t idx = static_cast<size_t>(y) * w + x;
+                const float or_ = std::clamp(frame_buffer_[idx * 4 + 0] + err_r[idx], 0.0f, 255.0f);
+                const float og  = std::clamp(frame_buffer_[idx * 4 + 1] + err_g[idx], 0.0f, 255.0f);
+                const float ob  = std::clamp(frame_buffer_[idx * 4 + 2] + err_b[idx], 0.0f, 255.0f);
+                const uint8_t pi = nearest_palette_index(palette_colors,
+                                                         static_cast<uint8_t>(or_),
+                                                         static_cast<uint8_t>(og),
+                                                         static_cast<uint8_t>(ob));
+                indexed[idx]     = pi;
+                const float dr   = or_ - palette_colors[pi].r * 255.0f;
+                const float dg   = og - palette_colors[pi].g * 255.0f;
+                const float db   = ob - palette_colors[pi].b * 255.0f;
+                auto        add  = [&](uint32_t nx, uint32_t ny, float weight)
+                {
+                    if (nx < w && ny < h)
+                    {
+                        const size_t ni = static_cast<size_t>(ny) * w + nx;
+                        err_r[ni] += dr * weight;
+                        err_g[ni] += dg * weight;
+                        err_b[ni] += db * weight;
+                    }
+                };
+                add(x + 1, y, 7.0f / 16.0f);
+                if (x > 0)
+                    add(x - 1, y + 1, 3.0f / 16.0f);
+                add(x, y + 1, 5.0f / 16.0f);
+                add(x + 1, y + 1, 1.0f / 16.0f);
+            }
+        }
+    }
+    else
+    {
+        for (size_t i = 0; i < pixel_count; ++i)
+        {
+            indexed[i] = nearest_palette_index(palette_colors,
+                                               frame_buffer_[i * 4 + 0],
+                                               frame_buffer_[i * 4 + 1],
+                                               frame_buffer_[i * 4 + 2]);
+        }
     }
 
     gif_state_->frames.push_back(std::move(indexed));
@@ -1050,33 +1101,75 @@ bool RecordingSession::write_gif()
             }
         };
 
-        // Emit clear code first
-        emit_code(clear_code);
+        // Real GIF89a LZW compression with open-addressed 8192-slot hash table.
+        constexpr uint32_t    kHashSize = 8192;
+        constexpr uint32_t    kHashMask = kHashSize - 1;
+        constexpr uint32_t    kEmptyKey = 0xFFFFFFFFu;
+        std::vector<uint32_t> dict_keys(kHashSize, kEmptyKey);
+        std::vector<uint16_t> dict_vals(kHashSize, 0);
 
-        // Emit each pixel as a literal code, resetting dictionary frequently
+        auto clear_dict = [&]()
+        {
+            std::fill(dict_keys.begin(), dict_keys.end(), kEmptyKey);
+            code_size = min_code_size + 1;
+        };
+
+        auto find_or_insert = [&](int prefix, uint8_t suffix, int next_code_val) -> int
+        {
+            const uint32_t key  = (static_cast<uint32_t>(prefix) << 8) | suffix;
+            uint32_t       slot = ((key * 2654435761u) >> 19) & kHashMask;
+            while (dict_keys[slot] != kEmptyKey)
+            {
+                if (dict_keys[slot] == key)
+                    return static_cast<int>(dict_vals[slot]);
+                slot = (slot + 1) & kHashMask;
+            }
+            if (next_code_val < 4096)
+            {
+                dict_keys[slot] = key;
+                dict_vals[slot] = static_cast<uint16_t>(next_code_val);
+            }
+            return -1;
+        };
+
+        emit_code(clear_code);
         int next_code = eoi_code + 1;
         int max_code  = (1 << code_size) - 1;
 
-        for (unsigned char pi : indexed)
+        if (!indexed.empty())
         {
-            emit_code(pi);
-            next_code++;
-            if (next_code > max_code)
+            int prefix = indexed[0];
+            for (size_t p = 1; p < indexed.size(); ++p)
             {
-                if (code_size < 12)
+                const uint8_t suffix = indexed[p];
+                const int     found  = find_or_insert(prefix, suffix, next_code);
+                if (found >= 0)
                 {
-                    code_size++;
-                    max_code = (1 << code_size) - 1;
+                    prefix = found;
                 }
                 else
                 {
-                    // Reset
-                    emit_code(clear_code);
-                    code_size = min_code_size + 1;
-                    next_code = eoi_code + 1;
-                    max_code  = (1 << code_size) - 1;
+                    emit_code(prefix);
+                    if (next_code < 4096)
+                    {
+                        next_code++;
+                        if (next_code > max_code && code_size < 12)
+                        {
+                            code_size++;
+                            max_code = (1 << code_size) - 1;
+                        }
+                    }
+                    else
+                    {
+                        emit_code(clear_code);
+                        clear_dict();
+                        next_code = eoi_code + 1;
+                        max_code  = (1 << code_size) - 1;
+                    }
+                    prefix = suffix;
                 }
             }
+            emit_code(prefix);
         }
 
         emit_code(eoi_code);
@@ -1116,7 +1209,8 @@ bool RecordingSession::write_mp4_frame()
     }
     return true;
 #else
-    set_error("MP4 export requires SPECTRA_USE_FFMPEG");
+    set_error("MP4 export requires FFmpeg support, which is not enabled in this build. "
+              "Export as animated GIF or PNG Sequence instead.");
     return false;
 #endif
 }

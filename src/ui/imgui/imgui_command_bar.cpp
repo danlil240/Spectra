@@ -1731,10 +1731,27 @@ void ImGuiIntegration::draw_nav_rail()
         };
 
         // ── Tool mode helper ──
+        bool active_is_3d = false;
+        if (input_handler_ && dynamic_cast<Axes3D*>(input_handler_->active_axes_base()) != nullptr)
+        {
+            active_is_3d = true;
+        }
+        else if (current_figure_ && current_figure_->axes().empty()
+                 && !current_figure_->all_axes().empty())
+        {
+            active_is_3d = true;
+        }
         auto tool_btn = [&](ui::Icon icon, const char* label, ToolMode mode)
         {
-            bool              is_active = (interaction_mode_ == mode);
-            const std::string tip       = tool_tooltip(label, mode);
+            const bool  is_2d_only = active_is_3d && mode != ToolMode::Pan;
+            bool        is_active  = !is_2d_only && (interaction_mode_ == mode);
+            std::string tip        = tool_tooltip(label, mode);
+            if (is_2d_only)
+                tip += " (2D plots only — 3D uses drag to orbit, Shift+drag to pan)";
+            else if (active_is_3d && mode == ToolMode::Pan)
+                tip = "3D Orbit / Pan (drag to orbit, Shift+drag or middle-drag to pan)";
+            if (is_2d_only)
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
             if (icon_label_button(ui::icon_str(icon),
                                   label,
                                   is_active,
@@ -1746,6 +1763,8 @@ void ImGuiIntegration::draw_nav_rail()
             {
                 set_interaction_mode(mode);
             }
+            if (is_2d_only)
+                ImGui::PopStyleVar();
         };
 
         // ── Toggle helper (for panel/feature toggles) ──

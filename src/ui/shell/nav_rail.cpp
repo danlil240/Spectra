@@ -242,8 +242,11 @@ void NavRail::draw()
             }
 
             const char* cmd_id  = item.id.empty() ? item.label.c_str() : item.id.c_str();
-            const bool  active  = item.is_active && item.is_active();
+            const bool  active  = !item.dimmed && item.is_active && item.is_active();
             bool        clicked = false;
+
+            if (item.dimmed)
+                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.42f);
 
             if (imgui_chrome_)
             {
@@ -266,6 +269,9 @@ void NavRail::draw()
                 if (expanded_)
                     ImGui::TextUnformatted(item.label.c_str());
             }
+
+            if (item.dimmed)
+                ImGui::PopStyleVar();
 
             if (clicked && item.on_click)
                 item.on_click();

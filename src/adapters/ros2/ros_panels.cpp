@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "bag_player.hpp"
 #include "bag_reader.hpp"
 #include "render/renderer.hpp"
 #include "scene/scene_renderer.hpp"
@@ -209,6 +210,8 @@ void RosPanels::wire_callbacks()
 
 TopicRateState RosPanels::topic_rate_state(const std::string& topic, const std::string& type) const
 {
+    if (bag_topic_names_.contains(topic))
+        return TopicRateState::Measured;   // counted from bag playback
     const Ros2Bridge*           bridge = core_.bridge();
     const TopicSubscriptionHub* hub    = bridge ? bridge->hub() : nullptr;
     return monitor_policy_.state(topic, type, hub && hub->has_subscription(topic));
@@ -231,6 +234,9 @@ void RosPanels::update_topic_monitors(double now_s)
         return;
 
     std::vector<MonitoredTopic> shown = topic_list_->take_shown_topics();
+    // Bag topics are counted from playback, not from a live subscription.
+    std::erase_if(shown,
+                  [this](const MonitoredTopic& t) { return bag_topic_names_.contains(t.topic); });
     if (topic_stats_->take_shown())
     {
         // The selected topic is the one being looked at most closely.
@@ -276,6 +282,23 @@ void RosPanels::show_topic(const std::string& topic, const std::string& type)
 
 void RosPanels::set_bag_mode(bool on)
 {
+    // The Topic Monitor lists the open bag's topics beside the live ones.
+    std::vector<TopicInfo> bag_topics;
+    bag_topic_names_.clear();
+    const BagPlayer* player = core_.bag_player();
+    if (on && player && player->is_open())
+    {
+        for (const BagTopicInfo& info : player->metadata().topics)
+        {
+            TopicInfo topic;
+            topic.name  = info.name;
+            topic.types = {info.type};
+            bag_topics.push_back(std::move(topic));
+            bag_topic_names_.insert(info.name);
+        }
+    }
+    topic_list_->set_bag_topics(bag_topics);
+
     if (!topic_echo_)
         return;
     topic_echo_->set_bag_echo_mode(on);
@@ -292,6 +315,8 @@ void RosPanels::set_bag_playhead(double sec)
 #ifdef SPECTRA_ROS2_BAG
 void RosPanels::ingest_bag_message(const BagMessage& msg, int64_t bag_start_ns)
 {
+    if (bag_topic_names_.contains(msg.topic))
+        topic_list_->notify_message(msg.topic, msg.serialized_data.size());
     if (topic_echo_ && core_.introspector())
         topic_echo_->ingest_bag_message(msg, *core_.introspector(), bag_start_ns);
 }

@@ -268,6 +268,10 @@ class TopicListPanel
     // Primarily used in unit tests.
     void set_topics(const std::vector<TopicInfo>& topics);
 
+    // Topics of the open bag, listed after the live ones (a name in both is
+    // listed once).  Empty when no bag is open.
+    void set_bag_topics(const std::vector<TopicInfo>& topics);
+
     // Return a snapshot of all stats maps (for testing).
     struct StatsSnapshot
     {
@@ -411,7 +415,9 @@ class TopicListPanel
     std::unordered_map<std::string, TopicStats> stats_map_;   // topic → stats
 
     mutable std::mutex     topics_mutex_;
-    std::vector<TopicInfo> topics_;   // snapshot from last discovery refresh
+    std::vector<TopicInfo> topics_;        // live_topics_ followed by bag_topics_
+    std::vector<TopicInfo> live_topics_;   // snapshot from last discovery refresh
+    std::vector<TopicInfo> bag_topics_;    // topics of the open bag
 
     // Namespace tree (render-thread only — rebuilt under topics_mutex_).
     std::unordered_map<std::string, NamespaceNode> ns_tree_;

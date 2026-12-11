@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ros_core.hpp"
@@ -231,6 +232,9 @@ class RosPanels
     TopicMonitorPolicy                             monitor_policy_;
     std::unordered_map<std::string, TopicConsumer> topic_monitors_;
     double                                         echo_last_shown_s_{-1.0};
+
+    // Topics of the open bag: the Topic Monitor counts them from playback.
+    std::unordered_set<std::string> bag_topic_names_;
 
     std::function<int()> stats_plot_slot_;
 

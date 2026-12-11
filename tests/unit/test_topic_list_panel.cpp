@@ -139,6 +139,27 @@ TEST(TopicListPanel, SetTopics_Replace)
     EXPECT_EQ(panel.topic_count(), 1u);
 }
 
+// S7-32: with a bag open the monitor listed only the live topics.
+TEST(TopicListPanel, BagTopicsListedWithLiveTopics)
+{
+    TopicListPanel panel;
+    panel.set_topics({make_topic("/rosout"), make_topic("/odom", "nav_msgs/msg/Odometry")});
+    panel.set_bag_topics({make_topic("/odom", "nav_msgs/msg/Odometry", 0),
+                          make_topic("/scan", "sensor_msgs/msg/LaserScan", 0)});
+    EXPECT_EQ(panel.topic_count(), 3u);   // /odom once
+
+    // A discovery update keeps the bag's topics.
+    panel.set_topics({make_topic("/rosout"), make_topic("/parameter_events")});
+    EXPECT_EQ(panel.topic_count(), 4u);
+    panel.set_filter("/scan");
+    EXPECT_EQ(panel.filtered_topic_count(), 1u);
+
+    // Closing the bag removes them.
+    panel.set_filter("");
+    panel.set_bag_topics({});
+    EXPECT_EQ(panel.topic_count(), 2u);
+}
+
 // ---------------------------------------------------------------------------
 // Suite: Filter
 // ---------------------------------------------------------------------------

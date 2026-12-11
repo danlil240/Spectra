@@ -316,6 +316,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (ui_ctx.plugin_file_open && ui_ctx.plugin_file_open(path))
             return true;
         std::error_code ec;
+        if (std::filesystem::is_directory(path, ec))
+        {
+            toasts.error("Cannot open " + file_name_of(path),
+                         "It is a folder. Supported: .spectra, CSV/TSV, ULog, MCAP files (a ROS 2 "
+                         "bag folder needs the ROS 2 plugin)");
+            return false;
+        }
         if (!std::filesystem::is_regular_file(path, ec))
         {
             toasts.error("Could not open " + file_name_of(path), "File not found: " + path);

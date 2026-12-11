@@ -306,27 +306,13 @@ int main(int argc, char* argv[])
     const spectra::NativeFileTypes native_types = spectra::native_file_types(native_plugins);
 
     // Positional files open as if dropped on the window.  A missing or
-    // unsupported one is still handed over, so the window says so in a toast:
-    // started from a file manager or launcher, nobody reads stderr.
-    std::vector<std::string> open_files;
-    for (const std::string& f : args.files)
-    {
-        std::error_code ec;
-        if (!std::filesystem::exists(f, ec))
-        {
-            std::cerr << "spectra: file not found: " << f << "\n";
-            return 1;
-        }
-        if (!spectra::accept_launch_path(f, native_types))
-        {
-            std::cerr << "spectra: unsupported file type: " << f
-                      << " (CSV, TSV, ULog, MCAP, .spectra layout"
-                      << (native_types.any_loadable ? " or a type a plugin opens" : "")
-                      << " expected)\n";
-            return 1;
-        }
-        open_files.push_back(f);
-    }
+    // unsupported one is still handed over, so the window says so in a toast
+    // (started from a file manager or launcher, nobody reads stderr), and the
+    // other files open as usual.
+    spectra::LaunchFileRouting routing = spectra::route_launch_files(args.files, native_types);
+    for (const std::string& w : routing.warnings)
+        std::cerr << "spectra: warning: " << w << "\n";
+    std::vector<std::string> open_files = std::move(routing.open);
 
     // If a publisher (or another tool) has already spawned a daemon, attach
     // to it transparently so its topics are immediately visible.

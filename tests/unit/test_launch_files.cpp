@@ -221,6 +221,34 @@ TEST(LaunchFiles, UnknownStillRejected)
     EXPECT_FALSE(accept_launch_path((dir.root / "missing.db3").string(), types));
 }
 
+// QA S1-R2: one missing or unsupported path on the command line must not stop
+// the launch.  Every path goes to the window (which opens the good ones and
+// toasts the bad ones); the bad ones also get a stderr warning.
+TEST(LaunchFiles, BadPathsAreReportedButDoNotStopTheOthers)
+{
+    LaunchTempDir     dir;
+    const std::string good    = dir.file("data.csv");
+    const std::string missing = (dir.root / "missing.csv").string();
+    const std::string folder  = (dir.root / "imu_snippet").string();
+    std::filesystem::create_directories(folder);
+    const std::string docx = dir.file("notes.docx");
+
+    const auto r = route_launch_files({missing, good, folder, docx}, native_file_types({}));
+    ASSERT_EQ(r.open.size(), 4u);
+    EXPECT_EQ(r.open[0], missing);
+    EXPECT_EQ(r.open[1], good);
+    EXPECT_EQ(r.open[2], folder);
+    EXPECT_EQ(r.open[3], docx);
+    ASSERT_EQ(r.warnings.size(), 3u);
+    EXPECT_EQ(r.warnings[0], "file not found: " + missing);
+    EXPECT_EQ(r.warnings[1].rfind("unsupported file type: " + folder, 0), 0u);
+    EXPECT_EQ(r.warnings[2].rfind("unsupported file type: " + docx, 0), 0u);
+
+    // A folder a plugin opens is fine.
+    EXPECT_TRUE(route_launch_files({folder}, native_file_types({ros_manifest(true)}))
+                    .warnings.empty());
+}
+
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
 {
     Figure fig(FigureConfig{800, 600});

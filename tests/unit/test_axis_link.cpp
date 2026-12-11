@@ -796,3 +796,75 @@ TEST(AxisLinkInput, SetterGetter)
     handler.set_axis_link_manager(&mgr);
     EXPECT_EQ(handler.axis_link_manager(), &mgr);
 }
+
+// ─── Whole-set link actions (Axes menu / axes.link_* commands) ──────────────
+
+TEST(AxisLinkActions, LinkSyncsRangesToAnchor)
+{
+    auto            fig = make_figure(3);
+    AxisLinkManager mgr;
+    ax(*fig, 0).xlim(0.0, 10.0);
+    ax(*fig, 1).xlim(2.0, 4.0);
+    ax(*fig, 2).xlim(-5.0, 5.0);
+    ax(*fig, 0).ylim(0.0, 1.0);
+    ax(*fig, 1).ylim(10.0, 20.0);
+
+    std::vector<Axes*> all = {&ax(*fig, 0), &ax(*fig, 1), &ax(*fig, 2)};
+    EXPECT_FALSE(axes_all_linked(mgr, all, LinkAxis::X));
+    EXPECT_EQ(link_axes_synced(mgr, all, LinkAxis::X, &ax(*fig, 1)), 3u);
+    EXPECT_TRUE(axes_all_linked(mgr, all, LinkAxis::X));
+    EXPECT_FALSE(axes_all_linked(mgr, all, LinkAxis::Y));
+
+    // The others take the anchor's X range; Y is untouched.
+    EXPECT_DOUBLE_EQ(ax(*fig, 0).x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(ax(*fig, 2).x_limits().max, 4.0);
+    EXPECT_DOUBLE_EQ(ax(*fig, 0).y_limits().max, 1.0);
+
+    // Linking again adds no second group.
+    link_axes_synced(mgr, all, LinkAxis::X);
+    EXPECT_EQ(mgr.group_count(), 1u);
+}
+
+TEST(AxisLinkActions, FewerThanTwoAxesLinksNothing)
+{
+    auto            fig = make_figure(1);
+    AxisLinkManager mgr;
+    EXPECT_EQ(link_axes_synced(mgr, {&ax(*fig, 0)}, LinkAxis::X), 0u);
+    EXPECT_EQ(mgr.group_count(), 0u);
+    EXPECT_FALSE(axes_all_linked(mgr, {&ax(*fig, 0)}, LinkAxis::X));
+}
+
+TEST(AxisLinkActions, UnlinkOneDimensionKeepsTheOther)
+{
+    auto               fig = make_figure(2);
+    AxisLinkManager    mgr;
+    std::vector<Axes*> all = {&ax(*fig, 0), &ax(*fig, 1)};
+    link_axes_synced(mgr, all, LinkAxis::Both);
+    EXPECT_TRUE(axes_all_linked(mgr, all, LinkAxis::X));
+    EXPECT_TRUE(axes_all_linked(mgr, all, LinkAxis::Y));
+    EXPECT_TRUE(axes_all_linked(mgr, all, LinkAxis::Both));
+
+    EXPECT_EQ(unlink_axes(mgr, all, LinkAxis::X), 2u);
+    EXPECT_FALSE(axes_all_linked(mgr, all, LinkAxis::X));
+    EXPECT_TRUE(axes_all_linked(mgr, all, LinkAxis::Y));
+
+    unlink_axes(mgr, all, LinkAxis::Y);
+    EXPECT_EQ(mgr.group_count(), 0u);
+}
+
+TEST(AxisLinkActions, LinkAcrossFigures)
+{
+    auto            fig_a = make_figure(1);
+    auto            fig_b = make_figure(1);
+    AxisLinkManager mgr;
+    ax(*fig_a, 0).xlim(0.0, 100.0);
+    ax(*fig_b, 0).xlim(5.0, 6.0);
+    std::vector<Axes*> all = {&ax(*fig_a, 0), &ax(*fig_b, 0)};
+    EXPECT_EQ(link_axes_synced(mgr, all, LinkAxis::X), 2u);
+    EXPECT_DOUBLE_EQ(ax(*fig_b, 0).x_limits().max, 100.0);
+
+    // A pan of one moves the other.
+    ax(*fig_a, 0).xlim(10.0, 110.0);
+    mgr.propagate_limits(&ax(*fig_a, 0), ax(*fig_a, 0).x_limits(), ax(*fig_a, 0).y_limits());
+    EXPECT_DOUBLE_EQ(ax(*fig_b, 0).x_limits().min, 10.0);
+}

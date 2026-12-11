@@ -200,6 +200,16 @@ struct WindowUIContext
 #ifdef SPECTRA_USE_IMGUI
         if (data_interaction)
             data_interaction->clear_figure_cache(fig);
+        // Link groups hold raw axes pointers (also across figures).
+        if (fig)
+        {
+            for (auto& ax : fig->axes_mut())
+                if (ax)
+                    axis_link_mgr.remove_from_all(ax.get());
+            for (auto& ab : fig->all_axes_mut())
+                if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
+                    axis_link_mgr.remove_from_all_3d(a3);
+        }
         if (imgui_ui)
             imgui_ui->clear_figure_cache(fig);
 #endif

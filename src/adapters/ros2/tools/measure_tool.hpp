@@ -24,8 +24,11 @@ class MeasureTool
         has_result_  = false;
     }
 
-    bool   has_result() const { return has_result_; }
-    double distance() const { return distance_; }
+    bool                 has_result() const { return has_result_; }
+    double               distance() const { return distance_; }
+    int                  click_count() const { return click_count_; }
+    const spectra::vec3& first_point() const { return first_; }
+    const spectra::vec3& second_point() const { return second_; }
 
     // Call on left click in viewport with a world-space point on the ground plane.
     void click_point(const spectra::vec3& world);

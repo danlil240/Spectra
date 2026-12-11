@@ -176,14 +176,9 @@ bool FieldDragDrop::accept_drop_new_window()
 // FieldDragDrop::show_context_menu
 // ---------------------------------------------------------------------------
 
-void FieldDragDrop::show_context_menu(const FieldDragPayload& payload, const char* popup_id)
+void FieldDragDrop::draw_context_menu_items(const FieldDragPayload& payload)
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!ImGui::GetCurrentContext())
-        return;
-    if (!ImGui::BeginPopupContextItem(popup_id))
-        return;
-
     const std::string& lbl =
         payload.label.empty() ? FieldDragPayload::make_label(payload.topic_name, payload.field_path)
                               : payload.label;
@@ -205,7 +200,20 @@ void FieldDragDrop::show_context_menu(const FieldDragPayload& payload, const cha
         pending_payload_ = payload;
         pending_target_  = PlotTarget::NewSubplot;
     }
+#else
+    (void)payload;
+#endif
+}
 
+void FieldDragDrop::show_context_menu(const FieldDragPayload& payload, const char* popup_id)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!ImGui::GetCurrentContext())
+        return;
+    if (!ImGui::BeginPopupContextItem(popup_id))
+        return;
+
+    draw_context_menu_items(payload);
     ImGui::EndPopup();
 #else
     (void)payload;

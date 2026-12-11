@@ -201,7 +201,8 @@ struct ParamRow
     uint64_t first_change_us{0};   // log time of the first change (boot clock)
     double   final_value{0.0};     // value after the last change (= start value if none)
 
-    bool   has_other{false};   // a comparison log is open and holds this parameter
+    bool   has_other{false};            // a comparison log is open and holds this parameter
+    bool   missing_in_primary{false};   // parameter exists only in the comparison log
     double other_value{0.0};
     bool   differs_from_other{false};   // comparison open and (missing there or different)
 };

@@ -157,17 +157,26 @@ void LiveConnectionPanel::request_connect()
 namespace
 {
 
-// ImGui text field on a std::string.
-bool input_text(const char* label, const char* hint, std::string& text)
+// ImGui text field on a std::string.  Sets *enter_pressed when Enter is hit.
+bool input_text(const char*         label,
+                const char*         hint,
+                std::string&        text,
+                ImGuiInputTextFlags flags         = 0,
+                bool*               enter_pressed = nullptr)
 {
     char         buf[256];
     const size_t n = std::min(text.size(), sizeof(buf) - 1);
     text.copy(buf, n);
-    buf[n] = '\0';
-    if (!ImGui::InputTextWithHint(label, hint, buf, sizeof(buf)))
-        return false;
-    text = buf;
-    return true;
+    buf[n]               = '\0';
+    const bool submitted = ImGui::InputTextWithHint(label, hint, buf, sizeof(buf), flags);
+    if (enter_pressed)
+        *enter_pressed = submitted && ((flags & ImGuiInputTextFlags_EnterReturnsTrue) != 0);
+    if (text != buf)
+    {
+        text = buf;
+        return true;
+    }
+    return submitted;
 }
 
 void error_text(const std::string& text)
@@ -235,8 +244,15 @@ void LiveConnectionPanel::draw_connection_controls()
     ImGui::SetNextItemWidth(
         std::max(ImGui::GetContentRegionAvail().x - arrow - ImGui::GetStyle().ItemInnerSpacing.x,
                  120.0f));
-    if (input_text("##link", "udp://:14540", link_text_))
+    bool enter_connect = false;
+    if (input_text("##link",
+                   "udp://:14540",
+                   link_text_,
+                   ImGuiInputTextFlags_EnterReturnsTrue,
+                   &enter_connect))
         link_error_.clear();
+    if (enter_connect && !active)
+        request_connect();
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
     if (ImGui::BeginCombo("##examples", nullptr, ImGuiComboFlags_NoPreview))
     {
@@ -305,16 +321,83 @@ void LiveConnectionPanel::draw_status()
     auto number = [](uint64_t v) { return static_cast<unsigned long long>(v); };
     ImGui::Text("Messages: %llu", number(bridge_.total_messages()));
     ImGui::Text("Rate: %.1f msg/s", bridge_.message_rate());
-    ImGui::Text("Lost: %llu packets (%.1f%%)",
-                number(bridge_.packets_lost()),
-                bridge_.loss_percent());
-    ImGui::Text("Bad checksum: %llu, unknown: %llu",
-                number(bridge_.crc_failures()),
-                number(bridge_.unknown_messages()));
+    const uint64_t lost     = bridge_.packets_lost();
+    const double   loss_pct = bridge_.loss_percent();
+    if (lost > 0)
+    {
+        const auto& col =
+            loss_pct >= 5.0 ? spectra::ui::theme().error : spectra::ui::theme().warning;
+        ImGui::TextColored(spectra::ui::to_imvec4(col),
+                           "Lost: %llu packets (%.1f%%)",
+                           number(lost),
+                           loss_pct);
+    }
+    else
+    {
+        ImGui::Text("Lost: %llu packets (%.1f%%)", number(lost), loss_pct);
+    }
+    const uint64_t bad_crc = bridge_.crc_failures();
+    if (bad_crc > 0)
+    {
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning),
+                           "Bad checksum: %llu, unknown: %llu",
+                           number(bad_crc),
+                           number(bridge_.unknown_messages()));
+    }
+    else
+    {
+        ImGui::Text("Bad checksum: %llu, unknown: %llu",
+                    number(bad_crc),
+                    number(bridge_.unknown_messages()));
+    }
     ImGui::SetItemTooltip("Frames with a bad checksum are dropped.\n"
                           "Unknown: frames with a message id that is not in the PX4 dialect.");
     if (bridge_.frames_sent() > 0)
         ImGui::Text("Sent: %llu", number(bridge_.frames_sent()));
+
+    // Sticky live plotting controls: Pause/Freeze, Follow Live, History Window.
+    if (live_hooks_.is_paused && live_hooks_.set_paused)
+    {
+        ImGui::Spacing();
+        const bool paused = live_hooks_.is_paused();
+        if (ImGui::SmallButton(paused ? "Resume Live" : "Pause / Freeze"))
+            live_hooks_.set_paused(!paused);
+        ImGui::SetItemTooltip("Freeze live plot updates without disconnecting MAVLink");
+        if (live_hooks_.is_following && live_hooks_.set_following)
+        {
+            ImGui::SameLine();
+            const bool following = live_hooks_.is_following();
+            if (ImGui::SmallButton(following ? "Following" : "Follow Live"))
+                live_hooks_.set_following(!following);
+            if (!following)
+            {
+                ImGui::SameLine();
+                ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().warning),
+                                   "(Unfollowed)");
+            }
+        }
+        if (live_hooks_.history_window_s && live_hooks_.set_history_window_s)
+        {
+            const double cur_w = live_hooks_.history_window_s();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Window:");
+            static constexpr double      kWindows[] = {10.0, 30.0, 60.0, 300.0};
+            static constexpr const char* kLabels[]  = {"10s", "30s", "60s", "5m"};
+            for (int wi = 0; wi < 4; ++wi)
+            {
+                ImGui::SameLine(0.0f, 4.0f);
+                const bool sel = std::abs(cur_w - kWindows[wi]) < 0.5;
+                if (sel)
+                    ImGui::PushStyleColor(
+                        ImGuiCol_Button,
+                        spectra::ui::to_imvec4(spectra::ui::theme().accent_muted));
+                if (ImGui::SmallButton(kLabels[wi]))
+                    live_hooks_.set_history_window_s(kWindows[wi]);
+                if (sel)
+                    ImGui::PopStyleColor();
+            }
+        }
+    }
 
     const std::string error = bridge_.last_error();
     if (!error.empty())
@@ -385,14 +468,51 @@ void LiveConnectionPanel::draw_rate_request(const std::vector<TelemetryChannelIn
 
     const auto sysid  = static_cast<uint8_t>(rate_target_ >> 8);
     const auto compid = static_cast<uint8_t>(rate_target_ & 0xFF);
+    // Show current measured rate for the selected message if it is active.
+    double measured_hz = -1.0;
+    for (const auto& ch : channels)
+    {
+        if (ch.sysid == sysid && ch.compid == compid && ch.msg_id == rate_msg_id_)
+        {
+            measured_hz = ch.rate_hz;
+            break;
+        }
+    }
+    if (measured_hz >= 0.0)
+        ImGui::TextDisabled("Current rate: %.1f Hz", measured_hz);
+
     if (ImGui::Button("Request"))
+    {
+        stop_confirm_until_ = 0.0;
         bridge_.request_message_rate(sysid, compid, rate_msg_id_, rate_hz_);
+    }
     ImGui::SameLine();
     if (ImGui::Button("Default Rate"))
+    {
+        stop_confirm_until_ = 0.0;
         bridge_.request_message_rate(sysid, compid, rate_msg_id_, 0.0);
+    }
     ImGui::SameLine();
-    if (ImGui::Button("Stop"))
-        bridge_.request_message_rate(sysid, compid, rate_msg_id_, -1.0);
+    const double now_s      = ImGui::GetTime();
+    const bool   confirming = now_s < stop_confirm_until_;
+    if (confirming)
+        ImGui::PushStyleColor(ImGuiCol_Button, spectra::ui::to_imvec4(spectra::ui::theme().error));
+    if (ImGui::Button(confirming ? "Confirm Stop?" : "Stop"))
+    {
+        if (confirming)
+        {
+            stop_confirm_until_ = 0.0;
+            bridge_.request_message_rate(sysid, compid, rate_msg_id_, -1.0);
+        }
+        else
+        {
+            stop_confirm_until_ = now_s + 3.0;
+        }
+    }
+    if (confirming)
+        ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("Sends SET_MESSAGE_INTERVAL(-1) to disable this message stream "
+                          "(click twice to confirm)");
 
     const RateRequest    r    = bridge_.last_rate_request();
     const MavMessageDef* def  = find_mav_message(r.msg_id);
@@ -429,6 +549,8 @@ void LiveConnectionPanel::draw_channel_list(const std::vector<TelemetryChannelIn
 {
 #ifdef SPECTRA_USE_IMGUI
     ImGui::Text("Active Channels");
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    input_text("##channel_filter", "Filter channels...", channel_filter_);
     // At least a few rows, even in a short panel (which then scrolls).
     ImGui::BeginChild("Channels",
                       ImVec2(0.0f,
@@ -436,22 +558,32 @@ void LiveConnectionPanel::draw_channel_list(const std::vector<TelemetryChannelIn
                                       16.0f * ImGui::GetTextLineHeightWithSpacing())),
                       ImGuiChildFlags_Borders);
 
+    // Filter channels case-insensitively by channel name or message name.
+    std::vector<TelemetryChannelInfo> filtered;
+    filtered.reserve(channels.size());
+    for (const auto& ch : channels)
+    {
+        if (channel_filter_.empty() || contains_ignoring_case(ch.name, channel_filter_)
+            || contains_ignoring_case(ch.message, channel_filter_))
+            filtered.push_back(ch);
+    }
+
     // The list is sorted by source.  With more than one, each gets a node.
-    const bool several = !channels.empty()
-                         && (channels.front().sysid != channels.back().sysid
-                             || channels.front().compid != channels.back().compid);
-    for (size_t i = 0; i < channels.size();)
+    const bool several = !filtered.empty()
+                         && (filtered.front().sysid != filtered.back().sysid
+                             || filtered.front().compid != filtered.back().compid);
+    for (size_t i = 0; i < filtered.size();)
     {
         size_t end  = i;
         double rate = 0.0;
-        while (end < channels.size() && channels[end].sysid == channels[i].sysid
-               && channels[end].compid == channels[i].compid)
-            rate += channels[end++].rate_hz;
+        while (end < filtered.size() && filtered[end].sysid == filtered[i].sysid
+               && filtered[end].compid == filtered[i].compid)
+            rate += filtered[end++].rate_hz;
 
         bool open = true;
         if (several)
         {
-            const std::string source = source_label(channels[i].sysid, channels[i].compid);
+            const std::string source = source_label(filtered[i].sysid, filtered[i].compid);
             open                     = ImGui::TreeNodeEx(
                 stable_label(std::format("{} - {:.1f} msg/s", source, rate), source).c_str(),
                 ImGuiTreeNodeFlags_DefaultOpen);
@@ -459,18 +591,20 @@ void LiveConnectionPanel::draw_channel_list(const std::vector<TelemetryChannelIn
         if (open)
         {
             for (size_t k = i; k < end; ++k)
-                draw_channel(channels[k]);
+                draw_channel(filtered[k]);
             if (several)
                 ImGui::TreePop();
         }
         i = end;
     }
 
-    if (channels.empty())
+    if (filtered.empty())
     {
         const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
         ImGui::PushStyleColor(ImGuiCol_Text, muted);
-        if (bridge_.is_active())
+        if (!channels.empty() && !channel_filter_.empty())
+            ImGui::TextWrapped("No channels match '%s'.", channel_filter_.c_str());
+        else if (bridge_.is_active())
             ImGui::TextWrapped("Waiting for telemetry...");
         else
             ImGui::TextWrapped("Not connected. Connect to a PX4 vehicle to see live channels.");

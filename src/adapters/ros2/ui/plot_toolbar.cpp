@@ -264,15 +264,18 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
     using spectra::ui::widgets::icon_button;
     const auto& colors            = theme();
     const float avail_w           = ImGui::GetContentRegionAvail().x;
-    const bool  tight             = avail_w < 480.0f;
-    const bool  compact           = avail_w < 1120.0f;
+    const bool  tight             = avail_w < 540.0f;
+    const bool  compact           = avail_w < 1560.0f;
     const float content_left      = ImGui::GetWindowContentRegionMin().x;
     const float compact_cluster_w = tokens::ICON_BUTTON_HITBOX * 2.0f + tokens::TOOLBAR_BUTTON_GAP;
     const float cluster_x         = ImGui::GetWindowContentRegionMax().x - compact_cluster_w;
-    const float tool_btn_w =
-        tight ? tokens::ICON_BUTTON_HITBOX : labeled_icon_button_width(compact ? "Fit" : "Fit Y");
-    const float tools_row_w = tool_btn_w * 5.0f + tokens::TOOLBAR_BUTTON_GAP * 4.0f;
-    const bool  tools_overflow_cluster =
+    const bool  has_record_btn    = state.recording || (state.record_available && !state.bag_mode);
+    const float tool_count        = has_record_btn ? 7.0f : 6.0f;
+    const float tool_btn_w        = tight ? tokens::ICON_BUTTON_HITBOX
+                                          : labeled_icon_button_width(compact ? "Remove" : "Remove row");
+    const float tools_row_w =
+        tool_btn_w * tool_count + tokens::TOOLBAR_BUTTON_GAP * (tool_count - 1.0f);
+    const bool tools_overflow_cluster =
         compact && (content_left + tools_row_w > cluster_x - tokens::SPACE_2);
     const float tools_row_y_offset = tight ? 74.0f : 42.0f;
     const float export_row_y_offset =

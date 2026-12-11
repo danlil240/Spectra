@@ -39,6 +39,7 @@ class OccupancyGridDisplay : public DisplayPlugin
     void draw_inspector_ui() override;
 
     void        set_topic(const std::string& topic) override;
+    void        clear_playback() override;
     std::string serialize_config_blob() const override;
     void        deserialize_config_blob(const std::string& blob) override;
 

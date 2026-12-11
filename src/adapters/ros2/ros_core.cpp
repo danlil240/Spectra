@@ -288,6 +288,13 @@ DisplayContext RosCore::display_context(SceneImageStore* images)
     context.topic_discovery = discovery_.get();
     context.images          = images;
     context.meshes          = &meshes_;
+    if (bag_player_ && bag_player_->is_open())
+    {
+        const auto& meta = bag_player_->metadata();
+        context.bag_topics.reserve(meta.topics.size());
+        for (const auto& t : meta.topics)
+            context.bag_topics.emplace_back(t.name, t.type);
+    }
 #ifdef SPECTRA_USE_ROS2
     context.node = bridge_ ? bridge_->node() : nullptr;
 #endif

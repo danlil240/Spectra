@@ -311,6 +311,29 @@ TEST(Px4SessionTest, ComparisonLogAndPerFieldLogIdRoundTripAndOldFilesMeanTheFir
     EXPECT_EQ(plain.to_json_text().find("comparison"), std::string::npos);
 }
 
+TEST(Px4SessionTest, OverlayFlagsAndComparisonManualOffsetRoundTrip)
+{
+    Px4Session s;
+    s.show_flight_modes          = false;
+    s.show_events                = false;
+    s.comparison_file            = "/logs/b.ulg";
+    s.comparison_manual_offset_s = -12.345;
+
+    Px4Session  back;
+    std::string err;
+    ASSERT_TRUE(back.from_json_text(s.to_json_text(), err)) << err;
+    EXPECT_FALSE(back.show_flight_modes);
+    EXPECT_FALSE(back.show_events);
+    EXPECT_DOUBLE_EQ(back.comparison_manual_offset_s, -12.345);
+
+    // Missing keys in legacy session default to overlays enabled and 0 offset.
+    Px4Session legacy;
+    ASSERT_TRUE(legacy.from_json_text("{\"version\": 1}", err)) << err;
+    EXPECT_TRUE(legacy.show_flight_modes);
+    EXPECT_TRUE(legacy.show_events);
+    EXPECT_DOUBLE_EQ(legacy.comparison_manual_offset_s, 0.0);
+}
+
 TEST(Px4SessionTest, SaveAndLoadThroughAFile)
 {
     TempDir    dir("file");

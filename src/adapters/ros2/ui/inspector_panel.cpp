@@ -78,7 +78,9 @@ void InspectorPanel::draw(bool*              p_open,
     else
     {
         ImGui::Separator();
-        ImGui::TextDisabled("Select an entity in the scene viewport to inspect it.");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Select an entity in the scene viewport to inspect it.");
+        ImGui::PopStyleColor();
         ImGui::Text("Fixed frame: %s", fixed_frame.empty() ? "(auto)" : fixed_frame.c_str());
         ImGui::Text("Entities: %zu", scene.entity_count());
         ImGui::Text("Displays enabled: %zu", display_count);

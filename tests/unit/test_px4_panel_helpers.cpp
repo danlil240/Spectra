@@ -351,3 +351,32 @@ TEST(Px4PanelHelpers, LogSeverityTones)
     EXPECT_EQ(log_severity_tone('7'), LogSeverityTone::Muted);
     EXPECT_EQ(log_severity_tone(0), LogSeverityTone::Normal);
 }
+
+TEST(Px4PanelHelpers, BuildParameterRowsOuterJoinsComparisonOnlyParameters)
+{
+    const std::vector<ULogParameter> primary   = {make_float("MC_ROLL_P", 6.5f),
+                                                  make_int("SYS_AUTOSTART", 4001)};
+    const std::vector<ULogParameter> secondary = {make_float("MC_ROLL_P", 7.0f),
+                                                  make_float("ONLY_IN_B", 1.25f)};
+    const auto rows = build_parameter_rows(primary, {}, ParamDefaultLookup{}, true, secondary);
+    ASSERT_EQ(rows.size(), 3u);
+
+    // MC_ROLL_P present in both and changed.
+    EXPECT_EQ(rows[0].param.key, "MC_ROLL_P");
+    EXPECT_FALSE(rows[0].missing_in_primary);
+    EXPECT_TRUE(rows[0].has_other);
+    EXPECT_TRUE(rows[0].differs_from_other);
+
+    // SYS_AUTOSTART only in primary.
+    EXPECT_EQ(rows[1].param.key, "SYS_AUTOSTART");
+    EXPECT_FALSE(rows[1].missing_in_primary);
+    EXPECT_FALSE(rows[1].has_other);
+    EXPECT_TRUE(rows[1].differs_from_other);
+
+    // ONLY_IN_B only in comparison log (outer-joined).
+    EXPECT_EQ(rows[2].param.key, "ONLY_IN_B");
+    EXPECT_TRUE(rows[2].missing_in_primary);
+    EXPECT_TRUE(rows[2].has_other);
+    EXPECT_TRUE(rows[2].differs_from_other);
+    EXPECT_DOUBLE_EQ(rows[2].other_value, 1.25);
+}

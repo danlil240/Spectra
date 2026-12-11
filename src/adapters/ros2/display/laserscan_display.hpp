@@ -61,6 +61,8 @@ class LaserScanDisplay : public DisplayPlugin
     void   ingest_scan_frame(LaserScanFrame frame);
     void   clear_scan_history();
     size_t scan_count() const;
+    float  min_range_filter() const { return min_range_filter_; }
+    float  max_range_filter() const { return max_range_filter_; }
 
    private:
     // One scan of the trail and what was made of it.

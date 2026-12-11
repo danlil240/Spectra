@@ -348,40 +348,54 @@ void LogViewerPanel::draw_toolbar()
     if (ImGui::Button(show_detail_ ? "Hide Detail" : "Show Detail"))
         show_detail_ = !show_detail_;
 
-    // Severity badge counts on the right side: what this panel shows.
+    // Severity badge counts: what this panel shows. Right-align when there is room,
+    // otherwise wrap onto a second line so they never paint over the toolbar buttons.
     // indices: Debug=1, Info=2, Warn=3, Error=4, Fatal=5
     std::array<uint32_t, 6> counts{};
     for (const LogEntry& e : cached_entries_)
         ++counts[static_cast<size_t>(pill_index(e.severity))];
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 280.0f + ImGui::GetCursorPosX());
+    const std::string c_d = std::format("D:{}", counts[1]);
+    const std::string c_i = std::format("I:{}", counts[2]);
+    const std::string c_w = std::format("W:{}", counts[3]);
+    const std::string c_e = std::format("E:{}", counts[4]);
+    const std::string c_f = std::format("F:{}", counts[5]);
+    const float       gap = ImGui::GetStyle().ItemSpacing.x;
+    const float counts_w  = ImGui::CalcTextSize(c_d.c_str()).x + ImGui::CalcTextSize(c_i.c_str()).x
+                           + ImGui::CalcTextSize(c_w.c_str()).x + ImGui::CalcTextSize(c_e.c_str()).x
+                           + ImGui::CalcTextSize(c_f.c_str()).x + gap * 4.0f + 8.0f;
+    const float right_edge = ImGui::GetWindowContentRegionMax().x;
+    const float after_btn_x =
+        ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + gap;
+    if (after_btn_x + counts_w <= right_edge)
+        ImGui::SameLine(right_edge - counts_w);
 
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(severity_colour(LogSeverity::Debug)));
-    ImGui::Text("D:%u", counts[1]);
+    ImGui::TextUnformatted(c_d.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
 
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(severity_colour(LogSeverity::Info)));
-    ImGui::Text("I:%u", counts[2]);
+    ImGui::TextUnformatted(c_i.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
 
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(severity_colour(LogSeverity::Warn)));
-    ImGui::Text("W:%u", counts[3]);
+    ImGui::TextUnformatted(c_w.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
 
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(severity_colour(LogSeverity::Error)));
-    ImGui::Text("E:%u", counts[4]);
+    ImGui::TextUnformatted(c_e.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
 
     ImGui::PushStyleColor(ImGuiCol_Text,
                           spectra::ui::to_imvec4(severity_colour(LogSeverity::Fatal)));
-    ImGui::Text("F:%u", counts[5]);
+    ImGui::TextUnformatted(c_f.c_str());
     ImGui::PopStyleColor();
 #endif
 }
@@ -481,6 +495,8 @@ void LogViewerPanel::draw_filter_bar()
         node_filter_buf_[0]  = '\0';
         regex_filter_buf_[0] = '\0';
         severity_combo_idx_  = 0;
+        for (int pi = 0; pi < 5; ++pi)
+            set_severity_visible(kPills[pi].sev, true);
         filter_.node_filter.clear();
         filter_.message_regex_str.clear();
         filter_.min_severity = LogSeverity::Unset;
@@ -532,7 +548,7 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
 
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 88.0f);
-    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 46.0f);
+    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 56.0f);
     ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthFixed, 150.0f);
     ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch, 0.0f);
     ImGui::TableHeadersRow();
@@ -542,6 +558,7 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
     {
         const LogEntry& e = entries[i];
 
+        ImGui::PushID(i);
         ImGui::TableNextRow();
 
         const bool   is_selected = (selected_row_ == i);
@@ -590,6 +607,7 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
                 set_clipboard(e.message);
             ImGui::EndPopup();
         }
+        ImGui::PopID();
     }
 
     // Auto-scroll: scroll to bottom if following and new entries arrived.

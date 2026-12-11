@@ -59,6 +59,11 @@ void MarkerDisplay::on_disable()
 void MarkerDisplay::on_destroy()
 {
     on_disable();
+    clear_playback();
+}
+
+void MarkerDisplay::clear_playback()
+{
     std::lock_guard<std::mutex> lock(markers_mutex_);
     markers_.clear();
     poses_.clear();

@@ -5,6 +5,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "display/frame_pose.hpp"
@@ -40,6 +41,8 @@ struct DisplayContext
     bool             bag_mode{false};
     double           bag_playhead_sec{0.0};
     uint64_t         bag_lookup_time_ns{0};
+    // Open bag topics as (topic_name, message_type) so display selectors work in bag-only mode.
+    std::vector<std::pair<std::string, std::string>> bag_topics;
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node::SharedPtr node;
 #endif

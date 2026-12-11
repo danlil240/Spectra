@@ -846,7 +846,10 @@ class ImGuiIntegration
     bool panel_open_                = false;
     bool show_nav_rail_             = true;   // Nav rail toolbar visibility
     bool startup_inspector_visible_ = false;
-    void apply_startup_panels();
+    // ThemeManager::theme_version() last applied to this window's ImGui style.
+    uint32_t applied_theme_version_ = ~0u;
+    void     restyle_if_theme_changed();
+    void     apply_startup_panels();
 
     // Adapter chrome suppression flags (all default true — safe for normal builds)
     bool command_bar_visible_ = true;    // Spectra command bar / menu

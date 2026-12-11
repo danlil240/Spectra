@@ -471,6 +471,8 @@ void ImGuiIntegration::update_layout(float window_width, float window_height, fl
 {
     if (layout_manager_)
     {
+        if (theme_mgr_)
+            layout_manager_->set_ui_scale(theme_mgr_->ui_scale());
         layout_manager_->update(window_width, window_height, dt);
     }
 }
@@ -541,15 +543,30 @@ void ImGuiIntegration::new_frame()
     #elif defined(SPECTRA_USE_SDL3)
     ImGui_ImplSDL3_NewFrame();
     #endif
-    // Follow the app UI scale (Settings -> Appearance) in every ImGui context:
-    // a change made in another window re-styles this one before its frame.
-    if (theme_mgr_ && ImGui::GetStyle().FontScaleMain != theme_mgr_->ui_scale())
-        theme_mgr_->apply_to_imgui();
+    restyle_if_theme_changed();
     ImGui::NewFrame();
 
     // Update layout with current window size and delta time
     ImGuiIO& io = ImGui::GetIO();
     update_layout(io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+}
+
+// Every theme change goes through ThemeManager (set_theme, transitions, glass,
+// UI scale), which bumps theme_version().  ThemeManager can only style the
+// ImGui context that is current at that moment, so each window re-applies the
+// style before its own frame when the version or the UI scale moved: a theme
+// chosen in another window, by undo, by a file or by automation never leaves
+// this window with the old widget colours (dark text on a dark panel).
+void ImGuiIntegration::restyle_if_theme_changed()
+{
+    if (!theme_mgr_)
+        return;
+    const uint32_t version = theme_mgr_->theme_version();
+    if (version == applied_theme_version_
+        && ImGui::GetStyle().FontScaleMain == theme_mgr_->ui_scale())
+        return;
+    theme_mgr_->apply_to_imgui();
+    applied_theme_version_ = version;
 }
 
 void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
@@ -575,10 +592,7 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     io.DisplayFramebufferScale = ImVec2(input.dpi_scale, input.dpi_scale);
 
     ImGui_ImplVulkan_NewFrame();
-    // Follow the app UI scale (Settings -> Appearance) in every ImGui context:
-    // a change made in another window re-styles this one before its frame.
-    if (theme_mgr_ && ImGui::GetStyle().FontScaleMain != theme_mgr_->ui_scale())
-        theme_mgr_->apply_to_imgui();
+    restyle_if_theme_changed();
     ImGui::NewFrame();
 
     // Update layout with current display size and delta time

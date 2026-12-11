@@ -269,8 +269,7 @@ void SpectraNavRail::draw()
                 ++button_count;
         }
 
-        const float scale =
-            LayoutManager::nav_rail_scale_for_height(bounds.h, button_count, sep_count);
+        const float scale = layout_manager_->nav_rail_cell_scale(button_count, sep_count);
 
         auto draw_separator = [&]()
         {

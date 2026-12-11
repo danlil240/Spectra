@@ -86,13 +86,14 @@ void ImGuiIntegration::draw_timeline_panel()
     if (panel_height < 1.0f)
         return;   // Animating closed
 
-    float status_bar_h = LayoutManager::STATUS_BAR_HEIGHT;
-    float panel_y      = io.DisplaySize.y - status_bar_h - panel_height;
-    float nav_w        = layout_manager_ ? layout_manager_->nav_rail_animated_width() : 48.0f;
-    float inspector_w  = layout_manager_ ? layout_manager_->inspector_animated_width() : 0.0f;
-    float left_w       = layout_manager_ ? layout_manager_->left_panel_rect().w : 0.0f;
-    float panel_x      = nav_w + left_w;
-    float panel_w      = io.DisplaySize.x - panel_x - inspector_w;
+    float status_bar_h =
+        layout_manager_ ? layout_manager_->status_bar_height() : LayoutManager::STATUS_BAR_HEIGHT;
+    float panel_y     = io.DisplaySize.y - status_bar_h - panel_height;
+    float nav_w       = layout_manager_ ? layout_manager_->nav_rail_animated_width() : 48.0f;
+    float inspector_w = layout_manager_ ? layout_manager_->inspector_animated_width() : 0.0f;
+    float left_w      = layout_manager_ ? layout_manager_->left_panel_rect().w : 0.0f;
+    float panel_x     = nav_w + left_w;
+    float panel_w     = io.DisplaySize.x - panel_x - inspector_w;
 
     // Draw top-border accent line via background draw list
     ImDrawList* bg_dl      = ImGui::GetBackgroundDrawList();

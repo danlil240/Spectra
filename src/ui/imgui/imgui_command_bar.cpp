@@ -1644,9 +1644,8 @@ void ImGuiIntegration::draw_nav_rail()
         ImFont* label_font = font_heading_;   // 12.5px — compact labels
         float   btn_w      = rail_w;
         float   btn_scale =
-            LayoutManager::nav_rail_scale_for_height(bounds.h,
-                                                     LayoutManager::NAV_RAIL_FALLBACK_BUTTON_COUNT,
-                                                     LayoutManager::NAV_RAIL_SEPARATOR_COUNT);
+            layout_manager_->nav_rail_cell_scale(LayoutManager::NAV_RAIL_FALLBACK_BUTTON_COUNT,
+                                                 LayoutManager::NAV_RAIL_SEPARATOR_COUNT);
 
         // Separator: subtle hairline with spacing tokens.
         auto draw_separator = [&]()

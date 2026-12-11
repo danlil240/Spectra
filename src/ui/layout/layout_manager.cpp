@@ -71,21 +71,23 @@ void LayoutManager::fit_to_window()
     // never modified, so widening the window restores the saved layout.
     const float inspector_need = inspector_visible_ ? INSPECTOR_MIN_WIDTH : 0.0f;
 
-    nav_rail_auto_collapsed_ =
-        nav_rail_visible_ && nav_rail_expanded_
-        && window_width_ < nav_rail_expanded_width_ + WINDOW_MIN_CANVAS_WIDTH + inspector_need;
+    nav_rail_auto_collapsed_ = nav_rail_visible_ && nav_rail_expanded_
+                               && window_width_ < nav_rail_expanded_width_ * ui_scale_
+                                                      + WINDOW_MIN_CANVAS_WIDTH + inspector_need;
 
     nav_rail_fit_target_ = 0.0f;
     if (nav_rail_visible_)
     {
-        nav_rail_fit_target_ = (nav_rail_expanded_ && !nav_rail_auto_collapsed_)
-                                   ? nav_rail_expanded_width_
-                                   : nav_rail_collapsed_width_;
+        nav_rail_fit_target_ =
+            ((nav_rail_expanded_ && !nav_rail_auto_collapsed_) ? nav_rail_expanded_width_
+                                                               : nav_rail_collapsed_width_)
+            * ui_scale_;
     }
 
     const float space      = window_width_ - nav_rail_fit_target_ - WINDOW_MIN_CANVAS_WIDTH;
     inspector_auto_hidden_ = space < INSPECTOR_MIN_FIT_WIDTH;
-    inspector_fit_width_   = inspector_auto_hidden_ ? 0.0f : std::min(inspector_width_, space);
+    inspector_fit_width_ =
+        inspector_auto_hidden_ ? 0.0f : std::min(inspector_width_ * ui_scale_, space);
 
     // 4. The left panel (Data sidebar) takes what is left after the inspector; it
     //    hides rather than squeezing the canvas below the minimum.
@@ -147,7 +149,7 @@ Rect LayoutManager::compute_command_bar() const
 
 Rect LayoutManager::compute_nav_rail() const
 {
-    float content_h = window_height_ - COMMAND_BAR_HEIGHT - STATUS_BAR_HEIGHT;
+    float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
     return Rect{0.0f, COMMAND_BAR_HEIGHT, nav_rail_anim_width_, std::max(0.0f, content_h)};
 }
 
@@ -157,7 +159,7 @@ Rect LayoutManager::compute_inspector() const
     {
         return Rect{window_width_, COMMAND_BAR_HEIGHT, 0.0f, 0.0f};
     }
-    float content_h = window_height_ - COMMAND_BAR_HEIGHT - STATUS_BAR_HEIGHT;
+    float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
     return Rect{window_width_ - inspector_anim_width_,
                 COMMAND_BAR_HEIGHT,
                 inspector_anim_width_,
@@ -166,7 +168,7 @@ Rect LayoutManager::compute_inspector() const
 
 Rect LayoutManager::compute_left_panel() const
 {
-    const float content_h = window_height_ - COMMAND_BAR_HEIGHT - STATUS_BAR_HEIGHT;
+    const float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
     if (left_fit_width_ < 1.0f)
         return Rect{nav_rail_anim_width_, COMMAND_BAR_HEIGHT, 0.0f, 0.0f};
     return Rect{nav_rail_anim_width_,
@@ -177,7 +179,7 @@ Rect LayoutManager::compute_left_panel() const
 
 Rect LayoutManager::compute_status_bar() const
 {
-    return Rect{0.0f, window_height_ - STATUS_BAR_HEIGHT, window_width_, STATUS_BAR_HEIGHT};
+    return Rect{0.0f, window_height_ - status_bar_height(), window_width_, status_bar_height()};
 }
 
 Rect LayoutManager::compute_tab_bar() const
@@ -202,7 +204,7 @@ Rect LayoutManager::compute_workspace() const
     float w = window_width_ - x - inspector_anim_width_;
     float y = COMMAND_BAR_HEIGHT;
 
-    float h = window_height_ - COMMAND_BAR_HEIGHT - STATUS_BAR_HEIGHT - bottom_panel_height_;
+    float h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height() - bottom_panel_height_;
 
     // Offset canvas below tab bar when visible
     if (tab_bar_visible_)
@@ -256,7 +258,26 @@ float LayoutManager::nav_rail_width() const
 {
     if (!nav_rail_visible_)
         return 0.0f;
-    return nav_rail_expanded_ ? nav_rail_expanded_width_ : nav_rail_collapsed_width_;
+    return (nav_rail_expanded_ ? nav_rail_expanded_width_ : nav_rail_collapsed_width_) * ui_scale_;
+}
+
+void LayoutManager::set_ui_scale(float scale)
+{
+    if (!(scale > 0.0f) || scale == ui_scale_)
+        return;
+    ui_scale_ = scale;
+    fit_to_window();
+    // Snap: a scale change is a restyle, not a panel sliding open.
+    nav_rail_anim_width_ = nav_rail_fit_target_;
+    if (inspector_visible_ && inspector_anim_t_ >= 1.0f)
+        inspector_anim_width_ = inspector_fit_width_;
+    compute_zones();
+}
+
+float LayoutManager::nav_rail_cell_scale(int button_count, int separator_count) const
+{
+    return ui_scale_
+           * nav_rail_scale_for_height(nav_rail_rect_.h / ui_scale_, button_count, separator_count);
 }
 
 bool LayoutManager::is_animating() const

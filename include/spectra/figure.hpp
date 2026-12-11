@@ -397,4 +397,17 @@ class Figure
     ShareAxes   share_y_ = ShareAxes::None;
 };
 
+/// @brief Render @p figure offscreen now and write it to @p path.
+///
+/// The format follows the extension: .png, .svg or .pdf (anything else is
+/// rejected with an error in the log).  Unlike Figure::save_png(), which
+/// writes the file when the app runs, this returns once the file is on disk,
+/// needs no window or display and leaves the figure untouched; it draws a copy
+/// of the figure, so series added by plugins are not included.
+/// ExportOptions::theme defaults to "light" here, the usual choice for files.
+/// Returns false when nothing was written (bad path, no Vulkan device).
+bool render_to_file(const Figure&        figure,
+                    const std::string&   path,
+                    const ExportOptions& options = {});
+
 }   // namespace spectra

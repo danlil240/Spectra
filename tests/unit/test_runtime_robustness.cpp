@@ -86,6 +86,25 @@ TEST(FigureExport, SavePngRejectsEmptyPathAndDirectory)
     EXPECT_TRUE(fig.export_req_.png_path.empty());
 }
 
+TEST(FigureExport, SaveRejectsNameOfAnotherFormat)
+{
+    // "plot.jpg" given to save_png() would be PNG bytes under a .jpg name.
+    const std::string dir = fs::temp_directory_path().string();
+    spectra::Figure   fig;
+    EXPECT_FALSE(fig.save_png(dir + "/spectra_ext_test.jpg"));
+    EXPECT_FALSE(fig.save_png(dir + "/spectra_ext_test.JPEG"));
+    EXPECT_FALSE(fig.save_png(dir + "/spectra_ext_test.svg"));
+    EXPECT_TRUE(fig.export_req_.png_path.empty());
+    EXPECT_FALSE(fig.save_svg(dir + "/spectra_ext_test.png"));
+    EXPECT_TRUE(fig.export_req_.svg_path.empty());
+    EXPECT_FALSE(fig.save_pdf(dir + "/spectra_ext_test.svg"));
+    EXPECT_TRUE(fig.export_req_.pdf_path.empty());
+    // The right extension in any case, no extension and unknown ones are fine.
+    EXPECT_TRUE(fig.save_png(dir + "/spectra_ext_test.PNG"));
+    EXPECT_TRUE(fig.save_png(dir + "/spectra_ext_test"));
+    EXPECT_TRUE(fig.save_png(dir + "/spectra_ext_test.tmp"));
+}
+
 TEST(FigureExport, SaveSvgRejectsMissingDirectory)
 {
     spectra::Figure fig;

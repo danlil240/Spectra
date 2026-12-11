@@ -3,6 +3,8 @@
 // (lavapipe in CI), so this test carries the "gpu" label.
 
 #include <gtest/gtest.h>
+#include <spectra/app.hpp>
+#include <spectra/figure.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -140,4 +142,48 @@ TEST_F(FigureExportGpu, InvalidRequestLeavesExistingFile)
     std::string   content;
     f >> content;
     EXPECT_EQ(content, "previous");
+}
+
+// spectra::render_to_file() (the easy API's savefig): the file is on disk when
+// the call returns, without a window and without App::run() by the caller.
+TEST_F(FigureExportGpu, RenderToFileWritesNow)
+{
+    {
+        AppConfig cfg;
+        cfg.headless = true;
+        App probe(cfg);
+        if (!probe.ok())
+            GTEST_SKIP() << "no Vulkan device";
+    }
+    FigureConfig fcfg;
+    fcfg.width  = 480;
+    fcfg.height = 320;
+    Figure             fig(fcfg);
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    ax.line(x, y).label("squares");
+    ax.title("now");
+
+    const fs::path png = dir_ / "now.png";
+    ASSERT_TRUE(render_to_file(fig, png.string()));
+    const auto sig = head(png, 8);
+    ASSERT_EQ(sig.size(), 8u);
+    EXPECT_EQ(sig[1], 'P');
+    EXPECT_EQ(sig[2], 'N');
+    EXPECT_EQ(sig[3], 'G');
+    // The figure keeps no pending request: nothing is written again later.
+    EXPECT_TRUE(fig.export_req_.png_path.empty());
+
+    const fs::path svg = dir_ / "now.svg";
+    ASSERT_TRUE(render_to_file(fig, svg.string()));
+    std::ifstream f(svg);
+    std::string   text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("<svg"), std::string::npos);
+    EXPECT_NE(text.find("squares"), std::string::npos);
+
+    // Another format's name is refused instead of written as PNG.
+    const fs::path jpg = dir_ / "now.jpg";
+    EXPECT_FALSE(render_to_file(fig, jpg.string()));
+    EXPECT_FALSE(fs::exists(jpg));
 }

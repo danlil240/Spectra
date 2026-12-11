@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <filesystem>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
@@ -253,6 +254,45 @@ void Figure::show()
     compute_layout();
 }
 
+namespace
+{
+
+// A file name that says it is another format than the one being written:
+// "plot.jpg" given to save_png() would be a PNG with a .jpg name.  Names with
+// no extension or an unknown one are left alone.
+bool export_extension_matches(const std::string& path, const char* want, const char* func)
+{
+    std::string ext = std::filesystem::path(path).extension().string();
+    if (!ext.empty())
+        ext.erase(0, 1);
+    std::transform(ext.begin(),
+                   ext.end(),
+                   ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == want)
+        return true;
+    static const char* const other_formats[] =
+        {"png", "svg", "pdf", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "eps", "ps"};
+    for (const char* other : other_formats)
+    {
+        if (ext == other)
+        {
+            SPECTRA_LOG_ERROR("export",
+                              "cannot save '{}' files with {}(): '{}' needs a .{} name "
+                              "(Spectra writes .png, .svg and .pdf; savefig() picks the format "
+                              "from the extension)",
+                              ext,
+                              func,
+                              path,
+                              want);
+            return false;
+        }
+    }
+    return true;
+}
+
+}   // namespace
+
 bool Figure::save_png(const std::string& path)
 {
     return save_png(path, 0, 0);
@@ -265,7 +305,7 @@ bool Figure::save_png(const std::string& path, uint32_t export_width, uint32_t e
 
 bool Figure::save_png(const std::string& path, const ExportOptions& options)
 {
-    if (!export_path_is_writable(path, "PNG"))
+    if (!export_path_is_writable(path, "PNG") || !export_extension_matches(path, "png", "save_png"))
         return false;
     export_req_.png_path        = path;
     export_req_.png_width       = options.width;
@@ -283,7 +323,7 @@ bool Figure::save_svg(const std::string& path)
 
 bool Figure::save_svg(const std::string& path, const ExportOptions& options)
 {
-    if (!export_path_is_writable(path, "SVG"))
+    if (!export_path_is_writable(path, "SVG") || !export_extension_matches(path, "svg", "save_svg"))
         return false;
     export_req_.svg_path        = path;
     export_req_.svg_theme       = options.theme;
@@ -299,7 +339,7 @@ bool Figure::save_pdf(const std::string& path)
 
 bool Figure::save_pdf(const std::string& path, const ExportOptions& options)
 {
-    if (!export_path_is_writable(path, "PDF"))
+    if (!export_path_is_writable(path, "PDF") || !export_extension_matches(path, "pdf", "save_pdf"))
         return false;
     export_req_.pdf_path        = path;
     export_req_.pdf_theme       = options.theme;

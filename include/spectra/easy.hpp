@@ -85,6 +85,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -145,9 +146,28 @@ struct InteractiveFplot
     std::vector<double>                                    param_scratch;
 };
 
+/// Set by spectra::use_headless() before the easy-API App exists.
+inline bool& headless_requested()
+{
+    static bool requested = false;
+    return requested;
+}
+
+inline bool headless_env()
+{
+    const char* env = std::getenv("SPECTRA_HEADLESS");
+    return env != nullptr && env[0] != '\0' && !(env[0] == '0' && env[1] == '\0');
+}
+
 inline App& global_app()
 {
-    static App instance;
+    static App instance(
+        []
+        {
+            AppConfig config;
+            config.headless = headless_requested() || headless_env();
+            return config;
+        }());
     return instance;
 }
 
@@ -1105,17 +1125,50 @@ inline void copy_to_clipboard()
     detail::easy_state().ensure_figure().copy_to_clipboard();
 }
 
+/// Save the current figure to @p path right now, rendered offscreen: .png,
+/// .svg or .pdf by the file extension (matplotlib's savefig).
+///
+/// Unlike save_png() / save_svg() / save_pdf(), which write the file when
+/// show() runs, the file exists when this returns, and no window or display
+/// is needed.  Files use the "light" theme unless ExportOptions::theme names
+/// another.  Returns false (with the reason in the log) when nothing was
+/// written.  See spectra::render_to_file().
+inline bool savefig(const std::string& path, const ExportOptions& options = {})
+{
+    return render_to_file(detail::easy_state().ensure_figure(), path, options);
+}
+
 // ─── Show & Run ─────────────────────────────────────────────────────────────
 
+/// Run the easy API without windows (servers, CI, containers): show() then
+/// renders one offscreen frame, writes the files requested with save_png() /
+/// save_svg() / save_pdf() and returns.  Call it before the first plot call;
+/// returns false when it is too late (the easy-API app already exists).
+/// The environment variable SPECTRA_HEADLESS=1 does the same without a code
+/// change.
+inline bool use_headless(bool headless = true)
+{
+    auto& s = detail::easy_state();
+    if (s.app != nullptr)
+        return s.app->is_headless() == headless;
+    detail::headless_requested() = headless;
+    return true;
+}
+
 /// Show all figures and enter the interactive event loop (blocking).
-/// This is the last call in your program.  Returns false when Spectra could not
-/// initialize its render backend (e.g. no Vulkan driver), in which case nothing
-/// was shown and no pending exports were written; the error is also logged.
+/// This is the last call in your program.  The figures' windows open here, not
+/// on the plot calls.  Returns false when nothing was shown; the reason is
+/// logged:
+///  - Spectra could not initialize its render backend (e.g. no Vulkan driver):
+///    no pending exports were written either;
+///  - no window could be opened (no display): the pending exports were still
+///    written offscreen.  Use use_headless() / SPECTRA_HEADLESS=1 when that is
+///    intended; show() then returns true.
 inline bool show()
 {
     auto& s = detail::easy_state();
     s.ensure_app();
-    const bool ok = s.app->ok();
+    bool ok = s.app->ok();
 
     // Transfer easy-API knobs into the App so the window UI context can pick them up.
     // The App stores a pointer to the easy-API KnobManager; the window init code
@@ -1123,6 +1176,7 @@ inline bool show()
     s.app->set_knob_manager(&s.knob_mgr);
 
     s.app->run();
+    ok = ok && !s.app->window_failed();
     s.reset();
     return ok;
 }

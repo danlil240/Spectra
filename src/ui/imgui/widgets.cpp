@@ -583,6 +583,9 @@ bool slider_field(const char* label, float& value, float min, float max, const c
                           ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
     ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,
                           ImVec4(c.accent_hover.r, c.accent_hover.g, c.accent_hover.b, 1.0f));
+    // Track and value box are one item for the caller (item rect, hover,
+    // active state of the whole field).
+    ImGui::BeginGroup();
     // Track on the left, editable value box on the right.  The track is
     // thinner than a normal frame, so it is centred on the row to share the
     // label's and the box's baseline.
@@ -688,6 +691,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
             }
         }
     }
+    ImGui::EndGroup();
     ImGui::PopID();
     return changed;
 }

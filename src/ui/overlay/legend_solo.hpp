@@ -42,15 +42,11 @@ class LegendSolo
         if (it == states_.end())
         {
             State st;
-            for (const auto& s : axes.series())
-                if (s)
-                    st.saved.emplace_back(s.get(), s->visible());
+            for_each_series(axes, [&](Series& s) { st.saved.emplace_back(&s, s.visible()); });
             it = states_.emplace(&axes, std::move(st)).first;
         }
         it->second.soloed = &target;
-        for (const auto& s : axes.series())
-            if (s)
-                s->visible(s.get() == &target);
+        for_each_series(axes, [&](Series& s) { s.visible(&s == &target); });
         return true;
     }
 
@@ -72,29 +68,46 @@ class LegendSolo
         std::vector<std::pair<const Series*, bool>> saved;
     };
 
-    static bool contains(const AxesBase& axes, const Series* series)
+    template <typename Fn>
+    static void for_each_series(const AxesBase& axes, Fn&& fn)
     {
         for (const auto& s : axes.series())
-            if (s.get() == series)
-                return true;
-        return false;
+            if (s)
+                fn(*s);
+        if (const auto* ax2d = dynamic_cast<const Axes*>(&axes); ax2d && ax2d->twin())
+        {
+            for (const auto& s : ax2d->twin()->series())
+                if (s)
+                    fn(*s);
+        }
+    }
+
+    static bool contains(const AxesBase& axes, const Series* series)
+    {
+        bool found = false;
+        for_each_series(axes,
+                        [&](const Series& s)
+                        {
+                            if (&s == series)
+                                found = true;
+                        });
+        return found;
     }
 
     static void restore(AxesBase& axes, const State& st)
     {
-        for (const auto& s : axes.series())
-        {
-            if (!s)
-                continue;
-            for (const auto& [ptr, vis] : st.saved)
-            {
-                if (ptr == s.get())
-                {
-                    s->visible(vis);
-                    break;
-                }
-            }
-        }
+        for_each_series(axes,
+                        [&](Series& s)
+                        {
+                            for (const auto& [ptr, vis] : st.saved)
+                            {
+                                if (ptr == &s)
+                                {
+                                    s.visible(vis);
+                                    break;
+                                }
+                            }
+                        });
     }
 
     std::unordered_map<const AxesBase*, State> states_;

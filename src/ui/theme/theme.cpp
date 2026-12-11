@@ -665,17 +665,19 @@ void ThemeManager::apply_to_imgui()
     style.AntiAliasedFill        = true;
     style.AntiAliasedLinesUseTex = true;
 
+    const bool is_hc = (current_theme_->name == "high_contrast");
+
     // Window styling — r12 for panels/containers, generous padding
     style.WindowPadding    = ImVec2(tokens::SPACE_5, tokens::SPACE_4);
     style.WindowRounding   = tokens::RADIUS_LG;
-    style.WindowBorderSize = 0.0f;   // Hairline borders drawn manually
+    style.WindowBorderSize = is_hc ? 1.0f : 0.0f;
     style.WindowMinSize    = ImVec2(32, 32);
     style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
 
-    // Frame styling — r8 for inputs, comfortable padding for premium feel
+    // Frame styling — visible 1px border so inputs/buttons/checkboxes meet WCAG 1.4.11
     style.FramePadding    = ImVec2(tokens::SPACE_3, tokens::SPACE_2 + 2.0f);
     style.FrameRounding   = tokens::RADIUS_MD;
-    style.FrameBorderSize = 0.0f;
+    style.FrameBorderSize = 1.0f;
 
     // Item spacing — generous breathing room (non-ImGui-default)
     style.ItemSpacing      = ImVec2(tokens::SPACE_3, tokens::SPACE_3);
@@ -688,8 +690,8 @@ void ThemeManager::apply_to_imgui()
     style.SeparatorTextAlign      = ImVec2(0.5f, 0.5f);
     style.SeparatorTextPadding    = ImVec2(tokens::SPACE_6, tokens::SPACE_2);
 
-    // Scrollbar — thin, pill-shaped, modern (appears on hover)
-    style.ScrollbarSize     = 6.0f;
+    // Scrollbar — accessible grab target width and visible contrast
+    style.ScrollbarSize     = 10.0f;
     style.ScrollbarRounding = tokens::RADIUS_PILL;
 
     // Grab — rounded slider handles
@@ -698,7 +700,7 @@ void ThemeManager::apply_to_imgui()
 
     // Tab — r8 for dock tabs; taller hit target and visible separators
     style.TabRounding                      = tokens::TAB_BAR_RADIUS;
-    style.TabBorderSize                    = 0.0f;
+    style.TabBorderSize                    = is_hc ? 1.0f : 0.0f;
     style.TabBarBorderSize                 = 1.0f;
     style.TabBarOverlineSize               = tokens::TAB_BAR_UNDERLINE_HEIGHT;
     style.TabCloseButtonMinWidthSelected   = tokens::TAB_BAR_CLOSE_BTN_SIZE + 4.0f;
@@ -749,8 +751,8 @@ void ThemeManager::apply_to_imgui()
     Color header_hover  = colors.bg_tertiary.lerp(colors.accent, 0.14f);
     Color header_active = colors.bg_tertiary.lerp(colors.accent, 0.24f);
     Color tab_idle      = colors.bg_secondary.lerp(colors.bg_tertiary, 0.50f);
-    Color tab_hover     = colors.bg_tertiary.lerp(colors.accent, 0.22f);
-    Color tab_selected  = colors.bg_tertiary.lerp(colors.accent, 0.36f);
+    Color tab_hover    = is_hc ? colors.bg_elevated : colors.bg_tertiary.lerp(colors.accent, 0.22f);
+    Color tab_selected = is_hc ? colors.bg_elevated : colors.bg_tertiary.lerp(colors.accent, 0.36f);
 
     const Color panel_resolved = glass_resolved_surface(colors.bg_secondary, GlassSurface::Panel);
     current_theme_->opacity_panel = std::max(panel_resolved.a, 0.5f);
@@ -2168,7 +2170,7 @@ void ThemeManager::initialize_default_themes()
         .accent_glow       = Color(0.55f, 0.84f, 0.94f, 0.34f),
         .glow_intensity    = 0.28f,
         .focus_ring        = Color::from_hex(0x9FD3E6),
-        .scrollbar_thumb   = Color(0.70f, 0.78f, 0.84f, 0.24f),
+        .scrollbar_thumb   = Color(0.70f, 0.78f, 0.84f, 0.48f),
         .scrollbar_track   = Color(0.0f, 0.0f, 0.0f, 0.0f),
         .section_header_bg = Color(0.70f, 0.78f, 0.84f, 0.055f),
         .input_bg          = Color::from_hex(0x273039),
@@ -2198,7 +2200,7 @@ void ThemeManager::initialize_default_themes()
                               .text_tertiary  = Color(0.70f, 0.75f, 0.83f, 0.72f),
                               .text_inverse   = Color::from_hex(0x050810),
 
-                              .border_default = Color(0.22f, 0.28f, 0.38f, 0.28f),
+                              .border_default = Color(0.32f, 0.40f, 0.54f, 0.52f),
                               .border_subtle  = Color(0.18f, 0.24f, 0.34f, 0.22f),
                               .border_strong  = Color(0.35f, 0.45f, 0.58f, 0.45f),
 
@@ -2227,7 +2229,7 @@ void ThemeManager::initialize_default_themes()
                               .accent_glow       = Color(0.55f, 0.82f, 1.0f, 0.45f),
                               .glow_intensity    = 0.55f,
                               .focus_ring        = glass_palette::kAccentCyan,
-                              .scrollbar_thumb   = Color(0.45f, 0.62f, 0.82f, 0.30f),
+                              .scrollbar_thumb   = Color(0.45f, 0.62f, 0.82f, 0.52f),
                               .scrollbar_track   = Color(0.0f, 0.0f, 0.0f, 0.0f),
                               .section_header_bg = Color(1.0f, 1.0f, 1.0f, 0.04f),
                               .input_bg          = Color::from_hex(0x1E2838),
@@ -2263,11 +2265,11 @@ void ThemeManager::initialize_default_themes()
         .border_subtle  = Color(0.61f, 0.72f, 0.82f, 0.44f),
         .border_strong  = Color(0.17f, 0.33f, 0.48f, 0.80f),
 
-        // Interactive
-        .accent        = Color::from_hex(0x0E7490),
-        .accent_hover  = Color::from_hex(0x0A4C61),   // active rail label, 4.5:1 rendered
-        .accent_muted  = Color(0.05f, 0.45f, 0.56f, 0.17f),
-        .accent_subtle = Color(0.05f, 0.45f, 0.56f, 0.08f),
+        // Interactive — deepened cyan-teal to meet WCAG AA >= 4.5:1 on light chrome
+        .accent        = Color::from_hex(0x0B5C73),
+        .accent_hover  = Color::from_hex(0x084456),
+        .accent_muted  = Color(0.04f, 0.36f, 0.45f, 0.17f),
+        .accent_subtle = Color(0.04f, 0.36f, 0.45f, 0.08f),
 
         // Semantic
         .success  = Color::from_hex(0x177231),
@@ -2292,7 +2294,7 @@ void ThemeManager::initialize_default_themes()
         .accent_glow       = Color(0.25f, 0.73f, 0.88f, 0.38f),
         .glow_intensity    = 0.36f,
         .focus_ring        = Color::from_hex(0x0E7490),
-        .scrollbar_thumb   = Color(0.24f, 0.34f, 0.44f, 0.32f),
+        .scrollbar_thumb   = Color(0.24f, 0.34f, 0.44f, 0.55f),
         .scrollbar_track   = Color(0.0f, 0.0f, 0.0f, 0.0f),
         .section_header_bg = Color(0.33f, 0.50f, 0.64f, 0.10f),
         .input_bg          = Color::from_hex(0xD8E6F2),

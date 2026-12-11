@@ -76,6 +76,13 @@ bool drag_field2(const char* label,
                  float       speed = 0.01f,
                  const char* fmt   = "%.3f");
 
+// Two-component double drag (preserves epoch-scale timestamp precision)
+bool drag_field2(const char* label,
+                 double&     v0,
+                 double&     v1,
+                 float       speed = 0.0f,
+                 const char* fmt   = "%.6g");
+
 // Checkbox with theme styling
 bool checkbox_field(const char* label, bool& value);
 

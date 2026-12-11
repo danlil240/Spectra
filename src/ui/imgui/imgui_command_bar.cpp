@@ -362,36 +362,8 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
         // Track that this menu is the open one
         open_menu_label_ = label;
 
-        // ── Auto-close: dismiss when mouse moves away from button + popup ──
-        ImVec2 mouse      = ImGui::GetIO().MousePos;
-        ImVec2 popup_pos  = ImGui::GetWindowPos();
-        ImVec2 popup_size = ImGui::GetWindowSize();
-        float  margin     = 20.0f;
-
-        // Combined rect of button + popup + margin
-        float combined_min_x = std::min(btn_pos.x, popup_pos.x) - margin;
-        float combined_min_y = std::min(btn_pos.y, popup_pos.y) - margin;
-        float combined_max_x = std::max(btn_max.x, popup_pos.x + popup_size.x) + margin;
-        float combined_max_y = std::max(btn_max.y, popup_pos.y + popup_size.y) + margin;
-
-        bool mouse_in_zone = (mouse.x >= combined_min_x && mouse.x <= combined_max_x
-                              && mouse.y >= combined_min_y && mouse.y <= combined_max_y);
-        // An open cascading submenu ("Export ▸") counts as part of the menu.
-        if (!open_submenu_label_.empty() && open_submenu_rect_.w > 0.0f)
-        {
-            const Rect& sr = open_submenu_rect_;
-            mouse_in_zone  = mouse_in_zone
-                            || (mouse.x >= sr.x - margin && mouse.x <= sr.x + sr.w + margin
-                                && mouse.y >= sr.y - margin && mouse.y <= sr.y + sr.h + margin);
-        }
-
-        if (!mouse_in_zone && !ImGui::IsAnyItemActive())
-        {
-            SPECTRA_LOG_DEBUG("menu", "Auto-close: " + std::string(label));
-            ImGui::CloseCurrentPopup();
-            open_menu_label_.clear();
-            open_submenu_label_.clear();
-        }
+        const ImVec2 popup_pos  = ImGui::GetWindowPos();
+        const ImVec2 popup_size = ImGui::GetWindowSize();
 
         // Esc closes the menu; Ctrl+K closes it and opens the command
         // palette (an open popup otherwise keeps the keyboard).
@@ -802,6 +774,14 @@ bool ImGuiIntegration::begin_command_bar()
         const auto& c      = theme_colors();
         const float glow   = theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f;
 
+        // Opaque command-bar base FIRST so top accent line & bottom border stay visible.
+        bar_dl->AddRectFilled(ImVec2(wpos.x, wpos.y),
+                              ImVec2(wpos.x + wsz.x, bottom),
+                              IM_COL32(static_cast<uint8_t>(c.bg_primary.r * 255),
+                                       static_cast<uint8_t>(c.bg_primary.g * 255),
+                                       static_cast<uint8_t>(c.bg_primary.b * 255),
+                                       255));
+
         // Very subtle top accent line (cyan/purple) — restrained, theme-aware.
         ui::Color top_line = c.accent.lerp(ui::Color::from_hex(0x60C0FF), 0.35f);
         int       top_a    = static_cast<int>((18.0f + 24.0f * glow) * c.accent_glow.a);
@@ -831,16 +811,8 @@ bool ImGuiIntegration::begin_command_bar()
                         IM_COL32(static_cast<uint8_t>(c.border_subtle.r * 255),
                                  static_cast<uint8_t>(c.border_subtle.g * 255),
                                  static_cast<uint8_t>(c.border_subtle.b * 255),
-                                 90),
+                                 120),
                         1.0f);
-
-        // Opaque command-bar base — follows the active theme (not hardcoded Vision navy).
-        bar_dl->AddRectFilled(ImVec2(wpos.x, wpos.y),
-                              ImVec2(wpos.x + wsz.x, bottom),
-                              IM_COL32(static_cast<uint8_t>(c.bg_primary.r * 255),
-                                       static_cast<uint8_t>(c.bg_primary.g * 255),
-                                       static_cast<uint8_t>(c.bg_primary.b * 255),
-                                       255));
 
         // Night-only Vision chrome: aurora wash + luminous perimeter.
         if (glow > 0.01f)
@@ -1503,6 +1475,24 @@ void ImGuiIntegration::draw_plugins_panel()
         ImGui::TextWrapped("Description: %s",
                            plugin.description.empty() ? "(none)" : plugin.description.c_str());
         ImGui::TextWrapped("Path: %s", plugin.path.c_str());
+
+        const auto& pc = theme_colors();
+        if (plugin.diagnostics.quarantined)
+        {
+            ImGui::TextColored(ImVec4(pc.error.r, pc.error.g, pc.error.b, 1.0f),
+                               "QUARANTINED (%zu faults): %s",
+                               plugin.diagnostics.fault_count,
+                               plugin.diagnostics.last_fault_reason.empty()
+                                   ? "Repeated callback errors"
+                                   : plugin.diagnostics.last_fault_reason.c_str());
+        }
+        else if (plugin.diagnostics.fault_count > 0)
+        {
+            ImGui::TextColored(ImVec4(pc.warning.r, pc.warning.g, pc.warning.b, 1.0f),
+                               "Warnings: %zu fault(s) — %s",
+                               plugin.diagnostics.fault_count,
+                               plugin.diagnostics.last_fault_reason.c_str());
+        }
 
         bool enabled = plugin.enabled;
         if (ImGui::Checkbox("Enabled", &enabled))

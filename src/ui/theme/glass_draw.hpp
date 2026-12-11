@@ -440,34 +440,40 @@ inline void draw_vision_canvas_frame(ImDrawList*        dl,
                 corner_flags,
                 1.0f);
 
-    // Subtle inner shadow / vignette to integrate the canvas with the chrome.
-    const float vignette_band = std::min(24.0f, (p1.y - p0.y) * 0.10f);
-    const int   vignette_a    = static_cast<int>(ui::tokens::CANVAS_VIGNETTE_ALPHA * 255.0f
-                                            * (0.7f + 0.3f * glow * master));
-    dl->AddRectFilledMultiColor(p0,
-                                ImVec2(p1.x, p0.y + vignette_band),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0));
-    dl->AddRectFilledMultiColor(ImVec2(p0.x, p1.y - vignette_band),
-                                p1,
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, vignette_a));
-    dl->AddRectFilledMultiColor(p0,
-                                ImVec2(p0.x + vignette_band, p1.y),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, vignette_a));
-    dl->AddRectFilledMultiColor(ImVec2(p1.x - vignette_band, p0.y),
-                                p1,
-                                IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, vignette_a),
-                                IM_COL32(0, 0, 0, 0));
+    // Subtle inner shadow / vignette on dark themes only (black vignette muddies light white
+    // canvases).
+    const float bg_luma =
+        0.2126f * colors.bg_canvas.r + 0.7152f * colors.bg_canvas.g + 0.0722f * colors.bg_canvas.b;
+    if (bg_luma < 0.5f)
+    {
+        const float vignette_band = std::min(24.0f, (p1.y - p0.y) * 0.10f);
+        const int   vignette_a    = static_cast<int>(ui::tokens::CANVAS_VIGNETTE_ALPHA * 255.0f
+                                                * (0.7f + 0.3f * glow * master));
+        dl->AddRectFilledMultiColor(p0,
+                                    ImVec2(p1.x, p0.y + vignette_band),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, 0));
+        dl->AddRectFilledMultiColor(ImVec2(p0.x, p1.y - vignette_band),
+                                    p1,
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, vignette_a));
+        dl->AddRectFilledMultiColor(p0,
+                                    ImVec2(p0.x + vignette_band, p1.y),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, vignette_a));
+        dl->AddRectFilledMultiColor(ImVec2(p1.x - vignette_band, p0.y),
+                                    p1,
+                                    IM_COL32(0, 0, 0, 0),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, vignette_a),
+                                    IM_COL32(0, 0, 0, 0));
+    }
 
     // Top edge catch-light — inset by the corner radius so it hugs the rounded
     // top edge instead of bleeding past the curve.

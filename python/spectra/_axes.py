@@ -669,6 +669,53 @@ class Axes:
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
+    # ── matplotlib-style plot calls (the same ones the easy API and the
+    #    Rust client offer), on this axes ────────────────────────────────
+
+    def _easy_call(self, name: str, *args, **kwargs):
+        if self._is_3d:
+            raise TypeError(f"Axes.{name}() needs a 2D axes (this one is 3D)")
+        from . import _easy
+
+        with _easy._target_axes(self):
+            return getattr(_easy, name)(*args, **kwargs)
+
+    def plot(self, *args, **kwargs):
+        """Line plot with matplotlib arguments, as :func:`spectra.plot`:
+        ``ax.plot(y)``, ``ax.plot(x, y, "r--", label="a")``.  Unlike
+        :meth:`line` it accepts format strings and fits the limits to the data."""
+        return self._easy_call("plot", *args, **kwargs)
+
+    def step(self, *args, where: str = "pre", **kwargs):
+        """Step plot, as :func:`spectra.step`."""
+        return self._easy_call("step", *args, where=where, **kwargs)
+
+    def errorbar(self, x, y, yerr=None, xerr=None, **kwargs):
+        """Data with error bars, as :func:`spectra.errorbar`; returns
+        ``(data_series, bar_series)``."""
+        return self._easy_call("errorbar", x, y, yerr=yerr, xerr=xerr, **kwargs)
+
+    def fill_between(self, x, y1, y2=0.0, **kwargs):
+        """Fill between ``y1`` and ``y2``, as :func:`spectra.fill_between`."""
+        return self._easy_call("fill_between", x, y1, y2, **kwargs)
+
+    def hline(self, y: float, color="gray", label: str = ""):
+        """Horizontal reference line at ``y``."""
+        return self._easy_call("hline", y, color=color, label=label)
+
+    def vline(self, x: float, color="gray", label: str = ""):
+        """Vertical reference line at ``x``."""
+        return self._easy_call("vline", x, color=color, label=label)
+
+    def boxplot(self, datasets, **kwargs):
+        """Box-and-whisker plot of one or more datasets, as :func:`spectra.boxplot`."""
+        return self._easy_call("boxplot", datasets, **kwargs)
+
+    def hist(self, values, bins: int = 30, **kwargs):
+        """Histogram, as :func:`spectra.hist` (:meth:`histogram` is the
+        lower-level call without automatic limits)."""
+        return self._easy_call("hist", values, bins=bins, **kwargs)
+
     def subscribe_topic(self, name: str) -> Series:
         """Plot a live topic (see :class:`spectra.Publisher`): the backend
         feeds a new series in this axes with every sample published on

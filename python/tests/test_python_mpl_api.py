@@ -1003,3 +1003,34 @@ def test_easy_name_aliases():
     assert sp.histogram is sp.hist
     assert sp.box_plot is sp.boxplot
     assert sp.violinplot is sp.violin_plot and sp.violin is sp.violin_plot
+
+
+def test_native_axes_plot_methods_leave_easy_state_alone():
+    """ax.plot / ax.errorbar / ... of a spectra.Axes run the easy-API code on
+    that axes without touching the current figure / axes."""
+    import spectra._easy as easy
+    from spectra._axes import Axes
+
+    class _NativeLike(_FakeAxes):
+        _is_3d = False
+        _easy_call = Axes._easy_call
+        plot = Axes.plot
+        errorbar = Axes.errorbar
+        fill_between = Axes.fill_between
+        hline = Axes.hline
+
+    before = (easy._state._current_fig, easy._state._current_axes)
+    ax = _NativeLike()
+    line = ax.plot([0, 1, 2], [0, 1, 4], "r--", label="sq")
+    assert line.kind == "line" and line.kw["label"] == "sq"
+    data, bars = ax.errorbar([0, 1], [1, 2], yerr=0.5, fmt="o")
+    assert data.kind == "scatter" and bars.kind == "line"
+    ax.hline(0.5)
+    assert len(ax.created) == 4
+    assert (easy._state._current_fig, easy._state._current_axes) == before
+
+    ax._is_3d = True
+    with pytest.raises(TypeError, match="2D axes"):
+        ax.plot([1, 2])
+    for name in ("plot", "step", "errorbar", "fill_between", "hline", "vline", "boxplot", "hist"):
+        assert callable(getattr(Axes, name))

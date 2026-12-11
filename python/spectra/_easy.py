@@ -533,6 +533,25 @@ class _EasyState:
 
 
 _state = _EasyState()
+
+
+class _target_axes:
+    """Run easy-API plot functions on *ax* (an axes of any session): the
+    current figure / axes are untouched and no window is opened.  Used by the
+    plot methods of :class:`spectra.Axes` (``ax.plot``, ``ax.errorbar``, ...)."""
+
+    def __init__(self, ax) -> None:
+        self._ax = ax
+        self._saved = None
+
+    def __enter__(self):
+        self._saved = (_state._current_fig, _state._current_axes)
+        _state._current_fig = None      # _show_if_pending() then does nothing
+        _state._current_axes = self._ax
+        return self._ax
+
+    def __exit__(self, *exc) -> None:
+        _state._current_fig, _state._current_axes = self._saved
 atexit.register(_state.shutdown)
 
 

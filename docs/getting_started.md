@@ -319,6 +319,43 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 `SPECTRA_DISPLAY=inline|window` environment variable sets the mode before the first plot.
 `spectra.notebook` provides an interactive canvas widget instead of static images.
 
+### When windows open, saving files, headless use
+
+- **`spectra.pyplot`** follows matplotlib: plot calls only build the figure. A window opens on
+  `plt.show()`, `plt.draw()`, `plt.pause()` or after `plt.ion()`. A script that only calls
+  `plt.savefig()` opens no window. `plt.show(block=False)` returns at once.
+- **Easy API** (`sp.plot`, `sp.scatter`, ...): the window opens with the first plot call, so a
+  REPL session is live without `show()`; `sp.show()` at the end of a script waits until the
+  windows are closed.
+- **Sessions** (`sp.Session()`, `session.figure()`): nothing opens until `fig.show()`.
+- **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
+  `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`
+  renders offscreen. Without a display and without this setting, `show()` raises an error that
+  says so.
+- **Files**: `savefig("plot.png" | ".svg" | ".pdf")` renders offscreen and returns once the file
+  is written. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
+  for the theme saved in the Spectra settings) or applied a plot style to the figure.
+- A series with a `label=` shows the legend; no `legend()` call is needed.
+
+```python
+import spectra.pyplot as plt
+
+fig, ax = plt.subplots()
+ax.plot([0, 1, 2, 3], [0, 1, 4, 9], label="x²")
+ax.set_xlabel("x")
+fig.savefig("quadratic.png")              # no window is opened
+```
+
+The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
+`savefig`, `errorbar`, `fill_between`, `step`); the older spellings (`histogram`, `box_plot`,
+`violin` / `violin_plot`, `save_png`) remain as aliases. A `spectra.Axes` from a session has the
+same plot calls as the Easy API: `ax.plot(x, y, "r--")`, `ax.step`, `ax.errorbar`,
+`ax.fill_between`, `ax.hline` / `ax.vline`, `ax.boxplot`, `ax.hist`.
+
+In C++ the Easy API (`spectra::plot(...)`, `spectra::show()`) opens windows in `show()`.
+`spectra::use_headless()` or `SPECTRA_HEADLESS=1` runs it without windows, and
+`spectra::savefig("plot.png")` renders the current figure offscreen at once.
+
 ### Live Plots
 
 The shortest way is `sp.live`: the callback runs on a background thread at `fps`, and a

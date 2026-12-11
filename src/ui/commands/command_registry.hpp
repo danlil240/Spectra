@@ -113,10 +113,12 @@ class CommandRegistry
     std::vector<const Command*> recent_commands(size_t max_count = 10) const;
     void                        clear_recent();
 
-   private:
-    // Fuzzy match score: higher = better. Returns 0 if no match.
+    // Match score of one text: higher = better, 0 = no match (see the .cpp
+    // for the scale).  Queries of 3+ characters need a substring or
+    // every-word match; shorter ones also match scattered letters.
     static int fuzzy_score(const std::string& query, const std::string& text);
 
+   private:
     mutable std::mutex                       mutex_;
     std::unordered_map<std::string, Command> commands_;
     std::vector<std::string>                 recent_ids_;   // Most recent first

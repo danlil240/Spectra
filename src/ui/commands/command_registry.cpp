@@ -1,6 +1,7 @@
 #include "command_registry.hpp"
 
 #include <algorithm>
+#include <string_view>
 #include <cctype>
 
 #include "ui/native_dialog_policy.hpp"
@@ -94,6 +95,75 @@ bool CommandRegistry::execute(const std::string& id)
 
 // ─── Search ──────────────────────────────────────────────────────────────────
 
+namespace
+{
+
+std::string lower_copy(std::string_view in)
+{
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in)
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// Label without a trailing "..." / U+2026, so "export" equals "Export...".
+std::string_view strip_ellipsis(std::string_view t)
+{
+    while (!t.empty() && (t.back() == '.' || t.back() == ' '))
+        t.remove_suffix(1);
+    if (t.size() >= 3 && t.substr(t.size() - 3) == "\xE2\x80\xA6")
+        t.remove_suffix(3);
+    while (!t.empty() && t.back() == ' ')
+        t.remove_suffix(1);
+    return t;
+}
+
+bool is_word_char(char c)
+{
+    return std::isalnum(static_cast<unsigned char>(c)) != 0;
+}
+
+// Position of @p term in @p text: 2 = starts a word, 1 = inside a word, 0 = absent.
+int term_match(std::string_view text, std::string_view term)
+{
+    int best = 0;
+    for (size_t pos = text.find(term); pos != std::string_view::npos;
+         pos        = text.find(term, pos + 1))
+    {
+        if (pos == 0 || !is_word_char(text[pos - 1]))
+            return 2;
+        best = 1;
+    }
+    return best;
+}
+
+// Words people type for a command that is labelled differently.
+struct Synonym
+{
+    std::string_view typed;
+    std::string_view label_word;
+};
+constexpr Synonym k_synonyms[] = {
+    {"font", "ui scale"},
+    {"text size", "ui scale"},
+    {"zoom ui", "ui scale"},
+    {"dpi", "ui scale"},
+    {"colour", "color"},
+    {"color", "colour"},
+    {"preferences", "settings"},
+    {"options", "settings"},
+    {"logarithmic", "log"},
+    {"dark mode", "theme"},
+    {"light mode", "theme"},
+    {"screenshot", "export"},
+    {"save image", "export"},
+    {"quit", "exit"},
+    {"exit", "quit"},
+};
+
+}   // namespace
+
 int CommandRegistry::fuzzy_score(const std::string& query, const std::string& text)
 {
     if (query.empty())
@@ -101,22 +171,16 @@ int CommandRegistry::fuzzy_score(const std::string& query, const std::string& te
     if (text.empty())
         return 0;
 
-    // Case-insensitive fuzzy matching
-    // Scoring:
-    //   - Exact substring match: high score
-    //   - Prefix match: higher score
-    //   - Character-by-character fuzzy: lower score
-    //   - Consecutive matches: bonus
-    //   - Word boundary matches: bonus
-
-    std::string q_lower;
-    std::string t_lower;
-    q_lower.reserve(query.size());
-    t_lower.reserve(text.size());
-    for (char c : query)
-        q_lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (char c : text)
-        t_lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // Case-insensitive.  Best first:
+    //   200  the whole label ("export" == "Export...")
+    //   150  label prefix
+    //   125  substring at a word start
+    //   100  substring inside a word
+    //   60+  every word of the query occurs (any order)
+    // Queries of one or two characters also match scattered letters ("rv" ->
+    // "Reset View"); longer ones do not, they produced unrelated results.
+    const std::string q_lower = lower_copy(query);
+    const std::string t_lower = lower_copy(text);
 
     // Exact substring match
     auto pos = t_lower.find(q_lower);
@@ -125,9 +189,39 @@ int CommandRegistry::fuzzy_score(const std::string& query, const std::string& te
         int score = 100;
         if (pos == 0)
             score += 50;   // Prefix bonus
-        if (q_lower.size() == t_lower.size())
-            score += 25;   // Exact match bonus
+        else if (term_match(t_lower, q_lower) == 2)
+            score += 25;   // Word-start bonus
+        if (q_lower.size() == strip_ellipsis(t_lower).size())
+            score += 50;   // Exact match bonus
         return score;
+    }
+
+    if (q_lower.size() >= 3)
+    {
+        // Every whitespace-separated term must occur.
+        int    terms      = 0;
+        int    word_start = 0;
+        size_t i          = 0;
+        while (i < q_lower.size())
+        {
+            while (i < q_lower.size() && std::isspace(static_cast<unsigned char>(q_lower[i])))
+                ++i;
+            size_t j = i;
+            while (j < q_lower.size() && !std::isspace(static_cast<unsigned char>(q_lower[j])))
+                ++j;
+            if (j > i)
+            {
+                const int m = term_match(t_lower, std::string_view(q_lower).substr(i, j - i));
+                if (m == 0)
+                    return 0;
+                ++terms;
+                word_start += m == 2 ? 1 : 0;
+            }
+            i = j;
+        }
+        if (terms < 2)
+            return 0;
+        return 60 + (word_start == terms ? 20 : 0);
     }
 
     // Fuzzy character matching
@@ -185,27 +279,45 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
     std::vector<CommandSearchResult> results;
     results.reserve(commands_.size());
 
+    // The query with a synonym swapped in ("font" -> "ui scale"), if any.
+    std::string       alt_query;
+    const std::string q_lower = lower_copy(query);
+    for (const Synonym& syn : k_synonyms)
+    {
+        const size_t at = q_lower.find(syn.typed);
+        if (at == std::string::npos || (at > 0 && is_word_char(q_lower[at - 1])))
+            continue;
+        alt_query = q_lower;
+        alt_query.replace(at, syn.typed.size(), syn.label_word);
+        break;
+    }
+
     for (const auto& [id, cmd] : commands_)
     {
-        // Score against label, id, and category
+        // Score against label, id, and category.  The label is what the user
+        // reads, so an id or category hit never outranks an equal label hit.
         int label_score = fuzzy_score(query, cmd.label);
-        int id_score    = fuzzy_score(query, cmd.id);
+        int id_score    = fuzzy_score(query, cmd.id) * 2 / 3;
         int cat_score   = fuzzy_score(query, cmd.category) / 2;   // Category match worth less
+        int syn_score   = alt_query.empty() ? 0 : fuzzy_score(alt_query, cmd.label) / 2;
 
-        int best = std::max({label_score, id_score, cat_score});
+        int best = std::max({label_score, id_score, cat_score, syn_score});
         if (best > 0)
         {
             results.push_back({&cmd, best, {}});
         }
     }
 
-    // Sort by score descending, then by category+label for stability
+    // Sort by score descending, then shorter labels (closer to the query),
+    // then by category+label for stability
     std::sort(results.begin(),
               results.end(),
               [](const CommandSearchResult& a, const CommandSearchResult& b)
               {
                   if (a.score != b.score)
                       return a.score > b.score;
+                  if (a.command->label.size() != b.command->label.size())
+                      return a.command->label.size() < b.command->label.size();
                   if (a.command->category != b.command->category)
                       return a.command->category < b.command->category;
                   return a.command->label < b.command->label;

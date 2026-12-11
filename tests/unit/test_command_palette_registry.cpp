@@ -529,3 +529,57 @@ TEST(CommandRegistry, RegisterFullStruct)
     EXPECT_EQ(found->shortcut, "Ctrl+F");
     EXPECT_EQ(found->icon, 42);
 }
+
+// ─── Ranking (QA 2026-12) ────────────────────────────────────────────────────
+
+TEST(CommandRegistry, ExactLabelRanksFirstIgnoringEllipsis)
+{
+    CommandRegistry reg;
+    reg.register_command("file.export_png", "Export PNG", []() {});
+    reg.register_command("file.export_dialog", "Export...", []() {});
+    reg.register_command("data.export_html_table", "Export Data as HTML Table", []() {});
+    reg.register_command("file.open", "Open...", []() {});
+    reg.register_command("file.open_recent", "Open Recent", []() {});
+    reg.register_command("panel.open_settings", "Open Settings", []() {});
+
+    auto results = reg.search("export");
+    ASSERT_GE(results.size(), 3u);
+    EXPECT_EQ(results[0].command->id, "file.export_dialog");
+    results = reg.search("open");
+    ASSERT_GE(results.size(), 3u);
+    EXPECT_EQ(results[0].command->id, "file.open");
+}
+
+TEST(CommandRegistry, LongQueriesNeedSubstringOrWordMatch)
+{
+    // Scattered letters ("l-i-n-e" in "Toggle Inspector Panel") are no match.
+    EXPECT_EQ(CommandRegistry::fuzzy_score("line", "Toggle Inspector Panel"), 0);
+    EXPECT_EQ(CommandRegistry::fuzzy_score("grd", "Toggle Grid"), 0);
+    EXPECT_GT(CommandRegistry::fuzzy_score("grid", "Toggle Grid"), 0);
+    // Words in any order.
+    EXPECT_GT(CommandRegistry::fuzzy_score("grid toggle", "Toggle Grid"), 0);
+    EXPECT_EQ(CommandRegistry::fuzzy_score("grid legend", "Toggle Grid"), 0);
+    // Prefix > word start > inside a word.
+    EXPECT_GT(CommandRegistry::fuzzy_score("tog", "Toggle Grid"),
+              CommandRegistry::fuzzy_score("gri", "Toggle Grid"));
+    EXPECT_GT(CommandRegistry::fuzzy_score("gri", "Toggle Grid"),
+              CommandRegistry::fuzzy_score("ggl", "Toggle Grid"));
+    // Two-letter queries stay fuzzy.
+    EXPECT_GT(CommandRegistry::fuzzy_score("tg", "Toggle Grid"), 0);
+}
+
+TEST(CommandRegistry, LabelHitOutranksIdHitAndSynonymsFindUiScale)
+{
+    CommandRegistry reg;
+    reg.register_command("view.ui_scale_increase", "Increase UI Scale", []() {});
+    reg.register_command("view.reset", "Reset View", []() {});
+    reg.register_command("reset.something", "Clear Markers", []() {});
+
+    auto results = reg.search("reset");
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].command->id, "view.reset");
+
+    results = reg.search("font");
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].command->id, "view.ui_scale_increase");
+}

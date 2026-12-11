@@ -101,7 +101,7 @@ class CommandPalette
     // Layout constants
     static constexpr float PALETTE_WIDTH          = 560.0f;
     static constexpr float PALETTE_MAX_HEIGHT     = 420.0f;
-    static constexpr float RESULT_ITEM_HEIGHT     = 36.0f;
+    static constexpr float RESULT_ITEM_HEIGHT     = 30.0f;
     static constexpr float CATEGORY_HEADER_HEIGHT = 34.0f;
     static constexpr float INPUT_HEIGHT           = 44.0f;
     static constexpr float ANIM_SPEED             = 12.0f;   // Lerp speed for open/close

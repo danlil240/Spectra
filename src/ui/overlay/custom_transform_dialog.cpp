@@ -27,9 +27,16 @@ namespace
 {
 
 // Every line and scatter series of the figure, in order: the formula's s0, s1, ...
-std::vector<ExpressionSeriesData> formula_series(const Figure* figure)
+// x is as stored (with its offset), y is logical (Series::y_offset() added).
+struct FormulaSeries
 {
-    std::vector<ExpressionSeriesData> out;
+    std::vector<ExpressionSeriesData> refs;
+    std::vector<std::vector<float>>   y_storage;   // shifted y; refs point into it
+};
+
+std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
+{
+    auto out = std::make_shared<FormulaSeries>();
     if (!figure)
         return out;
     for (auto& ax : figure->axes())
@@ -45,10 +52,30 @@ std::vector<ExpressionSeriesData> formula_series(const Figure* figure)
                 data = {l->x_data(), l->y_data()};
             else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
                 data = {s->x_data(), s->y_data()};
-            out.push_back(data);
+            data.x_offset    = sp->x_offset();
+            const double yo = sp->y_offset();
+            if (yo != 0.0)
+            {
+                auto& buf = out->y_storage.emplace_back(data.y.size());
+                for (size_t k = 0; k < data.y.size(); ++k)
+                    buf[k] = static_cast<float>(yo + static_cast<double>(data.y[k]));
+                data.y = buf;
+            }
+            out->refs.push_back(data);
         }
     }
     return out;
+}
+
+// The x offset of the figure series whose x is `x` (0 when none is).
+double formula_target_offset(const FormulaSeries& series, std::span<const float> x)
+{
+    for (const auto& ref : series.refs)
+    {
+        if (ref.x.data() == x.data() && ref.x.size() == x.size())
+            return ref.x_offset;
+    }
+    return 0.0;
 }
 
 CompileResult compile_formula(ExpressionEngine& engine, const std::string& formula)
@@ -676,65 +703,11 @@ void CustomTransformDialog::draw_preview()
         return;
     }
 
-    // Build evaluation context with consistent offsets across x, y, and sN_x/sN_y
-    const size_t                      n = std::min(x_data.size(), y_data.size());
-    std::vector<std::vector<float>>   shifted_x_storage;
-    std::vector<std::vector<float>>   shifted_y_storage;
-    std::vector<ExpressionSeriesData> shifted_refs;
-
-    if (figure_ && !figure_->axes().empty())
-    {
-        for (auto& ax : figure_->axes())
-        {
-            if (!ax)
-                continue;
-            for (auto& sp : ax->series())
-            {
-                if (!sp)
-                    continue;
-                std::span<const float> rx;
-                std::span<const float> ry;
-                if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-                {
-                    rx = l->x_data();
-                    ry = l->y_data();
-                }
-                else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
-                {
-                    rx = s->x_data();
-                    ry = s->y_data();
-                }
-                const double         sxo = sp->x_offset();
-                const double         syo = sp->y_offset();
-                ExpressionSeriesData ref;
-                if (sxo != 0.0)
-                {
-                    auto& buf = shifted_x_storage.emplace_back(rx.size());
-                    for (size_t k = 0; k < rx.size(); ++k)
-                        buf[k] = static_cast<float>(sxo + static_cast<double>(rx[k]));
-                    ref.x = buf;
-                }
-                else
-                {
-                    ref.x = rx;
-                }
-                if (syo != 0.0)
-                {
-                    auto& buf = shifted_y_storage.emplace_back(ry.size());
-                    for (size_t k = 0; k < ry.size(); ++k)
-                        buf[k] = static_cast<float>(syo + static_cast<double>(ry[k]));
-                    ref.y = buf;
-                }
-                else
-                {
-                    ref.y = ry;
-                }
-                shifted_refs.push_back(ref);
-            }
-        }
-    }
-
-    ExpressionPoints points(engine, std::move(shifted_refs));
+    // The figure's series are matched to this one by time, as in apply().
+    const size_t     n      = std::min(x_data.size(), y_data.size());
+    const auto       series = formula_series(figure_);
+    ExpressionPoints points(engine, series->refs);
+    points.set_target(x_data, x_off);
 
     // Show preview table
     if (ImGui::BeginTable("##preview_table", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg))
@@ -977,7 +950,8 @@ void CustomTransformDialog::validate_formula()
 
     // A name the formula cannot be given (a typo, a column name) would be NaN
     // at every point: refuse it and say which names exist.
-    const ExpressionPoints points(engine, formula_series(figure_));
+    const auto             series = formula_series(figure_);
+    const ExpressionPoints points(engine, series->refs);
     validation_error_ = points.unknown_names_error();
     formula_valid_    = validation_error_.empty();
     if (formula_valid_)
@@ -1098,18 +1072,21 @@ bool CustomTransformDialog::apply()
     // Every series is a variable of the formula.  The spans stay valid while
     // the outputs are computed: apply_series_transform() computes all of
     // them before it changes any series.
-    if (!ExpressionPoints(*engine, formula_series(figure_)).unknown_names().empty())
+    const auto series = formula_series(figure_);
+    if (!ExpressionPoints(*engine, series->refs).unknown_names().empty())
         return false;   // the series changed since validate_formula()
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;
-    spec.fn = [engine, refs = formula_series(figure_), to_x](std::span<const float> x_data,
-                                                             std::span<const float> y_data,
-                                                             std::vector<float>&    result_x,
-                                                             std::vector<float>&    result_y)
+    spec.fn = [engine, series, to_x](std::span<const float> x_data,
+                                     std::span<const float> y_data,
+                                     std::vector<float>&    result_x,
+                                     std::vector<float>&    result_y)
     {
         const size_t n = std::min(x_data.size(), y_data.size());
-        // A new binding per series: deriv / integ / lowpass start over.
-        ExpressionPoints points(*engine, refs);
+        // A new binding per series: deriv / integ / lowpass start over.  The
+        // other series are matched to this one by time.
+        ExpressionPoints points(*engine, series->refs);
+        points.set_target(x_data, formula_target_offset(*series, x_data));
         result_x.resize(n);
         result_y.resize(n);
         for (size_t i = 0; i < n; ++i)

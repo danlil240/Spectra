@@ -447,6 +447,68 @@ TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
     EXPECT_TRUE(dlg.validation_error().empty());
 }
 
+// S5-17: series recorded at different rates are combined by time.
+TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
+{
+    // a = 1 + t at 4 samples per second over 0..2 s, b = t at 1 sample per second.
+    std::vector<float> at, ay, bt, by;
+    for (int k = 0; k <= 8; ++k)
+    {
+        at.push_back(0.25f * static_cast<float>(k));
+        ay.push_back(1.0f + 0.25f * static_cast<float>(k));
+    }
+    for (int k = 0; k <= 2; ++k)
+    {
+        bt.push_back(static_cast<float>(k));
+        by.push_back(static_cast<float>(k));
+    }
+    {
+        Figure fig;
+        Axes&  ax = fig.subplot(1, 1, 1);
+        add_line(ax, "a", at, ay);
+        add_line(ax, "b", bt, by);
+        ui::CustomTransformDialog dlg;
+        dlg.open(&fig);
+        dlg.set_formula("s0_y - s1_y");
+        ASSERT_TRUE(dlg.formula_valid());
+        ASSERT_TRUE(dlg.apply());   // a copy next to a and one next to b
+        ASSERT_EQ(ax.series().size(), 4u);
+        for (const auto& sp : ax.series())
+        {
+            if (sp->label().find(kDot) == std::string::npos)
+                continue;
+            const auto* out = dynamic_cast<const LineSeries*>(sp.get());
+            ASSERT_NE(out, nullptr);
+            ASSERT_FALSE(out->y_data().empty());
+            for (size_t i = 0; i < out->y_data().size(); ++i)
+                EXPECT_NEAR(out->y_data()[i], 1.0f, 1e-6f) << sp->label() << " point " << i;
+        }
+    }
+
+    // An x offset is part of the time: b shifted by +1 s covers 1..3 s, so on
+    // a's points it is (t - 1) and only defined from t = 1 s.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    auto&  a  = add_line(ax, "a", at, ay);
+    add_line(ax, "b", bt, by).x_offset(1.0);
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    ui::SelectionContext sel;
+    sel.select_series(&fig, &ax, 0, &a, 0);
+    dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
+    dlg.set_formula("s0_y - s1_y");
+    ASSERT_TRUE(dlg.formula_valid());
+    ASSERT_TRUE(dlg.apply());
+    ASSERT_EQ(ax.series().size(), 3u);
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[1].get());
+    ASSERT_NE(out, nullptr);
+    ASSERT_EQ(out->y_data().size(), 9u);
+    for (size_t i = 0; i < 4; ++i)
+        EXPECT_TRUE(std::isnan(out->y_data()[i])) << i;
+    for (size_t i = 4; i < 9; ++i)
+        EXPECT_NEAR(out->y_data()[i], 2.0f, 1e-6f) << i;
+}
+
 TEST(SeriesTransformDialog, PreselectAxesWhenNoSelection)
 {
     TwoPlots                  p;

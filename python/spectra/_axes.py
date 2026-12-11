@@ -672,7 +672,10 @@ class Axes:
     def subscribe_topic(self, name: str) -> Series:
         """Plot a live topic (see :class:`spectra.Publisher`): the backend
         feeds a new series in this axes with every sample published on
-        *name*.  Returns that series (style it like any other)."""
+        *name*.  Returns that series (style it like any other).  The topic
+        must already be declared by a publisher (``BackendError`` otherwise)."""
+        from ._series import Series
+
         payload = codec.encode_req_subscribe_topic(str(name), self._figure_id, self._index)
         reply = self._session._request(P.REQ_SUBSCRIBE_TOPIC, payload)
         index = codec.decode_resp_subscribe_topic(reply["payload"])["series_index"]

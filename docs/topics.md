@@ -99,7 +99,8 @@ pub.publish([t0, t1], [a0, a1])    # batched: one sequence per component
 
 `kind` is `"2d"` (x, y — the default) or `"3d"` (x, y, z).
 
-To plot a topic from a script instead of dragging it from the Topics panel:
+To plot a topic from a script instead of dragging it from the Topics panel
+(a publisher must have declared the topic already):
 
 ```python
 fig = sp.figure()

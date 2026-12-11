@@ -1336,11 +1336,15 @@ TEST(SvgExport, ExportOptionsCarryThePerExportTheme)
     ASSERT_TRUE(fig.save_png((dir / "themed.png").string(), {.width = 64, .theme = "dark"}));
     EXPECT_EQ(fig.export_req_.png_theme, "dark");
     EXPECT_EQ(fig.export_req_.png_width, 64u);
-    // The original signatures keep working and use the app theme.
+    // The original signatures keep working and use the app theme.  A further
+    // request for another file queues behind the pending one.
     ASSERT_TRUE(fig.save_png((dir / "plain.png").string(), 32, 32));
-    EXPECT_TRUE(fig.export_req_.png_theme.empty());
+    ASSERT_EQ(fig.queued_exports_.size(), 1u);
+    EXPECT_TRUE(fig.queued_exports_[0].png_theme.empty());
+    EXPECT_EQ(fig.export_req_.png_theme, "dark");
     ASSERT_TRUE(fig.save_svg((dir / "plain.svg").string()));
-    EXPECT_TRUE(fig.export_req_.svg_theme.empty());
+    ASSERT_EQ(fig.queued_exports_.size(), 2u);
+    EXPECT_TRUE(fig.queued_exports_[1].svg_theme.empty());
 }
 
 // write_svg()/to_string() without an SvgStyle must still honour the figure's

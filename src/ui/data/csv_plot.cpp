@@ -62,6 +62,45 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
     return unit;
 }
 
+// "name (logA)": a column name with the stem of the file it comes from.
+std::string label_with_file(const std::string& name, std::string_view file_name)
+{
+    std::string_view stem = file_name;
+    const size_t     dot  = stem.find_last_of('.');
+    if (dot != std::string_view::npos && dot > 0)
+        stem = stem.substr(0, dot);
+    return name + " (" + std::string(stem) + ")";
+}
+
+// Two files with a column of the same name on one axes: both series are
+// named by their file ("alt (logA)", "alt (logB)"), else the legend shows
+// "alt" twice.  A series of another file is renamed only while it still
+// carries its column name.
+void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& file_name)
+{
+    const std::string name    = line.label();
+    bool              clashes = false;
+    for (const auto& s : ax.series())
+    {
+        if (!s || s.get() == &line)
+            continue;
+        const auto binding = parse_data_binding(s->data_binding());
+        const bool csv     = binding && binding->scheme == BindingScheme::Csv;
+        if (csv && binding->source == file_name)
+            continue;   // the same column of the same file again
+        // A third file's "alt" clashes with "alt (logA)" too.
+        const bool named_by_file = csv && binding->field == name
+                                   && s->label() == label_with_file(name, binding->source);
+        if (s->label() != name && !named_by_file)
+            continue;
+        clashes = true;
+        if (csv && binding->field == name)
+            s->label(label_with_file(name, binding->source));
+    }
+    if (clashes)
+        line.label(label_with_file(name, file_name));
+}
+
 }   // namespace
 
 // A column against itself is not useful: it is plotted against the row number,
@@ -220,6 +259,7 @@ LineSeries* plot_csv_column(Axes&              ax,
     // elsewhere still matches.  The Data sidebar finds the column's series by
     // it too, also for columns plotted against the row number.
     line.set_data_binding(csv_column_binding(data, file_name, x_col, y_col));
+    name_by_file_on_clash(ax, line, file_name);
     if (!use_index)
     {
         line.x_offset(data.offset(x_idx));

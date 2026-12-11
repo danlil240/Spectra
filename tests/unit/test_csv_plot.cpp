@@ -514,3 +514,43 @@ TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
     ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 2), nullptr);
     EXPECT_GE(ax.y_limits().max, 30.0);
 }
+
+// QA S1-36 / S5-19: the same column name from two files was shown as "alt"
+// twice in the legend, with nothing to tell which file each came from.
+TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
+{
+    const auto a = parse("t,alt,speed\n0,1,5\n1,2,6\n");
+    const auto b = parse("t,alt\n0,3\n1,4\n");
+    const auto c = parse("t,alt\n0,7\n1,8\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    LineSeries* a_alt   = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 1);
+    LineSeries* a_speed = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 2);
+    ASSERT_NE(a_alt, nullptr);
+    EXPECT_EQ(a_alt->label(), "alt") << "no clash yet";
+
+    LineSeries* b_alt = plot_csv_column(ax, *b, "logB_50hz.csv", 0, 1);
+    ASSERT_NE(b_alt, nullptr);
+    EXPECT_EQ(a_alt->label(), "alt (logA_200hz)");
+    EXPECT_EQ(b_alt->label(), "alt (logB_50hz)");
+    EXPECT_EQ(a_speed->label(), "speed");
+
+    LineSeries* c_alt = plot_csv_column(ax, *c, "logC.csv", 0, 1);
+    ASSERT_NE(c_alt, nullptr);
+    EXPECT_EQ(c_alt->label(), "alt (logC)");
+
+    // A name the user gave is kept; the new series is still named by file.
+    Figure fig2;
+    Axes&  ax2 = fig2.subplot(1, 1, 1);
+    plot_csv_column(ax2, *a, "logA_200hz.csv", 0, 1)->label("altitude");
+    LineSeries* other = plot_csv_column(ax2, *b, "logB_50hz.csv", 0, 1);
+    EXPECT_EQ(ax2.series()[0]->label(), "altitude");
+    EXPECT_EQ(other->label(), "alt");
+
+    // On separate axes nothing clashes.
+    Figure fig3;
+    Axes&  top    = fig3.subplot(2, 1, 1);
+    Axes&  bottom = fig3.subplot(2, 1, 2);
+    EXPECT_EQ(plot_csv_column(top, *a, "logA_200hz.csv", 0, 1)->label(), "alt");
+    EXPECT_EQ(plot_csv_column(bottom, *b, "logB_50hz.csv", 0, 1)->label(), "alt");
+}

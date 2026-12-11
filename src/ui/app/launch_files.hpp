@@ -55,7 +55,7 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types);
 // which opens the good ones and says in a toast why a missing or unsupported
 // one cannot be), and each such bad path also gets a warning line for stderr
 // ("file not found: P", "unsupported file type: P (...)").  One bad path never
-// stops the others from opening.
+// stops the others from opening.  A path named twice opens once.
 struct LaunchFileRouting
 {
     std::vector<std::string> open;       // all paths, in order

@@ -256,6 +256,16 @@ TEST(LaunchFiles, BadPathsAreReportedButDoNotStopTheOthers)
     // A folder a plugin opens is fine.
     EXPECT_TRUE(route_launch_files({folder}, native_file_types({ros_manifest(true)}))
                     .warnings.empty());
+
+    // QA S1-36: "spectra a.csv a.csv" opened two Column Pickers and plotted
+    // every column twice under the same names.  A path named twice opens once.
+    const std::string again = (std::filesystem::path(good).parent_path() / "."
+                               / std::filesystem::path(good).filename())
+                                  .string();
+    const auto twice = route_launch_files({good, docx, again, good}, native_file_types({}));
+    ASSERT_EQ(twice.open.size(), 2u);
+    EXPECT_EQ(twice.open[0], good);
+    EXPECT_EQ(twice.open[1], docx);
 }
 
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)

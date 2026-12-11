@@ -80,10 +80,20 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
 LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
                                      const NativeFileTypes&          types)
 {
-    LaunchFileRouting out;
+    LaunchFileRouting                  out;
+    std::vector<std::filesystem::path> seen;
     for (const std::string& f : files)
     {
         std::error_code ec;
+        // The same file named twice ("spectra a.csv a.csv", or ./a.csv and
+        // a.csv) opens once: a second Column Picker would plot every column
+        // again under the same names.
+        std::filesystem::path key = std::filesystem::weakly_canonical(f, ec);
+        if (ec)
+            key = std::filesystem::path(f).lexically_normal();
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+            continue;
+        seen.push_back(std::move(key));
         if (!std::filesystem::exists(f, ec))
             out.warnings.push_back("file not found: " + f);
         else if (!accept_launch_path(f, types))

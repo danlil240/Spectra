@@ -74,14 +74,20 @@ TEST(LaunchArgs, HelpAndVersion)
     EXPECT_NE(launch_usage().find("[FILE...]"), std::string::npos);
 }
 
-TEST(LaunchArgs, UnknownOptionsWarnInsteadOfBeingDropped)
+TEST(LaunchArgs, UnknownOptionsAreRejectedAsErrors)
 {
     const LaunchArgs a = parse({"--bogus", "data.csv", "-x"});
-    ASSERT_EQ(a.warnings.size(), 2u);
-    EXPECT_NE(a.warnings[0].find("--bogus"), std::string::npos);
-    EXPECT_NE(a.warnings[1].find("-x"), std::string::npos);
-    ASSERT_EQ(a.files.size(), 1u);
-    EXPECT_EQ(a.files[0], "data.csv");
+    EXPECT_FALSE(a.error.empty());
+    EXPECT_NE(a.error.find("--bogus"), std::string::npos);
+}
+
+TEST(LaunchArgs, HelpDocumentsMcpEnvironmentVariables)
+{
+    const std::string help = launch_usage();
+    EXPECT_NE(help.find("SPECTRA_AUTOMATION=1"), std::string::npos);
+    EXPECT_NE(help.find("SPECTRA_MCP_PORT"), std::string::npos);
+    EXPECT_NE(help.find("SPECTRA_MCP_TOKEN"), std::string::npos);
+    EXPECT_NE(help.find("SPECTRA_AUTO_SOCKET"), std::string::npos);
 }
 
 TEST(LaunchArgs, KnownDialogFlagIsAccepted)

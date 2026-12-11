@@ -212,9 +212,15 @@ pub(crate) fn find_backend_binary() -> Option<PathBuf> {
 }
 
 fn install_hint() -> &'static str {
-    "Install Spectra (a release package, Homebrew/Scoop, or `pip install spectra-plot`, which \
-     bundles the backend), put spectra-backend on PATH, or set SPECTRA_BACKEND_PATH to the \
-     executable."
+    if cfg!(windows) {
+        "The spectra-backend Unix-socket daemon is currently supported on Linux and macOS \
+         (including WSL2 on Windows). On native Windows, run inside WSL2 or set \
+         SPECTRA_BACKEND_PATH when a compatible backend is available."
+    } else {
+        "Install Spectra (a release package, Homebrew, or `pip install spectra-plot`, which \
+         bundles the backend), put spectra-backend on PATH, or set SPECTRA_BACKEND_PATH to the \
+         executable."
+    }
 }
 
 fn read_tail(path: &Path, max: u64) -> String {
@@ -297,7 +303,19 @@ pub(crate) fn ensure_backend_excluding(
         if let Some(dir) = Path::new(&socket_path).parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let _ = fs::remove_file(&socket_path);
+        // Refuse to unlink a regular file, symlink, or directory at SPECTRA_SOCKET.
+        if let Ok(meta) = fs::symlink_metadata(&socket_path) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt;
+                if !meta.file_type().is_socket() {
+                    return Err(Error::invalid(format!(
+                        "refusing to overwrite non-socket path '{socket_path}'; check SPECTRA_SOCKET"
+                    )));
+                }
+            }
+            let _ = fs::remove_file(&socket_path);
+        }
     }
 
     let (log_path, owns_log) = match env::var_os("SPECTRA_DEBUG_LOG") {
@@ -406,5 +424,20 @@ mod tests {
     #[test]
     fn dead_socket_is_not_connectable() {
         assert!(!can_connect("/nonexistent/spectra-1.sock"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_overwrite_regular_file_at_socket_path() {
+        let path = env::temp_dir().join(format!("spectra-rust-dx10-{}.txt", std::process::id()));
+        fs::write(&path, b"keep me").expect("write temp file");
+        let res = ensure_backend(path.to_str().unwrap(), Duration::from_millis(100));
+        // Even if spectra-backend is absent, if found it must fail with Invalid and never delete the file.
+        assert!(res.is_err());
+        assert_eq!(
+            fs::read(&path).expect("file must remain intact"),
+            b"keep me"
+        );
+        let _ = fs::remove_file(&path);
     }
 }

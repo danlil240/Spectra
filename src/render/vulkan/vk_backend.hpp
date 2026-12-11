@@ -40,6 +40,9 @@ class VulkanBackend : public Backend
     // and VkSurface creation. Passing nullptr clears the current host.
     void set_surface_host(const platform::SurfaceHost* host) { surface_host_ = host; }
     const platform::SurfaceHost* surface_host() const { return surface_host_; }
+    // Adopt an externally owned VkInstance before init(). The backend will not
+    // destroy an external instance on shutdown().
+    void set_external_instance(VkInstance instance) { external_instance_ = instance; }
     bool query_framebuffer_size(void* native_window, uint32_t& width, uint32_t& height) const;
     bool query_window_framebuffer_size(const WindowContext& wctx,
                                        uint32_t&            width,
@@ -451,6 +454,8 @@ class VulkanBackend : public Backend
 
     // Current frame state
     VkPipelineLayout current_pipeline_layout_ = VK_NULL_HANDLE;
+    VkInstance       external_instance_       = VK_NULL_HANDLE;
+    bool             owns_instance_           = true;
 };
 
 }   // namespace spectra

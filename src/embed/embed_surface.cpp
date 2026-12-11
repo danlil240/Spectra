@@ -755,13 +755,24 @@ void EmbedSurface::inject_key(int key, int action, int mods)
     if (!impl_ || !impl_->initialized)
         return;
     impl_->make_theme_current();
+#ifdef SPECTRA_USE_IMGUI
+    if (impl_->imgui_ui)
+        impl_->imgui_ui->add_headless_key_event(key, action != 0, mods);
+#endif
     impl_->input.on_key(key, action, mods);
 }
 
-void EmbedSurface::inject_char(unsigned int /*codepoint*/)
+void EmbedSurface::inject_char(unsigned int codepoint)
 {
-    // Currently no text input handling in plot interaction.
-    // Reserved for future use (e.g., axis label editing).
+    if (!impl_ || !impl_->initialized)
+        return;
+#ifdef SPECTRA_USE_IMGUI
+    impl_->make_theme_current();
+    if (impl_->imgui_ui)
+        impl_->imgui_ui->add_headless_char(codepoint);
+#else
+    (void)codepoint;
+#endif
 }
 
 void EmbedSurface::update(float dt)

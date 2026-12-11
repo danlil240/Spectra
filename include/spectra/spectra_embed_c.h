@@ -166,6 +166,10 @@ extern "C"
     /* Returns 1 if the surface is valid, 0 otherwise. */
     int spectra_embed_is_valid(const SpectraEmbed* s);
 
+    /* Last error message recorded on the calling thread (empty string if none). */
+    const char* spectra_last_error(void);
+    void        spectra_clear_last_error(void);
+
     /* ── Figure management ─────────────────────────────────────────────────── */
 
     /* Create a new figure. Returns NULL on failure. */
@@ -328,6 +332,7 @@ extern "C"
                                     float         y);
     void spectra_embed_scroll(SpectraEmbed* s, float dx, float dy, float cx, float cy);
     void spectra_embed_key(SpectraEmbed* s, int key, int action, int mods);
+    void spectra_embed_char(SpectraEmbed* s, unsigned int codepoint);
 
     /* Advance animations by dt seconds. */
     void spectra_embed_update(SpectraEmbed* s, float dt);
@@ -435,9 +440,11 @@ extern "C"
     void spectra_axes_set_ylabel(SpectraAxes* ax, const char* label);
     void spectra_axes_set_title(SpectraAxes* ax, const char* title);
 
-    /* Set axis limits (manual zoom). */
+    /* Set/get axis limits (manual zoom). Getters return 1 on success, 0 on failure. */
     void spectra_axes_set_xlim(SpectraAxes* ax, float min, float max);
     void spectra_axes_set_ylim(SpectraAxes* ax, float min, float max);
+    int  spectra_axes_get_xlim(const SpectraAxes* ax, double* out_min, double* out_max);
+    int  spectra_axes_get_ylim(const SpectraAxes* ax, double* out_min, double* out_max);
 
     /* Enable/disable grid. */
     void spectra_axes_set_grid(SpectraAxes* ax, int enabled);

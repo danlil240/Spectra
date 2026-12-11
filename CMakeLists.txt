@@ -787,11 +787,15 @@ if(SPECTRA_USE_QT)
         src/adapters/qt/qt_surface_host.cpp
         src/adapters/qt/qt_theme.cpp
     )
+    add_library(Spectra::qt_adapter ALIAS spectra_qt_adapter)
     target_link_libraries(spectra_qt_adapter PUBLIC spectra Qt6::Gui)
     target_compile_features(spectra_qt_adapter PRIVATE cxx_std_20)
-    target_include_directories(spectra_qt_adapter PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_BINARY_DIR}/generated
+    target_include_directories(spectra_qt_adapter
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/qt>
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
     target_compile_definitions(spectra_qt_adapter PUBLIC SPECTRA_USE_QT)
 endif()

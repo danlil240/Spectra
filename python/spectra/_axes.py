@@ -352,7 +352,9 @@ class Axes:
         y: Union[List[float], "object"],
         label: str = "",
     ) -> Series:
-        from ._series import Series
+        from ._series import Series, _validate_1d_lengths
+
+        _validate_1d_lengths(("x", x), ("y", y))
 
         # Request series creation
         payload = codec.encode_req_add_series(
@@ -367,8 +369,13 @@ class Axes:
         series = Series(self._session, self._figure_id, series_index, series_type, label)
         self._series_list.append(series)
 
-        # Set initial data
-        series.set_data(x, y)
+        # Set initial data — roll back local handle if validation fails
+        try:
+            series.set_data(x, y)
+        except Exception:
+            if series in self._series_list:
+                self._series_list.remove(series)
+            raise
 
         return series
 
@@ -381,7 +388,9 @@ class Axes:
         label: str = "",
     ) -> Series:
         """Add a 3D series and set XYZ data."""
-        from ._series import Series
+        from ._series import Series, _validate_1d_lengths
+
+        _validate_1d_lengths(("x", x), ("y", y), ("z", z))
 
         payload = codec.encode_req_add_series(
             figure_id=self._figure_id,
@@ -395,7 +404,12 @@ class Axes:
         series = Series(self._session, self._figure_id, series_index, series_type, label)
         self._series_list.append(series)
 
-        series.set_data_xyz(x, y, z)
+        try:
+            series.set_data_xyz(x, y, z)
+        except Exception:
+            if series in self._series_list:
+                self._series_list.remove(series)
+            raise
 
         return series
 

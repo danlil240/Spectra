@@ -231,7 +231,8 @@ class Figure:
         ("dark", a registered theme name, or "" for the theme saved in the
         Spectra settings) or a plot style was applied to the figure
         (:meth:`apply_style`), which then decides.
-        ``dpi`` is accepted for matplotlib compatibility and ignored.
+        ``dpi`` scales the raster PNG size relative to 96 DPI when ``width``
+        and ``height`` are not specified explicitly.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
         the file (bad directory, no GPU/Vulkan driver, ...).
@@ -265,17 +266,29 @@ class Figure:
                 )
         if fmt not in ("", "png", "svg", "pdf"):
             raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
-        if int(width) < 0 or int(height) < 0:
+        w = int(width)
+        h = int(height)
+        if w < 0 or h < 0:
             raise ValueError("width and height must be >= 0")
         if theme is None:
             # A file is usually read on a white page; a plot style keeps its look.
             theme = "light" if self._style is None else ""
+        if dpi is not None:
+            dpi_val = float(dpi)
+            if dpi_val <= 0:
+                raise ValueError(f"dpi must be > 0, got {dpi!r}")
+            eff_fmt = fmt or (os.path.splitext(target)[1].lower().lstrip(".") or "png")
+            if eff_fmt == "png" and w == 0 and h == 0:
+                base_w, base_h = self._size if self._size else (1280, 720)
+                scale = dpi_val / 96.0
+                w = max(1, int(round(base_w * scale)))
+                h = max(1, int(round(base_h * scale)))
         payload = codec.encode_req_export_figure(
             figure_id=self._id,
             path=target,
             fmt=fmt,
-            width=int(width),
-            height=int(height),
+            width=w,
+            height=h,
             theme=str(theme),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
@@ -295,6 +308,10 @@ class Figure:
         payload = codec.encode_req_destroy_figure(self._id)
         self._session._request(P.REQ_DESTROY_FIGURE, payload)
         self._visible = False
+        try:
+            self._session._figures.remove(self)
+        except ValueError:
+            pass
 
     def to_png(self) -> Optional[bytes]:
         """PNG bytes of this figure rendered offscreen (None if it cannot be rendered).

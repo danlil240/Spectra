@@ -143,8 +143,8 @@ LaunchArgs parse_launch_args(int argc, const char* const* argv)
         }
         if (std::strcmp(arg, "--no-native-dialogs") == 0)
             continue;
-        out.warnings.push_back(std::string("ignoring unknown option '") + arg
-                               + "' (see spectra --help)");
+        out.error = std::string("unknown option '") + arg + "' (see spectra --help)";
+        return out;
     }
     return out;
 }
@@ -170,12 +170,20 @@ std::string launch_usage()
            "  --               Treat every following argument as a file\n"
            "\n"
            "Environment:\n"
+           "  SPECTRA_SOCKET                  Unix socket path of a running\n"
+           "                                  spectra-backend daemon to attach to.\n"
            "  SPECTRA_NO_DAEMON_DISCOVERY=1   Stay in-process even if a\n"
            "                                  Spectra daemon is running.\n"
            "  SPECTRA_NO_NATIVE_DIALOGS=1     Suppress native file dialogs.\n"
            "  SPECTRA_PLUGIN_PATH=DIR[:DIR]   More directories to load native\n"
            "                                  plugins (*.plugin.json) from.\n"
-           "  SPECTRA_AUTOMATION=1            Alias for SPECTRA_NO_NATIVE_DIALOGS.\n";
+           "  SPECTRA_AUTOMATION=1            Enable the local HTTP MCP automation\n"
+           "                                  server (default 127.0.0.1:8765) and\n"
+           "                                  suppress native file dialogs.\n"
+           "  SPECTRA_MCP_BIND=HOST           MCP bind address (default 127.0.0.1).\n"
+           "  SPECTRA_MCP_PORT=PORT           MCP listen port (default 8765).\n"
+           "  SPECTRA_MCP_TOKEN=TOKEN         Bearer token required by MCP clients.\n"
+           "  SPECTRA_AUTO_SOCKET=PATH        Enable Unix-socket automation server.\n";
 }
 
 }   // namespace spectra

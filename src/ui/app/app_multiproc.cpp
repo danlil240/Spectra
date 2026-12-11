@@ -301,11 +301,16 @@ void App::run_multiproc()
     }
 
     std::unique_ptr<ipc::Connection> conn;
+    pid_t                            spawned_backend_pid = -1;
 
-    // Always spawn a fresh backend for this process.
+    // First try connecting to an already-running daemon at `sock` (e.g. a shared
+    // broker started via SPECTRA_SOCKET). Only spawn a private backend if none is
+    // listening there yet.
+    conn = ipc::Client::connect(sock);
+    if (!conn || !conn->is_open())
     {
-        pid_t backend_pid = spawn_backend(sock);
-        if (backend_pid <= 0)
+        spawned_backend_pid = spawn_backend(sock);
+        if (spawned_backend_pid <= 0)
         {
             SPECTRA_LOG_ERROR("app", "Failed to spawn spectra-backend");
             return;
@@ -324,11 +329,36 @@ void App::run_multiproc()
         {
             SPECTRA_LOG_ERROR("app", "Timed out waiting for spectra-backend to start");
 #ifndef _WIN32
-            ::kill(backend_pid, SIGTERM);
+            ::kill(spawned_backend_pid, SIGTERM);
+            int status = 0;
+            ::waitpid(spawned_backend_pid, &status, 0);
 #endif
             return;
         }
     }
+
+    // RAII guard so any child backend we spawned is always reaped on exit.
+    struct BackendReaper
+    {
+        pid_t pid{-1};
+        ~BackendReaper()
+        {
+#ifndef _WIN32
+            if (pid > 0)
+            {
+                int status = 0;
+                // Wait briefly for clean shutdown before non-blocking reap.
+                for (int i = 0; i < 20; ++i)
+                {
+                    if (::waitpid(pid, &status, WNOHANG) != 0)
+                        return;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                }
+                ::waitpid(pid, &status, WNOHANG);
+            }
+#endif
+        }
+    } backend_reaper{spawned_backend_pid};
 
     // Send HELLO
     ipc::HelloPayload hello;
@@ -923,15 +953,19 @@ void App::run_multiproc()
         }
     }
 
-    // Notify backend we are done — it will kill all agents and exit
-    ipc::ReqCloseWindowPayload close_req;
-    close_req.window_id = window_id;
-    close_req.reason    = "app_exit";
-    send_msg(*conn,
-             ipc::MessageType::REQ_CLOSE_WINDOW,
-             session_id,
-             window_id,
-             ipc::encode_req_close_window(close_req));
+    // Only request shutdown when we spawned a private backend for this app;
+    // when attached to an externally managed daemon, just disconnect cleanly.
+    if (spawned_backend_pid > 0)
+    {
+        ipc::ReqCloseWindowPayload close_req;
+        close_req.window_id = window_id;
+        close_req.reason    = "app_exit";
+        send_msg(*conn,
+                 ipc::MessageType::REQ_CLOSE_WINDOW,
+                 session_id,
+                 window_id,
+                 ipc::encode_req_close_window(close_req));
+    }
     conn->close();
 }
 

@@ -31,6 +31,9 @@
     #include <poll.h>
     #include <sys/wait.h>
     #include <unistd.h>
+    #ifdef __APPLE__
+        #include <mach-o/dyld.h>
+    #endif
 #endif
 
 namespace
@@ -44,21 +47,49 @@ void signal_handler(int /*sig*/)
 }
 
 #ifndef _WIN32
+std::string self_executable_path()
+{
+    #if defined(__linux__)
+    char    buf[4096];
+    ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0)
+        return std::string(buf, static_cast<size_t>(n));
+    #elif defined(__APPLE__)
+    char     buf[4096] = {};
+    uint32_t size      = sizeof(buf);
+    if (::_NSGetExecutablePath(buf, &size) == 0)
+        return std::string(buf);
+    #endif
+    return {};
+}
+
 // Resolve the path to the spectra-window agent binary.
-// Looks next to the backend binary first, then falls back to PATH.
+// Looks next to our own executable (/proc/self/exe / _NSGetExecutablePath) first,
+// then next to argv[0], and finally falls back to PATH (resolved via posix_spawnp).
 std::string resolve_agent_path(const char* argv0)
 {
-    // Try sibling path: same directory as this binary
-    std::string self(argv0);
-    auto        slash = self.rfind('/');
-    if (slash != std::string::npos)
+    auto try_sibling = [](const std::string& exe) -> std::string
     {
-        std::string dir       = self.substr(0, slash + 1);
-        std::string candidate = dir + "spectra-window";
+        const auto slash = exe.rfind('/');
+        if (slash == std::string::npos)
+            return {};
+        std::string candidate = exe.substr(0, slash + 1) + "spectra-window";
         if (::access(candidate.c_str(), X_OK) == 0)
             return candidate;
+        return {};
+    };
+
+    if (const std::string self = self_executable_path(); !self.empty())
+    {
+        if (auto sibling = try_sibling(self); !sibling.empty())
+            return sibling;
     }
-    // Fallback: assume it's on PATH
+    if (argv0)
+    {
+        if (auto sibling = try_sibling(argv0); !sibling.empty())
+            return sibling;
+    }
+    // Fallback: search $PATH via posix_spawnp
     return "spectra-window";
 }
 #endif
@@ -118,21 +149,42 @@ int main(int argc, char* argv[])
     for (int i = 1; i < argc; ++i)
     {
         std::string arg = argv[i];
-        if (arg == "--socket" && i + 1 < argc)
+        if (arg == "--socket")
         {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0')
+            {
+                std::cerr << "[spectra-backend] --socket requires a path argument\n";
+                return 2;
+            }
             socket_path = argv[++i];
         }
         else if (arg == "--idle-exit")
         {
             idle_exit = true;
         }
-        else if (arg == "--udp-bridge" && i + 1 < argc)
+        else if (arg == "--udp-bridge")
         {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0')
+            {
+                std::cerr << "[spectra-backend] --udp-bridge requires a [HOST:]PORT argument\n";
+                return 2;
+            }
             udp_bridge_spec = argv[++i];
         }
-        else if (arg == "--udp-bridge-prefix" && i + 1 < argc)
+        else if (arg == "--udp-bridge-prefix")
         {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0')
+            {
+                std::cerr << "[spectra-backend] --udp-bridge-prefix requires a NAME argument\n";
+                return 2;
+            }
             udp_bridge_prefix = argv[++i];
+        }
+        else
+        {
+            std::cerr << "[spectra-backend] Unknown option: " << arg
+                      << " (see spectra-backend --help)\n";
+            return 2;
         }
     }
     if (socket_path.empty())
@@ -228,7 +280,9 @@ int main(int argc, char* argv[])
         for (auto& c : clients)
             pfds.push_back({c.conn ? c.conn->fd() : -1, POLLIN, 0});
 
-        int poll_ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 1);
+        // Wake immediately on socket activity; avoid spinning at 1,000 Hz when idle.
+        const int poll_timeout_ms = udp_bridge ? 5 : 100;
+        int       poll_ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), poll_timeout_ms);
 
         if (poll_ret < 0)
         {
@@ -295,12 +349,21 @@ int main(int argc, char* argv[])
                 // Connection closed or error
                 if (it->is_source_client)
                 {
-                    std::cerr << "[spectra-backend] Source app disconnected — shutting down\n";
-                    for (auto& entry : proc_mgr.all_processes())
-                        ::kill(entry.pid, SIGTERM);
-                    g_running.store(false, std::memory_order_relaxed);
+                    if (idle_exit)
+                    {
+                        std::cerr << "[spectra-backend] Source app disconnected — shutting down\n";
+                        for (auto& entry : proc_mgr.all_processes())
+                            ::kill(entry.pid, SIGTERM);
+                        g_running.store(false, std::memory_order_relaxed);
+                        it = clients.erase(it);
+                        break;
+                    }
+                    std::cerr << "[spectra-backend] Source app disconnected — keeping shared "
+                                 "daemon alive\n";
+                    it->conn->close();
+                    release_client_slot(ctx, *it, "source_disconnected");
                     it = clients.erase(it);
-                    break;
+                    continue;
                 }
                 if (it->window_id != spectra::ipc::INVALID_WINDOW)
                 {
@@ -467,7 +530,7 @@ int main(int argc, char* argv[])
             {
                 if (c.handshake_done
                     && (c.client_type == ClientType::PUBLISHER
-                        || c.client_type == ClientType::PYTHON)
+                        || c.client_type == ClientType::PYTHON || c.client_type == ClientType::APP)
                     && c.conn && c.conn->is_open())
                 {
                     has_client = true;

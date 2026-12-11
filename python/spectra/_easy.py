@@ -55,7 +55,9 @@ from __future__ import annotations
 
 import atexit
 import math
+import numbers
 import threading
+import traceback
 from typing import (
     Any,
     Callable,
@@ -2661,6 +2663,10 @@ def live(
 
         log.info("live thread running (count=%d, fps=%.0f)",
                  session._live_thread_count, fps)
+
+        def _is_real_number(val) -> bool:
+            return isinstance(val, numbers.Real) and not isinstance(val, bool)
+
         try:
             while not stop_event.is_set():
                 if _state._shutting_down:
@@ -2683,8 +2689,8 @@ def live(
                     else:
                         result = callback(t)
 
-                    # Auto-append mode: if callback returns a number
-                    if result is not None and isinstance(result, (int, float)):
+                    # Auto-append mode: if callback returns a real number (including NumPy scalars)
+                    if result is not None and _is_real_number(result):
                         if auto_series is None:
                             auto_series = ax.line([], [], label=label)
                             try:
@@ -2714,7 +2720,7 @@ def live(
                             xv, yv = result
                             if auto_series is None:
                                 auto_series = ax.line([], [], label=label)
-                            if isinstance(xv, (int, float)):
+                            if _is_real_number(xv) and _is_real_number(yv):
                                 auto_t_data.append(float(xv))
                                 auto_y_data.append(float(yv))
                             else:
@@ -2744,6 +2750,7 @@ def live(
                         print("spectra.live: the callback raised an exception; "
                               "this live plot has stopped updating:", file=sys.stderr)
                         traceback.print_exc()
+                    stop_event.set()
                     break
 
                 t += dt
@@ -2779,19 +2786,41 @@ def append(series, x_or_y, y=None):
         sp.append(line, [1.0], [2.0])    # append x, y
         sp.append(line, 2.0)             # append single y (x auto-incremented)
     """
+    is_real = lambda v: isinstance(v, numbers.Real) and not isinstance(v, bool)
     if y is None:
-        # Single value mode — auto-increment x
-        if isinstance(x_or_y, (int, float)):
-            series.append([0.0], [float(x_or_y)])
+        # Single value mode — auto-increment x per series
+        next_x = float(getattr(series, "_easy_auto_x", 0.0))
+        if is_real(x_or_y):
+            series.append([next_x], [float(x_or_y)])
+            try:
+                setattr(series, "_easy_auto_x", next_x + 1.0)
+            except Exception:
+                pass
         else:
             yv = _to_list(x_or_y)
-            xv = list(range(len(yv)))
+            xv = [next_x + float(i) for i in range(len(yv))]
             series.append(xv, yv)
+            try:
+                setattr(series, "_easy_auto_x", next_x + float(len(yv)))
+            except Exception:
+                pass
     else:
-        if isinstance(x_or_y, (int, float)):
-            series.append([float(x_or_y)], [float(y)])
+        if is_real(x_or_y) and is_real(y):
+            xf = float(x_or_y)
+            series.append([xf], [float(y)])
+            try:
+                setattr(series, "_easy_auto_x", xf + 1.0)
+            except Exception:
+                pass
         else:
-            series.append(_to_list(x_or_y), _to_list(y))
+            xv = _to_list(x_or_y)
+            yv = _to_list(y)
+            series.append(xv, yv)
+            if xv:
+                try:
+                    setattr(series, "_easy_auto_x", float(xv[-1]) + 1.0)
+                except Exception:
+                    pass
 
 
 # ─── Show / Close ────────────────────────────────────────────────────────────

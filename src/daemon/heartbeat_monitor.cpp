@@ -86,7 +86,8 @@ void HeartbeatMonitor::tick(DaemonContext& ctx)
         {
             if (!c.conn || !c.conn->is_open())
                 continue;
-            if (c.client_type == ClientType::PYTHON || c.client_type == ClientType::PUBLISHER)
+            if (c.client_type == ClientType::PYTHON || c.client_type == ClientType::PUBLISHER
+                || c.client_type == ClientType::APP)
             {
                 has_keepalive_client = true;
                 break;

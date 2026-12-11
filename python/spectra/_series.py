@@ -38,16 +38,50 @@ def _to_float_list(data: Union[List[float], "object"]) -> List[float]:
     return [float(v) for v in data]
 
 
+def _check_1d_ndarray(arr, name: str = "array"):
+    """Reject multi-dimensional NumPy arrays instead of silently flattening them."""
+    if arr.ndim > 1:
+        raise ValueError(
+            f"{name} must be 1-D, got {arr.ndim}-D array with shape {arr.shape}"
+        )
+
+
+def _validate_1d_lengths(*named_arrays) -> None:
+    """Pre-validate 1-D shapes and matching lengths before mutating backend state."""
+    np = _numpy()
+    lengths = []
+    for name, data in named_arrays:
+        if np is not None and isinstance(data, np.ndarray):
+            _check_1d_ndarray(data, name)
+            lengths.append((name, data.shape[0] if data.ndim == 1 else 1))
+        elif hasattr(data, "__len__"):
+            lengths.append((name, len(data)))
+    if len(lengths) >= 2:
+        n0, l0 = lengths[0]
+        for ni, li in lengths[1:]:
+            if li != l0:
+                raise ValueError(f"{n0} and {ni} must have same length ({l0} vs {li})")
+
+
 def _as_float64(data):
-    """``data`` as a flat float64 NumPy array, or None (no numpy / not numeric)."""
+    """``data`` as a 1-D float64 NumPy array, or None (no numpy / not numeric)."""
     np = _numpy()
     if np is None:
         return None
-    if isinstance(data, np.ndarray) and data.dtype == np.float64 and data.ndim == 1:
-        return data
+    if isinstance(data, np.ndarray):
+        _check_1d_ndarray(data)
+        if data.dtype == np.float64 and data.ndim == 1:
+            return data
+        return np.asarray(data, dtype=np.float64).reshape(-1)
     try:
-        return np.asarray(data, dtype=np.float64).ravel()
-    except (TypeError, ValueError):
+        arr = np.asarray(data, dtype=np.float64)
+        _check_1d_ndarray(arr)
+        return arr.reshape(-1)
+    except ValueError as exc:
+        if "must be 1-D" in str(exc):
+            raise
+        return None
+    except TypeError:
         return None
 
 
@@ -92,8 +126,10 @@ def _try_interleave_numpy(
     np = _numpy()
     if np is None or not isinstance(x, np.ndarray) or not isinstance(y, np.ndarray):
         return None
-    xf = x.ravel()
-    yf = y.ravel()
+    _check_1d_ndarray(x, "x")
+    _check_1d_ndarray(y, "y")
+    xf = x.reshape(-1)
+    yf = y.reshape(-1)
     if xf.shape != yf.shape:
         return None
     interleaved = _interleave_numpy(xf, yf)
@@ -216,6 +252,7 @@ class Series:
         "_dense_mode",
         "_xdata",
         "_ydata",
+        "_easy_auto_x",
     )
 
     def __init__(
@@ -243,6 +280,7 @@ class Series:
         # get_xdata() / set_ydata(); None once append() made them stale.
         self._xdata = None
         self._ydata = None
+        self._easy_auto_x = 0.0
 
     @property
     def index(self) -> int:

@@ -117,9 +117,18 @@ bool VulkanBackend::init(bool headless)
                              + (enable_validation ? "enabled" : "disabled")
                              + " (set SPECTRA_VALIDATION=1 to enable)");
 
-        ctx_.instance = vk::create_instance(enable_validation, headless_, surface_host_);
+        if (external_instance_ != VK_NULL_HANDLE)
+        {
+            ctx_.instance  = external_instance_;
+            owns_instance_ = false;
+        }
+        else
+        {
+            ctx_.instance  = vk::create_instance(enable_validation, headless_, surface_host_);
+            owns_instance_ = true;
+        }
 
-        if (enable_validation)
+        if (enable_validation && owns_instance_)
         {
             ctx_.debug_messenger = vk::create_debug_messenger(ctx_.instance);
             SPECTRA_LOG_DEBUG("vulkan", "Debug messenger created");
@@ -365,9 +374,11 @@ void VulkanBackend::shutdown()
     if (ctx_.debug_messenger != VK_NULL_HANDLE)
         vk::destroy_debug_messenger(ctx_.instance, ctx_.debug_messenger);
 
-    vkDestroyInstance(ctx_.instance, nullptr);
+    if (owns_instance_ && ctx_.instance != VK_NULL_HANDLE)
+        vkDestroyInstance(ctx_.instance, nullptr);
 
     ctx_                             = {};
+    owns_instance_                   = true;
     memory_budget_extension_enabled_ = false;
 }
 

@@ -23,6 +23,8 @@
 #include <QtGui/QWindow>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include <QtCore/QPointer>
+    #include <QtCore/QTimer>
     #include <QtGui/QCursor>
     #include <QtGui/QGuiApplication>
 #endif
@@ -105,7 +107,7 @@ const QtRuntime::WindowState* QtRuntime::find_window_state(QWindow* window) cons
 
 bool QtRuntime::adopt_vulkan_instance(VkInstance instance)
 {
-    if (instance == VK_NULL_HANDLE)
+    if (initialized_ || instance == VK_NULL_HANDLE)
     {
         return false;
     }
@@ -141,6 +143,10 @@ bool QtRuntime::init()
     // Create Vulkan backend (non-headless — we have a real surface)
     backend_ = std::make_unique<VulkanBackend>();
     backend_->set_surface_host(surface_host_.get());
+    if (vulkan_instance_ && vulkan_instance_->vkInstance() != VK_NULL_HANDLE)
+    {
+        backend_->set_external_instance(vulkan_instance_->vkInstance());
+    }
 
     if (!backend_->init(false /*headless*/))
     {
@@ -537,8 +543,28 @@ bool QtRuntime::begin_frame(QWindow* window)
                     k_resize_debounce.count(),
                     state->window_ctx->id,
                     state->frame_skip_count);
+                // Schedule a wakeup when the debounce window expires so event-driven
+                // Qt hosts never stall on the final skipped resize frame.
+                if (!state->resize_timer_scheduled)
+                {
+                    state->resize_timer_scheduled = true;
+                    const int remaining_ms        = static_cast<int>(
+                        std::max<int64_t>(1, (k_resize_debounce - elapsed).count()));
+                    QPointer<QWindow> target(window);
+                    QTimer::singleShot(remaining_ms,
+                                       window,
+                                       [this, target]()
+                                       {
+                                           if (!target)
+                                               return;
+                                           if (auto* st = find_window_state(target.data()))
+                                               st->resize_timer_scheduled = false;
+                                           target->requestUpdate();
+                                       });
+                }
                 return false;   // Wait for resize events to settle
             }
+            state->resize_timer_scheduled = false;
         }
 
         platform::SurfaceSize sz{};
@@ -711,20 +737,40 @@ void QtRuntime::render_figure(QWindow* window, Figure& figure)
         fi.dt        = dt;
         fi.dpi_scale = scale.pixel_scale;
 
-        // Qt reports the cursor in device-independent pixels, the layout's units.
-        const QPointF     local_pos = window->mapFromGlobal(QCursor::pos().toPointF());
-        const LayoutPoint mouse     = window_to_layout(scale,
-                                                   window->width(),
-                                                   window->height(),
-                                                   static_cast<float>(local_pos.x()),
-                                                   static_cast<float>(local_pos.y()));
-        fi.mouse_x                  = mouse.x;
-        fi.mouse_y                  = mouse.y;
+        // Prefer per-window forwarded mouse/wheel state; only fall back to global cursor
+        // when the window has no forwarded events AND is actively focused.
+        if (state->has_forwarded_mouse)
+        {
+            const LayoutPoint mouse = window_to_layout(scale,
+                                                       window->width(),
+                                                       window->height(),
+                                                       static_cast<float>(state->mouse_pos.x()),
+                                                       static_cast<float>(state->mouse_pos.y()));
+            fi.mouse_x              = mouse.x;
+            fi.mouse_y              = mouse.y;
+            for (int i = 0; i < 5; ++i)
+                fi.mouse_down[i] = state->mouse_down[i];
+        }
+        else if (window->isActive())
+        {
+            const QPointF     local_pos = window->mapFromGlobal(QCursor::pos().toPointF());
+            const LayoutPoint mouse     = window_to_layout(scale,
+                                                       window->width(),
+                                                       window->height(),
+                                                       static_cast<float>(local_pos.x()),
+                                                       static_cast<float>(local_pos.y()));
+            fi.mouse_x                  = mouse.x;
+            fi.mouse_y                  = mouse.y;
 
-        const Qt::MouseButtons buttons = QGuiApplication::mouseButtons();
-        fi.mouse_down[0]               = (buttons & Qt::LeftButton) != 0;
-        fi.mouse_down[1]               = (buttons & Qt::RightButton) != 0;
-        fi.mouse_down[2]               = (buttons & Qt::MiddleButton) != 0;
+            const Qt::MouseButtons buttons = QGuiApplication::mouseButtons();
+            fi.mouse_down[0]               = (buttons & Qt::LeftButton) != 0;
+            fi.mouse_down[1]               = (buttons & Qt::RightButton) != 0;
+            fi.mouse_down[2]               = (buttons & Qt::MiddleButton) != 0;
+        }
+        fi.mouse_wheel   = state->wheel_y;
+        fi.mouse_wheel_h = state->wheel_x;
+        state->wheel_y   = 0.0f;
+        state->wheel_x   = 0.0f;
 
         imgui_ui_->new_frame_headless(fi);
         imgui_ui_->build_ui(figure);
@@ -889,6 +935,60 @@ void QtRuntime::set_input_handler(QWindow* window, InputHandler* input)
 void QtRuntime::set_input_handler(InputHandler* input)
 {
     set_input_handler(primary_window_, input);
+}
+
+void QtRuntime::forward_mouse_move(QWindow* window, const QPointF& window_pos)
+{
+    if (auto* state = find_window_state(window ? window : primary_window_))
+    {
+        state->has_forwarded_mouse = true;
+        state->mouse_pos           = window_pos;
+    }
+}
+
+void QtRuntime::forward_mouse_button(QWindow*       window,
+                                     int            button,
+                                     bool           down,
+                                     const QPointF& window_pos)
+{
+    if (auto* state = find_window_state(window ? window : primary_window_))
+    {
+        state->has_forwarded_mouse = true;
+        state->mouse_pos           = window_pos;
+        if (button >= 0 && button < 5)
+            state->mouse_down[button] = down;
+    }
+}
+
+void QtRuntime::forward_wheel(QWindow* window, float dx, float dy)
+{
+    if (auto* state = find_window_state(window ? window : primary_window_))
+    {
+        state->wheel_x += dx;
+        state->wheel_y += dy;
+    }
+}
+
+void QtRuntime::forward_key(QWindow* /*window*/, int glfw_key, bool down, int mods)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (imgui_ui_)
+        imgui_ui_->add_headless_key_event(glfw_key, down, mods);
+#else
+    (void)glfw_key;
+    (void)down;
+    (void)mods;
+#endif
+}
+
+void QtRuntime::forward_char(QWindow* /*window*/, unsigned int codepoint)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (imgui_ui_)
+        imgui_ui_->add_headless_char(codepoint);
+#else
+    (void)codepoint;
+#endif
 }
 
 WindowContext* QtRuntime::window_context(QWindow* window) const

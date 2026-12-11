@@ -282,6 +282,7 @@ impl Session {
     pub fn connect(socket: &str) -> Result<Session> {
         Session::with_options(SessionOptions {
             socket: Some(socket.to_string()),
+            auto_launch: false,
             ..Default::default()
         })
     }
@@ -388,6 +389,17 @@ impl Session {
             if !self.pump(Duration::from_millis(50))? {
                 break;
             }
+        }
+        // Release animator callbacks once all windows have closed so closures
+        // capturing Figure/Series handles do not form an Arc<Inner> cycle.
+        {
+            let mut anims = lock(&self.inner.animators);
+            for handle in anims.values() {
+                if let Ok(entry) = handle.try_lock() {
+                    entry.running.store(false, Ordering::SeqCst);
+                }
+            }
+            anims.clear();
         }
         Ok(())
     }
@@ -530,6 +542,7 @@ impl Session {
                 {
                     f.visible.store(false, Ordering::SeqCst);
                 }
+                self.unregister_animator(figure_id);
                 Event::WindowClosed {
                     figure_id,
                     window_id,
@@ -544,6 +557,7 @@ impl Session {
                 {
                     f.visible.store(false, Ordering::SeqCst);
                 }
+                self.unregister_animator(figure_id);
                 Event::FigureDestroyed { figure_id }
             }
             p::EVT_TOPIC_LIST_CHANGED => Event::TopicListChanged,
@@ -667,7 +681,11 @@ impl Session {
     }
 
     pub(crate) fn unregister_animator(&self, figure_id: u64) {
-        lock(&self.inner.animators).remove(&figure_id);
+        if let Some(old) = lock(&self.inner.animators).remove(&figure_id) {
+            if let Ok(entry) = old.try_lock() {
+                entry.running.store(false, Ordering::SeqCst);
+            }
+        }
     }
 
     /// Current values of the interactive knobs (sliders in the window's

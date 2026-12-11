@@ -850,8 +850,12 @@ TEST(ExportDialogSettings, PngStoresItsResolution)
     const std::string          path = temp_file("dpi.png");
     const std::vector<uint8_t> rgba(4 * 4 * 4, 200);
     ASSERT_TRUE(ImageExporter::write_png(path, rgba.data(), 4, 4, 300.0f));
-    std::ifstream     in(path, std::ios::binary);
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string bytes;
+    {
+        // Closed before the file is rewritten below (Windows refuses otherwise).
+        std::ifstream in(path, std::ios::binary);
+        bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
     ASSERT_GT(bytes.size(), 54u);
     EXPECT_EQ(bytes.compare(12, 4, "IHDR"), 0);
     ASSERT_EQ(bytes.compare(37, 4, "pHYs"), 0);

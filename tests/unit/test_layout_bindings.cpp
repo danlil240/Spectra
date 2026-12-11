@@ -874,7 +874,8 @@ TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
     ASSERT_EQ(dirs.size(), 3u);
     EXPECT_EQ(dirs[0], (root / "project" / "layouts").string());
     EXPECT_EQ(dirs[1], data_dir);
-    EXPECT_EQ(dirs[2], "/somewhere/recent");
+    // Search folders are normalised to the platform's separators.
+    EXPECT_EQ(fs::path(dirs[2]), fs::path("/somewhere/recent"));
 
     // The project folder moved: the relative folder comes before the old absolute one.
     const std::string moved = (root / "moved" / "layouts" / "dash.spectra").string();

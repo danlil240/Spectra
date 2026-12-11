@@ -1368,3 +1368,51 @@ TEST(Spectrogram, FollowsAFrequencyStep)
     EXPECT_NEAR(peak_freq(0), 10.0, 1.6);
     EXPECT_NEAR(peak_freq(g.cols - 1), 40.0, 1.6);
 }
+
+TEST(DataTransformNaNSafety, CumulativeSumDoesNotPoisonAfterNaN)
+{
+    std::vector<float> x = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y = {1.0f, std::numeric_limits<float>::quiet_NaN(), 2.0f, 3.0f};
+    std::vector<float> xo, yo;
+    DataTransform      t(TransformType::CumulativeSum);
+    t.apply_y(x, y, xo, yo);
+    ASSERT_EQ(yo.size(), 4u);
+    EXPECT_FLOAT_EQ(yo[0], 1.0f);
+    EXPECT_TRUE(std::isnan(yo[1]));
+    EXPECT_FLOAT_EQ(yo[2], 3.0f);
+    EXPECT_FLOAT_EQ(yo[3], 6.0f);
+}
+
+TEST(DataTransformNaNSafety, BuiltinSqrtAndReciprocalReturnNaNOnInvalidDomain)
+{
+    auto&         reg = TransformRegistry::instance();
+    DataTransform sq, inv;
+    ASSERT_TRUE(reg.get_transform("sqrt", sq));
+    ASSERT_TRUE(reg.get_transform("reciprocal", inv));
+    EXPECT_TRUE(std::isnan(sq.apply_scalar(-4.0f)));
+    EXPECT_TRUE(std::isnan(inv.apply_scalar(0.0f)));
+}
+
+TEST(DataTransformFFT, SanitizesNaNAndSupportsHannAndRemoveDC)
+{
+    constexpr size_t   n = 256;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(i) / 100.0f;
+        y[i] = 5.0f + std::sin(2.0f * static_cast<float>(M_PI) * 10.0f * x[i]);
+    }
+    y[42] = std::numeric_limits<float>::quiet_NaN();
+
+    TransformParams p;
+    p.fft_hann_window = true;
+    p.fft_remove_dc   = true;
+    DataTransform      t(TransformType::FFT, p);
+    std::vector<float> fx, fy;
+    t.apply_y(x, y, fx, fy);
+    ASSERT_FALSE(fx.empty());
+    for (float v : fy)
+        EXPECT_TRUE(std::isfinite(v));
+    // DC component should be near zero after DC removal
+    EXPECT_LT(fy[0], 0.2f);
+}

@@ -8,6 +8,8 @@
     #include <spectra/logger.hpp>
     #include <spectra/series.hpp>
     #include <algorithm>
+    #include <cctype>
+    #include <cmath>
     #include <cstring>
     #include <memory>
 
@@ -391,9 +393,28 @@ void CustomTransformDialog::draw_formula_input()
         }
         if (ImGui::SmallButton(snip))
         {
-            std::strncpy(formula_buf_, snip, sizeof(formula_buf_) - 1);
-            formula_buf_[sizeof(formula_buf_) - 1] = '\0';
-            formula_changed_                       = true;
+            const size_t cur_len = std::strlen(formula_buf_);
+            const size_t cap     = sizeof(formula_buf_) - 1;
+            if (cur_len == 0)
+            {
+                std::strncpy(formula_buf_, snip, cap);
+                formula_buf_[cap] = '\0';
+            }
+            else
+            {
+                // Append snippet rather than wiping existing formula
+                const char last = formula_buf_[cur_len - 1];
+                const bool needs_op =
+                    !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/'
+                      || last == '^' || last == '(' || last == ',' || last == '?' || last == ':');
+                std::string combined(formula_buf_);
+                if (needs_op)
+                    combined += " + ";
+                combined += snip;
+                std::strncpy(formula_buf_, combined.c_str(), cap);
+                formula_buf_[cap] = '\0';
+            }
+            formula_changed_ = true;
         }
     }
 
@@ -415,13 +436,13 @@ void CustomTransformDialog::draw_formula_input()
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Axes");
     ImGui::SameLine();
-    // Axes selector
+    // Axes selector (1-indexed labels for humans: "Axes 1", "Axes 2", ...)
     {
-        int axes_count = static_cast<int>(figure_->axes().size());
+        int               axes_count = static_cast<int>(figure_->axes().size());
+        const std::string ax_preview =
+            target_axes_ < 0 ? "All Axes" : ("Axes " + std::to_string(target_axes_ + 1));
         ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::BeginCombo(
-                "##xform_axes",
-                target_axes_ < 0 ? "All Axes" : ("Axes " + std::to_string(target_axes_)).c_str()))
+        if (ImGui::BeginCombo("##xform_axes", ax_preview.c_str()))
         {
             if (ImGui::Selectable("All Axes", target_axes_ < 0))
             {
@@ -431,9 +452,15 @@ void CustomTransformDialog::draw_formula_input()
             for (int i = 0; i < axes_count; ++i)
             {
                 bool sel = (target_axes_ == i);
-                if (ImGui::Selectable(("Axes " + std::to_string(i)).c_str(), sel))
+                if (ImGui::Selectable(("Axes " + std::to_string(i + 1)).c_str(), sel))
                 {
                     target_axes_ = i;
+                    if (target_series_ >= 0
+                        && target_series_ < static_cast<int>(series_info_.size())
+                        && series_info_[target_series_].axes_index != target_axes_)
+                    {
+                        target_series_ = -1;
+                    }
                     refresh_series_info();
                 }
             }
@@ -445,7 +472,7 @@ void CustomTransformDialog::draw_formula_input()
     ImGui::TextUnformatted("Series");
     ImGui::SameLine();
 
-    // Series selector
+    // Series selector (filtered to target_axes_ when a specific subplot is selected)
     {
         const char* series_label = "All Visible";
         if (target_series_ >= 0 && target_series_ < static_cast<int>(series_info_.size()))
@@ -460,6 +487,8 @@ void CustomTransformDialog::draw_formula_input()
                 target_series_ = -1;
             for (int i = 0; i < static_cast<int>(series_info_.size()); ++i)
             {
+                if (target_axes_ >= 0 && series_info_[i].axes_index != target_axes_)
+                    continue;
                 bool sel = (target_series_ == i);
                 if (ImGui::Selectable(series_info_[i].label.c_str(), sel))
                     target_series_ = i;
@@ -609,31 +638,23 @@ void CustomTransformDialog::draw_preview()
     if (!compile_formula(engine, formula_buf_).ok)
         return;
 
-    // Find a series to preview
-    const LineSeries*    ls_preview = nullptr;
-    const ScatterSeries* sc_preview = nullptr;
+    // Find the series to preview — honor target_series_ when chosen!
+    const Series*        preview_series = nullptr;
+    const LineSeries*    ls_preview     = nullptr;
+    const ScatterSeries* sc_preview     = nullptr;
 
-    if (figure_ && !figure_->axes().empty())
+    const auto targets = current_targets();
+    if (!targets.empty() && targets.front().series)
     {
-        int ai = (target_axes_ >= 0) ? target_axes_ : 0;
-        if (ai < static_cast<int>(figure_->axes().size()) && figure_->axes()[ai])
-        {
-            for (auto& sp : figure_->axes()[ai]->series())
-            {
-                if (!sp || !sp->visible())
-                    continue;
-                ls_preview = dynamic_cast<const LineSeries*>(sp.get());
-                if (ls_preview)
-                    break;
-                sc_preview = dynamic_cast<const ScatterSeries*>(sp.get());
-                if (sc_preview)
-                    break;
-            }
-        }
+        preview_series = targets.front().series;
+        ls_preview     = dynamic_cast<const LineSeries*>(preview_series);
+        sc_preview     = dynamic_cast<const ScatterSeries*>(preview_series);
     }
 
     std::span<const float> x_data;
     std::span<const float> y_data;
+    double                 x_off = preview_series ? preview_series->x_offset() : 0.0;
+    double                 y_off = preview_series ? preview_series->y_offset() : 0.0;
     if (ls_preview)
     {
         x_data = ls_preview->x_data();
@@ -653,9 +674,65 @@ void CustomTransformDialog::draw_preview()
         return;
     }
 
-    // Every series of the figure is a variable of the formula (s0_y, ...).
-    const size_t     n = std::min(x_data.size(), y_data.size());
-    ExpressionPoints points(engine, formula_series(figure_));
+    // Build evaluation context with consistent offsets across x, y, and sN_x/sN_y
+    const size_t                      n = std::min(x_data.size(), y_data.size());
+    std::vector<std::vector<float>>   shifted_x_storage;
+    std::vector<std::vector<float>>   shifted_y_storage;
+    std::vector<ExpressionSeriesData> shifted_refs;
+
+    if (figure_ && !figure_->axes().empty())
+    {
+        for (auto& ax : figure_->axes())
+        {
+            if (!ax)
+                continue;
+            for (auto& sp : ax->series())
+            {
+                if (!sp)
+                    continue;
+                std::span<const float> rx;
+                std::span<const float> ry;
+                if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
+                {
+                    rx = l->x_data();
+                    ry = l->y_data();
+                }
+                else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
+                {
+                    rx = s->x_data();
+                    ry = s->y_data();
+                }
+                const double         sxo = sp->x_offset();
+                const double         syo = sp->y_offset();
+                ExpressionSeriesData ref;
+                if (sxo != 0.0)
+                {
+                    auto& buf = shifted_x_storage.emplace_back(rx.size());
+                    for (size_t k = 0; k < rx.size(); ++k)
+                        buf[k] = static_cast<float>(sxo + static_cast<double>(rx[k]));
+                    ref.x = buf;
+                }
+                else
+                {
+                    ref.x = rx;
+                }
+                if (syo != 0.0)
+                {
+                    auto& buf = shifted_y_storage.emplace_back(ry.size());
+                    for (size_t k = 0; k < ry.size(); ++k)
+                        buf[k] = static_cast<float>(syo + static_cast<double>(ry[k]));
+                    ref.y = buf;
+                }
+                else
+                {
+                    ref.y = ry;
+                }
+                shifted_refs.push_back(ref);
+            }
+        }
+    }
+
+    ExpressionPoints points(engine, std::move(shifted_refs));
 
     // Show preview table
     if (ImGui::BeginTable("##preview_table", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg))
@@ -663,21 +740,24 @@ void CustomTransformDialog::draw_preview()
         ImGui::TableSetupColumn("i", ImGuiTableColumnFlags_WidthFixed, 30.0f);
         ImGui::TableSetupColumn("x", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("y (input)", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("result", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(apply_to_x_ ? "x (result)" : "y (result)",
+                                ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 
         size_t preview_n = std::min(n, size_t{8});
         for (size_t i = 0; i < preview_n; ++i)
         {
-            const double result = points.evaluate(x_data[i], y_data[i], i, n);
+            const double xv     = x_off + static_cast<double>(x_data[i]);
+            const double yv     = y_off + static_cast<double>(y_data[i]);
+            const double result = points.evaluate(xv, yv, i, n);
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::Text("%zu", i);
             ImGui::TableNextColumn();
-            ImGui::Text("%.4g", static_cast<double>(x_data[i]));
+            ImGui::Text("%.4g", static_cast<double>(xv));
             ImGui::TableNextColumn();
-            ImGui::Text("%.4g", static_cast<double>(y_data[i]));
+            ImGui::Text("%.4g", static_cast<double>(yv));
             ImGui::TableNextColumn();
 
             if (std::isnan(result))
@@ -712,6 +792,13 @@ void CustomTransformDialog::draw_action_buttons(float avail)
     float btn_w   = 120.0f;
     float spacing = tokens::SPACE_2;
 
+    // Inline status feedback from Save Preset
+    if (!preset_status_.empty())
+    {
+        const auto& scol = preset_status_is_warn_ ? colors.warning : colors.success;
+        ImGui::TextColored(ImVec4(scol.r, scol.g, scol.b, 1.0f), "%s", preset_status_.c_str());
+    }
+
     // Right-align buttons
     float total_btns = btn_w * 3 + spacing * 2;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - total_btns);
@@ -731,16 +818,73 @@ void CustomTransformDialog::draw_action_buttons(float avail)
         ImGui::BeginDisabled();
     if (ImGui::Button("Save Preset", ImVec2(btn_w, 0)))
     {
-        // Register the transform in the registry
         std::string formula_str = formula_buf_;
         std::string xform_name  = name_buf_;
+        const bool  to_x        = apply_to_x_;
+
+        // Detect positional cross-series variables (s0_y, s1_x, ...) that depend on
+        // the active figure's series list.
+        bool uses_cross_series = false;
+        for (size_t p = 0; p + 3 < formula_str.size(); ++p)
+        {
+            if (formula_str[p] == 's'
+                && std::isdigit(static_cast<unsigned char>(formula_str[p + 1])))
+            {
+                size_t q = p + 1;
+                while (q < formula_str.size()
+                       && std::isdigit(static_cast<unsigned char>(formula_str[q])))
+                    ++q;
+                if (q + 1 < formula_str.size() && formula_str[q] == '_'
+                    && (formula_str[q + 1] == 'x' || formula_str[q + 1] == 'y'))
+                {
+                    uses_cross_series = true;
+                    break;
+                }
+            }
+        }
+
+        // Snapshot current series data so cross-series presets remain evaluable
+        // when invoked from the Transforms menu.
+        struct OwnedSeriesData
+        {
+            std::vector<float> x;
+            std::vector<float> y;
+            std::string        label;
+        };
+        auto snapped_series = std::make_shared<std::vector<OwnedSeriesData>>();
+        if (uses_cross_series && figure_)
+        {
+            for (const auto& ax : figure_->axes())
+            {
+                if (!ax)
+                    continue;
+                for (const auto& sp : ax->series())
+                {
+                    if (!sp)
+                        continue;
+                    OwnedSeriesData od;
+                    od.label = sp->label();
+                    if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
+                    {
+                        od.x.assign(l->x_data().begin(), l->x_data().end());
+                        od.y.assign(l->y_data().begin(), l->y_data().end());
+                    }
+                    else if (auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
+                    {
+                        od.x.assign(sc->x_data().begin(), sc->x_data().end());
+                        od.y.assign(sc->y_data().begin(), sc->y_data().end());
+                    }
+                    snapped_series->push_back(std::move(od));
+                }
+            }
+        }
 
         TransformRegistry::instance().register_xy_transform(
             xform_name,
-            [formula_str](std::span<const float> x_in,
-                          std::span<const float> y_in,
-                          std::vector<float>&    x_out,
-                          std::vector<float>&    y_out)
+            [formula_str, to_x, snapped_series](std::span<const float> x_in,
+                                                std::span<const float> y_in,
+                                                std::vector<float>&    x_out,
+                                                std::vector<float>&    y_out)
             {
                 ExpressionEngine engine;
                 if (!compile_formula(engine, formula_str).ok)
@@ -750,15 +894,36 @@ void CustomTransformDialog::draw_action_buttons(float avail)
                 x_out.resize(n);
                 y_out.resize(n);
 
-                ExpressionPoints points(engine);
+                std::vector<ExpressionSeriesData> refs;
+                if (snapped_series && !snapped_series->empty())
+                {
+                    refs.reserve(snapped_series->size());
+                    for (const auto& od : *snapped_series)
+                        refs.push_back(ExpressionSeriesData{od.x, od.y});
+                }
+
+                ExpressionPoints points(engine, std::move(refs));
                 for (size_t i = 0; i < n; ++i)
                 {
-                    x_out[i] = x_in[i];
-                    y_out[i] = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
+                    const float result =
+                        static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
+                    x_out[i] = to_x ? result : x_in[i];
+                    y_out[i] = to_x ? y_in[i] : result;
                 }
             },
             "Custom: " + formula_str);
 
+        if (uses_cross_series)
+        {
+            preset_status_ =
+                "Saved preset '" + xform_name + "' (captured current figure's sN series)";
+            preset_status_is_warn_ = true;
+        }
+        else
+        {
+            preset_status_         = "Saved preset '" + xform_name + "' to Transforms menu";
+            preset_status_is_warn_ = false;
+        }
         SPECTRA_LOG_INFO("transform", "Saved custom transform preset: {}", xform_name);
     }
     if (!can_save)

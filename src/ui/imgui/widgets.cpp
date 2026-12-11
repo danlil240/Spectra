@@ -199,7 +199,12 @@ bool section_header(const char* label, bool* open, ImFont* font)
     {
         size_t i = 0;
         for (; label[i] && i < sizeof(upper_buf) - 1; ++i)
+        {
+            // Strip ImGui "##" ID suffix before rendering visible header text.
+            if (label[i] == '#' && label[i + 1] == '#')
+                break;
             upper_buf[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[i])));
+        }
         upper_buf[i] = '\0';
     }
     if (font)

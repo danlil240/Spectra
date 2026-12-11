@@ -476,6 +476,29 @@ class LineSeries : public Series
     size_t                 point_count() const { return std::min(x_.size(), y_.size()); }
     bool                   x_is_sorted() const { return x_sorted_; }
 
+    /// In-place single-point mutation (avoids copying the entire vector).
+    bool set_point_x(size_t idx, float value)
+    {
+        if (idx >= x_.size())
+            return false;
+        x_[idx] = value;
+        if (x_sorted_)
+        {
+            if ((idx > 0 && x_[idx - 1] > value) || (idx + 1 < x_.size() && value > x_[idx + 1]))
+                x_sorted_ = false;
+        }
+        mark_dirty();
+        return true;
+    }
+    bool set_point_y(size_t idx, float value)
+    {
+        if (idx >= y_.size())
+            return false;
+        y_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+
     /// Remove all points with x < x_threshold.  Assumes x is sorted ascending.
     /// Returns the number of points removed.  A double threshold is an
     /// absolute x value (see Series::erase_before).
@@ -616,6 +639,29 @@ class ScatterSeries : public Series
     std::span<const float> y_data() const { return y_; }
     size_t                 point_count() const { return std::min(x_.size(), y_.size()); }
     bool                   x_is_sorted() const { return x_sorted_; }
+
+    /// In-place single-point mutation (avoids copying the entire vector).
+    bool set_point_x(size_t idx, float value)
+    {
+        if (idx >= x_.size())
+            return false;
+        x_[idx] = value;
+        if (x_sorted_)
+        {
+            if ((idx > 0 && x_[idx - 1] > value) || (idx + 1 < x_.size() && value > x_[idx + 1]))
+                x_sorted_ = false;
+        }
+        mark_dirty();
+        return true;
+    }
+    bool set_point_y(size_t idx, float value)
+    {
+        if (idx >= y_.size())
+            return false;
+        y_[idx] = value;
+        mark_dirty();
+        return true;
+    }
 
     // Bring base-class getters into scope (setters below would otherwise hide them)
     using Series::color;

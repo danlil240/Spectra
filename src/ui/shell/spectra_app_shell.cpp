@@ -15,6 +15,7 @@
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
     #include "ui/layout/layout_manager.hpp"
+    #include "ui/overlay/axis_readout.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/knob_manager.hpp"
@@ -499,8 +500,13 @@ void SpectraNavRail::draw_markers_popover()
                 ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, row_h));
                 ImGui::SameLine();
 
-                std::string text = marker_series_name(m) + "   " + format_compact_value(m.data_x)
-                                   + ", " + format_compact_value(m.data_y);
+                std::string text =
+                    marker_series_name(m) + "   "
+                    + (m.is_3d ? format_compact_value(m.data_x)
+                               : ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 5))
+                    + ", "
+                    + (m.is_3d ? format_compact_value(m.data_y)
+                               : ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 5));
                 if (m.is_3d)
                     text += ", " + format_compact_value(m.data_z);
                 const float trash_w = row_h;

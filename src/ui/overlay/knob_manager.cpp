@@ -107,13 +107,16 @@ bool KnobManager::set_value(const std::string& name, float new_value)
 {
     std::function<void(float)> per_knob_cb;
     std::function<void()>      any_cb;
+    float                      clamped = new_value;
+    bool                       found   = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto& k : knobs_)
         {
             if (k.name == name)
             {
-                float clamped = std::clamp(new_value, k.min_val, k.max_val);
+                found   = true;
+                clamped = std::clamp(new_value, k.min_val, k.max_val);
                 if (clamped == k.value)
                     return true;
                 k.value     = clamped;
@@ -122,12 +125,12 @@ bool KnobManager::set_value(const std::string& name, float new_value)
                 break;
             }
         }
-        if (!per_knob_cb && !any_cb)
+        if (!found)
             return false;
     }
-    // Fire callbacks outside lock
+    // Fire callbacks outside lock with the clamped value
     if (per_knob_cb)
-        per_knob_cb(new_value);
+        per_knob_cb(clamped);
     if (any_cb)
         any_cb();
     return true;

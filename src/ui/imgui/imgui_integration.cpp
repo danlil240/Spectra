@@ -2116,6 +2116,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
     if (!initialized_)
         return false;
 
+    // A modal (Settings, export, confirm prompts) owns all pointer input, also
+    // over its dimmed surroundings: no wheel zoom or pan of the plot behind it.
+    if (ImGui::GetTopMostPopupModal() != nullptr)
+        return true;
+
     bool wants_capture      = ImGui::GetIO().WantCaptureMouse;
     bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     bool any_item_hovered   = ImGui::IsAnyItemHovered();
@@ -2146,6 +2151,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
 
     return wants_capture && (any_window_hovered || any_item_hovered);
 }
+bool ImGuiIntegration::modal_open() const
+{
+    return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;
+}
+
 bool ImGuiIntegration::wants_capture_keyboard() const
 {
     return initialized_ && ImGui::GetIO().WantCaptureKeyboard;

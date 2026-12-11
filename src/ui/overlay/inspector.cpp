@@ -69,9 +69,28 @@ void Inspector::draw(Figure& figure)
             break;
 
         case SelectionType::SeriesBrowser:
-            // Show only series browser (no figure properties)
+        {
             draw_series_browser(figure);
+            // After a deselect (Esc, click on empty canvas) keep showing the
+            // series that was being edited, so the result can be judged
+            // without the selection halo and the edit continued.
+            if (last_series_id_ == 0)
+                break;
+            Figure* fig_ptr = &figure;
+            Series* last = find_live_series([fig_ptr]() { return std::vector<Figure*>{fig_ptr}; },
+                                            last_series_id_,
+                                            nullptr);
+            if (!last)
+            {
+                last_series_id_ = 0;
+                break;
+            }
+            widgets::section_spacing();
+            widgets::separator();
+            widgets::section_spacing();
+            draw_series_properties(*last, 0);
             break;
+        }
 
         case SelectionType::Axes:
             draw_axes_picker(figure);
@@ -93,6 +112,7 @@ void Inspector::draw(Figure& figure)
                 widgets::section_spacing();
                 widgets::separator();
                 widgets::section_spacing();
+                last_series_id_ = ctx_.series->instance_id();
                 draw_series_properties(*ctx_.series, ctx_.series_index);
             }
             break;

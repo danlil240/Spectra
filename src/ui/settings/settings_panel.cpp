@@ -159,6 +159,15 @@ void SettingsPanel::draw()
     // (ImGuiCol_ModalWindowDimBg) and keeps input away from the plot underneath.
     // visible_ stays the source of truth; the popup follows it.
     static constexpr const char* k_popup_id = "Settings##spectra";
+    // A search belongs to one visit: the next time Settings opens it shows
+    // its tabs again.
+    if (visible_)
+        was_visible_ = true;
+    else if (was_visible_)
+    {
+        was_visible_ = false;
+        search_.clear();
+    }
     if (visible_ && !ImGui::IsPopupOpen(k_popup_id))
     {
         ImGui::OpenPopup(k_popup_id);
@@ -215,6 +224,18 @@ void SettingsPanel::draw()
     if (!visible_)
     {
         // Hidden programmatically (command, automation) while open.
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+
+    // Esc closes Settings, unless it belongs to something inside: a shortcut
+    // being captured, a text field being edited, or a popup opened from here.
+    if (!capturing_shortcut_ && !ImGui::IsAnyItemActive()
+        && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+        && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        visible_ = false;
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -303,8 +324,11 @@ void SettingsPanel::draw()
     // right height.  The window's first frame is hidden, so the auto-sizing
     // window is at its final size on the first visible frame.  Each tab has
     // its own child, so scrollbar state never carries over between tabs.
+    //
+    // The body always takes the full height left in the window, so the dialog
+    // keeps one size whichever tab is shown (it used to jump between tabs).
     const bool  known  = body_content_h_[body_slot] >= 0.0f;
-    const float used_h = known ? std::clamp(body_content_h_[body_slot], 1.0f, body_max_h_) : 1.0f;
+    const float used_h = known ? body_max_h_ : 1.0f;
     // Explicit width: a fill-width child inside an auto-resizing window feeds
     // its own width back into the window and can latch at the maximum.
     const float body_w = std::max(lim.min_size.x - 2.0f * style.WindowPadding.x, 1.0f);
@@ -341,7 +365,7 @@ void SettingsPanel::draw()
 
     // ImGui may enforce a minimum child height, so compare with the real one.
     const float actual_h = ImGui::GetItemRectSize().y;
-    const float need_h   = std::clamp(body_content_h_[body_slot], 1.0f, body_max_h_);
+    const float need_h   = body_max_h_;
     if (need_h > actual_h)
     {
         if (has_footer)

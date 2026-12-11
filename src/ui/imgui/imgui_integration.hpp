@@ -195,6 +195,8 @@ class ImGuiIntegration
 
     bool wants_capture_mouse() const;
     bool wants_capture_keyboard() const;
+    // A popup modal (Settings, export dialog, confirm prompt) is open.
+    bool modal_open() const;
     bool is_tab_interacting() const { return pane_tab_hovered_ || pane_tab_drag_.dragging; }
     bool is_menu_open() const { return !open_menu_label_.empty(); }
     const std::string& open_menu_label() const { return open_menu_label_; }

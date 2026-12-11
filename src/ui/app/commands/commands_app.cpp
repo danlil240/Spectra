@@ -14,6 +14,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include <imgui_internal.h>
 
     #include "ui/theme/icons.hpp"
 #endif
@@ -103,7 +104,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     //      being placed, annotation drag or pending annotation);
     //   2. the command palette, or an ImGui popup / menu (ImGui closes those
     //      itself on the same key);
-    //   3. finished tool results left on screen (measurement, ROI selection).
+    //   3. finished tool results left on screen (measurement, ROI selection);
+    //   4. the series selection.
     cmds.push_back({"app.cancel",
                     "Cancel / Close",
                     "Escape",
@@ -120,12 +122,30 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             cmd_palette.close();
                             return;
                         }
-                        if (ImGui::GetCurrentContext()
-                            && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
-                            return;
+                        if (ImGui::GetCurrentContext())
+                        {
+                            ImGuiContext& g = *ImGui::GetCurrentContext();
+                            // A modal handles Esc itself (Settings closes; a
+                            // confirm prompt wants an answer).
+                            if (ImGui::GetTopMostPopupModal() != nullptr)
+                                return;
+                            // Text being typed: ImGui reverts and leaves the field.
+                            if (ImGui::IsAnyItemActive())
+                                return;
+                            // Innermost popup: colour popover, combo list, menu.
+                            if (g.OpenPopupStack.Size > 0)
+                            {
+                                ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true);
+                                return;
+                            }
+                        }
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-                        ui_ctx.input_handler.dismiss_tool_results();
+                        if (ui_ctx.input_handler.dismiss_tool_results())
+                            return;
     #endif
+                        //   4. the series selection.
+                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized())
+                            ui_ctx.imgui_ui->deselect_series();
                     }});
 
     // File > Exit. Closes every window this process owns through the same

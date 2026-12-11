@@ -145,7 +145,7 @@ TEST(InspectorUndo, FigureLegendPosition)
     fig.subplot(1, 1, 1);
 
     UndoManager undo;
-    const auto  before = capture_figure_props(fig);
+    const auto  before    = capture_figure_props(fig);
     fig.legend().position = LegendPosition::BottomLeft;
     EXPECT_EQ(push_figure_props_undo(&undo, fig, before, capture_figure_props(fig)),
               "Legend position");

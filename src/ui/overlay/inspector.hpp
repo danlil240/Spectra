@@ -146,7 +146,9 @@ class Inspector
     AxesEdit      axes_edit_;
     FigureEdit    figure_edit_;
     LiveFiguresFn live_figures_;
-    ToastQueue*   toasts_ = nullptr;
+    // Series whose properties were shown last; still shown after a deselect.
+    std::uint64_t last_series_id_ = 0;
+    ToastQueue*   toasts_         = nullptr;
     // Open an edit when the target's state changed while its widgets were drawn.
     void track_series_edit(Series& s, const SeriesStyleState& before);
     void track_axes_edit(Axes& ax, const AxesPropsState& before);

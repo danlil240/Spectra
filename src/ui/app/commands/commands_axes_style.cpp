@@ -52,8 +52,8 @@ std::vector<CommandDescriptor> make_axes_style_commands(CommandContext& ctx)
         if (!ax)
             return;
         const ScaleType current = x_axis ? ax->xscale() : ax->yscale();
-        const ScaleType next = axis_scale_is_log(current) ? ScaleType::Linear : ScaleType::Log10;
-        const AxisScaleResult res = set_axis_scale(&ui_ctx.undo_mgr, *ax, x_axis, next);
+        const ScaleType next    = axis_scale_is_log(current) ? ScaleType::Linear : ScaleType::Log10;
+        const AxisScaleResult res  = set_axis_scale(&ui_ctx.undo_mgr, *ax, x_axis, next);
         const std::string     axis = x_axis ? "X" : "Y";
         if (res.non_positive > 0)
             ui_ctx.toasts.warning(non_positive_message(res.non_positive, x_axis),

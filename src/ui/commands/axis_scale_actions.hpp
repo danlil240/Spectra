@@ -76,8 +76,8 @@ inline std::string non_positive_message(size_t n, bool x_axis)
 {
     if (n == 0)
         return {};
-    return std::to_string(n) + (n == 1 ? " point" : " points") + " \xE2\x89\xA4 0 hidden on the log "
-           + (x_axis ? "X" : "Y") + " axis";
+    return std::to_string(n) + (n == 1 ? " point" : " points")
+           + " \xE2\x89\xA4 0 hidden on the log " + (x_axis ? "X" : "Y") + " axis";
 }
 
 /// Set the x (or y) scale of @p ax with one undo step.  That axis returns to
@@ -85,8 +85,8 @@ inline std::string non_positive_message(size_t n, bool x_axis)
 /// previous scale and limits.
 inline AxisScaleResult set_axis_scale(UndoManager* mgr, Axes& ax, bool x_axis, ScaleType scale)
 {
-    AxisScaleResult  res;
-    const ScaleType  old_scale = x_axis ? ax.xscale() : ax.yscale();
+    AxisScaleResult res;
+    const ScaleType old_scale = x_axis ? ax.xscale() : ax.yscale();
     if (old_scale == scale)
         return res;
     const AxisLimits old_lim = x_axis ? ax.x_limits() : ax.y_limits();

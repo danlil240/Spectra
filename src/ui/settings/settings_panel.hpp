@@ -77,11 +77,12 @@ class SettingsPanel
     ui::ThemeManager* theme_mgr_       = nullptr;
     ShortcutConfig*   shortcut_cfg_    = nullptr;
     bool              visible_         = false;
-    int               pending_tab_     = -1;     // tab to switch to (-1 = no pending switch)
-    int               active_tab_      = 0;      // tab whose body is drawn
-    int               recenter_frames_ = 0;      // frames left to re-center after opening
-    float             body_max_h_      = 0.0f;   // height budget of the scrolling tab body
-    float             body_origin_y_   = 0.0f;   // cursor y where the tab body starts
+    bool              was_visible_     = false;   // to clear the search on close
+    int               pending_tab_     = -1;      // tab to switch to (-1 = no pending switch)
+    int               active_tab_      = 0;       // tab whose body is drawn
+    int               recenter_frames_ = 0;       // frames left to re-center after opening
+    float             body_max_h_      = 0.0f;    // height budget of the scrolling tab body
+    float             body_origin_y_   = 0.0f;    // cursor y where the tab body starts
     char              filter_buf_[128] = {};
     SettingsVec2      last_pos_;   // window rect last frame
     SettingsVec2      last_size_;

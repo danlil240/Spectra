@@ -42,14 +42,14 @@ using LiveFiguresFn = std::function<std::vector<Figure*>()>;
 struct SeriesStyleState
 {
     spectra::Color color;
-    int         auto_color_index = -1;
-    char        color_letter     = 0;
-    bool        visible          = true;
-    LineStyle   line_style       = LineStyle::Solid;
-    MarkerStyle marker_style     = MarkerStyle::None;
-    float       marker_size      = 0.0f;
-    float       opacity          = 1.0f;
-    std::string label;
+    int            auto_color_index = -1;
+    char           color_letter     = 0;
+    bool           visible          = true;
+    LineStyle      line_style       = LineStyle::Solid;
+    MarkerStyle    marker_style     = MarkerStyle::None;
+    float          marker_size      = 0.0f;
+    float          opacity          = 1.0f;
+    std::string    label;
     // LineSeries only
     bool          is_line    = false;
     float         line_width = 0.0f;
@@ -310,8 +310,8 @@ inline std::string describe_figure_change(const FigurePropsState& a, const Figur
         || a.style.background_override != b.style.background_override)
         what.push_back("Background colour");
     {
-        FigureStyle la      = a.style;
-        la.background       = b.style.background;
+        FigureStyle la         = a.style;
+        la.background          = b.style.background;
         la.background_override = b.style.background_override;
         if (!same_figure_style(la, b.style))
             what.push_back("Figure layout");

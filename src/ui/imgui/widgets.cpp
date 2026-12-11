@@ -481,6 +481,13 @@ bool color_field(const char* label, spectra::Color& color)
     {
         float col[4] = {color.r, color.g, color.b, color.a};
 
+        // Enter accepts and closes (Esc closes through app.cancel); while the
+        // hex / RGB field is being typed in, Enter belongs to that field.
+        if (!ImGui::IsAnyItemActive()
+            && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+            ImGui::CloseCurrentPopup();
+
         // Hue wheel color picker with alpha bar
         if (ImGui::ColorPicker4("##picker",
                                 col,

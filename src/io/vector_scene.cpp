@@ -50,6 +50,8 @@
 #include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include <limits>
+
 #include "data/line_decimation.hpp"
 #include "io/svg_label_metrics.hpp"
 #include "io/text_metrics.hpp"
@@ -978,6 +980,21 @@ void emit_contour_series(SceneContext&        c,
                          const Color&         col,
                          float                alpha);
 
+// True when the finite x values never decrease (NaN / inf gaps are skipped).
+bool finite_x_is_sorted(std::span<const float> x)
+{
+    float prev = -std::numeric_limits<float>::infinity();
+    for (const float v : x)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (v < prev)
+            return false;
+        prev = v;
+    }
+    return true;
+}
+
 // A LineSeries' line: through its points, or the step corners of a step
 // draw style (data::expand_steps, as the renderer).  Density mode splits the
 // path into short pieces drawn translucently (one path never overlaps itself
@@ -1016,6 +1033,35 @@ void emit_line_path(SceneContext&     c,
     }
     if (density >= 1.0f)
     {
+        // Very long lines (a 2M-point log made a multi-megabyte SVG that
+        // viewers choke on): keep the first, lowest, highest and last point of
+        // every quarter-pixel column (M4, as the renderer does per pixel), so
+        // the drawn line is the same even zoomed in 4x.  Only for x-sorted
+        // data, where a column is one run of points.
+        std::vector<float> kx;
+        std::vector<float> ky;
+        constexpr double   SUBCOLUMNS = 4.0;
+        const auto columns = static_cast<size_t>(std::ceil(std::max(1.0f, m.vp_w)) * SUBCOLUMNS);
+        if (data::should_m4_decimate(lx.size(), columns) && finite_x_is_sorted(lx))
+        {
+            std::vector<uint32_t> keep;
+            data::m4_decimate(
+                ly,
+                0,
+                lx.size(),
+                columns,
+                [&](size_t i) { return (m.map_x(xoff + lx[i]) - m.vp_x) * SUBCOLUMNS; },
+                keep);
+            kx.reserve(keep.size());
+            ky.reserve(keep.size());
+            for (const uint32_t i : keep)
+            {
+                kx.push_back(lx[i]);
+                ky.push_back(ly[i]);
+            }
+            lx = kx;
+            ly = ky;
+        }
         emit_stroke_path(c,
                          polyline_path(lx, ly, m, xoff, yoff),
                          "line",

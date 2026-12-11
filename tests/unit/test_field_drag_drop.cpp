@@ -397,3 +397,33 @@ TEST(PlotTargetCoverage, AllTargets)
     EXPECT_STREQ(check(PlotTarget::CurrentAxes), "current_axes");
     EXPECT_STREQ(check(PlotTarget::NewSubplot), "new_subplot");
 }
+
+// ---------------------------------------------------------------------------
+// Payload bytes — what a canvas drop target receives
+// ---------------------------------------------------------------------------
+
+TEST(FieldDragPayloadBytes, RoundTrip)
+{
+    FieldDragPayload in;
+    in.topic_name = "/imu/data";
+    in.field_path = "linear_acceleration.x";
+    in.type_name  = "sensor_msgs/msg/Imu";
+    in.label      = FieldDragPayload::make_label(in.topic_name, in.field_path);
+
+    const std::vector<unsigned char> bytes = FieldDragDrop::encode_payload(in);
+    FieldDragPayload                 out;
+    ASSERT_TRUE(FieldDragDrop::parse_payload_bytes(bytes.data(), bytes.size(), out));
+    EXPECT_EQ(out.topic_name, in.topic_name);
+    EXPECT_EQ(out.field_path, in.field_path);
+    EXPECT_EQ(out.type_name, in.type_name);
+    EXPECT_EQ(out.label, in.label);
+}
+
+TEST(FieldDragPayloadBytes, ShortOrEmptyIsRejected)
+{
+    FieldDragPayload                 out;
+    const std::vector<unsigned char> bytes = FieldDragDrop::encode_payload(FieldDragPayload{});
+    EXPECT_FALSE(FieldDragDrop::parse_payload_bytes(bytes.data(), bytes.size(), out));
+    EXPECT_FALSE(FieldDragDrop::parse_payload_bytes(bytes.data(), 8, out));
+    EXPECT_FALSE(FieldDragDrop::parse_payload_bytes(nullptr, 0, out));
+}

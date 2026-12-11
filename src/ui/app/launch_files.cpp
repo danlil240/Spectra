@@ -2,6 +2,8 @@
 
 #include "launch_files.hpp"
 
+#include "ui/workspace/native_plugin_manifest.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -35,6 +37,44 @@ OpenFileKind classify_open_file(std::string_view                               p
     if (ext == "ulg" || ext == "mcap")
         return OpenFileKind::Log;
     return OpenFileKind::Unsupported;
+}
+
+NativeFileTypes native_file_types(const std::vector<NativePluginManifest>& loadable)
+{
+    NativeFileTypes out;
+    out.any_loadable = !loadable.empty();
+    for (const NativePluginManifest& m : loadable)
+    {
+        out.directories = out.directories || m.opens_directories;
+        for (std::string ext : m.file_extensions)
+        {
+            if (!ext.empty() && ext.front() == '.')
+                ext.erase(ext.begin());
+            std::transform(ext.begin(),
+                           ext.end(),
+                           ext.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!ext.empty()
+                && std::find(out.extensions.begin(), out.extensions.end(), ext)
+                       == out.extensions.end())
+                out.extensions.push_back(std::move(ext));
+        }
+    }
+    return out;
+}
+
+bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
+{
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec))
+        return types.directories;
+    if (!std::filesystem::is_regular_file(path, ec))
+        return false;
+    if (classify_open_file(path) != OpenFileKind::Unsupported)
+        return true;
+    const std::string ext = open_file_extension(path);
+    return std::find(types.extensions.begin(), types.extensions.end(), ext)
+           != types.extensions.end();
 }
 
 std::string open_file_kind_label(std::string_view path)
@@ -117,7 +157,8 @@ std::string launch_usage()
            "\n"
            "Files are opened as if dropped on the window: CSV/TSV files open the\n"
            "column picker, ULog (.ulg) and MCAP (.mcap) logs open in the log browser,\n"
-           "and .spectra layouts open like File > Open Layout.\n"
+           "and .spectra layouts open like File > Open Layout.  Native plugins add\n"
+           "file types and folders (see SPECTRA_PLUGIN_PATH).\n"
            "\n"
            "Options:\n"
            "  --layout FILE    Open a layout file (File > Save Layout) and\n"
@@ -132,6 +173,8 @@ std::string launch_usage()
            "  SPECTRA_NO_DAEMON_DISCOVERY=1   Stay in-process even if a\n"
            "                                  Spectra daemon is running.\n"
            "  SPECTRA_NO_NATIVE_DIALOGS=1     Suppress native file dialogs.\n"
+           "  SPECTRA_PLUGIN_PATH=DIR[:DIR]   More directories to load native\n"
+           "                                  plugins (*.plugin.json) from.\n"
            "  SPECTRA_AUTOMATION=1            Alias for SPECTRA_NO_NATIVE_DIALOGS.\n";
 }
 

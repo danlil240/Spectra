@@ -312,6 +312,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // data files (CSV/TSV, ULog, MCAP).
     auto open_any = [&, file_name_of](const std::string& path) -> bool
     {
+        // File types (and bag folders) that plugins open come first.
+        if (ui_ctx.plugin_file_open && ui_ctx.plugin_file_open(path))
+            return true;
         std::error_code ec;
         if (!std::filesystem::is_regular_file(path, ec))
         {

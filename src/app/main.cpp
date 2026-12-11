@@ -13,6 +13,8 @@
 #include "ipc/transport.hpp"
 #include "ui/app/launch_files.hpp"
 #include "ui/native_dialog_policy.hpp"
+#include "ui/workspace/host_build_id.hpp"
+#include "ui/workspace/native_plugin_manifest.hpp"
 
 #ifndef _WIN32
     #include "ipc/codec.hpp"
@@ -220,6 +222,28 @@ bool maybe_attach_to_running_daemon()
 
 #endif
 
+// Native plugins that would load into this process, from their manifests
+// alone (the app loads them later, in App::run()).  Linux only.
+std::vector<spectra::NativePluginManifest> loadable_native_plugins()
+{
+    std::vector<spectra::NativePluginManifest> out;
+#if defined(__linux__)
+    std::error_code ec;
+    const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec)
+        return out;
+    const auto env  = [](const char* name) -> const char* { return std::getenv(name); };
+    const auto dirs = spectra::native_plugin_search_dirs(exe.parent_path().string(),
+                                                         std::getenv("SPECTRA_PLUGIN_PATH"));
+    for (auto& m : spectra::discover_native_plugins(dirs))
+    {
+        if (spectra::native_plugin_rejection(m, spectra_host_build_id(), env).empty())
+            out.push_back(std::move(m));
+    }
+#endif
+    return out;
+}
+
 }   // namespace
 
 int main(int argc, char* argv[])
@@ -260,6 +284,11 @@ int main(int argc, char* argv[])
         }
     }
 
+    // Native plugins this process will load (manifests only, nothing opened
+    // yet): they add file types and folders the command line accepts.
+    const std::vector<spectra::NativePluginManifest> native_plugins = loadable_native_plugins();
+    const spectra::NativeFileTypes native_types = spectra::native_file_types(native_plugins);
+
     // Positional files open as if dropped on the window.  A missing or
     // unsupported one is still handed over, so the window says so in a toast:
     // started from a file manager or launcher, nobody reads stderr.
@@ -267,11 +296,13 @@ int main(int argc, char* argv[])
     for (const std::string& f : args.files)
     {
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(f, ec))
+        if (!std::filesystem::exists(f, ec))
             std::cerr << "spectra: warning: file not found: " << f << "\n";
-        else if (spectra::classify_open_file(f) == spectra::OpenFileKind::Unsupported)
+        else if (!spectra::accept_launch_path(f, native_types))
             std::cerr << "spectra: warning: unsupported file type: " << f
-                      << " (CSV, TSV, ULog, MCAP or .spectra layout expected)\n";
+                      << " (CSV, TSV, ULog, MCAP, .spectra layout"
+                      << (native_types.any_loadable ? " or a type a plugin opens" : "")
+                      << " expected)\n";
         open_files.push_back(f);
     }
 
@@ -281,7 +312,13 @@ int main(int argc, char* argv[])
                                 spectra::default_file_log_level());
     // Files and layouts are opened by this process (spectra-window cannot take
     // them yet), so stay in-process when any are given.
-    if (layout_path.empty() && open_files.empty())
+    // A native plugin runs in this process only (spectra-window does not load
+    // them), so stay in-process when one is available.
+    if (native_types.any_loadable)
+        SPECTRA_LOG_INFO("app",
+                         "native plugin {} available: running in-process",
+                         native_plugins.front().name);
+    else if (layout_path.empty() && open_files.empty())
         maybe_attach_to_running_daemon();
     else if (!layout_path.empty())
         SPECTRA_LOG_INFO("app", "Opening layout {} (in-process)", layout_path);

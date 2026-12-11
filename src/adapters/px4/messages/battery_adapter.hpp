@@ -3,7 +3,7 @@
 // Battery status adapter — converts ULog battery_status messages
 // into battery frames for visualization.
 
-#include "../ulog_reader.hpp"
+#include "ulog_reader.hpp"
 
 #include <string>
 #include <vector>

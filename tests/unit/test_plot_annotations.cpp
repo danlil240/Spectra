@@ -2,7 +2,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
 
-#include "math/expression_eval.hpp"
+#include "math/expression_engine.hpp"
 #include "ui/plot/plot_annotations.hpp"
 
 TEST(PlotAnnotations, HorizontalReferenceLine)
@@ -50,10 +50,12 @@ TEST(PlotAnnotations, LegendHiddenDataSeriesIsNotReferenceLine)
 
 TEST(PlotAnnotations, FunctionPlotParabola)
 {
-    spectra::Axes ax;
-    auto          info = spectra::parse_expression("x^2");
-    ASSERT_TRUE(info.ast != nullptr);
-    auto& line = spectra::ui::add_function_plot(ax, *info.ast, -2.0f, 2.0f, 5, "x^2");
+    spectra::Axes             ax;
+    spectra::ExpressionEngine expr;
+    spectra::CompileOptions   options;
+    options.plain_names = true;
+    ASSERT_TRUE(expr.compile("x^2", options).ok);
+    auto& line = spectra::ui::add_function_plot(ax, expr, -2.0f, 2.0f, 5, "x^2");
     ASSERT_EQ(line.point_count(), 5u);
     EXPECT_FLOAT_EQ(line.x_data()[0], -2.0f);
     EXPECT_FLOAT_EQ(line.y_data()[0], 4.0f);

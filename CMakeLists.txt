@@ -87,6 +87,10 @@ endif()
 
 include(GNUInstallDirs)
 
+# Build id of this build, for native plugins (generated/spectra/build_id.hpp).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SpectraBuildId.cmake)
+set(SPECTRA_SOURCE_DIR_FOR_EXPORTS ${CMAKE_CURRENT_SOURCE_DIR})
+
 # Generate version header.  generated/spectra/version.hpp is used by internal
 # targets; generated/public/ holds only public generated headers and is part of
 # spectra-core's build-tree include path (find_package from the build dir).
@@ -125,6 +129,27 @@ else()
 endif()
 
 
+# Built-in plot presets of PX4 logs (src/io/logs/px4/presets/*.json).  Editing
+# one re-runs the configure step, which embeds it again.
+foreach(_preset flight_overview attitude_tracking rate_tracking position_tracking
+                vibration power gps_ekf_health)
+    set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/io/logs/px4/presets/${_preset}.json)
+    string(REPLACE "_" ";" _words ${_preset})
+    set(_var "Px4Preset")
+    foreach(_w ${_words})
+        string(SUBSTRING ${_w} 0 1 _first)
+        string(SUBSTRING ${_w} 1 -1 _rest)
+        string(TOUPPER ${_first} _first)
+        string(APPEND _var "${_first}${_rest}")
+    endforeach()
+    embed_binary_file(
+        INPUT    ${_preset_json}
+        OUTPUT   ${CMAKE_CURRENT_BINARY_DIR}/generated/px4_preset_${_preset}.hpp
+        VARIABLE ${_var}
+    )
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_preset_json})
+endforeach()
+
 # Static by default.  Declared here because ROS2 Lyrical's ament_cmake_ros_core
 # otherwise defaults it to ON, and spectra-core does not link as a shared library.
 if(SPECTRA_IS_TOP_LEVEL)
@@ -143,6 +168,15 @@ option(SPECTRA_USE_MCAP    "Open MCAP logs in the log browser (fetches foxglove/
 # that add_subdirectory()/FetchContent consumers get just the library.
 option(SPECTRA_USE_ROS2    "Enable ROS2 adapter (requires sourced ROS2 workspace)" ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_ROS2_BAG    "Enable rosbag2 support (requires rosbag2 packages)"    ON)
+# The main app's ROS 2 plugin (lib/spectra/plugins/libspectra_ros.so), loaded
+# when ROS 2 is sourced.  Linux only: it resolves Spectra from the executable.
+if(SPECTRA_USE_ROS2 AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    set(_spectra_ros_plugin_default ON)
+else()
+    set(_spectra_ros_plugin_default OFF)
+endif()
+option(SPECTRA_BUILD_ROS_PLUGIN "Build the main app's ROS 2 plugin (needs SPECTRA_USE_ROS2, Linux)"
+       ${_spectra_ros_plugin_default})
 option(SPECTRA_USE_PX4     "Enable PX4 ULog adapter (ULog visualizer + MAVLink)"   ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
@@ -269,6 +303,8 @@ file(GLOB_RECURSE SPECTRA_RENDER_SOURCES src/render/*.cpp)
 file(GLOB_RECURSE SPECTRA_PLATFORM_SOURCES src/platform/*.cpp)
 file(GLOB_RECURSE SPECTRA_ANIM_SOURCES   src/anim/*.cpp)
 file(GLOB_RECURSE SPECTRA_IO_SOURCES     src/io/*.cpp)
+# MAVLink links (sockets, serial ports) belong to spectra, not to the headless core.
+list(FILTER SPECTRA_IO_SOURCES EXCLUDE REGEX "/src/io/mavlink/")
 file(GLOB_RECURSE SPECTRA_DATA_SOURCES  src/data/*.cpp)
 file(GLOB_RECURSE SPECTRA_MATH_SOURCES  src/math/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
@@ -288,6 +324,8 @@ file(GLOB SPECTRA_DAEMON_SOURCES
 file(GLOB SPECTRA_UI_SOURCES src/ui/app/app.cpp src/ui/app/app_inproc.cpp src/ui/app/app_multiproc.cpp src/ui/app/app_step.cpp)
 foreach(_ui_src
     src/app/inproc_topic_server.cpp
+    src/ui/app/file_open_handlers.cpp
+    src/ui/app/app_native_plugin_host.cpp
     src/ui/app/launch_files.cpp
     src/ui/app/window_ui_context_builder.cpp
     src/ui/app/window_manager_bootstrap.cpp
@@ -306,6 +344,8 @@ foreach(_ui_src
     src/ui/input/gesture_recognizer.cpp
     src/ui/animation/transition_engine.cpp
     src/ui/figures/figure_manager.cpp
+    src/ui/figures/spectrum_figure.cpp
+    src/ui/logs/px4/px4_log_plots.cpp
     src/ui/viewmodel/figure_view_model.cpp
     src/ui/viewmodel/axes_view_model.cpp
     src/ui/viewmodel/series_view_model.cpp
@@ -316,6 +356,7 @@ foreach(_ui_src
     src/ui/docking/dock_arrange.cpp
     src/ui/panel/panel_detach_controller.cpp
     src/ui/shell/panel.cpp
+    src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
     src/ui/shell/nav_rail.cpp
@@ -549,6 +590,23 @@ target_compile_definitions(spectra PRIVATE
 )
 target_compile_definitions(spectra PRIVATE SPECTRA_PRESENT_MODE_${SPECTRA_PRESENT_MODE})
 
+# Live MAVLink (UDP, TCP, serial): the link and decoder behind spectra-px4's live
+# mode and the main app's MAVLink data source.  Not in wasm builds (no sockets).
+if(NOT EMSCRIPTEN)
+    target_sources(spectra PRIVATE
+        src/io/mavlink/mavlink_codec.cpp
+        src/io/mavlink/mavlink_dialect.cpp
+        src/io/mavlink/mavlink_transport.cpp
+        src/io/mavlink/px4_bridge.cpp
+        src/ui/live/mavlink_live.cpp
+        src/ui/data_sidebar/mavlink_provider.cpp
+    )
+    target_compile_definitions(spectra PUBLIC SPECTRA_HAS_MAVLINK)
+    if(WIN32)
+        target_link_libraries(spectra PRIVATE ws2_32)
+    endif()
+endif()
+
 # Emscripten: browsers have no Vulkan, so resolve the Vulkan backend's entry
 # points with generated stubs that fail cleanly at init.
 if(EMSCRIPTEN)
@@ -752,6 +810,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(imgui)
+    set(_spectra_imgui_header ${imgui_SOURCE_DIR}/imgui.h)
 
     # ImGui core (always present when ImGui is enabled)
     if(SPECTRA_USE_GLFW)
@@ -826,6 +885,11 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/plugin_api.cpp
         src/ui/workspace/plugin_guard.cpp
         src/ui/workspace/plugin_manifest.cpp
+        src/ui/workspace/plugin_ui_registry.cpp
+        src/ui/workspace/host_build_id.cpp
+        src/ui/workspace/native_plugin_manifest.cpp
+        src/ui/workspace/native_plugin_loader.cpp
+        src/ui/app/window_host.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
         src/ui/app/commands/command_descriptor.cpp
@@ -849,6 +913,8 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
         src/ui/logs/log_browser_panel.cpp
+        src/ui/logs/px4/ulog_file_panel.cpp
+        src/ui/logs/px4/px4_log_view.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
         src/ui/data_sidebar/data_sidebar.cpp
@@ -983,24 +1049,12 @@ endif()
 # No external dependencies beyond POSIX sockets — always buildable.
 if(SPECTRA_USE_PX4)
     add_library(spectra_px4_adapter
-        src/adapters/px4/mavlink_codec.cpp
-        src/adapters/px4/mavlink_dialect.cpp
-        src/adapters/px4/mavlink_transport.cpp
         src/adapters/px4/px4_adapter.cpp
-        src/adapters/px4/px4_bridge.cpp
-        src/adapters/px4/px4_csv_export.cpp
-        src/adapters/px4/px4_derived.cpp
         src/adapters/px4/px4_plot_manager.cpp
-        src/adapters/px4/px4_presets.cpp
         src/adapters/px4/px4_ulog_binding.cpp
         src/adapters/px4/px4_app_shell.cpp
         src/adapters/px4/px4_app_shell_menus.cpp
-        src/adapters/px4/px4_recent_files.cpp
-        src/adapters/px4/px4_session.cpp
-        src/adapters/px4/px4_timeline.cpp
-        src/adapters/px4/ui/ulog_file_panel.cpp
         src/adapters/px4/ui/live_connection_panel.cpp
-        src/adapters/px4/ui/px4_panel_helpers.cpp
     )
 
     target_link_libraries(spectra_px4_adapter PUBLIC spectra)
@@ -1092,6 +1146,11 @@ if(SPECTRA_BUILD_EMBED_SHARED)
     )
 endif()
 
+spectra_write_build_id("${_spectra_imgui_header}")
+# nlohmann/json for native plugin manifests.
+set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
+    PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+
 # spectra — main application executable (welcome screen, no initial figure)
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
@@ -1108,6 +1167,14 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
         ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
+    # Native plugins resolve Spectra's symbols from this executable.
+    spectra_export_host_symbols(spectra-app)
+endif()
+
+# The main app's ROS 2 plugin: after spectra-app (it needs the build id and the
+# exported executable), before tests/.
+if(SPECTRA_BUILD_ROS_PLUGIN AND TARGET spectra_ros_core_objects AND TARGET spectra-app)
+    add_subdirectory(src/adapters/ros2/plugin)
 endif()
 
 # Multi-process daemon + window agent binaries

@@ -1,0 +1,318 @@
+// ROS fields plotted in the main app while a bag is open: the window's plot
+// requests (Bag Info's Plot, the Topic Monitor, field drops, the Data sidebar)
+// read the whole recording from the bag instead of subscribing to live DDS
+// data, and go back to live data once the bag is closed.
+//
+// Needs a ROS 2 runtime and rosbag2: the tests write bags, open them in the
+// plugin's bag and publish on the same topics.
+
+#include <gtest/gtest.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+
+#include <chrono>
+#include <memory>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/float64.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "float64_test_bag.hpp"
+#include "plugin/ros_bag_plots.hpp"
+#include "plugin/ros_live_plots.hpp"
+#include "plugin/ros_plugin_bag.hpp"
+#include "plugin/ros_topic_provider.hpp"
+#include "ros_core.hpp"
+#include "topic_discovery.hpp"
+
+using namespace spectra;
+using namespace spectra::adapters::ros2;
+using spectra::ui::data_sidebar::PlotResult;
+using spectra::ui::data_sidebar::PlotTarget;
+
+namespace
+{
+
+template <typename Pred>
+bool wait_for(Pred pred, std::chrono::milliseconds timeout = std::chrono::seconds(10))
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!pred() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return pred();
+}
+
+std::vector<double> xs(const LineSeries& s)
+{
+    std::vector<double> out;
+    for (const float v : s.x_data())
+        out.push_back(s.x_offset() + static_cast<double>(v));
+    return out;
+}
+
+std::vector<double> ys(const LineSeries& s)
+{
+    std::vector<double> out;
+    for (const float v : s.y_data())
+        out.push_back(s.y_offset() + static_cast<double>(v));
+    return out;
+}
+
+class RosBagPlotsTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        RosCoreConfig cfg;
+        cfg.node_name = "ros_bag_plots_test";
+        core_         = std::make_unique<RosCore>(cfg);
+        ASSERT_TRUE(core_->init(0, nullptr));
+        ASSERT_TRUE(core_->start());
+        bag_       = std::make_unique<RosPluginBag>(*core_);
+        plots_     = std::make_unique<RosLivePlots>(*core_, 0);
+        bag_plots_ = std::make_unique<RosBagPlots>(*core_, *bag_);
+        provider_  = std::make_unique<RosTopicProvider>(*core_, *plots_, bag_plots_.get());
+        pub_node_  = rclcpp::Node::make_shared("ros_bag_plots_pub");
+    }
+    void TearDown() override
+    {
+        pub_node_.reset();
+        provider_.reset();
+        bag_plots_.reset();
+        plots_.reset();
+        bag_.reset();
+        core_->shutdown();
+        core_.reset();
+    }
+
+    void open_bag(const float64_test_bag::Bag& bag)
+    {
+        ASSERT_FALSE(bag.storage.empty());
+        std::string error;
+        ASSERT_TRUE(bag_->open(bag.folder, error)) << error;
+    }
+
+    // A Float64 publisher, once discovery knows its topic.
+    rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr publisher(const std::string& topic)
+    {
+        auto pub = pub_node_->create_publisher<std_msgs::msg::Float64>(topic, 100);
+        EXPECT_TRUE(wait_for(
+            [&]
+            {
+                core_->discovery()->refresh();
+                return !core_->topic_type(topic).empty();
+            }));
+        return pub;
+    }
+
+    // Ticks both kinds of plots, as the window does once per frame, until the
+    // bag plots have read everything they were asked for.
+    bool load(std::vector<Figure*> figures)
+    {
+        return wait_for(
+            [&]
+            {
+                plots_->tick(figures, figures);
+                bag_plots_->tick(figures);
+                return !bag_plots_->busy() && bag_plots_->pending_count() == 0;
+            });
+    }
+
+    std::unique_ptr<RosCore>          core_;
+    std::unique_ptr<RosPluginBag>     bag_;
+    std::unique_ptr<RosLivePlots>     plots_;
+    std::unique_ptr<RosBagPlots>      bag_plots_;
+    std::unique_ptr<RosTopicProvider> provider_;
+    std::shared_ptr<rclcpp::Node>     pub_node_;
+};
+
+}   // namespace
+
+// Bag Info's Plot sends the topic alone (its type is only in the bag): the
+// default field of the recording is plotted, every message of it at once.
+TEST_F(RosBagPlotsTest, BagTopicPlotsTheWholeRecording)
+{
+    const auto bag = float64_test_bag::write("bag_plots_whole", "/bag_plots/a", {1, 2, 3, 4});
+    open_bag(bag);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes          = &ax;
+    const PlotResult res = provider_->plot_topic("/bag_plots/a", "", "", target);
+    ASSERT_TRUE(res.ok) << res.message;
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(plots_->feed_count(), 0u);
+
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(ys(*line), (std::vector<double>{1, 2, 3, 4}));
+    const std::vector<double> x = xs(*line);
+    ASSERT_EQ(x.size(), 4u);
+    for (size_t i = 0; i < x.size(); ++i)
+        EXPECT_NEAR(x[i], 0.1 * static_cast<double>(i), 1e-6);
+    // The whole recording is on screen, not a following window of live data.
+    EXPECT_FALSE(ax.is_presented_buffer_following());
+    EXPECT_LE(ax.x_limits().min, 0.0);
+    EXPECT_GE(ax.x_limits().max, 0.3);
+    EXPECT_EQ(plots_->feed_count(), 0u);
+}
+
+// A live publisher on a topic the bag also has does not reach the bag's plot.
+TEST_F(RosBagPlotsTest, LivePublisherOnABagTopicDoesNotFeedThePlot)
+{
+    const auto bag = float64_test_bag::write("bag_plots_live", "/bag_plots/b", {5, 6, 7});
+    auto       pub = publisher("/bag_plots/b");
+    open_bag(bag);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic_field("/bag_plots/b", "data", target).ok);
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+
+    const std::vector<Figure*> figs{&fig};
+    for (int i = 0; i < 20; ++i)
+    {
+        std_msgs::msg::Float64 msg;
+        msg.data = 99.0;
+        pub->publish(msg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        plots_->tick(figs, figs);
+        bag_plots_->tick(figs);
+    }
+    ASSERT_TRUE(load({&fig}));
+    EXPECT_EQ(ys(*line), (std::vector<double>{5, 6, 7}));
+    EXPECT_EQ(plots_->feed_count(), 0u);
+}
+
+// Without a bag, and once it is closed, the same request plots live data.
+TEST_F(RosBagPlotsTest, WithoutABagTheTopicPlotsLive)
+{
+    const auto bag = float64_test_bag::write("bag_plots_closed", "/bag_plots/c", {1, 2});
+    auto       pub = publisher("/bag_plots/c");
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/c", "data", "", target).ok);
+    EXPECT_EQ(plots_->feed_count(), 1u);
+    EXPECT_EQ(bag_plots_->pending_count(), 0u);
+
+    open_bag(bag);
+    bag_->close();
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/c", "", "", target).ok);
+    EXPECT_EQ(plots_->feed_count(), 2u);
+    EXPECT_EQ(bag_plots_->pending_count(), 0u);
+}
+
+// A topic the open bag does not have stays live.
+TEST_F(RosBagPlotsTest, TopicNotInTheBagPlotsLive)
+{
+    const auto bag = float64_test_bag::write("bag_plots_other", "/bag_plots/d", {1, 2});
+    auto       pub = publisher("/bag_plots/e");
+    open_bag(bag);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/e", "", "", target).ok);
+    EXPECT_EQ(plots_->feed_count(), 1u);
+    EXPECT_EQ(bag_plots_->pending_count(), 0u);
+}
+
+// Two plots of one field both get the recording.
+TEST_F(RosBagPlotsTest, TwoPlotsOfOneFieldBothFill)
+{
+    const auto bag = float64_test_bag::write("bag_plots_twice", "/bag_plots/f", {3, 4});
+    open_bag(bag);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/f", "data", "", target).ok);
+    ASSERT_EQ(ax.series().size(), 2u);
+    ASSERT_TRUE(load({&fig}));
+    for (const auto& s : ax.series())
+    {
+        const auto* line = dynamic_cast<const LineSeries*>(s.get());
+        ASSERT_NE(line, nullptr);
+        EXPECT_EQ(ys(*line), (std::vector<double>{3, 4}));
+    }
+}
+
+// The figure goes before the recording is read: nothing is written anywhere.
+TEST_F(RosBagPlotsTest, FigureClosedBeforeTheDataArrives)
+{
+    const auto bag = float64_test_bag::write("bag_plots_gone", "/bag_plots/g", {1, 2, 3});
+    open_bag(bag);
+
+    auto       fig = std::make_unique<Figure>();
+    PlotTarget target;
+    target.axes = &fig->subplot(1, 1, 1);
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/g", "data", "", target).ok);
+    EXPECT_EQ(bag_plots_->pending_count(), 1u);
+    fig.reset();
+
+    Figure other;
+    other.subplot(1, 1, 1);
+    ASSERT_TRUE(load({&other}));
+    EXPECT_TRUE(other.axes()[0]->series().empty());
+}
+
+// Another bag opened while the first is read: the first bag's data never
+// lands in the plot.
+TEST_F(RosBagPlotsTest, BagReplacedBeforeTheDataArrives)
+{
+    const auto first  = float64_test_bag::write("bag_plots_first", "/bag_plots/h", {1, 2});
+    const auto second = float64_test_bag::write("bag_plots_second", "/bag_plots/h", {8, 9});
+    open_bag(first);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes = &ax;
+    ASSERT_TRUE(provider_->plot_topic("/bag_plots/h", "data", "", target).ok);
+    open_bag(second);
+    ASSERT_TRUE(load({&fig}));
+    ASSERT_EQ(ax.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_TRUE(ys(*line).empty());
+}
+
+// A field the bag's type does not have is refused, and nothing is added.
+TEST_F(RosBagPlotsTest, UnknownFieldIsRefused)
+{
+    const auto bag = float64_test_bag::write("bag_plots_field", "/bag_plots/i", {1});
+    open_bag(bag);
+
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget target;
+    target.axes          = &ax;
+    const PlotResult res = provider_->plot_topic_field("/bag_plots/i", "nope", target);
+    EXPECT_FALSE(res.ok);
+    EXPECT_TRUE(ax.series().empty());
+    EXPECT_EQ(plots_->feed_count(), 0u);
+}
+
+int main(int argc, char** argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    rclcpp::init(argc, argv);
+    const int rc = RUN_ALL_TESTS();
+    rclcpp::shutdown();
+    return rc;
+}

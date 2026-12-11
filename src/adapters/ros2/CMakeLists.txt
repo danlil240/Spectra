@@ -168,8 +168,13 @@ int main()
         LINK_LIBRARIES rosbag2_storage::rosbag2_storage)
 endif()
 
-# Adapter library — all ROS2 adapter source lives under src/adapters/ros2/
-add_library(spectra_ros2_adapter
+# Adapter sources.  The core (the process's ROS state and a window's ROS
+# panels) is compiled once, position independent, into
+# spectra_ros_core_objects; the static adapter (spectra-ros, the tests) and the
+# main app's ROS plugin (plugin/) both take those objects.  The spectra-ros
+# shell (its own plots, exports and sessions) goes into the static adapter
+# only.
+set(SPECTRA_ROS_CORE_SOURCES
     ros2_adapter.cpp
     ros2_bridge.cpp
     topic_discovery.cpp
@@ -178,10 +183,8 @@ add_library(spectra_ros2_adapter
     generic_subscriber.cpp
     topic_monitor_policy.cpp
     topic_subscription_hub.cpp
-    ros_plot_manager.cpp
     ui/topic_list_panel.cpp
     ui/topic_echo_panel.cpp
-    ui/plot_toolbar.cpp
     ui/topic_stats_overlay.cpp
     ui/field_drag_drop.cpp
     ui/node_graph_panel.cpp
@@ -222,14 +225,49 @@ add_library(spectra_ros2_adapter
     scene/mesh_primitives.cpp
     scene/scene_renderer.cpp
     tf/tf_buffer.cpp
+    tf/tf_listener.cpp
     urdf/robot_kinematics.cpp
     urdf/urdf_parser.cpp
     ui/displays_panel.cpp
     ui/inspector_panel.cpp
     ui/scene_viewport.cpp
     ui/tf_tree_panel.cpp
+    ros_core.cpp
+    ros_panels.cpp
+    service_caller.cpp
+    service_message_codec.cpp
+    ui/service_caller_panel.cpp
+    ui/bag_info_panel.cpp
+    bag_player.cpp
+    bag_field_spec.cpp
+    bag_display_sync.cpp
+    bag_series_loader.cpp
+    ui/bag_playback_panel.cpp
+    ui/param_editor_panel.cpp
+    ros_log_viewer.cpp
+    ui/log_viewer_panel.cpp
+    ui/diagnostics_panel.cpp
+)
+if(SPECTRA_ROS2_BAG)
+    list(APPEND SPECTRA_ROS_CORE_SOURCES
+        bag_reader.cpp
+        bag_recorder.cpp
+    )
+endif()
+# The main app's live plots, Data sidebar provider, bag and Log Browser
+# reader: core objects, so the tests reach them through the static adapter.
+# Without SPECTRA_ROS2_BAG the bag classes compile against the stub reader.
+list(APPEND SPECTRA_ROS_CORE_SOURCES
+    plugin/ros_live_plots.cpp
+    plugin/ros_topic_provider.cpp
+    plugin/ros_plugin_bag.cpp
+    plugin/ros_bag_log_reader.cpp
+    plugin/ros_bag_plots.cpp
+)
+set(SPECTRA_ROS_SHELL_SOURCES
+    ros_plot_manager.cpp
+    ui/plot_toolbar.cpp
     subplot_manager.cpp
-    expression_engine.cpp
     expression_series.cpp
     ui/expression_editor.cpp
     ros_csv_export.cpp
@@ -241,31 +279,19 @@ add_library(spectra_ros2_adapter
     ros_app_shell_menus.cpp
     ros_app_shell_drop_targets.cpp
     ros_app_shell_bag_clock.cpp
-    service_caller.cpp
-    service_message_codec.cpp
-    ui/service_caller_panel.cpp
-    ui/bag_info_panel.cpp
-    bag_player.cpp
-    bag_field_spec.cpp
-    bag_display_sync.cpp
-    bag_series_loader.cpp
     tools/ros_bag_analyze.cpp
-    ui/bag_playback_panel.cpp
-    ui/param_editor_panel.cpp
-    ros_log_viewer.cpp
-    ui/log_viewer_panel.cpp
     ros_session.cpp
-    ui/diagnostics_panel.cpp
+    ui/topic_stats_series_controls.cpp
 )
 
-target_link_libraries(spectra_ros2_adapter PUBLIC
-    spectra
+# What ROS adapter code needs besides Spectra: ROS libraries, definitions and
+# this directory's headers.  Used by the core objects, the static adapter and
+# the plugin (which links no Spectra library).
+add_library(spectra_ros_deps INTERFACE)
+target_link_libraries(spectra_ros_deps INTERFACE
     tinyxml2::tinyxml2
     rclcpp::rclcpp
     rosidl_typesupport_introspection_cpp::rosidl_typesupport_introspection_cpp
-)
-
-target_link_libraries(spectra_ros2_adapter PUBLIC
     ${rcl_interfaces_TARGETS}
     ${std_msgs_TARGETS}
     ${geometry_msgs_TARGETS}
@@ -276,46 +302,54 @@ target_link_libraries(spectra_ros2_adapter PUBLIC
     ${visualization_msgs_TARGETS}
     ament_index_cpp::ament_index_cpp
 )
-
+target_include_directories(spectra_ros_deps INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_USE_ROS2)
 if(SPECTRA_ROS2_BAG)
-    target_sources(spectra_ros2_adapter PRIVATE
-        bag_reader.cpp
-        bag_recorder.cpp
-    )
-    # bag_player.cpp is already in the library sources above;
-    # SPECTRA_ROS2_BAG compile definition enables its full implementation.
-    target_link_libraries(spectra_ros2_adapter PUBLIC
+    # bag_player.cpp is a core source either way; SPECTRA_ROS2_BAG enables
+    # its full implementation.
+    target_link_libraries(spectra_ros_deps INTERFACE
         rosbag2_cpp::rosbag2_cpp
         rosbag2_storage::rosbag2_storage
     )
-    target_compile_definitions(spectra_ros2_adapter PUBLIC SPECTRA_ROS2_BAG)
+    target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_ROS2_BAG)
     if(SPECTRA_ROSBAG2_HAS_RECV_TIMESTAMP)
-        target_compile_definitions(spectra_ros2_adapter PUBLIC SPECTRA_ROSBAG2_RECV_TIMESTAMP=1)
+        target_compile_definitions(spectra_ros_deps INTERFACE SPECTRA_ROSBAG2_RECV_TIMESTAMP=1)
     endif()
 endif()
 
-target_compile_features(spectra_ros2_adapter PRIVATE cxx_std_20)
-
-target_include_directories(spectra_ros2_adapter PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-target_include_directories(spectra_ros2_adapter PRIVATE
+# Private include directories of every target that compiles adapter sources.
+set(SPECTRA_ROS_PRIVATE_INCLUDES
     ${spectra_SOURCE_DIR}/src
     ${spectra_BINARY_DIR}/generated
     ${spectra_SOURCE_DIR}/third_party/stb
     ${SPECTRA_NLOHMANN_JSON_INCLUDE_DIR}
 )
-
-target_compile_definitions(spectra_ros2_adapter PUBLIC SPECTRA_USE_ROS2)
-
-# Forward ImGui include paths so topic_list_panel.cpp can find imgui.h
-# when SPECTRA_USE_IMGUI is ON (inherited via spectra PUBLIC definition).
+# ImGui include paths, so the panels find imgui.h when SPECTRA_USE_IMGUI is ON
+# (inherited via the spectra PUBLIC definition).
 if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)
-    target_include_directories(spectra_ros2_adapter PRIVATE
+    list(APPEND SPECTRA_ROS_PRIVATE_INCLUDES
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends
     )
 endif()
+set(SPECTRA_ROS_PRIVATE_INCLUDES ${SPECTRA_ROS_PRIVATE_INCLUDES} PARENT_SCOPE)
+
+add_library(spectra_ros_core_objects OBJECT ${SPECTRA_ROS_CORE_SOURCES})
+set_target_properties(spectra_ros_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Linked for their include directories and definitions only: the objects go
+# into other targets through $<TARGET_OBJECTS>.
+target_link_libraries(spectra_ros_core_objects PUBLIC spectra spectra_ros_deps)
+target_compile_features(spectra_ros_core_objects PRIVATE cxx_std_20)
+target_include_directories(spectra_ros_core_objects PRIVATE ${SPECTRA_ROS_PRIVATE_INCLUDES})
+
+# Adapter library: the core objects and the spectra-ros shell.
+add_library(spectra_ros2_adapter
+    ${SPECTRA_ROS_SHELL_SOURCES}
+    $<TARGET_OBJECTS:spectra_ros_core_objects>
+)
+target_link_libraries(spectra_ros2_adapter PUBLIC spectra spectra_ros_deps)
+target_compile_features(spectra_ros2_adapter PRIVATE cxx_std_20)
+target_include_directories(spectra_ros2_adapter PRIVATE ${SPECTRA_ROS_PRIVATE_INCLUDES})
 
 # spectra-ros standalone executable
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)

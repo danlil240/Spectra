@@ -176,6 +176,21 @@ void Menu::remove_submenu(std::string_view label)
                  items_.end());
 }
 
+bool Menu::remove_item(std::string_view command_id)
+{
+    const auto before = items_.size();
+    std::erase_if(items_,
+                  [&](const MenuAction& action) { return action.command_id == command_id; });
+    return items_.size() != before;
+}
+
+bool MenuBar::remove_menu(std::string_view name)
+{
+    const auto before = menus_.size();
+    std::erase_if(menus_, [&](const Menu& m) { return m.name() == name; });
+    return menus_.size() != before;
+}
+
 Menu& MenuBar::menu(std::string_view name)
 {
     const std::string name_str(name);

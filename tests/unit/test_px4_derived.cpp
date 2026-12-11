@@ -9,10 +9,10 @@
 #include <gtest/gtest.h>
 
 #include "px4_app_shell.hpp"
-#include "px4_derived.hpp"
+#include "io/logs/px4/px4_derived.hpp"
 #include "px4_plot_manager.hpp"
-#include "px4_presets.hpp"
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_presets.hpp"
+#include "io/logs/px4/px4_session.hpp"
 #include "ulog_builder.hpp"
 #include "ulog_reader.hpp"
 
@@ -649,6 +649,39 @@ TEST(Px4DerivedFormula, DropsNonFiniteSamplesAndSupportsFunctionsAndTime)
     EXPECT_FLOAT_EQ(v[0], 2.0f + 0.0f);   // t = seconds since the first sample
     EXPECT_FLOAT_EQ(v[1], 1.0f + 1.0f);
     EXPECT_FLOAT_EQ(v[2], 4.0f + 2.0f);
+}
+
+// The shared expression engine brings deriv / integ / lowpass and the quaternion angles to
+// PX4 formulas; they use the time of each sample.
+TEST(Px4DerivedFormula, StatefulFunctionsUseTheSampleTimes)
+{
+    std::string   err;
+    ParsedFormula f;
+    ASSERT_TRUE(parse_formula("deriv(a.x)", f, err)) << err;
+    const FieldReader read = [](const std::string&,
+                                uint8_t,
+                                const std::string&   path,
+                                std::vector<double>& t,
+                                std::vector<float>&  v)
+    {
+        if (path != "x")
+            return false;
+        t = {100.0, 100.5, 101.5};
+        v = {0.0f, 1.0f, 4.0f};
+        return true;
+    };
+    std::vector<double> t;
+    std::vector<float>  v;
+    ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
+    // The first sample has no derivative and is dropped.
+    EXPECT_EQ(t, (std::vector<double>{100.5, 101.5}));
+    EXPECT_FLOAT_EQ(v[0], 2.0f);
+    EXPECT_FLOAT_EQ(v[1], 3.0f);
+
+    ASSERT_TRUE(parse_formula("integ(a.x)", f, err)) << err;
+    ASSERT_TRUE(evaluate_formula(f, read, {}, t, v, err)) << err;
+    ASSERT_EQ(v.size(), 3u);
+    EXPECT_FLOAT_EQ(v[2], 0.25f + 2.5f);   // trapezoids: 0.5 * 0.5 * 1, then 1 * 0.5 * 5
 }
 
 TEST(Px4DerivedFormula, MissingFieldIsReported)

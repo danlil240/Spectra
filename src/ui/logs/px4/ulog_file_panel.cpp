@@ -1,0 +1,866 @@
+#include "ui/logs/px4/ulog_file_panel.hpp"
+
+#include "io/logs/px4/px4_log_helpers.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
+
+#ifdef SPECTRA_USE_IMGUI
+    #include <imgui.h>
+    #include "ui/export_dialog.hpp"
+    #include "ui/native_dialog_policy.hpp"
+    #include "ui/theme/theme_imgui.hpp"
+    #ifdef IMGUI_HAS_DOCK
+        #include <imgui_internal.h>
+        #include <cmath>
+    #endif
+#endif
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <numeric>
+#include <cfloat>
+#include <cstdio>
+#include <format>
+#include <cstring>
+#include <tuple>
+
+namespace spectra::px4
+{
+
+// ---------------------------------------------------------------------------
+// Construction / destruction
+// ---------------------------------------------------------------------------
+
+ULogFilePanel::ULogFilePanel(const ULogReader& reader, const Px4TopicLister& topics)
+    : reader_(reader), topics_(&topics)
+{
+    detach_ctrl_.set_title("ULog File");
+    detach_ctrl_.set_detached_size(500.0f, 400.0f);
+    detach_ctrl_.set_draw_callback([this]() { draw_content(); });
+}
+
+ULogFilePanel::~ULogFilePanel() = default;
+
+// ---------------------------------------------------------------------------
+// draw — the panel owns all ImGui rendering; controller is pure state machine
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw(bool* p_open)
+{
+#ifdef SPECTRA_USE_IMGUI
+    // Let controller detect OS window close.
+    detach_ctrl_.update();
+
+    auto state = detach_ctrl_.state();
+
+    // Detached — content rendered by session_runtime in the OS window.
+    if (state == spectra::PanelDetachController::State::Detached)
+        return;
+
+    // DetachPending — skip one frame so the dock slot is released cleanly.
+    if (state == spectra::PanelDetachController::State::DetachPending)
+        return;
+
+    // After re-attach: force back into the target dockspace.
+    #ifdef IMGUI_HAS_DOCK
+    if (state == spectra::PanelDetachController::State::AttachPending
+        && detach_ctrl_.dock_id() != 0)
+    {
+        ImGui::SetNextWindowDockID(static_cast<ImGuiID>(detach_ctrl_.dock_id()), ImGuiCond_Always);
+    }
+    #endif
+
+    if (!ImGui::Begin(detach_ctrl_.title().c_str(), p_open))
+    {
+        ImGui::End();
+        return;
+    }
+
+    // ── Drag-to-detach: detect ImGui undocking and replace with OS window ──
+    // Let ImGui handle the drag natively. When it undocks the window
+    // (transition from docked → floating), intercept it immediately
+    // and create a real OS window via PanelDetachController instead.
+    #ifdef IMGUI_HAS_DOCK
+    bool currently_docked = ImGui::IsWindowDocked();
+    if (was_docked_ && !currently_docked && detach_ctrl_.is_docked())
+    {
+        double sx = NAN;
+        double sy = NAN;
+        detach_ctrl_.get_screen_cursor(sx, sy);
+        detach_ctrl_.set_screen_position(static_cast<int>(sx), static_cast<int>(sy));
+        detach_ctrl_.detach();
+        was_docked_ = false;
+        ImGui::End();
+        return;
+    }
+    was_docked_ = currently_docked;
+    #endif
+
+    draw_context_menu();
+    draw_content();
+
+    ImGui::End();
+#else
+    (void)p_open;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_context_menu
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_context_menu()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (ImGui::BeginPopupContextWindow("##ULogPanelDetach"))
+    {
+        if (detach_ctrl_.is_docked())
+        {
+            if (ImGui::MenuItem("Detach to Window"))
+                detach_ctrl_.detach();
+        }
+        else if (detach_ctrl_.is_detached())
+        {
+            if (ImGui::MenuItem("Attach to Dockspace"))
+                detach_ctrl_.attach();
+        }
+        ImGui::EndPopup();
+    }
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_content()
+{
+#ifdef SPECTRA_USE_IMGUI
+    draw_file_header();
+    draw_tabs();
+#endif
+}
+
+void ULogFilePanel::draw_tabs()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (reader_.is_open())
+    {
+        if (ImGui::BeginTabBar("ULogTabs"))
+        {
+            if (ImGui::BeginTabItem("Topics"))
+            {
+                draw_topic_tree();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Metadata"))
+            {
+                draw_metadata();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Info"))
+            {
+                draw_info_table();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Parameters"))
+            {
+                draw_params_table();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Log"))
+            {
+                draw_log_messages();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    }
+    else
+    {
+        ImGui::TextWrapped(
+            "No ULog file loaded. Click 'Open...' or drop a .ulg file onto the window.");
+    }
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_file_header
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_file_header()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (ImGui::Button("Open..."))
+    {
+        // The shell owns the actual file dialog and load flow.
+        if (file_cb_)
+            file_cb_("");
+    }
+
+    if (reader_.is_open())
+    {
+        ImGui::SameLine();
+        ImGui::Text("File: %s", reader_.metadata().path.c_str());
+    }
+
+    ImGui::Separator();
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_metadata
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_metadata()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!reader_.is_open())
+        return;
+
+    auto& meta = reader_.metadata();
+
+    if (meta.damaged())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().warning));
+        ImGui::TextWrapped("%s.", meta.damage_summary().c_str());
+        ImGui::PopStyleColor();
+        ImGui::Separator();
+    }
+
+    ImGui::Text("ULog Version: %d", meta.version);
+    // The span of the logged data (last minus first timestamp), not the last timestamp.
+    const auto span = px4_log_time_span(reader_);
+    ImGui::Text("Duration: %.1f sec", span ? span->duration_s() : meta.duration_sec());
+    ImGui::Text("Messages: %zu", meta.message_count);
+    ImGui::Text("Topics: %zu", reader_.topic_count());
+    ImGui::Text("Dropouts: %zu (total %u ms)", meta.dropout_count, meta.total_dropout_ms);
+    if (meta.corrupt_bytes > 0)
+        ImGui::Text("Corrupt bytes: %llu", static_cast<unsigned long long>(meta.corrupt_bytes));
+    if (meta.truncated_bytes > 0)
+        ImGui::Text("Unfinished last record: %llu bytes",
+                    static_cast<unsigned long long>(meta.truncated_bytes));
+    if (!meta.appended_offsets.empty())
+        ImGui::Text("Appended sections: %zu", meta.appended_offsets.size());
+    ImGui::Text("Start: %.3f s", span ? span->first_s : meta.start_time_sec());
+    ImGui::Text("End: %.3f s", span ? span->last_s : meta.end_time_sec());
+
+    // Vehicle info from info messages.
+    auto sys_name = reader_.info_string("sys_name");
+    auto ver_hw   = reader_.info_string("ver_hw");
+    auto ver_sw   = reader_.info_string("ver_sw");
+
+    if (!sys_name.empty())
+        ImGui::Text("System: %s", sys_name.c_str());
+    if (!ver_hw.empty())
+        ImGui::Text("Hardware: %s", ver_hw.c_str());
+    if (!ver_sw.empty())
+        ImGui::Text("Software: %s", ver_sw.c_str());
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_topic_tree
+// ---------------------------------------------------------------------------
+
+const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULogReader&     reader,
+                                                                      const Px4TopicLister& mgr,
+                                                                      uint8_t               log_id)
+{
+    TopicRows& cache = topic_rows_[log_id == 0 ? 0 : 1];
+    // Without an open log the manager lists live channels, which come and go.
+    const bool reusable = reader.is_open() && cache.mgr == &mgr
+                          && cache.generation == reader.generation() && !cache.rows.empty();
+    if (reusable)
+        return cache.rows;
+
+    cache.mgr        = &mgr;
+    cache.generation = reader.generation();
+    cache.rows.clear();
+    for (const auto& key : mgr.available_topics())
+    {
+        TopicRow row;
+        row.key                           = key;
+        std::tie(row.topic, row.multi_id) = Px4LogFields::split_topic_key(key);
+        size_t count                      = 0;
+        double rate                       = 0.0;
+        if (const auto* ts = reader.data_for(row.topic, row.multi_id); ts && !ts->rows.empty())
+        {
+            count = ts->rows.size();
+            rate = topic_rate_hz(count, ts->rows[0].timestamp_us, ts->rows[count - 1].timestamp_us);
+        }
+        row.label   = log_topic_label(key, count, rate);
+        row.samples = count;
+        row.fields  = mgr.topic_fields(row.topic, row.multi_id);
+        cache.rows.push_back(std::move(row));
+    }
+    return cache.rows;
+}
+
+bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
+                                    const Px4TopicLister& mgr,
+                                    uint8_t               log_id,
+                                    const std::string&    filter)
+{
+    bool any_shown = false;
+#ifdef SPECTRA_USE_IMGUI
+    for (const TopicRow& row : topic_rows(reader, mgr, log_id))
+    {
+        // Instances of multi-instance topics are listed as "name[N]".
+        const std::string& topic_key = row.key;
+        const std::string& topic     = row.topic;
+        const uint8_t      multi_id  = row.multi_id;
+
+        const TopicMatch match = match_topic(topic_key, row.fields, filter);
+        if (!match.shown)
+            continue;
+        // A topic of an open log with no samples has nothing to plot.
+        if (reader.is_open() && row.samples == 0 && !show_empty_topics_)
+        {
+            ++hidden_empty_topics_;
+            continue;
+        }
+        any_shown = true;
+
+        // The filter found fields inside the topic: open it, so they can be seen.  The nodes
+        // opened this way have an id of their own, so they are closed again without the filter.
+        ImGui::PushID(match.by_field ? 1 : 0);
+        const bool open = ImGui::TreeNodeEx(
+            row.label.c_str(),
+            match.by_field ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
+        // Drag a whole topic onto a plot to add all its fields.
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
+        {
+            Px4FieldDragPayload payload =
+                make_field_drag_payload(topic, {}, -1, false, multi_id, log_id);
+            payload.source_id = drag_source_id_;
+            ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
+            ImGui::Text("%s (all fields)", topic_key.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (open)
+        {
+            // Fields sit one more step in than topics, so the two levels read apart.
+            ImGui::Indent(ImGui::GetStyle().IndentSpacing * 0.5f);
+            for (const size_t field_index : match.fields)
+            {
+                const std::string& field = row.fields[field_index];
+                // `field` is the full path ("q[2]", "pos.x"): the plot manager
+                // resolves paths directly, so no array index is split off.
+                const bool clicked =
+                    ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
+                                         | ImGuiHoveredFlags_NoSharedDelay))
+                    ImGui::SetTooltip("Double-click: add to the plot you last clicked\n"
+                                      "Shift+double-click: new subplot\n"
+                                      "Drag: drop on any plot");
+                if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
+                {
+                    Px4FieldDragPayload payload =
+                        make_field_drag_payload(topic, field, -1, false, multi_id, log_id);
+                    payload.source_id = drag_source_id_;
+                    ImGui::SetDragDropPayload(PX4_FIELD_DRAG_TYPE, &payload, sizeof(payload));
+                    ImGui::Text("%s.%s", topic_key.c_str(), field.c_str());
+                    ImGui::EndDragDropSource();
+                }
+                if (clicked)
+                {
+                    if (ImGui::IsMouseDoubleClicked(0))
+                    {
+                        if (field_cb_)
+                            field_cb_(topic, field, -1, multi_id, log_id);
+                    }
+                }
+            }
+            ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+#else
+    (void)reader;
+    (void)mgr;
+    (void)log_id;
+    (void)filter;
+#endif
+    return any_shown;
+}
+
+void ULogFilePanel::draw_topic_tree()
+{
+#ifdef SPECTRA_USE_IMGUI
+    ImGui::InputTextWithHint("##TopicFilter",
+                             "Filter topics and fields...",
+                             topic_filter_buf_,
+                             sizeof(topic_filter_buf_));
+
+    std::string filter(topic_filter_buf_);
+    std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
+
+    // Shown only when the log has such topics (known after the first frame).
+    if (hidden_empty_topics_ > 0 || show_empty_topics_)
+    {
+        char label[64];
+        if (show_empty_topics_)
+            std::snprintf(label, sizeof(label), "Show empty topics");
+        else
+            std::snprintf(label,
+                          sizeof(label),
+                          "Show empty topics (%zu hidden)",
+                          hidden_empty_topics_);
+        ImGui::Checkbox(label, &show_empty_topics_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Topics the log declares but never wrote a sample for");
+    }
+    hidden_empty_topics_ = 0;
+
+    ImGui::BeginChild("TopicTree", ImVec2(0, 0), 1);
+
+    bool any_shown = false;
+    if (comparison_reader_ && comparison_mgr_)
+    {
+        // Two logs: one root per file, named by file name.
+        const std::string primary_label =
+            primary_name_.empty() ? std::string("Log A") : primary_name_;
+        ImGui::PushID(0);
+        if (ImGui::TreeNodeEx(primary_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            any_shown = draw_log_topics(reader_, *topics_, 0, filter) || any_shown;
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+        const std::string comparison_label =
+            comparison_name_.empty() ? std::string("Comparison") : comparison_name_;
+        ImGui::PushID(1);
+        if (ImGui::TreeNodeEx(comparison_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            any_shown =
+                draw_log_topics(*comparison_reader_, *comparison_mgr_, 1, filter) || any_shown;
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    else
+    {
+        any_shown = draw_log_topics(reader_, *topics_, 0, filter);
+    }
+
+    if (!any_shown)
+    {
+        const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
+        if (topics_->available_topics().empty())
+            ImGui::TextColored(muted, "This log contains no topics.");
+        else if (topic_filter_buf_[0] == '\0')
+            ImGui::TextColored(muted, "Every topic in this log is empty.");
+        else
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, muted);
+            ImGui::TextWrapped("No topics or fields match \"%s\".", topic_filter_buf_);
+            ImGui::PopStyleColor();
+        }
+    }
+
+    ImGui::EndChild();
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_info_table
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_info_table()
+{
+#ifdef SPECTRA_USE_IMGUI
+    auto& infos = reader_.info_messages();
+
+    if (ImGui::BeginTable(
+            "InfoTable",
+            3,
+            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable))
+    {
+        ImGui::TableSetupColumn("Key");
+        ImGui::TableSetupColumn("Type");
+        ImGui::TableSetupColumn("Value");
+        ImGui::TableHeadersRow();
+
+        for (auto& info : infos)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(info.key.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(info.type_str.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(info.as_string().c_str());
+        }
+
+        ImGui::EndTable();
+    }
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_params_table
+// ---------------------------------------------------------------------------
+
+bool ULogFilePanel::refresh_param_rows()
+{
+    const bool log_changed = param_rows_generation_ != reader_.generation()
+                             || param_rows_.size() != reader_.parameters().size();
+    const ULogReader* other         = comparison_reader_;
+    const bool        other_changed = param_rows_other_ != other
+                               || (other && param_rows_other_generation_ != other->generation());
+    const bool filter_changed = !(param_filter_ == param_filter_applied_);
+
+    if (log_changed || other_changed)
+    {
+        param_rows_ = build_parameter_rows(
+            reader_.parameters(),
+            reader_.changed_parameters(),
+            [this](const std::string& key) { return reader_.parameter_default(key); },
+            other != nullptr,
+            other ? std::span<const ULogParameter>(other->parameters())
+                  : std::span<const ULogParameter>());
+        param_rows_generation_       = reader_.generation();
+        param_rows_other_            = other;
+        param_rows_other_generation_ = other ? other->generation() : static_cast<uint64_t>(-1);
+    }
+    param_filter_applied_ = param_filter_;
+    return log_changed || other_changed || filter_changed;
+}
+
+bool ULogFilePanel::export_shown_parameters(const std::string& path, std::string& error)
+{
+    if (path.empty())
+    {
+        error = "no file path given";
+        return false;
+    }
+    const auto& params = reader_.parameters();
+    if (param_order_generation_ != reader_.generation()
+        || !(param_filter_ == param_filter_applied_))
+    {
+        // The table was not drawn for this log or these filters: file order, filters applied.
+        refresh_param_rows();
+        std::vector<size_t> identity(params.size());
+        std::iota(identity.begin(), identity.end(), size_t{0});
+        param_order_            = filter_parameter_order(param_rows_, identity, param_filter_);
+        param_order_generation_ = reader_.generation();
+    }
+    std::vector<ULogParameter> shown;
+    shown.reserve(param_order_.size());
+    for (const size_t idx : param_order_)
+        if (idx < params.size())
+            shown.push_back(params[idx]);
+
+    const std::string text =
+        format_qgc_params(shown,
+                          std::filesystem::path(reader_.metadata().path).filename().string());
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file)
+    {
+        error = "cannot write '" + path + "'";
+        return false;
+    }
+    file.write(text.data(), static_cast<std::streamsize>(text.size()));
+    file.close();
+    if (!file)
+    {
+        error = "write to '" + path + "' failed";
+        return false;
+    }
+    return true;
+}
+
+void ULogFilePanel::draw_params_table()
+{
+#ifdef SPECTRA_USE_IMGUI
+    auto&      params     = reader_.parameters();
+    const bool has_other  = comparison_reader_ != nullptr;
+    bool       rows_dirty = refresh_param_rows();
+
+    const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
+
+    // Filters.
+    ImGui::SetNextItemWidth(180.0f);
+    if (ImGui::InputTextWithHint("##ParamNameFilter",
+                                 "Filter names...",
+                                 param_text_buf_,
+                                 sizeof(param_text_buf_)))
+        param_filter_.text = param_text_buf_;
+    const bool any_default = std::any_of(param_rows_.begin(),
+                                         param_rows_.end(),
+                                         [](const ParamRow& r) { return r.has_default; });
+    ImGui::BeginDisabled(!any_default);
+    ImGui::Checkbox("Non-default only", &param_filter_.non_default_only);
+    ImGui::EndDisabled();
+    if (!any_default && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("This log records no default values.");
+    ImGui::SameLine();
+    ImGui::Checkbox("Changed only", &param_filter_.changed_only);
+    if (has_other)
+    {
+        ImGui::SameLine();
+        ImGui::Checkbox("Differences only", &param_filter_.differences_only);
+    }
+    else
+    {
+        param_filter_.differences_only = false;
+    }
+
+    // Export of the shown rows.
+    ImGui::SetNextItemWidth(260.0f);
+    ImGui::InputTextWithHint("##ParamExportPath",
+                             "Path of the .params file (empty: ask)",
+                             param_export_path_,
+                             sizeof(param_export_path_));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(params.empty());
+    if (ImGui::Button("Export .params"))
+    {
+        std::string path = param_export_path_;
+        if (path.empty())
+        {
+            const std::string stem = std::filesystem::path(reader_.metadata().path).stem().string();
+            const std::string default_name =
+                (stem.empty() ? std::string("parameters") : stem) + ".params";
+            const char* patterns[] = {"*.params"};
+            // Honours SPECTRA_NO_NATIVE_DIALOGS: no dialog, no path.
+            const auto chosen = spectra::ask_export_path("Export parameters",
+                                                         default_name.c_str(),
+                                                         1,
+                                                         patterns,
+                                                         "QGroundControl parameters (*.params)",
+                                                         param_export_dir_);
+            if (chosen)
+                path = *chosen;
+            else
+                param_export_status_ = spectra::native_dialogs_enabled()
+                                           ? "Export cancelled."
+                                           : "Native dialogs are disabled: type a path in the "
+                                             "field and press Export again.";
+        }
+        if (!path.empty())
+        {
+            // Make sure the order matches the filters before writing.
+            std::string error;
+            param_export_status_ =
+                export_shown_parameters(path, error)
+                    ? "Wrote " + std::to_string(param_order_.size()) + " parameters to " + path
+                    : "Export failed: " + error;
+        }
+    }
+    ImGui::EndDisabled();
+    if (!param_export_status_.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::TextWrapped("%s", param_export_status_.c_str());
+        ImGui::PopStyleColor();
+    }
+
+    // The widgets above may have changed the filters this frame.
+    rows_dirty = refresh_param_rows() || rows_dirty;
+
+    const int column_count = has_other ? 6 : 5;
+    if (ImGui::BeginTable("ParamsTable",
+                          column_count,
+                          ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg
+                              | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable))
+    {
+        ImGui::TableSetupColumn("Name",
+                                ImGuiTableColumnFlags_DefaultSort,
+                                0.0f,
+                                static_cast<ImGuiID>(ParamSortColumn::Name));
+        ImGui::TableSetupColumn("Type", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Type));
+        ImGui::TableSetupColumn("Value", 0, 0.0f, static_cast<ImGuiID>(ParamSortColumn::Value));
+        ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn("Changed in flight", ImGuiTableColumnFlags_NoSort);
+        if (has_other)
+        {
+            const std::string other_label =
+                comparison_name_.empty() ? std::string("Other log") : comparison_name_;
+            ImGui::TableSetupColumn(other_label.c_str(), ImGuiTableColumnFlags_NoSort);
+        }
+        ImGui::TableHeadersRow();
+
+        // Re-sort only when the user changes the sort specs, the filters or the
+        // parameter set (new file loaded); otherwise reuse the cached order.
+        ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
+        const bool data_changed    = rows_dirty || param_order_generation_ != reader_.generation();
+        if (specs && (specs->SpecsDirty || data_changed))
+        {
+            std::vector<ParamSortKey> keys;
+            keys.reserve(static_cast<size_t>(specs->SpecsCount));
+            for (int i = 0; i < specs->SpecsCount; ++i)
+            {
+                const ImGuiTableColumnSortSpecs& s = specs->Specs[i];
+                keys.push_back({static_cast<ParamSortColumn>(s.ColumnUserID),
+                                s.SortDirection != ImGuiSortDirection_Descending});
+            }
+            param_order_            = filter_parameter_order(param_rows_,
+                                                  sorted_parameter_indices(params, keys),
+                                                  param_filter_);
+            param_order_generation_ = reader_.generation();
+            specs->SpecsDirty       = false;
+        }
+        else if (!specs && data_changed)
+        {
+            param_order_            = filter_parameter_order(param_rows_,
+                                                  sorted_parameter_indices(params, {}),
+                                                  param_filter_);
+            param_order_generation_ = reader_.generation();
+        }
+
+        const ImVec4 accent = spectra::ui::to_imvec4(spectra::ui::theme().accent);
+        const ImVec4 warn   = spectra::ui::to_imvec4(spectra::ui::theme().warning);
+        for (size_t idx : param_order_)
+        {
+            const auto& param = params[idx];
+            const auto& row   = param_rows_[idx];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(param.key.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(parameter_type_name(param));
+            ImGui::TableNextColumn();
+            const std::string value_text =
+                parameter_value_text(parameter_numeric_value(param), param.is_float);
+            if (row.non_default)
+                ImGui::TextColored(accent, "%s", value_text.c_str());
+            else
+                ImGui::TextUnformatted(value_text.c_str());
+            ImGui::TableNextColumn();
+            if (row.has_default)
+                ImGui::TextUnformatted(
+                    parameter_value_text(row.default_value, param.is_float).c_str());
+            else
+                ImGui::TextColored(muted, "-");
+            ImGui::TableNextColumn();
+            if (row.changed)
+                ImGui::TextColored(warn, "%s", parameter_change_text(row, time_offset_s_).c_str());
+            if (has_other)
+            {
+                ImGui::TableNextColumn();
+                if (!row.has_other)
+                    ImGui::TextColored(warn, "missing");
+                else if (row.differs_from_other)
+                    ImGui::TextColored(
+                        warn,
+                        "%s",
+                        parameter_value_text(row.other_value, param.is_float).c_str());
+                else
+                    ImGui::TextColored(
+                        muted,
+                        "%s",
+                        parameter_value_text(row.other_value, param.is_float).c_str());
+            }
+        }
+
+        ImGui::EndTable();
+    }
+
+    if (param_order_.size() != params.size())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::Text("Showing %zu of %zu parameters", param_order_.size(), params.size());
+        ImGui::PopStyleColor();
+    }
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// draw_log_messages
+// ---------------------------------------------------------------------------
+
+void ULogFilePanel::draw_log_messages()
+{
+#ifdef SPECTRA_USE_IMGUI
+    const auto&  logs  = reader_.log_messages();
+    const auto&  theme = spectra::ui::theme();
+    const ImVec4 muted = spectra::ui::to_imvec4(theme.text_secondary);
+
+    ImGui::SetNextItemWidth(170.0f);
+    int severity = static_cast<int>(log_severity_);
+    if (ImGui::Combo("##LogSeverity",
+                     &severity,
+                     "All messages\0Info and worse\0Warnings and worse\0Errors only\0"))
+        log_severity_ = static_cast<LogSeverityFilter>(severity);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##LogText",
+                             "Filter messages...",
+                             log_text_buf_,
+                             sizeof(log_text_buf_));
+
+    if (log_rows_generation_ != reader_.generation() || log_rows_total_ != logs.size()
+        || log_rows_severity_ != log_severity_ || log_rows_text_ != log_text_buf_)
+    {
+        log_rows_generation_ = reader_.generation();
+        log_rows_total_      = logs.size();
+        log_rows_severity_   = log_severity_;
+        log_rows_text_       = log_text_buf_;
+        log_rows_            = visible_log_messages(logs, log_severity_, log_rows_text_);
+    }
+    if (log_rows_.size() != logs.size())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, muted);
+        ImGui::Text("Showing %zu of %zu messages", log_rows_.size(), logs.size());
+        ImGui::PopStyleColor();
+    }
+
+    if (ImGui::BeginTable(
+            "LogTable",
+            3,
+            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
+    {
+        ImGui::TableSetupColumn("Time (s)", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("Message");
+        ImGui::TableHeadersRow();
+
+        for (const size_t row : log_rows_)
+        {
+            const auto& log = logs[row];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const double t = static_cast<double>(log.timestamp_us) * 1e-6;
+            char         label[48];
+            std::snprintf(label,
+                          sizeof(label),
+                          "%.3f##log%p",
+                          t - time_offset_s_,
+                          static_cast<const void*>(&log));
+            // A row with a timestamp seeks the plots when clicked.
+            if (ImGui::Selectable(label, false, ImGuiSelectableFlags_SpanAllColumns)
+                && log.timestamp_us > 0 && seek_cb_)
+                seek_cb_(t);
+            const spectra::ui::Color* tone = nullptr;
+            switch (log_severity_tone(log.log_level))
+            {
+                case LogSeverityTone::Error:
+                    tone = &theme.error;
+                    break;
+                case LogSeverityTone::Warning:
+                    tone = &theme.warning;
+                    break;
+                case LogSeverityTone::Muted:
+                    tone = &theme.text_secondary;
+                    break;
+                case LogSeverityTone::Normal:
+                    tone = &theme.text_primary;
+                    break;
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(*tone));
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(log.level_name());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(log.message.c_str());
+            ImGui::PopStyleColor();
+        }
+
+        ImGui::EndTable();
+    }
+#endif
+}
+
+}   // namespace spectra::px4

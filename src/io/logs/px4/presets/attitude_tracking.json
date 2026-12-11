@@ -1,0 +1,122 @@
+{
+ "version": 1,
+ "name": "Attitude Tracking",
+ "description": "Roll, pitch and yaw setpoints against the estimated attitude (Euler angles derived from the logged quaternions), their tracking error, and the quaternion against its setpoint.",
+ "groups": [
+  {
+   "title": "Roll (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "roll_deg",
+     "label": "roll sp"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "roll_deg",
+     "label": "roll"
+    }
+   ]
+  },
+  {
+   "title": "Pitch (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "pitch_deg",
+     "label": "pitch sp"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "pitch_deg",
+     "label": "pitch"
+    }
+   ]
+  },
+  {
+   "title": "Yaw (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "yaw_deg",
+     "label": "yaw sp"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "yaw_deg",
+     "label": "yaw"
+    }
+   ]
+  },
+  {
+   "title": "Attitude error (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude",
+     "field": "roll_error_deg",
+     "label": "roll error"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "pitch_error_deg",
+     "label": "pitch error"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "yaw_error_deg",
+     "label": "yaw error"
+    }
+   ]
+  },
+  {
+   "title": "Attitude quaternion",
+   "ylabel": "",
+   "fields": [
+    {
+     "topic": "vehicle_attitude",
+     "field": "q[0]",
+     "label": "q0"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "q[1]",
+     "label": "q1"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "q[2]",
+     "label": "q2"
+    },
+    {
+     "topic": "vehicle_attitude",
+     "field": "q[3]",
+     "label": "q3"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "q_d[0]",
+     "label": "q0 sp"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "q_d[1]",
+     "label": "q1 sp"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "q_d[2]",
+     "label": "q2 sp"
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "q_d[3]",
+     "label": "q3 sp"
+    }
+   ]
+  }
+ ]
+}

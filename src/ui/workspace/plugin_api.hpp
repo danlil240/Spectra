@@ -27,6 +27,7 @@ class UndoManager;
 class OverlayRegistry;
 class ExportFormatRegistry;
 class DataSourceRegistry;
+class PluginUiRegistry;
 class SeriesTypeRegistry;
 struct SeriesTypeEntry;
 class Backend;
@@ -50,7 +51,7 @@ extern "C"
 {
 // Plugin API version — bump major on breaking changes.
 #define SPECTRA_PLUGIN_API_VERSION_MAJOR 2
-#define SPECTRA_PLUGIN_API_VERSION_MINOR 2
+#define SPECTRA_PLUGIN_API_VERSION_MINOR 3
 
     // Opaque handles (pointers cast to void* for C ABI stability)
     typedef void* SpectraCommandRegistry;
@@ -61,6 +62,8 @@ extern "C"
     typedef void* SpectraExportFormatRegistry;
     typedef void* SpectraDataSourceRegistry;
     typedef void* SpectraSeriesTypeRegistry;
+    typedef void* SpectraPanelRegistry;   // v2.3
+    typedef void* SpectraMenuRegistry;    // v2.3
 
     // Plugin context passed to plugin_init.
     struct SpectraPluginContext
@@ -84,6 +87,10 @@ extern "C"
         // Added in API v2.0
         SpectraSeriesTypeRegistry series_type_registry;   // nullptr for v1.x plugins
         void*                     backend_handle;         // opaque Backend* for C ABI wrappers
+
+        // Added in API v2.3 (check spectra_plugin_api_at_least(ctx, 2, 3))
+        SpectraPanelRegistry panel_registry;   // panels in the host window
+        SpectraMenuRegistry  menu_registry;    // menu items in the host window
     };
 
     // Returns non-zero when the host context provides at least API v{major}.{minor}.
@@ -173,6 +180,50 @@ extern "C"
                           void*                  undo_data,
                           SpectraCommandCallback redo_fn,
                           void*                  redo_data);
+
+    // ─── Panels and menu items (added in API v2.3) ───────────────────────────────
+    //
+    // They appear in the host window (the window whose commands the plugin
+    // registers into) and move to the next window when it closes.  Both are
+    // removed when the plugin is unloaded and hidden or greyed out while it is
+    // disabled.  They take effect at the host window's next frame.
+    //
+    // Return codes: 0 ok, -1 bad argument, -2 ImGui version mismatch (the
+    // panel's imgui_version is not the host's IMGUI_VERSION_NUM), -3 duplicate
+    // id or menu path, -4 unknown command.
+
+    // Draws the panel's contents between the host's ImGui::Begin() and End():
+    // call ImGui::SetCurrentContext(imgui_context) first if the plugin carries
+    // its own copy of ImGui.
+    typedef void (*SpectraPanelDrawFn)(void* user_data, void* imgui_context);
+
+    typedef enum
+    {
+        SPECTRA_DOCK_FLOATING = 0,
+        SPECTRA_DOCK_LEFT     = 1,
+        SPECTRA_DOCK_RIGHT    = 2,
+        SPECTRA_DOCK_BOTTOM   = 3
+    } SpectraDockSlot;
+
+    typedef struct SpectraPanelDesc
+    {
+        const char*        id;                // unique, e.g. "myplugin.stats"
+        const char*        title;             // window title, also the View menu entry
+        const char*        category;          // nullptr: "Plugins"
+        SpectraDockSlot    slot;              // where it docks the first time it opens
+        int                default_visible;   // non-zero: open when registered
+        int                imgui_version;     // IMGUI_VERSION_NUM the plugin was built with
+        SpectraPanelDrawFn draw;
+        void*              user_data;
+    } SpectraPanelDesc;
+
+    int spectra_register_panel(SpectraPanelRegistry registry, const SpectraPanelDesc* desc);
+
+    // @p menu_path is "Menu/Item" or "Menu/Submenu/Item"; the last part is the
+    // label.  @p command_id must already be registered.
+    int spectra_register_menu_item(SpectraMenuRegistry registry,
+                                   const char*         menu_path,
+                                   const char*         command_id);
 
     // ─── Overlay colours ─────────────────────────────────────────────────────────
     //
@@ -770,6 +821,8 @@ class PluginManager
     void set_overlay_registry(OverlayRegistry* reg) { overlay_reg_ = reg; }
     void set_export_format_registry(ExportFormatRegistry* reg) { export_format_reg_ = reg; }
     void set_data_source_registry(DataSourceRegistry* reg) { data_source_reg_ = reg; }
+    // Panels and menu items of v2.3 plugins (the host window's).
+    void set_plugin_ui_registry(PluginUiRegistry* reg) { ui_reg_ = reg; }
     void set_series_type_registry(SeriesTypeRegistry* reg) { series_type_reg_ = reg; }
     void set_backend(Backend* backend) { backend_ = backend; }
 
@@ -839,6 +892,7 @@ class PluginManager
     OverlayRegistry*         overlay_reg_       = nullptr;
     ExportFormatRegistry*    export_format_reg_ = nullptr;
     DataSourceRegistry*      data_source_reg_   = nullptr;
+    PluginUiRegistry*        ui_reg_            = nullptr;
     SeriesTypeRegistry*      series_type_reg_   = nullptr;
     Backend*                 backend_           = nullptr;
     mutable std::mutex       mutex_;

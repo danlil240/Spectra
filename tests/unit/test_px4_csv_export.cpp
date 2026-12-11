@@ -7,8 +7,8 @@
 #include <gtest/gtest.h>
 
 #include "px4_app_shell.hpp"
-#include "px4_csv_export.hpp"
-#include "px4_spectrum.hpp"
+#include "io/logs/px4/px4_csv_export.hpp"
+#include "io/logs/px4/px4_spectrum.hpp"
 
 #include "io/logs/ulog_log_reader.hpp"
 

@@ -7,6 +7,9 @@
 #include <gtest/gtest.h>
 #include <chrono>
 
+#include <rclcpp/rclcpp.hpp>
+
+#include "tf/tf_listener.hpp"
 #include "ui/tf_tree_panel.hpp"
 
 using namespace spectra::adapters::ros2;
@@ -907,4 +910,57 @@ TEST(TfTreePanel_Filter, ALoopInTheTreeEnds)
     const auto v = visible_tf_frames(snap, "a", true, true);
     EXPECT_TRUE(v.count("a"));
     EXPECT_TRUE(v.count("b"));
+}
+
+// ===========================================================================
+// Suite: panels that share one TfListener (one per process, a panel per window)
+// ===========================================================================
+
+TEST(TfTreePanelShared, TwoViewsSeeTheSameFrames)
+{
+    TfListener  listener;
+    TfTreePanel a(listener);
+    TfTreePanel b(listener);
+
+    a.inject_transform(make_ts("map", "odom"));
+
+    EXPECT_TRUE(b.has_frame("odom"));
+    EXPECT_EQ(b.frame_count(), a.frame_count());
+    EXPECT_TRUE(listener.buffer().has_frame("odom"));
+}
+
+TEST(TfTreePanelShared, DefaultPanelOwnsItsListener)
+{
+    TfTreePanel owner;
+    EXPECT_TRUE(owner.owns_listener());
+
+    TfListener  listener;
+    TfTreePanel view(listener);
+    EXPECT_FALSE(view.owns_listener());
+    EXPECT_EQ(&view.listener(), &listener);
+}
+
+TEST(TfTreePanelShared, ViewDoesNotStartOrStopTheListener)
+{
+    if (!rclcpp::ok())
+        rclcpp::init(0, nullptr);
+    auto node = rclcpp::Node::make_shared("tf_tree_panel_shared_test");
+
+    TfListener listener;
+    listener.set_node(node);
+    listener.start();
+    ASSERT_TRUE(listener.is_started());
+
+    {
+        TfTreePanel view(listener);
+        view.stop();
+        EXPECT_TRUE(listener.is_started());
+    }   // destroying a view leaves the listener running
+    EXPECT_TRUE(listener.is_started());
+
+    listener.stop();
+    TfTreePanel view(listener);
+    view.set_node(node);
+    view.start();
+    EXPECT_FALSE(listener.is_started());
 }

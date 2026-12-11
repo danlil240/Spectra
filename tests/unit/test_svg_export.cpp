@@ -1775,3 +1775,39 @@ TEST(SvgExport, MathtextBecomesTspans)
 }
 
 }   // namespace spectra
+
+namespace spectra
+{
+
+// QA 2026-12: colorbars were only drawn by the GPU overlay, so vector exports
+// (and the export dialog's PNG) lost them.  A 2x2 grid of colormapped plots
+// exports four colorbar groups, each with a gradient image and tick labels.
+TEST(SvgExport, ColorbarsOfEveryAxesAreExported)
+{
+    Figure             fig({1000, 800});
+    std::vector<float> values(16);
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<float>(i);
+    for (int i = 1; i <= 4; ++i)
+    {
+        auto& ax = fig.subplot(2, 2, i);
+        ax.imshow(values, 4, 4);
+        ax.show_colorbar(true);
+    }
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+
+    size_t groups = 0;
+    for (size_t pos = svg.find("class=\"colorbar\""); pos != std::string::npos;
+         pos        = svg.find("class=\"colorbar\"", pos + 1))
+        ++groups;
+    EXPECT_EQ(groups, 4u);
+
+    // No colorbar when it is switched off.
+    for (auto& ax : fig.axes_mut())
+        ax->show_colorbar(false);
+    fig.compute_layout();
+    EXPECT_EQ(SvgExporter::to_string(fig).find("class=\"colorbar\""), std::string::npos);
+}
+
+}   // namespace spectra

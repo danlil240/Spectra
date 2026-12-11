@@ -193,7 +193,8 @@ class Renderer
     void render_annotation_arrows(Axes& axes, uint32_t slot, float fw, float fh);
 
     // Screen-space region a figure's background covers: the bounding box of its
-    // axes viewports grown by the figure margins, clamped to the figure size
+    // axes layout cells (plot area + colorbar and outside-legend strips) grown
+    // by the figure margins, clamped to the figure size
     // (the whole figure when it has no axes).
     static Rect figure_background_region(const Figure& figure);
 

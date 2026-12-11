@@ -112,6 +112,7 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
             free_window_slots_.push_back(it->second.slot);
             legend_offsets_.erase(key);
             best_corner_.erase(key);
+            best_corner_moved_at_.erase(key);
             overflow_cells_.erase(key);
             scroll_offsets_.erase(key);
             it = window_slots_.erase(it);
@@ -321,10 +322,25 @@ bool LegendInteraction::draw(AxesBase&           axes,
     // Resolve LegendPosition::Best to the corner with the least data overlap.
     auto                 it   = best_corner_.find(key);
     const LegendPosition prev = (it != best_corner_.end()) ? it->second : LegendPosition::None;
-    const LegendPosition position =
+    LegendPosition       position =
         legend_layout::resolve_position(axes, viewport, legend_w, legend_h, requested, prev);
     if (requested == LegendPosition::Best)
+    {
+        // The corner stays put while the view follows live data or a mouse
+        // button is held, and otherwise moves at most once every few seconds.
+        const auto* axes2d = dynamic_cast<const Axes*>(&axes);
+        const bool  following =
+            axes2d && axes2d->has_presented_buffer() && axes2d->is_presented_buffer_following();
+        const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
+                                || ImGui::IsMouseDown(ImGuiMouseButton_Right)
+                                || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+        position          = legend_layout::hold_best_corner(prev,
+                                                   position,
+                                                   following || mouse_held,
+                                                   ImGui::GetTime(),
+                                                   best_corner_moved_at_[key]);
         best_corner_[key] = position;
+    }
 
     auto&      offset = get_offset(figure_id, axes_index);
     const Rect box =

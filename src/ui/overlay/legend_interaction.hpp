@@ -223,6 +223,8 @@ class LegendInteraction
     // Last corner chosen for LegendPosition::Best, per (figure, axes) — gives
     // the auto-placement hysteresis so the legend doesn't jitter.
     std::unordered_map<OffsetKey, LegendPosition> best_corner_;
+    // When that corner last changed (ImGui time), for the move rate limit.
+    std::unordered_map<OffsetKey, double> best_corner_moved_at_;
 
     // "+N more" cell per (figure, axes), as drawn by the last draw().
     std::unordered_map<OffsetKey, OverflowCell> overflow_cells_;

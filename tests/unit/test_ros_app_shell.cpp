@@ -2127,6 +2127,37 @@ TEST(RosShortcuts, EveryCommandRegisteredOnceWithUniqueShortcut)
     EXPECT_TRUE(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("R")).empty());
 }
 
+// S7-31: New Window opened a plain Spectra window with a copy of the ROS plots.
+TEST(RosShortcuts, CoreWindowCommandsHidden)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    const std::pair<const char*, const char*> core[] = {
+        {"app.new_window", "Ctrl+Shift+N"},
+        {"figure.move_to_window", "Ctrl+Shift+M"},
+        {"view.fullscreen", "F11"},
+        {"panel.toggle_inspector", "Ctrl+I"},
+        {"app.command_palette", "Ctrl+K"},
+    };
+    for (const auto& [id, key] : core)
+    {
+        registry.register_command(id, id, [] {}, key);
+        shortcuts.bind(spectra::Shortcut::from_string(key), id);
+    }
+
+    RosAppShell::hide_core_commands(registry, shortcuts);
+
+    for (const auto& [id, key] : core)
+    {
+        const bool kept = std::string(id) == "app.command_palette";
+        EXPECT_EQ(registry.find(id) != nullptr, kept) << id;
+        EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(key)).empty(), !kept)
+            << key;
+    }
+}
+
 TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)
 {
     const spectra::Shortcut plain{kKeyA, spectra::KeyMod::None};

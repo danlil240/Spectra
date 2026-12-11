@@ -292,6 +292,9 @@ class RosAppShell : private RosPanelActions
     // unregister_commands() / forget_commands() before they go away.
     void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
     void unregister_commands();
+    // Remove the core commands and shortcuts spectra-ros does not offer.
+    static void hide_core_commands(spectra::CommandRegistry& registry,
+                                   spectra::ShortcutManager& shortcuts);
     // Drop the pointers without touching objects that are already destroyed.
     void forget_commands()
     {

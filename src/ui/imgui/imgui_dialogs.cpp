@@ -526,6 +526,22 @@ void ImGuiIntegration::draw_plot_overlay_dialog()
     plot_overlay_dialog_.draw();
 }
 
+namespace
+{
+// A parameter field that applies on Enter.  The value follows what is typed
+// (with EnterReturnsTrue a typed value reached it only on Enter, so typing 2
+// and clicking Apply used the old value), and only Enter in the field applies:
+// InputFloat also returns true when its -/+ step buttons change the value, so
+// a step click applied the transform and closed the dialog.
+bool input_float_until_enter(const char* label, float* v)
+{
+    ImGui::InputFloat(label, v, 0.1f, 1.0f, "%.6g");
+    return ImGui::IsItemDeactivated()
+           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+}
+}   // namespace
+
 void ImGuiIntegration::draw_transform_params_dialog()
 {
     if (!xform_param_open_ || !current_figure_)
@@ -559,12 +575,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Multiply Y values by a constant factor.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputFloat("Factor",
-                              &xform_param_scale_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Factor", &xform_param_scale_))
             submit = true;
     }
     else if (xform_param_name_ == "Offset")
@@ -572,12 +583,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Add a constant offset to Y values.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputFloat("Offset",
-                              &xform_param_offset_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Offset", &xform_param_offset_))
             submit = true;
     }
     else if (xform_param_name_ == "Clamp")
@@ -586,12 +592,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
         ImGui::InputFloat("Min", &xform_param_clamp_min_, 0.1f, 1.0f, "%.6g");
-        if (ImGui::InputFloat("Max",
-                              &xform_param_clamp_max_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Max", &xform_param_clamp_max_))
             submit = true;
         if (xform_param_clamp_max_ < xform_param_clamp_min_)
             xform_param_clamp_max_ = xform_param_clamp_min_;

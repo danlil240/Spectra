@@ -720,12 +720,12 @@ void Px4AppShell::draw_comparison_offset_popup()
 
     ImGui::TextUnformatted("Shift comparison log X time by Δt seconds (subtracted from Log B):");
     ImGui::SetNextItemWidth(220.0f);
-    const bool entered = ImGui::InputDouble("Offset [s]",
-                                            &comparison_offset_edit_,
-                                            0.1,
-                                            1.0,
-                                            "%.3f",
-                                            ImGuiInputTextFlags_EnterReturnsTrue);
+    // Only Enter in the field applies: InputDouble also returns true when a
+    // -/+ step button changes the value, which must not close the popup.
+    ImGui::InputDouble("Offset [s]", &comparison_offset_edit_, 0.1, 1.0, "%.3f");
+    const bool entered = ImGui::IsItemDeactivated()
+                         && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                             || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
     const bool apply   = ImGui::Button("Apply") || entered;
     ImGui::SameLine();
     if (ImGui::Button("Reset 0"))

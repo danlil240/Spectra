@@ -130,6 +130,104 @@ TEST(UiShellWelcomeGpu, TransformParamsDialogOpensFromMenuAlone)
     backend.shutdown();
 }
 
+// A click on the Factor field's -/+ step button only changes the number.
+// ImGui::InputFloat returns true for a step click even with EnterReturnsTrue,
+// so one click applied Scale to every series and closed the dialog (QA
+// branch recheck B-N2).  Enter in the field still applies, also when the
+// value was set with the step buttons rather than typed.
+TEST(UiShellWelcomeGpu, TransformStepButtonDoesNotApply)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        // True once Scale was applied: a copy was added or the line changed.
+        auto applied = [&]
+        {
+            if (ax.series().size() != 1)
+                return true;
+            const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+            return line == nullptr || line->y_data()[2] != 4.0f;
+        };
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        const char*  kTitle = "Scale Parameters##xform_params";
+        ImGuiWindow* dialog = nullptr;
+        auto         frame  = [&](float mx, float my, bool down)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = mx;
+            fi.mouse_y       = my;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            dialog = ImGui::FindWindowByName(kTitle);
+            ImGui::EndFrame();
+        };
+
+        frame(-1.0f, -1.0f, false);
+        ui.apply_menu_transform("Scale");
+        frame(-1.0f, -1.0f, false);
+        frame(-1.0f, -1.0f, false);
+        ASSERT_TRUE(dialog != nullptr && dialog->Active);
+
+        // The "+" button ends the Factor row: InputFloat pushes the label's ID
+        // and submits "-" then "+" at the right end of the item width.
+        const ImGuiID plus_id   = ImHashStr("+", 0, ImHashStr("Factor", 0, dialog->ID));
+        const float   frame_h   = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
+        float         px        = -1.0f;
+        float         py        = -1.0f;
+        const ImRect  r         = dialog->InnerRect;
+        bool          found     = false;
+        for (float y = r.Min.y + 2.0f; !found && y < r.Max.y; y += frame_h * 0.5f)
+            for (float x = r.Max.x - 4.0f; !found && x > r.Min.x; x -= frame_h * 0.5f)
+            {
+                frame(x, y, false);
+                frame(x, y, false);
+                if (ImGui::GetCurrentContext()->HoveredIdPreviousFrame == plus_id)
+                {
+                    found = true;
+                    px    = x;
+                    py    = y;
+                }
+            }
+        ASSERT_TRUE(found) << "the Factor + button was not found";
+
+        frame(px, py, true);
+        frame(px, py, false);
+        frame(px, py, false);
+        EXPECT_TRUE(dialog != nullptr && dialog->Active) << "a step click closed the dialog";
+        EXPECT_FALSE(applied()) << "a step click applied the transform";
+
+        // Click into the field and press Enter: that applies (and closes).
+        frame(r.Min.x + 30.0f, py, true);
+        frame(r.Min.x + 30.0f, py, false);
+        EXPECT_FALSE(applied());
+        ui.add_headless_key_event(257, true);
+        frame(-1.0f, -1.0f, false);
+        ui.add_headless_key_event(257, false);
+        frame(-1.0f, -1.0f, false);
+        EXPECT_TRUE(applied()) << "Enter did not apply Scale";
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // Esc (app.cancel) puts the Zoom tool back to Pan.  The open Inspector keeps
 // a figure / axes / series-browser context selected, and Esc took that for a
 // series selection to clear: it cleared nothing and returned before resetting

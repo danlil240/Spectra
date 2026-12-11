@@ -309,9 +309,17 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         }
         else
         {
-            // Non-active animated figure: advance its own time independently
-            fig->anim_.time += frame.dt;
+            // Non-active animated figure in Split View: respect global timeline
+            // play/pause state so Space pauses every visible pane together.
+            const auto tl_state = timeline_editor.playback_state();
+            const bool playing =
+                tl_state == PlaybackState::Playing || tl_state == PlaybackState::Recording;
+            if (playing)
+                fig->anim_.time += frame.dt;
+            else
+                frame.dt = 0.0f;
             frame.elapsed_sec = fig->anim_.time;
+            frame.paused      = !playing;
             fig->anim_.on_frame(frame);
         }
 #else

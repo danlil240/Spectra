@@ -14,6 +14,7 @@
     #include <spectra/camera.hpp>
 
     #include "ui/animation/animation_curve_editor.hpp"
+    #include "ui/animation/camera_animator.hpp"
     #include "ui/app/commands/plugin_export_commands.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/box_zoom_overlay.hpp"
@@ -96,6 +97,7 @@ struct WindowUIContext
 
     TimelineEditor       timeline_editor;
     KeyframeInterpolator keyframe_interpolator;
+    CameraAnimator       camera_animator;
     AnimationCurveEditor curve_editor;
     // Animated figure whose clock the timeline currently drives (the active
     // one); on a switch the playhead adopts the new figure's own time.

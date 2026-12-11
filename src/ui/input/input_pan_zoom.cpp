@@ -176,7 +176,7 @@ void InputHandler::toggle_axes3d_projection(Axes3D* axes3d)
 bool InputHandler::handle_view_cube_click(Axes3D* axes3d, double x, double y)
 {
     const view_cube::Hit hit =
-        view_cube::hit_test(*axes3d, static_cast<float>(x), static_cast<float>(y));
+        view_cube::hit_test(*axes3d, static_cast<float>(x), static_cast<float>(y), ui_scale_);
     switch (hit.kind)
     {
         case view_cube::HitKind::Face:
@@ -192,25 +192,103 @@ bool InputHandler::handle_view_cube_click(Axes3D* axes3d, double x, double y)
     return false;
 }
 
-// ─── 3D camera interaction (orbit, right-click zoom, middle-pan) ────────────
+// ─── 3D camera interaction (orbit, right-click zoom, middle/Shift+Left pan) ─
 
 void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
                                           int     button,
                                           int     action,
+                                          int     mods,
                                           double  x,
                                           double  y)
 {
+    auto begin_3d_pan = [&](int btn)
+    {
+        if (transition_engine_)
+            transition_engine_->cancel_for_camera(&axes3d->camera());
+        else if (anim_ctrl_)
+            anim_ctrl_->cancel_for_camera(&axes3d->camera());
+        is_3d_pan_drag_      = true;
+        pan_3d_button_       = btn;
+        drag_start_x_        = x;
+        drag_start_y_        = y;
+        mode_                = InteractionMode::Dragging;
+        drag3d_axes_         = axes3d;
+        drag3d_start_xlim_   = axes3d->x_limits();
+        drag3d_start_ylim_   = axes3d->y_limits();
+        drag3d_start_zlim_   = axes3d->z_limits();
+        drag3d_start_camera_ = axes3d->camera();
+    };
+
+    auto end_3d_pan = [&]()
+    {
+        is_3d_pan_drag_ = false;
+        mode_           = InteractionMode::Idle;
+        if (undo_mgr_ && drag3d_axes_ == axes3d)
+        {
+            auto       before_xlim = drag3d_start_xlim_;
+            auto       before_ylim = drag3d_start_ylim_;
+            auto       before_zlim = drag3d_start_zlim_;
+            auto       after_xlim  = axes3d->x_limits();
+            auto       after_ylim  = axes3d->y_limits();
+            auto       after_zlim  = axes3d->z_limits();
+            const bool changed =
+                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
+                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
+                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
+            Axes3D* ax = axes3d;
+            if (changed)
+            {
+                undo_mgr_->push(UndoAction{"Pan 3D",
+                                           [ax, before_xlim, before_ylim, before_zlim]()
+                                           {
+                                               ax->xlim(before_xlim.min, before_xlim.max);
+                                               ax->ylim(before_ylim.min, before_ylim.max);
+                                               ax->zlim(before_zlim.min, before_zlim.max);
+                                           },
+                                           [ax, after_xlim, after_ylim, after_zlim]()
+                                           {
+                                               ax->xlim(after_xlim.min, after_xlim.max);
+                                               ax->ylim(after_ylim.min, after_ylim.max);
+                                               ax->zlim(after_zlim.min, after_zlim.max);
+                                           },
+                                           figure_});
+            }
+        }
+        drag3d_axes_ = nullptr;
+    };
+
     if (button == MOUSE_BUTTON_LEFT && action == ACTION_PRESS)
     {
-        if (handle_view_cube_click(axes3d, x, y))
+        const view_cube::Hit cube_hit =
+            view_cube::hit_test(*axes3d, static_cast<float>(x), static_cast<float>(y), ui_scale_);
+        if (cube_hit.kind == view_cube::HitKind::ProjectionToggle)
         {
-            is_3d_orbit_drag_ = false;
-            mode_             = InteractionMode::Idle;
-            drag3d_axes_      = nullptr;
+            toggle_axes3d_projection(axes3d);
+            is_3d_orbit_drag_     = false;
+            view_cube_face_armed_ = false;
+            mode_                 = InteractionMode::Idle;
+            drag3d_axes_          = nullptr;
+            return;
+        }
+        if (cube_hit.kind == view_cube::HitKind::Face)
+        {
+            // Arm face snap on release so dragging on the view cube still orbits!
+            view_cube_face_armed_   = true;
+            view_cube_press_preset_ = cube_hit.preset;
+        }
+        else
+        {
+            view_cube_face_armed_ = false;
+        }
+
+        // Shift+Left-drag pans 3D plots for laptop/trackpad users without a middle button.
+        if (!view_cube_face_armed_ && (mods & MOD_SHIFT))
+        {
+            begin_3d_pan(MOUSE_BUTTON_LEFT);
             return;
         }
 
-        if (gesture_ && gesture_->on_click(x, y))
+        if (!view_cube_face_armed_ && gesture_ && gesture_->on_click(x, y))
         {
             is_3d_orbit_drag_ = false;
             mode_             = InteractionMode::Idle;
@@ -226,14 +304,45 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             }
 
             SPECTRA_LOG_DEBUG("input", "Double-click on 3D axes — auto-fit");
+            auto   before_x   = axes3d->x_limits();
+            auto   before_y   = axes3d->y_limits();
+            auto   before_z   = axes3d->z_limits();
+            Camera before_cam = axes3d->camera();
             axes3d->auto_fit();
+            if (axis_link_mgr_)
+                axis_link_mgr_->propagate_from_3d(axes3d);
+            if (undo_mgr_)
+            {
+                auto    after_x   = axes3d->x_limits();
+                auto    after_y   = axes3d->y_limits();
+                auto    after_z   = axes3d->z_limits();
+                Camera  after_cam = axes3d->camera();
+                Axes3D* ax        = axes3d;
+                undo_mgr_->push(UndoAction{"Auto-fit 3D",
+                                           [ax, before_x, before_y, before_z, before_cam]()
+                                           {
+                                               ax->xlim(before_x.min, before_x.max);
+                                               ax->ylim(before_y.min, before_y.max);
+                                               ax->zlim(before_z.min, before_z.max);
+                                               ax->camera() = before_cam;
+                                               ax->camera().update_position_from_orbit();
+                                           },
+                                           [ax, after_x, after_y, after_z, after_cam]()
+                                           {
+                                               ax->xlim(after_x.min, after_x.max);
+                                               ax->ylim(after_y.min, after_y.max);
+                                               ax->zlim(after_z.min, after_z.max);
+                                               ax->camera() = after_cam;
+                                               ax->camera().update_position_from_orbit();
+                                           }});
+            }
             return;
         }
 
         if (transition_engine_)
             transition_engine_->cancel_for_camera(&axes3d->camera());
         else if (anim_ctrl_)
-            anim_ctrl_->cancel_all();
+            anim_ctrl_->cancel_for_camera(&axes3d->camera());
 
         is_3d_orbit_drag_ = true;
         drag_start_x_     = x;
@@ -249,6 +358,12 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag3d_start_camera_ = axes3d->camera();
         return;
     }
+    if (button == MOUSE_BUTTON_LEFT && action == ACTION_RELEASE && is_3d_pan_drag_
+        && pan_3d_button_ == MOUSE_BUTTON_LEFT)
+    {
+        end_3d_pan();
+        return;
+    }
     if (button == MOUSE_BUTTON_LEFT && action == ACTION_RELEASE && is_3d_orbit_drag_)
     {
         const double dx_click = x - orbit_press_x_;
@@ -257,14 +372,26 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             static_cast<float>(std::sqrt(dx_click * dx_click + dy_click * dy_click));
         constexpr float CLICK_THRESHOLD_PX = 5.0f;
         const bool      was_click          = move_dist < CLICK_THRESHOLD_PX;
+        const bool      was_cube_face      = view_cube_face_armed_;
+        const auto      cube_preset        = view_cube_press_preset_;
 
-        is_3d_orbit_drag_ = false;
-        mode_             = InteractionMode::Idle;
+        is_3d_orbit_drag_     = false;
+        view_cube_face_armed_ = false;
+        mode_                 = InteractionMode::Idle;
         // An orbit drag is not the first click of a double-click: re-grabbing
         // at the same spot right after it must orbit again, not auto-fit.
         SPECTRA_LOG_DEBUG("input", "3D orbit drag released ({})", was_click ? "click" : "drag");
         if (!was_click && gesture_)
             gesture_->cancel_click();
+
+        if (was_click && was_cube_face)
+        {
+            axes3d->camera() = drag3d_start_camera_;
+            axes3d->camera().update_position_from_orbit();
+            apply_axes3d_view_preset(axes3d, cube_preset);
+            drag3d_axes_ = nullptr;
+            return;
+        }
 
         if (was_click && data_interaction_)
         {
@@ -335,22 +462,22 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag3d_start_ylim_   = axes3d->y_limits();
         drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
-        // Project each data axis direction to screen space so we can later
-        // pick the axis most aligned with the drag direction.
+        // Project normalized-cube unit axes via proj * view (NOT proj * view * model,
+        // which breaks whenever the data limits do not bracket 0).
         {
-            const auto& vp    = axes3d->viewport();
-            const auto& cam   = axes3d->camera();
-            mat4        proj  = axes3d->projection_matrix(vp);
-            mat4        view  = cam.view_matrix();
-            mat4        model = axes3d->data_to_normalized_matrix();
-            mat4        mvp   = mat4_mul(proj, mat4_mul(view, model));
+            const auto& vp     = axes3d->viewport();
+            const auto& cam    = axes3d->camera();
+            mat4        proj   = axes3d->projection_matrix(vp);
+            mat4        view   = cam.view_matrix();
+            mat4        vp_mat = mat4_mul(proj, view);
 
             // Project a normalized-cube point to viewport screen coords.
             auto project = [&](vec3 p, float& sx, float& sy) -> bool
             {
-                float cx = mvp.m[0] * p.x + mvp.m[4] * p.y + mvp.m[8] * p.z + mvp.m[12];
-                float cy = mvp.m[1] * p.x + mvp.m[5] * p.y + mvp.m[9] * p.z + mvp.m[13];
-                float cw = mvp.m[3] * p.x + mvp.m[7] * p.y + mvp.m[11] * p.z + mvp.m[15];
+                float cx = vp_mat.m[0] * p.x + vp_mat.m[4] * p.y + vp_mat.m[8] * p.z + vp_mat.m[12];
+                float cy = vp_mat.m[1] * p.x + vp_mat.m[5] * p.y + vp_mat.m[9] * p.z + vp_mat.m[13];
+                float cw =
+                    vp_mat.m[3] * p.x + vp_mat.m[7] * p.y + vp_mat.m[11] * p.z + vp_mat.m[15];
                 if (cw <= 0.001f)
                     return false;
                 sx = vp.x + (cx / cw + 1.0f) * 0.5f * vp.w;
@@ -406,12 +533,14 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
     if (button == MOUSE_BUTTON_RIGHT && action == ACTION_RELEASE && rclick_zoom_dragging_
         && rclick_zoom_3d_)
     {
+        const bool did_zoom   = (rclick_zoom_axis_ != ZoomAxis::None);
         rclick_zoom_dragging_ = false;
         rclick_zoom_3d_       = false;
         rclick_zoom_axis_     = ZoomAxis::None;
         mode_                 = InteractionMode::Idle;
-        // Push undo for 1D zoom
-        if (undo_mgr_ && drag3d_axes_ == axes3d)
+        // Only push Undo when an axis actually zoomed (plain context-menu right-clicks
+        // must not pollute Undo or wipe the Redo stack).
+        if (did_zoom && undo_mgr_ && drag3d_axes_ == axes3d)
         {
             auto       before_xlim = drag3d_start_xlim_;
             auto       before_ylim = drag3d_start_ylim_;
@@ -447,55 +576,13 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
     }
     if (button == MOUSE_BUTTON_MIDDLE && action == ACTION_PRESS)
     {
-        is_3d_pan_drag_ = true;
-        drag_start_x_   = x;
-        drag_start_y_   = y;
-        mode_           = InteractionMode::Dragging;
-        // Capture state for undo
-        drag3d_axes_         = axes3d;
-        drag3d_start_xlim_   = axes3d->x_limits();
-        drag3d_start_ylim_   = axes3d->y_limits();
-        drag3d_start_zlim_   = axes3d->z_limits();
-        drag3d_start_camera_ = axes3d->camera();
+        begin_3d_pan(MOUSE_BUTTON_MIDDLE);
         return;
     }
-    if (button == MOUSE_BUTTON_MIDDLE && action == ACTION_RELEASE && is_3d_pan_drag_)
+    if (button == MOUSE_BUTTON_MIDDLE && action == ACTION_RELEASE && is_3d_pan_drag_
+        && pan_3d_button_ == MOUSE_BUTTON_MIDDLE)
     {
-        is_3d_pan_drag_ = false;
-        mode_           = InteractionMode::Idle;
-        // Push undo for middle-mouse pan
-        if (undo_mgr_ && drag3d_axes_ == axes3d)
-        {
-            auto       before_xlim = drag3d_start_xlim_;
-            auto       before_ylim = drag3d_start_ylim_;
-            auto       before_zlim = drag3d_start_zlim_;
-            auto       after_xlim  = axes3d->x_limits();
-            auto       after_ylim  = axes3d->y_limits();
-            auto       after_zlim  = axes3d->z_limits();
-            const bool changed =
-                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
-                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
-                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
-            Axes3D* ax = axes3d;
-            if (changed)
-            {
-                undo_mgr_->push(UndoAction{"Pan 3D",
-                                           [ax, before_xlim, before_ylim, before_zlim]()
-                                           {
-                                               ax->xlim(before_xlim.min, before_xlim.max);
-                                               ax->ylim(before_ylim.min, before_ylim.max);
-                                               ax->zlim(before_zlim.min, before_zlim.max);
-                                           },
-                                           [ax, after_xlim, after_ylim, after_zlim]()
-                                           {
-                                               ax->xlim(after_xlim.min, after_xlim.max);
-                                               ax->ylim(after_ylim.min, after_ylim.max);
-                                               ax->zlim(after_zlim.min, after_zlim.max);
-                                           },
-                                           figure_});
-            }
-        }
-        drag3d_axes_ = nullptr;
+        end_3d_pan();
         return;
     }
 }
@@ -961,10 +1048,17 @@ void InputHandler::handle_mouse_move_rclick_zoom(double x, double y)
     // Apply zoom once axis is locked
     if (rclick_zoom_axis_ != ZoomAxis::None)
     {
-        // Use the dominant delta component for zoom magnitude
-        // Drag right/up = zoom in (shrink range), drag left/down = zoom out (expand range)
+        // Use the projected screen axis direction in 3D, or dominant delta in 2D.
+        // Drag along +axis (or right/up in 2D) = zoom in (shrink range).
         float pixel_delta = 0.0f;
-        if (rclick_zoom_axis_ == ZoomAxis::X)
+        if (rclick_zoom_3d_)
+        {
+            const int idx =
+                (rclick_zoom_axis_ == ZoomAxis::X) ? 0 : (rclick_zoom_axis_ == ZoomAxis::Y ? 1 : 2);
+            pixel_delta = static_cast<float>(dx_delta * rclick_zoom_axis_sx_[idx]
+                                             + dy_delta * rclick_zoom_axis_sy_[idx]);
+        }
+        else if (rclick_zoom_axis_ == ZoomAxis::X)
             pixel_delta = static_cast<float>(dx_delta);
         else if (rclick_zoom_axis_ == ZoomAxis::Y)
             pixel_delta = static_cast<float>(-dy_delta);   // screen Y inverted
@@ -1135,33 +1229,66 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
 
 void InputHandler::handle_scroll_3d(Axes3D* axes3d, double y_offset)
 {
-    auto  before_xlim = axes3d->x_limits();
-    auto  before_ylim = axes3d->y_limits();
-    auto  before_zlim = axes3d->z_limits();
-    float factor      = (y_offset > 0) ? (1.0f - ZOOM_3D_FACTOR) : (1.0f + ZOOM_3D_FACTOR);
+    if (!axes3d || y_offset == 0.0)
+        return;
+
+    const auto  before_xlim = axes3d->x_limits();
+    const auto  before_ylim = axes3d->y_limits();
+    const auto  before_zlim = axes3d->z_limits();
+    const float clamped_y   = static_cast<float>(std::clamp(y_offset, -10.0, 10.0));
+    // Symmetric exponential zoom: +1 and -1 are exact inverses, and fractional
+    // trackpad deltas scale proportionally instead of jumping by +-10%.
+    const float factor = std::pow(1.0f / (1.0f + ZOOM_3D_FACTOR), clamped_y);
     axes3d->zoom_limits(factor);
     if (axis_link_mgr_)
         axis_link_mgr_->propagate_from_3d(axes3d);
     if (undo_mgr_)
     {
-        auto    after_xlim = axes3d->x_limits();
-        auto    after_ylim = axes3d->y_limits();
-        auto    after_zlim = axes3d->z_limits();
-        Axes3D* ax         = axes3d;
-        undo_mgr_->push(UndoAction{"Zoom 3D",
-                                   [ax, before_xlim, before_ylim, before_zlim]()
-                                   {
-                                       ax->xlim(before_xlim.min, before_xlim.max);
-                                       ax->ylim(before_ylim.min, before_ylim.max);
-                                       ax->zlim(before_zlim.min, before_zlim.max);
-                                   },
-                                   [ax, after_xlim, after_ylim, after_zlim]()
-                                   {
-                                       ax->xlim(after_xlim.min, after_xlim.max);
-                                       ax->ylim(after_ylim.min, after_ylim.max);
-                                       ax->zlim(after_zlim.min, after_zlim.max);
-                                   },
-                                   figure_});
+        const auto now        = Clock::now();
+        const auto after_xlim = axes3d->x_limits();
+        const auto after_ylim = axes3d->y_limits();
+        const auto after_zlim = axes3d->z_limits();
+
+        const bool can_coalesce = zoom3d_burst_ && zoom3d_burst_->axes == axes3d
+                                  && (now - zoom3d_burst_->last_time) <= WHEEL_COALESCE_WINDOW
+                                  && undo_mgr_->revision() == zoom3d_burst_->undo_revision;
+
+        if (can_coalesce)
+        {
+            zoom3d_burst_->after_x   = after_xlim;
+            zoom3d_burst_->after_y   = after_ylim;
+            zoom3d_burst_->after_z   = after_zlim;
+            zoom3d_burst_->last_time = now;
+        }
+        else
+        {
+            auto burst       = std::make_shared<Zoom3DBurst>();
+            burst->axes      = axes3d;
+            burst->before_x  = before_xlim;
+            burst->before_y  = before_ylim;
+            burst->before_z  = before_zlim;
+            burst->after_x   = after_xlim;
+            burst->after_y   = after_ylim;
+            burst->after_z   = after_zlim;
+            burst->last_time = now;
+            undo_mgr_->push(
+                UndoAction{"Zoom 3D",
+                           [burst]()
+                           {
+                               burst->axes->xlim(burst->before_x.min, burst->before_x.max);
+                               burst->axes->ylim(burst->before_y.min, burst->before_y.max);
+                               burst->axes->zlim(burst->before_z.min, burst->before_z.max);
+                           },
+                           [burst]()
+                           {
+                               burst->axes->xlim(burst->after_x.min, burst->after_x.max);
+                               burst->axes->ylim(burst->after_y.min, burst->after_y.max);
+                               burst->axes->zlim(burst->after_z.min, burst->after_z.max);
+                           },
+                           figure_});
+            burst->undo_revision = undo_mgr_->revision();
+            zoom3d_burst_        = std::move(burst);
+        }
     }
 }
 

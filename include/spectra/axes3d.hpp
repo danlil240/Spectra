@@ -73,6 +73,10 @@ class Axes3D : public AxesBase
 
     void auto_fit() override;
 
+    // Reset the 3D camera to Axes3D's reference framing (azimuth=45, elevation=30,
+    // distance=box_half_size()*4.4, perspective projection) without altering data limits.
+    void reset_camera();
+
     Camera&       camera() { return *camera_; }
     const Camera& camera() const { return *camera_; }
 

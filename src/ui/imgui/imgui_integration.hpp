@@ -1071,6 +1071,8 @@ class ImGuiIntegration
     bool                  show_timeline_          = false;
     bool                  show_curve_editor_      = false;
     bool                  curve_editor_needs_fit_ = true;
+    float                 timeline_height_        = 175.0f;
+    bool                  timeline_resizing_      = false;
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;

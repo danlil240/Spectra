@@ -17,6 +17,7 @@ struct ImFont;
 namespace spectra
 {
 class CommandRegistry;
+class InputHandler;
 class PluginManager;
 class UndoManager;
 }   // namespace spectra
@@ -68,6 +69,8 @@ class Inspector
     // is gone.  Without it the figure being drawn is searched.
     void                 set_live_figures(LiveFiguresFn fn) { live_figures_ = std::move(fn); }
     const LiveFiguresFn& live_figures() const { return live_figures_; }
+    // Input handler (not owned): lets 3D camera controls keep auto_ortho in sync.
+    void set_input_handler(InputHandler* ih) { input_handler_ = ih; }
 
     // Axis range edited in the X / Y AXIS "Range" fields: @p ax already has
     // its new limits, @p old_x / @p old_y are the previous ones.  Calls of one
@@ -161,6 +164,7 @@ class Inspector
     void             draw_scale_field(Axes& ax, bool x_axis);
     SeriesClipboard* clipboard_        = nullptr;
     CommandRegistry* command_registry_ = nullptr;
+    InputHandler*    input_handler_    = nullptr;
     DeferRemovalFn   defer_removal_;
     AxesLimitsEditFn on_limits_edited_;
 

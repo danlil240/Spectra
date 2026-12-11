@@ -631,3 +631,32 @@ TEST(CameraTest, UpdatePositionFromOrbitZUp)
     EXPECT_TRUE(vec3_near(cam.position, {0, 0, 10}, 1e-3f));
     EXPECT_EQ(cam.up, vec3(0.0f, 0.0f, 1.0f));
 }
+
+TEST(CameraTest, OrbitFromYUpPoleDoesNotProduceNaN)
+{
+    Camera cam;
+    cam.set_up_axis(Camera::UpAxis::Y);
+    cam.target   = {0, 0, 0};
+    cam.position = {0, 10, 0};   // Directly on +Y pole
+    cam.distance = 10.0f;
+    cam.orbit(0.0f, -15.0f);
+    EXPECT_TRUE(std::isfinite(cam.position.x));
+    EXPECT_TRUE(std::isfinite(cam.position.y));
+    EXPECT_TRUE(std::isfinite(cam.position.z));
+    EXPECT_LT(cam.elevation, 89.0f);
+}
+
+TEST(CameraTest, PanUsesViewportHeight)
+{
+    Camera cam1;
+    cam1.projection_mode = Camera::ProjectionMode::Orthographic;
+    cam1.ortho_size      = 10.0f;
+    cam1.update_position_from_orbit();
+    Camera cam2 = cam1;
+
+    // Panning by half the viewport height should move by ortho_size (10 world units)
+    cam1.pan(0.0f, 200.0f, 800.0f, 400.0f);
+    cam2.pan(0.0f, 400.0f, 800.0f, 800.0f);
+    EXPECT_TRUE(vec3_near(cam1.target, cam2.target, 1e-3f));
+    EXPECT_NEAR(vec3_length(cam1.target), 10.0f, 1e-3f);
+}

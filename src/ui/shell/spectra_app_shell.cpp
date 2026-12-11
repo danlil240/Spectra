@@ -2,6 +2,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
 
     #include <algorithm>
+    #include <spectra/axes3d.hpp>
     #include <spectra/figure.hpp>
 
     #include "imgui.h"
@@ -99,14 +100,49 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         return key.empty() ? label : label + " (" + key + ")";
     };
 
+    // Detect whether the active context is a 3D plot so 2D-only nav-rail tools
+    // (Select, Zoom, Measure, Annotate, ROI) show dimmed with a clear tooltip.
+    // Validate active_axes_base() against current_figure_'s owned axes so we
+    // never dereference a stale pointer after a detached window closes.
+    bool active_is_3d = false;
+    if (imgui_->current_figure_)
+    {
+        const auto* active_base =
+            imgui_->input_handler_ ? imgui_->input_handler_->active_axes_base() : nullptr;
+        bool active_found = false;
+        if (active_base)
+        {
+            for (const auto& ax : imgui_->current_figure_->all_axes())
+            {
+                if (ax.get() == active_base)
+                {
+                    active_found = true;
+                    active_is_3d = dynamic_cast<const Axes3D*>(ax.get()) != nullptr;
+                    break;
+                }
+            }
+        }
+        if (!active_found && imgui_->current_figure_->axes().empty()
+            && !imgui_->current_figure_->all_axes().empty())
+        {
+            active_is_3d = true;
+        }
+    }
+
     auto add_tool = [&](Icon icon, const char* label, ToolMode mode)
     {
-        NavItem item;
-        item.icon      = icon;
-        item.label     = label;
-        item.id        = label;
-        item.tooltip   = imgui_->tool_tooltip(label, mode);
+        const bool is_2d_only = active_is_3d && mode != ToolMode::Pan;
+        NavItem    item;
+        item.icon    = icon;
+        item.label   = label;
+        item.id      = label;
+        item.tooltip = imgui_->tool_tooltip(label, mode);
+        if (is_2d_only)
+            item.tooltip += " (2D plots only — 3D uses drag to orbit, Shift+drag to pan)";
+        else if (active_is_3d && mode == ToolMode::Pan)
+            item.tooltip = "3D Orbit / Pan (drag to orbit, Shift+drag or middle-drag to pan)";
         item.tool_mode = true;
+        item.dimmed    = is_2d_only;
         item.is_active = [imgui = imgui_, mode]() { return imgui->interaction_mode_ == mode; };
         item.on_click  = [imgui = imgui_, mode]() { imgui->set_interaction_mode(mode); };
         out.push_back(std::move(item));
@@ -1224,6 +1260,23 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     view.add(command("Next View", "view.forward"));
     view.add(command("Toggle Grid", "view.toggle_grid"));
     view.add(command("Toggle Legend", "view.toggle_legend"));
+    {
+        MenuAction view3d;
+        view3d.label   = "3D View";
+        view3d.cascade = true;
+        view3d.submenu.push_back(command("Front", "view.3d_front"));
+        view3d.submenu.push_back(command("Back", "view.3d_back"));
+        view3d.submenu.push_back(command("Left", "view.3d_left"));
+        view3d.submenu.push_back(command("Right", "view.3d_right"));
+        view3d.submenu.push_back(command("Top", "view.3d_top"));
+        view3d.submenu.push_back(command("Bottom", "view.3d_bottom"));
+        view3d.submenu.push_back(command("Isometric", "view.3d_iso"));
+        view3d.submenu.push_back({.separator = true});
+        view3d.submenu.push_back(
+            command("Toggle Perspective / Orthographic", "view.3d_toggle_projection"));
+        view3d.submenu.push_back(command("Toggle Equal Aspect", "view.3d_equal_aspect"));
+        view.add(std::move(view3d));
+    }
     // Crosshair readouts: the compare-at-X tooltip and how it reads the series.
     view.add(make_toggle_action(
         "Crosshair",

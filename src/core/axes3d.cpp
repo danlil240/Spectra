@@ -125,7 +125,7 @@ bool Axes3D::compute_auto_limits(vec3& lo, vec3& hi) const
 
     for (const auto& s : series_)
     {
-        if (!s)
+        if (!s || !s->visible() || s->excluded_from_autoscale())
             continue;
         vec3 s_min;
         vec3 s_max;
@@ -305,8 +305,22 @@ void Axes3D::auto_fit()
     camera_->target = {0.0f, 0.0f, 0.0f};
 
     // Distance based on fixed cube size, not data extent
-    float cube_size   = box_half_size() * 2.0f;
-    camera_->distance = cube_size * 2.2f;
+    float cube_size     = box_half_size() * 2.0f;
+    camera_->distance   = cube_size * 2.2f;
+    camera_->ortho_size = camera_->perspective_matched_ortho_size();
+    camera_->update_position_from_orbit();
+}
+
+void Axes3D::reset_camera()
+{
+    camera_->set_up_axis(Camera::UpAxis::Z);
+    camera_->target          = {0.0f, 0.0f, 0.0f};
+    camera_->azimuth         = 45.0f;
+    camera_->elevation       = 30.0f;
+    camera_->fov             = 45.0f;
+    camera_->distance        = box_half_size() * 2.0f * 2.2f;
+    camera_->projection_mode = Camera::ProjectionMode::Perspective;
+    camera_->ortho_size      = camera_->perspective_matched_ortho_size();
     camera_->update_position_from_orbit();
 }
 
@@ -441,9 +455,9 @@ mat4 Axes3D::data_to_normalized_matrix() const
 
 void Axes3D::zoom_limits(float factor)
 {
-    auto xl = x_limits();
-    auto yl = y_limits();
-    auto zl = z_limits();
+    auto xl = raw_x_limits();
+    auto yl = raw_y_limits();
+    auto zl = raw_z_limits();
 
     auto zoom_range = [&](AxisLimits lim) -> AxisLimits
     {
@@ -469,7 +483,7 @@ void Axes3D::zoom_limits(float factor)
 
 void Axes3D::zoom_limits_x(float factor)
 {
-    auto   xl         = x_limits();
+    auto   xl         = raw_x_limits();
     double center     = (xl.min + xl.max) * 0.5;
     double half_range = (xl.max - xl.min) * 0.5 * factor;
     double min_half   = std::max(std::abs(xl.min), std::abs(xl.max))
@@ -483,7 +497,7 @@ void Axes3D::zoom_limits_x(float factor)
 
 void Axes3D::zoom_limits_y(float factor)
 {
-    auto   yl         = y_limits();
+    auto   yl         = raw_y_limits();
     double center     = (yl.min + yl.max) * 0.5;
     double half_range = (yl.max - yl.min) * 0.5 * factor;
     double min_half   = std::max(std::abs(yl.min), std::abs(yl.max))
@@ -497,7 +511,7 @@ void Axes3D::zoom_limits_y(float factor)
 
 void Axes3D::zoom_limits_z(float factor)
 {
-    auto   zl         = z_limits();
+    auto   zl         = raw_z_limits();
     double center     = (zl.min + zl.max) * 0.5;
     double half_range = (zl.max - zl.min) * 0.5 * factor;
     double min_half   = std::max(std::abs(zl.min), std::abs(zl.max))
@@ -509,7 +523,7 @@ void Axes3D::zoom_limits_z(float factor)
     zlim(center - half_range, center + half_range);
 }
 
-void Axes3D::pan_limits(float dx_screen, float dy_screen, float /* vp_w */, float /* vp_h */)
+void Axes3D::pan_limits(float dx_screen, float dy_screen, float vp_w, float vp_h)
 {
     const auto& cam = camera();
 
@@ -518,36 +532,48 @@ void Axes3D::pan_limits(float dx_screen, float dy_screen, float /* vp_w */, floa
     vec3 right   = vec3_normalize(vec3_cross(forward, cam.up));
     vec3 up      = vec3_cross(right, forward);
 
-    // Scale: how much world-space movement per pixel
-    // Match Camera::pan() scale so drag feels consistent
+    // Exact world-units-per-pixel at the target plane, respecting viewport height
+    // and narrow-cell projection_fit_scale.
+    const float fit_scale =
+        (vp_w > 1.0f && vp_h > 1.0f) ? projection_fit_scale(Rect{0.0f, 0.0f, vp_w, vp_h}) : 1.0f;
     float scale = cam.distance * 0.002f;
     if (cam.projection_mode == Camera::ProjectionMode::Orthographic)
-        scale = cam.ortho_size * 0.002f;
+    {
+        scale =
+            (vp_h > 1.0f) ? (2.0f * cam.ortho_size * fit_scale / vp_h) : (cam.ortho_size * 0.002f);
+    }
+    else if (vp_h > 1.0f)
+    {
+        const float half_h_world = cam.distance * std::tan(deg_to_rad(cam.fov) * 0.5f) * fit_scale;
+        scale                    = (2.0f * half_h_world) / vp_h;
+    }
 
     // World-space displacement (in normalized cube space)
     // Negate dx because dragging right should shift data left (show data to the right)
     vec3 world_delta = right * (-dx_screen * scale) + up * (dy_screen * scale);
 
-    // Convert normalized-space displacement to data-space displacement per axis.
-    // Model matrix maps data range [min,max] to [-hs, +hs], so:
-    //   scale_x = (2*hs) / (xmax - xmin)
-    //   data_delta_x = world_delta_x / scale_x = world_delta_x * (xmax-xmin) / (2*hs)
-    auto  xl = x_limits();
-    auto  yl = y_limits();
-    auto  zl = z_limits();
-    float hs = box_half_size();
+    // Convert normalized-space displacement to data-space displacement per axis
+    // using the effective visual span (so equal_aspect pans cleanly in screen space)
+    // while shifting raw limits so equal_aspect widening is not baked into raw limits.
+    const auto eff_xl = x_limits();
+    const auto eff_yl = y_limits();
+    const auto eff_zl = z_limits();
+    const auto raw_xl = raw_x_limits();
+    const auto raw_yl = raw_y_limits();
+    const auto raw_zl = raw_z_limits();
+    float      hs     = box_half_size();
 
-    double x_range = xl.max - xl.min;
-    double y_range = yl.max - yl.min;
-    double z_range = zl.max - zl.min;
+    double x_range = eff_xl.max - eff_xl.min;
+    double y_range = eff_yl.max - eff_yl.min;
+    double z_range = eff_zl.max - eff_zl.min;
 
     double ddx = (x_range > 1e-30) ? world_delta.x * x_range / (2.0 * hs) : 0.0;
     double ddy = (y_range > 1e-30) ? world_delta.y * y_range / (2.0 * hs) : 0.0;
     double ddz = (z_range > 1e-30) ? world_delta.z * z_range / (2.0 * hs) : 0.0;
 
-    xlim(xl.min + ddx, xl.max + ddx);
-    ylim(yl.min + ddy, yl.max + ddy);
-    zlim(zl.min + ddz, zl.max + ddz);
+    xlim(raw_xl.min + ddx, raw_xl.max + ddx);
+    ylim(raw_yl.min + ddy, raw_yl.max + ddy);
+    zlim(raw_zl.min + ddz, raw_zl.max + ddz);
 }
 
 }   // namespace spectra

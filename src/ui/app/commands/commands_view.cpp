@@ -123,7 +123,35 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
                         {
+                            const auto   before_x   = ax3d->x_limits();
+                            const auto   before_y   = ax3d->y_limits();
+                            const auto   before_z   = ax3d->z_limits();
+                            const Camera before_cam = ax3d->camera();
                             ax3d->auto_fit();
+                            axis_link_mgr.propagate_from_3d(ax3d);
+                            const auto   after_x   = ax3d->x_limits();
+                            const auto   after_y   = ax3d->y_limits();
+                            const auto   after_z   = ax3d->z_limits();
+                            const Camera after_cam = ax3d->camera();
+                            Axes3D*      ax        = ax3d;
+                            undo_mgr.push(
+                                UndoAction{"Auto-fit 3D axes",
+                                           [ax, before_x, before_y, before_z, before_cam]()
+                                           {
+                                               ax->xlim(before_x.min, before_x.max);
+                                               ax->ylim(before_y.min, before_y.max);
+                                               ax->zlim(before_z.min, before_z.max);
+                                               ax->camera() = before_cam;
+                                               ax->camera().update_position_from_orbit();
+                                           },
+                                           [ax, after_x, after_y, after_z, after_cam]()
+                                           {
+                                               ax->xlim(after_x.min, after_x.max);
+                                               ax->ylim(after_y.min, after_y.max);
+                                               ax->zlim(after_z.min, after_z.max);
+                                               ax->camera() = after_cam;
+                                               ax->camera().update_position_from_orbit();
+                                           }});
                         }
                         else if (auto* ax = input_handler.active_axes())
                         {
@@ -581,8 +609,41 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // Pan by `fx` / `fy` of the visible span, in axis space: a log axis moves
     // by a ratio (never to zero or below), like a mouse drag.
-    auto pan_view = [&input_handler, set_view_limits](double fx, double fy)
+    auto pan_view =
+        [&input_handler, &axis_link_mgr, &undo_mgr, set_view_limits](double fx, double fy)
     {
+        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
+        {
+            const auto& vp       = ax3d->viewport();
+            const float vp_w     = vp.w > 1.0f ? vp.w : 800.0f;
+            const float vp_h     = vp.h > 1.0f ? vp.h : 600.0f;
+            const auto  before_x = ax3d->x_limits();
+            const auto  before_y = ax3d->y_limits();
+            const auto  before_z = ax3d->z_limits();
+            ax3d->pan_limits(static_cast<float>(-fx * vp_w),
+                             static_cast<float>(fy * vp_h),
+                             vp_w,
+                             vp_h);
+            axis_link_mgr.propagate_from_3d(ax3d);
+            const auto after_x = ax3d->x_limits();
+            const auto after_y = ax3d->y_limits();
+            const auto after_z = ax3d->z_limits();
+            Axes3D*    ax      = ax3d;
+            undo_mgr.push(UndoAction{"Pan 3D",
+                                     [ax, before_x, before_y, before_z]()
+                                     {
+                                         ax->xlim(before_x.min, before_x.max);
+                                         ax->ylim(before_y.min, before_y.max);
+                                         ax->zlim(before_z.min, before_z.max);
+                                     },
+                                     [ax, after_x, after_y, after_z]()
+                                     {
+                                         ax->xlim(after_x.min, after_x.max);
+                                         ax->ylim(after_y.min, after_y.max);
+                                         ax->zlim(after_z.min, after_z.max);
+                                     }});
+            return;
+        }
         auto* ax = input_handler.active_axes();
         if (!ax)
             return;
@@ -602,7 +663,28 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
                         {
+                            const auto before_x = ax3d->x_limits();
+                            const auto before_y = ax3d->y_limits();
+                            const auto before_z = ax3d->z_limits();
                             ax3d->zoom_limits(0.75f);
+                            axis_link_mgr.propagate_from_3d(ax3d);
+                            const auto after_x = ax3d->x_limits();
+                            const auto after_y = ax3d->y_limits();
+                            const auto after_z = ax3d->z_limits();
+                            Axes3D*    ax      = ax3d;
+                            undo_mgr.push(UndoAction{"Zoom in 3D",
+                                                     [ax, before_x, before_y, before_z]()
+                                                     {
+                                                         ax->xlim(before_x.min, before_x.max);
+                                                         ax->ylim(before_y.min, before_y.max);
+                                                         ax->zlim(before_z.min, before_z.max);
+                                                     },
+                                                     [ax, after_x, after_y, after_z]()
+                                                     {
+                                                         ax->xlim(after_x.min, after_x.max);
+                                                         ax->ylim(after_y.min, after_y.max);
+                                                         ax->zlim(after_z.min, after_z.max);
+                                                     }});
                         }
                         else if (auto* ax = input_handler.active_axes())
                         {
@@ -621,7 +703,28 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
                         {
+                            const auto before_x = ax3d->x_limits();
+                            const auto before_y = ax3d->y_limits();
+                            const auto before_z = ax3d->z_limits();
                             ax3d->zoom_limits(1.25f);
+                            axis_link_mgr.propagate_from_3d(ax3d);
+                            const auto after_x = ax3d->x_limits();
+                            const auto after_y = ax3d->y_limits();
+                            const auto after_z = ax3d->z_limits();
+                            Axes3D*    ax      = ax3d;
+                            undo_mgr.push(UndoAction{"Zoom out 3D",
+                                                     [ax, before_x, before_y, before_z]()
+                                                     {
+                                                         ax->xlim(before_x.min, before_x.max);
+                                                         ax->ylim(before_y.min, before_y.max);
+                                                         ax->zlim(before_z.min, before_z.max);
+                                                     },
+                                                     [ax, after_x, after_y, after_z]()
+                                                     {
+                                                         ax->xlim(after_x.min, after_x.max);
+                                                         ax->ylim(after_y.min, after_y.max);
+                                                         ax->zlim(after_z.min, after_z.max);
+                                                     }});
                         }
                         else if (auto* ax = input_handler.active_axes())
                         {

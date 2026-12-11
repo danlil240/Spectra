@@ -118,6 +118,13 @@ from ._easy import (
 # Old API used sp.line(x, y) — keep as alias for sp.plot(x, y)
 line = plot
 
+# matplotlib names are the canonical ones; these spell the same calls the way
+# the C++ / Rust APIs (or older Spectra versions) do.
+histogram = hist
+box_plot = boxplot
+violinplot = violin_plot
+violin = violin_plot
+
 # Old tests reference these module-level attributes
 _default_session = None
 _current_figure = None
@@ -223,6 +230,10 @@ __all__ = [
     "style",
     # Backward compat
     "line",
+    "histogram",
+    "box_plot",
+    "violinplot",
+    "violin",
     # Advanced API — full control
     "Session",
     "Figure",

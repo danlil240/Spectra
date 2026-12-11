@@ -214,7 +214,7 @@ class Figure:
         width: int = 0,
         height: int = 0,
         format: Optional[str] = None,
-        theme: str = "",
+        theme: Optional[str] = None,
         dpi=None,
     ) -> str:
         """Write this figure to a PNG, SVG or PDF file and return its absolute path.
@@ -223,7 +223,10 @@ class Figure:
         and replies once the file is written.  ``format`` is "png", "svg" or
         "pdf"; by default it follows the file extension (.png, .svg or .pdf).
         ``width`` / ``height`` set the PNG size in pixels (0 = figure size);
-        ``theme`` (e.g. "light") overrides the saved theme for this file.
+        Files use the light theme unless ``theme`` names another one
+        ("dark", a registered theme name, or "" for the theme saved in the
+        Spectra settings) or a plot style was applied to the figure
+        (:meth:`apply_style`), which then decides.
         ``dpi`` is accepted for matplotlib compatibility and ignored.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
@@ -245,13 +248,16 @@ class Figure:
             raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
         if int(width) < 0 or int(height) < 0:
             raise ValueError("width and height must be >= 0")
+        if theme is None:
+            # A file is usually read on a white page; a plot style keeps its look.
+            theme = "light" if self._style is None else ""
         payload = codec.encode_req_export_figure(
             figure_id=self._id,
             path=target,
             fmt=fmt,
             width=int(width),
             height=int(height),
-            theme=theme,
+            theme=str(theme),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target

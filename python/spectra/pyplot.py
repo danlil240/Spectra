@@ -485,7 +485,7 @@ def savefig(fname, dpi=None, format=None, **kwargs):
     """
     width = int(kwargs.pop("width", 0))
     height = int(kwargs.pop("height", 0))
-    theme = kwargs.pop("theme", "")
+    theme = kwargs.pop("theme", None)   # None: light, like a matplotlib file
     kwargs.pop("bbox_inches", None)  # layout is always tight
     _ignore("savefig", kwargs)
     if dpi is not None and dpi != "figure" and not (width or height):

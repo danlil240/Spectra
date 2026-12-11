@@ -431,7 +431,7 @@ def test_savefig_delegates_to_current_figure(fake):
     out = sp.savefig("x.png", width=640, height=480)
     assert out == os.path.abspath("x.png")
     assert fig.saved == [("x.png", {"width": 640, "height": 480, "format": None,
-                                    "theme": "", "dpi": None})]
+                                    "theme": None, "dpi": None})]
 
 
 def test_savefig_without_figure(monkeypatch):
@@ -544,6 +544,18 @@ def test_figure_savefig_request(tmp_path):
     d = codec.decode_req_export_figure(payload)
     assert d == {"figure_id": 9, "path": out, "format": "", "width": 10, "height": 20,
                  "theme": "light"}
+    # No theme given: files are light; "" keeps the saved theme; a plot style decides itself.
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == "light"
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png", theme="")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
+    fig._style = "ieee"
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
+    fig._style = None
     sess.requests.clear()
     fig.savefig(tmp_path / "a.pdf")
     ((_, payload),) = sess.requests
@@ -983,3 +995,11 @@ def test_pyplot_grid_plots_map_matplotlib_arguments(fake_plt):
     assert ax.created[-1].kind == "contourf" and ax.created[-1].kw["levels"] == [0, 1, 2]
     easy._state._axes_bounds.clear()
     easy._state._axes_sticky.clear()
+
+
+def test_easy_name_aliases():
+    import spectra as sp
+
+    assert sp.histogram is sp.hist
+    assert sp.box_plot is sp.boxplot
+    assert sp.violinplot is sp.violin_plot and sp.violin is sp.violin_plot

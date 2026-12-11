@@ -2452,12 +2452,14 @@ def loglog(*args, **kwargs):
 
 
 def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
-            theme: str = "", dpi=None):
+            theme: Optional[str] = None, dpi=None):
     """Save the current figure to a PNG, SVG or PDF file; returns the absolute path.
 
     The backend renders it offscreen (works before or without a window).
     ``width`` / ``height`` set the PNG size in pixels (0 = figure size); the
-    format follows the extension unless ``format`` is given.
+    format follows the extension unless ``format`` is given.  Files use the
+    light theme unless ``theme`` is given ("dark", ...; "" = the theme saved
+    in the Spectra settings) or a plot style was applied to the figure.
 
     Usage::
 

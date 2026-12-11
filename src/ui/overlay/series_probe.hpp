@@ -74,8 +74,12 @@ ProbeSample sample_sorted_at_x(std::span<const float> x,
                                ProbeMode              mode,
                                const ProbeScale&      scale = {});
 
-/// Same for unsorted x (linear scan).  Interpolate uses the first segment that
-/// spans @p lx; Nearest the sample with the closest x inside the data's x range.
+/// Same for x that is not known to be sorted (linear scan).  Interpolate uses
+/// the first segment that spans @p lx while the finite x values run one way
+/// (NaN gaps, descending x); x that goes back and forth (rows in random order)
+/// crosses @p lx on segments between unrelated rows, so it reads the nearest
+/// sample instead.  Nearest: the sample with the closest x inside the data's
+/// x range.
 ProbeSample sample_unsorted_at_x(std::span<const float> x,
                                  std::span<const float> y,
                                  double                 lx,

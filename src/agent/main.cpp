@@ -178,6 +178,10 @@ void apply_diff_op_to_figure(spectra::Figure&                         fig,
             if (base)
                 base->show_colorbar(op.bool_val);
             break;
+        case spectra::ipc::DiffOp::Type::SET_COLORBAR_LABEL:
+            if (base)
+                base->set_colorbar_label(op.str_val);
+            break;
         case spectra::ipc::DiffOp::Type::SET_GRID_VISIBLE:
             if (ax2d)
                 ax2d->grid(op.bool_val);
@@ -643,6 +647,14 @@ int main(int argc, char* argv[])
                                       current_revision,
                                       figure_cache.size());
                 }
+            }
+            else if (msg.header.type == spectra::ipc::MessageType::CMD_CLOSE_WINDOW)
+            {
+                // The figure was closed before this process came up: there
+                // is nothing to show, so do not open a window at all.
+                SPECTRA_LOG_INFO("window", "Closed by the backend before start");
+                conn->close();
+                return 0;
             }
         }
         if (!got_snapshot)

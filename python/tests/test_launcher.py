@@ -100,6 +100,8 @@ def test_long_xdg_pins_short_socket(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         _launcher.ensure_backend("", timeout=5.0)
     args = argv_file.read_text().splitlines()
+    assert args[0] == "--idle-exit"  # an auto-started daemon ends itself when unused
+    args = args[1:]
     assert args[0] == "--socket"
     assert os.path.dirname(args[1]) == "/tmp"
     assert _launcher._socket_path_fits(args[1])
@@ -141,3 +143,9 @@ def test_windows_says_unsupported_instead_of_searching(isolated_runtime, monkeyp
     monkeypatch.setattr(_launcher, "_find_backend_binary", _no_search)
     with pytest.raises(RuntimeError, match="WSL2"):
         _launcher.ensure_backend("", timeout=1.0)
+
+
+def test_wrong_backend_path_warns(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPECTRA_BACKEND_PATH", str(tmp_path / "no-such-backend"))
+    with pytest.warns(RuntimeWarning, match="SPECTRA_BACKEND_PATH"):
+        _launcher._find_backend_binary()

@@ -137,6 +137,7 @@ table SnapshotAxisState {
     xtick_labels: [string];          // empty = formatted values
     ytick_labels: [string];
     twin_of: int32 = -1;             // twinx(): index of the host axes, -1 = none
+    colorbar_label: string;          // AxesBase::colorbar_label, empty = none
 }
 
 table SnapshotSeriesState {
@@ -252,6 +253,7 @@ enum DiffOpType : uint8 {
     SET_SERIES_COLOR_VALUES = 48,
     SET_COLORBAR_VISIBLE = 49,
     SET_AXIS_TICKS = 50,
+    SET_COLORBAR_LABEL = 59,   // 51-58 are left to other open branches
 }
 
 table DiffOp {

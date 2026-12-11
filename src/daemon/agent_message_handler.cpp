@@ -65,6 +65,13 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
     reply.header.payload_len = static_cast<uint32_t>(reply.payload.size());
     slot.conn->send(reply);
 
+    // A window that was closed before its agent connected: close it now.
+    if (ctype == ClientType::AGENT && ctx.closing_windows.erase(wid) > 0)
+    {
+        send_close_window(*slot.conn, wid, ctx.graph.session_id(), "closed before start");
+        return HandleResult::Continue;
+    }
+
     // For agents: send figure assignments and state snapshot
     if (ctype == ClientType::AGENT)
     {

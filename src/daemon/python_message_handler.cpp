@@ -303,6 +303,10 @@ static bool apply_property_update(FigureModel&              fig_model,
     {
         diff.ops.push_back(fig_model.set_colorbar_visible(figure_id, axes_index, bool_val));
     }
+    else if (property == "colorbar_label")
+    {
+        diff.ops.push_back(fig_model.set_colorbar_label(figure_id, axes_index, str_val));
+    }
     else if (property == "grid")
     {
         diff.ops.push_back(fig_model.set_grid_visible(figure_id, axes_index, bool_val));
@@ -774,6 +778,7 @@ HandleResult handle_req_update_property(DaemonContext&      ctx,
                                         "colormap_range",
                                         "color_values",
                                         "colorbar",
+                                        "colorbar_label",
                                         "ticks"};
     bool               known         = false;
     for (const auto* p : known_props)
@@ -1018,6 +1023,7 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
         if (!has_fig)
             continue;
 
+        bool delivered = false;
         for (auto& c : ctx.clients)
         {
             if (c.window_id == wid && c.conn)
@@ -1029,9 +1035,14 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
                 close_msg.payload            = {};
                 close_msg.header.payload_len = 0;
                 c.conn->send(close_msg);
+                delivered = true;
                 break;
             }
         }
+        // The agent process was spawned but has not connected yet: close it
+        // when it says HELLO, or the window would open and stay.
+        if (!delivered)
+            ctx.closing_windows.insert(wid);
     }
 
     send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);

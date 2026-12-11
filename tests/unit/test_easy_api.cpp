@@ -593,3 +593,25 @@ TEST_F(EasyAPITest, IfplotCreatesParamKnobs)
     EXPECT_GT(line.point_count(), 2u);
     EXPECT_EQ(spectra::detail::easy_state().interactive_fplots_.size(), 1u);
 }
+
+// Double data and matplotlib names work without conversions at the call site.
+TEST_F(EasyAPITest, DoubleDataAndMatplotlibNames)
+{
+    const std::vector<double> values  = {1.0, 2.0, 2.5, 3.0, 9.0};
+    const std::vector<double> pos     = {0.0, 1.0, 2.0};
+    const std::vector<double> heights = {3.0, 1.0, 2.0};
+    const std::vector<float>  valuesf = {1.0f, 2.0f, 2.5f};
+
+    spectra::histogram(values, 4);
+    spectra::hist(values, 4);
+    spectra::hist(valuesf);
+    spectra::hist({1.0f, 2.0f, 3.0f}, 2);
+    spectra::bar(pos, heights);
+    spectra::bar(std::vector<std::string>{"a", "b", "c"}, heights);
+    spectra::boxplot();
+    spectra::violinplot();
+
+    auto* ax = spectra::gca();
+    ASSERT_NE(ax, nullptr);
+    EXPECT_EQ(ax->series().size(), 8u);
+}

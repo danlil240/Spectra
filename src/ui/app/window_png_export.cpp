@@ -346,6 +346,14 @@ bool service_window_exports(WindowPngExport&     png_export,
 {
     png_export.collect(vk);
 
+    // Further save_png() / save_svg() / save_pdf() requests of a figure take
+    // their turn once its previous ones were scheduled or written.
+    for (auto id : registry.all_ids())
+    {
+        if (Figure* fig = registry.get(id))
+            fig->promote_queued_export();
+    }
+
     bool scheduled = false;
     if (Figure* active = registry.get(active_id); active && !png_export.active())
     {

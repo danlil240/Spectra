@@ -340,6 +340,24 @@ ipc::DiffOp FigureModel::set_colorbar_visible(uint64_t figure_id, uint32_t axes_
     return op;
 }
 
+ipc::DiffOp FigureModel::set_colorbar_label(uint64_t           figure_id,
+                                            uint32_t           axes_index,
+                                            const std::string& label)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it != figures_.end() && axes_index < it->second.axes.size())
+        it->second.axes[axes_index].colorbar_label = label;
+    bump_revision();
+
+    ipc::DiffOp op;
+    op.type       = ipc::DiffOp::Type::SET_COLORBAR_LABEL;
+    op.figure_id  = figure_id;
+    op.axes_index = axes_index;
+    op.str_val    = label;
+    return op;
+}
+
 bool FigureModel::set_axis_ticks(uint64_t                 figure_id,
                                  uint32_t                 axes_index,
                                  int                      axis,
@@ -1408,6 +1426,12 @@ bool FigureModel::apply_diff_op(const ipc::DiffOp& op)
             if (it == figures_.end() || op.axes_index >= it->second.axes.size())
                 return false;
             it->second.axes[op.axes_index].colorbar_visible = op.bool_val;
+            break;
+
+        case ipc::DiffOp::Type::SET_COLORBAR_LABEL:
+            if (it == figures_.end() || op.axes_index >= it->second.axes.size())
+                return false;
+            it->second.axes[op.axes_index].colorbar_label = op.str_val;
             break;
 
         case ipc::DiffOp::Type::SET_LINE_WIDTH:

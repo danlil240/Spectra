@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "../ipc/message.hpp"
@@ -50,6 +51,9 @@ struct DaemonContext
     bool                     idle_exit = false;
     // Owned by the daemon main loop; reassembles chunked REQ_SET_DATA.
     SetDataChunkAssembler* set_data_chunks = nullptr;
+    // Windows a client asked to close before their agent process had connected;
+    // the close is delivered as soon as the agent says HELLO.
+    std::unordered_set<ipc::WindowId> closing_windows;
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────

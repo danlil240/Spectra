@@ -85,6 +85,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -102,6 +103,7 @@
 #include <spectra/style.hpp>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <spectra/knob_manager.hpp>
 
@@ -145,9 +147,28 @@ struct InteractiveFplot
     std::vector<double>                                    param_scratch;
 };
 
+/// Set by spectra::use_headless() before the easy-API App exists.
+inline bool& headless_requested()
+{
+    static bool requested = false;
+    return requested;
+}
+
+inline bool headless_env()
+{
+    const char* env = std::getenv("SPECTRA_HEADLESS");
+    return env != nullptr && env[0] != '\0' && !(env[0] == '0' && env[1] == '\0');
+}
+
 inline App& global_app()
 {
-    static App instance;
+    static App instance(
+        []
+        {
+            AppConfig config;
+            config.headless = headless_requested() || headless_env();
+            return config;
+        }());
     return instance;
 }
 
@@ -254,6 +275,17 @@ inline EasyState& easy_state()
 {
     static EasyState s;
     return s;
+}
+
+/// Narrows double data to the float storage every series uses (explicitly, so
+/// consumers building with conversion warnings stay clean).
+inline std::vector<float> to_floats(std::span<const double> values)
+{
+    std::vector<float> out;
+    out.reserve(values.size());
+    for (const double v : values)
+        out.push_back(static_cast<float>(v));
+    return out;
 }
 
 }   // namespace detail
@@ -584,6 +616,17 @@ inline ViolinSeries& violin()
     return detail::easy_state().ensure_axes().violin();
 }
 
+/// matplotlib-style names for box_plot() / violin().
+inline BoxPlotSeries& boxplot()
+{
+    return box_plot();
+}
+
+inline ViolinSeries& violinplot()
+{
+    return violin();
+}
+
 /// Histogram from raw data values.
 inline HistogramSeries& histogram(std::span<const float> values, int bins = 30)
 {
@@ -593,6 +636,29 @@ inline HistogramSeries& histogram(std::span<const float> values, int bins = 30)
 inline HistogramSeries& histogram(std::initializer_list<float> values, int bins = 30)
 {
     return histogram(std::span<const float>(values.begin(), values.size()), bins);
+}
+
+/// Histogram of double values (stored as float, like every histogram).
+inline HistogramSeries& histogram(std::span<const double> values, int bins = 30)
+{
+    const std::vector<float> v = detail::to_floats(values);
+    return histogram(std::span<const float>(v), bins);
+}
+
+/// matplotlib-style name for histogram().
+inline HistogramSeries& hist(std::span<const float> values, int bins = 30)
+{
+    return histogram(values, bins);
+}
+
+inline HistogramSeries& hist(std::span<const double> values, int bins = 30)
+{
+    return histogram(values, bins);
+}
+
+inline HistogramSeries& hist(std::initializer_list<float> values, int bins = 30)
+{
+    return histogram(values, bins);
 }
 
 /// Bar chart from positions and heights.
@@ -607,10 +673,24 @@ inline BarSeries& bar(std::initializer_list<float> positions, std::initializer_l
                std::span<const float>(heights.begin(), heights.size()));
 }
 
+/// Bar chart from double positions and heights (stored as float).
+inline BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
+{
+    const std::vector<float> p = detail::to_floats(positions);
+    const std::vector<float> h = detail::to_floats(heights);
+    return bar(std::span<const float>(p), std::span<const float>(h));
+}
+
 /// Bar chart of named categories: bar i at x = i, one x tick per category name.
 inline BarSeries& bar(const std::vector<std::string>& categories, std::span<const float> heights)
 {
     return detail::easy_state().ensure_axes().bar(categories, heights);
+}
+
+inline BarSeries& bar(const std::vector<std::string>& categories, std::span<const double> heights)
+{
+    const std::vector<float> h = detail::to_floats(heights);
+    return bar(categories, std::span<const float>(h));
 }
 
 inline BarSeries& bar(const std::vector<std::string>& categories,
@@ -668,6 +748,20 @@ inline ImageSeries& contourf(std::span<const float> z, size_t cols, size_t rows,
 inline void colorbar(bool visible = true)
 {
     detail::easy_state().ensure_axes().show_colorbar(visible);
+}
+
+/// Show the colorbar of the current axes with a label along it, e.g.
+/// colorbar("Temperature (K)").
+inline void colorbar(const std::string& label)
+{
+    auto& ax = detail::easy_state().ensure_axes();
+    ax.show_colorbar(true);
+    ax.set_colorbar_label(label);
+}
+
+inline void colorbar(const char* label)
+{
+    colorbar(std::string(label ? label : ""));
 }
 
 // ─── Shape Annotations ──────────────────────────────────────────────────────
@@ -1105,17 +1199,50 @@ inline void copy_to_clipboard()
     detail::easy_state().ensure_figure().copy_to_clipboard();
 }
 
+/// Save the current figure to @p path right now, rendered offscreen: .png,
+/// .svg or .pdf by the file extension (matplotlib's savefig).
+///
+/// Unlike save_png() / save_svg() / save_pdf(), which write the file when
+/// show() runs, the file exists when this returns, and no window or display
+/// is needed.  Files use the "light" theme unless ExportOptions::theme names
+/// another.  Returns false (with the reason in the log) when nothing was
+/// written.  See spectra::render_to_file().
+inline bool savefig(const std::string& path, const ExportOptions& options = {})
+{
+    return render_to_file(detail::easy_state().ensure_figure(), path, options);
+}
+
 // ─── Show & Run ─────────────────────────────────────────────────────────────
 
+/// Run the easy API without windows (servers, CI, containers): show() then
+/// renders one offscreen frame, writes the files requested with save_png() /
+/// save_svg() / save_pdf() and returns.  Call it before the first plot call;
+/// returns false when it is too late (the easy-API app already exists).
+/// The environment variable SPECTRA_HEADLESS=1 does the same without a code
+/// change.
+inline bool use_headless(bool headless = true)
+{
+    auto& s = detail::easy_state();
+    if (s.app != nullptr)
+        return s.app->is_headless() == headless;
+    detail::headless_requested() = headless;
+    return true;
+}
+
 /// Show all figures and enter the interactive event loop (blocking).
-/// This is the last call in your program.  Returns false when Spectra could not
-/// initialize its render backend (e.g. no Vulkan driver), in which case nothing
-/// was shown and no pending exports were written; the error is also logged.
+/// This is the last call in your program.  The figures' windows open here, not
+/// on the plot calls.  Returns false when nothing was shown; the reason is
+/// logged:
+///  - Spectra could not initialize its render backend (e.g. no Vulkan driver):
+///    no pending exports were written either;
+///  - no window could be opened (no display): the pending exports were still
+///    written offscreen.  Use use_headless() / SPECTRA_HEADLESS=1 when that is
+///    intended; show() then returns true.
 inline bool show()
 {
     auto& s = detail::easy_state();
     s.ensure_app();
-    const bool ok = s.app->ok();
+    bool ok = s.app->ok();
 
     // Transfer easy-API knobs into the App so the window UI context can pick them up.
     // The App stores a pointer to the easy-API KnobManager; the window init code
@@ -1123,6 +1250,7 @@ inline bool show()
     s.app->set_knob_manager(&s.knob_mgr);
 
     s.app->run();
+    ok = ok && !s.app->window_failed();
     s.reset();
     return ok;
 }

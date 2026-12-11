@@ -227,6 +227,15 @@ def _find_backend_binary() -> Optional[str]:
     if env_path and os.path.isfile(env_path) and os.access(env_path, os.X_OK):
         log.debug("launcher backend binary via env: %s", env_path)
         return env_path
+    if env_path:
+        import warnings
+
+        warnings.warn(
+            f"SPECTRA_BACKEND_PATH={env_path!r} is not an executable file; "
+            "looking for spectra-backend elsewhere",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     # 2. Bundled binary (pip install spectra-plot ships backend in _bin/)
     pkg_dir = os.path.dirname(os.path.abspath(__file__))
@@ -404,7 +413,10 @@ def ensure_backend(
         except OSError:
             pre_existing = set()
 
-    argv = [binary]
+    # --idle-exit: the daemon we start ends itself once the last window is
+    # closed and no Python client is connected, so nothing outlives a script
+    # that only saved files.  A daemon started by hand stays up as a broker.
+    argv = [binary, "--idle-exit"]
     if socket_path:
         argv += ["--socket", socket_path]
     try:

@@ -48,7 +48,9 @@ void AxesBase::set_viewport(const Rect& r, float outside_legend_width)
         outside_legend_area_ = Rect{cell.x + cell.w - w, cell.y, w, cell.h};
         cell.w -= w;
     }
-    viewport_ = colorbar_layout::wants_colorbar(*this) ? colorbar_layout::shrink_cell(cell) : cell;
+    viewport_ = colorbar_layout::wants_colorbar(*this)
+                    ? colorbar_layout::shrink_cell(cell, !colorbar_label_.empty())
+                    : cell;
 }
 
 // --- Safe series removal ---

@@ -30,6 +30,8 @@ class Axes:
         "_bar_mode",
         "_twin",
         "_twin_host",
+        "_xlim",
+        "_ylim",
     )
 
     def __init__(self, session: Session, figure_id: int, axes_index: int, is_3d: bool = False) -> None:
@@ -45,6 +47,9 @@ class Axes:
         self._bar_mode = "grouped"
         self._twin: Optional["Axes"] = None
         self._twin_host: Optional["Axes"] = None
+        # Limits last sent with set_xlim() / set_ylim() (None: never set).
+        self._xlim: Optional[Tuple[float, float]] = None
+        self._ylim: Optional[Tuple[float, float]] = None
 
     @property
     def index(self) -> int:
@@ -448,6 +453,18 @@ class Axes:
             f2=xmax,
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._xlim = (float(xmin), float(xmax))
+
+    def get_xlim(self) -> Optional[Tuple[float, float]]:
+        """The x limits last set from Python, or None (the window may have been
+        panned or zoomed since: its view is not read back)."""
+        if self._twin_host is not None:
+            return self._twin_host.get_xlim()
+        return self._xlim
+
+    def get_ylim(self) -> Optional[Tuple[float, float]]:
+        """The y limits last set from Python, or None (see :meth:`get_xlim`)."""
+        return self._ylim
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
         payload = codec.encode_req_update_property(
@@ -458,6 +475,7 @@ class Axes:
             f2=ymax,
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._ylim = (float(ymin), float(ymax))
 
     def set_zlim(self, zmin: float, zmax: float) -> None:
         payload = codec.encode_req_update_property(
@@ -651,14 +669,89 @@ class Axes:
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
-    def colorbar(self, visible: bool = True) -> None:
+    # ── matplotlib-style plot calls (the same ones the easy API and the
+    #    Rust client offer), on this axes ────────────────────────────────
+
+    def _easy_call(self, name: str, *args, **kwargs):
+        if self._is_3d:
+            raise TypeError(f"Axes.{name}() needs a 2D axes (this one is 3D)")
+        from . import _easy
+
+        with _easy._target_axes(self):
+            return getattr(_easy, name)(*args, **kwargs)
+
+    def plot(self, *args, **kwargs):
+        """Line plot with matplotlib arguments, as :func:`spectra.plot`:
+        ``ax.plot(y)``, ``ax.plot(x, y, "r--", label="a")``.  Unlike
+        :meth:`line` it accepts format strings and fits the limits to the data."""
+        return self._easy_call("plot", *args, **kwargs)
+
+    def step(self, *args, where: str = "pre", **kwargs):
+        """Step plot, as :func:`spectra.step`."""
+        return self._easy_call("step", *args, where=where, **kwargs)
+
+    def errorbar(self, x, y, yerr=None, xerr=None, **kwargs):
+        """Data with error bars, as :func:`spectra.errorbar`; returns
+        ``(data_series, bar_series)``."""
+        return self._easy_call("errorbar", x, y, yerr=yerr, xerr=xerr, **kwargs)
+
+    def fill_between(self, x, y1, y2=0.0, **kwargs):
+        """Fill between ``y1`` and ``y2``, as :func:`spectra.fill_between`."""
+        return self._easy_call("fill_between", x, y1, y2, **kwargs)
+
+    def hline(self, y: float, color="gray", label: str = ""):
+        """Horizontal reference line at ``y``."""
+        return self._easy_call("hline", y, color=color, label=label)
+
+    def vline(self, x: float, color="gray", label: str = ""):
+        """Vertical reference line at ``x``."""
+        return self._easy_call("vline", x, color=color, label=label)
+
+    def boxplot(self, datasets, **kwargs):
+        """Box-and-whisker plot of one or more datasets, as :func:`spectra.boxplot`."""
+        return self._easy_call("boxplot", datasets, **kwargs)
+
+    def hist(self, values, bins: int = 30, **kwargs):
+        """Histogram, as :func:`spectra.hist` (:meth:`histogram` is the
+        lower-level call without automatic limits)."""
+        return self._easy_call("hist", values, bins=bins, **kwargs)
+
+    def subscribe_topic(self, name: str) -> Series:
+        """Plot a live topic (see :class:`spectra.Publisher`): the backend
+        feeds a new series in this axes with every sample published on
+        *name*.  Returns that series (style it like any other).  The topic
+        must already be declared by a publisher (``BackendError`` otherwise)."""
+        from ._series import Series
+
+        payload = codec.encode_req_subscribe_topic(str(name), self._figure_id, self._index)
+        reply = self._session._request(P.REQ_SUBSCRIBE_TOPIC, payload)
+        index = codec.decode_resp_subscribe_topic(reply["payload"])["series_index"]
+        series = Series(self._session, self._figure_id, index, "line3d" if self._is_3d else "line", str(name))
+        series._has_data = True
+        self._series_list.append(series)
+        return series
+
+    def colorbar(self, visible: bool = True, label: Optional[str] = None) -> None:
         """Show (or hide) a colorbar for this axes' colormapped series
-        (colormapped scatters, surfaces, images)."""
+        (colormapped scatters, surfaces, images).  ``label`` is the text
+        along the bar, e.g. ``ax.colorbar(label="Temperature (K)")``."""
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,
             prop="colorbar",
             bool_val=bool(visible),
+        )
+        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        if label is not None:
+            self.set_colorbar_label(label)
+
+    def set_colorbar_label(self, label: str) -> None:
+        """Text along the colorbar (``""`` removes it)."""
+        payload = codec.encode_req_update_property(
+            figure_id=self._figure_id,
+            axes_index=self._index,
+            prop="colorbar_label",
+            str_val=str(label),
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 

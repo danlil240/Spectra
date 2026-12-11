@@ -101,14 +101,18 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                         const std::string summary = accessible_figure_summary(*active_figure);
                         if (summary.empty())
                             return;
-    #ifdef SPECTRA_USE_GLFW
-                        glfwSetClipboardString(nullptr, summary.c_str());
-                        toasts.success("Copied accessible summary",
-                                       "Figure description copied to clipboard");
-    #else
-                        SPECTRA_LOG_INFO("accessibility", "{}", summary);
-                        toasts.info("Accessible summary", "Written to application log");
-    #endif
+                        // ImGui's clipboard works with every window backend.
+                        if (ImGui::GetCurrentContext())
+                        {
+                            ImGui::SetClipboardText(summary.c_str());
+                            toasts.success("Copied accessible summary",
+                                           "Figure description copied to clipboard");
+                        }
+                        else
+                        {
+                            SPECTRA_LOG_INFO("accessibility", "{}", summary);
+                            toasts.info("Accessible summary", "Written to application log");
+                        }
                     }});
 
     cmds.push_back(

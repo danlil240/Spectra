@@ -6,6 +6,8 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <spectra/figure.hpp>
+
     #include "imgui.h"
     #include "imgui_internal.h"
     #include "render/vulkan/vk_backend.hpp"
@@ -61,6 +63,58 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         const auto names = ui.fallback_menu_bar().menu_names();
         ASSERT_FALSE(names.empty());
         EXPECT_EQ(names.front(), "File");
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Transforms > Scale... (and Offset, Clamp, FFT) asks for its parameters in a
+// dialog of its own.  It was drawn only while Plot > Plot Function... was open,
+// so from the menu the item did nothing (QA recheck S5-R1).
+TEST(UiShellWelcomeGpu, TransformParamsDialogOpensFromMenuAlone)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                                  std::vector<float>{0.0f, 1.0f, 4.0f});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            if (frame == 1)
+                ui.apply_menu_transform("Scale");   // what the menu item does
+
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            EXPECT_FALSE(ui.is_plot_overlay_dialog_open());
+
+            ImGuiWindow* w = ImGui::FindWindowByName("Scale Parameters##xform_params");
+            if (frame == 0)
+                EXPECT_TRUE(w == nullptr || !w->Active);
+            else
+            {
+                // EXPECT, not ASSERT: the frame must still end below.
+                EXPECT_NE(w, nullptr) << "Scale parameters dialog was not drawn";
+                EXPECT_TRUE(w != nullptr && w->Active);
+            }
+            ImGui::EndFrame();
+        }
     }
 
     ui::ThemeManager::set_current(nullptr);

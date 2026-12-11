@@ -1273,6 +1273,13 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_plot_overlay_dialog();
     }
 
+    // Scale / Offset / Clamp / FFT parameters (Transforms menu).  Drawn on its
+    // own: it must not depend on another dialog being open.
+    if (xform_param_open_)
+    {
+        draw_transform_params_dialog();
+    }
+
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();
 

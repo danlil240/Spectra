@@ -644,6 +644,14 @@ int main(int argc, char* argv[])
                                       figure_cache.size());
                 }
             }
+            else if (msg.header.type == spectra::ipc::MessageType::CMD_CLOSE_WINDOW)
+            {
+                // The figure was closed before this process came up: there
+                // is nothing to show, so do not open a window at all.
+                SPECTRA_LOG_INFO("window", "Closed by the backend before start");
+                conn->close();
+                return 0;
+            }
         }
         if (!got_snapshot)
             SPECTRA_LOG_WARN("window", "No STATE_SNAPSHOT received");

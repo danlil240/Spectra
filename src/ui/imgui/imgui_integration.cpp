@@ -669,6 +669,14 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
 
     current_figure_ = &figure;
+    if (pending_log_reveal_)
+    {
+        // The log file's fields are in the Data sidebar: make sure it shows.
+        pending_log_reveal_ = false;
+        get_layout_manager().set_left_panel_visible(true);
+        if (app_shell_)
+            app_shell_->set_panel_visible("core.data", true);
+    }
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
 
@@ -1418,6 +1426,17 @@ void ImGuiIntegration::build_empty_ui()
     // CSV files dropped or passed on the command line before any figure exists.
     process_pending_opens();
 
+    // A log file opened from here is browsed in the Data sidebar, which lives
+    // next to a figure: give it one to plot into.
+    if (pending_log_reveal_ && !log_reveal_figure_requested_)
+    {
+        log_reveal_figure_requested_ = true;   // build_ui() shows the sidebar
+        if (command_registry_)
+            command_registry_->execute("figure.new");
+        else
+            pending_log_reveal_ = false;
+    }
+
     // Draw CSV dialog if open (user may have opened it from the menu)
     if (csv_dialog_open_)
         draw_csv_dialog();
@@ -1596,10 +1615,24 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 {
     if (!log_browser_panel_)
         return false;
+    // One browser: with the docked Data sidebar the file's fields are listed
+    // there ("Log Files"); the floating Log Browser window is only raised
+    // when there is no sidebar (it stays available from the View menu).
     if (app_shell_)
-        app_shell_->set_panel_visible("core.logs", true);
-    if (!log_browser_panel_->open_file(path))
+        app_shell_->set_panel_visible(data_sidebar_ ? "core.data" : "core.logs", true);
+    const bool floating_was_visible = log_browser_panel_->is_visible();
+    const bool opened               = log_browser_panel_->open_file(path);
+    if (data_sidebar_)
+    {
+        // open_file() raises the floating window; keep it as the user had it.
+        log_browser_panel_->set_visible(floating_was_visible);
+        if (app_shell_)
+            app_shell_->set_panel_visible("core.logs", floating_was_visible);
+    }
+    if (!opened)
         return false;
+    pending_log_reveal_          = data_sidebar_ != nullptr;
+    log_reveal_figure_requested_ = false;
     if (settings_store_)
         settings_store_->add_recent_file(path);
     return true;

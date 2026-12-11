@@ -1176,7 +1176,11 @@ class ImGuiIntegration
     SceneRenderCallback scene_render_cb_;
 
     // CSV column picker dialog state (file selected via native OS dialog)
-    bool                    pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    bool pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    // A log file was opened into the Data sidebar while no figure exists: the
+    // welcome screen has no sidebar, so an empty figure is created for it.
+    bool                    pending_log_reveal_          = false;
+    bool                    log_reveal_figure_requested_ = false;
     std::deque<std::string> pending_csv_loads_;   // Set by OS drag-and-drop, handled in draw()
     bool                    csv_dialog_open_ = false;
     std::string             csv_file_path_;

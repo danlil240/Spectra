@@ -129,7 +129,22 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
                             return;
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-                        ui_ctx.input_handler.dismiss_tool_results();
+                        if (ui_ctx.input_handler.dismiss_tool_results())
+                            return;
+    #endif
+                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized()
+                            && ui_ctx.imgui_ui->selection_context().type != ui::SelectionType::None)
+                        {
+                            ui_ctx.imgui_ui->deselect_series();
+                            return;
+                        }
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                        if (ui_ctx.input_handler.tool_mode() != ToolMode::Pan)
+                        {
+                            ui_ctx.input_handler.set_tool_mode(ToolMode::Pan);
+                            if (ui_ctx.imgui_ui)
+                                ui_ctx.imgui_ui->set_interaction_mode(ToolMode::Pan);
+                        }
     #endif
                     }});
 

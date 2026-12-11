@@ -20,6 +20,7 @@
 #include "io/logs/log_reader_registry.hpp"
 #include "math/data_transform.hpp"
 #include "render/renderer.hpp"
+#include "ui/app/render_to_file.hpp"
 #include "io/svg_export_internal.hpp"
 #include "render/series_type_registry.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -35,6 +36,7 @@
 #include "window_ui_context_builder.hpp"
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "core/config_paths.hpp"
@@ -781,8 +783,20 @@ void App::init_runtime()
         rt.glfw = std::make_unique<GlfwAdapter>();
         if (!rt.glfw->init(init_w, init_h, "Spectra"))
         {
-            SPECTRA_LOG_ERROR("app", "Failed to create GLFW window");
+            // No display (or no window system): there is nothing to show and
+            // no event loop to run.  Fall back to one offscreen frame so the
+            // pending save_png() / save_svg() / save_pdf() requests are still
+            // written, then let run() return instead of spinning.
+            SPECTRA_LOG_ERROR(
+                "app",
+                "Cannot open a window: no display found (is DISPLAY or WAYLAND_DISPLAY set?). "
+                "Nothing is shown; pending file exports are written offscreen. For programs "
+                "without a display use AppConfig::headless, or with the easy API "
+                "spectra::use_headless() / SPECTRA_HEADLESS=1.");
             rt.glfw.reset();
+            config_.headless = true;
+            window_failed_   = true;
+            write_pending_exports_offscreen();
         }
         else
         {
@@ -1018,38 +1032,43 @@ void App::init_runtime()
         auto& fig_mgr  = *rt.ui_ctx_ptr->fig_mgr;
         auto& imgui_ui = rt.ui_ctx_ptr->imgui_ui;
         imgui_ui->set_csv_plot_callback(
-            [&fig_mgr, this](const std::string&        path,
-                             const std::vector<float>& x,
-                             const std::vector<float>& y,
-                             const std::string&        x_label,
-                             const std::string&        y_label,
-                             const std::vector<float>* /*z*/,
-                             const std::string* /*z_label*/,
-                             double x_offset)
+            [&fig_mgr, this](const CsvPlotRequest& request)
             {
                 FigureId active_id = fig_mgr.active_index();
                 Figure*  fig       = registry_.get(active_id);
-                if (!fig)
+                // A new figure when asked for, when there is none, and when the
+                // request does not fit the active one: 3D next to 2D axes, or
+                // a column of subplots in a multi-column grid.
+                bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
+                if (fig && request.z_col >= 0 && !fig->axes().empty())
+                    fresh = true;
+                if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
+                    fresh = true;
+                // "New figure" on a figure that is still empty just uses it.
+                if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
+                {
+                    bool has_series = false;
+                    for (const auto& ax : fig->axes())
+                        has_series = has_series || (ax && !ax->series().empty());
+                    for (const auto& ax : fig->all_axes())
+                        has_series = has_series || (ax && !ax->series().empty());
+                    if (!has_series && (request.z_col < 0 || fig->axes().empty()))
+                        fresh = false;
+                }
+                if (fresh)
                 {
                     active_id = fig_mgr.create_figure(FigureConfig{});
                     fig       = registry_.get(active_id);
                     if (!fig)
                         return;
                 }
-
-                auto& ax   = fig->subplot(1, 1, 1);
-                auto& line = ax.line(x, y);
-                line.label(y_label);
-                // Saved by File > Save Layout: the file by name, so a
-                // teammate's copy elsewhere still matches.
-                line.set_data_binding(
-                    csv_binding_uri(std::filesystem::path(path).filename().string(),
-                                    x_label,
-                                    y_label));
-                // Preserve absolute x values (e.g. epoch timestamps): the
-                // axis shows x_offset + x[i] at full double precision.
-                line.x_offset(x_offset);
-                ax.auto_fit();
+                // Same helper as the Data sidebar: column offsets, datetime
+                // axis, labels and layout bindings are applied in one place.
+                // A file dropped on a subplot joins that subplot.
+                Axes* target = nullptr;
+                if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
+                    target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+                plot_csv_selection(*fig, target, request);
             });
 
         // Log browser: double-click / welcome-screen drops plot into the
@@ -1084,15 +1103,26 @@ void App::init_runtime()
                 [imgui_ui_ptr, wm](uint32_t window_id, const std::string& path)
                 {
                     WindowContext* target = wm->find_window(window_id);
+                    float          drop_x = 0.0f;
+                    float          drop_y = 0.0f;
+                    const bool     at     = wm->drop_position(drop_x, drop_y);
                     if (target && target->ui_ctx && target->ui_ctx->open_file_fn)
                     {
                         target->ui_ctx->open_file_fn(path);
+                        if (at && target->ui_ctx->imgui_ui)
+                            target->ui_ctx->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                         return;
                     }
                     imgui_ui_ptr->open_path(path);
+                    if (at)
+                        imgui_ui_ptr->set_csv_drop_point(path, drop_x, drop_y);
                 });
         }
 
+        // Files or a layout on the command line: crash recovery must not pop a
+        // modal over them (it is offered as a notification instead).
+        if (!config_.open_files.empty() || !config_.open_layout.empty())
+            imgui_ui_ptr->set_recovery_quiet(true);
         // `spectra data.csv flight.ulg`: opened like a drop on the first window.
         for (const std::string& path : config_.open_files)
             imgui_ui_ptr->open_path(path);
@@ -1241,10 +1271,54 @@ void App::init_runtime()
 }
 
 // ─── step ────────────────────────────────────────────────────────────────────
+// No window could be opened: the file exports that were waiting for run() are
+// each drawn by a headless App of their own (this App's device was created
+// for a window surface), with the theme this App would have shown.
+void App::write_pending_exports_offscreen()
+{
+    const std::string app_theme = theme_mgr_ ? theme_mgr_->current_theme_name() : std::string();
+    for (auto id : registry_.all_ids())
+    {
+        Figure* fig = registry_.get(id);
+        if (!fig)
+            continue;
+        std::vector<FigureExportRequest> requests;
+        requests.push_back(std::move(fig->export_req_));
+        for (auto& queued : fig->queued_exports_)
+            requests.push_back(std::move(queued));
+        fig->export_req_ = FigureExportRequest{};
+        fig->queued_exports_.clear();
+        auto theme = [&](const std::string& t) { return t.empty() ? app_theme : t; };
+        for (const FigureExportRequest& req : requests)
+        {
+            if (!req.png_path.empty())
+            {
+                ExportOptions o{req.png_width,
+                                req.png_height,
+                                theme(req.png_theme),
+                                req.png_transparent};
+                render_figure_copy(*fig, req.png_path, "png", o);
+            }
+            if (!req.svg_path.empty())
+            {
+                ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
+                render_figure_copy(*fig, req.svg_path, "svg", o);
+            }
+            if (!req.pdf_path.empty())
+            {
+                ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
+                render_figure_copy(*fig, req.pdf_path, "pdf", o);
+            }
+            if (!req.video_path.empty())
+                SPECTRA_LOG_ERROR("app", "Video '{}' was not recorded (no window)", req.video_path);
+        }
+    }
+}
+
 App::StepResult App::step()
 {
     StepResult result;
-    if (!runtime_)
+    if (!runtime_ || window_failed_)
     {
         result.should_exit = true;
         return result;
@@ -1495,12 +1569,22 @@ void App::shutdown_runtime()
         [&rt](const CustomSeries& cs, const float* rgba, float opacity, CustomVectorSink& sink)
     { return rt.series_type_registry.export_vector(cs, rgba, opacity, sink); };
     bool framebuffer_holds_active = true;
+    // One pass per figure, plus one for each further queued save request.
+    std::vector<FigureId> export_passes;
     for (auto id : registry_.all_ids())
     {
-        Figure* fig_ptr = registry_.get(id);
+        const Figure* fig = registry_.get(id);
+        export_passes.insert(export_passes.end(), 1 + (fig ? fig->queued_exports_.size() : 0), id);
+    }
+    for (size_t pass = 0; pass < export_passes.size(); ++pass)
+    {
+        const FigureId id      = export_passes[pass];
+        Figure*        fig_ptr = registry_.get(id);
         if (!fig_ptr)
             continue;
         auto& f = *fig_ptr;
+        if (pass > 0 && export_passes[pass - 1] == id && !f.advance_export_queue())
+            continue;
 
         if (config_.headless && !f.export_req_.png_path.empty())
         {
@@ -1570,7 +1654,8 @@ void App::shutdown_runtime()
                 if (!ImageExporter::write_png(f.export_req_.png_path,
                                               pixels.data(),
                                               export_w,
-                                              export_h))
+                                              export_h,
+                                              f.export_req_.png_dpi))
                 {
                     SPECTRA_LOG_ERROR("app", "Failed to write PNG: {}", f.export_req_.png_path);
                 }

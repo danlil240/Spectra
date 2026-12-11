@@ -167,8 +167,15 @@ int main(int argc, char* argv[])
     uint64_t                next_client_id = 1;
 
     SetDataChunkAssembler set_data_chunks;
-    DaemonContext
-        ctx{graph, fig_model, proc_mgr, clients, g_running, topics, idle_exit, &set_data_chunks};
+    DaemonContext         ctx{graph,
+                      fig_model,
+                      proc_mgr,
+                      clients,
+                      g_running,
+                      topics,
+                      idle_exit,
+                      &set_data_chunks,
+                              {}};
 
     bool had_agents = false;
 
@@ -448,28 +455,32 @@ int main(int argc, char* argv[])
         // --- Heartbeat monitor: stale agents + process reaping ---
         heartbeat.tick(ctx);
 
-        // --- Shutdown rule for auto-spawned daemons: exit when no agents remain
-        // after at least one connected. Manually started daemons stay alive as
-        // brokers until signaled.
-        if (idle_exit && !graph.is_empty())
+        // --- Shutdown rule for auto-spawned daemons: exit when no window is
+        // left and no Python client or publisher is connected, after at least
+        // one of them was.  (A script that only saves files never opens a
+        // window; a script may close its windows and go on.)  Manually started
+        // daemons stay alive as brokers until signaled.
+        if (idle_exit)
         {
-            had_agents = true;
-        }
-        else if (idle_exit && had_agents)
-        {
-            bool has_publisher = false;
+            bool has_client = false;
             for (const auto& c : clients)
             {
-                if (c.handshake_done && c.client_type == ClientType::PUBLISHER && c.conn
-                    && c.conn->is_open())
+                if (c.handshake_done
+                    && (c.client_type == ClientType::PUBLISHER
+                        || c.client_type == ClientType::PYTHON)
+                    && c.conn && c.conn->is_open())
                 {
-                    has_publisher = true;
+                    has_client = true;
                     break;
                 }
             }
-            if (!has_publisher)
+            if (has_client || !graph.is_empty())
             {
-                std::cerr << "[spectra-backend] All agents disconnected, shutting down\n";
+                had_agents = true;
+            }
+            else if (had_agents)
+            {
+                std::cerr << "[spectra-backend] No windows or clients left, shutting down\n";
                 g_running.store(false, std::memory_order_relaxed);
             }
         }

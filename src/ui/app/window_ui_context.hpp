@@ -41,6 +41,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/overlay/export_options_dialog.hpp"
+    #include "ui/overlay/csv_export_dialog.hpp"
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -148,6 +149,8 @@ struct WindowUIContext
     // Export options dialog (file.export_dialog): format, theme, style, size /
     // DPI, transparency, preview.  Wired to settings_store and imgui_ui.
     ExportOptionsDialog export_dialog;
+    // Options for File > Export > CSV Data (file.export_csv).
+    CsvExportDialog csv_export_dialog;
 
     std::unique_ptr<ui::shell::SpectraAppShell> app_shell;
 
@@ -206,6 +209,12 @@ struct WindowUIContext
     // cursor moves again.
     void clear_figure_caches(Figure* fig)
     {
+        // Drop figure-scoped undo entries so Ctrl+Z cannot dereference freed
+        // Figure/Axes/Series pointers after a tab closes or reloads.
+        if (fig)
+            undo_mgr.remove_owned(fig);
+        else
+            undo_mgr.clear();
 #ifdef SPECTRA_USE_IMGUI
         if (data_interaction)
             data_interaction->clear_figure_cache(fig);

@@ -21,9 +21,7 @@
 #include "overlay_snapshot.hpp"
 #include "series_color_source.hpp"
 
-#include "../dialog_env_guard.hpp"
-#include "../native_dialog_policy.hpp"
-#include "../../../third_party/tinyfiledialogs.h"
+#include "../dialogs/file_dialog.hpp"
 
 namespace spectra
 {
@@ -127,6 +125,14 @@ enum ChunkTag : uint16_t
     // given index (i32), not a new subplot.  Version-free: older readers skip
     // it and load the twin as one more subplot.
     TAG_AXES_TWIN = 0x0067,
+    // Colorbar of an axes (AxesBase::show_colorbar): i32 axes index, u8 shown.
+    // Written only when shown.  Version-free: older readers skip it.  Readers
+    // ignore bytes after the flag, so later fields can be appended.
+    TAG_AXES_COLORBAR = 0x0068,
+    // Legend of one axes (OverlaySnapshot::LegendEntry): u32 axes index, u8
+    // shown outside, f32 drag dx, f32 drag dy.  Written with the overlay only
+    // for moved / outside legends.  Version-free: older readers skip it.
+    TAG_OVERLAY_LEGEND = 0x0069,
 
     TAG_END = 0xFFFF,
 };
@@ -483,6 +489,16 @@ static void write_stat_style(BinaryWriter& w, const Series& s)
     w.end_chunk(pos);
 }
 
+static void write_axes_colorbar(BinaryWriter& w, const AxesBase& axes, int axes_index)
+{
+    if (!axes.colorbar_visible())
+        return;
+    auto pos = w.begin_chunk(TAG_AXES_COLORBAR);
+    w.write_i32(axes_index);
+    w.write_u8(1);
+    w.end_chunk(pos);
+}
+
 static void write_axes_2d(BinaryWriter& w, const Axes& axes, int axes_index)
 {
     auto pos = w.begin_chunk(TAG_AXES_2D);
@@ -540,6 +556,7 @@ static void write_axes_2d(BinaryWriter& w, const Axes& axes, int axes_index)
         w.write_u8(static_cast<uint8_t>(axes.bar_mode()));
         w.end_chunk(mpos);
     }
+    write_axes_colorbar(w, axes, axes_index);
 
     // Write series for this axes
     for (const auto& sp : axes.series())
@@ -823,6 +840,8 @@ static void write_axes_3d(BinaryWriter& w, const Axes3D& axes, int axes_index)
     }
     write_axes_plot_style(w, axes, axes_index);
 
+    write_axes_colorbar(w, axes, axes_index);
+
     if (axes.equal_aspect())
     {
         auto epos = w.begin_chunk(TAG_AXES3D_EQUAL);
@@ -1075,6 +1094,15 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             auto spos = w.begin_chunk(TAG_OVERLAY_SPIKES3D);
             w.write_u8(overlay->spikes3d_enabled ? 1 : 0);
             w.end_chunk(spos);
+        }
+        for (const auto& l : overlay->legends)
+        {
+            auto lpos = w.begin_chunk(TAG_OVERLAY_LEGEND);
+            w.write_u32(static_cast<uint32_t>(l.axes_index));
+            w.write_u8(l.outside ? 1 : 0);
+            w.write_f32(l.dx);
+            w.write_f32(l.dy);
+            w.end_chunk(lpos);
         }
 
         // Markers
@@ -2221,6 +2249,28 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 break;
             }
 
+            case TAG_OVERLAY_LEGEND:
+            {
+                if (overlay && len >= 13)
+                {
+                    OverlaySnapshot::LegendEntry le;
+                    le.axes_index = r.read_u32();
+                    le.outside    = r.read_u8() != 0;
+                    le.dx         = r.read_f32();
+                    le.dy         = r.read_f32();
+                    if (!std::isfinite(le.dx) || !std::isfinite(le.dy))
+                        le.dx = le.dy = 0.0f;
+                    overlay->legends.push_back(le);
+                    if (len > 13)
+                        r.skip(len - 13);
+                }
+                else
+                {
+                    r.skip(len);
+                }
+                break;
+            }
+
             case TAG_OVERLAY_SPIKES3D:
             {
                 if (overlay)
@@ -2466,6 +2516,25 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 break;
             }
 
+            case TAG_AXES_COLORBAR:
+            {
+                if (len < 5)
+                {
+                    r.skip(len);
+                    break;
+                }
+                const int32_t ai   = r.read_i32();
+                const bool    on   = r.read_u8() != 0;
+                AxesBase*     axes = (ai >= 0 && static_cast<size_t>(ai) < axes_ptrs.size())
+                                         ? axes_ptrs[static_cast<size_t>(ai)]
+                                         : nullptr;
+                if (axes && r.good())
+                    axes->show_colorbar(on);
+                if (len > 5)
+                    r.skip(len - 5);
+                break;
+            }
+
             case TAG_AXES_BAR_MODE:
             {
                 const int32_t ai   = r.read_i32();
@@ -2581,55 +2650,24 @@ bool FigureSerializer::has_figure_magic(std::string_view head)
 
 bool FigureSerializer::save_with_dialog(const Figure& figure, const OverlaySnapshot* overlay)
 {
-    if (!native_dialogs_enabled())
-    {
-        SPECTRA_LOG_INFO("figure_serializer", "Save figure dialog suppressed (automation mode)");
+    FileDialogRequest req;
+    req.kind         = FileDialogRequest::Kind::Save;
+    req.title        = "Save Figure";
+    req.default_name = "figure.spectra";
+    req.patterns     = {"*.spectra"};
+    req.description  = "Spectra Figure";
+    const auto path  = FileDialogService::instance().run_blocking(req);
+    if (!path)
         return false;
-    }
-
-    DialogEnvGuard env_guard;
-
-    char const* filter_patterns[] = {"*.spectra"};
-    const char* home_env          = std::getenv("HOME");
-    std::string home_dir = (home_env ? std::string(home_env) + "/" : "/") + "figure.spectra";
-    const char* home     = home_dir.c_str();
-    char*       result   = tinyfd_saveFileDialog("Save Figure",
-                                         home,
-                                         1,
-                                         filter_patterns,
-                                         "Spectra Figure (*.spectra)");
-
-    if (!result)
-        return false;
-
-    return save(result, figure, overlay);
+    return save(*path, figure, overlay);
 }
 
 bool FigureSerializer::load_with_dialog(Figure& figure, OverlaySnapshot* overlay)
 {
-    if (!native_dialogs_enabled())
-    {
-        SPECTRA_LOG_INFO("figure_serializer", "Load figure dialog suppressed (automation mode)");
+    const auto path = ask_open_path("Open Figure", {}, {"*.spectra"}, "Spectra Figure");
+    if (!path)
         return false;
-    }
-
-    DialogEnvGuard env_guard;
-
-    char const* filter_patterns[] = {"*.spectra"};
-    const char* home_env          = std::getenv("HOME");
-    std::string home_dir          = home_env ? std::string(home_env) + "/" : "/";
-    const char* home              = home_dir.c_str();
-    char*       result            = tinyfd_openFileDialog("Open Figure",
-                                         home,
-                                         1,
-                                         filter_patterns,
-                                         "Spectra Figure (*.spectra)",
-                                         0);
-
-    if (!result)
-        return false;
-
-    return load(result, figure, overlay);
+    return load(*path, figure, overlay);
 }
 
 }   // namespace spectra

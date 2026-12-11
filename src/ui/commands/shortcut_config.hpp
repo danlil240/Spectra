@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,7 @@ class ShortcutConfig
     void set_on_change(ChangeCallback cb) { on_change_ = std::move(cb); }
 
    private:
+    mutable std::mutex           mutex_;
     ShortcutManager*             manager_ = nullptr;
     std::vector<BindingOverride> overrides_;
     ChangeCallback               on_change_;

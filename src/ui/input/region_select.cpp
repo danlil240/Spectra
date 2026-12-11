@@ -332,9 +332,11 @@ void RegionSelect::draw_mini_toolbar(float rx0,
     constexpr float row_h         = 16.0f;
     constexpr float dismiss_row_h = 20.0f;
 
-    float content_w = std::max({count_sz.x, mean_sz.x, std_sz.x, range_sz.x, 120.0f});
-    float toolbar_w = content_w + pad * 2.0f;
-    float toolbar_h = pad * 2.0f + row_h * 4.0f + dismiss_row_h;
+    // Room for the button row (Copy, Export CSV..., Dismiss) when it has all three.
+    const float min_w     = on_action_ ? 230.0f : 120.0f;
+    float       content_w = std::max({count_sz.x, mean_sz.x, std_sz.x, range_sz.x, min_w});
+    float       toolbar_w = content_w + pad * 2.0f;
+    float       toolbar_h = pad * 2.0f + row_h * 4.0f + dismiss_row_h;
 
     // Position: below the selection rectangle, centered
     float cx = (rx0 + rx1) * 0.5f;
@@ -421,6 +423,16 @@ void RegionSelect::draw_mini_toolbar(float rx0,
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_SM);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 2));
 
+        if (on_action_)
+        {
+            // The rows of this subplot inside the rectangle's x-range.
+            if (ImGui::Button("Copy"))
+                on_action_(Action::Copy);
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("Export CSV..."))
+                on_action_(Action::ExportCsv);
+            ImGui::SameLine(0.0f, 4.0f);
+        }
         if (ImGui::Button("Dismiss"))
         {
             dismiss();

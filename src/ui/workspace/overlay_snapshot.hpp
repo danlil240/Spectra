@@ -41,6 +41,21 @@ struct OverlaySnapshot
         size_t      axes_index = 0;
     };
     std::vector<AnnotationEntry> annotations;
+
+    // Where the legend of one axes sits, beyond LegendConfig::position: the
+    // offset the user dragged it by, and whether an automatic (Best) legend
+    // was shown in the strip right of the plot.  That choice depends on the
+    // data in view when the plot was first laid out, so it is saved to keep a
+    // reopened figure looking the same.  Entries exist only for legends that
+    // differ from the default (no offset, inside).
+    struct LegendEntry
+    {
+        size_t axes_index = 0;   // 2D axes first, then Figure::all_axes()
+        bool   outside    = false;
+        float  dx         = 0.0f;
+        float  dy         = 0.0f;
+    };
+    std::vector<LegendEntry> legends;
 };
 
 }   // namespace spectra

@@ -293,6 +293,8 @@ struct SnapshotAxisState
     float   light_elevation  = 0.0f;
     // Colorbar for the axes' colormapped series (AxesBase::show_colorbar).
     bool colorbar_visible = false;
+    // Text along the colorbar (AxesBase::colorbar_label); empty = none.
+    std::string colorbar_label;
     // Fixed ticks (Axes::xticks / yticks): when set, the positions and their
     // labels (empty = formatted values).
     bool                     xticks_set = false;
@@ -531,6 +533,9 @@ struct DiffOp
         // positions - origin, f3=label count, str_val=labels joined by
         // CATEGORY_SEPARATOR.
         SET_AXIS_TICKS = 50,
+        // Text along the colorbar of an axes (AxesBase::colorbar_label):
+        // str_val=label (empty removes it).  51-58 are left to other branches.
+        SET_COLORBAR_LABEL = 59,
     };
 
     Type     type         = Type::SET_AXIS_LIMITS;

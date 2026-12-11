@@ -50,6 +50,17 @@ struct Shortcut
     // Parse from human-readable string. Returns empty shortcut on failure.
     static Shortcut from_string(const std::string& str);
 
+    // Text for menus and tooltips.  to_string() is the stored, portable form
+    // ("Ctrl+K" everywhere); on macOS the Control modifier is the Command key,
+    // so it reads "Cmd+K" there.
+    std::string display_string() const { return display_string(is_mac_platform()); }
+    std::string display_string(bool mac) const;
+    static bool is_mac_platform();
+    // GLFW modifier bits -> the modifiers bindings are matched against.  On
+    // macOS Command (GLFW Super) acts as Control, so every "Ctrl+" binding is
+    // reached with Cmd; the physical Control key keeps working too.
+    static KeyMod platform_mods(int glfw_mods, bool mac);
+
     // Check if this shortcut is valid (has a key)
     bool valid() const { return key != 0; }
 };
@@ -115,6 +126,13 @@ class ShortcutManager
     // Register all default shortcuts (call once at startup).
     void register_defaults();
 
+    // Capture current bindings as the default snapshot for restore_defaults().
+    void snapshot_defaults();
+
+    // Restore bindings to the last captured default snapshot. Returns true if a
+    // snapshot existed and was restored.
+    bool restore_defaults();
+
     // Total number of bindings.
     size_t count() const;
 
@@ -125,11 +143,14 @@ class ShortcutManager
     CommandRegistry*                                        registry_ = nullptr;
     mutable std::mutex                                      mutex_;
     std::unordered_map<Shortcut, std::string, ShortcutHash> bindings_;
+    std::unordered_map<Shortcut, std::string, ShortcutHash> default_bindings_;
+    bool                                                    has_defaults_snapshot_ = false;
     KeyGate                                                 key_gate_;
 
     // GLFW action constants (to avoid including GLFW in header).
     // Named with kGlfw prefix to avoid macro conflicts when GLFW is included.
-    static constexpr int kGlfwPress = 1;
+    static constexpr int kGlfwPress  = 1;
+    static constexpr int kGlfwRepeat = 2;
 };
 
 // Shortcut text to show next to a command in a menu, e.g. "Ctrl+Shift+T".

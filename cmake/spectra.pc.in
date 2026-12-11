@@ -1,0 +1,13 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: spectra
+Description: GPU-accelerated scientific plotting library
+URL: https://github.com/danlil240/Spectra
+Version: @PROJECT_VERSION@
+Requires: @SPECTRA_PC_REQUIRES@
+Cflags: -I${includedir} -std=c++20@SPECTRA_PC_CFLAGS@
+Libs: -L${libdir} -lspectra -lspectra-core@SPECTRA_PC_LIBS@
+Libs.private:@SPECTRA_PC_LIBS_PRIVATE@

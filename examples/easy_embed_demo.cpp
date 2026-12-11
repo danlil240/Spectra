@@ -3,9 +3,11 @@
 // Demonstrates the spectra::easy_embed API for one-liner offscreen rendering.
 // No windows, no event loop, no daemon — just data in → pixels out.
 //
-// Build:
-//   cmake -DSPECTRA_BUILD_EMBED_SHARED=ON ..
-//   g++ -std=c++20 -I include examples/easy_embed_demo.cpp -L build -lspectra -o easy_embed_demo
+// Build (with the other examples):
+//   cmake -B build -DSPECTRA_BUILD_EXAMPLES=ON
+//   cmake --build build --target easy_embed_demo
+// or against an installed Spectra (cmake --install build):
+//   c++ examples/easy_embed_demo.cpp $(pkg-config --cflags --libs spectra) -o easy_embed_demo
 //
 // Usage:
 //   ./easy_embed_demo

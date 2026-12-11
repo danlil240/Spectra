@@ -260,22 +260,18 @@ int main(int argc, char* argv[])
         }
     }
 
-    // Positional files open as if dropped on the window.
+    // Positional files open as if dropped on the window.  A missing or
+    // unsupported one is still handed over, so the window says so in a toast:
+    // started from a file manager or launcher, nobody reads stderr.
     std::vector<std::string> open_files;
     for (const std::string& f : args.files)
     {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(f, ec))
-        {
             std::cerr << "spectra: warning: file not found: " << f << "\n";
-            continue;
-        }
-        if (spectra::classify_open_file(f) == spectra::OpenFileKind::Unsupported)
-        {
+        else if (spectra::classify_open_file(f) == spectra::OpenFileKind::Unsupported)
             std::cerr << "spectra: warning: unsupported file type: " << f
                       << " (CSV, TSV, ULog, MCAP or .spectra layout expected)\n";
-            continue;
-        }
         open_files.push_back(f);
     }
 

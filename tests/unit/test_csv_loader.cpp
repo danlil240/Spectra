@@ -1,4 +1,6 @@
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -199,4 +201,183 @@ TEST(CsvLoader, SupportsTimezoneVariants)
     EXPECT_NEAR(data.columns[0][2], 2.0f, 1e-5f);
     EXPECT_NEAR(data.columns[0][3], 3.0f, 1e-5f);
     EXPECT_NEAR(data.columns[0][4], 4.0f, 1e-5f);
+}
+
+// ─── QA 2026-12: values above 1e6 ───────────────────────────────────────────
+
+namespace
+{
+
+double absolute(const spectra::CsvData& d, size_t col, size_t row)
+{
+    return d.column_offsets[col] + static_cast<double>(d.columns[col][row]);
+}
+
+}   // namespace
+
+TEST(CsvLoader, ColumnCrossingOneMillionKeepsEveryRowAbsolute)
+{
+    // 0 .. 2M in steps of 250k: the base is chosen when the first value above
+    // 1e6 shows up, and the rows before it must be rebased too.
+    std::string text = "t,v\n";
+    for (int i = 0; i <= 8; ++i)
+        text += std::to_string(i * 250000) + "," + std::to_string(i) + "\n";
+    TempCsvFile file(text);
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty());
+    ASSERT_EQ(data.num_rows, 9u);
+    for (size_t i = 0; i <= 8; ++i)
+        EXPECT_NEAR(absolute(data, 0, i), static_cast<double>(i) * 250000.0, 0.5) << "row " << i;
+    // Monotonic input stays monotonic (the bug folded the first half onto the second).
+    for (size_t i = 1; i <= 8; ++i)
+        EXPECT_GT(data.columns[0][i], data.columns[0][i - 1]);
+}
+
+TEST(CsvLoader, AlwaysLargePositiveColumnIsAbsoluteWithOffset)
+{
+    TempCsvFile file("day,volume\n"
+                     "1,2700000\n"
+                     "2,4500000\n"
+                     "3,3591970\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty());
+    EXPECT_NEAR(absolute(data, 1, 0), 2700000.0, 0.5);
+    EXPECT_NEAR(absolute(data, 1, 1), 4500000.0, 0.5);
+    EXPECT_NEAR(absolute(data, 1, 2), 3591970.0, 0.5);
+    EXPECT_EQ(data.column_offsets[0], 0.0);
+}
+
+TEST(CsvLoader, EpochScaleColumnAfterSmallValuesIsRebased)
+{
+    TempCsvFile file("stamp,v\n"
+                     "0,1\n"
+                     "1700000000.25,2\n"
+                     "1700000001.50,3\n");
+
+    const spectra::CsvData data = spectra::parse_csv(file.path());
+
+    ASSERT_TRUE(data.error.empty());
+    EXPECT_NEAR(absolute(data, 0, 0), 0.0, 200.0);   // float cannot hold -1.7e9 exactly
+    EXPECT_NEAR(absolute(data, 0, 1), 1700000000.25, 1e-3);
+    EXPECT_NEAR(absolute(data, 0, 2), 1700000001.50, 1e-3);
+}
+
+// ─── QA 2026-12: robustness ─────────────────────────────────────────────────
+
+TEST(CsvLoader, SkipsLeadingCommentsAndBlankLines)
+{
+    const spectra::CsvData data = spectra::parse_csv_text("# exported from logger v2\n"
+                                                          "\n"
+                                                          "// second comment\n"
+                                                          "a,b\n"
+                                                          "1,2\n"
+                                                          "\n"
+                                                          "3,4\n");
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    ASSERT_EQ(data.num_cols, 2u);
+    EXPECT_EQ(data.headers[0], "a");
+    EXPECT_EQ(data.headers[1], "b");
+    ASSERT_EQ(data.num_rows, 2u);
+    EXPECT_FLOAT_EQ(data.columns[1][1], 4.0f);
+}
+
+TEST(CsvLoader, MessySemicolonFile)
+{
+    // Comment line, quoted headers with units, an empty cell, a text column.
+    const spectra::CsvData data =
+        spectra::parse_csv_text("# exported from logger v2\n"
+                                "\"Time [ms]\";\"Voltage (V)\";\"Current (A)\";Status\n"
+                                "0;;1.800;WARN\n"
+                                "10;12.050;1.799;OK\n"
+                                "20;12.100;1.797;OK\n");
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_EQ(data.delimiter, ';');
+    ASSERT_EQ(data.num_cols, 4u);
+    EXPECT_EQ(data.headers[0], "Time [ms]");
+    EXPECT_EQ(data.headers[1], "Voltage (V)");
+    ASSERT_EQ(data.num_rows, 3u);
+    // The missing cell is a gap, not a spike to zero.
+    EXPECT_TRUE(std::isnan(data.columns[1][0]));
+    EXPECT_FLOAT_EQ(data.columns[1][1], 12.05f);
+    // "Status" is a text column: not plottable.
+    EXPECT_TRUE(data.plottable(0));
+    EXPECT_TRUE(data.plottable(1));
+    EXPECT_FALSE(data.plottable(3));
+    EXPECT_FALSE(data.plottable(99));
+    // Raw text for the preview.
+    ASSERT_GE(data.preview.size(), 2u);
+    EXPECT_EQ(data.preview[0][3], "WARN");
+    EXPECT_EQ(data.preview[0][1], "");
+}
+
+TEST(CsvLoader, VotesSeparatorOverSeveralLines)
+{
+    // The header has a comma in a quoted name and tabs between columns.
+    EXPECT_EQ(spectra::parse_csv_text("\"a, raw\"\tb\n1\t2\n3\t4\n").delimiter, '\t');
+    EXPECT_EQ(spectra::parse_csv_text("a|b|c\n1|2|3\n4|5|6\n").delimiter, '|');
+    EXPECT_EQ(spectra::parse_csv_text("a,b\n1,2\n3,4\n").delimiter, ',');
+    // Decimal commas inside a semicolon file.
+    const spectra::CsvData eu = spectra::parse_csv_text("t;v\n0,5;1,25\n1,0;2,50\n");
+    EXPECT_EQ(eu.delimiter, ';');
+    ASSERT_EQ(eu.num_rows, 2u);
+    EXPECT_FLOAT_EQ(eu.columns[0][0], 0.5f);
+    EXPECT_FLOAT_EQ(eu.columns[1][1], 2.5f);
+    // Excel's explicit separator line.
+    const spectra::CsvData sep = spectra::parse_csv_text("sep=;\na;b\n1;2\n");
+    EXPECT_EQ(sep.delimiter, ';');
+    EXPECT_EQ(sep.num_cols, 2u);
+}
+
+TEST(CsvLoader, MostlyNumericColumnWithAFewWordsStaysNumeric)
+{
+    const spectra::CsvData data = spectra::parse_csv_text("a,b\n1,2\nn/a,3\n4,5\n");
+    ASSERT_TRUE(data.error.empty());
+    EXPECT_TRUE(data.plottable(0));
+    EXPECT_TRUE(std::isnan(data.columns[0][1]));
+    EXPECT_FLOAT_EQ(data.columns[0][2], 4.0f);
+}
+
+TEST(CsvLoader, RejectsBinaryAndNonNumericFiles)
+{
+    const std::string      png("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+    const spectra::CsvData binary = spectra::parse_csv_text(png);
+    EXPECT_NE(binary.error.find("binary"), std::string::npos) << binary.error;
+
+    const spectra::CsvData words = spectra::parse_csv_text("name,city\nann,oslo\nbob,rome\n");
+    EXPECT_EQ(words.error, "No numeric values found");
+
+    EXPECT_EQ(spectra::parse_csv_text("").error, "File is empty");
+    EXPECT_EQ(spectra::parse_csv_text("# only a comment\n\n").error, "File is empty");
+}
+
+TEST(CsvLoader, HeaderOnlyFileSaysSo)
+{
+    const spectra::CsvData data = spectra::parse_csv_text("time,value\n");
+    EXPECT_EQ(data.error, "No data rows below the header");
+    EXPECT_EQ(data.num_rows, 0u);
+    ASSERT_EQ(data.headers.size(), 2u);
+}
+
+TEST(CsvLoader, RecordsDatetimeColumns)
+{
+    const spectra::CsvData data = spectra::parse_csv_text("date,price\n"
+                                                          "2024-01-02T09:30:00,187.1\n"
+                                                          "2024-01-02T10:30:00,187.9\n");
+    ASSERT_TRUE(data.error.empty());
+    EXPECT_TRUE(data.is_datetime(0));
+    EXPECT_FALSE(data.is_datetime(1));
+    EXPECT_EQ(data.preview[0][0], "2024-01-02T09:30:00");
+    EXPECT_NEAR(data.columns[0][1], 3600.0f, 1e-3f);
+}
+
+TEST(CsvLoader, ReportsProgress)
+{
+    std::atomic<float>     progress{-1.0f};
+    const spectra::CsvData data = spectra::parse_csv_text("a,b\n1,2\n", &progress);
+    EXPECT_TRUE(data.error.empty());
+    EXPECT_FLOAT_EQ(progress.load(), 1.0f);
 }

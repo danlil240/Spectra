@@ -43,9 +43,9 @@ class Publisher:
     name : str
         Topic name (e.g. ``"sensor/imu/accel_x"``). Must be unique while the
         publisher is connected.
-    kind : int
-        ``Publisher.SCALAR_2D`` (default) for (x, y) pairs, or
-        ``Publisher.SCALAR_3D`` for (x, y, z) triples.
+    kind : int or str
+        ``Publisher.SCALAR_2D`` / ``"2d"`` (default) for (x, y) pairs, or
+        ``Publisher.SCALAR_3D`` / ``"3d"`` for (x, y, z) triples.
     unit : str
         Optional unit string for display (e.g. ``"m/s^2"``).
     ring_capacity : int
@@ -63,7 +63,7 @@ class Publisher:
     def __init__(
         self,
         name: str,
-        kind: int = KIND_SCALAR_2D,
+        kind: "int | str" = KIND_SCALAR_2D,
         unit: str = "",
         ring_capacity: int = 4096,
         socket: Optional[str] = None,
@@ -71,6 +71,11 @@ class Publisher:
     ) -> None:
         if not name:
             raise ValueError("Publisher name must be non-empty")
+        if isinstance(kind, str):
+            names = {"2d": KIND_SCALAR_2D, "3d": KIND_SCALAR_3D}
+            if kind.lower() not in names:
+                raise ValueError(f"unsupported topic kind: {kind!r} (use '2d' or '3d')")
+            kind = names[kind.lower()]
         if kind not in (KIND_SCALAR_2D, KIND_SCALAR_3D):
             raise ValueError(f"unsupported topic kind: {kind}")
 
@@ -120,8 +125,10 @@ class Publisher:
     def publish(self, *args) -> None:
         """Publish one or more samples.
 
-        For 2D topics, accepts ``(x, y)`` or an iterable of pairs.
-        For 3D topics, accepts ``(x, y, z)`` or an iterable of triples.
+        For 2D topics, accepts ``(x, y)``, a batch ``(xs, ys)`` of equally
+        long sequences, or an iterable of pairs.
+        For 3D topics, accepts ``(x, y, z)``, ``(xs, ys, zs)`` or an iterable
+        of triples.
         Also accepts a pre-interleaved flat sequence of doubles.
 
         If the broker has gone away (UI closed, daemon exited), the call
@@ -302,6 +309,15 @@ class Publisher:
     def _flatten(self, args: tuple) -> List[float]:
         if len(args) == self._stride and all(isinstance(a, (int, float)) for a in args):
             return [float(a) for a in args]
+        if len(args) == self._stride and all(hasattr(a, "__iter__") for a in args):
+            # Batch as one sequence per component: publish(xs, ys[, zs]).
+            cols = [list(a) for a in args]
+            if len({len(c) for c in cols}) != 1:
+                raise ValueError(
+                    "publish(): the sequences must have the same length, got "
+                    + ", ".join(str(len(c)) for c in cols)
+                )
+            return [float(v) for row in zip(*cols) for v in row]
         if len(args) == 1:
             arg = args[0]
             # Iterable of tuples or flat iterable of floats.

@@ -154,8 +154,13 @@ class _FakeAxes:
     def legend(self, v=True):
         self.legend_on = v
 
-    def colorbar(self, v=True):
+    def colorbar(self, v=True, label=None):
         self.colorbar_on = v
+        if label is not None:
+            self.colorbar_label = label
+
+    def set_colorbar_label(self, label):
+        self.colorbar_label = label
 
     def set_xticks(self, ticks=None, labels=None):
         self.xticks = (ticks, labels)
@@ -213,11 +218,13 @@ def fake(monkeypatch):
               st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
+    st._manual_limits.clear()
     yield ax, fig
     for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
               st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
+    st._manual_limits.clear()
 
 
 # ─── Native statistical series (easy API) ─────────────────────────────────────
@@ -429,7 +436,7 @@ def test_savefig_delegates_to_current_figure(fake):
     out = sp.savefig("x.png", width=640, height=480)
     assert out == os.path.abspath("x.png")
     assert fig.saved == [("x.png", {"width": 640, "height": 480, "format": None,
-                                    "theme": "", "dpi": None})]
+                                    "theme": None, "dpi": None})]
 
 
 def test_savefig_without_figure(monkeypatch):
@@ -542,6 +549,18 @@ def test_figure_savefig_request(tmp_path):
     d = codec.decode_req_export_figure(payload)
     assert d == {"figure_id": 9, "path": out, "format": "", "width": 10, "height": 20,
                  "theme": "light"}
+    # No theme given: files are light; "" keeps the saved theme; a plot style decides itself.
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == "light"
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png", theme="")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
+    fig._style = "ieee"
+    sess.requests.clear()
+    fig.savefig(tmp_path / "b.png")
+    assert codec.decode_req_export_figure(sess.requests[0][1])["theme"] == ""
+    fig._style = None
     sess.requests.clear()
     fig.savefig(tmp_path / "a.pdf")
     ((_, payload),) = sess.requests
@@ -736,7 +755,7 @@ def test_pyplot_subplots_shapes_and_axes_methods(monkeypatch, fake_plt):
     axs[0, 1].set_title("top right")
     assert axs[0, 1].spectra_axes.title == "top right"
     with pytest.raises(AttributeError):
-        axs[0, 0].pcolormesh
+        axs[0, 0].no_such_method
     fig.suptitle("S")
     assert fig.spectra_figure.sup == "S"
     fig.tight_layout()
@@ -829,7 +848,8 @@ def test_pyplot_clf_clears_every_axes(monkeypatch, fake_plt):
 
 def test_pyplot_interactive_mode_and_pause(monkeypatch, fake_plt):
     shown = []
-    monkeypatch.setattr(easy._state, "_show_if_pending", lambda: shown.append(1))
+    monkeypatch.setattr(easy._state, "_show_all_pending", lambda: shown.append(1))
+    monkeypatch.setattr(easy._state, "_session", None)
     slept = []
     import time
 
@@ -888,7 +908,7 @@ def test_pyplot_colorbar_turns_on_the_axes_colorbar(monkeypatch, fake_plt):
         cb = plt.colorbar(sc, label="speed")
         cb.set_label("speed")
     assert ax.colorbar_on is True
-    assert len(w) == 2  # label= and set_label are not drawn
+    assert not w and ax.colorbar_label == "speed"   # label= and set_label are drawn
     cb.remove()
     assert ax.colorbar_on is False
     other = _FakeAxes(3)
@@ -980,3 +1000,116 @@ def test_pyplot_grid_plots_map_matplotlib_arguments(fake_plt):
     assert ax.created[-1].kind == "contourf" and ax.created[-1].kw["levels"] == [0, 1, 2]
     easy._state._axes_bounds.clear()
     easy._state._axes_sticky.clear()
+
+
+def test_easy_name_aliases():
+    import spectra as sp
+
+    assert sp.histogram is sp.hist
+    assert sp.box_plot is sp.boxplot
+    assert sp.violinplot is sp.violin_plot and sp.violin is sp.violin_plot
+
+
+def test_native_axes_plot_methods_leave_easy_state_alone():
+    """ax.plot / ax.errorbar / ... of a spectra.Axes run the easy-API code on
+    that axes without touching the current figure / axes."""
+    import spectra._easy as easy
+    from spectra._axes import Axes
+
+    class _NativeLike(_FakeAxes):
+        _is_3d = False
+        _easy_call = Axes._easy_call
+        plot = Axes.plot
+        errorbar = Axes.errorbar
+        fill_between = Axes.fill_between
+        hline = Axes.hline
+
+    before = (easy._state._current_fig, easy._state._current_axes)
+    ax = _NativeLike()
+    line = ax.plot([0, 1, 2], [0, 1, 4], "r--", label="sq")
+    assert line.kind == "line" and line.kw["label"] == "sq"
+    data, bars = ax.errorbar([0, 1], [1, 2], yerr=0.5, fmt="o")
+    assert data.kind == "scatter" and bars.kind == "line"
+    ax.hline(0.5)
+    assert len(ax.created) == 4
+    assert (easy._state._current_fig, easy._state._current_axes) == before
+
+    ax._is_3d = True
+    with pytest.raises(TypeError, match="2D axes"):
+        ax.plot([1, 2])
+    for name in ("plot", "step", "errorbar", "fill_between", "hline", "vline", "boxplot", "hist"):
+        assert callable(getattr(Axes, name))
+
+
+def test_figure_savefig_to_file_object(tmp_path):
+    """savefig(io.BytesIO()) writes the image bytes into the object."""
+    import io
+
+    from spectra._figure import Figure
+
+    class _Writing(_CaptureSession):
+        def _request(self, msg_type, payload=b""):
+            if msg_type == P.REQ_EXPORT_FIGURE:
+                d = codec.decode_req_export_figure(payload)
+                self.requests.append((msg_type, payload))
+                with open(d["path"], "wb") as f:
+                    f.write(b"IMG:" + d["format"].encode())
+                return {"header": {}, "payload": b""}
+            return super()._request(msg_type, payload)
+
+    fig = Figure(_Writing(), 3)
+    buf = io.BytesIO()
+    assert fig.savefig(buf) == ""
+    assert buf.getvalue() == b"IMG:png"
+    buf = io.BytesIO()
+    fig.savefig(buf, format="svg")
+    assert buf.getvalue() == b"IMG:svg"
+    with pytest.raises(ValueError):
+        fig.savefig(io.BytesIO(), format="jpg")
+
+
+def test_pyplot_plot_category_names_on_x(fake_plt):
+    ax, _ = fake_plt
+    (line,) = plt.plot(["mon", "tue", "wed"], [1, 3, 2])
+    assert line.kw["x"] == [0, 1, 2]
+    assert ax.xticks == ([0, 1, 2], ["mon", "tue", "wed"])
+    plt.plot([0, 1], [1, 2])          # numbers: ticks untouched
+    assert ax.xticks == ([0, 1, 2], ["mon", "tue", "wed"])
+
+
+def test_pandas_plotting_backend(fake_plt):
+    pd = pytest.importorskip("pandas")
+    import spectra as sp
+    import spectra._pandas_backend as backend
+
+    ax, _ = fake_plt
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [3.0, 2.0, 1.0], "who": ["x", "y", "z"]})
+    out = backend.plot(df, kind="line", title="T")
+    assert out is not None
+    assert [s.kind for s in ax.created] == ["line", "line"]
+    assert [s.kw["label"] for s in ax.created] == ["a", "b"]
+    n = len(ax.created)
+    backend.plot(df["a"], kind="hist", bins=2)
+    assert ax.created[n].kind in ("histogram", "bar")
+    with pytest.raises(NotImplementedError, match="not supported yet"):
+        backend.plot(df, kind="pie")
+    # pandas without the entry point calls spectra.plot(data, kind=...).
+    n = len(ax.created)
+    sp.plot(df, kind="line")
+    assert len(ax.created) == n + 2
+
+
+def test_colorbar_label(fake_plt):
+    ax, _ = fake_plt
+    cb = plt.colorbar(label="Temperature (K)")
+    assert ax.colorbar_on is True and ax.colorbar_label == "Temperature (K)"
+    cb.set_label("Depth (m)")
+    assert ax.colorbar_label == "Depth (m)"
+
+    from spectra._axes import Axes
+
+    sess = _CaptureSession()
+    native = Axes(sess, 4, 1)
+    native.colorbar(label="K")
+    props = [codec.decode_req_update_property(p) for _, p in sess.requests]
+    assert [(d["prop"], d["str_val"]) for d in props] == [("colorbar", ""), ("colorbar_label", "K")]

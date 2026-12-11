@@ -102,11 +102,13 @@ struct ResolvedExportSize
     uint32_t pixel_width   = 0;
     uint32_t pixel_height  = 0;
     float    pixel_scale   = 1.0f;
+    /// PNG resolution in pixels per inch (written to the file's pHYs chunk).
+    float dpi = LAYOUT_PX_PER_INCH;
 };
 
 /// Resolve the dialog's size choice against a figure of fig_w x fig_h:
 ///  - pixels: layout = width_px x height_px (0 = the figure's size), PNG = layout x scale;
-///  - inches: layout = inches x 96, PNG = inches x dpi x scale (text and lines
+///  - inches: layout = inches x 96, PNG = round(inches x dpi), scale ignored (text and lines
 ///    keep their size relative to the page, like matplotlib's figsize + dpi).
 inline ResolvedExportSize resolve_export_size(const ExportDialogSettings& in,
                                               uint32_t                    fig_w,
@@ -119,7 +121,7 @@ inline ResolvedExportSize resolve_export_size(const ExportDialogSettings& in,
     {
         r.layout_width  = static_cast<uint32_t>(std::lround(s.width_in * LAYOUT_PX_PER_INCH));
         r.layout_height = static_cast<uint32_t>(std::lround(s.height_in * LAYOUT_PX_PER_INCH));
-        px_per_layout   = s.dpi / LAYOUT_PX_PER_INCH * s.scale;
+        px_per_layout   = s.dpi / LAYOUT_PX_PER_INCH;   // scale is a pixel-mode control
     }
     else
     {
@@ -136,6 +138,21 @@ inline ResolvedExportSize resolve_export_size(const ExportDialogSettings& in,
         std::max(1u, static_cast<uint32_t>(std::lround(r.layout_width * r.pixel_scale)));
     r.pixel_height =
         std::max(1u, static_cast<uint32_t>(std::lround(r.layout_height * r.pixel_scale)));
+    r.dpi = LAYOUT_PX_PER_INCH * r.pixel_scale;
+    if (s.unit == ExportSizeUnit::Inches && px_per_layout <= max_scale)
+    {
+        // Exactly inches x dpi (6.4 x 4.8 in at 300 dpi = 1920 x 1440), not
+        // the whole-pixel layout size times the ratio (1919 x 1441).
+        r.pixel_width =
+            std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(s.width_in) * s.dpi)),
+                       1u,
+                       MAX_EXPORT_PIXELS);
+        r.pixel_height =
+            std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(s.height_in) * s.dpi)),
+                       1u,
+                       MAX_EXPORT_PIXELS);
+        r.dpi = s.dpi;
+    }
     return r;
 }
 

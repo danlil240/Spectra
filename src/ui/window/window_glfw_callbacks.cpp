@@ -137,6 +137,8 @@ void WindowManager::glfw_window_focus_callback(GLFWwindow* window, int focused)
     wctx->is_focused = (focused != 0);
     if (focused)
         wctx->z_order = mgr->next_z_order_++;
+    else if (wctx->ui_ctx)
+        wctx->ui_ctx->input_handler.on_focus_lost();
     mgr->request_redraw("focus");
     #ifdef SPECTRA_USE_IMGUI
     // Forward focus event to ImGui for this window's context
@@ -210,9 +212,15 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
     auto& imgui_ui      = ui.imgui_ui;
     auto& dock_system   = ui.dock_system;
 
+    if (ui.cmd_palette.is_open())
+    {
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
+        return;
+    }
+
     bool input_is_dragging =
-        input_handler.mode() == InteractionMode::Dragging || input_handler.is_measure_dragging()
-        || input_handler.is_middle_pan_dragging() || input_handler.has_measure_result();
+        input_handler.is_any_drag_active() || input_handler.is_measure_tracking();
 
     if (!input_is_dragging && imgui_ui
         && (imgui_ui->wants_capture_mouse() || imgui_ui->is_tab_interacting()))
@@ -222,7 +230,7 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
         return;
     }
 
-    if (dock_system.is_split())
+    if (!input_is_dragging && dock_system.is_split())
     {
         SplitPane* root = dock_system.split_view().root();
         if (root)
@@ -295,6 +303,13 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
     auto& imgui_ui      = ui.imgui_ui;
     auto& dock_system   = ui.dock_system;
 
+    if (ui.cmd_palette.is_open())
+    {
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
+        return;
+    }
+
     // Where the pointer was when this button event happened (see
     // WindowUIContext::event_cursor_x), not where it is by now.
     double x = 0.0;
@@ -309,9 +324,7 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
         glfwGetCursorPos(window, &x, &y);
     }
 
-    bool input_is_dragging = input_handler.mode() == InteractionMode::Dragging
-                             || input_handler.is_measure_dragging()
-                             || input_handler.is_middle_pan_dragging();
+    bool input_is_dragging = input_handler.is_any_drag_active();
 
     if (!input_is_dragging && imgui_ui
         && (imgui_ui->wants_capture_mouse() || imgui_ui->is_tab_interacting()))
@@ -324,7 +337,7 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
         return;
     }
 
-    if (dock_system.is_split())
+    if (!input_is_dragging && dock_system.is_split())
     {
         SplitPane* root = dock_system.split_view().root();
         if (root)
@@ -475,16 +488,32 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
                       action == 1 ? "press" : (action == 0 ? "release" : "repeat"),
                       mods);
 
-    // Always let the shortcut manager try modifier-key combos (Ctrl+C/V/X etc.)
-    // and Delete, even when ImGui wants keyboard focus (e.g. inspector open).
-    // This ensures clipboard shortcuts work regardless of panel state.
+    // While Settings is capturing a new keybinding, let ImGui see every key
+    // without triggering live application commands.
+    if (ui.settings_panel.is_capturing_shortcut())
+    {
+        if (prev_ctx)
+            ImGui::SetCurrentContext(prev_ctx);
+        return;
+    }
+
+    // Never hijack text-editing keys (Delete, Ctrl+C/X/V/Z, etc.) while an
+    // ImGui text input has focus. Allow Escape through so dialogs/modes cancel,
+    // and allow non-text modifier shortcuts when panels (not text boxes) have focus.
+    const bool    want_text_input  = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
     constexpr int GLFW_PRESS_VAL_  = 1;
     constexpr int GLFW_MOD_CTRL_   = 0x0002;
     constexpr int GLFW_KEY_DELETE_ = 261;
     constexpr int GLFW_KEY_ESC_    = 256;
-    bool          is_app_shortcut =
-        (action == GLFW_PRESS_VAL_)
-        && ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);
+    bool          is_app_shortcut  = false;
+    if (action == GLFW_PRESS_VAL_)
+    {
+        if (want_text_input)
+            is_app_shortcut = (key == GLFW_KEY_ESC_);
+        else
+            is_app_shortcut =
+                ((mods & GLFW_MOD_CTRL_) != 0 || key == GLFW_KEY_DELETE_ || key == GLFW_KEY_ESC_);
+    }
     if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
     {
         if (prev_ctx)
@@ -500,18 +529,6 @@ void WindowManager::glfw_key_callback(GLFWwindow* window,
     }
     if (shortcut_mgr.on_key(key, action, mods))
     {
-        if (prev_ctx)
-            ImGui::SetCurrentContext(prev_ctx);
-        return;
-    }
-
-    // Q (no modifiers) = close active tab like Ctrl+W (figure.close): asks
-    // about unsaved changes and leaves the start page after the last tab.
-    constexpr int GLFW_KEY_Q_VAL = 81;   // GLFW_KEY_Q
-    constexpr int GLFW_PRESS_VAL = 1;    // GLFW_PRESS
-    if (key == GLFW_KEY_Q_VAL && action == GLFW_PRESS_VAL && mods == 0 && ui.fig_mgr)
-    {
-        ui.cmd_registry.execute("figure.close");
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
@@ -592,8 +609,17 @@ void WindowManager::glfw_drop_callback(GLFWwindow* window, int count, const char
     WindowContext* wctx = mgr->find_by_glfw_window(window);
     uint32_t       wid  = wctx ? wctx->id : 0;
 
+    // The drop lands where the cursor is: a CSV dropped on a subplot is
+    // plotted there, not on the first axes.
+    double cx = 0.0;
+    double cy = 0.0;
+    glfwGetCursorPos(window, &cx, &cy);
+    mgr->drop_x_              = static_cast<float>(cx);
+    mgr->drop_y_              = static_cast<float>(cy);
+    mgr->drop_position_valid_ = true;
     for (int i = 0; i < count; ++i)
         mgr->dispatch_file_drop(wid, paths[i]);
+    mgr->drop_position_valid_ = false;
 }
 
 #else

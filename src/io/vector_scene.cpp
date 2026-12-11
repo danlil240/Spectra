@@ -47,8 +47,11 @@
 #include "core/axes3d_box.hpp"
 #include "core/axis_scale.hpp"
 #include "core/figure_layout.hpp"
+#include "core/colorbar_layout.hpp"
 #include "core/image_colormap.hpp"
 #include "core/label_layout.hpp"
+#include <limits>
+
 #include "data/line_decimation.hpp"
 #include "io/svg_label_metrics.hpp"
 #include "io/text_metrics.hpp"
@@ -977,6 +980,21 @@ void emit_contour_series(SceneContext&        c,
                          const Color&         col,
                          float                alpha);
 
+// True when the finite x values never decrease (NaN / inf gaps are skipped).
+bool finite_x_is_sorted(std::span<const float> x)
+{
+    float prev = -std::numeric_limits<float>::infinity();
+    for (const float v : x)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (v < prev)
+            return false;
+        prev = v;
+    }
+    return true;
+}
+
 // A LineSeries' line: through its points, or the step corners of a step
 // draw style (data::expand_steps, as the renderer).  Density mode splits the
 // path into short pieces drawn translucently (one path never overlaps itself
@@ -1015,6 +1033,35 @@ void emit_line_path(SceneContext&     c,
     }
     if (density >= 1.0f)
     {
+        // Very long lines (a 2M-point log made a multi-megabyte SVG that
+        // viewers choke on): keep the first, lowest, highest and last point of
+        // every quarter-pixel column (M4, as the renderer does per pixel), so
+        // the drawn line is the same even zoomed in 4x.  Only for x-sorted
+        // data, where a column is one run of points.
+        std::vector<float> kx;
+        std::vector<float> ky;
+        constexpr double   SUBCOLUMNS = 4.0;
+        const auto columns = static_cast<size_t>(std::ceil(std::max(1.0f, m.vp_w)) * SUBCOLUMNS);
+        if (data::should_m4_decimate(lx.size(), columns) && finite_x_is_sorted(lx))
+        {
+            std::vector<uint32_t> keep;
+            data::m4_decimate(
+                ly,
+                0,
+                lx.size(),
+                columns,
+                [&](size_t i) { return (m.map_x(xoff + lx[i]) - m.vp_x) * SUBCOLUMNS; },
+                keep);
+            kx.reserve(keep.size());
+            ky.reserve(keep.size());
+            for (const uint32_t i : keep)
+            {
+                kx.push_back(lx[i]);
+                ky.push_back(ly[i]);
+            }
+            lx = kx;
+            ly = ky;
+        }
         emit_stroke_path(c,
                          polyline_path(lx, ly, m, xoff, yoff),
                          "line",
@@ -3512,6 +3559,67 @@ void emit_axes_3d(SceneContext& c, const Axes3D& axes, const LegendConfig& legen
     c.w.end_group();
 }
 
+// Colorbar of an axes (AxesBase::show_colorbar): the same strip the renderer
+// draws right of the plot area (render_annotations.cpp build_colorbar), from
+// the shared colorbar_layout geometry.  The gradient is a 1-pixel-wide raster
+// (bottom = vmin), so banded and continuous colormaps cost the same.
+void emit_colorbar(SceneContext& c, const AxesBase& axes, bool is_3d)
+{
+    if (!colorbar_layout::wants_colorbar(axes))
+        return;
+    const auto source = colorbar_layout::find_source(axes);
+    const Rect bar    = colorbar_layout::bar_rect(axes.viewport(), is_3d);
+    if (!source || bar.h < 4.0f)
+        return;
+    const SvgStyle& st = c.style;
+
+    c.w.begin_group(named_group(2, "colorbar"));
+
+    constexpr uint32_t   ROWS = 256;
+    std::vector<uint8_t> rgba(static_cast<size_t>(ROWS) * 4);
+    for (uint32_t row = 0; row < ROWS; ++row)
+    {
+        // Row 0 is the top of the bar (vmax).
+        const float t       = 1.0f - (static_cast<float>(row) + 0.5f) / static_cast<float>(ROWS);
+        const Color cc      = colorbar_layout::sample_source(*source, t);
+        auto        to_byte = [](float v)
+        { return static_cast<uint8_t>(std::lround(clamp01(v) * 255.0f)); };
+        rgba[row * 4 + 0] = to_byte(cc.r);
+        rgba[row * 4 + 1] = to_byte(cc.g);
+        rgba[row * 4 + 2] = to_byte(cc.b);
+        rgba[row * 4 + 3] = 255;
+    }
+    c.w.image(4, bar.x, bar.y, bar.w, bar.h, rgba, 1, ROWS, true, 1.0f, "colorbar-gradient");
+
+    VectorStyle outline = stroke_style(st.axis_line, 1.0f, st.axis_line.a);
+    outline.fill        = VectorPaint::none();
+    c.w.rect(4, bar.x, bar.y, bar.w, bar.h, 0.0, outline);
+
+    const auto   ticks = colorbar_layout::compute_ticks(source->vmin, source->vmax);
+    const double range = source->vmax - source->vmin;
+    for (const auto& tick : ticks)
+    {
+        const double t = range != 0.0 ? (tick.value - source->vmin) / range : 0.5;
+        const double y = bar.y + (1.0 - std::clamp(t, 0.0, 1.0)) * bar.h;
+        const double x = bar.x + bar.w;
+        c.w.line(4,
+                 x,
+                 y,
+                 x + colorbar_layout::TICK_LENGTH,
+                 y,
+                 stroke_style(st.axis_line, 1.0f, st.axis_line.a));
+        emit_text(c.w,
+                  tick.label,
+                  x + colorbar_layout::TICK_LENGTH + colorbar_layout::LABEL_GAP,
+                  y,
+                  TICK_FONT_PX,
+                  st.tick_label,
+                  "start",
+                  VAlign::Middle);
+    }
+    c.w.end_group();
+}
+
 }   // anonymous namespace
 
 // Chrome colours for an export without an explicit SvgStyle.  The defaults
@@ -3579,13 +3687,18 @@ void draw_vector_scene(const Figure&        figure,
     // each axes' viewport is used as-is.
     for (const auto& axes_ptr : figure.axes())
     {
-        if (axes_ptr)
-            emit_axes_2d(c, *axes_ptr, figure.legend());
+        if (!axes_ptr)
+            continue;
+        emit_axes_2d(c, *axes_ptr, figure.legend());
+        emit_colorbar(c, *axes_ptr, false);
     }
     for (const auto& base : figure.all_axes())
     {
         if (auto* a3 = dynamic_cast<const Axes3D*>(base.get()))
+        {
             emit_axes_3d(c, *a3, figure.legend());
+            emit_colorbar(c, *a3, true);
+        }
     }
 }
 

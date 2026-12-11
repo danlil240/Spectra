@@ -1,5 +1,6 @@
 #ifdef SPECTRA_USE_IMGUI
 
+    #include "render/vulkan/vk_backend.hpp"
     #include "imgui_integration_internal.hpp"
     #include "ui/ui_interaction_log.hpp"
 
@@ -280,7 +281,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f));
 
-            // Open CSV button — triggers the native file dialog (same as menu Data > Load from CSV)
+            // Open CSV button — triggers the native file dialog (CSV filter)
             ImGui::SetCursorScreenPos(ImVec2(cx - total_w * 0.5f, btn_y));
             if (ImGui::Button("Open CSV", ImVec2(btn_w, btn_h)))
             {
@@ -1255,7 +1256,9 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              const float right_x =
                  ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
              const float center_end = ImGui::GetCursorPosX();
-             const bool  show_perf  = right_x > center_end + ui::tokens::SPACE_3;
+             // Not in a window screenshot: the frame rate is not part of the picture.
+             const bool capturing = backend_ && backend_->has_pending_surface_capture();
+             const bool show_perf = !capturing && right_x > center_end + ui::tokens::SPACE_3;
              if (!show_perf)
              {
                  ImGui::PopFont();

@@ -333,6 +333,31 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr]() { return ui::data_sidebar::active_figure_target(*fm); });
+            // Plotted fields carry their series colour; activating one again
+            // removes the series (deferred, like every other removal).
+            ui->data_sidebar.model().set_series_hooks(
+                [fm = ui->fig_mgr](const Series* series)
+                {
+                    for (FigureId id : fm->figure_ids())
+                    {
+                        const Figure* fig = fm->registry().get(id);
+                        if (!fig)
+                            continue;
+                        for (const auto& ax : fig->axes())
+                        {
+                            if (!ax)
+                                continue;
+                            for (const auto& s : ax->series())
+                            {
+                                if (s.get() == series)
+                                    return true;
+                            }
+                        }
+                    }
+                    return false;
+                },
+                [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
+                { imgui->defer_series_removal(owner, series); });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             auto counts = std::make_shared<series_ops::SeriesCounts>();
@@ -363,7 +388,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     if (ui->imgui_ui)
+    {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        ui->data_interaction->set_region_action_callback(
+            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
+            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+    }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 
     ui->box_zoom_overlay.set_input_handler(&ui->input_handler);
@@ -543,7 +574,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     register_standard_commands(bindings);
     if (options.enable_autosave && !options.headless
         && options.mode == WindowUIContextBuildMode::Full)
+    {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
+        ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    }
 
     if (options.export_format_registry)
     {
@@ -571,6 +605,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
+        ui->imgui_ui->set_csv_export_dialog(&ui->csv_export_dialog);
     }
 #endif
 

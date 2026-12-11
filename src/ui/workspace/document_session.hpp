@@ -64,6 +64,9 @@ class UnsavedChangesPrompt
     // Don't Save: proceeds.  Cancel: forgets the request.
     // Returns true if the pending action ran.
     bool resolve(Choice choice, const std::function<bool()>& save = {});
+    // Closes the prompt and hands back the pending action without running it
+    // (Save with a non-blocking dialog: it runs once the file is written).
+    std::function<void()> take_pending();
 
    private:
     bool                  open_   = false;
@@ -80,6 +83,11 @@ class DocumentSession
     using EncodeFn = std::function<std::string()>;
     // Native save dialog: returns the chosen path or nullopt (cancelled).
     using AskSavePathFn = std::function<std::optional<std::string>(const std::string& suggested)>;
+    // Non-blocking save dialog: calls @p done with the chosen path once the
+    // user picks one (never when cancelled).  When set it is used instead of
+    // AskSavePathFn, so the UI thread never waits on a dialog.
+    using AskSavePathAsyncFn = std::function<void(const std::string&                      suggested,
+                                                  std::function<void(const std::string&)> done)>;
     // Opens a document file into the window (used by recovery).
     using OpenFn = std::function<bool(const std::string& path)>;
 
@@ -90,9 +98,13 @@ class DocumentSession
     DocumentSession& operator=(const DocumentSession&) = delete;
 
     // ─── Wiring ──────────────────────────────────────────────────────────
-    void            set_snapshot_fn(SnapshotFn fn) { snapshot_fn_ = std::move(fn); }
-    void            set_encode_fn(EncodeFn fn);
-    void            set_ask_save_path_fn(AskSavePathFn fn) { ask_save_path_fn_ = std::move(fn); }
+    void set_snapshot_fn(SnapshotFn fn) { snapshot_fn_ = std::move(fn); }
+    void set_encode_fn(EncodeFn fn);
+    void set_ask_save_path_fn(AskSavePathFn fn) { ask_save_path_fn_ = std::move(fn); }
+    void set_ask_save_path_async_fn(AskSavePathAsyncFn fn)
+    {
+        ask_save_path_async_fn_ = std::move(fn);
+    }
     void            set_open_fn(OpenFn fn) { open_fn_ = std::move(fn); }
     void            set_toasts(ui::ToastQueue* toasts) { toasts_ = toasts; }
     ui::ToastQueue* toasts() const { return toasts_; }
@@ -107,10 +119,13 @@ class DocumentSession
     // Suggested file name for Save As.
     std::string suggested_file_name() const;
 
-    // File > Save: writes to path() or asks for one (Save As).
-    bool save();
+    // File > Save: writes to path() or asks for one (Save As).  Returns true
+    // when the file was written before returning; with a non-blocking save
+    // dialog it returns false and @p done (optional) reports the outcome
+    // later (only when a path was chosen).
+    bool save(std::function<void(bool saved)> done = {});
     // File > Save As...: always asks.
-    bool save_as();
+    bool save_as(std::function<void(bool saved)> done = {});
     // Writes the document to @p path; on success it becomes path() and the
     // document is clean.  Shows a toast either way.
     bool save_to(const std::string& path);
@@ -153,6 +168,29 @@ class DocumentSession
     // Removes this window's autosave file (clean close, saved, discarded).
     void discard_autosave();
 
+    // ─── View state (pan / zoom / camera of a saved document) ────────────
+    // Changing the view is not an edit: it never marks the document modified
+    // and never asks to be saved.  For a document with a path the last view
+    // is kept in "<dir>/<hash of path>.view" instead (written a moment after
+    // the view settles and when the window closes), and load_view_state()
+    // gives it back when that same file is opened again.
+    using ViewHashFn    = std::function<uint64_t()>;
+    using ViewCaptureFn = std::function<std::string()>;
+    void set_view_state_fns(ViewHashFn hash, ViewCaptureFn capture)
+    {
+        view_hash_fn_    = std::move(hash);
+        view_capture_fn_ = std::move(capture);
+    }
+    void               enable_view_state(const std::string& dir) { view_dir_ = dir; }
+    static std::string default_view_state_dir();
+    static std::string view_state_path(const std::string& dir, const std::string& document);
+    // The stored view of @p document, or "" when there is none or the file
+    // was written again since (by a save here or by anything else).
+    std::string load_view_state(const std::string& document) const;
+    // Writes the view now if it differs from the saved one.
+    void flush_view_state();
+    void set_view_state_debounce(std::chrono::steady_clock::duration d) { view_debounce_ = d; }
+
     // Autosave files in @p dir left behind by processes that are no longer
     // running (crash / kill).  @p is_alive defaults to a process check.
     static std::vector<std::string> find_orphan_autosaves(
@@ -174,31 +212,62 @@ class DocumentSession
     bool                            check_recovery();
     const std::vector<std::string>& recovery_files() const { return recovery_files_; }
     bool                            recovery_pending() const { return !recovery_files_.empty(); }
-    // Opens every recovery file (as unsaved changes) and deletes it.
+    // Opens every recovery file (as unsaved changes) and deletes it.  A single
+    // recovered workspace keeps the file it was saved as: path() is restored
+    // and the document is modified, so Ctrl+S writes back to that file.
     size_t restore_recovery();
     void   discard_recovery();
+
+    // What an autosave belongs to, kept next to it in "<autosave>.info".
+    struct RecoveryInfo
+    {
+        std::string original_path;    // "" = never saved (untitled)
+        size_t      figures    = 0;   // 0 = unknown
+        int64_t     saved_unix = 0;   // autosave time, seconds since the epoch (0 = unknown)
+    };
+    const std::vector<RecoveryInfo>& recovery_infos() const { return recovery_infos_; }
+    // The question the recovery prompt asks, e.g. "Restore unsaved changes to
+    // session1.spectra (2 figures, autosaved 14:03)?".
+    std::string        recovery_question() const;
+    static std::string recovery_question(const std::vector<RecoveryInfo>& infos);
+    static std::string recovery_info_path(const std::string& autosave_file);
+    static bool write_recovery_info(const std::string& autosave_file, const RecoveryInfo& info);
+    static RecoveryInfo read_recovery_info(const std::string& autosave_file);
 
    private:
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
 
-    DocumentTracker          tracker_;
-    UnsavedChangesPrompt     prompt_;
-    WorkspaceAutosave        autosave_;
-    std::string              path_;
-    std::string              autosave_dir_;
-    bool                     autosave_enabled_ = false;
-    bool                     close_confirmed_  = false;
-    bool                     document_enabled_ = true;
-    bool                     recovery_checked_ = false;
-    std::vector<std::string> recovery_files_;
+    DocumentTracker           tracker_;
+    UnsavedChangesPrompt      prompt_;
+    WorkspaceAutosave         autosave_;
+    std::string               path_;
+    std::string               autosave_dir_;
+    bool                      autosave_enabled_ = false;
+    bool                      close_confirmed_  = false;
+    bool                      document_enabled_ = true;
+    bool                      recovery_checked_ = false;
+    std::vector<std::string>  recovery_files_;
+    std::vector<RecoveryInfo> recovery_infos_;
 
     SnapshotFn                              snapshot_fn_;
     EncodeFn                                encode_fn_;
     AskSavePathFn                           ask_save_path_fn_;
+    AskSavePathAsyncFn                      ask_save_path_async_fn_;
     OpenFn                                  open_fn_;
     ui::ToastQueue*                         toasts_ = nullptr;
     std::function<void(const std::string&)> on_saved_;
+
+    void                                  tick_view_state();
+    void                                  view_state_saved();
+    ViewHashFn                            view_hash_fn_;
+    ViewCaptureFn                         view_capture_fn_;
+    std::string                           view_dir_;
+    uint64_t                              view_saved_hash_ = 0;   // view in the file / the .view
+    uint64_t                              view_last_hash_  = 0;   // view at the last tick
+    bool                                  view_tracked_    = false;
+    std::chrono::steady_clock::time_point view_changed_at_{};
+    std::chrono::steady_clock::duration   view_debounce_ = std::chrono::seconds(2);
 };
 
 }   // namespace spectra

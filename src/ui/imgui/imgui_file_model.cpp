@@ -4,11 +4,15 @@
 // crash-recovery prompt (DocumentSession, ToastQueue).
 
     #include <algorithm>
+    #include <cctype>
+    #include <string_view>
     #include <optional>
     #include <string>
     #include <vector>
 
     #include "imgui_integration_internal.hpp"
+    #include "render/vulkan/vk_backend.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
@@ -16,6 +20,7 @@
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/ui_interaction_log.hpp"
     #include "ui/workspace/document_session.hpp"
+    #include "ui/workspace/layout_session.hpp"
 
 namespace spectra
 {
@@ -133,6 +138,16 @@ void ImGuiIntegration::draw_file_model_overlays()
         draw_recovery_prompt();
         draw_unsaved_changes_prompt();
     }
+    // File dialogs: polls the native dialog process and draws the waiting
+    // veil or the in-app path prompt.
+    // Its failures (no native helper, a helper that crashed) are toasts of the
+    // window being drawn.
+    FileDialogService::instance().draw();
+    if (toasts_)
+    {
+        for (const auto& [title, detail] : FileDialogService::instance().take_reports())
+            toasts_->warning(title, detail);
+    }
     draw_toasts();
 }
 
@@ -145,6 +160,10 @@ void ImGuiIntegration::draw_toasts()
     ImGuiIO& io = ImGui::GetIO();
     toasts_->update(io.DeltaTime);
     if (toasts_->empty())
+        return;
+    // A window screenshot is read back from this frame: keep transient
+    // notifications out of the picture.
+    if (backend_ && backend_->has_pending_surface_capture())
         return;
 
     const auto& c        = theme_colors();
@@ -426,9 +445,53 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
 void ImGuiIntegration::draw_recovery_prompt()
 {
     static constexpr const char* k_popup_id = "Restore Unsaved Work##spectra_recovery";
-    if (document_->recovery_pending() && !ImGui::IsPopupOpen(k_popup_id)
+    if (document_->recovery_pending() && !recovery_offered_ && !ImGui::IsPopupOpen(k_popup_id)
         && !document_->prompt().is_open())
-        ImGui::OpenPopup(k_popup_id);
+    {
+        // Never stack the question over what the user asked for: when files or
+        // a layout were given on the command line, or another dialog is up
+        // (CSV column picker, Data Bindings, any popup), offer the restore as
+        // a notification with a Restore button instead of a modal.
+        const bool busy =
+            recovery_quiet_ || csv_dialog_open_
+            || (layout_session_ && layout_session_->is_visible())
+            || FileDialogService::instance().active()
+            || ImGui::IsPopupOpen(nullptr,
+                                  ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (busy && toasts_)
+        {
+            // Offered once; the modal below is re-opened while still pending.
+            recovery_offered_ = true;
+            // Toasts are narrow: a short title, the subject ("session1.spectra
+            // (2 figures, autosaved 14:03)") on the detail line.
+            std::string                       subject  = document_->recovery_question();
+            static constexpr std::string_view k_prefix = "Restore unsaved changes to ";
+            if (subject.rfind(k_prefix, 0) == 0)
+                subject.erase(0, k_prefix.size());
+            if (!subject.empty() && subject.back() == '?')
+                subject.pop_back();
+            if (!subject.empty())
+                subject[0] =
+                    static_cast<char>(std::toupper(static_cast<unsigned char>(subject[0])));
+            const auto id = toasts_->push(ui::ToastKind::Info,
+                                          "Restore unsaved changes?",
+                                          subject.empty() ? std::string("Spectra was closed with "
+                                                                        "unsaved changes.")
+                                                          : subject);
+            toasts_->set_lifetime(id, 0.0f);   // stays until answered or dismissed
+            toasts_->set_action(id,
+                                "Restore",
+                                [this]()
+                                {
+                                    if (document_)
+                                        document_->restore_recovery();
+                                });
+        }
+        else
+        {
+            ImGui::OpenPopup(k_popup_id);
+        }
+    }
     if (!ImGui::IsPopupOpen(k_popup_id))
         return;
 
@@ -451,16 +514,16 @@ void ImGuiIntegration::draw_recovery_prompt()
     }
 
     ImGui::PushFont(font_title_ ? font_title_ : ImGui::GetFont());
-    ImGui::TextUnformatted("Restore unsaved work?");
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
+    ImGui::TextUnformatted(document_->recovery_question().c_str());
+    ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 2));
-    const size_t n = document_->recovery_files().size();
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
-    ImGui::Text("Spectra did not close normally last time. %zu autosaved workspace%s "
-                "can be restored into this window.",
-                n,
-                n == 1 ? "" : "s");
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
+    // True after a crash, a kill and a SIGTERM alike.
+    ImGui::TextUnformatted("Spectra was closed with unsaved changes. The autosaved copy can "
+                           "be restored into this window.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, ui::tokens::SPACE_3));

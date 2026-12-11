@@ -1,9 +1,14 @@
 #include "document_session.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <fstream>
 #include <filesystem>
 #include <random>
+#include <sstream>
 #include <system_error>
 
 #include "core/config_paths.hpp"
@@ -99,6 +104,14 @@ bool UnsavedChangesPrompt::resolve(Choice choice, const std::function<bool()>& s
     return true;
 }
 
+std::function<void()> UnsavedChangesPrompt::take_pending()
+{
+    auto proceed = std::move(proceed_);
+    proceed_     = nullptr;
+    open_        = false;
+    return proceed;
+}
+
 // ─── DocumentSession ─────────────────────────────────────────────────────────
 
 DocumentSession::DocumentSession()
@@ -120,7 +133,24 @@ DocumentSession::~DocumentSession()
 void DocumentSession::set_encode_fn(EncodeFn fn)
 {
     encode_fn_ = std::move(fn);
-    autosave_.set_serialize_fn(encode_fn_);
+    // Each autosave also records what it belongs to (file, figure count), so
+    // recovery can name it and restore the path.
+    autosave_.set_serialize_fn(
+        [this]() -> std::string
+        {
+            std::string bytes = encode_fn_ ? encode_fn_() : std::string();
+            if (!bytes.empty() && !autosave_.autosave_path().empty())
+            {
+                RecoveryInfo info;
+                info.original_path = path_;
+                if (snapshot_fn_)
+                    info.figures = snapshot_fn_().figures.size();
+                std::error_code ec;
+                fs::create_directories(fs::path(autosave_.autosave_path()).parent_path(), ec);
+                write_recovery_info(autosave_.autosave_path(), info);
+            }
+            return bytes;
+        });
 }
 
 std::string DocumentSession::display_name() const
@@ -149,24 +179,47 @@ void DocumentSession::toast_error(const std::string& title, const std::string& d
         toasts_->error(title, detail);
 }
 
-bool DocumentSession::save()
+bool DocumentSession::save(std::function<void(bool)> done)
 {
     if (path_.empty())
-        return save_as();
-    return save_to(path_);
+        return save_as(std::move(done));
+    const bool ok = save_to(path_);
+    if (done)
+        done(ok);
+    return ok;
 }
 
-bool DocumentSession::save_as()
+bool DocumentSession::save_as(std::function<void(bool)> done)
 {
+    auto with_extension = [](std::string path)
+    {
+        if (!fs::path(path).has_extension())
+            path += SPECTRA_EXT;
+        return path;
+    };
+    if (ask_save_path_async_fn_)
+    {
+        ask_save_path_async_fn_(
+            suggested_file_name(),
+            [this, with_extension, done = std::move(done)](const std::string& chosen)
+            {
+                if (chosen.empty())
+                    return;
+                const bool ok = save_to(with_extension(chosen));
+                if (done)
+                    done(ok);
+            });
+        return false;
+    }
     if (!ask_save_path_fn_)
         return false;
     auto chosen = ask_save_path_fn_(suggested_file_name());
     if (!chosen || chosen->empty())
         return false;
-    std::string path = *chosen;
-    if (!fs::path(path).has_extension())
-        path += SPECTRA_EXT;
-    return save_to(path);
+    const bool ok = save_to(with_extension(*chosen));
+    if (done)
+        done(ok);
+    return ok;
 }
 
 bool DocumentSession::save_to(const std::string& path)
@@ -187,6 +240,13 @@ bool DocumentSession::save_to(const std::string& path)
     path_ = path;
     tracker_.mark_saved(snapshot());
     discard_autosave();
+    // The file holds the current view: an older stored one is obsolete.
+    if (!view_dir_.empty())
+    {
+        std::error_code ec;
+        fs::remove(view_state_path(view_dir_, path_), ec);
+    }
+    view_state_saved();
     SPECTRA_LOG_INFO("document", "Saved {}", path);
     if (toasts_)
         toasts_->success("Saved " + name, ui::ToastQueue::folder_detail(path));
@@ -200,6 +260,7 @@ void DocumentSession::adopt_opened(const std::string& path)
     path_ = path;
     tracker_.mark_saved(snapshot());
     discard_autosave();
+    view_state_saved();
 }
 
 void DocumentSession::detect_changes()
@@ -245,7 +306,10 @@ void DocumentSession::set_document_enabled(bool enabled)
 bool DocumentSession::confirm_close_window(std::function<void()> close_again)
 {
     if (!document_enabled_ || close_confirmed_ || !tracker_.is_modified())
+    {
+        flush_view_state();
         return true;
+    }
     prompt_.request(UnsavedChangesPrompt::Reason::Quit,
                     true,
                     [this, close_again = std::move(close_again)]()
@@ -259,6 +323,21 @@ bool DocumentSession::confirm_close_window(std::function<void()> close_again)
 
 bool DocumentSession::resolve_prompt(UnsavedChangesPrompt::Choice choice)
 {
+    if (choice == UnsavedChangesPrompt::Choice::Save && path_.empty() && ask_save_path_async_fn_
+        && prompt_.is_open())
+    {
+        // Save As through a non-blocking dialog: the pending action (close,
+        // quit, open) runs once the file is written; a cancelled dialog or a
+        // failed write keeps everything as it was.
+        auto proceed = prompt_.take_pending();
+        save_as(
+            [proceed = std::move(proceed)](bool saved)
+            {
+                if (saved && proceed)
+                    proceed();
+            });
+        return false;
+    }
     const bool discard = choice == UnsavedChangesPrompt::Choice::DontSave;
     const bool ran     = prompt_.resolve(choice, [this]() { return save(); });
     if (ran && discard)
@@ -324,6 +403,7 @@ void DocumentSession::enable_autosave(const std::string& dir)
 
 void DocumentSession::tick_autosave()
 {
+    tick_view_state();
     if (!document_enabled_ || !autosave_enabled_ || !tracker_.is_modified())
         return;
     autosave_.tick();
@@ -336,6 +416,227 @@ void DocumentSession::discard_autosave()
         return;
     std::error_code ec;
     fs::remove(autosave_.autosave_path(), ec);
+    fs::remove(recovery_info_path(autosave_.autosave_path()), ec);
+}
+
+// ─── View state ──────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// "size mtime" of @p document: a stored view belongs to exactly these bytes.
+std::string document_stamp(const std::string& document)
+{
+    std::error_code ec;
+    const auto      size = fs::file_size(document, ec);
+    if (ec)
+        return {};
+    const auto mtime = fs::last_write_time(document, ec);
+    if (ec)
+        return {};
+    return std::to_string(size) + " "
+           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
+}
+
+}   // namespace
+
+std::string DocumentSession::default_view_state_dir()
+{
+    fs::path dir = user_config_dir();
+    if (dir.empty())
+        dir = fs::path(".") / ".config" / "spectra";
+    return (dir / "view_state").string();
+}
+
+std::string DocumentSession::view_state_path(const std::string& dir, const std::string& document)
+{
+    std::error_code ec;
+    fs::path        abs = fs::weakly_canonical(fs::absolute(document, ec), ec);
+    if (ec || abs.empty())
+        abs = document;
+    const std::string key = abs.generic_string();
+    uint64_t          h   = 1469598103934665603ULL;
+    for (unsigned char ch : key)
+        h = (h ^ ch) * 1099511628211ULL;
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.view", static_cast<unsigned long long>(h));
+    return (fs::path(dir) / name).string();
+}
+
+std::string DocumentSession::load_view_state(const std::string& document) const
+{
+    if (view_dir_.empty() || document.empty())
+        return {};
+    std::ifstream in(view_state_path(view_dir_, document), std::ios::binary);
+    if (!in)
+        return {};
+    std::string stamp;
+    if (!std::getline(in, stamp) || stamp.empty() || stamp != document_stamp(document))
+        return {};
+    std::ostringstream rest;
+    rest << in.rdbuf();
+    return rest.str();
+}
+
+void DocumentSession::view_state_saved()
+{
+    view_tracked_ = static_cast<bool>(view_hash_fn_);
+    if (view_tracked_)
+        view_saved_hash_ = view_last_hash_ = view_hash_fn_();
+}
+
+void DocumentSession::tick_view_state()
+{
+    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty())
+        return;
+    const uint64_t now_hash = view_hash_fn_();
+    const auto     now      = std::chrono::steady_clock::now();
+    if (now_hash != view_last_hash_)
+    {
+        // Still moving (drag, animated zoom, live data): wait until it rests.
+        view_last_hash_  = now_hash;
+        view_changed_at_ = now;
+        return;
+    }
+    if (now_hash != view_saved_hash_ && now - view_changed_at_ >= view_debounce_)
+        flush_view_state();
+}
+
+void DocumentSession::flush_view_state()
+{
+    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty()
+        || !view_capture_fn_)
+        return;
+    const uint64_t now_hash = view_hash_fn_();
+    if (now_hash == view_saved_hash_)
+        return;
+    const std::string stamp = document_stamp(path_);
+    const std::string view  = view_capture_fn_();
+    if (stamp.empty() || view.empty())
+        return;
+    std::error_code ec;
+    fs::create_directories(view_dir_, ec);
+    const std::string file = view_state_path(view_dir_, path_);
+    const std::string tmp  = file + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << stamp << '\n' << view;
+        if (!out)
+        {
+            fs::remove(tmp, ec);
+            return;
+        }
+    }
+    fs::rename(tmp, file, ec);
+    if (ec)
+    {
+        fs::remove(tmp, ec);
+        return;
+    }
+    view_saved_hash_ = view_last_hash_ = now_hash;
+}
+
+// ─── Recovery info sidecar ───────────────────────────────────────────────────
+
+std::string DocumentSession::recovery_info_path(const std::string& autosave_file)
+{
+    return autosave_file + ".info";
+}
+
+bool DocumentSession::write_recovery_info(const std::string&  autosave_file,
+                                          const RecoveryInfo& info)
+{
+    std::ofstream out(recovery_info_path(autosave_file), std::ios::binary | std::ios::trunc);
+    if (!out)
+        return false;
+    // One "key=value" per line; the path is last and may hold anything but a newline.
+    out << "figures=" << info.figures << "\n";
+    out << "path=" << info.original_path << "\n";
+    return out.good();
+}
+
+DocumentSession::RecoveryInfo DocumentSession::read_recovery_info(const std::string& autosave_file)
+{
+    RecoveryInfo  info;
+    std::ifstream in(recovery_info_path(autosave_file), std::ios::binary);
+    std::string   line;
+    while (std::getline(in, line))
+    {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.rfind("figures=", 0) == 0)
+        {
+            size_t n = 0;
+            for (size_t i = 8; i < line.size() && line[i] >= '0' && line[i] <= '9' && i < 16; ++i)
+                n = n * 10 + static_cast<size_t>(line[i] - '0');
+            info.figures = n;
+        }
+        else if (line.rfind("path=", 0) == 0)
+        {
+            info.original_path = line.substr(5);
+        }
+    }
+    std::error_code ec;
+    const auto      mtime = fs::last_write_time(autosave_file, ec);
+    if (!ec)
+    {
+        // file_time -> system_clock without C++20 clock_cast (not everywhere yet).
+        const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            mtime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+        info.saved_unix = static_cast<int64_t>(std::chrono::system_clock::to_time_t(sys));
+    }
+    return info;
+}
+
+std::string DocumentSession::recovery_question() const
+{
+    return recovery_question(recovery_infos_);
+}
+
+std::string DocumentSession::recovery_question(const std::vector<RecoveryInfo>& infos)
+{
+    auto clock_time = [](int64_t unix_s) -> std::string
+    {
+        if (unix_s <= 0)
+            return {};
+        const std::time_t t = static_cast<std::time_t>(unix_s);
+        std::tm           tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%02d:%02d", tm.tm_hour, tm.tm_min);
+        return buf;
+    };
+    if (infos.empty())
+        return "Restore unsaved changes?";
+    int64_t latest = 0;
+    for (const auto& i : infos)
+        latest = std::max(latest, i.saved_unix);
+    const std::string when = clock_time(latest);
+
+    if (infos.size() > 1)
+    {
+        std::string q =
+            "Restore unsaved changes to " + std::to_string(infos.size()) + " workspaces";
+        if (!when.empty())
+            q += " (last autosaved " + when + ")";
+        return q + "?";
+    }
+    const RecoveryInfo& i = infos.front();
+    std::string         q = "Restore unsaved changes to ";
+    q += i.original_path.empty() ? std::string("an untitled workspace")
+                                 : fs::path(i.original_path).filename().string();
+    std::string detail;
+    if (i.figures > 0)
+        detail = std::to_string(i.figures) + (i.figures == 1 ? " figure" : " figures");
+    if (!when.empty())
+        detail += (detail.empty() ? "" : ", ") + ("autosaved " + when);
+    if (!detail.empty())
+        q += " (" + detail + ")";
+    return q + "?";
 }
 
 int64_t DocumentSession::autosave_pid(const std::string& file_name)
@@ -430,31 +731,55 @@ bool DocumentSession::check_recovery()
                                     + "x" + std::to_string(n++) + SPECTRA_EXT);
         std::error_code ec;
         fs::rename(file, claimed, ec);
-        if (!ec)
-            recovery_files_.push_back(claimed.string());
+        if (ec)
+            continue;
+        std::error_code info_ec;
+        fs::rename(recovery_info_path(file), recovery_info_path(claimed.string()), info_ec);
+        recovery_files_.push_back(claimed.string());
+        recovery_infos_.push_back(read_recovery_info(claimed.string()));
     }
     return recovery_pending();
 }
 
 size_t DocumentSession::restore_recovery()
 {
-    size_t restored = 0;
-    for (const auto& file : recovery_files_)
+    size_t      restored = 0;
+    std::string original;   // the file a single recovered workspace belongs to
+    // Only an empty, unsaved window becomes that file again; restored into a
+    // window that already shows something it stays "unsaved work" (saving
+    // must not overwrite the original with a mix).
+    const bool into_empty = path_.empty() && (!snapshot_fn_ || snapshot_fn_().figures.empty());
+    for (size_t i = 0; i < recovery_files_.size(); ++i)
     {
+        const std::string& file = recovery_files_[i];
         if (open_fn_ && open_fn_(file))
+        {
             ++restored;
+            if (into_empty && recovery_files_.size() == 1 && i < recovery_infos_.size())
+                original = recovery_infos_[i].original_path;
+        }
         else
+        {
             toast_error("Could not restore autosave", file);
+        }
         // Opened or unreadable: either way it must not be offered again.
         std::error_code ec;
         fs::remove(file, ec);
+        fs::remove(recovery_info_path(file), ec);
     }
     recovery_files_.clear();
+    recovery_infos_.clear();
     if (restored > 0)
     {
+        // The recovered work is unsaved changes to the file it came from:
+        // the title names that file and Save writes back to it.
+        if (into_empty)
+            path_ = original;
         mark_modified();
         if (toasts_)
-            toasts_->success("Restored unsaved work",
+            toasts_->success(original.empty() ? std::string("Restored unsaved work")
+                                              : "Restored unsaved changes to "
+                                                    + fs::path(original).filename().string(),
                              "Recovered from the last session. Save to keep it.");
     }
     return restored;
@@ -466,8 +791,10 @@ void DocumentSession::discard_recovery()
     {
         std::error_code ec;
         fs::remove(file, ec);
+        fs::remove(recovery_info_path(file), ec);
     }
     recovery_files_.clear();
+    recovery_infos_.clear();
 }
 
 }   // namespace spectra

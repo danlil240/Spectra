@@ -1001,6 +1001,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("New Figure", "figure.new"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
+    file.add(command("Open Layout...", "file.open_layout"));
     {
         MenuAction recent;
         recent.label   = RECENT_LAYOUTS_MENU;   // filled by sync_recent_layouts_menu()
@@ -1017,12 +1018,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         exp.label   = EXPORT_MENU;
         exp.icon    = static_cast<uint16_t>(Icon::Export);
         exp.cascade = true;
+        // Export Figure... is the dialog with size / DPI / theme / style and a
+        // preview; the format items open it with that format selected, and
+        // Export Again repeats the last export of this figure.
+        exp.submenu.push_back(figure_command("Export Figure...", "file.export_dialog"));
+        exp.submenu.push_back(figure_command("Export Again", "file.export_again"));
+        exp.submenu.push_back({.separator = true});
         exp.submenu.push_back(figure_command("PNG Image...", "file.export_png"));
         exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
         exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
         exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
         exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(command("Layout (bindings only)...", "file.save_layout"));
+        exp.submenu.push_back(command("Shareable Layout (no data)...", "file.save_layout"));
         file.add(std::move(exp));
     }
     file.add(figure_command("Copy as Image", "file.copy_to_clipboard"));
@@ -1253,7 +1260,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     }
 
     auto& tools = bar.menu("Tools");
-    tools.add(command("Screenshot (PNG)", "file.export_png"));
+    tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in

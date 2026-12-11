@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdio>
 #include <gtest/gtest.h>
 #include <spectra/easy.hpp>
 #include <vector>
@@ -382,9 +383,18 @@ TEST_F(EasyAPITest, SavePdfSetsPath)
 {
     std::vector<float> x = {0, 1}, y = {0, 1};
     spectra::plot(x, y);
+    std::remove("/tmp/test_easy_api.pdf");
     EXPECT_TRUE(spectra::save_pdf("/tmp/test_easy_api.pdf"));
-    EXPECT_EQ(spectra::detail::easy_state().ensure_figure().export_req_.pdf_path,
-              "/tmp/test_easy_api.pdf");
+    // The easy API writes the file before returning (not only when show()
+    // ends), so the request is already served.
+    EXPECT_TRUE(spectra::detail::easy_state().ensure_figure().export_req_.pdf_path.empty());
+    std::FILE* f = std::fopen("/tmp/test_easy_api.pdf", "rb");
+    ASSERT_NE(f, nullptr);
+    char head[5] = {};
+    EXPECT_EQ(std::fread(head, 1, 4, f), 4u);
+    std::fclose(f);
+    EXPECT_STREQ(head, "%PDF");
+    std::remove("/tmp/test_easy_api.pdf");
 }
 
 // ─── On Update ──────────────────────────────────────────────────────────────
@@ -592,4 +602,26 @@ TEST_F(EasyAPITest, IfplotCreatesParamKnobs)
                                  {{"scale", 1.0, 0.0, 2.0}});
     EXPECT_GT(line.point_count(), 2u);
     EXPECT_EQ(spectra::detail::easy_state().interactive_fplots_.size(), 1u);
+}
+
+// Double data and matplotlib names work without conversions at the call site.
+TEST_F(EasyAPITest, DoubleDataAndMatplotlibNames)
+{
+    const std::vector<double> values  = {1.0, 2.0, 2.5, 3.0, 9.0};
+    const std::vector<double> pos     = {0.0, 1.0, 2.0};
+    const std::vector<double> heights = {3.0, 1.0, 2.0};
+    const std::vector<float>  valuesf = {1.0f, 2.0f, 2.5f};
+
+    spectra::histogram(values, 4);
+    spectra::hist(values, 4);
+    spectra::hist(valuesf);
+    spectra::hist({1.0f, 2.0f, 3.0f}, 2);
+    spectra::bar(pos, heights);
+    spectra::bar(std::vector<std::string>{"a", "b", "c"}, heights);
+    spectra::boxplot();
+    spectra::violinplot();
+
+    auto* ax = spectra::gca();
+    ASSERT_NE(ax, nullptr);
+    EXPECT_EQ(ax->series().size(), 8u);
 }

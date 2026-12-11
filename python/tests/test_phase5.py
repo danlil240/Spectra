@@ -525,12 +525,42 @@ class TestSessionAnimatorRegistration:
         from spectra._session import Session
         assert hasattr(Session, "_unregister_animator")
 
-    def test_session_handles_anim_tick(self):
-        """Verify _handle_event dispatches ANIM_TICK."""
+    def test_session_ticks_animators(self):
+        """Frames are timed by the client: show() / ipc_sleep() run the due ticks."""
         from spectra._session import Session
-        import inspect
-        source = inspect.getsource(Session._handle_event)
-        assert "ANIM_TICK" in source
+        from spectra._animation import BackendAnimator
+        import time
+
+        class _Sess:
+            _animators = []
+            requests = []
+
+            def _request(self, msg_type, payload=b""):
+                self.requests.append(msg_type)
+
+            _register_animator = Session._register_animator
+            _unregister_animator = Session._unregister_animator
+            _tick_animators = Session._tick_animators
+            _animator_wait = Session._animator_wait
+
+        sess = _Sess()
+        anim = BackendAnimator(sess, 7, fps=200.0)
+        ticks = []
+        anim.on_tick = lambda t, dt, frame: ticks.append((t, dt, frame))
+        anim.start()
+        assert anim.is_running and sess._animators == [anim]
+        deadline = time.monotonic() + 2.0
+        while len(ticks) < 3 and time.monotonic() < deadline:
+            sess._tick_animators()
+            time.sleep(sess._animator_wait(0.05))
+        assert len(ticks) >= 3
+        assert ticks[0][2] == 0 and ticks[1][2] > ticks[0][2]
+        assert all(dt > 0 for _, dt, _ in ticks)
+        anim.stop()
+        assert not anim.is_running and sess._animators == []
+        n = len(ticks)
+        sess._tick_animators()
+        assert len(ticks) == n
 
     def test_session_handles_blob_release(self):
         """Verify _handle_event dispatches BLOB_RELEASE."""

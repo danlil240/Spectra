@@ -1,4 +1,8 @@
 #include <gtest/gtest.h>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
@@ -184,4 +188,33 @@ TEST(WelcomeRecent, CapsEachListAndSkipsDuplicates)
 TEST(WelcomeRecent, EmptyListsGiveNoItems)
 {
     EXPECT_TRUE(build_welcome_recent({}, {}).empty());
+}
+
+// QA 2026-12: every .spectra in Recent was called "Layout", saved documents too.
+TEST(WelcomeRecent, SpectraFilesAreLabelledByContent)
+{
+    namespace fs       = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "spectra_recent_kind_test";
+    fs::create_directories(dir);
+    const std::string doc    = (dir / "doc.spectra").string();
+    const std::string layout = (dir / "dash.spectra").string();
+    const std::string json   = (dir / "old.spectra").string();
+    std::ofstream(doc, std::ios::binary) << "SPWS" << std::string(32, '\0');
+    std::ofstream(layout) << "{\n  \"version\": 4,\n  \"layout_only\": true,\n";
+    std::ofstream(json) << "{\n  \"version\": 4,\n  \"theme_name\": \"dark\"\n}";
+
+    EXPECT_EQ(spectra::spectra_file_kind_label(doc, "Layout"), "Workspace");
+    EXPECT_EQ(spectra::spectra_file_kind_label(layout, "x"), "Layout");
+    EXPECT_EQ(spectra::spectra_file_kind_label(json, "Layout"), "Workspace");
+    EXPECT_EQ(spectra::spectra_file_kind_label((dir / "gone.spectra").string(), "Layout"),
+              "Layout");
+
+    const std::vector<std::string> files{doc};
+    const std::vector<std::string> layouts{layout, json};
+    const auto                     items = spectra::build_welcome_recent(files, layouts);
+    ASSERT_EQ(items.size(), 3u);
+    EXPECT_EQ(items[0].kind, "Workspace");
+    EXPECT_EQ(items[1].kind, "Layout");
+    EXPECT_EQ(items[2].kind, "Workspace");
+    fs::remove_all(dir);
 }

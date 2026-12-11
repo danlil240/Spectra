@@ -186,6 +186,13 @@ struct WorkspaceData
     // absent in workspaces (layout_only = false, layout_version = 0).
     bool     layout_only    = false;
     uint32_t layout_version = 0;
+    // Layouts: folders the bound CSV files were in when the layout was saved,
+    // absolute and relative to the layout file (same order, optional keys
+    // "data_dirs" / "data_dirs_rel").  CSV bindings store file names only;
+    // these let a layout saved away from its data find it again, on this
+    // machine (absolute) or in a moved / shared project folder (relative).
+    std::vector<std::string> data_dirs;
+    std::vector<std::string> data_dirs_rel;
 
     // Undo history metadata (not the actual actions — just count for UI display)
     size_t undo_count = 0;
@@ -281,6 +288,18 @@ class Workspace
                                  bool                        inspector_visible,
                                  float                       inspector_width,
                                  bool                        nav_rail_expanded);
+
+    // Records @p abs_dirs (deduplicated) as the layout's data folders, with
+    // their paths relative to the folder of @p layout_path.
+    static void set_layout_data_dirs(WorkspaceData&                  data,
+                                     const std::vector<std::string>& abs_dirs,
+                                     const std::string&              layout_path);
+    // Where to look for a layout's CSV files, in order: next to the layout,
+    // its relative data folders, its absolute ones, then @p extra_dirs
+    // (working directory, recent data folders).  No duplicates, no empties.
+    static std::vector<std::string> layout_search_dirs(const WorkspaceData&            data,
+                                                       const std::string&              layout_path,
+                                                       const std::vector<std::string>& extra_dirs);
 
     // Turn captured workspace state into a shareable layout: sets layout_only,
     // and drops what belongs to this session or user rather than to the

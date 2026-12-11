@@ -214,6 +214,8 @@ class Series:
         "_has_data",
         "_draw_style",
         "_dense_mode",
+        "_xdata",
+        "_ydata",
     )
 
     def __init__(
@@ -237,6 +239,10 @@ class Series:
         # Line draw style / dense mode (spectra::DrawStyle / DenseLineMode).
         self._draw_style = 0
         self._dense_mode = 0
+        # The x / y last given to set_data() (references, not copies), for
+        # get_xdata() / set_ydata(); None once append() made them stale.
+        self._xdata = None
+        self._ydata = None
 
     @property
     def index(self) -> int:
@@ -269,6 +275,7 @@ class Series:
         sent as offsets from a double-precision origin, which the backend
         keeps with the series.
         """
+        self._xdata, self._ydata = x, y
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:
             x, y = xa, ya  # vectorised origin / shift / interleave below
@@ -281,6 +288,58 @@ class Series:
             self._send_origin(origin)
         self._origin = origin
         self._has_data = len(x) > 0
+
+    # matplotlib Line2D names: update one coordinate and keep the other.
+
+    def get_xdata(self):
+        """The x values last given to :meth:`set_data` (matplotlib ``Line2D.get_xdata``)."""
+        self._need_cached_data("get_xdata")
+        return self._xdata
+
+    def get_ydata(self):
+        """The y values last given to :meth:`set_data` (matplotlib ``Line2D.get_ydata``)."""
+        self._need_cached_data("get_ydata")
+        return self._ydata
+
+    def get_data(self):
+        """``(x, y)`` as last given to :meth:`set_data`."""
+        self._need_cached_data("get_data")
+        return self._xdata, self._ydata
+
+    def set_xdata(self, x) -> None:
+        """Replace the x values, keeping y (matplotlib ``Line2D.set_xdata``).
+
+        When the new x has another length than the current y the data is sent
+        with the following :meth:`set_ydata` call, as matplotlib does at the
+        next draw.
+        """
+        self._need_cached_data("set_xdata")
+        self._xdata = x
+        self._send_cached_if_consistent()
+
+    def set_ydata(self, y) -> None:
+        """Replace the y values, keeping x (matplotlib ``Line2D.set_ydata``)."""
+        self._need_cached_data("set_ydata")
+        self._ydata = y
+        self._send_cached_if_consistent()
+
+    def _need_cached_data(self, what: str) -> None:
+        if self._type in STATS_SERIES_TYPES or self._type.endswith("3d"):
+            raise TypeError(f"{what}() needs a 2D line or scatter series, not {self._type!r}")
+        if self._xdata is None or self._ydata is None:
+            raise RuntimeError(
+                f"{what}(): the x/y values of this series are not known in Python "
+                "(it was streamed with append()); call set_data(x, y) instead"
+            )
+
+    def _send_cached_if_consistent(self) -> None:
+        x, y = self._xdata, self._ydata
+        try:
+            same = len(x) == len(y)
+        except TypeError:
+            same = True  # generators etc.: let set_data() report problems
+        if same:
+            self.set_data(x, y)
 
     def _send_origin(self, origin) -> None:
         payload = codec.encode_req_update_property(
@@ -381,6 +440,7 @@ class Series:
         if self._type in STATS_SERIES_TYPES:
             raise TypeError(f"append() is not supported for {self._type!r} series; "
                             "create the series again with the full data")
+        self._xdata = self._ydata = None  # the cached set_data() values are stale now
         xa, ya = _as_float64(x), _as_float64(y)
         if xa is not None and ya is not None:
             x, y = xa, ya

@@ -13,6 +13,12 @@ using namespace spectra::ui::shell;
 
 namespace
 {
+
+// Menu text for a stored binding: "Ctrl+S" here, "Cmd+S" on macOS.
+[[maybe_unused]] std::string shown(const char* binding)
+{
+    return spectra::Shortcut::from_string(binding).display_string();
+}
 std::unique_ptr<Panel> make_panel(const std::string& id,
                                   const std::string& title,
                                   bool               default_visible = false)
@@ -386,13 +392,14 @@ TEST(ShellMenuBar, MenuShortcutTextPrefersLiveBinding)
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_curve_editor"),
               "Shift+T");
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_topics"),
-              "Ctrl+Shift+T");
-    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "app.command_palette"), "Ctrl+K");
+              shown("Ctrl+Shift+T"));
+    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "app.command_palette"),
+              shown("Ctrl+K"));
     // Several bindings: the registered one is canonical; otherwise the pick is stable.
     registry.register_command("figure.new", "New Figure", []() {}, "Ctrl+T", "Figure");
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+T"), "figure.new");   // + default Ctrl+N
-    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "figure.new"), "Ctrl+T");
-    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.new"), "Ctrl+N");
+    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "figure.new"), shown("Ctrl+T"));
+    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.new"), shown("Ctrl+N"));
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.close"), "Q");
 
     shortcuts.unbind_command("panel.toggle_timeline");
@@ -400,7 +407,7 @@ TEST(ShellMenuBar, MenuShortcutTextPrefersLiveBinding)
         spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_timeline").empty());
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+Alt+L"), "panel.toggle_timeline");
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "panel.toggle_timeline"),
-              "Ctrl+Alt+L");
+              shown("Ctrl+Alt+L"));
 }
 #else
     #include <gtest/gtest.h>

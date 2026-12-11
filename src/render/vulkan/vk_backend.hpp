@@ -135,6 +135,8 @@ class VulkanBackend : public Backend
     {
         return pending_capture_.buffer != nullptr || pending_capture_.fit_surface;
     }
+    // True while a request_surface_capture() (window screenshot) waits for its frame.
+    bool has_pending_surface_capture() const { return pending_capture_.fit_surface; }
 
     uint32_t swapchain_width() const override;
     uint32_t swapchain_height() const override;

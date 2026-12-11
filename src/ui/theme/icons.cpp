@@ -45,20 +45,27 @@ IconFont& IconFont::instance()
 
 bool IconFont::initialize()
 {
-    if (initialized_)
-        return true;
+    if (!initialized_)
+        build_icon_map();
+    initialized_ = true;
+    // Called once per ImGui context (each window, each App in one process):
+    // always rebind, the previous context's fonts may be gone.
+    bind_fonts();
+    return true;
+}
 
-    build_icon_map();
-
+void IconFont::bind_fonts() const
+{
     // The icon font glyphs are merged into every ImGui font by load_fonts()
     // in imgui_integration.cpp. We just grab the current font (which has icons).
-    font_16_ = ImGui::GetFont();
-    font_20_ = ImGui::GetFont();
-    font_24_ = ImGui::GetFont();
-    font_32_ = ImGui::GetFont();
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    bound_atlas_       = atlas;
+    font_16_           = ImGui::GetFont();
+    font_20_           = font_16_;
+    font_24_           = font_16_;
+    font_32_           = font_16_;
 
     // Try to find size-specific fonts from the atlas
-    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     if (atlas)
     {
         for (ImFont* font : atlas->Fonts)
@@ -85,15 +92,16 @@ bool IconFont::initialize()
             font_32_ = largest;
         }
     }
-
-    initialized_ = true;
-    return true;
 }
 
 ImFont* IconFont::get_font(float size) const
 {
     if (!initialized_)
         return nullptr;
+    // The fonts belong to one ImGui context's atlas; a window with its own
+    // context must not be handed another context's (possibly freed) fonts.
+    if (ImGui::GetCurrentContext() && ImGui::GetIO().Fonts != bound_atlas_)
+        bind_fonts();
 
     if (size <= 16.0f)
         return font_16_;

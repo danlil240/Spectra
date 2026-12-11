@@ -81,9 +81,16 @@ bool GestureRecognizer::on_click(double x, double y)
 
     bool is_double = (elapsed < double_click_time_ms_) && (dist < double_click_dist_);
 
-    last_click_time_ = now;
-    last_click_x_    = x;
-    last_click_y_    = y;
+    if (is_double)
+    {
+        last_click_time_ = Clock::time_point{};
+    }
+    else
+    {
+        last_click_time_ = now;
+        last_click_x_    = x;
+        last_click_y_    = y;
+    }
 
     return is_double;
 }

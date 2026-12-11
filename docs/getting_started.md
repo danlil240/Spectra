@@ -4,7 +4,7 @@ Spectra is a GPU-accelerated plotting library for C++20, built on Vulkan 1.2+.
 
 ## Prerequisites
 
-- **C++20 compiler**: GCC 12+, Clang 15+, or MSVC 2022+
+- **C++20 compiler**: GCC 13+, Clang 17+, or MSVC 2022+
 - **CMake**: 3.20+
 - **Vulkan development files**: `libvulkan-dev` on Linux, LunarG Vulkan SDK on Windows, or `vulkan-headers` + `vulkan-loader` on macOS
 - **glslangValidator**: `glslang-tools` on Linux or `glslang` on macOS
@@ -31,8 +31,8 @@ If you are building a headless configuration, you can omit `libglfw3-dev` and co
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/spectra.git
-cd spectra
+git clone https://github.com/danlil240/Spectra.git
+cd Spectra
 
 # Configure and build
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -231,7 +231,7 @@ Spectra supports dynamic window resizing. When you resize a window:
 // Create a resizable window
 spectra::App app;
 auto& fig = app.figure();
-auto& ax = fig.subplot(1, 1, 0);
+auto& ax = fig.subplot(1, 1, 1);   // subplot positions are 1-based
 
 // ... add your data ...
 
@@ -319,50 +319,127 @@ zooming), `sp.use_inline(width=..., height=..., theme=...)` switches back; the
 `SPECTRA_DISPLAY=inline|window` environment variable sets the mode before the first plot.
 `spectra.notebook` provides an interactive canvas widget instead of static images.
 
-### Streaming Data
+### When windows open, saving files, headless use
+
+- **`spectra.pyplot`** follows matplotlib: plot calls only build the figure. A window opens on
+  `plt.show()`, `plt.draw()`, `plt.pause()` or after `plt.ion()`. A script that only calls
+  `plt.savefig()` opens no window. `plt.show(block=False)` returns at once.
+- **Easy API** (`sp.plot`, `sp.scatter`, ...): the window opens with the first plot call, so a
+  REPL session is live without `show()`; `sp.show()` at the end of a script waits until the
+  windows are closed.
+- **Sessions** (`sp.Session()`, `session.figure()`): nothing opens until `fig.show()`.
+- **Headless** (CI, servers, the matplotlib "Agg" case): set `SPECTRA_DISPLAY=inline` (or call
+  `sp.use_inline()`). No window is opened by any API and `show()` returns at once; `savefig`
+  renders offscreen. Without a display and without this setting, `show()` raises an error that
+  says so.
+- **Files**: `savefig("plot.png" | ".svg" | ".pdf")` renders offscreen and returns once the file
+  is written. Files use the light theme unless you pass `theme=` (`"dark"`, a theme name, or `""`
+  for the theme saved in the Spectra settings) or applied a plot style to the figure.
+- A series with a `label=` shows the legend; no `legend()` call is needed.
+- `savefig` also takes a binary file object (`io.BytesIO()`), and string x values
+  (`plt.plot(["mon", "tue"], [1, 3])`) become category ticks.
+- pandas: `pd.options.plotting.backend = "spectra"` makes `df.plot(...)` draw with Spectra
+  (kinds line, scatter, bar, barh, hist, box, area).
 
 ```python
-import spectra as sp
-import math
+import spectra.pyplot as plt
 
-fig = sp.figure("Live Stream")
+fig, ax = plt.subplots()
+ax.plot([0, 1, 2, 3], [0, 1, 4, 9], label="x²")
+ax.set_xlabel("x")
+fig.savefig("quadratic.png")              # no window is opened
+```
+
+The matplotlib names are the canonical ones in every language (`hist`, `boxplot`, `violinplot`,
+`savefig`, `errorbar`, `fill_between`, `step`); the older spellings (`histogram`, `box_plot`,
+`violin` / `violin_plot`, `save_png`) remain as aliases. A `spectra.Axes` from a session has the
+same plot calls as the Easy API: `ax.plot(x, y, "r--")`, `ax.step`, `ax.errorbar`,
+`ax.fill_between`, `ax.hline` / `ax.vline`, `ax.boxplot`, `ax.hist`.
+
+In C++ the Easy API (`spectra::plot(...)`, `spectra::show()`) opens windows in `show()`.
+`spectra::use_headless()` or `SPECTRA_HEADLESS=1` runs it without windows, and
+`spectra::savefig("plot.png")` renders the current figure offscreen at once.
+
+### Live Plots
+
+The shortest way is `sp.live`: the callback runs on a background thread at `fps`, and a
+number it returns is appended to a line at time `t` (the x axis follows the last 10 s).
+
+```python
+import math
+import spectra as sp
+
+sp.live(lambda t: math.sin(t), fps=30, title="Sine wave", label="sin(t)")
+sp.show()          # keeps the script, and so the updates, running
+```
+
+The callback may also take `(t, dt)` or `(t, dt, ax)`, return an `(x, y)` pair, or update
+series itself with `set_data` / `append`. `sp.stop_live()` stops all live plots. If the
+callback raises, the error is printed once and that live plot stops.
+
+A matplotlib-style update loop works as well (`spectra.pyplot`):
+
+```python
+import math
+import spectra.pyplot as plt
+
+plt.ion()                                   # plot calls open / update the window at once
+x = [i * 0.1 for i in range(100)]
+(line,) = plt.plot(x, [math.sin(v) for v in x])
+for frame in range(200):
+    line.set_ydata([math.sin(v + 0.1 * frame) for v in x])
+    plt.pause(1 / 30)                       # waits and handles window events
+```
+
+With your own `Session`, pace the loop with `FramePacer` (it keeps reading backend events
+while it waits, so `fig.is_visible` turns false when the window is closed):
+
+```python
+import math
+import spectra as sp
+
+session = sp.Session()
+fig = session.figure("Live Stream")
 ax = fig.subplot(1, 1, 1)
-line = ax.line([], [], label="sin(t)")
+x = [i * 0.1 for i in range(100)]
+line = ax.line(x, [0.0] * len(x), label="sin(x + t)")
+ax.set_ylim(-1.2, 1.2)
 fig.show()
 
 pacer = sp.FramePacer(fps=30)
 t = 0.0
 while fig.is_visible:
-    t += 0.033
-    x = [i * 0.1 for i in range(100)]
-    y = [math.sin(xi + t) for xi in x]
-    line.set_data(x, y)
-    pacer.pace(sp._default_session)
+    t += pacer.pace(session)                # returns the time since the last call
+    line.set_data(x, [math.sin(xi + t) for xi in x])
+session.close()
 ```
 
-### Backend-Driven Animation
+`pacer.pace()` without an argument uses the session of the easy API (`sp.plot` ...).
+
+### Fixed-Rate Callbacks
+
+`BackendAnimator` calls `on_tick(t, dt, frame_num)` at a fixed rate while `session.show()`
+waits. The callback runs on the thread that called `show()`.
 
 ```python
-import spectra as sp
-from spectra import BackendAnimator
 import math
+import spectra as sp
 
 session = sp.Session()
 fig = session.figure("Animated")
 ax = fig.subplot(1, 1, 1)
-line = ax.line([], [])
-
 x = [i * 0.1 for i in range(100)]
+line = ax.line(x, [0.0] * len(x))
+ax.set_ylim(-1.2, 1.2)
 
 def on_tick(t, dt, frame_num):
-    y = [math.sin(xi + t) for xi in x]
-    line.set_data(x, y)
+    line.set_data(x, [math.sin(xi + t) for xi in x])
 
-animator = BackendAnimator(session, fig.id, fps=60)
+animator = sp.BackendAnimator(session, fig.id, fps=60)
 animator.on_tick = on_tick
 animator.start()
 fig.show()
-session.show()
+session.show()      # ticks run here until the window is closed
 animator.stop()
 session.close()
 ```
@@ -381,14 +458,12 @@ with ax.batch() as b:
 ### Session Persistence
 
 ```python
-from spectra._persistence import save_session, restore_session
-
 # Save current session
-save_session(session, "my_session.json")
+sp.save_session(session, "my_session.json")
 
 # Later: restore session structure (data must be re-populated)
 new_session = sp.Session()
-figure_ids = restore_session(new_session, "my_session.json")
+figure_ids = sp.restore_session(new_session, "my_session.json")
 ```
 
 ## Architecture Overview

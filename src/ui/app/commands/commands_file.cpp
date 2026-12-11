@@ -27,6 +27,7 @@
     #include "ui/overlay/toast_queue.hpp"
     #include "io/logs/log_reader_registry.hpp"
 
+    #include "ui/app/launch_files.hpp"
     #include "ui/app/window_png_export.hpp"
     #include "ui/dialogs/file_dialog.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -306,6 +307,14 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         if (ui_ctx.plugin_file_open && ui_ctx.plugin_file_open(path))
             return true;
         std::error_code ec;
+        // A ROS 2 .db3 bag (folder or file) without the ROS 2 plugin: say
+        // which tool opens it.
+        if (is_ros2_sqlite_bag(path))
+        {
+            toasts.error("Cannot open " + file_name_of(path),
+                         std::string("It is a ROS 2 bag (.db3). ") + ROS2_BAG_HINT);
+            return false;
+        }
         if (std::filesystem::is_directory(path, ec))
         {
             toasts.error("Cannot open " + file_name_of(path),

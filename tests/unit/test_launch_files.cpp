@@ -268,6 +268,33 @@ TEST(LaunchFiles, BadPathsAreReportedButDoNotStopTheOthers)
     EXPECT_EQ(twice.open[1], docx);
 }
 
+// QA S1-20: a ROS 2 .db3 bag folder on the command line failed with a
+// generic "unsupported" line; nothing said which tool opens it.
+TEST(LaunchFiles, Ros2SqliteBagsGetAHint)
+{
+    LaunchTempDir     dir;
+    const std::string bag = (dir.root / "imu_snippet").string();
+    std::filesystem::create_directories(bag);
+    std::ofstream(std::filesystem::path(bag) / "imu_snippet_0.db3") << "x";
+    const std::string with_metadata = (dir.root / "meta_only").string();
+    std::filesystem::create_directories(with_metadata);
+    std::ofstream(std::filesystem::path(with_metadata) / "metadata.yaml") << "x";
+    const std::string plain = (dir.root / "plain").string();
+    std::filesystem::create_directories(plain);
+
+    EXPECT_TRUE(is_ros2_sqlite_bag(bag));
+    EXPECT_TRUE(is_ros2_sqlite_bag(with_metadata));
+    EXPECT_TRUE(is_ros2_sqlite_bag((std::filesystem::path(bag) / "imu_snippet_0.db3").string()));
+    EXPECT_FALSE(is_ros2_sqlite_bag(plain));
+    EXPECT_FALSE(is_ros2_sqlite_bag(dir.file("data.csv")));
+    EXPECT_FALSE(is_ros2_sqlite_bag((dir.root / "missing").string()));
+
+    const auto r = route_launch_files({bag, plain}, native_file_types({}));
+    ASSERT_EQ(r.warnings.size(), 2u);
+    EXPECT_NE(r.warnings[0].find("spectra-ros"), std::string::npos) << r.warnings[0];
+    EXPECT_EQ(r.warnings[1].find("spectra-ros"), std::string::npos) << r.warnings[1];
+}
+
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)
 {
     Figure fig(FigureConfig{800, 600});

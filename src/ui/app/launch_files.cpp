@@ -77,6 +77,23 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
            != types.extensions.end();
 }
 
+bool is_ros2_sqlite_bag(const std::string& path)
+{
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec))
+        return open_file_extension(path) == "db3";
+    if (!std::filesystem::is_directory(path, ec))
+        return false;
+    if (std::filesystem::is_regular_file(std::filesystem::path(path) / "metadata.yaml", ec))
+        return true;
+    for (const auto& entry : std::filesystem::directory_iterator(path, ec))
+    {
+        if (entry.is_regular_file(ec) && open_file_extension(entry.path().string()) == "db3")
+            return true;
+    }
+    return false;
+}
+
 LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
                                      const NativeFileTypes&          types)
 {
@@ -97,10 +114,10 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
         if (!std::filesystem::exists(f, ec))
             out.warnings.push_back("file not found: " + f);
         else if (!accept_launch_path(f, types))
-            out.warnings.push_back("unsupported file type: " + f
-                                   + " (CSV, TSV, ULog, MCAP, .spectra layout"
-                                   + (types.any_loadable ? " or a type a plugin opens" : "")
-                                   + " expected)");
+            out.warnings.push_back(
+                "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
+                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)"
+                + (is_ros2_sqlite_bag(f) ? std::string(". ") + ROS2_BAG_HINT : std::string()));
         out.open.push_back(f);
     }
     return out;

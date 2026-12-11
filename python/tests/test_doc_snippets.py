@@ -3,7 +3,7 @@
 Always: every snippet compiles, uses only public names, and every
 ``sp.<name>`` / ``plt.<name>`` it mentions exists.  With a backend binary
 (``SPECTRA_BACKEND_PATH`` or ``build/spectra-backend``) the snippets are also
-run, headless (``SPECTRA_DISPLAY=inline``), each in its own process.
+run, headless (``SPECTRA_DISPLAY=inline``, no ``DISPLAY``), each in its own process.
 """
 
 import os
@@ -129,6 +129,11 @@ def test_snippet_runs_headless(code, tmp_path):
     script.write_text(preamble + code, encoding="utf-8")
     env = dict(os.environ)
     env["SPECTRA_DISPLAY"] = "inline"
+    # No display at all: a snippet that shows a Session figure and loops
+    # "while fig.is_visible" would otherwise open a real window (CI runs under
+    # xvfb) and never end.  Without one the window is reported closed at once.
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
     env["SPECTRA_BACKEND_PATH"] = backend
     env["SPECTRA_SOCKET"] = str(tmp_path / "doc.sock")
     env["PYTHONPATH"] = os.pathsep.join(

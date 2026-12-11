@@ -229,13 +229,15 @@ TEST_F(SettingsPanelImGui, LargeScreenAutoSizesWithoutScrolling)
     ASSERT_NE(body, nullptr);
     EXPECT_GT(body->ScrollMax.y, 0.5f);
 
-    // A short tab auto-sizes below the cap without scrolling.
+    // A short tab keeps the dialog's height (it used to jump between tabs,
+    // QA 2026-12) and does not scroll.
+    const float tall_h = win->Size.y;
     panel_.select_tab(2);
     pump(2560.0f, 1600.0f);
     expect_fits(2560.0f, 1600.0f);
     win = settings_window();
     ASSERT_NE(win, nullptr);
-    EXPECT_LT(win->Size.y, k_settings_max_height);
+    EXPECT_NEAR(win->Size.y, tall_h, 1.0f);
     body = body_window(win);
     ASSERT_NE(body, nullptr);
     EXPECT_LE(body->ScrollMax.y, 0.5f) << "UI Defaults body should fit on a large screen";

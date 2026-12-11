@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <unordered_map>
@@ -112,6 +113,18 @@ class FigureViewModel
     std::unordered_map<Axes*, InitialLimits>&       home_limits_mut() { return home_limits_; }
     void set_home_limit(Axes* ax, const InitialLimits& lim);
 
+    // Initial 3D cameras for Home: the camera each 3D axes started with.
+    // Home turns the view back to its azimuth / elevation / projection (the
+    // framing is fitted to the data); an axes without one gets the default
+    // start orientation (see restore_home_camera).
+    void          set_home_camera(const Axes3D* ax, const Camera& camera);
+    const Camera* home_camera(const Axes3D* ax) const;
+
+    // Turn @p ax back to its Home orientation and projection (stored camera,
+    // else the default 45 / 30 degree start view).  Target and distance stay
+    // as they are (Home fits them to the data first).
+    void restore_home_camera(Axes3D& ax) const;
+
     // Zoom cache
     float  cached_data_min() const { return cached_data_min_; }
     float  cached_data_max() const { return cached_data_max_; }
@@ -152,7 +165,8 @@ class FigureViewModel
     std::vector<AxesSnapshot> axes_snapshots_;
 
     // Home limits
-    std::unordered_map<Axes*, InitialLimits> home_limits_;
+    std::unordered_map<Axes*, InitialLimits>  home_limits_;
+    std::unordered_map<const Axes3D*, Camera> home_cameras_;
 
     // Zoom cache
     float  cached_data_min_          = 0.0f;

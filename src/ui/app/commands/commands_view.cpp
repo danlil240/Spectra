@@ -410,7 +410,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                  if (ax_base)
                  {
                      if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                     {
+                         // Fit the framing, then turn the camera back to
+                         // the view the axes started with.
                          ax3d->auto_fit();
+                         active_vm.restore_home_camera(*ax3d);
+                     }
                  }
              }
              auto after = capture_figure_axes(*active_figure);

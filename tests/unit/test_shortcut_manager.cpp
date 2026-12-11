@@ -362,6 +362,8 @@ TEST(ShortcutManager, NoBareKeyClosesAFigure)
     for (const auto& b : mgr.all_bindings())
     {
         if (b.command_id == "figure.close")
+        {
             EXPECT_NE(b.shortcut.mods, KeyMod::None) << b.shortcut.to_string();
+        }
     }
 }

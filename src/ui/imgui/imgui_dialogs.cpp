@@ -15,249 +15,464 @@
 namespace spectra
 {
 
+void ImGuiIntegration::draw_csv_loading()
+{
+    if (!csv_load_)
+        return;
+    const auto&       colors = ui::theme();
+    ImGuiIO&          io     = ImGui::GetIO();
+    const size_t      slash  = csv_load_->path.find_last_of("/\\");
+    const std::string name =
+        slash == std::string::npos ? csv_load_->path : csv_load_->path.substr(slash + 1);
+    const float fraction =
+        std::clamp(csv_load_->progress.load(std::memory_order_relaxed), 0.0f, 1.0f);
+
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+                            ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(colors.bg_elevated, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ui::to_imvec4(colors.accent, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
+    if (ImGui::Begin("##csv_loading",
+                     nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+                         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing
+                         | ImGuiWindowFlags_NoNav))
+    {
+        char text[64];
+        std::snprintf(text, sizeof(text), "Loading... %d%%", static_cast<int>(fraction * 100.0f));
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), text);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+}
+
 void ImGuiIntegration::draw_csv_dialog()
 {
-    const auto& colors = ui::theme();
+    const auto&    colors = ui::theme();
+    const CsvData* data   = csv_picker_.data();
+    ImGuiIO&       io     = ImGui::GetIO();
 
-    ImGuiIO& io       = ImGui::GetIO();
-    float    dialog_w = 480.0f;
-    float    dialog_h = 520.0f;
+    const ImVec4 text_secondary = ui::to_imvec4(colors.text_secondary, 1.0f);
+    const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
+
+    // About 60% of the window height: the column list gets what the fixed
+    // rows above and below it leave over.
+    const float dialog_w  = std::min(600.0f, std::max(360.0f, io.DisplaySize.x - 48.0f));
+    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f),
+                                    std::max(360.0f, io.DisplaySize.y - 32.0f));
+    const bool  appearing = csv_dialog_appearing_;
+    csv_dialog_appearing_ = false;
+    const ImGuiCond place = appearing ? ImGuiCond_Always : ImGuiCond_Appearing;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
-                            ImGuiCond_Appearing,
+                            place,
                             ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(dialog_w, dialog_h), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(dialog_w, dialog_h), place);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(360.0f, 360.0f), io.DisplaySize);
+    if (appearing)
+        ImGui::SetNextWindowFocus();
 
-    ImGui::PushStyleColor(
-        ImGuiCol_WindowBg,
-        ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
-    ImGui::PushStyleColor(
-        ImGuiCol_TitleBg,
-        ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f));
-    ImGui::PushStyleColor(
-        ImGuiCol_TitleBgActive,
-        ImVec4(colors.bg_secondary.r, colors.bg_secondary.g, colors.bg_secondary.b, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(colors.bg_elevated, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, ui::to_imvec4(colors.bg_secondary, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ui::to_imvec4(colors.bg_secondary, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(ui::tokens::SPACE_4, ui::tokens::SPACE_3));
 
-    bool open = csv_dialog_open_;
-    if (ImGui::Begin("CSV Column Picker##csv_dialog", &open, ImGuiWindowFlags_NoCollapse))
+    // The title names the file; "###" keeps the window identity stable.
+    const std::string title = csv_dialog_title() + "###csv_dialog";
+    bool              open  = csv_dialog_open_;
+    bool              plot  = false;
+    // NoScrollWithMouse: the wheel scrolls the column list, or nothing; it
+    // never falls through to the plot behind the dialog.
+    if (ImGui::Begin(title.c_str(),
+                     &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar
+                         | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings))
     {
-        // File info
-        ImGui::TextColored(
-            ImVec4(colors.text_secondary.r, colors.text_secondary.g, colors.text_secondary.b, 1.0f),
-            "File:");
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", csv_file_path_.c_str());
+        const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        const bool popup_open =
+            ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-        if (!csv_error_.empty())
+        if (!csv_error_.empty() || !data)
         {
-            ImGui::TextColored(ui::to_imvec4(colors.error), "Error: %s", csv_error_.c_str());
-        }
-
-        if (csv_data_loaded_ && csv_data_.num_cols > 0)
-        {
-            ImGui::Separator();
-            ImGui::Text("Columns: %zu  |  Rows: %zu", csv_data_.num_cols, csv_data_.num_rows);
+            // Unreadable file (only reached without a toast queue).
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(text_secondary, "%s", csv_file_path_.c_str());
+            ImGui::TextColored(ui::to_imvec4(colors.error),
+                               "%s",
+                               csv_error_.empty() ? "Could not read the file" : csv_error_.c_str());
+            ImGui::PopTextWrapPos();
             ImGui::Spacing();
+            if (ImGui::Button("Close", ImVec2(120, 32))
+                || (focused && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+                open = false;
+        }
+        else
+        {
+            const ImGuiStyle& style     = ImGui::GetStyle();
+            const float       line_h    = ImGui::GetTextLineHeight();
+            const float       frame_h   = ImGui::GetFrameHeight();
+            const float       spacing_y = style.ItemSpacing.y;
 
-            // X Column combo
-            auto combo_item = [&](const char* label, int* current, bool allow_none = false)
+            // ── File line ──────────────────────────────────────────────
             {
-                ImGui::SetNextItemWidth(220.0f);
-                if (ImGui::BeginCombo(
-                        label,
-                        (*current >= 0 && *current < static_cast<int>(csv_data_.headers.size()))
-                            ? csv_data_.headers[*current].c_str()
-                            : (allow_none ? "(none)" : "---")))
+                const std::string info = csv_file_path_ + "  ·  " + std::to_string(data->num_cols)
+                                         + " columns, " + std::to_string(data->num_rows) + " rows";
+                ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(info.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::PopStyleColor();
+            }
+
+            // ── X / Z columns ──────────────────────────────────────────
+            auto column_name = [&](int col, const char* none) -> std::string
+            {
+                if (col < 0 || static_cast<size_t>(col) >= data->num_cols)
+                    return none;
+                return data->header(static_cast<size_t>(col));
+            };
+            auto column_combo = [&](const char* id, int current, const char* none, auto&& set)
+            {
+                const std::string preview = column_name(current, none);
+                if (ImGui::BeginCombo(id, preview.c_str()))
                 {
-                    if (allow_none)
+                    if (ImGui::Selectable(none, current < 0))
+                        set(-1);
+                    for (int c = 0; c < static_cast<int>(data->num_cols); ++c)
                     {
-                        if (ImGui::Selectable("(none)", *current == -1))
-                            *current = -1;
-                    }
-                    for (int c = 0; c < static_cast<int>(csv_data_.headers.size()); ++c)
-                    {
-                        bool is_sel = (*current == c);
-                        if (ImGui::Selectable(csv_data_.headers[c].c_str(), is_sel))
-                            *current = c;
+                        if (!data->plottable(static_cast<size_t>(c)))
+                            continue;
+                        ImGui::PushID(c);
+                        const bool is_sel = current == c;
+                        if (ImGui::Selectable(data->header(static_cast<size_t>(c)).c_str(), is_sel))
+                            set(c);
                         if (is_sel)
                             ImGui::SetItemDefaultFocus();
+                        ImGui::PopID();
                     }
                     ImGui::EndCombo();
                 }
             };
+            const float half_w = (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) * 0.5f;
+            const float x_text = ImGui::CalcTextSize("X axis").x + style.ItemInnerSpacing.x;
+            const float z_text = ImGui::CalcTextSize("Z (3D)").x + style.ItemInnerSpacing.x;
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("X axis");
+            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+            ImGui::SetNextItemWidth(half_w - x_text);
+            column_combo("##csv_x",
+                         csv_picker_.x_col(),
+                         "(row index)",
+                         [&](int c) { csv_picker_.set_x_col(c); });
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Z (3D)");
+            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+            ImGui::SetNextItemWidth(half_w - z_text);
+            column_combo("##csv_z",
+                         csv_picker_.z_col(),
+                         "(none)",
+                         [&](int c) { csv_picker_.set_z_col(c); });
 
-            combo_item("X Column (shared)", &csv_col_x_);
+            // ── Filter ─────────────────────────────────────────────────
+            char filter_buf[128];
+            std::snprintf(filter_buf, sizeof(filter_buf), "%s", csv_picker_.filter().c_str());
+            const float buttons_w = ImGui::CalcTextSize("All").x + ImGui::CalcTextSize("None").x
+                                    + style.FramePadding.x * 4.0f + style.ItemSpacing.x * 2.0f;
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttons_w);
+            if (appearing)
+                ImGui::SetKeyboardFocusHere();
+            if (ImGui::InputTextWithHint("##csv_filter",
+                                         "Filter columns...",
+                                         filter_buf,
+                                         sizeof(filter_buf)))
+                csv_picker_.set_filter(filter_buf);
+            ImGui::SameLine();
+            if (ImGui::Button("All"))
+                csv_picker_.select_all_listed();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Select every listed column");
+            ImGui::SameLine();
+            if (ImGui::Button("None"))
+                csv_picker_.clear_selection();
 
-            ImGui::Spacing();
-            ImGui::TextColored(ImVec4(colors.text_secondary.r,
-                                      colors.text_secondary.g,
-                                      colors.text_secondary.b,
-                                      1.0f),
-                               "Y Columns (select multiple):");
+            // ── Fixed rows below the list ──────────────────────────────
+            static constexpr int   PREVIEW_ROWS = 3;
+            static constexpr float ROW_H        = 24.0f;
+            const float            cell_pad_y   = 2.0f;
+            const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
+            const float footer_h  = line_h + spacing_y   // summary / reason
+                                   + 32.0f;              // layout + buttons
+            const float below_h = spacing_y + preview_h + spacing_y + 1.0f + spacing_y + footer_h;
+            const float list_h = std::max(ROW_H * 3.0f, ImGui::GetContentRegionAvail().y - below_h);
 
-            // Multi-select Y columns via checkboxes in a scrollable child
-            auto is_selected = [&](int col) {
-                return std::find(csv_selected_y_.begin(), csv_selected_y_.end(), col)
-                       != csv_selected_y_.end();
-            };
-            auto toggle = [&](int col)
+            // ── Column list ────────────────────────────────────────────
+            const std::vector<int> listed = csv_picker_.listed();
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(colors.bg_secondary, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(colors.border_default, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+            const bool list_visible =
+                ImGui::BeginChild("##csv_y_cols", ImVec2(0, list_h), ImGuiChildFlags_Borders);
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+            if (list_visible)
             {
-                auto it = std::find(csv_selected_y_.begin(), csv_selected_y_.end(), col);
-                if (it != csv_selected_y_.end())
-                    csv_selected_y_.erase(it);
-                else
-                    csv_selected_y_.push_back(col);
-            };
-
-            if (ImGui::BeginChild("##csv_y_cols", ImVec2(0, 100), ImGuiChildFlags_Borders))
-            {
-                for (int c = 0; c < static_cast<int>(csv_data_.headers.size()); ++c)
+                if (appearing)
+                    ImGui::SetScrollY(0.0f);
+                if (listed.empty())
                 {
-                    ImGui::PushID(c);
-                    bool sel = is_selected(c);
-                    if (ImGui::Checkbox(csv_data_.headers[c].c_str(), &sel))
-                        toggle(c);
-                    ImGui::PopID();
+                    ImGui::TextColored(text_tertiary,
+                                       csv_picker_.filter().empty()
+                                           ? "No other columns"
+                                           : "No column matches the filter");
+                }
+                // A Selectable's hover band reaches half the item spacing above
+                // it: start that much lower so the first row is not clipped.
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + spacing_y * 0.5f);
+                ImDrawList*      dl = ImGui::GetWindowDrawList();
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(listed.size()), ROW_H);
+                while (clipper.Step())
+                {
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        const int         col       = listed[static_cast<size_t>(i)];
+                        const size_t      c         = static_cast<size_t>(col);
+                        const bool        plottable = data->plottable(c);
+                        const bool        selected  = csv_picker_.is_selected(col);
+                        const std::string name      = data->header(c);
+                        ImGui::PushID(col);
+                        const ImVec2 pos = ImGui::GetCursorScreenPos();
+                        const float  w   = ImGui::GetContentRegionAvail().x;
+                        ImGui::BeginDisabled(!plottable);
+                        // The checkbox shows the selection; the row itself only
+                        // highlights on hover.
+                        if (ImGui::Selectable("##row", false, 0, ImVec2(w, ROW_H - spacing_y)))
+                            csv_picker_.click(col, io.KeyShift);
+                        ImGui::EndDisabled();
+                        if (!plottable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("Text column: most of its cells are not numbers");
+
+                        // Checkbox, name, and a tag for datetime / text columns.
+                        const float  box = 14.0f;
+                        const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
+                        const ImVec2 b0(pos.x + 6.0f, mid - box * 0.5f);
+                        const ImVec2 b1(b0.x + box, b0.y + box);
+                        if (selected)
+                        {
+                            dl->AddRectFilled(b0, b1, ui::to_imu32(colors.accent), 3.0f);
+                            ImGui::RenderCheckMark(dl,
+                                                   ImVec2(b0.x + 2.5f, b0.y + 2.5f),
+                                                   ui::to_imu32(colors.text_inverse),
+                                                   box - 5.0f);
+                        }
+                        else
+                        {
+                            dl->AddRect(b0,
+                                        b1,
+                                        ui::to_imu32(plottable ? colors.border_strong
+                                                               : colors.border_subtle),
+                                        3.0f);
+                        }
+                        const ImU32 name_col =
+                            ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
+                        dl->AddText(ImVec2(b1.x + 8.0f, mid - line_h * 0.5f),
+                                    name_col,
+                                    name.c_str());
+                        const char* tag = !plottable             ? "text"
+                                          : data->is_datetime(c) ? "date/time"
+                                                                 : nullptr;
+                        if (tag)
+                        {
+                            const float tw = ImGui::CalcTextSize(tag).x;
+                            dl->AddText(ImVec2(pos.x + w - tw - 8.0f, mid - line_h * 0.5f),
+                                        ui::to_imu32(colors.text_tertiary),
+                                        tag);
+                        }
+                        ImGui::PopID();
+                    }
                 }
             }
             ImGui::EndChild();
 
-            // Select All / None helper buttons
-            if (ImGui::Button("Select All"))
+            // ── Preview: raw text of the first rows ────────────────────
             {
-                csv_selected_y_.clear();
-                for (int c = 0; c < static_cast<int>(csv_data_.num_cols); ++c)
-                    if (c != csv_col_x_)
-                        csv_selected_y_.push_back(c);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Clear"))
-                csv_selected_y_.clear();
-
-            ImGui::Spacing();
-            combo_item("Z Column (optional)", &csv_col_z_, true);
-
-            ImGui::Spacing();
-
-            // Data preview — show first selected Y column
-            if (csv_data_.num_rows > 0 && !csv_selected_y_.empty())
-            {
-                ImGui::TextColored(ImVec4(colors.text_secondary.r,
-                                          colors.text_secondary.g,
-                                          colors.text_secondary.b,
-                                          1.0f),
-                                   "Preview (first 5 rows, X + first selected Y):");
-                if (ImGui::BeginChild("##csv_preview", ImVec2(0, 90), ImGuiChildFlags_Borders))
+                std::vector<int> cols;
+                if (csv_picker_.x_col() >= 0)
+                    cols.push_back(csv_picker_.x_col());
+                for (int c : csv_picker_.selected_in_column_order())
                 {
-                    size_t preview_rows = std::min(csv_data_.num_rows, size_t(5));
-                    int    first_y      = csv_selected_y_[0];
-                    for (size_t r = 0; r < preview_rows; ++r)
+                    if (cols.size() >= 6)
+                        break;
+                    cols.push_back(c);
+                }
+                if (ImGui::BeginChild(
+                        "##csv_preview",
+                        ImVec2(0, preview_h),
+                        ImGuiChildFlags_None,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                {
+                    if (csv_picker_.selected().empty())
                     {
-                        // Show absolute values: column base offset + stored float
-                        const bool x_ok =
-                            (csv_col_x_ >= 0 && csv_col_x_ < static_cast<int>(csv_data_.num_cols));
-                        double xv =
-                            x_ok ? static_cast<double>(csv_data_.columns[csv_col_x_][r]) : 0.0;
-                        if (x_ok
-                            && static_cast<size_t>(csv_col_x_) < csv_data_.column_offsets.size())
-                            xv += csv_data_.column_offsets[csv_col_x_];
-                        float yv = (first_y >= 0 && first_y < static_cast<int>(csv_data_.num_cols))
-                                       ? csv_data_.columns[first_y][r]
-                                       : 0.0f;
-                        ImGui::Text("  x=%.4f  y=%.4f", xv, yv);
+                        ImGui::TextColored(text_tertiary,
+                                           "Select columns to preview their first rows.");
+                    }
+                    else
+                    {
+                        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                                            ImVec2(style.CellPadding.x, cell_pad_y));
+                        if (ImGui::BeginTable("##csv_preview_table",
+                                              static_cast<int>(cols.size()),
+                                              ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg
+                                                  | ImGuiTableFlags_SizingStretchSame))
+                        {
+                            ImGui::PushStyleColor(ImGuiCol_Text, text_secondary);
+                            ImGui::TableNextRow();
+                            for (int c : cols)
+                            {
+                                ImGui::TableNextColumn();
+                                ImGui::TextUnformatted(
+                                    data->header(static_cast<size_t>(c)).c_str());
+                            }
+                            ImGui::PopStyleColor();
+                            const size_t rows =
+                                std::min(data->preview.size(), static_cast<size_t>(PREVIEW_ROWS));
+                            for (size_t r = 0; r < rows; ++r)
+                            {
+                                ImGui::TableNextRow();
+                                for (int c : cols)
+                                {
+                                    ImGui::TableNextColumn();
+                                    const auto& row = data->preview[r];
+                                    // The cell as written in the file
+                                    // ("2024-01-02T09:30:00"), not a parsed number.
+                                    const size_t ci = static_cast<size_t>(c);
+                                    if (ci >= row.size() || row[ci].empty())
+                                        ImGui::TextColored(text_tertiary, "(empty)");
+                                    else
+                                        ImGui::TextUnformatted(row[ci].c_str());
+                                }
+                            }
+                            ImGui::EndTable();
+                        }
+                        ImGui::PopStyleVar();
                     }
                 }
                 ImGui::EndChild();
             }
 
-            ImGui::Spacing();
+            ImGui::Separator();
 
-            // Plot / Cancel buttons
-            bool can_plot = (csv_col_x_ >= 0 && csv_col_x_ < static_cast<int>(csv_data_.num_cols)
-                             && !csv_selected_y_.empty() && csv_data_.num_rows > 0);
-
-            if (!can_plot)
-                ImGui::BeginDisabled();
-
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f));
-            ImGui::PushStyleColor(
-                ImGuiCol_ButtonHovered,
-                ImVec4(colors.accent_hover.r, colors.accent_hover.g, colors.accent_hover.b, 1.0f));
-            std::string plot_label =
-                csv_selected_y_.size() > 1
-                    ? "Plot " + std::to_string(csv_selected_y_.size()) + " Series"
-                    : "Plot";
-            if (ImGui::Button(plot_label.c_str(), ImVec2(140, 32)))
-                plot_csv_selection();
-            ImGui::PopStyleColor(2);
-
-            if (!can_plot)
-                ImGui::EndDisabled();
-
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(120, 32)))
+            // ── Footer: summary, then layout choice and Plot / Cancel ──
+            const bool                   other_data     = csv_target_has_other_data();
+            const bool                   is_3d          = csv_picker_.z_col() >= 0;
+            const CsvPlotLayout          layout         = csv_picker_.layout(other_data);
+            static constexpr const char* LAYOUT_NAMES[] = {
+                "Same axes",
+                "One subplot per column (shared, linked X)",
+                "New figure",
+            };
+            static constexpr const char* LAYOUT_SHORT[] = {"Same axes", "Subplots", "New figure"};
+            const std::string            reason         = csv_picker_.blocked_reason();
+            const bool                   can_plot       = reason.empty();
             {
-                csv_dialog_open_ = false;
+                // One line, clipped: the summary must not push the buttons around.
+                const std::string line = can_plot ? csv_picker_.summary() : reason;
+                const ImVec2      p    = ImGui::GetCursorScreenPos();
+                const float       w    = ImGui::GetContentRegionAvail().x;
+                ImGui::PushClipRect(p, ImVec2(p.x + w, p.y + line_h), true);
+                ImGui::TextColored(can_plot ? text_secondary : ui::to_imvec4(colors.warning),
+                                   "%s",
+                                   line.c_str());
+                ImGui::PopClipRect();
             }
-        }
-        else
-        {
-            // Unreadable / empty file: the error above explains why; offer a way out.
-            ImGui::Spacing();
-            if (ImGui::Button("Close", ImVec2(120, 32)))
-                csv_dialog_open_ = false;
+
+            const float plot_w   = 130.0f;
+            const float cancel_w = 90.0f;
+            const float button_h = 32.0f;
+            const float row_y    = ImGui::GetCursorPosY();
+            const float buttons  = plot_w + cancel_w + style.ItemSpacing.x * 2.0f;
+            ImGui::SetCursorPosY(row_y + (button_h - frame_h) * 0.5f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Plot into");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(is_3d);
+            ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons));
+            if (ImGui::BeginCombo("##csv_layout",
+                                  is_3d ? "3D axes" : LAYOUT_SHORT[static_cast<int>(layout)]))
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (ImGui::Selectable(LAYOUT_NAMES[i], static_cast<int>(layout) == i))
+                        csv_picker_.choose_layout(static_cast<CsvPlotLayout>(i));
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(row_y);
+            if (ImGui::Button("Cancel", ImVec2(cancel_w, button_h)))
+                open = false;
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(row_y);
+            // A disabled Plot button looks disabled: neutral fill, dim text.
+            ImGui::BeginDisabled(!can_plot);
+            if (can_plot)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                      ui::to_imvec4(colors.accent_hover, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                                      ui::to_imvec4(colors.accent_hover, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse, 1.0f));
+            }
+            const size_t      n_sel = csv_picker_.selected().size();
+            const std::string plot_label =
+                (n_sel > 1 ? "Plot " + std::to_string(n_sel) + " series" : std::string("Plot"))
+                + "###csv_plot";
+            if (ImGui::Button(plot_label.c_str(), ImVec2(plot_w, button_h)))
+                plot = true;
+            if (can_plot)
+                ImGui::PopStyleColor(4);
+            ImGui::EndDisabled();
+            if (!can_plot && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s", reason.c_str());
+
+            // Enter plots, Esc cancels (unless a combo popup has the keys).
+            if (focused && !popup_open)
+            {
+                if (can_plot
+                    && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                        || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))
+                    plot = true;
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                    open = false;
+            }
         }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(3);
 
-    if (!open)
+    if (plot)
+        plot_csv_selection();
+    else if (!open)
         csv_dialog_open_ = false;
 }
 
 bool ImGuiIntegration::plot_csv_selection()
 {
-    const int ncols = static_cast<int>(csv_data_.num_cols);
-    if (!csv_data_loaded_ || csv_col_x_ < 0 || csv_col_x_ >= ncols || csv_selected_y_.empty()
-        || csv_data_.num_rows == 0)
+    if (!csv_data_loaded_ || !csv_picker_.can_plot())
         return false;
-
     if (csv_plot_cb_)
-    {
-        const std::vector<float>* z_ptr       = nullptr;
-        const std::string*        z_label_ptr = nullptr;
-        std::string               z_label;
-        if (csv_col_z_ >= 0 && csv_col_z_ < ncols)
-        {
-            z_ptr       = &csv_data_.columns[csv_col_z_];
-            z_label     = csv_data_.headers[csv_col_z_];
-            z_label_ptr = &z_label;
-        }
-        // X column base offset (non-zero for datetime/epoch columns)
-        const double x_offset = (static_cast<size_t>(csv_col_x_) < csv_data_.column_offsets.size())
-                                    ? csv_data_.column_offsets[csv_col_x_]
-                                    : 0.0;
-        // Sort selected Y columns for deterministic order
-        std::vector<int> sorted_y = csv_selected_y_;
-        std::sort(sorted_y.begin(), sorted_y.end());
-        for (int y_col : sorted_y)
-        {
-            if (y_col < 0 || y_col >= ncols)
-                continue;
-            csv_plot_cb_(csv_file_path_,
-                         csv_data_.columns[csv_col_x_],
-                         csv_data_.columns[y_col],
-                         csv_data_.headers[csv_col_x_],
-                         csv_data_.headers[y_col],
-                         z_ptr,
-                         z_label_ptr,
-                         x_offset);
-        }
-    }
+        csv_plot_cb_(csv_picker_.make_request(csv_file_path_, csv_target_has_other_data()));
     csv_dialog_open_ = false;
     return true;
 }

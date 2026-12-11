@@ -34,10 +34,11 @@ namespace spectra::ui::data_sidebar
 // One plottable signal.
 struct DataField
 {
-    std::string group;     // optional sub-folder (e.g. the log topic); "" for none
-    std::string name;      // label in the tree (e.g. "q[0]", "/imu/accel_x")
-    std::string detail;    // secondary text (sample count, unit, rate, ...)
-    uint64_t    key = 0;   // provider-defined, stable while the source exists
+    std::string group;              // optional sub-folder (e.g. the log topic); "" for none
+    std::string name;               // label in the tree (e.g. "q[0]", "/imu/accel_x")
+    std::string detail;             // secondary text (sample count, unit, rate, ...)
+    uint64_t    key      = 0;       // provider-defined, stable while the source exists
+    bool        disabled = false;   // listed but not plottable (e.g. a text column)
 };
 
 // A container of fields (a file, a publisher, a plugin source, ...).

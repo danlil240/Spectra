@@ -485,6 +485,10 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // Timeline playback moves the playhead (and the panel) every frame.
     if (timeline_editor_ && (timeline_editor_->is_playing() || timeline_editor_->is_recording()))
         return true;
+    // A CSV file parsing on the worker thread: the progress bar moves and the
+    // result is picked up on a frame.
+    if (csv_load_)
+        return true;
     // Export dialog: the preview debounce and the background render are only
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
@@ -1688,7 +1692,22 @@ void ImGuiIntegration::process_pending_opens()
 
     // CSV files dropped via OS drag-and-drop (or given on the command line),
     // one column picker at a time.
-    if (!csv_dialog_open_ && !pending_csv_loads_.empty())
+    if (csv_load_)
+    {
+        // Worker finished?  Hand the data to the picker.
+        if (csv_load_->result.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            auto              data = std::make_shared<const CsvData>(csv_load_->result.get());
+            const std::string path = csv_load_->path;
+            csv_load_.reset();
+            finish_csv_load(path, std::move(data));
+        }
+        else
+        {
+            draw_csv_loading();
+        }
+    }
+    if (!csv_dialog_open_ && !csv_load_ && !pending_csv_loads_.empty())
     {
         std::string path = std::move(pending_csv_loads_.front());
         pending_csv_loads_.pop_front();
@@ -1714,26 +1733,101 @@ void ImGuiIntegration::run_welcome_action(const std::string& id)
         command_registry_->execute(id);
 }
 
+void ImGuiIntegration::request_csv_load(const std::string& path)
+{
+    // A new batch starts when nothing is open, loading or waiting.
+    if (!csv_dialog_open_ && !csv_load_ && pending_csv_loads_.empty())
+    {
+        csv_batch_total_ = 0;
+        csv_batch_index_ = 0;
+    }
+    ++csv_batch_total_;
+    pending_csv_loads_.push_back(path);
+}
+
+const CsvData& ImGuiIntegration::csv_data() const
+{
+    static const CsvData empty;
+    return csv_picker_.data() ? *csv_picker_.data() : empty;
+}
+
+std::string ImGuiIntegration::csv_dialog_title() const
+{
+    const size_t slash = csv_file_path_.find_last_of("/\\");
+    std::string  title =
+        "Plot columns from "
+        + (slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
+    if (csv_batch_total_ > 1 && csv_batch_index_ >= 1)
+        title += " (" + std::to_string(csv_batch_index_) + " of " + std::to_string(csv_batch_total_)
+                 + ")";
+    return title;
+}
+
 void ImGuiIntegration::load_csv_into_dialog(const std::string& path)
 {
+    // Opened directly (file dialog, automation) rather than from the queue.
+    if (csv_batch_total_ == 0 || csv_batch_index_ >= csv_batch_total_)
+    {
+        csv_batch_total_ = 1;
+        csv_batch_index_ = 0;
+    }
+    ++csv_batch_index_;
     csv_file_path_   = path;
-    csv_data_        = parse_csv(csv_file_path_);
-    csv_data_loaded_ = csv_data_.error.empty();
-    csv_error_       = csv_data_.error;
-    csv_col_x_       = 0;
-    csv_selected_y_.clear();
-    for (size_t c = 1; c < csv_data_.num_cols; ++c)
-        csv_selected_y_.push_back(static_cast<int>(c));
-    if (csv_selected_y_.empty() && csv_data_.num_cols > 0)
-        csv_selected_y_.push_back(0);
-    csv_col_z_ = -1;
-    if (csv_data_loaded_ && settings_store_)
+    csv_data_loaded_ = false;
+    csv_error_.clear();
+
+    // Small files parse faster than a thread starts; large ones (a 2M-row
+    // file takes seconds) go to a worker so the window stays responsive.
+    static constexpr std::uintmax_t ASYNC_THRESHOLD_BYTES = 4u * 1024u * 1024u;
+    std::error_code                 ec;
+    const std::uintmax_t            size = std::filesystem::file_size(path, ec);
+    if (ec || size < ASYNC_THRESHOLD_BYTES)
+    {
+        finish_csv_load(path, std::make_shared<const CsvData>(parse_csv(path)));
+        return;
+    }
+    csv_load_       = std::make_unique<CsvLoadJob>();
+    csv_load_->path = path;
+    csv_load_->result =
+        std::async(std::launch::async,
+                   [path, progress = &csv_load_->progress]() { return parse_csv(path, progress); });
+}
+
+void ImGuiIntegration::finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data)
+{
+    csv_file_path_   = path;
+    csv_error_       = data ? data->error : "Could not read the file";
+    csv_data_loaded_ = csv_error_.empty();
+    csv_picker_.reset(csv_data_loaded_ ? data : nullptr);
+    if (!csv_data_loaded_)
+    {
+        // Nothing to pick from: say why and move on to the next queued file.
+        const size_t      slash = path.find_last_of("/\\");
+        const std::string name  = slash == std::string::npos ? path : path.substr(slash + 1);
+        if (toasts_)
+            toasts_->error("Could not load " + name, csv_error_);
+        // Without a toast queue the picker itself shows the error.
+        csv_dialog_open_      = toasts_ == nullptr;
+        csv_dialog_appearing_ = csv_dialog_open_;
+        return;
+    }
+    if (settings_store_)
         settings_store_->add_recent_file(path);
-    // Opened on failure too: the picker shows csv_error_ and disables "Plot".
-    csv_dialog_open_ = true;
-    // Loaded files stay browsable in the Data sidebar.
-    if (csv_data_loaded_ && data_sidebar_ && data_sidebar_->csv_provider())
-        data_sidebar_->csv_provider()->add_file(csv_file_path_, csv_data_);
+    csv_dialog_open_      = true;
+    csv_dialog_appearing_ = true;
+    // Loaded files stay browsable in the Data sidebar (same data, not a copy).
+    if (data_sidebar_ && data_sidebar_->csv_provider())
+        data_sidebar_->csv_provider()->add_file(csv_file_path_, std::move(data));
+}
+
+bool ImGuiIntegration::csv_target_has_other_data() const
+{
+    if (!current_figure_)
+        return false;
+    const size_t slash = csv_file_path_.find_last_of("/\\");
+    return figure_has_other_data(
+        *current_figure_,
+        slash == std::string::npos ? csv_file_path_ : csv_file_path_.substr(slash + 1));
 }
 
 void ImGuiIntegration::draw_welcome_screen(float display_w, float display_h, float dt)

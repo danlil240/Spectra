@@ -35,6 +35,7 @@
 #include "window_ui_context_builder.hpp"
 #include "window_ui_context.hpp"
 #include "window_png_export.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
 #include "core/config_paths.hpp"
@@ -1018,38 +1019,39 @@ void App::init_runtime()
         auto& fig_mgr  = *rt.ui_ctx_ptr->fig_mgr;
         auto& imgui_ui = rt.ui_ctx_ptr->imgui_ui;
         imgui_ui->set_csv_plot_callback(
-            [&fig_mgr, this](const std::string&        path,
-                             const std::vector<float>& x,
-                             const std::vector<float>& y,
-                             const std::string&        x_label,
-                             const std::string&        y_label,
-                             const std::vector<float>* /*z*/,
-                             const std::string* /*z_label*/,
-                             double x_offset)
+            [&fig_mgr, this](const CsvPlotRequest& request)
             {
                 FigureId active_id = fig_mgr.active_index();
                 Figure*  fig       = registry_.get(active_id);
-                if (!fig)
+                // A new figure when asked for, when there is none, and when the
+                // request does not fit the active one: 3D next to 2D axes, or
+                // a column of subplots in a multi-column grid.
+                bool fresh = !fig || request.layout == CsvPlotLayout::NewFigure;
+                if (fig && request.z_col >= 0 && !fig->axes().empty())
+                    fresh = true;
+                if (fig && request.layout == CsvPlotLayout::Subplots && fig->grid_cols() > 1)
+                    fresh = true;
+                // "New figure" on a figure that is still empty just uses it.
+                if (fig && fresh && request.layout == CsvPlotLayout::NewFigure)
+                {
+                    bool has_series = false;
+                    for (const auto& ax : fig->axes())
+                        has_series = has_series || (ax && !ax->series().empty());
+                    for (const auto& ax : fig->all_axes())
+                        has_series = has_series || (ax && !ax->series().empty());
+                    if (!has_series && (request.z_col < 0 || fig->axes().empty()))
+                        fresh = false;
+                }
+                if (fresh)
                 {
                     active_id = fig_mgr.create_figure(FigureConfig{});
                     fig       = registry_.get(active_id);
                     if (!fig)
                         return;
                 }
-
-                auto& ax   = fig->subplot(1, 1, 1);
-                auto& line = ax.line(x, y);
-                line.label(y_label);
-                // Saved by File > Save Layout: the file by name, so a
-                // teammate's copy elsewhere still matches.
-                line.set_data_binding(
-                    csv_binding_uri(std::filesystem::path(path).filename().string(),
-                                    x_label,
-                                    y_label));
-                // Preserve absolute x values (e.g. epoch timestamps): the
-                // axis shows x_offset + x[i] at full double precision.
-                line.x_offset(x_offset);
-                ax.auto_fit();
+                // Same helper as the Data sidebar: column offsets, datetime
+                // axis, labels and layout bindings are applied in one place.
+                plot_csv_selection(*fig, nullptr, request);
             });
 
         // Log browser: double-click / welcome-screen drops plot into the

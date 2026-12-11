@@ -17,6 +17,7 @@
 #include "ui/figures/figure_manager.hpp"
 #include "ui/logs/log_browser_panel.hpp"
 #include "ui/topics/topics_panel.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/workspace/data_binding.hpp"
 
 namespace spectra::ui::data_sidebar
@@ -265,12 +266,14 @@ std::string TopicProvider::empty_hint() const
 
 int CsvProvider::x_column(const CsvData& data)
 {
-    return data.num_cols >= 2 ? 0 : -1;
+    // The first column, unless it is the only one or holds text: then rows
+    // are plotted against their index.
+    return data.num_cols >= 2 && data.plottable(0) ? 0 : -1;
 }
 
-uint64_t CsvProvider::add_file(const std::string& path, CsvData data)
+uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const CsvData> data)
 {
-    if (!data.error.empty() || data.num_cols == 0)
+    if (!data || !data->error.empty() || data->num_cols == 0)
         return 0;
     files_.erase(
         std::remove_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; }),
@@ -284,6 +287,11 @@ uint64_t CsvProvider::add_file(const std::string& path, CsvData data)
     return files_.back().id;
 }
 
+uint64_t CsvProvider::add_file(const std::string& path, CsvData data)
+{
+    return add_file(path, std::make_shared<const CsvData>(std::move(data)));
+}
+
 uint64_t CsvProvider::open_file(const std::string& path)
 {
     return add_file(path, parse_csv(path));
@@ -293,7 +301,7 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
 {
     for (const auto& file : files_)
     {
-        const CsvData& d = file.data;
+        const CsvData& d = *file.data;
         DataSource     src;
         src.name     = file.name;
         src.key      = file.id;
@@ -302,11 +310,17 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         for (size_t c = 0; c < d.num_cols; ++c)
         {
             DataField f;
-            f.name   = c < d.headers.size() && !d.headers[c].empty()
-                           ? d.headers[c]
-                           : "column " + std::to_string(c + 1);
-            f.detail = static_cast<int>(c) == xc ? "x" : "";
-            f.key    = c;
+            f.name = d.header(c);
+            if (!d.plottable(c))
+            {
+                f.detail   = "text";
+                f.disabled = true;
+            }
+            else if (static_cast<int>(c) == xc)
+            {
+                f.detail = d.is_datetime(c) ? "x, date/time" : "x";
+            }
+            f.key = c;
             src.fields.push_back(std::move(f));
         }
         out.push_back(std::move(src));
@@ -320,53 +334,19 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
                                  [&](const File& f) { return f.id == source_key; });
     if (it == files_.end())
         return {false, "That CSV file is no longer loaded"};
-    const CsvData& d = it->data;
-    if (field_key >= d.num_cols || field_key >= d.columns.size())
-        return {false, "Unknown column"};
-    if (d.num_rows == 0)
-        return {false, it->name + " has no rows"};
+    const CsvData& d = *it->data;
     if (!t.axes)
         return {false, "No plot to add the column to"};
 
-    const size_t yc     = static_cast<size_t>(field_key);
-    auto         header = [&](size_t c)
-    {
-        return c < d.headers.size() && !d.headers[c].empty() ? d.headers[c]
-                                                             : "column " + std::to_string(c + 1);
-    };
-    const std::vector<float>& y = d.columns[yc];
-
-    // The x column against itself is not useful: plot it against row number.
-    const int          xc = x_column(d);
-    std::vector<float> index;
-    const bool         use_index = xc < 0 || static_cast<size_t>(xc) == yc;
-    if (use_index)
-    {
-        index.resize(y.size());
-        for (size_t i = 0; i < index.size(); ++i)
-            index[i] = static_cast<float>(i);
-    }
-    const std::vector<float>& x = use_index ? index : d.columns[static_cast<size_t>(xc)];
-    const size_t              n = std::min(x.size(), y.size());
-
-    Axes&       ax           = *t.axes;
-    const bool  first_series = ax.series().empty();
-    LineSeries& line =
-        ax.line(std::span<const float>(x.data(), n), std::span<const float>(y.data(), n));
-    line.label(header(yc));
-    if (!use_index)
-    {
-        const size_t x_idx = static_cast<size_t>(xc);
-        line.set_data_binding(csv_binding_uri(it->name, header(x_idx), header(yc)));
-        if (x_idx < d.column_offsets.size())
-            line.x_offset(d.column_offsets[x_idx]);
-        if (first_series && ax.xlabel().empty())
-            ax.xlabel(header(x_idx));
-    }
-    if (yc < d.column_offsets.size() && d.column_offsets[yc] != 0.0)
-        line.y_offset(d.column_offsets[yc]);
-    ax.auto_fit();
-    return {true, "Plotted " + header(yc) + " (" + count_text(n, "row", "rows") + ")"};
+    // Same helper as the Column Picker: offsets, datetime axis, labels.
+    std::string       error;
+    const LineSeries* line =
+        plot_csv_column(*t.axes, d, it->name, x_column(d), static_cast<size_t>(field_key), &error);
+    if (!line)
+        return {false, error};
+    return {true,
+            "Plotted " + d.header(static_cast<size_t>(field_key)) + " ("
+                + count_text(line->point_count(), "row", "rows") + ")"};
 }
 
 bool CsvProvider::close_source(uint64_t source_key)

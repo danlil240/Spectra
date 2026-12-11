@@ -336,6 +336,8 @@ foreach(_ui_src
     src/ui/app/session_runtime.cpp
     src/ui/figures/figure_registry.cpp
     src/ui/data/csv_loader.cpp
+    src/ui/data/csv_plot.cpp
+    src/ui/data/csv_picker_model.cpp
     src/ui/data/clipboard_export.cpp
     src/ui/data/html_table_export.cpp
     src/ui/accessibility/sonification.cpp

@@ -61,6 +61,11 @@ struct WelcomeRecentItem
     bool        layout = false;
 };
 
+// "Workspace" (document with data), "Layout" (bindings, no data) or "Figure"
+// for a .spectra file, read from its first bytes; @p fallback when it cannot
+// be read.
+std::string spectra_file_kind_label(const std::string& path, const std::string& fallback);
+
 // Recent data files first (newest first, at most @p max_files), then recent
 // layouts (at most @p max_layouts).  Paths listed in both keep their first entry.
 std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string> files,

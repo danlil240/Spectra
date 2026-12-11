@@ -103,6 +103,17 @@ std::string Workspace::serialize_json(const WorkspaceData& data)
     {
         os << "  \"layout_only\": true,\n";
         os << "  \"layout_version\": " << WorkspaceData::LAYOUT_VERSION << ",\n";
+        auto write_dirs = [&os](const char* key, const std::vector<std::string>& dirs)
+        {
+            if (dirs.empty())
+                return;
+            os << "  \"" << key << "\": [";
+            for (size_t i = 0; i < dirs.size(); ++i)
+                os << (i ? ", " : "") << '"' << escape_json(dirs[i]) << '"';
+            os << "],\n";
+        };
+        write_dirs("data_dirs", data.data_dirs);
+        write_dirs("data_dirs_rel", data.data_dirs_rel);
     }
     os << R"(  "theme_name": ")" << escape_json(data.theme_name) << "\",\n";
     os << "  \"active_figure_index\": " << data.active_figure_index << ",\n";
@@ -730,6 +741,11 @@ bool Workspace::deserialize_json(const std::string& json, WorkspaceData& data)
     data.layout_only = read_bool_value(json, "layout_only", false);
     data.layout_version =
         data.layout_only ? static_cast<uint32_t>(read_number_value(json, "layout_version", 1)) : 0;
+    if (data.layout_only)
+    {
+        data.data_dirs     = parse_json_string_array(json, "data_dirs");
+        data.data_dirs_rel = parse_json_string_array(json, "data_dirs_rel");
+    }
 
     data.theme_name = read_string_value(json, "theme_name");
     if (data.theme_name.empty())
@@ -1432,6 +1448,57 @@ std::unique_ptr<Figure> Workspace::build_figure(const WorkspaceData::FigureState
             fig->subplot(rows, cols, index);
     }
     return fig;
+}
+
+void Workspace::set_layout_data_dirs(WorkspaceData&                  data,
+                                     const std::vector<std::string>& abs_dirs,
+                                     const std::string&              layout_path)
+{
+    namespace fs = std::filesystem;
+    data.data_dirs.clear();
+    data.data_dirs_rel.clear();
+    std::error_code ec;
+    const fs::path  base = fs::absolute(fs::path(layout_path), ec).parent_path().lexically_normal();
+    for (const std::string& dir : abs_dirs)
+    {
+        if (dir.empty())
+            continue;
+        const std::string abs = fs::absolute(fs::path(dir), ec).lexically_normal().string();
+        if (std::find(data.data_dirs.begin(), data.data_dirs.end(), abs) != data.data_dirs.end())
+            continue;
+        fs::path rel = fs::path(abs).lexically_relative(base);
+        if (rel.empty())
+            rel = ".";
+        data.data_dirs.push_back(abs);
+        data.data_dirs_rel.push_back(rel.generic_string());
+    }
+}
+
+std::vector<std::string> Workspace::layout_search_dirs(const WorkspaceData&            data,
+                                                       const std::string&              layout_path,
+                                                       const std::vector<std::string>& extra_dirs)
+{
+    namespace fs = std::filesystem;
+    std::vector<std::string> out;
+    auto                     add = [&out](const fs::path& p)
+    {
+        const std::string s = p.lexically_normal().string();
+        if (!s.empty() && s != "." && std::find(out.begin(), out.end(), s) == out.end())
+            out.push_back(s);
+    };
+    std::error_code ec;
+    const fs::path  base = fs::absolute(fs::path(layout_path), ec).parent_path();
+    add(base);
+    for (const std::string& rel : data.data_dirs_rel)
+        if (!rel.empty() && fs::path(rel).is_relative())
+            add(base / rel);
+    for (const std::string& abs : data.data_dirs)
+        if (fs::path(abs).is_absolute())
+            add(abs);
+    for (const std::string& dir : extra_dirs)
+        if (!dir.empty())
+            add(dir);
+    return out;
 }
 
 void Workspace::make_layout(WorkspaceData& data)

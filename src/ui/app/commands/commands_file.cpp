@@ -626,6 +626,32 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
+        // CSV bindings hold file names only: remember the folders those files
+        // are in (absolute and relative to the layout) so the layout finds
+        // them when it is saved somewhere else than next to its data.
+        {
+            std::vector<std::string> dirs;
+            for (const auto& f : data.figures)
+                for (const auto& ss : f.series)
+                {
+                    const auto binding = parse_data_binding(ss.binding);
+                    if (!binding || binding->scheme != BindingScheme::Csv)
+                        continue;
+                    std::string found = layout_session.csv_provider().locate(binding->source);
+                    if (found.empty() && ui_ctx.settings_store)
+                        for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                            if (std::filesystem::path(recent).filename().string()
+                                == binding->source)
+                            {
+                                found = recent;
+                                break;
+                            }
+                    if (!found.empty())
+                        dirs.push_back(std::filesystem::path(found).parent_path().string());
+                }
+            Workspace::set_layout_data_dirs(data, dirs, path);
+        }
+
         if (!Workspace::save(path, data))
         {
             SPECTRA_LOG_WARN("layout", "Could not write layout {}", path);
@@ -709,9 +735,17 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         namespace fs = std::filesystem;
         std::error_code ec;
         const fs::path  abs_path = fs::absolute(path, ec);
-        // CSV files are looked up next to the layout, then in the working directory.
-        layout_session.csv_provider().add_search_dir(abs_path.parent_path().string());
-        layout_session.csv_provider().add_search_dir(fs::current_path(ec).string());
+        // CSV files are looked up next to the layout, in the data folders the
+        // layout recorded (relative, then absolute), in the working directory
+        // and in the folders of recently opened data files.
+        {
+            std::vector<std::string> extra{fs::current_path(ec).string()};
+            if (ui_ctx.settings_store)
+                for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                    extra.push_back(fs::path(recent).parent_path().string());
+            for (const std::string& dir : Workspace::layout_search_dirs(data, path, extra))
+                layout_session.csv_provider().add_search_dir(dir);
+        }
         layout_session.last_dir = abs_path.parent_path().string();
 
         const bool fresh  = fig_mgr.count() == 0;

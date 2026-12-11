@@ -368,6 +368,43 @@ TEST(LegendOutside, ReservesAStripRightOfThePlot)
     EXPECT_FLOAT_EQ(pax.viewport().w, vin.w);
 }
 
+// QA S3-R2: subplots stacked in a column (the CSV picker's "Subplots", which
+// share x) keep aligned plot areas when only one of them has an outside
+// legend strip, so one time sits at the same x in every subplot.
+TEST(LegendOutside, StackedSubplotsKeepAlignedPlotAreas)
+{
+    for (LegendPosition pos : {LegendPosition::OutsideRight, LegendPosition::Best})
+    {
+        Figure fig({.width = 1400, .height = 800});
+        auto&  top    = fig.subplot(3, 1, 1);
+        auto&  middle = fig.subplot(3, 1, 2);
+        auto&  bottom = fig.subplot(3, 1, 3);
+        std::vector<float> x(200), y(200);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            x[i] = static_cast<float>(i);
+            y[i] = (i % 2) ? 1.0f : -1.0f;   // fills every corner: Best goes outside
+        }
+        top.line(x, x);   // unlabelled: no legend entry, no strip of its own
+        middle.line(x, y).label("volume");
+        bottom.line(x, y).label("a much longer series name");
+        fig.share_x(ShareAxes::All);
+        fig.legend().position = pos;
+        fig.compute_layout();
+
+        ASSERT_GT(bottom.outside_legend_area().w, 0.0f) << static_cast<int>(pos);
+        ASSERT_GT(middle.outside_legend_area().w, 0.0f) << static_cast<int>(pos);
+        EXPECT_EQ(top.outside_legend_area().w, 0.0f);
+        auto right = [](const Axes& a) { return a.viewport().x + a.viewport().w; };
+        EXPECT_FLOAT_EQ(right(top), right(bottom)) << static_cast<int>(pos);
+        EXPECT_FLOAT_EQ(right(middle), right(bottom)) << static_cast<int>(pos);
+        EXPECT_FLOAT_EQ(top.viewport().x, bottom.viewport().x);
+        // Each strip still holds its own legend: it starts right of the plot.
+        EXPECT_GE(middle.outside_legend_area().x, right(middle) - 0.5f);
+        EXPECT_EQ(legend_layout::effective_position(top, fig.legend()), pos);
+    }
+}
+
 TEST(LegendOutside, SvgDrawsTheLegendOutsideThePlot)
 {
     Figure fig({.width = 800, .height = 600});

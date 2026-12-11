@@ -485,6 +485,15 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
             grow_top[row] = std::max(grow_top[row], std::min(extra_top, vcap));
     }
 
+    // The widest outside-legend strip of each grid column's 2D axes: every 2D
+    // plot of the column ends at the same x, so stacked subplots (often
+    // sharing their x axis) line up even when only some have a strip.
+    std::vector<float> col_strip(static_cast<size_t>(cols), 0.0f);
+    for (size_t i = 0; i < slots && i < fig.axes().size(); ++i)
+        if (fig.axes()[i])
+            col_strip[i % static_cast<size_t>(cols)] =
+                std::max(col_strip[i % static_cast<size_t>(cols)], legend_w[i]);
+
     // Pass 2: final viewports (3D axes keep the plain cell).
     for (size_t i = 0; i < slots; ++i)
     {
@@ -501,7 +510,19 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
             const float  gb   = std::min(grow_bottom[row], vcap);
             r.y += gt;
             r.h = std::max(0.0f, r.h - gt - gb);
-            fig.axes()[i]->set_viewport(r, legend_w[i]);
+            // An axes with a strip gets the column's (its legend lays out
+            // from the strip's left edge); one without keeps the same room
+            // free, capped like AxesBase::set_viewport() caps a strip.
+            const float strip = col_strip[i % static_cast<size_t>(cols)];
+            if (legend_w[i] > 0.0f)
+            {
+                fig.axes()[i]->set_viewport(r, strip);
+            }
+            else
+            {
+                r.w -= std::min(strip, r.w * 0.5f);
+                fig.axes()[i]->set_viewport(r, 0.0f);
+            }
         }
         if (i < fig.all_axes().size() && fig.all_axes()[i])
             fig.all_axes()[i]->set_viewport(rects[i], legend_w[i]);

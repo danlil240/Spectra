@@ -4,7 +4,7 @@ Spectra is a GPU-accelerated plotting library for C++20, built on Vulkan 1.2+.
 
 ## Prerequisites
 
-- **C++20 compiler**: GCC 12+, Clang 15+, or MSVC 2022+
+- **C++20 compiler**: GCC 13+, Clang 17+, or MSVC 2022+
 - **CMake**: 3.20+
 - **Vulkan development files**: `libvulkan-dev` on Linux, LunarG Vulkan SDK on Windows, or `vulkan-headers` + `vulkan-loader` on macOS
 - **glslangValidator**: `glslang-tools` on Linux or `glslang` on macOS
@@ -31,8 +31,8 @@ If you are building a headless configuration, you can omit `libglfw3-dev` and co
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/spectra.git
-cd spectra
+git clone https://github.com/danlil240/Spectra.git
+cd Spectra
 
 # Configure and build
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -231,7 +231,7 @@ Spectra supports dynamic window resizing. When you resize a window:
 // Create a resizable window
 spectra::App app;
 auto& fig = app.figure();
-auto& ax = fig.subplot(1, 1, 0);
+auto& ax = fig.subplot(1, 1, 1);   // subplot positions are 1-based
 
 // ... add your data ...
 
@@ -417,14 +417,12 @@ with ax.batch() as b:
 ### Session Persistence
 
 ```python
-from spectra._persistence import save_session, restore_session
-
 # Save current session
-save_session(session, "my_session.json")
+sp.save_session(session, "my_session.json")
 
 # Later: restore session structure (data must be re-populated)
 new_session = sp.Session()
-figure_ids = restore_session(new_session, "my_session.json")
+figure_ids = sp.restore_session(new_session, "my_session.json")
 ```
 
 ## Architecture Overview

@@ -94,7 +94,18 @@ import spectra as sp
 
 pub = sp.Publisher("imu/accel_x", kind="2d", unit="m/s^2")
 pub.publish(t, a)                  # single sample
-pub.publish([t0, t1], [a0, a1])    # batched
+pub.publish([t0, t1], [a0, a1])    # batched: one sequence per component
+```
+
+`kind` is `"2d"` (x, y — the default) or `"3d"` (x, y, z).
+
+To plot a topic from a script instead of dragging it from the Topics panel:
+
+```python
+fig = sp.figure()
+ax = fig.subplot(1, 1, 1)
+series = ax.subscribe_topic("imu/accel_x")   # new series fed by the topic
+sp.show()
 ```
 
 See [`python/examples/topic_publisher.py`](../python/examples/topic_publisher.py)

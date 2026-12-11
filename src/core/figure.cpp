@@ -124,7 +124,10 @@ Axes& Figure::subplot(int rows, int cols, int index)
 {
     if (rows <= 0 || cols <= 0 || index < 1 || index > rows * cols)
     {
-        throw std::out_of_range("subplot index out of range");
+        throw std::out_of_range("subplot(" + std::to_string(rows) + ", " + std::to_string(cols)
+                                + ", " + std::to_string(index)
+                                + "): the position is 1-based and must be in 1.."
+                                + std::to_string(rows > 0 && cols > 0 ? rows * cols : 0));
     }
 
     // Update grid dimensions to the maximum seen
@@ -224,7 +227,10 @@ Axes3D& Figure::subplot3d(int rows, int cols, int index)
 {
     if (rows <= 0 || cols <= 0 || index < 1 || index > rows * cols)
     {
-        throw std::out_of_range("subplot3d index out of range");
+        throw std::out_of_range("subplot3d(" + std::to_string(rows) + ", " + std::to_string(cols)
+                                + ", " + std::to_string(index)
+                                + "): the position is 1-based and must be in 1.."
+                                + std::to_string(rows > 0 && cols > 0 ? rows * cols : 0));
     }
 
     if (rows > grid_rows_)

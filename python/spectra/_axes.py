@@ -669,6 +669,18 @@ class Axes:
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
+    def subscribe_topic(self, name: str) -> Series:
+        """Plot a live topic (see :class:`spectra.Publisher`): the backend
+        feeds a new series in this axes with every sample published on
+        *name*.  Returns that series (style it like any other)."""
+        payload = codec.encode_req_subscribe_topic(str(name), self._figure_id, self._index)
+        reply = self._session._request(P.REQ_SUBSCRIBE_TOPIC, payload)
+        index = codec.decode_resp_subscribe_topic(reply["payload"])["series_index"]
+        series = Series(self._session, self._figure_id, index, "line3d" if self._is_3d else "line", str(name))
+        series._has_data = True
+        self._series_list.append(series)
+        return series
+
     def colorbar(self, visible: bool = True) -> None:
         """Show (or hide) a colorbar for this axes' colormapped series
         (colormapped scatters, surfaces, images)."""

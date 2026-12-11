@@ -45,6 +45,7 @@ from ._errors import (
 from ._animation import ipc_sleep, FramePacer, BackendAnimator
 from ._log import set_log_level, get_log_level
 from .topic import Publisher
+from ._persistence import save_session, restore_session
 from . import style
 from ._inline import use_inline, use_window, display_mode
 
@@ -146,6 +147,15 @@ def _resolve_version() -> str:
 
 __version__ = _resolve_version()
 
+
+def __getattr__(name: str):
+    # EmbedSurface loads the native embed library: import it on first use.
+    if name == "EmbedSurface":
+        from ._embed import EmbedSurface
+
+        return EmbedSurface
+    raise AttributeError(f"module 'spectra' has no attribute {name!r}")
+
 __all__ = [
     # Easy API — one-liners
     "plot",
@@ -231,6 +241,9 @@ __all__ = [
     "set_log_level",
     "get_log_level",
     "Publisher",
+    "save_session",
+    "restore_session",
+    "EmbedSurface",
     "use_inline",
     "use_window",
     "display_mode",

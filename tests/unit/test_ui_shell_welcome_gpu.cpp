@@ -18,7 +18,11 @@
     #include "ui/app/window_ui_context.hpp"
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/series_ops.hpp"
+    #include "ui/data_sidebar/data_sidebar.hpp"
+    #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -252,6 +256,143 @@ TEST(UiShellWelcomeGpu, SeriesSelectionIsDroppedWhenAnotherFigureIsActive)
         EXPECT_EQ(ui.selection_context().type, ui::SelectionType::None);
         EXPECT_TRUE(ui.selection_context().selected_series.empty());
         EXPECT_EQ(ui.selection_context().series, nullptr);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+namespace
+{
+
+// Records where the sidebar asked it to plot.
+class RecordingProvider : public ui::data_sidebar::DataProvider
+{
+   public:
+    std::string_view id() const override { return "test"; }
+    std::string_view title() const override { return "Test"; }
+    void list_sources(std::vector<ui::data_sidebar::DataSource>&) override {}
+    ui::data_sidebar::PlotResult plot_field(uint64_t,
+                                            uint64_t,
+                                            const ui::data_sidebar::PlotTarget& t) override
+    {
+        targets.push_back(t);
+        return {true, "Plotted", nullptr};
+    }
+    std::vector<ui::data_sidebar::PlotTarget> targets;
+};
+
+}   // namespace
+
+// A Data-panel field dropped on the plot of a pane that is not the active
+// one is plotted there, not into the active pane's figure (QA S2-02).
+TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        // Figure 0 is active in the left pane, figure 1 is in the right one.
+        Figure left(FigureConfig{.width = 800, .height = 600});
+        Axes&  left_ax = left.subplot(1, 1, 1);
+        left_ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+        Figure right(FigureConfig{.width = 800, .height = 600});
+        Axes&  right_ax = right.subplot(1, 1, 1);
+        right_ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 0.0f});
+
+        ui::data_sidebar::DataSidebar sidebar;
+        auto* provider = static_cast<RecordingProvider*>(
+            sidebar.model().add_provider(std::make_unique<RecordingProvider>()));
+        sidebar.model().set_target_provider(
+            [&]
+            {
+                ui::data_sidebar::PlotTarget t;   // the active figure's plot
+                t.axes      = &left_ax;
+                t.figure_id = 0;
+                return t;
+            });
+
+        DockSystem dock;
+        dock.split_right(1, 0.5f);
+
+        // The window's input handler follows the active figure.
+        InputHandler input;
+        input.set_figure(&left);
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_input_handler(&input);
+        ui.set_data_sidebar(&sidebar);
+        ui.set_dock_system(&dock);
+        series_ops::Host host;
+        host.figure_ids = [] { return std::vector<FigureId>{0, 1}; };
+        host.figure     = [&](FigureId id) -> Figure*
+        { return id == 0 ? &left : id == 1 ? &right : nullptr; };
+        ui.set_series_ops_host(host);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        ui::data_sidebar::DataFieldDragPayload payload;
+        payload.source_key = 7;
+        payload.field_key  = 9;
+
+        Rect canvas{};
+        auto frame = [&](float mx, float my, bool down, bool drag)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = mx;
+            fi.mouse_y       = my;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            if (drag
+                && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern
+                                              | ImGuiDragDropFlags_SourceNoPreviewTooltip))
+            {
+                ImGui::SetDragDropPayload(ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
+                                          &payload,
+                                          sizeof(payload));
+                ImGui::EndDragDropSource();
+            }
+            ui.build_ui(left);
+            ImGui::EndFrame();
+            canvas = ui.get_layout_manager().canvas_rect();
+            // Lay the panes and their plots out the way the window does.
+            dock.update_layout(canvas);
+            for (const SplitPane* pane : dock.split_view().all_panes())
+            {
+                Rect b = pane->content_bounds();
+                (pane->figure_index() == 0 ? left_ax : right_ax)
+                    .set_viewport(Rect{b.x + 20.0f, b.y + 20.0f, b.w - 40.0f, b.h - 40.0f});
+            }
+        };
+
+        frame(-1.0f, -1.0f, false, false);
+        ASSERT_GT(canvas.w, 100.0f);
+        const SplitPane* right_pane = dock.split_view().pane_for_figure(1);
+        ASSERT_NE(right_pane, nullptr);
+        const Rect  rb = right_pane->content_bounds();
+        const float mx = rb.x + rb.w * 0.5f;
+        const float my = rb.y + rb.h * 0.5f;
+
+        const auto spot = ui.canvas_spot_at(left, mx, my);
+        EXPECT_EQ(spot.figure, &right);
+        EXPECT_EQ(spot.axes, static_cast<AxesBase*>(&right_ax));
+
+        frame(mx, my, true, true);
+        frame(mx, my, true, true);
+        frame(mx, my, false, false);   // release: the drop
+
+        ASSERT_EQ(provider->targets.size(), 1u) << "the field was not dropped";
+        EXPECT_EQ(provider->targets[0].axes, &right_ax)
+            << "plotted into the active pane's figure, not the one under the mouse";
+        EXPECT_EQ(provider->targets[0].figure_id, 1u);
     }
 
     ui::ThemeManager::set_current(nullptr);

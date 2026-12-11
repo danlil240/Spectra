@@ -1642,13 +1642,15 @@ void ImGuiIntegration::draw_topic_drop_target(Figure& figure)
         figure,
         ui::topics::TOPIC_DRAG_TYPE,
         "##topic_drop_overlay",
-        [this](const ImGuiPayload* p, int hover_idx)
+        [this, &figure](const ImGuiPayload* p, const CanvasSpot& spot)
         {
             if (p->DataSize != sizeof(ui::topics::TopicDragPayload))
                 return;
             const auto*    dp = static_cast<const ui::topics::TopicDragPayload*>(p->Data);
             std::string    name(dp->name);
-            const uint32_t axes_idx = (hover_idx >= 0) ? static_cast<uint32_t>(hover_idx) : 0u;
+            const uint32_t axes_idx = (spot.figure == &figure && spot.axes_index >= 0)
+                                          ? static_cast<uint32_t>(spot.axes_index)
+                                          : 0u;
             topics_panel_->submit_subscribe(name, topics_panel_->target_figure_id(), axes_idx);
             SPECTRA_LOG_INFO("topics",
                              "Drop subscribe topic=" + name + " axes=" + std::to_string(axes_idx));
@@ -1666,18 +1668,12 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
         figure,
         ui::logs::LOG_FIELD_DRAG_TYPE,
         "##log_field_drop_overlay",
-        [this, &figure](const ImGuiPayload* p, int hover_idx)
+        [this](const ImGuiPayload* p, const CanvasSpot& spot)
         {
             if (p->DataSize != sizeof(ui::logs::LogFieldDragPayload))
                 return;
-            const auto& dp  = *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
-            Axes*       ax  = nullptr;
-            const auto& all = figure.all_axes();
-            if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
-                ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get());
-            if (!ax && !figure.axes().empty())
-                ax = figure.axes().front().get();
-            log_browser_panel_->plot_payload(dp, ax);
+            const auto& dp = *static_cast<const ui::logs::LogFieldDragPayload*>(p->Data);
+            log_browser_panel_->plot_payload(dp, drop_axes(spot));
         });
 }
 
@@ -1692,23 +1688,18 @@ void ImGuiIntegration::draw_px4_field_drop_target(Figure& figure)
         figure,
         px4::PX4_FIELD_DRAG_TYPE,
         "##px4_field_drop_overlay",
-        [this, &figure](const ImGuiPayload* p, int hover_idx)
+        [this](const ImGuiPayload* p, const CanvasSpot& spot)
         {
             if (p->DataSize != sizeof(px4::Px4FieldDragPayload))
                 return;
-            const auto& dp  = *static_cast<const px4::Px4FieldDragPayload*>(p->Data);
-            Axes*       ax  = nullptr;
-            const auto& all = figure.all_axes();
-            if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
-                ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get());
-            if (!ax && !figure.axes().empty())
-                ax = figure.axes().front().get();
-            log_browser_panel_->plot_px4_payload(dp, ax);
+            const auto& dp = *static_cast<const px4::Px4FieldDragPayload*>(p->Data);
+            log_browser_panel_->plot_px4_payload(dp, drop_axes(spot));
         });
 }
 
 // Data sidebar drop target for fields whose source has no drop target of its
-// own (CSV columns): plotted into the hovered 2D axes, else the first axes.
+// own (CSV columns): plotted into the hovered 2D axes, else the first axes, of
+// the figure under the mouse (any pane, not only the active one).
 void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
 {
     if (!data_sidebar_)
@@ -1718,21 +1709,27 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
         figure,
         ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
         "##data_field_drop_overlay",
-        [this, &figure](const ImGuiPayload* p, int hover_idx)
+        [this, &figure](const ImGuiPayload* p, const CanvasSpot& spot)
         {
             if (p->DataSize != sizeof(ui::data_sidebar::DataFieldDragPayload))
                 return;
             const auto& dp = *static_cast<const ui::data_sidebar::DataFieldDragPayload*>(p->Data);
             auto&       model                   = data_sidebar_->model();
             ui::data_sidebar::PlotTarget target = model.current_target();
-            const auto&                  all    = figure.all_axes();
-            if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
+            Axes*                        ax     = drop_axes(spot);
+            // A figure of another pane without a 2D plot gets one, as the
+            // active figure does from current_target().
+            if (!ax && spot.figure != &figure)
+                ax = &spot.figure->subplot(1, 1, 1);
+            if (ax)
             {
-                if (auto* ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get()))
-                {
-                    target.axes       = ax;
-                    target.axes_index = static_cast<uint32_t>(hover_idx);
-                }
+                target.axes       = ax;
+                target.axes_index = 0;
+                for (size_t i = 0; i < spot.figure->axes().size(); ++i)
+                    if (spot.figure->axes()[i].get() == ax)
+                        target.axes_index = static_cast<uint32_t>(i);
+                if (spot.figure_id != INVALID_FIGURE_ID)
+                    target.figure_id = spot.figure_id;
             }
             model.plot_payload(dp, target);
         });
@@ -1841,27 +1838,77 @@ void ImGuiIntegration::draw_plugin_drop_targets(Figure& figure)
             figure,
             t.type.c_str(),
             t.window_id.c_str(),
-            [&figure, &t](const ImGuiPayload* p, int hover_idx)
+            [&t](const ImGuiPayload* p, const CanvasSpot& spot)
             {
-                Axes*       ax  = nullptr;
-                const auto& all = figure.all_axes();
-                if (hover_idx >= 0 && static_cast<size_t>(hover_idx) < all.size())
-                    ax = dynamic_cast<Axes*>(all[static_cast<size_t>(hover_idx)].get());
-                if (!ax && !figure.axes().empty())
-                    ax = figure.axes().front().get();
                 if (t.fn)
-                    t.fn(p->Data, static_cast<size_t>(p->DataSize), ax);
+                    t.fn(p->Data, static_cast<size_t>(p->DataSize), drop_axes(spot));
             });
     }
 }
 
-void ImGuiIntegration::draw_canvas_drop_overlay(
-    Figure&                                              figure,
-    const char*                                          payload_type,
-    const char*                                          window_id,
-    const std::function<void(const ImGuiPayload*, int)>& on_drop)
+ImGuiIntegration::CanvasSpot ImGuiIntegration::canvas_spot_at(Figure& active,
+                                                              float   x,
+                                                              float   y) const
 {
-    if (!layout_manager_ || !input_handler_)
+    CanvasSpot spot;
+    spot.figure = &active;
+    if (dock_system_ && dock_system_->is_split() && series_ops_host_.figure)
+    {
+        const SplitPane* pane = dock_system_->split_view().pane_at_point(x, y);
+        if (pane && pane->figure_index() != INVALID_FIGURE_ID)
+        {
+            if (Figure* fig = series_ops_host_.figure(pane->figure_index()))
+            {
+                spot.figure    = fig;
+                spot.figure_id = pane->figure_index();
+            }
+        }
+    }
+    auto inside = [x, y](const AxesBase& ax)
+    {
+        const Rect& vp = ax.viewport();
+        return x >= vp.x && x <= vp.x + vp.w && y >= vp.y && y <= vp.y + vp.h;
+    };
+    // 3D axes first, as InputHandler::hit_test_all_axes does.
+    const auto& all = spot.figure->all_axes();
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        if (all[i] && inside(*all[i]))
+        {
+            spot.axes       = all[i].get();
+            spot.axes_index = static_cast<int>(i);
+            return spot;
+        }
+    }
+    const auto& axes_2d = spot.figure->axes();
+    for (size_t i = 0; i < axes_2d.size(); ++i)
+    {
+        if (axes_2d[i] && inside(*axes_2d[i]))
+        {
+            spot.axes       = axes_2d[i].get();
+            spot.axes_index = static_cast<int>(i);
+            return spot;
+        }
+    }
+    return spot;
+}
+
+Axes* ImGuiIntegration::drop_axes(const CanvasSpot& spot)
+{
+    if (auto* ax = dynamic_cast<Axes*>(spot.axes))
+        return ax;
+    if (spot.figure && !spot.figure->axes().empty())
+        return spot.figure->axes().front().get();
+    return nullptr;
+}
+
+void ImGuiIntegration::draw_canvas_drop_overlay(
+    Figure&                                                            figure,
+    const char*                                                        payload_type,
+    const char*                                                        window_id,
+    const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop)
+{
+    if (!layout_manager_)
         return;
 
     // Only show the drop overlay while a matching payload is being dragged.
@@ -1873,25 +1920,14 @@ void ImGuiIntegration::draw_canvas_drop_overlay(
     if (bounds.w < 1.0f || bounds.h < 1.0f)
         return;
 
-    // Highlight the axes currently under the mouse, so the user sees which
-    // subplot the drop will land on.
-    ImGuiIO&    io        = ImGui::GetIO();
-    AxesBase*   hover_ax  = input_handler_->hit_test_all_axes(static_cast<double>(io.MousePos.x),
-                                                           static_cast<double>(io.MousePos.y));
-    int         hover_idx = -1;
-    const auto& all       = figure.all_axes();
-    for (size_t i = 0; i < all.size(); ++i)
-    {
-        if (all[i].get() == hover_ax)
-        {
-            hover_idx = static_cast<int>(i);
-            break;
-        }
-    }
+    // Highlight the axes currently under the mouse, in whichever pane, so the
+    // user sees which plot the drop will land on.
+    const ImGuiIO&   io   = ImGui::GetIO();
+    const CanvasSpot spot = canvas_spot_at(figure, io.MousePos.x, io.MousePos.y);
 
-    if (hover_ax && hover_idx >= 0)
+    if (spot.axes)
     {
-        const auto& vp     = hover_ax->viewport();
+        const auto& vp     = spot.axes->viewport();
         ImDrawList* dl     = ui::canvas_overlay_draw_list();
         const auto& th     = theme_colors();
         ImU32       fill   = IM_COL32(static_cast<int>(th.accent.r * 255),
@@ -1928,7 +1964,7 @@ void ImGuiIntegration::draw_canvas_drop_overlay(
         if (ImGui::BeginDragDropTarget())
         {
             if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(payload_type))
-                on_drop(p, hover_idx);
+                on_drop(p, spot);
             ImGui::EndDragDropTarget();
         }
     }

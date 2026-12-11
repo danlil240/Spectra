@@ -410,6 +410,18 @@ class ImGuiIntegration
     void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
     const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
+    // The figure and axes under a screen point, among the figures on screen:
+    // with split panes the figure of the pane under the point (looked up with
+    // the series ops host), else `active`.  Canvas drops land there.
+    struct CanvasSpot
+    {
+        Figure*   figure     = nullptr;             // never null
+        FigureId  figure_id  = INVALID_FIGURE_ID;   // set for a pane's figure
+        AxesBase* axes       = nullptr;             // nullptr: not over an axes
+        int       axes_index = -1;                  // slot in axes() (2D) or all_axes() (3D)
+    };
+    CanvasSpot canvas_spot_at(Figure& active, float x, float y) const;
+
     // Mode transition (owned externally by App)
     void            set_mode_transition(ModeTransition* mt) { mode_transition_ = mt; }
     ModeTransition* mode_transition() const { return mode_transition_; }
@@ -917,13 +929,17 @@ class ImGuiIntegration
     // The plugins' canvas drop targets (add_canvas_drop_target).
     void draw_plugin_drop_targets(Figure& figure);
     // Invisible canvas-wide drop overlay shared by the topic and log-field
-    // drop targets: highlights the axes under the mouse while a `payload_type`
-    // payload is dragged and calls `on_drop(payload, axes_index)` on release
-    // (axes_index is -1 when the mouse is not over an axes).
-    void draw_canvas_drop_overlay(Figure&                                              figure,
-                                  const char*                                          payload_type,
-                                  const char*                                          window_id,
-                                  const std::function<void(const ImGuiPayload*, int)>& on_drop);
+    // drop targets: highlights the axes under the mouse, in whichever pane,
+    // while a `payload_type` payload is dragged and calls
+    // `on_drop(payload, spot)` on release with canvas_spot_at() the mouse.
+    void draw_canvas_drop_overlay(
+        Figure&                                                            figure,
+        const char*                                                        payload_type,
+        const char*                                                        window_id,
+        const std::function<void(const ImGuiPayload*, const CanvasSpot&)>& on_drop);
+    // The 2D axes a drop at `spot` plots into: the hovered one, else the
+    // first of the spot's figure (nullptr when it has none).
+    static Axes* drop_axes(const CanvasSpot& spot);
     // Viewport-wide drop zone used on the empty-app welcome screen.
     void draw_welcome_drop_overlay(const char*                                     payload_type,
                                    const std::function<void(const ImGuiPayload*)>& on_drop);

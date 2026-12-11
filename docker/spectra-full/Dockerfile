@@ -44,6 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxi-dev \
     libxkbcommon-dev \
     libgl1-mesa-dev \
+    libzstd-dev \
+    liblz4-dev \
     libglfw3-dev \
     \
     # Python — icon generation, golden test image comparison, Python bindings

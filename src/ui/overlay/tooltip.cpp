@@ -37,6 +37,25 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
     {
         case HoverHitKind::Vertex:
         case HoverHitKind::Segment:
+            // A reference line (event marker, threshold) has one coordinate
+            // that means something; where along the line the cursor sits is
+            // not data, so no interpolated row and no slope.
+            if (const auto* ref = dynamic_cast<const LineSeries*>(nearest.series);
+                ref && ref->is_reference_line() && ref->point_count() == 2)
+            {
+                const auto xs = ref->x_data();
+                const auto ys = ref->y_data();
+                if (xs[0] == xs[1])
+                {
+                    rows.push_back({"X", x_str(nearest.data_x)});
+                    break;
+                }
+                if (ys[0] == ys[1])
+                {
+                    rows.push_back({"Y", y_str(nearest.data_y)});
+                    break;
+                }
+            }
             rows.push_back({"X", x_str(nearest.data_x)});
             rows.push_back({nearest.kind == HoverHitKind::Segment ? "Y (interp.)" : "Y",
                             y_str(nearest.data_y)});

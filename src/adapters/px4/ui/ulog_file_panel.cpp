@@ -283,8 +283,9 @@ const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULog
             count = ts->rows.size();
             rate = topic_rate_hz(count, ts->rows[0].timestamp_us, ts->rows[count - 1].timestamp_us);
         }
-        row.label  = log_topic_label(key, count, rate);
-        row.fields = mgr.topic_fields(row.topic, row.multi_id);
+        row.label   = log_topic_label(key, count, rate);
+        row.samples = count;
+        row.fields  = mgr.topic_fields(row.topic, row.multi_id);
         cache.rows.push_back(std::move(row));
     }
     return cache.rows;
@@ -307,6 +308,12 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
         const TopicMatch match = match_topic(topic_key, row.fields, filter);
         if (!match.shown)
             continue;
+        // A topic of an open log with no samples has nothing to plot.
+        if (reader.is_open() && row.samples == 0 && !show_empty_topics_)
+        {
+            ++hidden_empty_topics_;
+            continue;
+        }
         any_shown = true;
 
         // The filter found fields inside the topic: open it, so they can be seen.  The nodes
@@ -326,6 +333,8 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
         }
         if (open)
         {
+            // Fields sit one more step in than topics, so the two levels read apart.
+            ImGui::Indent(ImGui::GetStyle().IndentSpacing * 0.5f);
             for (const size_t field_index : match.fields)
             {
                 const std::string& field = row.fields[field_index];
@@ -333,6 +342,11 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                 // resolves paths directly, so no array index is split off.
                 const bool clicked =
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
+                                         | ImGuiHoveredFlags_NoSharedDelay))
+                    ImGui::SetTooltip("Double-click: add to the plot you last clicked\n"
+                                      "Shift+double-click: new subplot\n"
+                                      "Drag: drop on any plot");
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
                     const Px4FieldDragPayload payload =
@@ -352,6 +366,7 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                     }
                 }
             }
+            ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
             ImGui::TreePop();
         }
         ImGui::PopID();
@@ -375,6 +390,23 @@ void ULogFilePanel::draw_topic_tree()
 
     std::string filter(topic_filter_buf_);
     std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
+
+    // Shown only when the log has such topics (known after the first frame).
+    if (hidden_empty_topics_ > 0 || show_empty_topics_)
+    {
+        char label[64];
+        if (show_empty_topics_)
+            std::snprintf(label, sizeof(label), "Show empty topics");
+        else
+            std::snprintf(label,
+                          sizeof(label),
+                          "Show empty topics (%zu hidden)",
+                          hidden_empty_topics_);
+        ImGui::Checkbox(label, &show_empty_topics_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Topics the log declares but never wrote a sample for");
+    }
+    hidden_empty_topics_ = 0;
 
     ImGui::BeginChild("TopicTree", ImVec2(0, 0), 1);
 
@@ -412,6 +444,8 @@ void ULogFilePanel::draw_topic_tree()
         const ImVec4 muted = spectra::ui::to_imvec4(spectra::ui::theme().text_secondary);
         if (plot_mgr_->available_topics().empty())
             ImGui::TextColored(muted, "This log contains no topics.");
+        else if (topic_filter_buf_[0] == '\0')
+            ImGui::TextColored(muted, "Every topic in this log is empty.");
         else
         {
             ImGui::PushStyleColor(ImGuiCol_Text, muted);

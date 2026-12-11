@@ -435,6 +435,13 @@ class Axes : public AxesBase
     void yaxis_datetime(bool enabled) { y_datetime_ = enabled; }
     bool yaxis_datetime() const { return y_datetime_; }
 
+    /// Unix time (seconds) that x = 0 stands for while the axis shows a time
+    /// span as "seconds from start" instead of dates; 0 when the x values are
+    /// not shifted.  Bookkeeping only (ticks and limits do not read it): the
+    /// "X axis as date/time" toggle uses it to move between the two views.
+    void   xaxis_time_origin(double unix_seconds) { x_time_origin_ = unix_seconds; }
+    double xaxis_time_origin() const { return x_time_origin_; }
+
     /// Fixed ticks (matplotlib's xticks / yticks): marks only at `positions`
     /// inside the axis limits, labelled with `labels` (same length) or, when
     /// `labels` is empty, with the formatted values.  An empty `positions`
@@ -660,10 +667,11 @@ class Axes : public AxesBase
 
     std::string               xlabel_;
     std::string               ylabel_;
-    ScaleType                 xscale_     = ScaleType::Linear;
-    ScaleType                 yscale_     = ScaleType::Linear;
-    bool                      x_datetime_ = false;
-    bool                      y_datetime_ = false;
+    ScaleType                 xscale_        = ScaleType::Linear;
+    ScaleType                 yscale_        = ScaleType::Linear;
+    bool                      x_datetime_    = false;
+    double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
+    bool                      y_datetime_    = false;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;
     AutoscaleMode             autoscale_mode_ = AutoscaleMode::Padded;

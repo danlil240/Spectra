@@ -996,6 +996,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("New Figure", "figure.new"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
+    file.add(command("Open Layout...", "file.open_layout"));
     {
         MenuAction recent;
         recent.label   = RECENT_LAYOUTS_MENU;   // filled by sync_recent_layouts_menu()

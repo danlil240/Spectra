@@ -11,7 +11,7 @@ pkgdesc="GPU-accelerated scientific plotting library"
 arch=('x86_64')
 url="https://github.com/danlil240/Spectra"
 license=('MIT' 'Apache-2.0' 'Zlib' 'OFL-1.1' 'CC-BY-4.0')
-depends=('vulkan-icd-loader' 'glfw' 'vulkan-driver')
+depends=('vulkan-icd-loader' 'glfw' 'vulkan-driver' 'zstd' 'lz4')
 makedepends=('cmake' 'git' 'glslang' 'vulkan-headers')
 optdepends=('eigen: Eigen vector adapters for C++ consumers'
             'ffmpeg: video export')

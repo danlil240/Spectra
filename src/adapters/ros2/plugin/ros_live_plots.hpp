@@ -1,0 +1,137 @@
+#pragma once
+
+// RosLivePlots — live ROS topic fields as line series in the main app's
+// figures, for one window.
+//
+// A field of a topic ("/imu" → "linear_acceleration.x") becomes a line series
+// on any axes.  Each topic has one GenericSubscriber per window over the
+// process's subscription hub, so windows plotting the same topic share its
+// ROS subscription.  Once per main-loop pass tick() appends what arrived to
+// the series of the figures on screen, at the time the message was received
+// (seconds since `origin_ns` on the node clock), breaks the line where the
+// samples stopped (px4::LiveGapDetector) and keeps history_seconds() of data.
+// The first series of an axes makes it follow the newest view_seconds().
+//
+// Series are recognised by address and Series::instance_id(); a feed whose
+// series is no longer in any of the window's figures is dropped, and a topic
+// with no feed left (and not started from the Data sidebar) is unsubscribed.
+//
+// Threading: app thread.  The arrival clock of a topic is written on the hub
+// thread.
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <unordered_map>
+
+#include "io/mavlink/live_gap.hpp"
+
+namespace rclcpp
+{
+class Clock;
+}
+
+namespace spectra
+{
+class Axes;
+class Figure;
+class LineSeries;
+class Series;
+}   // namespace spectra
+
+namespace spectra::adapters::ros2
+{
+
+class GenericSubscriber;
+class RosCore;
+
+class RosLivePlots
+{
+   public:
+    enum class State
+    {
+        Stopped,   // not subscribed
+        Running,   // subscribed, a message arrived recently
+        Faulted,   // subscribed, silent for longer than its usual interval allows
+    };
+
+    // `core` must be running and outlive this.  X = (receive time - origin_ns).
+    RosLivePlots(RosCore& core, int64_t origin_ns);
+    ~RosLivePlots();   // unsubscribes every topic first
+
+    RosLivePlots(const RosLivePlots&)            = delete;
+    RosLivePlots& operator=(const RosLivePlots&) = delete;
+
+    // Adds field `field` of `topic` to `ax` as a live line.  Null with `error`
+    // set when the topic, its type or the field is unknown.
+    LineSeries* plot(const std::string& topic,
+                     const std::string& field,
+                     Axes&              ax,
+                     std::string&       error);
+
+    // Appends what arrived to the live series of `figure`.  Returns the number
+    // of samples appended.
+    size_t update(Figure& figure);
+
+    // Once per main-loop pass: drops the feeds whose series are no longer in
+    // `all` (the window's figures; `shown` when empty), update() for every
+    // figure (a hidden tab keeps recording), and unsubscribes topics nothing
+    // uses.  True when a figure in `shown` grew (it needs a redraw).
+    bool tick(std::span<Figure* const> shown, std::span<Figure* const> all = {});
+
+    // Subscribe without plotting (the Data sidebar's start button), and stop:
+    // the topic's feeds go, its series keep their data.
+    bool start(const std::string& topic, std::string& error);
+    void stop(const std::string& topic);
+
+    // `now_s` on the plots' time base (see now_s()).
+    State state(const std::string& topic, double now_s) const;
+    // Seconds since origin_ns on the node clock.
+    double now_s() const;
+
+    size_t feed_count() const { return feeds_.size(); }
+    double view_seconds() const { return 30.0; }
+    double history_seconds() const { return 600.0; }
+
+   private:
+    // When messages of a topic arrive (hub thread writes, app thread reads).
+    struct ArrivalClock
+    {
+        std::atomic<int64_t> last_ns{0};
+        std::atomic<int64_t> interval_ns{0};
+    };
+    struct Topic
+    {
+        std::unique_ptr<GenericSubscriber> sub;
+        std::shared_ptr<ArrivalClock>      clock;
+        int64_t                            subscribed_ns{0};
+        bool                               started{false};   // from the Data sidebar
+    };
+    struct Feed
+    {
+        uint64_t             instance = 0;   // Series::instance_id()
+        std::string          topic;
+        int                  extractor = -1;
+        px4::LiveGapDetector gap;
+        double               last_t   = 0.0;
+        bool                 has_last = false;
+    };
+
+    Topic*  subscribe(const std::string& topic, std::string& error);
+    void    release_unused(const std::string& topic);
+    void    drop_feed(std::unordered_map<const Series*, Feed>::iterator it);
+    size_t  pump(Series& s, Feed& feed);
+    int64_t node_now_ns() const;
+
+    RosCore&                                core_;
+    int64_t                                 origin_ns_;
+    std::shared_ptr<rclcpp::Clock>          clock_;
+    std::map<std::string, Topic>            topics_;
+    std::unordered_map<const Series*, Feed> feeds_;
+};
+
+}   // namespace spectra::adapters::ros2

@@ -739,6 +739,88 @@ TEST(EdgeCases, NullNodeConstructionDoesNotCrash)
 }
 
 // ---------------------------------------------------------------------------
+// LogViewerPanel per-panel state: several windows each have a Log Viewer
+// panel on the one RosLogViewer, and each keeps its own filter, pause and
+// clear.
+// ---------------------------------------------------------------------------
+
+static void inject_abc(RosLogViewer& v)
+{
+    v.inject(make(1, LogSeverity::Info, "/n", "a"));
+    v.inject(make(2, LogSeverity::Warn, "/n", "b"));
+    v.inject(make(3, LogSeverity::Error, "/n", "c"));
+}
+
+TEST(LogViewerPanelState, TwoPanelsHaveTheirOwnFilters)
+{
+    auto v = make_viewer();
+    inject_abc(*v);
+    LogViewerPanel a(*v);
+    LogViewerPanel b(*v);
+
+    LogFilter f;
+    f.min_severity = LogSeverity::Warn;
+    a.set_filter(f);
+
+    EXPECT_EQ(a.shown_entries().size(), 2u);
+    EXPECT_EQ(b.shown_entries().size(), 3u);
+    EXPECT_EQ(a.filter().min_severity, LogSeverity::Warn);
+    EXPECT_EQ(v->filter().min_severity, LogSeverity::Debug);   // the shared filter is untouched
+}
+
+TEST(LogViewerPanelState, PauseFreezesOnlyThatPanel)
+{
+    auto v = make_viewer();
+    inject_abc(*v);
+    LogViewerPanel a(*v);
+    LogViewerPanel b(*v);
+
+    a.set_paused(true);
+    EXPECT_TRUE(a.is_paused());
+    EXPECT_FALSE(b.is_paused());
+    v->inject(make(4, LogSeverity::Info, "/n", "d"));
+
+    EXPECT_EQ(a.shown_entries().size(), 3u);
+    EXPECT_EQ(b.shown_entries().size(), 4u);
+    EXPECT_FALSE(v->is_paused());   // the shared viewer keeps recording
+
+    a.set_paused(false);
+    EXPECT_EQ(a.shown_entries().size(), 4u);
+}
+
+TEST(LogViewerPanelState, ClearHidesOnlyInThatPanel)
+{
+    auto v = make_viewer();
+    inject_abc(*v);
+    LogViewerPanel a(*v);
+    LogViewerPanel b(*v);
+
+    a.clear_view();
+    EXPECT_EQ(a.shown_entries().size(), 0u);
+    EXPECT_EQ(b.shown_entries().size(), 3u);
+    EXPECT_EQ(v->entry_count(), 3u);
+
+    v->inject(make(4, LogSeverity::Info, "/n", "e"));
+    ASSERT_EQ(a.shown_entries().size(), 1u);
+    EXPECT_EQ(a.shown_entries()[0].message, "e");
+    EXPECT_EQ(b.shown_entries().size(), 4u);
+}
+
+TEST(LogViewerPanelState, SeverityPillHidesThatLevel)
+{
+    auto v = make_viewer();
+    inject_abc(*v);
+    LogViewerPanel a(*v);
+    a.set_severity_visible(LogSeverity::Warn, false);
+    EXPECT_FALSE(a.severity_visible(LogSeverity::Warn));
+    EXPECT_TRUE(a.severity_visible(LogSeverity::Info));
+    const auto shown = a.shown_entries();
+    ASSERT_EQ(shown.size(), 2u);
+    EXPECT_EQ(shown[0].message, "a");
+    EXPECT_EQ(shown[1].message, "c");
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 // Uses GTest::gtest_main (no custom main / no RclcppEnvironment).

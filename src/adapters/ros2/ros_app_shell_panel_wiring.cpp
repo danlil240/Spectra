@@ -1,6 +1,5 @@
 #include "ros_app_shell.hpp"
 
-#include "ui/node_graph_panel.hpp"
 #include "ui/shell/panel.hpp"
 #include "ui/theme/icons.hpp"
 
@@ -15,113 +14,72 @@ using spectra::ui::shell::DockSlot;
 using spectra::ui::shell::PanelInfo;
 }   // namespace
 
-void RosAppShell::wire_panel_callbacks()
+// ---------------------------------------------------------------------------
+// RosPanelActions: what this window does when its ROS panels ask
+// ---------------------------------------------------------------------------
+
+void RosAppShell::request_select_topic(const std::string& topic, const std::string& type_hint)
 {
-    if (topic_list_)
+    on_topic_selected(topic, type_hint);
+}
+
+void RosAppShell::request_plot(const std::string& topic_field, const std::string& type_hint)
+{
+    add_topic_plot(topic_field, type_hint);
+}
+
+void RosAppShell::request_plot_field(const std::string& topic,
+                                     const std::string& field,
+                                     const std::string& type)
+{
+    // Plotted by draw() once the frame's panels have run.
+    workspace_state_.select_topic(topic, type);
+    workspace_state_.select_field(field);
+    workspace_state_.request_plot();
+}
+
+void RosAppShell::request_plot_drop(const FieldDragPayload& payload, PlotTarget target)
+{
+    handle_plot_request(payload, target);
+}
+
+void RosAppShell::request_show_panel(const char* id)
+{
+    set_panel_visible(id, true);
+}
+
+void RosAppShell::request_show_log_time(int64_t stamp_ns)
+{
+    show_log_time(stamp_ns);
+}
+
+bool RosAppShell::request_open_bag(const std::string& path)
+{
+    return open_bag(path);
+}
+
+void RosAppShell::request_close_bag()
+{
+    close_bag();
+}
+
+bool RosAppShell::is_favorite_topic(const std::string& topic) const
+{
+    return favorite_topics_.contains(topic);
+}
+
+void RosAppShell::toggle_favorite_topic(const std::string& topic)
+{
+    if (topic.empty())
+        return;
+    if (favorite_topics_.contains(topic))
+        favorite_topics_.erase(topic);
+    else
+        favorite_topics_.insert(topic);
+    if (session_mgr_)
     {
-        topic_list_->set_select_callback([this](const std::string& topic)
-                                         { on_topic_selected(topic); });
-
-        topic_list_->set_plot_callback([this](const std::string& topic) { on_topic_plot(topic); });
-
-        topic_list_->set_field_plot_callback(
-            [this](const std::string& topic, const std::string& field, const std::string& type)
-            {
-                workspace_state_.select_topic(topic, type);
-                workspace_state_.select_field(field);
-                workspace_state_.request_plot();
-            });
-
-        topic_list_->set_favorite_callbacks(
-            [this](const std::string& topic) { return favorite_topics_.contains(topic); },
-            [this](const std::string& topic)
-            {
-                if (topic.empty())
-                    return;
-                if (favorite_topics_.contains(topic))
-                    favorite_topics_.erase(topic);
-                else
-                    favorite_topics_.insert(topic);
-                if (session_mgr_)
-                {
-                    std::vector<std::string> favorites(favorite_topics_.begin(),
-                                                       favorite_topics_.end());
-                    session_mgr_->save_favorites(favorites);
-                }
-            });
-    }
-
-    drag_drop_ = std::make_unique<FieldDragDrop>();
-    drag_drop_->set_plot_request_callback([this](const FieldDragPayload& payload, PlotTarget target)
-                                          { handle_plot_request(payload, target); });
-
-    if (topic_list_)
-        topic_list_->set_drag_drop(drag_drop_.get());
-    if (topic_echo_)
-        topic_echo_->set_drag_drop(drag_drop_.get());
-
-    // Wire echo panel into topic list so the monitor can show inline echo.
-    if (topic_list_ && topic_echo_)
-        topic_list_->set_echo_panel(topic_echo_.get());
-
-    if (topic_stats_)
-    {
-        topic_stats_->set_plot_callback(
-            [this](const std::string& topic)
-            {
-                if (!topic.empty())
-                    on_topic_plot(topic);
-            });
-        topic_stats_->set_echo_callback(
-            [this](const std::string& topic)
-            {
-                if (!topic.empty())
-                    on_topic_selected(topic);
-                set_panel_visible("ros.topic_echo", true);
-            });
-        topic_stats_->set_favorite_callback(
-            [this](const std::string& topic)
-            {
-                if (topic.empty())
-                    return;
-                if (favorite_topics_.contains(topic))
-                    favorite_topics_.erase(topic);
-                else
-                    favorite_topics_.insert(topic);
-                if (session_mgr_)
-                {
-                    std::vector<std::string> favorites(favorite_topics_.begin(),
-                                                       favorite_topics_.end());
-                    session_mgr_->save_favorites(favorites);
-                }
-            });
-    }
-
-    if (log_viewer_panel_)
-        log_viewer_panel_->set_seek_callback([this](int64_t stamp_ns) { show_log_time(stamp_ns); });
-
-    if (node_graph_panel_)
-    {
-        node_graph_panel_->set_select_callback(
-            [this](const GraphNode& n)
-            {
-                if (n.kind == GraphNodeKind::Topic)
-                {
-                    on_topic_selected(n.id);
-                }
-                else if (param_editor_)
-                {
-                    param_editor_->set_target_node(n.id);
-                    set_panel_visible("ros.param_editor", true);
-                }
-            });
-
-        node_graph_panel_->set_activate_callback(
-            [this](const GraphNode& n)
-            {
-                if (n.kind == GraphNodeKind::Topic)
-                    add_topic_plot(n.id);
-            });
+        std::vector<std::string> favorites(favorite_topics_.begin(), favorite_topics_.end());
+        session_mgr_->save_favorites(favorites);
     }
 }
 
@@ -187,29 +145,9 @@ void RosAppShell::on_register_panels()
         panels().add(std::make_unique<CallbackPanel>(std::move(info), std::move(draw_fn)));
     };
 
-    add_panel("ros.topic_list",
-              "Topic Monitor",
-              "Topics",
-              Icon::List,
-              DockSlot::Left,
-              true,
-              [this](bool* p_open) { draw_topic_list(p_open); });
-
-    add_panel("ros.topic_echo",
-              "Topic Echo",
-              "Topics",
-              Icon::Command,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_topic_echo(p_open); });
-
-    add_panel("ros.topic_stats",
-              "Topic Stats",
-              "Topics",
-              Icon::BarChart,
-              DockSlot::Right,
-              false,
-              [this](bool* p_open) { draw_topic_stats(p_open); });
+    // The ROS panels around the two of spectra-ros, in the order they always had.
+    if (ros_panels_)
+        ros_panels_->register_topic_panels(panels());
 
     add_panel("ros.plot_area",
               "Plot Area",
@@ -227,93 +165,8 @@ void RosAppShell::on_register_panels()
               false,
               [this](bool* p_open) { draw_expression_editor(p_open); });
 
-    add_panel("ros.bag_info",
-              "Bag Info",
-              "Bag",
-              Icon::Database,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_bag_info(p_open); });
-
-    add_panel("ros.bag_playback",
-              "Bag Playback",
-              "Bag",
-              Icon::Play,
-              DockSlot::Bottom,
-              false,
-              [this](bool* p_open) { draw_bag_playback(p_open); });
-
-    add_panel("ros.log_viewer",
-              "Log Viewer",
-              "Diagnostics",
-              Icon::FileText,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_log_viewer(p_open); });
-
-    add_panel("ros.diagnostics",
-              "Diagnostics",
-              "Diagnostics",
-              Icon::Warning,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_diagnostics(p_open); });
-
-    add_panel("ros.node_graph",
-              "Node Graph",
-              "Diagnostics",
-              Icon::Link,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_node_graph(p_open); });
-
-    add_panel("ros.displays",
-              "Displays",
-              "3D / RViz",
-              Icon::Eye,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_displays_panel(p_open); });
-
-    add_panel("ros.scene_viewport",
-              "3D Scene",
-              "3D / RViz",
-              Icon::Maximize,
-              DockSlot::Center,
-              false,
-              [this](bool* p_open) { draw_scene_viewport(p_open); });
-
-    add_panel("ros.inspector",
-              "Inspector",
-              "3D / RViz",
-              Icon::Search,
-              DockSlot::Right,
-              false,
-              [this](bool* p_open) { draw_inspector_panel(p_open); });
-
-    add_panel("ros.tf_tree",
-              "TF Tree",
-              "3D / RViz",
-              Icon::Timeline,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_tf_tree(p_open); });
-
-    add_panel("ros.param_editor",
-              "Param Editor",
-              "Services",
-              Icon::Settings,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_param_editor(p_open); });
-
-    add_panel("ros.service_caller",
-              "Service Caller",
-              "Services",
-              Icon::Wrench,
-              DockSlot::Floating,
-              false,
-              [this](bool* p_open) { draw_service_caller(p_open); });
+    if (ros_panels_)
+        ros_panels_->register_tool_panels(panels());
 
     for (const auto& [id, visible] : pending_panel_visibility_)
         panels().set_visible(id, visible);

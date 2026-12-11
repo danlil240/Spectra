@@ -1,0 +1,127 @@
+{
+ "version": 1,
+ "name": "Position Tracking",
+ "description": "Local position and velocity against their setpoints.",
+ "groups": [
+  {
+   "title": "North position (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "x",
+     "label": "x"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "x",
+     "label": "x sp"
+    }
+   ]
+  },
+  {
+   "title": "East position (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "y",
+     "label": "y"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "y",
+     "label": "y sp"
+    }
+   ]
+  },
+  {
+   "title": "Altitude (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "z",
+     "label": "altitude (\u2212z)",
+     "scale": -1.0
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "z",
+     "label": "altitude sp (\u2212z)",
+     "scale": -1.0
+    }
+   ]
+  },
+  {
+   "title": "Horizontal velocity (m/s)",
+   "ylabel": "m/s",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "vx",
+     "label": "vx"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "vx",
+     "label": "vx sp"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "vy",
+     "label": "vy"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "vy",
+     "label": "vy sp"
+    }
+   ]
+  },
+  {
+   "title": "Vertical velocity (m/s)",
+   "ylabel": "m/s",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "vz",
+     "label": "vz"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "vz",
+     "label": "vz sp"
+    }
+   ]
+  },
+  {
+   "title": "Trajectory (North / East)",
+   "kind": "trajectory",
+   "xlabel": "East [m]",
+   "ylabel": "North [m]",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "y",
+     "label": "east"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "x",
+     "label": "position"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "y",
+     "label": "east setpoint"
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "x",
+     "label": "setpoint"
+    }
+   ]
+  }
+ ]
+}

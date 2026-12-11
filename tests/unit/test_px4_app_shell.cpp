@@ -12,8 +12,8 @@
 #include <spectra/series_stats.hpp>
 
 #include "core/layout.hpp"
-#include "px4_recent_files.hpp"
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_recent_files.hpp"
+#include "io/logs/px4/px4_session.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"

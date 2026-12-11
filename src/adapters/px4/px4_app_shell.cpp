@@ -1,8 +1,9 @@
 #include "px4_app_shell.hpp"
 
-#include "px4_plot_kinds.hpp"
-#include "px4_presets.hpp"
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_plot_kinds.hpp"
+#include "io/logs/px4/px4_presets.hpp"
+#include "io/logs/px4/px4_session.hpp"
+#include "ui/logs/px4/px4_log_plots.hpp"
 #include "px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
@@ -1783,19 +1784,7 @@ bool Px4AppShell::apply_builtin_preset(const std::string& name)
 
 std::vector<std::string> Px4AppShell::list_presets() const
 {
-    std::vector<std::string> names;
-    if (cfg_.presets_dir.empty())
-        return names;
-    std::error_code ec;
-    for (std::filesystem::directory_iterator it(cfg_.presets_dir, ec), end; !ec && it != end;
-         it.increment(ec))
-    {
-        const auto& p = it->path();
-        if (p.extension() == ".json" && it->is_regular_file(ec))
-            names.push_back(p.stem().string());
-    }
-    std::sort(names.begin(), names.end());
-    return names;
+    return list_preset_files(cfg_.presets_dir);
 }
 
 // ---------------------------------------------------------------------------
@@ -2130,7 +2119,7 @@ void Px4AppShell::refresh_figure_targets()
     if (mgr != prev_mgr)
     {
         if (file_panel_)
-            file_panel_->set_plot_manager(*mgr);
+            file_panel_->set_topic_lister(*mgr);
         if (live_panel_)
             live_panel_->set_plot_manager(*mgr);
     }
@@ -2268,14 +2257,7 @@ void Px4AppShell::rebuild_figure_axes(FigurePlots& fp, int rows, int cols)
 
 std::pair<int, int> Px4AppShell::auto_plot_grid(int num_groups)
 {
-    if (num_groups <= 3)
-        return {std::max(1, num_groups), 1};
-    // Tile into columns so each plot keeps a usable height instead of stacking
-    // every group into one column that overflows the canvas.  Rows are capped
-    // at three for up to nine groups; beyond that the canvas scrolls.
-    const int cols = num_groups <= 6 ? 2 : 3;
-    const int rows = (num_groups + cols - 1) / cols;
-    return {rows, cols};
+    return px4_auto_plot_grid(num_groups);
 }
 
 // ---------------------------------------------------------------------------
@@ -2286,15 +2268,6 @@ std::pair<int, int> Px4AppShell::auto_plot_grid(int num_groups)
 
 namespace
 {
-
-// True when `ax` or its twin (the right Y axis) holds `s`.
-bool axes_hold(const spectra::Axes& ax, const spectra::Series* s)
-{
-    for (const auto& sp : ax.series())
-        if (sp.get() == s)
-            return true;
-    return ax.twin() && axes_hold(*ax.twin(), s);
-}
 
 bool figure_holds(const spectra::Figure& fig, const spectra::Series* s)
 {
@@ -3122,51 +3095,9 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 // Timeline: flight-mode bands and event lines
 // ---------------------------------------------------------------------------
 
-namespace
-{
-
-// Bands and lines are excluded from autoscale so they never move the view.
-// A band is a plain rectangle sized from the axes' visible Y range (see
-// px4_band_rect) and re-fitted by update_timeline_bands() when that range
-// changes; an enormous fixed extent loses precision on the GPU and skews the
-// rectangle into a triangle.
-constexpr float kModeBandOpacity  = 0.14f;
-constexpr float kEventLineOpacity = 0.75f;
-
-void style_decor(spectra::Series& s, int color_slot, const std::string& label)
-{
-    s.set_auto_color_index(color_slot);   // resolved against the theme at draw time
-    s.label(label);
-    s.set_excluded_from_autoscale(true);
-    s.set_show_in_legend(false);
-    s.set_reference_line(true);
-}
-
-spectra::Series* add_band(spectra::Axes&     ax,
-                          double             t0,
-                          double             t1,
-                          int                slot,
-                          const std::string& label,
-                          float              opacity)
-{
-    const spectra::AxisLimits yl   = ax.y_limits();
-    const Px4BandRect         r    = px4_band_rect(t0, t1, yl.min, yl.max);
-    auto&                     band = ax.band(r.x, r.lower, r.upper);
-    band.fill_opacity(opacity);
-    band.show_edges(false);
-    style_decor(band, slot, label);
-    return &band;
-}
-
-spectra::Series* add_event_line(spectra::Axes& ax, double t, int slot, const std::string& label)
-{
-    auto& line = ax.vline(t, "--");
-    line.opacity(kEventLineOpacity);
-    style_decor(line, slot, label);
-    return &line;
-}
-
-}   // namespace
+// Bands and event lines come from ui/logs/px4/px4_log_plots.hpp (shared with
+// the main app): excluded from autoscale, and the bands are re-fitted by
+// update_timeline_bands() when the visible Y range changes.
 
 size_t Px4AppShell::decor_series_on(const FigurePlots& fp, const spectra::Axes& ax) const
 {
@@ -3250,12 +3181,12 @@ void Px4AppShell::apply_timeline(FigurePlots& fp)
         strip(*it);
         if (want_modes)
             for (const Px4ModeSpan& span : timeline_.spans)
-                it->series.push_back(add_band(*ax,
-                                              span.t0 - origin_offset_,
-                                              span.t1 - origin_offset_,
-                                              px4_mode_color_slot(span.nav_state),
-                                              span.name,
-                                              kModeBandOpacity));
+                it->series.push_back(add_mode_band(*ax,
+                                                   span.t0 - origin_offset_,
+                                                   span.t1 - origin_offset_,
+                                                   px4_mode_color_slot(span.nav_state),
+                                                   span.name,
+                                                   kModeBandOpacity));
         if (want_events)
             for (const Px4Event& ev : timeline_.events)
             {
@@ -3286,8 +3217,11 @@ void Px4AppShell::update_timeline_bands()
             const spectra::AxisLimits yl = d.axes->y_limits();
             for (spectra::Series* s : d.series)
             {
+                // A band removed by hand is freed: compare the pointer first.
+                if (!axes_hold(*d.axes, s))
+                    continue;
                 auto* band = dynamic_cast<spectra::BandSeries*>(s);
-                if (!band || band->sample_count() != 2 || !axes_hold(*d.axes, s))
+                if (!band || band->sample_count() != 2)
                     continue;
                 if (!px4_band_needs_update(static_cast<double>(band->lower_values()[0]),
                                            static_cast<double>(band->upper_values()[0]),

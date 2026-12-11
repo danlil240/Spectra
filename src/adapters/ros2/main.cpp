@@ -33,7 +33,6 @@
 
 #include "ros2_adapter.hpp"
 #include "ros_app_shell.hpp"
-#include "scene/scene_renderer.hpp"
 
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
@@ -431,28 +430,8 @@ int main(int argc, char** argv)
         // GPU scene render callback — invoked during the active Vulkan render
         // pass (before ImGui overlay) so the 3D scene viewport is drawn with
         // real GPU pipelines instead of the software ImGui preview.
-        auto scene_renderer = std::make_shared<spectra::adapters::ros2::SceneRenderer>();
-        ui_ctx->imgui_ui->set_scene_render_callback(
-            [&shell, scene_renderer](spectra::Renderer& renderer)
-            {
-                auto*         sv = shell.scene_viewport();
-                spectra::Rect rect{};
-                if (sv && shell.panel_visible("ros.scene_viewport"))
-                    rect = sv->canvas_rect();
-                if (rect.w < 1.0f || rect.h < 1.0f)
-                {
-                    // Image panels still need their textures.
-                    shell.scene_images().sync(renderer.backend());
-                    scene_renderer->idle(renderer.backend());
-                    return;
-                }
-                scene_renderer->render(renderer,
-                                       shell.scene_manager(),
-                                       sv->camera(),
-                                       rect,
-                                       sv->background_rgba(),
-                                       shell.scene_images());
-            });
+        ui_ctx->imgui_ui->set_scene_render_callback([&shell](spectra::Renderer& renderer)
+                                                    { shell.render_scene(renderer); });
         // The GPU renderer now owns the canvas: stop the software preview from
         // painting over it.
         if (auto* sv = shell.scene_viewport())

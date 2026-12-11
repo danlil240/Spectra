@@ -46,6 +46,8 @@ class Menu
     const std::vector<MenuAction>& items() const;
     std::vector<MenuAction>&       items_mut();
     void                           remove_submenu(std::string_view label);
+    // Removes every item bound to @p command_id; false when there was none.
+    bool remove_item(std::string_view command_id);
 
    private:
     std::string             name_;
@@ -70,8 +72,11 @@ struct PanelMenuHooks
 class MenuBar
 {
    public:
-    Menu&                    menu(std::string_view name);
-    bool                     has_menu(std::string_view name) const;
+    Menu& menu(std::string_view name);
+    bool  has_menu(std::string_view name) const;
+    // Removes a whole top-level menu.  References to other menus stay valid
+    // only when the removed one was the last; take them again afterwards.
+    bool                     remove_menu(std::string_view name);
     std::vector<std::string> menu_names() const;
 
     // Builds a checkable submenu from a SNAPSHOT of the registry's current panels.

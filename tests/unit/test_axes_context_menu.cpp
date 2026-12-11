@@ -29,6 +29,8 @@ void register_menu_commands(CommandRegistry& reg)
     add("series.cut", "Cut Series", "Ctrl+X");
     add("series.delete", "Delete Series", "Delete");
     add("series.paste", "Paste Series", "Ctrl+V");
+    add("data.show_spectrum", "Show Spectrum", "");
+    add("data.show_spectrogram", "Show Spectrogram", "");
 }
 
 const AxesMenuItem* find_command(const std::vector<AxesMenuItem>& items, const std::string& id)
@@ -171,6 +173,32 @@ TEST(AxesContextMenu, SeriesSelectionAddsSeriesActions)
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::CutSeries)->label, "Cut 3 Series");
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::PasteSeries)->label, "Paste 2 Series");
     expect_well_formed_separators(items);
+}
+
+TEST(AxesContextMenu, SpectrumItemsOnlyWhenOffered)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+
+    AxesContextMenuState st;
+    st.has_series_clipboard = true;
+    st.selected_series      = 1;
+    auto items              = build_axes_context_menu(st, &reg);
+    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
+    EXPECT_EQ(find_command(items, "data.show_spectrogram"), nullptr);
+
+    st.spectrum_views    = true;
+    items                = build_axes_context_menu(st, &reg);
+    const auto* spectrum = find_command(items, "data.show_spectrum");
+    ASSERT_NE(spectrum, nullptr);
+    EXPECT_EQ(spectrum->label, "Show Spectrum");
+    EXPECT_NE(find_command(items, "data.show_spectrogram"), nullptr);
+    expect_well_formed_separators(items);
+
+    // An app without the commands (no registry entry) gets no items.
+    CommandRegistry bare;
+    items = build_axes_context_menu(st, &bare);
+    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
 }
 
 TEST(AxesContextMenu, MultipleAxesAddsLinkActions)

@@ -50,6 +50,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "callback_gate.hpp"
+
 #ifdef SPECTRA_USE_ROS2
     #include <diagnostic_msgs/msg/diagnostic_array.hpp>
     #include <rclcpp/rclcpp.hpp>
@@ -369,6 +371,9 @@ class DiagnosticsPanel
 #ifdef SPECTRA_USE_ROS2
     rclcpp::Node*                                                          node_{nullptr};
     rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr subscription_;
+    // The executor may be inside the callback when stop() drops the
+    // subscription: stop() closes this gate and waits for that call.
+    std::shared_ptr<CallbackGate> gate_;
 #endif
 
     std::atomic<bool> running_{false};

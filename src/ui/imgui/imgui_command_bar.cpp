@@ -17,7 +17,11 @@
     #include "io/export_registry.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/ui_interaction_log.hpp"
+    #include "ui/workspace/native_plugin_loader.hpp"
     #include "ui/workspace/plugin_api.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
 namespace spectra
 {
@@ -245,6 +249,10 @@ ui::shell::MenuBar& ImGuiIntegration::fallback_menu_bar()
             return topics_panel_ && topics_panel_->is_visible();
         if (id == "core.logs")
             return log_browser_panel_ && log_browser_panel_->is_visible();
+    #ifdef SPECTRA_HAS_MAVLINK
+        if (id == "core.mavlink")
+            return mavlink_live_ && mavlink_live_->is_visible();
+    #endif
         if (id == "core.settings")
             return settings_panel_ && settings_panel_->is_visible();
         return false;
@@ -1456,6 +1464,50 @@ void ImGuiIntegration::draw_plugins_panel()
     }
 
     ImGui::Separator();
+
+    // Native plugins: loaded at start-up only, shown with why one is not.
+    if (native_status_provider_)
+    {
+        const std::vector<NativePluginStatus> native = native_status_provider_();
+        if (!native.empty())
+        {
+            ImGui::SeparatorText("Native plugins");
+            const auto&  c     = ui::theme();
+            const ImVec4 muted = ImVec4(c.text_secondary.r,
+                                        c.text_secondary.g,
+                                        c.text_secondary.b,
+                                        c.text_secondary.a);
+            const auto   rows  = plugins_panel_native_rows(native);
+            for (size_t i = 0; i < native.size(); ++i)
+            {
+                ImGui::PushID(static_cast<int>(i));
+                if (native_enable_handler_)
+                {
+                    // Off: detached from every window now, not loaded on the
+                    // next start.
+                    bool enabled = native[i].enabled;
+                    if (ImGui::Checkbox("##native_enabled", &enabled))
+                        native_enable_handler_(native[i].name, enabled);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s",
+                                          enabled ? "Enabled: uncheck to turn this plugin off"
+                                                  : "Disabled: check to turn this plugin on");
+                    ImGui::SameLine();
+                }
+                // Reasons can be long (a dlopen error with its path): wrap them.
+                const bool dim = !native[i].loaded || !native[i].enabled;
+                if (dim)
+                    ImGui::PushStyleColor(ImGuiCol_Text, muted);
+                ImGui::TextWrapped("%s", rows[i].c_str());
+                if (dim)
+                    ImGui::PopStyleColor();
+                if (!native[i].path.empty() && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", native[i].path.c_str());
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+        }
+    }
 
     auto plugins = plugin_manager_->plugins();
     if (plugins.empty())

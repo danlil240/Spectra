@@ -32,6 +32,9 @@
 //   panel.start();   // creates subscriptions
 //   // In render loop:
 //   panel.draw(&open);
+//
+// Shared TF (one listener per process, a panel per window):
+//   TfTreePanel view(listener);   // never starts or stops `listener`
 
 #include <algorithm>
 #include <atomic>
@@ -42,14 +45,8 @@
 #include <string>
 #include <unordered_set>
 
-// Forward-declare rclcpp types to avoid pulling in all ROS2 headers
-// in downstream code that only uses the panel's non-ROS2 API.
-#ifdef SPECTRA_USE_ROS2
-    #include <rclcpp/rclcpp.hpp>
-    #include <tf2_msgs/msg/tf_message.hpp>
-#endif
-
 #include "tf/tf_buffer.hpp"
+#include "tf/tf_listener.hpp"
 
 namespace spectra::adapters::ros2
 {
@@ -65,7 +62,11 @@ std::unordered_set<std::string> visible_tf_frames(const TfTreeSnapshot& snapshot
 class TfTreePanel
 {
    public:
+    // A panel with its own listener.
     TfTreePanel();
+    // A view of `shared`, which must outlive the panel.  set_node(), start()
+    // and stop() then do nothing: the owner of the listener runs it.
+    explicit TfTreePanel(TfListener& shared);
     ~TfTreePanel();
 
     TfTreePanel(const TfTreePanel&)            = delete;
@@ -78,7 +79,7 @@ class TfTreePanel
 #ifdef SPECTRA_USE_ROS2
     // Wire the panel to a ROS2 node.  Must be called before start().
     void                    set_node(rclcpp::Node::SharedPtr node);
-    rclcpp::Node::SharedPtr node() const { return node_; }
+    rclcpp::Node::SharedPtr node() const { return listener_->node(); }
 #endif
 
     // Create /tf and /tf_static subscriptions.
@@ -88,7 +89,11 @@ class TfTreePanel
     // Cancel subscriptions and clear internal state.
     void stop();
 
-    bool is_started() const { return started_.load(std::memory_order_acquire); }
+    bool is_started() const { return listener_->is_started(); }
+
+    // True when the panel created its listener (default constructor).
+    bool        owns_listener() const { return owned_listener_ != nullptr; }
+    TfListener& listener() { return *listener_; }
 
     // ---------- configuration -------------------------------------------
 
@@ -144,21 +149,13 @@ class TfTreePanel
     using FrameSelectCallback = std::function<void(const std::string& frame_id)>;
     void set_select_callback(FrameSelectCallback cb);
 
-    TfBuffer&       buffer() { return buffer_; }
-    const TfBuffer& buffer() const { return buffer_; }
+    TfBuffer&       buffer() { return listener_->buffer(); }
+    const TfBuffer& buffer() const { return listener_->buffer(); }
 
    private:
-#ifdef SPECTRA_USE_ROS2
-    void on_tf_message(const tf2_msgs::msg::TFMessage& msg, bool is_static);
-
-    rclcpp::Node::SharedPtr                                   node_;
-    rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr sub_tf_;
-    rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr sub_tf_static_;
-#endif
-
-    std::atomic<bool> started_{false};
-    std::string       title_{"TF Frames"};
-    TfBuffer          buffer_;
+    std::unique_ptr<TfListener> owned_listener_;
+    TfListener*                 listener_;
+    std::string                 title_{"TF Frames"};
 
     mutable std::mutex callback_mutex_;
 
@@ -168,6 +165,8 @@ class TfTreePanel
     std::string selected_frame_;
     std::string lookup_source_;
     std::string lookup_target_;
+    char        lookup_source_buf_[128]{};
+    char        lookup_target_buf_[128]{};
     char        filter_buf_[128]{};
     bool        show_lookup_{false};
     bool        show_static_{true};

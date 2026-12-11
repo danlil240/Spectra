@@ -37,8 +37,15 @@
 #include "window_png_export.hpp"
 #include "ui/workspace/data_binding.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "ui/workspace/native_plugin_loader.hpp"
+#include "ui/workspace/plugin_ui_registry.hpp"
+#include "ui/workspace/host_build_id.hpp"
+#include "ui/app/file_open_handlers.hpp"
+#include "ui/app/window_host.hpp"
+#include "ui/app/app_native_plugin_host.hpp"
 #include "core/config_paths.hpp"
 #include "ui/settings/settings_store.hpp"
+#include "ui/export_dialog.hpp"
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -86,7 +93,11 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
+#ifdef __linux__
+    #include <dlfcn.h>
+#endif
 
 namespace spectra
 {
@@ -229,6 +240,22 @@ App::~App()
 #endif
 }
 
+// ─── Native plugin host ──────────────────────────────────────────────────────
+namespace
+{
+// Native plugins resolve Spectra's symbols from the executable, so only an
+// executable that exports them can host one (the spectra app does; the
+// adapters' own executables and the window agent do not).
+bool host_exports_spectra_symbols()
+{
+#ifdef __linux__
+    return dlsym(RTLD_DEFAULT, "spectra_host_build_id") != nullptr;
+#else
+    return false;
+#endif
+}
+}   // namespace
+
 // ─── AppRuntime: all state that lives across frames ──────────────────────────
 struct App::AppRuntime
 {
@@ -244,8 +271,10 @@ struct App::AppRuntime
     // they outlive it even if ~AppRuntime has to unload plugins itself.
     ExportFormatRegistry    export_format_registry;
     logs::LogReaderRegistry log_reader_registry;   // log browser readers (ULog, MCAP)
+    FileOpenHandlers        file_open_handlers;    // file types plugins open
     DataSourceRegistry      data_source_registry;
     SeriesTypeRegistry      series_type_registry;
+    PluginUiRegistry        plugin_ui;   // C plugins' panels and menu items (before plugin_manager)
     PluginManager           plugin_manager;
     // UI context whose command registry, shortcuts and undo stack the plugin
     // manager uses (headless context or a window's).  Plugins are unloaded
@@ -277,6 +306,12 @@ struct App::AppRuntime
     std::unique_ptr<Sdl3Adapter>   sdl3;
     std::unique_ptr<WindowManager> window_mgr;
 #endif
+
+    // Native plugins (after window_mgr: destroyed before the windows).  The
+    // loader is declared last so it detaches from window_hosts first.
+    std::unique_ptr<AppNativePluginHost>            native_host;
+    std::map<uint32_t, std::unique_ptr<WindowHost>> window_hosts;
+    std::unique_ptr<NativePluginLoader>             native_plugins;
 
 #ifdef SPECTRA_USE_FFMPEG
     std::unique_ptr<VideoExporter> video_exporter;
@@ -498,6 +533,29 @@ void update_simple_input(Runtime& rt, Backend& backend)
 }   // namespace
 #endif
 
+// Points C plugins' panels and menu items at @p ctx's window (or nowhere) and
+// syncs them there once per frame, outside drawing.
+static void host_plugin_ui(PluginUiRegistry& plugin_ui, WindowUIContext* ctx)
+{
+    if (!ctx)
+    {
+        plugin_ui.set_host(nullptr, nullptr, nullptr);
+        return;
+    }
+#ifdef SPECTRA_USE_IMGUI
+    if (ctx->app_shell)
+    {
+        ctx->app_shell->ensure_initialized();   // core menus come first
+        plugin_ui.set_host(&ctx->app_shell->panels(),
+                           &ctx->app_shell->menu_bar(),
+                           &ctx->cmd_registry);
+        ctx->add_background_tick([&plugin_ui]() { return plugin_ui.sync(); });
+        return;
+    }
+#endif
+    plugin_ui.set_host(nullptr, nullptr, &ctx->cmd_registry);
+}
+
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
 // Called before `dying` (a window's UI context) is destroyed.  When it hosts
 // the plugin manager's command registry, shortcuts and undo stack, plugins
@@ -507,6 +565,7 @@ void update_simple_input(Runtime& rt, Backend& backend)
 // enabled state); with none left (the app is closing) they are unloaded now,
 // while every host object is still alive.  Main thread, GPU idle.
 static void release_plugin_ui_host(PluginManager&    plugin_manager,
+                                   PluginUiRegistry& plugin_ui,
                                    WindowUIContext*& host,
                                    WindowUIContext*  dying,
                                    WindowManager&    window_mgr)
@@ -544,6 +603,7 @@ static void release_plugin_ui_host(PluginManager&    plugin_manager,
     plugin_manager.set_command_registry(next ? &next->cmd_registry : nullptr);
     plugin_manager.set_shortcut_manager(next ? &next->shortcut_mgr : nullptr);
     plugin_manager.set_undo_manager(next ? &next->undo_mgr : nullptr);
+    host_plugin_ui(plugin_ui, next);
     host = next;
 
     for (const auto& r : reload)
@@ -957,6 +1017,8 @@ void App::init_runtime()
     rt.plugin_manager.set_command_registry(&rt.ui_ctx_ptr->cmd_registry);
     rt.plugin_manager.set_shortcut_manager(&rt.ui_ctx_ptr->shortcut_mgr);
     rt.plugin_manager.set_undo_manager(&rt.ui_ctx_ptr->undo_mgr);
+    rt.plugin_manager.set_plugin_ui_registry(&rt.plugin_ui);
+    host_plugin_ui(rt.plugin_ui, rt.ui_ctx_ptr);
     rt.plugin_manager.set_transform_registry(&TransformRegistry::instance());
     rt.plugin_manager.set_export_format_registry(&rt.export_format_registry);
     rt.plugin_manager.set_data_source_registry(&rt.data_source_registry);
@@ -970,11 +1032,78 @@ void App::init_runtime()
         rt.window_mgr->set_window_ui_destroying_handler(
             [&rt](WindowContext& wctx)
             {
+                if (auto it = rt.window_hosts.find(wctx.id); it != rt.window_hosts.end())
+                {
+                    if (rt.native_plugins)
+                        rt.native_plugins->detach_window(*it->second);
+                    rt.window_hosts.erase(it);
+                }
                 release_plugin_ui_host(rt.plugin_manager,
+                                       rt.plugin_ui,
                                        rt.plugin_host_ctx,
                                        wctx.ui_ctx.get(),
                                        *rt.window_mgr);
             });
+
+        // Native plugins: loaded once, attached to every window (this one and
+        // every later one), detached from a window before it is destroyed.
+        Backend* backend = backend_.get();
+        auto     attach  = [&rt, backend](WindowContext& wctx)
+        {
+            if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx)
+                return;
+            const uint32_t id             = wctx.id;
+            wctx.ui_ctx->plugin_file_open = [&rt, id](const std::string& path)
+            { return rt.file_open_handlers.open(id, path); };
+    #ifdef SPECTRA_USE_IMGUI
+            if (wctx.ui_ctx->imgui_ui)
+                wctx.ui_ctx->imgui_ui->set_native_plugin_status_provider(
+                    [&rt]() {
+                        return rt.native_plugins ? rt.native_plugins->status()
+                                                 : std::vector<NativePluginStatus>{};
+                    });
+            if (wctx.ui_ctx->imgui_ui && rt.native_plugins)
+                wctx.ui_ctx->imgui_ui->set_native_plugin_enable_handler(
+                    [&rt](const std::string& name, bool enabled)
+                    {
+                        // Inside the frame: applied between frames (App::step).
+                        if (rt.native_plugins && rt.native_plugins->request_enabled(name, enabled))
+                            rt.session.redraw_tracker().mark_dirty("native plugin switched");
+                    });
+    #endif
+            if (!rt.native_plugins || rt.native_plugins->loaded_count() == 0
+                || rt.window_hosts.contains(id))
+                return;
+            auto host = make_window_host(id, *wctx.ui_ctx, *backend);
+            if (!host)
+                return;
+            rt.native_plugins->attach_window(*host);
+            rt.window_hosts[id] = std::move(host);
+        };
+        if (!config_.headless && host_exports_spectra_symbols())
+        {
+            rt.native_host = std::make_unique<AppNativePluginHost>(
+                rt.log_reader_registry,
+                rt.data_source_registry,
+                rt.file_open_handlers,
+                []() { WindowManager::wake_from_any_thread(); });
+            rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
+            if (rt.settings_store)
+                rt.native_plugins->set_disabled_names(
+                    rt.settings_store->data().disabled_native_plugins);
+            std::error_code ec;
+            const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+            rt.native_plugins->load_all(
+                native_plugin_search_dirs(exe.parent_path().string(),
+                                          std::getenv("SPECTRA_PLUGIN_PATH")),
+                [](const char* name) -> const char* { return std::getenv(name); });
+        }
+        for (auto* wctx : rt.window_mgr->windows())
+        {
+            if (wctx)
+                attach(*wctx);
+        }
+        rt.window_mgr->set_window_ui_created_handler(attach);
     }
 #endif
 
@@ -1070,6 +1199,32 @@ void App::init_runtime()
                 if (!fig->axes().empty() && fig->axes().front())
                     return fig->axes().front().get();
                 return &fig->subplot(1, 1, 1);
+            });
+        // ULog presets: each in a new figure, named after the preset and the log.
+        log_panel.set_figure_factory(
+            [&fig_mgr, this](const std::string& title) -> Figure*
+            {
+                const FigureId id = fig_mgr.create_figure(FigureConfig{});
+                if (!registry_.get(id))
+                    return nullptr;
+                fig_mgr.set_title(id, title);
+                fig_mgr.switch_to(id);
+                return registry_.get(id);
+            });
+        log_panel.set_save_path_callback(
+            [ui_ctx = rt.ui_ctx_ptr](const std::string& default_name) -> std::string
+            {
+                const char* patterns[] = {"*.csv"};
+                auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
+                                                     default_name.c_str(),
+                                                     1,
+                                                     patterns,
+                                                     "CSV file",
+                                                     ui_ctx->last_export_dir);
+                if (!path)
+                    return {};
+                ui_ctx->last_export_dir = std::filesystem::path(*path).parent_path().string();
+                return *path;
             });
 
         // Wire OS drag-and-drop: the window the file was dropped on opens it
@@ -1285,6 +1440,33 @@ App::StepResult App::step()
     {
         capture_theme.emplace(theme_mgr_.get(), rt.png_export.theme());
         rt.session.redraw_tracker().mark_dirty("themed export");
+    }
+
+    // The Plugins panel's switches, between frames: a plugin switched off
+    // removes its panels, which no frame may be drawing, and frees GPU
+    // objects, so the GPU is idle first.
+    if (rt.native_plugins && rt.native_plugins->has_requested_switches())
+    {
+        if (backend_)
+            backend_->wait_idle();
+        for (const auto& [name, enabled] : rt.native_plugins->apply_requested_switches())
+        {
+            if (!rt.settings_store)
+                continue;
+            auto& names = rt.settings_store->data_mut().disabled_native_plugins;
+            std::erase(names, name);
+            if (!enabled)
+                names.push_back(name);
+            rt.settings_store->notify_change();
+        }
+        rt.session.redraw_tracker().mark_dirty("native plugin switched");
+    }
+
+    // Redraws native plugins asked for, from whatever thread.
+    if (rt.native_host)
+    {
+        if (const auto reason = rt.native_host->take_redraw_request())
+            rt.session.redraw_tracker().mark_dirty(reason->c_str());
     }
 
     rt.session.tick(rt.scheduler,
@@ -1594,8 +1776,14 @@ void App::shutdown_runtime()
     // Detaching afterwards keeps any later unload from walking dead hosts.
     if (backend_)
         backend_->wait_idle();
+    // Native plugins first: detach every window, then shut them down (their
+    // libraries stay loaded).
+    if (rt.native_plugins)
+        rt.native_plugins->shutdown();
+    rt.window_hosts.clear();
     rt.plugin_manager.unload_all();
     rt.plugin_manager.detach_host();
+    rt.plugin_ui.set_host(nullptr, nullptr, nullptr);
     rt.plugin_host_ctx = nullptr;
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)

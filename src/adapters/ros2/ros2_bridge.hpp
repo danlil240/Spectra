@@ -23,6 +23,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 
+#include "ros_error.hpp"
 #include "topic_subscription_hub.hpp"
 
 namespace spectra::adapters::ros2
@@ -117,6 +118,11 @@ class Ros2Bridge
     using StateCallback = std::function<void(BridgeState)>;
     void set_state_callback(StateCallback cb) { state_cb_ = std::move(cb); }
 
+    // Exceptions on the executor thread and on the hub thread are logged and
+    // passed here (on that thread) instead of ending the process.  Call from
+    // the thread that owns the bridge.
+    void set_error_handler(RosErrorFn fn);
+
    private:
     void spin_thread_func();
     void set_state(BridgeState s);
@@ -136,6 +142,8 @@ class Ros2Bridge
     bool use_sim_time_{false};
 
     StateCallback state_cb_;
+    RosErrorFn    error_fn_;   // kept for a hub made later by init()
+    RosErrorSink  errors_;
 };
 
 }   // namespace spectra::adapters::ros2

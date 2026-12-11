@@ -1,6 +1,6 @@
 # Spectra Plugin Developer Guide
 
-> **API version covered**: v2.2 (current stable)  
+> **API version covered**: v2.3 (current stable)  
 > **Custom Series Types** are available in API v2.0 via the `custom_series` registry.
 
 ---
@@ -17,9 +17,11 @@
    - [Overlay plugins (v1.2)](#overlay-plugins-v12)
    - [Export format plugins (v1.3)](#export-format-plugins-v13)
    - [Data source plugins (v1.3)](#data-source-plugins-v13)
-6. [ABI rules](#abi-rules)
-7. [Lifetime and thread safety](#lifetime-and-thread-safety)
-8. [Troubleshooting](#troubleshooting)
+   - [Panels and menu items (v2.3)](#panels-and-menu-items-v23)
+6. [Native plugins (Linux)](#native-plugins-linux)
+7. [ABI rules](#abi-rules)
+8. [Lifetime and thread safety](#lifetime-and-thread-safety)
+9. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -199,7 +201,7 @@ A v1.0 plugin that requests only commands and shortcuts loads successfully even 
 | Constant | Value | Milestone |
 |---|---|---|
 | `SPECTRA_PLUGIN_API_VERSION_MAJOR` | 2 | Custom series types (`SpectraPluginContext` layout change) |
-| `SPECTRA_PLUGIN_API_VERSION_MINOR` | 2 | v2.1: overlay appearance fields (theme, UI scale, font size, text measuring); v2.2: vector (SVG) export of custom series |
+| `SPECTRA_PLUGIN_API_VERSION_MINOR` | 3 | v2.1: overlay appearance fields (theme, UI scale, font size, text measuring); v2.2: vector (SVG) export of custom series; v2.3: panels and menu items |
 
 v1.1 added the transform registry, v1.2 overlays, v1.3 data sources and export formats;
 a v2.x host provides all of them (check with `spectra_plugin_api_at_least()`).
@@ -528,6 +530,139 @@ Unregister:
 ```cpp
 spectra_unregister_data_source(ctx->data_source_registry, "Sine Generator");
 ```
+
+### Panels and menu items (v2.3)
+
+A plugin can add ImGui panels and menu items to the window it is loaded
+into (the window whose commands it registers). When that window closes,
+Spectra reloads the plugin into another open window, which registers them
+there. Unloading the plugin removes them; disabling it hides its panels and
+greys out its menu items. Both appear at the window's next frame.
+
+```cpp
+#include <imgui.h>
+
+static void draw_stats(void* user_data, void* imgui_context)
+{
+    // The plugin may carry its own copy of ImGui: use the host's context.
+    ImGui::SetCurrentContext(static_cast<ImGuiContext*>(imgui_context));
+    ImGui::Text("Samples: %d", *static_cast<int*>(user_data));
+}
+
+if (spectra_plugin_api_at_least(ctx, 2, 3) && ctx->panel_registry)
+{
+    SpectraPanelDesc panel{};
+    panel.id              = "myplugin.stats";
+    panel.title           = "Stats";
+    panel.category        = "My Plugin";        // NULL: "Plugins"
+    panel.slot            = SPECTRA_DOCK_RIGHT;  // where it docks the first time
+    panel.default_visible = 1;
+    panel.imgui_version   = IMGUI_VERSION_NUM;   // must match the host's ImGui
+    panel.draw            = draw_stats;
+    panel.user_data       = &g_samples;
+    spectra_register_panel(ctx->panel_registry, &panel);
+
+    // "Menu/Item" or "Menu/Submenu/Item"; the command must be registered first.
+    spectra_register_menu_item(ctx->menu_registry, "Tools/Stats/Reset", "myplugin.reset");
+}
+```
+
+The host calls `ImGui::Begin(title)` and `ImGui::End()` around `draw`; draw
+only the contents. Dock slots are `SPECTRA_DOCK_FLOATING`, `_LEFT`, `_RIGHT`
+and `_BOTTOM`; once the user moves the panel, their layout wins.
+
+Both functions return `0` on success, `-1` for a bad argument (a null or empty
+id, title or draw function, an unknown slot, a menu path that is not
+`Menu/Item` or `Menu/Submenu/Item`), `-2` when `imgui_version` is not the
+host's `IMGUI_VERSION_NUM`, `-3` for an id or menu path already in use, and
+`-4` for a command that is not registered.
+
+See `examples/plugins/panel_hello.cpp` for a complete example.
+
+---
+
+## Native plugins (Linux)
+
+A native plugin is a shared library that uses Spectra's C++ code directly
+instead of the C ABI above: the `spectra` executable exports its own symbols
+(`cmake/spectra_app_exports.map`), and the plugin resolves them when it loads.
+That is how the ROS 2 support of the main app is built
+(`src/adapters/ros2/plugin/`). Native plugins are not a stable ABI: one loads
+only into the Spectra build it was compiled with (`SPECTRA_BUILD_ID`), so it is
+built in the same tree as the executable.
+
+### Building one
+
+```cmake
+add_library(my_native_plugin MODULE my_plugin.cpp)
+spectra_native_plugin_usage(my_native_plugin)   # Spectra headers, no Spectra library
+```
+
+The plugin links no Spectra library. Third-party code compiled into Spectra
+(stb, tinyfiledialogs) stays local to the executable, so a plugin that needs it
+compiles its own copy with hidden visibility. An executable that loads native
+plugins (the app, a test) calls `spectra_export_host_symbols(<target>)`.
+
+### Manifest
+
+`<name>.plugin.json` next to the library, in `plugins/` next to the executable,
+`lib/spectra/plugins` of the install or a directory on `SPECTRA_PLUGIN_PATH`:
+
+```json
+{
+  "name": "ROS 2",
+  "kind": "native",
+  "library": "libspectra_ros.so",
+  "version": "0.5.0",
+  "build_id": "<SPECTRA_BUILD_ID>",
+  "requires_env": {"ROS_DISTRO": "jazzy"},
+  "file_extensions": ["db3", "mcap"],
+  "opens_directories": true,
+  "description": "ROS 2 topics, TF, 3D scene, bags, parameters and services"
+}
+```
+
+The library is opened only when `build_id` matches and every `requires_env`
+variable has its value; otherwise the Plugins panel shows why it was not
+loaded. `file_extensions` and `opens_directories` let the command line accept
+those files and folders.
+
+### Entry point and lifetime
+
+```cpp
+#include "ui/workspace/native_plugin.hpp"
+
+class MyPlugin final : public spectra::NativePlugin
+{
+    void attach_window(spectra::WindowHost& window) override;   // add panels, menus, ...
+    void detach_window(spectra::WindowHost& window) override;   // remove all of it
+    void shutdown() override;
+    std::string problem() const override;   // shown in the Plugins panel
+};
+
+extern "C" SPECTRA_PLUGIN_API const spectra::SpectraNativePluginEntry*
+spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
+```
+
+- `create(NativePluginHost&)` runs once per process. It returns the plugin, or
+  the reason it refuses (shown in the Plugins panel). Process-wide things go
+  through the host: log readers, data sources, file-open handlers, the config
+  directory and `request_redraw()`.
+- `attach_window()` runs for every window, including windows opened later.
+  Through `WindowHost` a plugin adds panels, menus, commands, shortcuts, Data
+  sidebar providers, scene render callbacks, background ticks and canvas drop
+  targets. `detach_window()` removes all of it; the GPU is idle then, so GPU
+  objects can be released.
+- `shutdown()` runs after every window is detached. The library stays loaded
+  until the process exits.
+- Everything runs on the main thread, except `request_redraw()`, which any
+  thread may call.
+- Exceptions must not leave `create()` or the plugin's methods. Catch them,
+  log them and report the first one through `problem()`.
+- The user can switch a native plugin off in the Plugins panel: it is detached
+  from every window at once and not loaded at the next start. Switched on, it
+  is attached to every window again. `attach_window()` may therefore run again
+  for a window it was detached from.
 
 ---
 

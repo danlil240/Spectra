@@ -1,4 +1,4 @@
-// Regression tests for bug fixes in src/math (data_transform, expression_eval).
+// Regression tests for bug fixes in src/math (data_transform, the expression engine).
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,8 @@
 #include <vector>
 
 #include "math/data_transform.hpp"
-#include "math/expression_eval.hpp"
+#include "math/expression_engine.hpp"
+#include "math/expression_points.hpp"
 
 using namespace spectra;
 
@@ -32,24 +33,26 @@ std::vector<float> run_y(TransformType             type,
     return y_out;
 }
 
+CompileResult compile_plain(ExpressionEngine& engine, const std::string& expr)
+{
+    CompileOptions options;
+    options.plain_names = true;
+    return engine.compile(expr, options);
+}
+
 float eval(const std::string& expr, float x = 0.0f, float y = 0.0f)
 {
-    ExpressionParser parser;
-    auto             ast = parser.parse(expr);
-    if (!ast)
+    ExpressionEngine engine;
+    if (!compile_plain(engine, expr).ok)
         return kNaN;
-    ExprContext ctx;
-    ctx.x = x;
-    ctx.y = y;
-    ctx.t = x;
-    ctx.n = 1;
-    return evaluate(*ast, ctx);
+    ExpressionPoints points(engine);
+    return static_cast<float>(points.evaluate(x, y, 0, 1));
 }
 
 bool parses(const std::string& expr)
 {
-    ExpressionParser parser;
-    return parser.parse(expr) != nullptr;
+    ExpressionEngine engine;
+    return compile_plain(engine, expr).ok;
 }
 
 }   // namespace
@@ -174,12 +177,13 @@ TEST(BugfixMath, UnaryMinusBindsLooserThanPower)
 
 TEST(BugfixMath, HugeSeriesIndexReturnsNaNWithoutThrowing)
 {
-    ExpressionParser parser;
-    auto             ast = parser.parse("s99999999999999999999999_x");
-    ASSERT_NE(ast, nullptr);
-    ExprContext ctx;
-    float       v = 0.0f;
-    EXPECT_NO_THROW(v = evaluate(*ast, ctx));
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "s99999999999999999999999_x").ok);
+    double v = 0.0;
+    EXPECT_NO_THROW({
+        ExpressionPoints points(engine);
+        v = points.evaluate(0.0, 0.0, 0, 1);
+    });
     EXPECT_TRUE(std::isnan(v));
 }
 
@@ -187,13 +191,10 @@ TEST(BugfixMath, SeriesIndexStillResolves)
 {
     std::vector<float> sx = {10.0f, 20.0f};
     std::vector<float> sy = {1.0f, 2.0f};
-    ExpressionParser   parser;
-    auto               ast = parser.parse("s0_y + s0_x");
-    ASSERT_NE(ast, nullptr);
-    ExprContext ctx;
-    ctx.i = 1;
-    ctx.series_data.push_back({sx, sy, "s"});
-    EXPECT_FLOAT_EQ(evaluate(*ast, ctx), 22.0f);
+    ExpressionEngine   engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_y + s0_x").ok);
+    ExpressionPoints points(engine, {{sx, sy}});
+    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 0.0, 1, 2), 22.0);
 }
 
 // ─── Bug #91: chained ternary ───────────────────────────────────────────────
@@ -250,7 +251,8 @@ TEST(BugfixMath, FunctionArityIsChecked)
     EXPECT_TRUE(parses("atan(y, x)"));
     EXPECT_TRUE(parses("clamp(x, 0, 1)"));
 
-    ExpressionParser parser;
-    EXPECT_EQ(parser.parse("min(x)"), nullptr);
-    EXPECT_FALSE(parser.error().empty());
+    ExpressionEngine engine;
+    const auto       r = compile_plain(engine, "min(x)");
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
 }

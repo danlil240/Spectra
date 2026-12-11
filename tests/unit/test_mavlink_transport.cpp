@@ -21,10 +21,10 @@
 
 #include <gtest/gtest.h>
 
-#include "mavlink_codec.hpp"
-#include "mavlink_transport.hpp"
+#include "io/mavlink/mavlink_codec.hpp"
+#include "io/mavlink/mavlink_transport.hpp"
 #include "mavlink_vectors.hpp"
-#include "px4_bridge.hpp"
+#include "io/mavlink/px4_bridge.hpp"
 
 #include <chrono>
 #include <functional>

@@ -20,6 +20,8 @@ class PanelRegistry
     PanelRegistry& operator=(const PanelRegistry&) = delete;
 
     Panel* add(std::unique_ptr<Panel> p);
+    // Removes and destroys the panel with @p id.  Not during draw_all().
+    bool   remove(std::string_view id);
     Panel* find(std::string_view id) const;
     bool   set_visible(std::string_view id, bool v);
     bool   toggle(std::string_view id);

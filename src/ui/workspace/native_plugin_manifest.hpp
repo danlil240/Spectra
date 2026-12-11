@@ -1,0 +1,65 @@
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace spectra
+{
+
+// Manifest of a native plugin: <name>.plugin.json next to its shared library.
+// A native plugin is built in the same tree as the spectra executable and uses
+// Spectra's C++ code directly, so it loads only into that exact build
+// (build_id).  C ABI plugins keep plugin.json (PluginManifest).
+//
+// {
+//   "name": "ROS 2", "kind": "native", "library": "libspectra_ros.so",
+//   "version": "0.5.0", "build_id": "<SPECTRA_BUILD_ID>",
+//   "requires_env": { "ROS_DISTRO": "jazzy" },
+//   "file_extensions": ["db3"], "opens_directories": true,
+//   "description": "..."
+// }
+struct NativePluginManifest
+{
+    std::string                                      name;
+    std::string                                      library;   // file name, next to the manifest
+    std::string                                      version;
+    std::string                                      build_id;
+    std::string                                      description;
+    std::string                                      manifest_path;
+    std::vector<std::pair<std::string, std::string>> requires_env;
+    std::vector<std::string>                         file_extensions;   // lower case, no dot
+    bool                                             opens_directories = false;
+
+    // The library's full path (the manifest's directory + library).
+    std::string library_path() const;
+};
+
+// nullopt when the file is missing or not JSON, "kind" is not "native", or
+// name, library or build_id is missing.
+std::optional<NativePluginManifest> load_native_plugin_manifest(const std::string& path);
+
+// Where native plugins are looked for, in order: each entry of
+// SPECTRA_PLUGIN_PATH (colon-separated, @p env_plugin_path), then the
+// install tree (<exe dir>/../lib/spectra/plugins), then the build tree
+// (<exe dir>/plugins).
+std::vector<std::string> native_plugin_search_dirs(std::string_view exe_dir,
+                                                   const char*      env_plugin_path);
+
+// Every *.plugin.json in @p dirs, in order; the first manifest of a name wins.
+// Directories that do not exist are skipped silently.
+std::vector<NativePluginManifest> discover_native_plugins(const std::vector<std::string>& dirs);
+
+// Reads an environment variable (std::getenv in the app, a map in tests).
+using EnvLookup = std::function<const char*(const char*)>;
+
+// Why @p m cannot be loaded into the host with @p host_build_id, as a short
+// user-facing text, or "" when it can.  Checked without loading anything.
+std::string native_plugin_rejection(const NativePluginManifest& m,
+                                    std::string_view            host_build_id,
+                                    const EnvLookup&            env);
+
+}   // namespace spectra

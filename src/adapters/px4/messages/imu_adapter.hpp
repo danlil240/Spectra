@@ -3,7 +3,7 @@
 // IMU/sensor adapter — converts ULog sensor_combined or sensor_accel/sensor_gyro
 // messages into IMU frames for visualization.
 
-#include "../ulog_reader.hpp"
+#include "ulog_reader.hpp"
 
 #include <string>
 #include <vector>

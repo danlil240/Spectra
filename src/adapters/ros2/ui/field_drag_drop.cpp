@@ -2,6 +2,8 @@
 
 #include "field_drag_drop.hpp"
 
+#include <cstring>
+
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
     #include "ui/theme/theme_imgui.hpp"
@@ -16,8 +18,6 @@ namespace spectra::adapters::ros2
 
 namespace
 {
-
-#ifdef SPECTRA_USE_IMGUI
 
 // Copy a FieldDragPayload into a fixed-size buffer for ImGui's drag payload
 // mechanism.  ImGui stores a memcpy of the data we pass in SetDragDropPayload,
@@ -61,9 +61,30 @@ FieldDragPayload from_raw(const RawPayload& raw)
     return p;
 }
 
-#endif   // SPECTRA_USE_IMGUI
-
 }   // anonymous namespace
+
+std::vector<unsigned char> FieldDragDrop::encode_payload(const FieldDragPayload& payload)
+{
+    const RawPayload           raw = to_raw(payload);
+    std::vector<unsigned char> bytes(sizeof(raw));
+    std::memcpy(bytes.data(), &raw, sizeof(raw));
+    return bytes;
+}
+
+bool FieldDragDrop::parse_payload_bytes(const void* data, size_t size, FieldDragPayload& out)
+{
+    if (!data || size < sizeof(RawPayload))
+        return false;
+    RawPayload raw;
+    std::memcpy(&raw, data, sizeof(raw));
+    // Terminated whatever the sender put there.
+    raw.topic_name[PATH_MAX_LEN - 1] = '\0';
+    raw.field_path[PATH_MAX_LEN - 1] = '\0';
+    raw.type_name[TYPE_MAX_LEN - 1]  = '\0';
+    raw.label[LABEL_MAX_LEN - 1]     = '\0';
+    out                              = from_raw(raw);
+    return out.valid();
+}
 
 // ---------------------------------------------------------------------------
 // FieldDragDrop::begin_drag_source
@@ -283,14 +304,11 @@ bool FieldDragDrop::try_parse_imgui_payload(const ImGuiPayload* imgui_payload,
                                             FieldDragPayload&   out)
 {
 #ifdef SPECTRA_USE_IMGUI
-    if (!imgui_payload || !imgui_payload->IsDataType(DRAG_TYPE) || !imgui_payload->Data
-        || imgui_payload->DataSize < static_cast<int>(sizeof(RawPayload)))
-    {
+    if (!imgui_payload || !imgui_payload->IsDataType(DRAG_TYPE) || imgui_payload->DataSize < 0)
         return false;
-    }
-    const auto* raw = static_cast<const RawPayload*>(imgui_payload->Data);
-    out             = from_raw(*raw);
-    return out.valid();
+    return parse_payload_bytes(imgui_payload->Data,
+                               static_cast<size_t>(imgui_payload->DataSize),
+                               out);
 #else
     (void)imgui_payload;
     (void)out;

@@ -70,7 +70,6 @@ constexpr int KEY_M = 77;
 constexpr int KEY_N = 78;
 constexpr int KEY_O = 79;
 constexpr int KEY_P = 80;
-constexpr int KEY_Q = 81;
 constexpr int KEY_R = 82;
 constexpr int KEY_S = 83;
 constexpr int KEY_T = 84;
@@ -561,7 +560,6 @@ void ShortcutManager::register_defaults()
     // Figure management
     bind({KEY_N, KeyMod::Control}, "figure.new");
     bind({KEY_W, KeyMod::Control}, "figure.close");
-    bind({KEY_Q, KeyMod::None}, "figure.close");
 
     // Undo/redo
     bind({KEY_Z, KeyMod::Control}, "edit.undo");

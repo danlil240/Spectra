@@ -12,6 +12,8 @@
 namespace spectra
 {
 
+struct NativePluginManifest;
+
 // How a file is opened.
 enum class OpenFileKind
 {
@@ -29,6 +31,25 @@ std::string open_file_extension(std::string_view path);
 // log reader registry); without it, .ulg and .mcap count as logs.
 OpenFileKind classify_open_file(std::string_view                               path,
                                 const std::function<bool(const std::string&)>& is_log = {});
+
+// File types that loadable native plugins open (from their manifests; no
+// library is opened to find out).
+struct NativeFileTypes
+{
+    std::vector<std::string> extensions;             // lower case, without the dot
+    bool                     directories  = false;   // some plugin opens folders
+    bool                     any_loadable = false;   // at least one plugin will load
+};
+
+// Collects the file types of @p loadable, the manifests that passed
+// native_plugin_rejection().
+NativeFileTypes native_file_types(const std::vector<NativePluginManifest>& loadable);
+
+// True when @p path can be opened from the command line: an existing regular
+// file of a kind Spectra opens itself (classify_open_file()) or of an
+// extension in @p types, or an existing directory when a plugin opens
+// directories.
+bool accept_launch_path(const std::string& path, const NativeFileTypes& types);
 
 // Short tag for the start page's recent list ("CSV", "TSV", "ULog", "MCAP",
 // "Layout"); the upper-case extension otherwise.

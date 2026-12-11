@@ -6,7 +6,7 @@
     #include <spectra/axes.hpp>
     #include <cstring>
 
-    #include "math/expression_eval.hpp"
+    #include "math/expression_engine.hpp"
     #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -64,10 +64,13 @@ void PlotOverlayDialog::validate_function()
 {
     validation_error_.clear();
     formula_valid_ = false;
-    auto info      = parse_expression(formula_);
-    if (!info.ast)
+    ExpressionEngine engine;
+    CompileOptions   options;
+    options.plain_names        = true;
+    const CompileResult result = engine.compile(formula_, options);
+    if (!result.ok)
     {
-        validation_error_ = info.error.empty() ? "Invalid expression" : info.error;
+        validation_error_ = result.error.empty() ? "Invalid expression" : result.error;
         return;
     }
     formula_valid_ = true;
@@ -88,10 +91,12 @@ void PlotOverlayDialog::apply()
             break;
         case Mode::Function:
         {
-            auto info = parse_expression(formula_);
-            if (!info.ast)
+            ExpressionEngine engine;
+            CompileOptions   options;
+            options.plain_names = true;
+            if (!engine.compile(formula_, options).ok)
                 return;
-            add_function_plot(*axes_, *info.ast, xmin_, xmax_, samples_, formula_);
+            add_function_plot(*axes_, engine, xmin_, xmax_, samples_, formula_);
             break;
         }
     }

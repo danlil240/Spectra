@@ -134,12 +134,11 @@ class BagPlayer
     // ------------------------------------------------------------------
 
     // Construct without opening a bag.
-    // plot_mgr — must outlive BagPlayer; used to inject bag samples.
-    // intr     — must outlive BagPlayer; used to decode message fields.
-    // config   — optional player configuration.
-    explicit BagPlayer(RosPlotManager&      plot_mgr,
-                       MessageIntrospector& intr,
-                       BagPlayerConfig      config = {});
+    // intr   — must outlive BagPlayer; used to decode message fields.
+    // config — optional player configuration.
+    explicit BagPlayer(MessageIntrospector& intr, BagPlayerConfig config = {});
+    // The plot manager is not used; kept for existing callers.
+    BagPlayer(RosPlotManager& plot_mgr, MessageIntrospector& intr, BagPlayerConfig config = {});
 
     ~BagPlayer();
 
@@ -325,7 +324,7 @@ class BagPlayer
     // Returns the number of messages injected.
     uint32_t inject_until(int64_t end_ns);
 
-    // Inject a single BagMessage via MessageIntrospector → RosPlotManager.
+    // Hand a single BagMessage to the raw-message and decoded-field callbacks.
     void inject_message(const BagMessage& msg);
 
     struct TopicFields;
@@ -377,7 +376,6 @@ class BagPlayer
     // functions and their arguments); run by dispatch_events() after unlock.
     std::vector<std::function<void()>> pending_events_;
 
-    RosPlotManager&      plot_mgr_;
     MessageIntrospector& intr_;
     BagPlayerConfig      config_;
 

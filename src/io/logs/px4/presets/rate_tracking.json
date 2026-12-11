@@ -1,0 +1,55 @@
+{
+ "version": 1,
+ "name": "Rate Tracking",
+ "description": "Angular rate against its setpoint, one subplot per axis.",
+ "groups": [
+  {
+   "title": "Roll rate (rad/s)",
+   "ylabel": "rad/s",
+   "fields": [
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[0]",
+     "label": "roll rate"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "roll",
+     "label": "roll rate sp"
+    }
+   ]
+  },
+  {
+   "title": "Pitch rate (rad/s)",
+   "ylabel": "rad/s",
+   "fields": [
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[1]",
+     "label": "pitch rate"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "pitch",
+     "label": "pitch rate sp"
+    }
+   ]
+  },
+  {
+   "title": "Yaw rate (rad/s)",
+   "ylabel": "rad/s",
+   "fields": [
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[2]",
+     "label": "yaw rate"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "yaw",
+     "label": "yaw rate sp"
+    }
+   ]
+  }
+ ]
+}

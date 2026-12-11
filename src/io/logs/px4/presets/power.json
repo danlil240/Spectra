@@ -1,0 +1,44 @@
+{
+ "version": 1,
+ "name": "Power",
+ "description": "Battery voltage and current on one plot with a second Y axis, and the charge used.",
+ "groups": [
+  {
+   "title": "Battery voltage and current",
+   "ylabel": "V",
+   "ylabel_right": "A",
+   "fields": [
+    {
+     "topic": "battery_status",
+     "field": "voltage_v",
+     "label": "voltage (V)"
+    },
+    {
+     "topic": "battery_status",
+     "field": "current_a",
+     "label": "current (A)",
+     "right_axis": true
+    }
+   ]
+  },
+  {
+   "title": "Battery charge",
+   "ylabel": "mAh",
+   "ylabel_right": "%",
+   "fields": [
+    {
+     "topic": "battery_status",
+     "field": "discharged_mah",
+     "label": "discharged (mAh)"
+    },
+    {
+     "topic": "battery_status",
+     "field": "remaining",
+     "label": "remaining (%)",
+     "scale": 100.0,
+     "right_axis": true
+    }
+   ]
+  }
+ ]
+}

@@ -108,6 +108,15 @@ class DisplayPlugin
     bool enabled() const { return enabled_; }
     void set_enabled(bool enabled) { enabled_ = enabled; }
 
+    // The image store of the window that last refreshed the scene (UI thread).
+    SceneImageStore* images() const { return images_; }
+    // That window is closing: drop its store until the next update_context().
+    void forget_images(const SceneImageStore* store)
+    {
+        if (images_ == store)
+            images_ = nullptr;
+    }
+
     DisplayStatus      status() const { return status_; }
     const std::string& status_text() const { return status_text_; }
 

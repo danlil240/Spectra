@@ -94,6 +94,12 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         }
         m.separator();
     }
+    if (state.spectrum_views)
+    {
+        m.command("data.show_spectrum");
+        m.command("data.show_spectrogram");
+        m.separator();
+    }
 
     // ── View ─────────────────────────────────────────────────────────────
     m.command("view.autofit", "Autoscale Axes");

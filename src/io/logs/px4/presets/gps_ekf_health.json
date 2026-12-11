@@ -1,0 +1,111 @@
+{
+ "version": 1,
+ "name": "GPS / EKF Health",
+ "description": "GPS fix, satellites and accuracy, the EKF position accuracy and its innovation test ratios.",
+ "groups": [
+  {
+   "title": "GPS fix and satellites",
+   "ylabel": "fix type",
+   "ylabel_right": "satellites",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_gps"
+      },
+      {
+       "topic": "vehicle_gps_position"
+      }
+     ],
+     "field": "fix_type",
+     "label": "fix type"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_gps"
+      },
+      {
+       "topic": "vehicle_gps_position"
+      }
+     ],
+     "field": "satellites_used",
+     "label": "satellites",
+     "right_axis": true
+    }
+   ]
+  },
+  {
+   "title": "GPS accuracy (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "any_of": [
+      {
+       "topic": "sensor_gps"
+      },
+      {
+       "topic": "vehicle_gps_position"
+      }
+     ],
+     "field": "eph",
+     "label": "eph"
+    },
+    {
+     "any_of": [
+      {
+       "topic": "sensor_gps"
+      },
+      {
+       "topic": "vehicle_gps_position"
+      }
+     ],
+     "field": "epv",
+     "label": "epv"
+    }
+   ]
+  },
+  {
+   "title": "EKF position accuracy (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "eph",
+     "label": "eph (horizontal)"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "epv",
+     "label": "epv (vertical)"
+    }
+   ]
+  },
+  {
+   "title": "EKF test ratios",
+   "ylabel": "ratio",
+   "fields": [
+    {
+     "topic": "estimator_status",
+     "field": "vel_test_ratio",
+     "label": "vel"
+    },
+    {
+     "topic": "estimator_status",
+     "field": "pos_test_ratio",
+     "label": "pos"
+    },
+    {
+     "topic": "estimator_status",
+     "field": "hgt_test_ratio",
+     "label": "hgt"
+    },
+    {
+     "topic": "estimator_status",
+     "field": "mag_test_ratio",
+     "label": "mag"
+    }
+   ]
+  }
+ ]
+}

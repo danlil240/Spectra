@@ -107,6 +107,21 @@ TEST(PluginVersionNegotiation, ApiAtLeastComparesMajorMinorPair)
     EXPECT_FALSE(spectra_plugin_api_at_least(nullptr, 1, 0));
 }
 
+// v2.3 appended panel_registry and menu_registry: a v2.2 plugin's smaller
+// struct never sees them, and spectra_plugin_api_at_least(ctx, 2, 3) is how
+// a plugin checks before using them.
+TEST(PluginVersionNegotiation, PanelRegistriesAppendedInV2_3)
+{
+    EXPECT_GT(offsetof(SpectraPluginContext, panel_registry),
+              offsetof(SpectraPluginContext, backend_handle));
+    EXPECT_GT(offsetof(SpectraPluginContext, menu_registry),
+              offsetof(SpectraPluginContext, panel_registry));
+    SpectraPluginContext v22{};
+    v22.api_version_major = 2;
+    v22.api_version_minor = 2;
+    EXPECT_FALSE(spectra_plugin_api_at_least(&v22, 2, 3));
+}
+
 TEST(PluginVersionNegotiation, HostContextSatisfiesAllV1Features)
 {
     SpectraPluginContext ctx{};

@@ -176,15 +176,23 @@ bool DiagnosticsPanel::start()
     ring_head_.store(0, std::memory_order_relaxed);
     ring_tail_.store(0, std::memory_order_relaxed);
 
+    gate_ = std::make_shared<CallbackGate>();
     try
     {
         subscription_ = node_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
             topic_,
             rclcpp::QoS(10),
-            [this](diagnostic_msgs::msg::DiagnosticArray::SharedPtr msg)
+            [this, gate = gate_](diagnostic_msgs::msg::DiagnosticArray::SharedPtr msg)
             {
                 if (!msg)
                     return;
+                if (!gate->enter())
+                    return;   // stop() has run: `this` may be gone
+                struct Leave
+                {
+                    CallbackGate& gate;
+                    ~Leave() { gate.leave(); }
+                } leave{*gate};
 
                 const int64_t           arrival_ns = wall_ns();
                 std::vector<DiagStatus> statuses;
@@ -234,6 +242,11 @@ void DiagnosticsPanel::stop()
         return;
 
 #ifdef SPECTRA_USE_ROS2
+    if (gate_)
+    {
+        gate_->close();
+        gate_->wait_for_current();
+    }
     subscription_.reset();
 #endif
 

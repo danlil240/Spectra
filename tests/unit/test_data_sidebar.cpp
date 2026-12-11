@@ -202,6 +202,23 @@ TEST(DataSidebarModel, BuildsTreeWithCollapsedGroups)
     EXPECT_EQ(labels(model), (std::vector<std::string>{"Log files", "Nothing", " nothing here"}));
 }
 
+TEST(DataSidebarModel, RemoveProviderDropsItsRows)
+{
+    DataSidebarModel model;
+    auto*            logs  = add_logs(model);
+    auto*            other = model.add_provider(std::make_unique<FakeProvider>("empty", "Nothing"));
+    model.refresh();
+    model.select(1);   // a source row of the log provider
+    ASSERT_EQ(model.selected(), 1);
+
+    EXPECT_TRUE(model.remove_provider(logs));
+    EXPECT_EQ(model.provider_count(), 1u);
+    EXPECT_EQ(model.provider(0), other);
+    EXPECT_EQ(labels(model), (std::vector<std::string>{"Nothing", " nothing here"}));
+    EXPECT_EQ(model.selected(), -1);
+    EXPECT_FALSE(model.remove_provider(logs));
+}
+
 TEST(DataSidebarModel, SearchFiltersLiveAndCountsMatches)
 {
     DataSidebarModel model;
@@ -398,8 +415,11 @@ TEST(DataSidebarProviders, LogFilesListAndPlot)
     EXPECT_EQ(dp.type, spectra::ui::logs::LOG_FIELD_DRAG_TYPE);
 
     EXPECT_TRUE(model.activate_selected().ok) << model.status();
-    ASSERT_EQ(ax.series().size(), 1u);
+    // The field first, then the log's event lines (its two warnings).
+    ASSERT_GE(ax.series().size(), 1u);
     EXPECT_EQ(ax.series()[0]->label(), "sensor_combined/gyro_rad[2]");
+    for (size_t i = 1; i < ax.series().size(); ++i)
+        EXPECT_TRUE(ax.series()[i]->is_reference_line());
 
     // Provider actions: open dialog, details window, close.
     EXPECT_EQ(logs->open_label(), "Open Log...");

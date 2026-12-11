@@ -1,0 +1,519 @@
+#include "io/logs/px4/px4_timeline.hpp"
+
+#include "io/logs/log_reader.hpp"
+#include "io/logs/ulog_log_reader.hpp"
+
+#include <spectra/color.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+
+namespace spectra::px4
+{
+
+namespace
+{
+
+constexpr int kArmingStateArmed = 2;   // vehicle_status ARMING_STATE_ARMED
+
+bool read_field(const logs::ULogLogReader& index,
+                const char*                topic,
+                const char*                path,
+                logs::LogSeries&           out)
+{
+    const auto idx = index.find_field(topic, path);
+    return idx && index.read(*idx, out) && out.time.size() == out.values.size();
+}
+
+void add_parameter_events(const ULogReader& reader, Px4Timeline& tl)
+{
+    size_t count = 0;
+    for (const ULogParameter& p : reader.changed_parameters())
+    {
+        if (count++ >= kPx4TimelineMaxEventsPerKind)
+            break;
+        char value[48];
+        if (p.is_float)
+            std::snprintf(value, sizeof(value), "%g", static_cast<double>(p.value_float));
+        else
+            std::snprintf(value, sizeof(value), "%d", static_cast<int>(p.value_int));
+        Px4Event ev;
+        ev.t    = static_cast<double>(p.timestamp_us) * 1e-6;
+        ev.t1   = ev.t;
+        ev.kind = Px4EventKind::ParameterChange;
+        ev.text = "Parameter " + p.key + " = " + value;
+        tl.events.push_back(std::move(ev));
+    }
+}
+
+void add_message_events(const ULogReader& reader, Px4Timeline& tl)
+{
+    std::vector<Px4Event> all;
+    for (const ULogLogMessage& m : reader.log_messages())
+    {
+        // The level is the ASCII digit '0' (emergency) .. '7' (debug).
+        const int level = m.log_level >= '0' ? m.log_level - '0' : m.log_level;
+        if (level > kPx4MessageMaxLevel)
+            continue;
+        Px4Event ev;
+        ev.t     = static_cast<double>(m.timestamp_us) * 1e-6;
+        ev.t1    = ev.t;
+        ev.kind  = Px4EventKind::Message;
+        ev.text  = std::string(m.level_name()) + ": " + m.message;
+        ev.level = level;
+        all.push_back(std::move(ev));
+    }
+    for (Px4Event& ev : px4_select_message_events(all))
+        tl.events.push_back(std::move(ev));
+}
+
+void add_mode_spans(const logs::LogSeries& nav, double log_end, Px4Timeline& tl)
+{
+    for (size_t i = 0; i < nav.time.size(); ++i)
+    {
+        const int state = static_cast<int>(std::lround(static_cast<double>(nav.values[i])));
+        if (!tl.spans.empty() && tl.spans.back().nav_state == state)
+            continue;   // same mode: the open span just goes on
+        if (!tl.spans.empty())
+            tl.spans.back().t1 = nav.time[i];
+        Px4ModeSpan span;
+        span.t0        = nav.time[i];
+        span.t1        = nav.time[i];
+        span.nav_state = state;
+        span.name      = px4_nav_state_name(state);
+        tl.spans.push_back(std::move(span));
+    }
+    if (!tl.spans.empty())
+        tl.spans.back().t1 = std::max(log_end, tl.spans.back().t0);
+}
+
+void add_edge_events(const logs::LogSeries& s,
+                     bool (*is_on)(float),
+                     Px4EventKind on_kind,
+                     Px4EventKind off_kind,
+                     const char*  on_text,
+                     const char*  off_text,
+                     Px4Timeline& tl)
+{
+    // The first sample only reports a state that is already "on"; later
+    // samples report every change.
+    bool known = false;
+    bool prev  = false;
+    for (size_t i = 0; i < s.time.size(); ++i)
+    {
+        const bool on = is_on(s.values[i]);
+        if ((known && on != prev) || (!known && on))
+        {
+            Px4Event ev;
+            ev.t    = s.time[i];
+            ev.t1   = ev.t;
+            ev.kind = on ? on_kind : off_kind;
+            ev.text = on ? on_text : off_text;
+            tl.events.push_back(std::move(ev));
+        }
+        known = true;
+        prev  = on;
+    }
+}
+
+bool is_armed(float v)
+{
+    return std::lround(static_cast<double>(v)) == kArmingStateArmed;
+}
+
+bool is_set(float v)
+{
+    return v != 0.0f;
+}
+
+}   // namespace
+
+std::string px4_nav_state_name(int nav_state)
+{
+    switch (nav_state)
+    {
+        case 0:
+            return "Manual";
+        case 1:
+            return "Altitude";
+        case 2:
+            return "Position";
+        case 3:
+            return "Mission";
+        case 4:
+            return "Hold";
+        case 5:
+            return "Return";
+        case 6:
+            return "Position Slow";
+        case 10:
+            return "Acro";
+        case 12:
+            return "Descend";
+        case 13:
+            return "Termination";
+        case 14:
+            return "Offboard";
+        case 15:
+            return "Stabilized";
+        case 17:
+            return "Takeoff";
+        case 18:
+            return "Land";
+        case 19:
+            return "Follow Target";
+        case 20:
+            return "Precision Land";
+        case 21:
+            return "Orbit";
+        case 22:
+            return "VTOL Takeoff";
+        default:
+            return "mode " + std::to_string(nav_state);
+    }
+}
+
+int px4_mode_color_slot(int nav_state)
+{
+    const int n = static_cast<int>(palette::default_cycle_size);
+    return ((nav_state % n) + n) % n;
+}
+
+int px4_event_color_slot(Px4EventKind kind)
+{
+    switch (kind)
+    {
+        case Px4EventKind::Armed:
+            return 3;
+        case Px4EventKind::Disarmed:
+            return 1;
+        case Px4EventKind::FailsafeOn:
+            return 5;
+        case Px4EventKind::FailsafeOff:
+            return 7;
+        case Px4EventKind::ParameterChange:
+            return 4;
+        case Px4EventKind::Message:
+            return 2;
+    }
+    return 0;
+}
+
+std::vector<Px4Event> px4_select_message_events(const std::vector<Px4Event>& messages,
+                                                size_t                       max_count)
+{
+    // Merge runs of identical consecutive messages (same level and text).
+    std::vector<Px4Event> merged;
+    std::vector<size_t>   counts;
+    std::vector<size_t>   base_text_len;
+    for (const Px4Event& m : messages)
+    {
+        if (m.level > kPx4MessageMaxLevel)
+            continue;
+        if (!merged.empty() && merged.back().level == m.level
+            && merged.back().text.compare(0, base_text_len.back(), m.text) == 0
+            && base_text_len.back() == m.text.size())
+        {
+            ++counts.back();
+            continue;
+        }
+        merged.push_back(m);
+        counts.push_back(1);
+        base_text_len.push_back(m.text.size());
+    }
+    for (size_t i = 0; i < merged.size(); ++i)
+        if (counts[i] > 1)
+            merged[i].text += " (x" + std::to_string(counts[i]) + ")";
+
+    if (merged.size() > max_count)
+    {
+        // Most severe first, then earliest (the input is ordered by t).
+        std::stable_sort(merged.begin(),
+                         merged.end(),
+                         [](const Px4Event& a, const Px4Event& b) { return a.level < b.level; });
+        merged.resize(max_count);
+        std::stable_sort(merged.begin(),
+                         merged.end(),
+                         [](const Px4Event& a, const Px4Event& b) { return a.t < b.t; });
+    }
+    return merged;
+}
+
+Px4BandExtent px4_band_extent(double y_lo, double y_hi)
+{
+    if (!std::isfinite(y_lo) || !std::isfinite(y_hi))
+    {
+        y_lo = 0.0;
+        y_hi = 1.0;
+    }
+    if (y_hi < y_lo)
+        std::swap(y_lo, y_hi);
+    double span = y_hi - y_lo;
+    if (!(span > 0.0))
+        span = std::max(1.0, std::fabs(y_lo));
+    return {static_cast<float>(y_lo - span), static_cast<float>(y_hi + span)};
+}
+
+Px4BandRect px4_band_rect(double t0, double t1, double y_lo, double y_hi)
+{
+    if (t1 < t0)
+        std::swap(t0, t1);
+    const Px4BandExtent e = px4_band_extent(y_lo, y_hi);
+    return {{static_cast<float>(t0), static_cast<float>(t1)},
+            {e.lower, e.lower},
+            {e.upper, e.upper}};
+}
+
+bool px4_band_needs_update(double cur_lo, double cur_hi, double y_lo, double y_hi)
+{
+    if (!std::isfinite(y_lo) || !std::isfinite(y_hi))
+        return false;
+    if (y_hi < y_lo)
+        std::swap(y_lo, y_hi);
+    if (!(cur_lo <= y_lo && cur_hi >= y_hi))
+        return true;   // the view left the band
+    const double span = y_hi - y_lo;
+    return span > 0.0 && (cur_hi - cur_lo) > 8.0 * span;   // zoomed in a lot
+}
+
+std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4SubplotX>& subplots)
+{
+    std::vector<std::optional<Px4XRange>> out(subplots.size());
+
+    std::optional<Px4XRange> anchor;
+    for (const Px4SubplotX& sp : subplots)
+        if (sp.has_data && !sp.fitted)
+        {
+            anchor = Px4XRange{sp.lo, sp.hi};
+            break;
+        }
+    if (!anchor)
+    {
+        for (const Px4SubplotX& sp : subplots)
+        {
+            if (!sp.has_data || !sp.fitted)
+                continue;
+            if (!anchor)
+                anchor = Px4XRange{sp.lo, sp.hi};
+            else
+            {
+                anchor->lo = std::min(anchor->lo, sp.lo);
+                anchor->hi = std::max(anchor->hi, sp.hi);
+            }
+        }
+    }
+    if (!anchor)
+        return out;
+
+    for (size_t i = 0; i < subplots.size(); ++i)
+    {
+        const Px4SubplotX& sp = subplots[i];
+        if (sp.has_data && !sp.fitted)
+            continue;
+        if (sp.lo != anchor->lo || sp.hi != anchor->hi)
+            out[i] = *anchor;
+    }
+    return out;
+}
+
+std::optional<Px4TimeSpan> px4_log_time_span(const ULogReader& reader)
+{
+    if (!reader.is_open())
+        return std::nullopt;
+    bool     any   = false;
+    uint64_t first = UINT64_MAX;
+    uint64_t last  = 0;
+    for (const auto& [name, series] : reader.all_data())
+    {
+        const size_t n = series.rows.size();
+        if (n == 0)
+            continue;
+        size_t i = 0;
+        while (i + 1 < n && series.rows[i].timestamp_us == 0)
+            ++i;
+        const uint64_t t0 = series.rows[i].timestamp_us;
+        const uint64_t t1 = series.rows[n - 1].timestamp_us;
+        if (t1 == 0)
+            continue;
+        any   = true;
+        first = std::min(first, t0);
+        last  = std::max(last, t1);
+    }
+    if (!any)
+        return std::nullopt;
+    // PX4 starts a log with the last value of its slow topics, under their old timestamps.  The
+    // header holds the time logging started (see ULogReader::open).
+    const uint64_t started = reader.metadata().timestamp_us;
+    if (started > first && started <= last)
+        first = started;
+    return Px4TimeSpan{static_cast<double>(first) * 1e-6, static_cast<double>(last) * 1e-6};
+}
+
+Px4Timeline build_px4_timeline(const ULogReader& reader)
+{
+    Px4Timeline tl;
+    if (!reader.is_open())
+        return tl;
+
+    logs::ULogLogReader index;
+    index.attach(reader);
+
+    logs::LogSeries series;
+    if (read_field(index, "vehicle_status", "nav_state", series))
+        add_mode_spans(series, reader.metadata().end_time_sec(), tl);
+    if (read_field(index, "vehicle_status", "arming_state", series))
+        add_edge_events(series,
+                        is_armed,
+                        Px4EventKind::Armed,
+                        Px4EventKind::Disarmed,
+                        "Armed",
+                        "Disarmed",
+                        tl);
+    if (read_field(index, "vehicle_status", "failsafe", series))
+        add_edge_events(series,
+                        is_set,
+                        Px4EventKind::FailsafeOn,
+                        Px4EventKind::FailsafeOff,
+                        "Failsafe on",
+                        "Failsafe off",
+                        tl);
+
+    add_parameter_events(reader, tl);
+    add_message_events(reader, tl);
+
+    std::stable_sort(tl.events.begin(),
+                     tl.events.end(),
+                     [](const Px4Event& a, const Px4Event& b) { return a.t < b.t; });
+    return tl;
+}
+
+namespace
+{
+
+constexpr uint64_t kUsPerDay = 86400ull * 1000000ull;
+
+const ULogField* find_scalar_field(const ULogMessageFormat& fmt, const char* name)
+{
+    for (const ULogField& f : fmt.fields)
+        if (f.name == name && f.array_size == 1)
+            return &f;
+    return nullptr;
+}
+
+// Offset (boot seconds minus UTC seconds of day) from the first sample of
+// `topic` that carries a UTC time.
+std::optional<double> utc_offset_from(const ULogReader& reader, const char* topic)
+{
+    const ULogTimeSeries* ts = reader.data_for(topic);
+    if (!ts || !ts->format)
+        return std::nullopt;
+    const ULogField* utc = find_scalar_field(*ts->format, "time_utc_usec");
+    if (!utc || utc->base_type != ULogFieldType::UInt64)
+        return std::nullopt;
+    const ULogField* fix = find_scalar_field(*ts->format, "fix_type");
+
+    for (size_t i = 0; i < ts->rows.size(); ++i)
+    {
+        const ULogDataRow row    = ts->rows[i];
+        const uint64_t    utc_us = row.field_at<uint64_t>(utc->offset);
+        if (utc_us == 0)
+            continue;
+        if (fix && fix->base_type == ULogFieldType::UInt8 && row.field_at<uint8_t>(fix->offset) < 2)
+            continue;
+        const int64_t boot_us = static_cast<int64_t>(row.timestamp_us);
+        const int64_t tod_us  = static_cast<int64_t>(utc_us % kUsPerDay);
+        return static_cast<double>(boot_us - tod_us) * 1e-6;
+    }
+    return std::nullopt;
+}
+
+}   // namespace
+
+std::optional<double> origin_offset_s(const ULogReader&  reader,
+                                      const Px4Timeline& timeline,
+                                      TimeOrigin         origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return 0.0;
+        case TimeOrigin::LogStart:
+            if (!reader.is_open())
+                return std::nullopt;
+            return reader.metadata().start_time_sec();
+        case TimeOrigin::Arming:
+            for (const Px4Event& ev : timeline.events)
+                if (ev.kind == Px4EventKind::Armed)
+                    return ev.t;
+            return std::nullopt;
+        case TimeOrigin::Utc:
+            if (!reader.is_open())
+                return std::nullopt;
+            if (auto off = utc_offset_from(reader, "vehicle_gps_position"))
+                return off;
+            return utc_offset_from(reader, "sensor_gps");
+    }
+    return std::nullopt;
+}
+
+const char* time_origin_name(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "Boot";
+        case TimeOrigin::LogStart:
+            return "Log start";
+        case TimeOrigin::Arming:
+            return "Arming";
+        case TimeOrigin::Utc:
+            return "UTC";
+    }
+    return "Boot";
+}
+
+const char* time_origin_axis_label(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "Time since boot [s]";
+        case TimeOrigin::LogStart:
+            return "Time since log start [s]";
+        case TimeOrigin::Arming:
+            return "Time since arming [s]";
+        case TimeOrigin::Utc:
+            return "UTC time of day [s]";
+    }
+    return "Time since boot [s]";
+}
+
+const char* time_origin_key(TimeOrigin origin)
+{
+    switch (origin)
+    {
+        case TimeOrigin::Boot:
+            return "boot";
+        case TimeOrigin::LogStart:
+            return "log_start";
+        case TimeOrigin::Arming:
+            return "arming";
+        case TimeOrigin::Utc:
+            return "utc";
+    }
+    return "boot";
+}
+
+TimeOrigin time_origin_from_key(const std::string& key)
+{
+    for (const TimeOrigin o : {TimeOrigin::LogStart, TimeOrigin::Arming, TimeOrigin::Utc})
+        if (key == time_origin_key(o))
+            return o;
+    return TimeOrigin::Boot;
+}
+
+}   // namespace spectra::px4

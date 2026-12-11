@@ -20,6 +20,9 @@
     #endif
 
     #include "ui/data_sidebar/builtin_providers.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/data_sidebar/mavlink_provider.hpp"
+    #endif
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
@@ -282,6 +285,11 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             { imgui->request_open_csv_dialog(); };
             ui->data_sidebar.set_csv_provider(
                 ui::data_sidebar::install_builtin_providers(ui->data_sidebar.model(), hooks));
+    #ifdef SPECTRA_HAS_MAVLINK
+            ui->data_sidebar.model().add_provider(
+                std::make_unique<ui::data_sidebar::MavlinkProvider>(&ui->mavlink_live));
+            ui->imgui_ui->set_mavlink_live(&ui->mavlink_live);
+    #endif
             // Every window (inproc, detached, multiproc agent) plots into its
             // own active figure.
             ui->data_sidebar.model().set_target_provider(

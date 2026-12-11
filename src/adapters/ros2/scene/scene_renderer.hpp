@@ -53,6 +53,11 @@ class SceneRenderer
     // Call instead of render() in frames that do not show the scene.
     void idle(Backend& backend);
 
+    // Destroys every pipeline and buffer this renderer made (the backend
+    // defers the destruction until no frame in flight uses them).  Safe to
+    // call twice; a later render() makes them again.
+    void release(Backend& backend);
+
     const SceneBufferCache& buffers() const { return buffers_; }
 
    private:

@@ -18,10 +18,15 @@
 //   - "Follow" toggle — re-enables auto-scroll
 //   - 10 K-entry ring buffer indicator in status bar
 //
+// Per-panel state:
+//   Several panels (one per window) may show one RosLogViewer.  Each panel
+//   has its own filter, pause (a frozen snapshot; the viewer keeps recording)
+//   and clear (hides what was received before; the viewer keeps it).
+//
 // Thread-safety:
 //   All draw() calls must come from the render thread.
-//   RosLogViewer is internally thread-safe; LogViewerPanel takes a filtered
-//   snapshot each frame (capped at display_hz_).
+//   RosLogViewer is internally thread-safe; LogViewerPanel takes a snapshot
+//   each frame (capped at display_hz_) and filters it itself.
 //
 // Typical usage:
 //   RosLogViewer viewer(node);
@@ -33,6 +38,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -88,9 +94,27 @@ class LogViewerPanel
     // State accessors (testing / inspection — no ImGui dependency)
     // -----------------------------------------------------------------------
 
-    bool is_paused() const { return viewer_.is_paused(); }
     bool auto_scroll() const { return auto_scroll_; }
     int  selected_row() const { return selected_row_; }
+
+    // -----------------------------------------------------------------------
+    // This panel's view of the shared log
+    // -----------------------------------------------------------------------
+
+    // Paused: the panel shows what it showed when paused.
+    bool is_paused() const { return paused_; }
+    void set_paused(bool paused);
+
+    // Hides everything received so far in this panel only.
+    void clear_view();
+
+    // Starts as the viewer's filter; changing it changes this panel only.
+    const LogFilter& filter() const { return filter_; }
+    void             set_filter(const LogFilter& f);
+
+    // What the table shows now (not throttled): pause, clear, the filter and
+    // the severity pills applied, oldest first.
+    std::vector<LogEntry> shown_entries();
 
     // -----------------------------------------------------------------------
     // Seek callback
@@ -141,6 +165,9 @@ class LogViewerPanel
     // Wall-clock helper.
     static double wall_time_now();
 
+    // Index of a severity in severity_pill_visible_ (Unset 0 … Fatal 5).
+    static int pill_index(LogSeverity sev);
+
     // -----------------------------------------------------------------------
     // Members
     // -----------------------------------------------------------------------
@@ -175,9 +202,23 @@ class LogViewerPanel
     char regex_filter_buf_[256]{};
     int  severity_combo_idx_{0};   // kept for backward compat; pills take precedence
 
-    // Per-severity pill visibility (DEBUG/INFO/WARN/ERROR/FATAL + ALL toggle).
-    // Index maps to LogSeverity enum value.
+    // Per-severity pill visibility, by pill_index().
     bool severity_pill_visible_[6]{true, true, true, true, true, true};
+
+    // This panel's filter, and its compiled regex.
+    LogFilter  filter_;
+    std::regex filter_re_;
+    bool       filter_re_valid_{false};
+    bool       filter_re_dirty_{true};
+
+    // Pause: the entries (and the receive count) when paused.
+    bool                  paused_{false};
+    std::vector<LogEntry> frozen_;
+    uint64_t              frozen_total_{0};
+
+    // Clear: the receive count when cleared; older entries are hidden.
+    bool     cleared_{false};
+    uint64_t clear_total_{0};
 
     // Seek callback.
     SeekCallback seek_cb_;

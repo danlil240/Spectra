@@ -39,7 +39,7 @@
 #include <string>
 #include <vector>
 
-#include "expression_engine.hpp"
+#include "math/expression_engine.hpp"
 
 namespace spectra::adapters::ros2
 {

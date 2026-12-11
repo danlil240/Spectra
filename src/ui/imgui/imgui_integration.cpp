@@ -54,6 +54,9 @@
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
     #include "../settings/settings_store.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
     #ifndef M_PI
         #define M_PI 3.14159265358979323846
@@ -705,6 +708,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
     ui::widgets::update_section_animations(dt);
 
+    update_dock_space();
+
     // Sync panel_open_ from layout manager so external toggles (commands, undo)
     // that only call set_inspector_visible() also open the panel content.
     if (layout_manager_)
@@ -735,6 +740,14 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (command_bar_visible_)
         draw_command_bar();
     draw_nav_rail();
+    // Flight-mode bands and event lines of open ULogs follow the plots' Y ranges.
+    if (log_browser_panel_)
+        log_browser_panel_->update_figure(figure);
+    #ifdef SPECTRA_HAS_MAVLINK
+    // New samples of live MAVLink series.
+    if (mavlink_live_)
+        mavlink_live_->update(figure);
+    #endif
     if (canvas_visible_)
     {
         draw_canvas(figure);
@@ -750,7 +763,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_topic_drop_target(figure);
         draw_log_field_drop_target(figure);
+        draw_px4_field_drop_target(figure);
         draw_data_field_drop_target(figure);
+        draw_plugin_drop_targets(figure);
     }
     if (canvas_visible_)
     {
@@ -1008,7 +1023,11 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         if (topics_panel_)
             topics_panel_->draw();
         if (log_browser_panel_)
-            log_browser_panel_->draw();
+            log_browser_panel_->draw(current_figure_);
+    #ifdef SPECTRA_HAS_MAVLINK
+        if (mavlink_live_)
+            mavlink_live_->draw();
+    #endif
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1399,6 +1418,65 @@ void ImGuiIntegration::apply_os_cursor_after_backend()
     #endif
 }
 
+uint64_t ImGuiIntegration::add_scene_render_callback(SceneRenderCallback cb)
+{
+    const uint64_t id = next_scene_render_cb_id_++;
+    scene_render_cbs_.emplace_back(id, std::move(cb));
+    return id;
+}
+
+bool ImGuiIntegration::remove_scene_render_callback(uint64_t id)
+{
+    return std::erase_if(scene_render_cbs_, [id](const auto& e) { return e.first == id; }) > 0;
+}
+
+void ImGuiIntegration::for_each_scene_render_callback(
+    const std::function<void(const SceneRenderCallback&)>& fn) const
+{
+    if (scene_render_cb_)
+        fn(scene_render_cb_);
+    for (const auto& [id, cb] : scene_render_cbs_)
+    {
+        if (cb)
+            fn(cb);
+    }
+}
+
+uint64_t ImGuiIntegration::add_canvas_drop_target(std::string payload_type, CanvasDropFn fn)
+{
+    const uint64_t id        = next_canvas_drop_id_++;
+    std::string    window_id = "##plugin_drop_" + std::to_string(id);
+    canvas_drop_targets_.push_back(
+        {id, std::move(payload_type), std::move(window_id), std::move(fn)});
+    return id;
+}
+
+bool ImGuiIntegration::remove_canvas_drop_target(uint64_t id)
+{
+    return std::erase_if(canvas_drop_targets_, [id](const auto& t) { return t.id == id; }) > 0;
+}
+
+void ImGuiIntegration::update_dock_space()
+{
+    if (!app_shell_ || !layout_manager_)
+        return;
+    if (!app_shell_->wants_dock_space())
+    {
+        if (dock_canvas_override_)
+        {
+            layout_manager_->clear_canvas_override();
+            dock_canvas_override_ = false;
+        }
+        return;
+    }
+    if (dock_canvas_override_)
+        layout_manager_->clear_canvas_override();   // dock over the whole workspace
+    const auto central    = app_shell_->submit_dock_space(layout_manager_->workspace_rect());
+    dock_canvas_override_ = central.has_value();
+    if (central)
+        layout_manager_->set_canvas_override(*central);
+}
+
 void ImGuiIntegration::build_empty_ui()
 {
     if (!initialized_)
@@ -1415,6 +1493,8 @@ void ImGuiIntegration::build_empty_ui()
     // Suppressed when an adapter shell provides its own menu (e.g. spectra-ros).
     if (command_bar_visible_)
         draw_command_bar();
+
+    update_dock_space();
 
     // Fill the rest with the background color
     auto&       theme = theme_colors();
@@ -1467,13 +1547,24 @@ void ImGuiIntegration::build_empty_ui()
     if (log_browser_panel_)
         log_browser_panel_->draw();
 
+    #ifdef SPECTRA_HAS_MAVLINK
+    // And the MAVLink panel (connect first, plot later).
+    if (mavlink_live_)
+        mavlink_live_->draw();
+    #endif
+
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
         settings_panel_->draw();
 
+    // Plugin and adapter panels, too.
+    if (app_shell_)
+        app_shell_->draw_extension_panels();
+
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
+    draw_px4_field_drop_target_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).
     draw_file_model_overlays();
@@ -1686,7 +1777,8 @@ bool ImGuiIntegration::open_path(const std::string& path)
 {
     csv_drop_points_.erase(path);   // a drop sets its point after this call
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec))
+    // A directory is not missing: a plugin may open it (a ROS 2 bag folder).
+    if (!std::filesystem::exists(path, ec))
     {
         SPECTRA_LOG_WARN("app", "Cannot open {}: file not found", path);
         if (settings_store_)

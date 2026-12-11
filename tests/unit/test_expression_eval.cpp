@@ -3,9 +3,23 @@
 #include <limits>
 #include <vector>
 
-#include "math/expression_eval.hpp"
+#include "math/expression_engine.hpp"
+#include "math/expression_points.hpp"
 
 using namespace spectra;
+
+namespace
+{
+
+// Compile with plain names (x, y, s0_y): the main app's formula syntax.
+CompileResult compile_plain(ExpressionEngine& engine, const std::string& expr)
+{
+    CompileOptions options;
+    options.plain_names = true;
+    return engine.compile(expr, options);
+}
+
+}   // namespace
 
 // ─── Helper ─────────────────────────────────────────────────────────────────
 
@@ -15,17 +29,11 @@ static float eval(const std::string& expr,
                   size_t             i = 0,
                   size_t             n = 1)
 {
-    ExpressionParser parser;
-    auto             ast = parser.parse(expr);
-    if (!ast)
+    ExpressionEngine engine;
+    if (!compile_plain(engine, expr).ok)
         return std::numeric_limits<float>::quiet_NaN();
-    ExprContext ctx;
-    ctx.x = x;
-    ctx.y = y;
-    ctx.t = x;
-    ctx.i = i;
-    ctx.n = n;
-    return evaluate(*ast, ctx);
+    ExpressionPoints points(engine);
+    return static_cast<float>(points.evaluate(x, y, i, n));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -257,38 +265,128 @@ TEST(ExprEval, Clamp)
 
 TEST(ExprEval, EmptyExprFails)
 {
-    ExpressionParser p;
-    EXPECT_EQ(p.parse(""), nullptr);
-    EXPECT_FALSE(p.error().empty());
+    ExpressionEngine engine;
+    const auto       r = compile_plain(engine, "");
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
 }
 
 TEST(ExprEval, UnmatchedParenFails)
 {
-    ExpressionParser p;
-    EXPECT_EQ(p.parse("(1 + 2"), nullptr);
+    ExpressionEngine engine;
+    EXPECT_FALSE(compile_plain(engine, "(1 + 2").ok);
 }
 
 TEST(ExprEval, TrailingGarbageFails)
 {
-    ExpressionParser p;
-    EXPECT_EQ(p.parse("1 + 2 @"), nullptr);
+    ExpressionEngine engine;
+    EXPECT_FALSE(compile_plain(engine, "1 + 2 @").ok);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// parse_expression helper
+// Compile result
 // ═══════════════════════════════════════════════════════════════════════════
 
-TEST(ExprEval, ParseExpressionValid)
+TEST(ExprEval, CompileListsVariables)
 {
-    auto info = parse_expression("y > 0 ? y : -y");
-    EXPECT_NE(info.ast, nullptr);
-    EXPECT_TRUE(info.error.empty());
-    EXPECT_FALSE(info.referenced_variables.empty());
+    ExpressionEngine engine;
+    const auto       r = compile_plain(engine, "y > 0 ? y : -y");
+    EXPECT_TRUE(r.ok);
+    EXPECT_TRUE(r.error.empty());
+    ASSERT_EQ(engine.variables().size(), 1u);
+    EXPECT_EQ(engine.variables()[0], "y");
 }
 
-TEST(ExprEval, ParseExpressionInvalid)
+// ═══════════════════════════════════════════════════════════════════════════
+// The shared engine: what the main app gains and what changed
+// ═══════════════════════════════════════════════════════════════════════════
+
+// A unary minus binds looser than '^', as in mathematics.
+TEST(ExprEval, MinusBeforePowerNegatesThePower)
 {
-    auto info = parse_expression("");
-    EXPECT_EQ(info.ast, nullptr);
-    EXPECT_FALSE(info.error.empty());
+    EXPECT_FLOAT_EQ(eval("-x^2", 3.0f), -9.0f);
+    EXPECT_FLOAT_EQ(eval("(-x)^2", 3.0f), 9.0f);
+    EXPECT_FLOAT_EQ(eval("2^-1"), 0.5f);
+}
+
+// Double precision inside: a small difference of large numbers survives.
+TEST(ExprEval, EvaluatesInDoublePrecision)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "(x + 1) - x").ok);
+    ExpressionPoints points(engine);
+    EXPECT_DOUBLE_EQ(points.evaluate(1e9, 0.0, 0, 1), 1.0);
+}
+
+// Plain names are variables only when the caller asks for them.
+TEST(ExprEval, PlainNamesNeedTheOption)
+{
+    ExpressionEngine engine;
+    const auto       r = engine.compile("x + 1");
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error_col, 0);
+    EXPECT_TRUE(compile_plain(engine, "x + 1").ok);
+}
+
+TEST(ExprEval, SeriesReferences)
+{
+    const std::vector<float> sx = {10.0f, 20.0f, 30.0f};
+    const std::vector<float> sy = {1.0f, 2.0f, 3.0f};
+    ExpressionEngine         engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_x + s0_y + s0_n").ok);
+    ExpressionPoints points(engine, {{sx, sy}});
+    EXPECT_TRUE(points.unknown_names().empty());
+    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 0.0, 1, 3), 25.0);
+    // Past the end of the series: NaN.
+    EXPECT_TRUE(std::isnan(points.evaluate(0.0, 0.0, 5, 6)));
+}
+
+TEST(ExprEval, UnknownNamesAreListedAndNaN)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "y + gain + s3_y").ok);
+    ExpressionPoints points(engine);
+    ASSERT_EQ(points.unknown_names().size(), 2u);
+    EXPECT_EQ(points.unknown_names()[0], "gain");
+    EXPECT_EQ(points.unknown_names()[1], "s3_y");
+    EXPECT_TRUE(std::isnan(points.evaluate(0.0, 1.0, 0, 1)));
+}
+
+// deriv / integ / lowpass use x as the time of each point.
+TEST(ExprEval, StatefulFunctionsUseXAsTime)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "deriv(y)").ok);
+    ExpressionPoints points(engine);
+    EXPECT_TRUE(std::isnan(points.evaluate(0.0, 0.0, 0, 3)));   // no earlier point
+    EXPECT_DOUBLE_EQ(points.evaluate(0.5, 1.0, 1, 3), 2.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(1.0, 4.0, 2, 3), 6.0);
+
+    // A new binding starts over.
+    ExpressionPoints again(engine);
+    EXPECT_TRUE(std::isnan(again.evaluate(2.0, 0.0, 0, 1)));
+}
+
+TEST(ExprEval, IntegOverPoints)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "integ(y)").ok);
+    ExpressionPoints points(engine);
+    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 2.0, 0, 3), 0.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(1.0, 2.0, 1, 3), 2.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(3.0, 2.0, 2, 3), 6.0);
+}
+
+TEST(ExprEval, QuaternionAndNormFunctions)
+{
+    EXPECT_NEAR(eval("norm(3, 4)"), 5.0f, 1e-6f);
+    // 90 degrees about z: (0, 0, sin 45, cos 45).
+    EXPECT_NEAR(eval("deg(yaw(0, 0, 0.70710678, 0.70710678))"), 90.0f, 1e-4f);
+}
+
+TEST(ExprEval, ConstantsInfAndNan)
+{
+    EXPECT_TRUE(std::isinf(eval("inf")));
+    EXPECT_TRUE(std::isnan(eval("nan")));
+    EXPECT_TRUE(std::isnan(eval("log(0)")));
 }

@@ -7,6 +7,8 @@
 #include <memory>
 #include <spectra/fwd.hpp>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
     #include <spectra/camera.hpp>
@@ -33,6 +35,9 @@
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/logs/log_browser_panel.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
     #include "ui/topics/topics_panel.hpp"
     #include "ui/workspace/layout_session.hpp"
     #include "ui/workspace/document_session.hpp"
@@ -122,10 +127,19 @@ struct WindowUIContext
     // Opens any file the user hands to this window (File > Open..., drag and
     // drop): .spectra, CSV/TSV, ULog/MCAP.  Set by make_file_commands().
     std::function<bool(const std::string&)> open_file_fn;
+    // Set by the App: offers a path to the plugins' file-open handlers
+    // (FileOpenHandlers) before the built-in file types; true when one took it.
+    std::function<bool(const std::string&)> plugin_file_open;
 
     // Log browser (ULog / MCAP files).  Readers come from the app's
     // LogReaderRegistry when one is wired, else the built-in set.
     ui::logs::LogBrowserPanel log_browser_panel;
+
+    #ifdef SPECTRA_HAS_MAVLINK
+    // Live MAVLink connections of this window (vehicles, PX4 SITL) and the
+    // series they feed.  A UDP port can be bound by one window at a time.
+    ui::live::MavlinkLive mavlink_live;
+    #endif
 
     // Docked Data sidebar: log files, CSV files, topics and plugin sources in
     // one searchable tree.  Declared after the panels its providers wrap.
@@ -218,6 +232,34 @@ struct WindowUIContext
         (void)fig;
     }
 
+    // ── Background ticks (plugins) ──────────────────────────────────────
+    // Run on every main-loop pass, also while the window idles (see
+    // WindowRuntime::background_tick); returning true asks for a redraw.
+    using BackgroundTick = std::function<bool()>;
+    uint64_t add_background_tick(BackgroundTick tick)
+    {
+        const uint64_t id = next_background_tick_id_++;
+        background_ticks_.emplace_back(id, std::move(tick));
+        return id;
+    }
+    bool remove_background_tick(uint64_t id)
+    {
+        return std::erase_if(background_ticks_, [id](const auto& e) { return e.first == id; }) > 0;
+    }
+    // Runs every tick; true when any asked for a redraw.
+    bool run_background_ticks()
+    {
+        bool redraw = false;
+        // A copy, so a tick may add or remove ticks.
+        const auto ticks = background_ticks_;
+        for (const auto& [id, tick] : ticks)
+        {
+            if (tick && tick())
+                redraw = true;
+        }
+        return redraw;
+    }
+
     // Non-copyable, non-movable (contains unique_ptrs and non-movable types)
     WindowUIContext()                                  = default;
     ~WindowUIContext()                                 = default;
@@ -225,6 +267,10 @@ struct WindowUIContext
     WindowUIContext& operator=(const WindowUIContext&) = delete;
     WindowUIContext(WindowUIContext&&)                 = delete;
     WindowUIContext& operator=(WindowUIContext&&)      = delete;
+
+   private:
+    std::vector<std::pair<uint64_t, BackgroundTick>> background_ticks_;
+    uint64_t                                         next_background_tick_id_ = 1;
 };
 
 }   // namespace spectra

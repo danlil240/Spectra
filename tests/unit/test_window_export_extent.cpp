@@ -132,6 +132,17 @@ class WindowExportExtent : public ::testing::Test
         }
     }
 
+    // save_png() renders the figure alone, offscreen; these tests cover the
+    // window screenshot (FigureExportRequest::png_window_capture), which is
+    // read back from the swapchain image.
+    bool save_window_png(const fs::path& path, uint32_t w = 0, uint32_t h = 0)
+    {
+        const bool ok =
+            (w && h) ? fig_->save_png(path.string(), w, h) : fig_->save_png(path.string());
+        fig_->export_req_.png_window_capture = true;
+        return ok;
+    }
+
     uint32_t fb_w() { return app_->backend()->swapchain_width(); }
     uint32_t fb_h() { return app_->backend()->swapchain_height(); }
 
@@ -146,11 +157,11 @@ TEST_F(WindowExportExtent, EarlyDefaultExportMatchesSettledFrame)
     const fs::path settled = dir_ / "settled.png";
 
     // Requested before the first frame, i.e. before the window settles.
-    ASSERT_TRUE(fig_->save_png(early.string()));
+    ASSERT_TRUE(save_window_png(early));
     steps(10);
     ASSERT_TRUE(fs::exists(early));
 
-    ASSERT_TRUE(fig_->save_png(settled.string()));
+    ASSERT_TRUE(save_window_png(settled));
     steps(10);
     ASSERT_TRUE(fs::exists(settled));
 
@@ -179,9 +190,9 @@ TEST_F(WindowExportExtent, ExplicitSizeScalesInsteadOfCropping)
     const fs::path explicit_png = dir_ / "explicit.png";
     const fs::path settled      = dir_ / "settled.png";
 
-    ASSERT_TRUE(fig_->save_png(explicit_png.string(), 400, 300));
+    ASSERT_TRUE(save_window_png(explicit_png, 400, 300));
     steps(10);
-    ASSERT_TRUE(fig_->save_png(settled.string()));
+    ASSERT_TRUE(save_window_png(settled));
     steps(10);
 
     Image e, s;
@@ -228,7 +239,7 @@ TEST_F(WindowExportExtent, ResizeBetweenRequestAndCaptureUsesCapturedFrame)
     ASSERT_NE(win, nullptr);
 
     const fs::path resized = dir_ / "resized.png";
-    ASSERT_TRUE(fig_->save_png(resized.string()));
+    ASSERT_TRUE(save_window_png(resized));
     steps(1);   // schedules the capture for the next frame
     glfwSetWindowSize(win, 960, 760);
     steps(10);

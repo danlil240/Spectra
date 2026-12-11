@@ -561,6 +561,8 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     // Side-by-side label-value layout: label column | remaining width input
     field_label(label);
 
+    const float frame_padding_y = ImGui::GetStyle().FramePadding.y;
+
     // Slider visual: 4px track height via reduced frame padding, pill-shaped thumb
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
     ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
@@ -581,9 +583,24 @@ bool slider_field(const char* label, float& value, float min, float max, const c
                           ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
     ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,
                           ImVec4(c.accent_hover.r, c.accent_hover.g, c.accent_hover.b, 1.0f));
-    ImGui::PushItemWidth(-1);
+    // Track on the left, editable value box on the right.  The track is
+    // thinner than a normal frame, so it is centred on the row to share the
+    // label's and the box's baseline.
+    const float scale     = ImGui::GetFontSize() / 16.0f;
+    const float box_w     = 68.0f * scale;
+    const float gap       = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float avail_w   = ImGui::GetContentRegionAvail().x;
+    const bool  with_box  = avail_w > box_w * 2.0f;
+    const float track_w   = with_box ? avail_w - box_w - gap : avail_w;
+    const float row_y     = ImGui::GetCursorPosY();
+    const float row_x_end = ImGui::GetCursorPosX() + track_w + gap;
+    const float slider_h  = ImGui::GetFontSize() + 2.0f * 2.0f;
+    const float full_h    = ImGui::GetFontSize() + 2.0f * frame_padding_y;
+    ImGui::SetCursorPosY(row_y + std::max(0.0f, (full_h - slider_h) * 0.5f));
+    ImGui::PushItemWidth(track_w);
 
-    bool changed = ImGui::SliderFloat("##slider", &value, min, max, fmt);
+    // The value is shown in the box, not over the 4 px track.
+    bool changed = ImGui::SliderFloat("##slider", &value, min, max, with_box ? "" : fmt);
 
     update_widget_hover(wid, ImGui::IsItemHovered());
 
@@ -644,6 +661,33 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     ImGui::PopItemWidth();
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar(4);
+
+    if (with_box)
+    {
+        ImGui::SetCursorPos(ImVec2(row_x_end, row_y));
+        ImGui::SetNextItemWidth(box_w);
+        float typed = value;
+        if (ImGui::InputFloat("##value", &typed, 0.0f, 0.0f, fmt)
+            && ImGui::IsItemDeactivatedAfterEdit() == false)
+        {
+            // Applied while typing only when in range; the final value is
+            // clamped when the box loses focus (below).
+            if (typed >= min && typed <= max)
+            {
+                value   = typed;
+                changed = true;
+            }
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit())
+        {
+            const float clamped = std::clamp(typed, min, max);
+            if (clamped != value)
+            {
+                value   = clamped;
+                changed = true;
+            }
+        }
+    }
     ImGui::PopID();
     return changed;
 }

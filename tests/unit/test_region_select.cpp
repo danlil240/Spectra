@@ -336,3 +336,38 @@ TEST_F(RegionSelectTest, SelectionPersistsThroughZoom)
 
     EXPECT_EQ(pts_before.size(), pts_after.size());
 }
+
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/input/region_select.hpp"
+
+// QA S3-R1 / S5-R3: the ROI stats popup goes below the selection, else above
+// it, else over it at the top of the plot, and never leaves its bounds (it
+// used to clamp only to y >= 4, under the tab strip, for a box near the top).
+TEST(RegionPopupPos, BelowAboveOrOverTheSelectionInsideBounds)
+{
+    const spectra::Rect bounds{80.0f, 110.0f, 1400.0f, 740.0f};   // y 110..850
+    // Room below: centred under the box.
+    auto p = spectra::region_popup_pos(400.0f, 200.0f, 600.0f, 400.0f, 300.0f, 120.0f, bounds);
+    EXPECT_FLOAT_EQ(p.x, 350.0f);
+    EXPECT_FLOAT_EQ(p.y, 408.0f);
+    // Box reaching the bottom: above it.
+    p = spectra::region_popup_pos(400.0f, 500.0f, 600.0f, 840.0f, 300.0f, 120.0f, bounds);
+    EXPECT_FLOAT_EQ(p.y, 500.0f - 8.0f - 120.0f);
+    // Box spanning the plot height (near the top too): beside it, inside bounds.
+    p = spectra::region_popup_pos(400.0f, 130.0f, 600.0f, 840.0f, 300.0f, 160.0f, bounds);
+    EXPECT_FLOAT_EQ(p.x, 608.0f);
+    EXPECT_FLOAT_EQ(p.y, 130.0f);
+    p = spectra::region_popup_pos(1200.0f, 120.0f, 1450.0f, 840.0f, 300.0f, 160.0f, bounds);
+    EXPECT_FLOAT_EQ(p.x, 1200.0f - 8.0f - 300.0f);
+    // No room anywhere: over it, inside bounds.
+    p = spectra::region_popup_pos(100.0f, 120.0f, 1450.0f, 840.0f, 300.0f, 160.0f, bounds);
+    EXPECT_GE(p.y, bounds.y);
+    EXPECT_LE(p.y + 160.0f, bounds.y + bounds.h);
+    EXPECT_GE(p.x, bounds.x);
+    // Near the left / right edges: shifted inside.
+    p = spectra::region_popup_pos(90.0f, 200.0f, 120.0f, 300.0f, 500.0f, 120.0f, bounds);
+    EXPECT_FLOAT_EQ(p.x, bounds.x);
+    p = spectra::region_popup_pos(1440.0f, 200.0f, 1470.0f, 300.0f, 500.0f, 120.0f, bounds);
+    EXPECT_FLOAT_EQ(p.x + 500.0f, bounds.x + bounds.w);
+}
+#endif

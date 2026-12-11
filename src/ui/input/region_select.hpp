@@ -64,6 +64,23 @@ struct SelectedPoint
 // epoch timestamp is not rounded to "1e+07".
 std::string format_region_value(double value, double spread);
 
+// Top-left corner of the region stats popup (@p w x @p h) for a selection
+// drawn at [rx0, rx1] x [ry0, ry1] (screen pixels): centred below the
+// selection, else above it, else beside it (right, then left), else over it,
+// and kept inside @p bounds (the part of the window the popup may cover).
+struct RegionPopupPos
+{
+    float x = 0.0f;
+    float y = 0.0f;
+};
+RegionPopupPos region_popup_pos(float       rx0,
+                                float       ry0,
+                                float       rx1,
+                                float       ry1,
+                                float       w,
+                                float       h,
+                                const Rect& bounds);
+
 // Region selection: shift-drag to select a rectangular region on the plot.
 // Shows a floating mini-toolbar with point count and basic statistics.
 // The selection rectangle is defined in data coordinates so it survives
@@ -131,12 +148,13 @@ class RegionSelect
 
    private:
     // Draw the floating mini-toolbar with statistics
-    void draw_mini_toolbar(float rx0,
-                           float ry0,
-                           float rx1,
-                           float ry1,
-                           float window_width,
-                           float window_height);
+    void draw_mini_toolbar(float       rx0,
+                           float       ry0,
+                           float       rx1,
+                           float       ry1,
+                           const Rect& plot,
+                           float       window_width,
+                           float       window_height);
 
     // Collect all data points inside the selection rectangle
     void collect_points(const Axes* axes);

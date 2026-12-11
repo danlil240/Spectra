@@ -28,6 +28,7 @@
     #include "ui/overlay/inspector.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
+    #include "ui/commands/series_ops.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -377,6 +378,11 @@ class ImGuiIntegration
                                             { defer_series_removal(owner, s); });
     }
     SeriesClipboard* series_clipboard() const { return series_clipboard_; }
+
+    // Undoable add / remove / move of series (cut, paste, delete, legend
+    // "Move to", drops): figure lookup, deferred removal and the undo stack.
+    void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
+    const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
     // Mode transition (owned externally by App)
     void            set_mode_transition(ModeTransition* mt) { mode_transition_ = mt; }
@@ -936,6 +942,7 @@ class ImGuiIntegration
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
+    series_ops::Host series_ops_host_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;

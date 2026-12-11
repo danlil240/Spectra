@@ -9,6 +9,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
@@ -1028,8 +1029,31 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("Exit", "app.quit"));
 
     auto& edit = bar.menu("Edit");
-    edit.add(command("Undo", "edit.undo"));
-    edit.add(command("Redo", "edit.redo"));
+    // "Undo Paste series" / "Redo Split right": name the step, grey out
+    // when there is none.
+    {
+        MenuAction undo    = command("Undo", "edit.undo");
+        undo.dynamic_label = [imgui]() -> std::string
+        {
+            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_undo())
+                return "Undo";
+            return "Undo " + imgui->undo_manager_->undo_description();
+        };
+        undo.enabled = [imgui]()
+        { return imgui->undo_manager_ && imgui->undo_manager_->can_undo(); };
+        edit.add(std::move(undo));
+
+        MenuAction redo    = command("Redo", "edit.redo");
+        redo.dynamic_label = [imgui]() -> std::string
+        {
+            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_redo())
+                return "Redo";
+            return "Redo " + imgui->undo_manager_->redo_description();
+        };
+        redo.enabled = [imgui]()
+        { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
+        edit.add(std::move(redo));
+    }
 
     auto& view = bar.menu("View");
     view.add(command("Zoom to Fit", "view.autofit"));

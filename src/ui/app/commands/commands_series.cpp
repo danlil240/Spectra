@@ -11,6 +11,7 @@
 
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/series_clipboard.hpp"
+#include "ui/commands/series_ops.hpp"
 #include "ui/figures/figure_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -30,7 +31,6 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
     auto&  ui_ctx        = ctx.ui_ctx;
     auto*& active_figure = *ctx.active_figure;
     auto&  imgui_ui      = ui_ctx.imgui_ui;
-    auto&  undo_mgr      = ui_ctx.undo_mgr;
     auto&  fig_mgr       = *ui_ctx.fig_mgr;
 
     cmds.push_back({"series.cycle_selection",
@@ -76,38 +76,34 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                         imgui_ui->set_inspector_section_series();
                     }});
 
-    cmds.push_back({"series.copy",
-                    "Copy Series",
-                    "Ctrl+C",
-                    "Series",
-                    static_cast<uint16_t>(ui::Icon::Copy),
-                    [&]()
-                    {
-                        if (!imgui_ui || !imgui_ui->is_initialized())
-                            return;
-                        auto& sel = imgui_ui->selection_context();
-                        if (sel.type != ui::SelectionType::Series || !imgui_ui->series_clipboard())
-                        {
-                            SPECTRA_LOG_DEBUG("clipboard",
-                                              "series.copy: no series selected or no clipboard");
-                            return;
-                        }
-                        SPECTRA_LOG_INFO("clipboard",
-                                         "series.copy: copying "
-                                             + std::to_string(sel.selected_count()) + " series");
-                        if (sel.has_multi_selection())
-                        {
-                            std::vector<const Series*> list;
-                            for (const auto& e : sel.selected_series)
-                                if (e.series)
-                                    list.push_back(e.series);
-                            imgui_ui->series_clipboard()->copy_multi(list);
-                        }
-                        else if (sel.series)
-                        {
-                            imgui_ui->series_clipboard()->copy(*sel.series);
-                        }
-                    }});
+    // Copy / cut / delete work on the selection after checking every entry
+    // against the open figures (series_ops::live_selection): a series or
+    // axes removed since it was selected is skipped instead of being read.
+    cmds.push_back(
+        {"series.copy",
+         "Copy Series",
+         "Ctrl+C",
+         "Series",
+         static_cast<uint16_t>(ui::Icon::Copy),
+         [&]()
+         {
+             if (!imgui_ui || !imgui_ui->is_initialized() || !imgui_ui->series_clipboard())
+                 return;
+             auto&      sel  = imgui_ui->selection_context();
+             const auto live = series_ops::live_selection(imgui_ui->series_ops_host(), sel);
+             if (live.empty())
+             {
+                 if (sel.type == ui::SelectionType::Series)
+                     sel.clear();   // only stale entries were left
+                 return;
+             }
+             std::vector<const Series*> list;
+             for (const auto& ref : live)
+                 list.push_back(ref.series);
+             SPECTRA_LOG_INFO("clipboard",
+                              "series.copy: copying " + std::to_string(list.size()) + " series");
+             imgui_ui->series_clipboard()->copy_multi(list);
+         }});
 
     cmds.push_back(
         {"series.cut",
@@ -117,30 +113,25 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
          static_cast<uint16_t>(ui::Icon::Edit),
          [&]()
          {
-             if (!imgui_ui || !imgui_ui->is_initialized())
+             if (!imgui_ui || !imgui_ui->is_initialized() || !imgui_ui->series_clipboard())
                  return;
-             auto& sel = imgui_ui->selection_context();
-             if (sel.type != ui::SelectionType::Series || !imgui_ui->series_clipboard())
-                 return;
-             if (sel.has_multi_selection())
-             {
-                 std::vector<const Series*> list;
-                 for (const auto& e : sel.selected_series)
-                     if (e.series)
-                         list.push_back(e.series);
-                 imgui_ui->series_clipboard()->cut_multi(list);
-             }
-             else if (sel.series)
-             {
-                 imgui_ui->series_clipboard()->cut(*sel.series);
-             }
-             for (const auto& e : sel.selected_series)
-             {
-                 AxesBase* owner = e.axes_base ? e.axes_base : static_cast<AxesBase*>(e.axes);
-                 if (owner && e.series)
-                     imgui_ui->defer_series_removal(owner, const_cast<Series*>(e.series));
-             }
+             auto& sel  = imgui_ui->selection_context();
+             auto  live = series_ops::live_selection(imgui_ui->series_ops_host(), sel);
              sel.clear();
+             // Only types the clipboard can hold are cut; the rest stay put.
+             std::erase_if(live,
+                           [](const series_ops::SeriesRef& r)
+                           { return !series_ops::can_snapshot(*r.series); });
+             if (live.empty())
+                 return;
+             std::vector<const Series*> list;
+             for (const auto& ref : live)
+                 list.push_back(ref.series);
+             imgui_ui->series_clipboard()->cut_multi(list);
+             series_ops::remove_series(
+                 imgui_ui->series_ops_host(),
+                 live,
+                 list.size() > 1 ? "Cut " + std::to_string(list.size()) + " series" : "Cut series");
          }});
 
     cmds.push_back(
@@ -166,16 +157,16 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                  SPECTRA_LOG_DEBUG("clipboard", "series.paste: no active figure");
                  return;
              }
-             SPECTRA_LOG_INFO("clipboard",
-                              "series.paste: pasting "
-                                  + std::to_string(imgui_ui->series_clipboard()->count())
-                                  + " series");
-             auto&     sel    = imgui_ui->selection_context();
-             AxesBase* target = nullptr;
+             const auto& host   = imgui_ui->series_ops_host();
+             auto&       sel    = imgui_ui->selection_context();
+             AxesBase*   target = nullptr;
              if (sel.type == ui::SelectionType::Series || sel.type == ui::SelectionType::Axes)
              {
-                 if (sel.figure == current_fig)
-                     target = sel.axes_base ? sel.axes_base : static_cast<AxesBase*>(sel.axes);
+                 AxesBase* wanted =
+                     sel.axes_base ? sel.axes_base : static_cast<AxesBase*>(sel.axes);
+                 if (sel.figure == current_fig
+                     && series_ops::figure_owns_axes(*current_fig, wanted))
+                     target = wanted;
              }
              if (!target)
              {
@@ -184,65 +175,61 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                  else if (!current_fig->axes().empty())
                      target = current_fig->axes_mut()[0].get();
              }
-             if (target)
+             if (!target)
+                 return;
+             constexpr size_t kMaxSeriesPerAxes = 200;
+             if (target->series().size() >= kMaxSeriesPerAxes)
              {
-                 constexpr size_t kMaxSeriesPerAxes = 200;
-                 if (target->series().size() >= kMaxSeriesPerAxes)
-                 {
-                     SPECTRA_LOG_WARN("clipboard",
-                                      "series.paste: axes already has {} series (max {})",
-                                      target->series().size(),
-                                      kMaxSeriesPerAxes);
-                     return;
-                 }
-                 imgui_ui->series_clipboard()->paste_all(*target);
+                 SPECTRA_LOG_WARN("clipboard",
+                                  "series.paste: axes already has {} series (max {})",
+                                  target->series().size(),
+                                  kMaxSeriesPerAxes);
+                 return;
              }
+             const auto   snaps = imgui_ui->series_clipboard()->peek_all();
+             const size_t n =
+                 series_ops::add_series(host,
+                                        series_ops::find_axes(host, target),
+                                        snaps,
+                                        snaps.size() > 1
+                                            ? "Paste " + std::to_string(snaps.size()) + " series"
+                                            : "Paste series")
+                     .size();
+             SPECTRA_LOG_INFO("clipboard", "series.paste: pasted " + std::to_string(n) + " series");
          }});
 
-    cmds.push_back(
-        {"series.delete",
-         "Delete Series",
-         "Delete",
-         "Series",
-         static_cast<uint16_t>(ui::Icon::Trash),
-         [&]()
-         {
-             if (!imgui_ui || !imgui_ui->is_initialized())
-                 return;
-             auto& sel = imgui_ui->selection_context();
-             if (sel.type != ui::SelectionType::Series)
-                 return;
-
-             struct DeleteEntry
-             {
-                 AxesBase*      owner;
-                 SeriesSnapshot snap;
-             };
-             std::vector<DeleteEntry> entries;
-             entries.reserve(sel.selected_series.size());
-
-             for (const auto& e : sel.selected_series)
-             {
-                 AxesBase* owner = e.axes_base ? e.axes_base : static_cast<AxesBase*>(e.axes);
-                 if (owner && e.series)
-                 {
-                     entries.push_back({owner, SeriesClipboard::snapshot(*e.series)});
-                     imgui_ui->defer_series_removal(owner, const_cast<Series*>(e.series));
-                 }
-             }
-             sel.clear();
-
-             if (!entries.empty())
-             {
-                 undo_mgr.push(UndoAction{"Delete series",
-                                          [entries]()
-                                          {
-                                              for (const auto& de : entries)
-                                                  SeriesClipboard::paste_to(*de.owner, de.snap);
-                                          },
-                                          nullptr});
-             }
-         }});
+    cmds.push_back({"series.delete",
+                    "Delete Series",
+                    "Delete",
+                    "Series",
+                    static_cast<uint16_t>(ui::Icon::Trash),
+                    [&]()
+                    {
+                        if (!imgui_ui || !imgui_ui->is_initialized())
+                            return;
+                        auto& sel = imgui_ui->selection_context();
+                        if (sel.type != ui::SelectionType::Series)
+                            return;
+                        const auto& host = imgui_ui->series_ops_host();
+                        const auto  live = series_ops::live_selection(host, sel);
+                        sel.clear();
+                        // Line / scatter series: undoable.  Other types cannot be
+                        // restored from a snapshot and are removed as before.
+                        std::vector<series_ops::SeriesRef> restorable;
+                        for (const auto& ref : live)
+                        {
+                            if (series_ops::can_snapshot(*ref.series))
+                                restorable.push_back(ref);
+                            else
+                                imgui_ui->defer_series_removal(ref.owner.axes, ref.series);
+                        }
+                        series_ops::remove_series(
+                            host,
+                            restorable,
+                            restorable.size() > 1
+                                ? "Delete " + std::to_string(restorable.size()) + " series"
+                                : "Delete series");
+                    }});
 
     cmds.push_back({"series.deselect",
                     "Deselect Series",

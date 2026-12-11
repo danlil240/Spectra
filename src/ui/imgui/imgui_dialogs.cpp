@@ -11,6 +11,9 @@
     #include "ui/docking/split_view.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/ui_interaction_log.hpp"
+    #include "ui/overlay/toast_queue.hpp"
+    #include "ui/overlay/visibility_refit.hpp"
+    #include "ui/data/axis_link.hpp"
 
 namespace spectra
 {
@@ -228,9 +231,11 @@ bool ImGuiIntegration::plot_csv_selection()
 
     if (csv_plot_cb_)
     {
-        const std::vector<float>* z_ptr       = nullptr;
-        const std::string*        z_label_ptr = nullptr;
-        std::string               z_label;
+        // Every series the callback creates is one undo step.
+        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
+        const std::vector<float>*             z_ptr       = nullptr;
+        const std::string*                    z_label_ptr = nullptr;
+        std::string                           z_label;
         if (csv_col_z_ >= 0 && csv_col_z_ < ncols)
         {
             z_ptr       = &csv_data_.columns[csv_col_z_];
@@ -606,51 +611,52 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
         auto link_all_2d = [&](LinkAxis axis, const char* what)
         {
+            // Same action as the Axes menu / axes.link_* commands: the other
+            // subplots take this one's range at once.
+            std::vector<Axes*> list;
             for (auto& other : figure.axes_mut())
-            {
-                if (other && other.get() != ax_2d)
-                    axis_link_mgr_->link(ax_2d, other.get(), axis);
-            }
+                if (other)
+                    list.push_back(other.get());
+            const size_t n = link_axes_synced(*axis_link_mgr_, list, axis, ax_2d);
+            if (toasts_ && n >= 2)
+                toasts_->success(std::string(axis == LinkAxis::X   ? "X"
+                                             : axis == LinkAxis::Y ? "Y"
+                                                                   : "X and Y")
+                                 + " axes linked (" + std::to_string(n) + " subplots)");
             SPECTRA_LOG_INFO(
                 "axes_link",
                 std::string("Linked ") + what + " of subplot " + std::to_string(axes_idx + 1));
         };
 
-        auto remove_selected_series = [this]()
+        // Selection actions share the checked, undoable paths of the
+        // series.* commands (ui/commands/series_ops.hpp).
+        auto remove_selected_series = [this](const char* verb)
         {
-            // Defer removal so on_frame callbacks (which may hold
-            // raw Series& refs, e.g. knob_demo) run safely next frame.
-            auto entries = selection_ctx_.selected_series;
+            auto live = series_ops::live_selection(series_ops_host_, selection_ctx_);
             selection_ctx_.clear();
-            for (auto& entry : std::ranges::reverse_view(entries))
+            std::vector<series_ops::SeriesRef> restorable;
+            for (const auto& ref : live)
             {
-                AxesBase* owner =
-                    entry.axes_base ? entry.axes_base : static_cast<AxesBase*>(entry.axes);
-                if (owner && entry.series)
-                    defer_series_removal(owner, const_cast<Series*>(entry.series));
+                if (series_ops::can_snapshot(*ref.series))
+                    restorable.push_back(ref);
+                else
+                    defer_series_removal(ref.owner.axes, ref.series);
             }
+            series_ops::remove_series(series_ops_host_, restorable, std::string(verb) + " series");
         };
 
         auto copy_selected_series = [this](bool cut)
         {
-            if (selection_ctx_.has_multi_selection())
-            {
-                std::vector<const Series*> list;
-                for (const auto& e : selection_ctx_.selected_series)
-                    if (e.series)
-                        list.push_back(e.series);
-                if (cut)
-                    series_clipboard_->cut_multi(list);
-                else
-                    series_clipboard_->copy_multi(list);
-            }
-            else if (selection_ctx_.series)
-            {
-                if (cut)
-                    series_clipboard_->cut(*selection_ctx_.series);
-                else
-                    series_clipboard_->copy(*selection_ctx_.series);
-            }
+            std::vector<const Series*> list;
+            for (const auto& ref : series_ops::live_selection(series_ops_host_, selection_ctx_))
+                if (series_ops::can_snapshot(*ref.series))
+                    list.push_back(ref.series);
+            if (list.empty() || !series_clipboard_)
+                return;
+            if (cut)
+                series_clipboard_->cut_multi(list);
+            else
+                series_clipboard_->copy_multi(list);
         };
 
         // Series under the right-click: Hide/Show, Rename, Remove.
@@ -685,7 +691,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
             {
                 ui::log_ui_action("axes_context_menu", "series_visibility", "ok");
-                target->visible(!target->visible());
+                ui::change_visibility_refit(series_owner,
+                                            [&]() { target->visible(!target->visible()); });
             }
             if (series_item("Rename...", "rename", false))
             {
@@ -709,8 +716,15 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 ui::log_ui_action("axes_context_menu", "series_remove", "ok");
                 if (selection_ctx_.type == ui::SelectionType::Series)
                     selection_ctx_.clear();
-                // Deferred like every other removal: on_frame callbacks may hold the series.
-                defer_series_removal(series_owner, target);
+                // Deferred like every other removal: on_frame callbacks may hold
+                // the series.  Undoable for line / scatter series.
+                if (series_ops::can_snapshot(*target))
+                    series_ops::remove_series(
+                        series_ops_host_,
+                        {{series_ops::find_axes(series_ops_host_, series_owner), target}},
+                        "Remove series");
+                else
+                    defer_series_removal(series_owner, target);
                 context_menu_series_ = nullptr;
             }
             draw_separator();
@@ -881,13 +895,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::CutSeries:
                     // Snapshot clipboard data from live series first
                     copy_selected_series(true);
-                    remove_selected_series();
+                    remove_selected_series("Cut");
                     break;
                 case AxesMenuItemKind::DeleteSeries:
-                    remove_selected_series();
+                    remove_selected_series("Delete");
                     break;
                 case AxesMenuItemKind::PasteSeries:
-                    series_clipboard_->paste_all(*ax_base);
+                    series_ops::add_series(series_ops_host_,
+                                           series_ops::find_axes(series_ops_host_, ax_base),
+                                           series_clipboard_->peek_all(),
+                                           "Paste series");
                     break;
                 case AxesMenuItemKind::Separator:
                 case AxesMenuItemKind::LinkGroupsInfo:

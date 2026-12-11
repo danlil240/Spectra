@@ -41,13 +41,33 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
 #ifdef SPECTRA_USE_IMGUI
     auto& fig_mgr  = *ctx.ui_ctx.fig_mgr;
     auto& document = ctx.ui_ctx.document;
+    auto& undo_mgr = ctx.ui_ctx.undo_mgr;
 
     cmds.push_back({"figure.new",
                     "New Figure",
                     "Ctrl+T",
                     "Figure",
                     static_cast<uint16_t>(ui::Icon::Plus),
-                    [&]() { fig_mgr.queue_create(); }});
+                    [&fig_mgr, &undo_mgr]()
+                    {
+                        // Undo closes the new figure again; redo opens another.
+                        auto id = std::make_shared<FigureId>(INVALID_FIGURE_ID);
+                        fig_mgr.queue_create(
+                            [&fig_mgr, &undo_mgr, id](FigureId created)
+                            {
+                                *id = created;
+                                undo_mgr.push(UndoAction{
+                                    "New figure",
+                                    [&fig_mgr, id]()
+                                    {
+                                        if (fig_mgr.get_figure(*id))
+                                            fig_mgr.queue_close_keep_window(*id);
+                                    },
+                                    [&fig_mgr, id]() {
+                                        fig_mgr.queue_create([id](FigureId again) { *id = again; });
+                                    }});
+                            });
+                    }});
 
     cmds.push_back({"figure.close",
                     "Close Figure",

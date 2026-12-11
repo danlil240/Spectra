@@ -467,12 +467,16 @@ PlotResult DataSidebarModel::plot_field(size_t            provider,
                                         const PlotTarget& target)
 {
     PlotResult result;
+    if (before_plot_)
+        before_plot_();
     if (provider >= providers_.size())
         result = {false, "Unknown data source"};
     else
         result = providers_[provider]->plot_field(source_key, field_key, target);
     if (result.message.empty())
         result.message = result.ok ? "Plotted" : "Could not plot that field";
+    if (after_plot_)
+        after_plot_(result);
     set_status(result.message, !result.ok);
     return result;
 }

@@ -1,0 +1,160 @@
+#pragma once
+
+// Undoable "arranging" operations on series: add (paste, plot from the Data
+// panel or the CSV picker), remove (cut, delete) and move between axes.
+//
+// Undo actions outlive the frame that pushed them, so nothing here keeps a
+// pointer it dereferences blindly: an axes is named by its figure id plus its
+// address and is looked up again (by address comparison only) before every
+// use, and a series is used only while its owner still lists it.
+
+#include <spectra/fwd.hpp>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "ui/commands/series_clipboard.hpp"
+
+namespace spectra
+{
+
+class UndoManager;
+
+namespace ui
+{
+struct SelectionContext;
+}
+
+namespace series_ops
+{
+
+// An axes named by figure id and address.  resolve() returns the axes only
+// while that figure is open and still owns an axes at that address.
+struct AxesRef
+{
+    FigureId  figure = INVALID_FIGURE_ID;
+    AxesBase* axes   = nullptr;
+};
+
+struct SeriesRef
+{
+    AxesRef owner;
+    Series* series = nullptr;
+};
+
+// One logical series across undo steps.  Undoing a removal re-creates the
+// series at a new address; every undo step that names the series shares this
+// cell, so an older step ("Plot CSV columns") still finds the series after a
+// newer one ("Cut series") was undone.
+struct SeriesCell
+{
+    Series* live = nullptr;   // nullptr while the series is removed
+};
+using SeriesCells = std::unordered_map<const Series*, std::weak_ptr<SeriesCell>>;
+
+// What the operations need from the application.
+struct Host
+{
+    // Open figures of the window (their ids), and the figure of an id
+    // (nullptr once closed).
+    std::function<std::vector<FigureId>()> figure_ids;
+    std::function<Figure*(FigureId)>       figure;
+    // Removes `series` from `owner`.  The app defers this to the end of the
+    // frame (on_frame callbacks may hold the series); tests remove at once.
+    std::function<void(AxesBase* owner, Series* series)> remove;
+    UndoManager*                                         undo = nullptr;
+    // Live series -> its cell; shared by every copy of the host.
+    std::shared_ptr<SeriesCells> cells = std::make_shared<SeriesCells>();
+};
+
+// True when `fig` owns an axes (2D or 3D) at address `axes`.
+bool figure_owns_axes(Figure& fig, const AxesBase* axes);
+// True when `axes` lists a series at address `series`.
+bool axes_owns_series(const AxesBase& axes, const Series* series);
+
+// The axes behind `ref`, or nullptr when its figure is closed or no longer
+// owns it.  Never dereferences ref.axes before finding it in the figure.
+AxesBase* resolve(const Host& host, const AxesRef& ref);
+
+// Find the open figure that owns `axes` (address comparison only).
+AxesRef find_axes(const Host& host, const AxesBase* axes);
+
+// True when a series of this type survives a snapshot / paste round trip
+// (line and scatter, 2D and 3D).  Other types are left where they are.
+bool can_snapshot(const Series& series);
+
+// The selected series that are still alive: every entry of the selection is
+// checked against the open figures and its owner axes, stale entries (a
+// series or axes removed since it was selected) are dropped.  Safe to call
+// with a selection that holds dangling pointers.
+std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel);
+
+// Paste `snaps` into `target` as one undo step.  An empty target, or one
+// whose view was auto-fitted, is fitted to the new data.  Returns the new
+// series (empty when the target is gone).
+std::vector<Series*> add_series(const Host&                        host,
+                                const AxesRef&                     target,
+                                const std::vector<SeriesSnapshot>& snaps,
+                                const std::string&                 description);
+
+// Make series that were just created in `owner` (e.g. plotted from the Data
+// panel) one undo step: undo removes them, redo puts them back.
+void record_added(const Host&                 host,
+                  const AxesRef&              owner,
+                  const std::vector<Series*>& created,
+                  const std::string&          description);
+
+// Remove series as one undo step (undo restores them with their data and
+// style).  A source view that was auto-fitted re-fits to what remains.
+// Returns the number removed; stale refs and unsupported types are skipped.
+size_t remove_series(const Host&                   host,
+                     const std::vector<SeriesRef>& series,
+                     const std::string&            description);
+
+// Move (`copy` false) or copy series into `target` as one undo step.
+size_t transfer_series(const Host&                   host,
+                       const std::vector<SeriesRef>& series,
+                       const AxesRef&                target,
+                       bool                          copy,
+                       const std::string&            description);
+
+// Per-axes series counts of every open figure; added_since() lists the
+// series appended after the snapshot was taken (used around plot callbacks
+// that create series themselves).
+struct SeriesCounts
+{
+    std::vector<std::pair<AxesRef, size_t>> counts;
+};
+SeriesCounts           count_series(const Host& host);
+std::vector<SeriesRef> added_since(const Host& host, const SeriesCounts& before);
+
+// record_added() for everything added since `before`, grouped per axes into
+// one undo step.  Returns the number of series recorded.
+size_t record_added_since(const Host&         host,
+                          const SeriesCounts& before,
+                          const std::string&  description);
+
+// Scope guard around code that creates series itself (CSV picker, Data
+// panel): everything added while it lives becomes one undo step.
+class AddedSeriesRecorder
+{
+   public:
+    AddedSeriesRecorder(const Host& host, std::string description)
+        : host_(host), description_(std::move(description)), before_(count_series(host))
+    {
+    }
+    ~AddedSeriesRecorder() { record_added_since(host_, before_, description_); }
+    AddedSeriesRecorder(const AddedSeriesRecorder&)            = delete;
+    AddedSeriesRecorder& operator=(const AddedSeriesRecorder&) = delete;
+
+   private:
+    const Host&  host_;
+    std::string  description_;
+    SeriesCounts before_;
+};
+
+}   // namespace series_ops
+}   // namespace spectra

@@ -34,8 +34,11 @@ void append_item(std::vector<ImGuiMenuItem>& out,
         append_separator(out);
         return;
     }
-    const bool    enabled = !action.enabled || action.enabled();
-    ImGuiMenuItem item(action.label, enabled ? action.on_click : nullptr);
+    const bool  enabled = !action.enabled || action.enabled();
+    std::string label   = action.dynamic_label ? action.dynamic_label() : action.label;
+    if (label.empty())
+        label = action.label;
+    ImGuiMenuItem item(label, enabled ? action.on_click : nullptr);
     item.shortcut = action.shortcut;
     if (item.shortcut.empty() && !action.command_id.empty() && resolve_shortcut)
         item.shortcut = resolve_shortcut(action.command_id);
@@ -115,7 +118,10 @@ void render_menu_items(const std::vector<MenuAction>& items, const ShortcutResol
             shortcut = resolve(action.command_id);
         const char* shortcut_ptr = shortcut.empty() ? nullptr : shortcut.c_str();
 
-        if (ImGui::MenuItem(action.label.c_str(), shortcut_ptr, chk, en) && action.on_click)
+        std::string label = action.dynamic_label ? action.dynamic_label() : action.label;
+        if (label.empty())
+            label = action.label;
+        if (ImGui::MenuItem(label.c_str(), shortcut_ptr, chk, en) && action.on_click)
         {
             log_ui_action("menu", action.label, "ok");
             action.on_click();

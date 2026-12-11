@@ -312,6 +312,7 @@ foreach(_ui_src
     src/ui/animation/recording_export.cpp
     src/ui/docking/split_view.cpp
     src/ui/docking/dock_system.cpp
+    src/ui/docking/dock_arrange.cpp
     src/ui/panel/panel_detach_controller.cpp
     src/ui/shell/panel.cpp
     src/ui/shell/panel_registry.cpp
@@ -346,6 +347,7 @@ foreach(_ui_src
     src/ui/workspace/data_binding.cpp
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/series_clipboard.cpp
+    src/ui/commands/series_ops.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp

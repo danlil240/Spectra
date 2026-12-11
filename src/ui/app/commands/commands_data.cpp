@@ -166,9 +166,17 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  return;
              Axes* target_ax = nullptr;
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-             target_ax = ctx.ui_ctx.input_handler.active_axes();
+             // Through ui_ctx, not ctx: ctx lives only while commands are
+             // registered, so reading it here would read freed stack memory.
+             target_ax = ui_ctx.input_handler.active_axes();
              if (!target_ax)
-                 target_ax = ctx.ui_ctx.input_handler.last_pressed_axes();
+                 target_ax = ui_ctx.input_handler.last_pressed_axes();
+             // Both pointers can be stale or belong to another figure.
+             bool on_active_figure = false;
+             for (auto& ax_ptr : active_figure->axes_mut())
+                 on_active_figure = on_active_figure || ax_ptr.get() == target_ax;
+             if (!on_active_figure)
+                 target_ax = nullptr;
     #endif
              if (!target_ax || target_ax->series().empty())
              {

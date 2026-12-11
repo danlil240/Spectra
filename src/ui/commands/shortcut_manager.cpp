@@ -394,6 +394,8 @@ void ShortcutManager::register_defaults()
     bind({KEY_LEFT, KeyMod::None}, "view.pan_left");
     bind({KEY_RIGHT, KeyMod::None}, "view.pan_right");
     bind({KEY_UP, KeyMod::None}, "view.pan_up");
+    bind({KEY_LEFT, KeyMod::Control}, "view.tip_prev_extremum");
+    bind({KEY_RIGHT, KeyMod::Control}, "view.tip_next_extremum");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
     // Command palette

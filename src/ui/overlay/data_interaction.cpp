@@ -876,7 +876,7 @@ void DataInteraction::cancel_marker_drag()
     drag_marker_ = -1;
 }
 
-bool DataInteraction::step_selected_markers(int delta)
+bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
 {
     bool any = false;
     for (size_t i = 0; i < markers_.count(); ++i)
@@ -887,7 +887,9 @@ bool DataInteraction::step_selected_markers(int delta)
         if (last_figure_ && !marker_in_figure(*m, *last_figure_))
             continue;
         any = true;
-        if (auto next = measure::step_index(*m->series, m->point_index, delta))
+        if (auto next = to_extremum
+                            ? measure::next_local_extremum(*m->series, m->point_index, delta)
+                            : measure::step_index(*m->series, m->point_index, delta))
             markers_.move_to_point(i, *next);
     }
     return any;
@@ -1342,13 +1344,10 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // otherwise a point on a line / contour segment within the radius; only
     // then an area under the cursor (bar, histogram bin, image cell).  The
     // closest vertex is still reported beyond the radius (tooltip fades out).
-    const float snap_px    = tooltip_.snap_radius();
-    const float snap2      = snap_px * snap_px;
-    float       seg_dist2  = std::numeric_limits<float>::max();
-    bool        area_found = false;
-    // A segment beats a vertex inside the radius only when it is clearly
-    // closer, so hovering near a sample keeps reporting that exact sample.
-    constexpr float    SEGMENT_BIAS_PX = 3.0f;
+    const float        snap_px    = tooltip_.snap_radius();
+    const float        snap2      = snap_px * snap_px;
+    float              seg_dist2  = std::numeric_limits<float>::max();
+    bool               area_found = false;
     NearestPointResult seg_best;
     NearestPointResult area_best;
 
@@ -1703,7 +1702,40 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     {
         const float vd = best.found ? std::sqrt(best_dist2) : std::numeric_limits<float>::max();
         const float sd = std::sqrt(seg_dist2);
-        if (!(best.found && best_dist2 <= snap2) || sd + SEGMENT_BIAS_PX < vd)
+        // Inside the radius the sample wins when it is a peak / trough or
+        // when samples are far enough apart to tell them from the line, so a
+        // peak reads its true value instead of a point on the slope next to it.
+        bool sample_wins = false;
+        if (best.found && best_dist2 <= snap2)
+        {
+            bool  extremum = false;
+            float gap_px   = 0.0f;
+            if (best.series && best.axes && best.kind == HoverHitKind::Vertex)
+            {
+                extremum = measure::is_local_extremum(*best.series, best.point_index);
+                const AxisMapping vmap(*best.axes);
+                gap_px = std::numeric_limits<float>::max();
+                for (int d : {-1, 1})
+                {
+                    if (d < 0 && best.point_index == 0)
+                        continue;
+                    double nx = 0.0, ny = 0.0;
+                    if (!measure::point_at(*best.series,
+                                           d < 0 ? best.point_index - 1 : best.point_index + 1,
+                                           nx,
+                                           ny))
+                        continue;
+                    const auto dx = static_cast<float>(vmap.to_screen_x(nx)) - best.screen_x;
+                    const auto dy = static_cast<float>(vmap.to_screen_y(ny)) - best.screen_y;
+                    if (std::isfinite(dx) && std::isfinite(dy))
+                        gap_px = std::min(gap_px, std::sqrt(dx * dx + dy * dy));
+                }
+                if (gap_px == std::numeric_limits<float>::max())
+                    gap_px = 0.0f;
+            }
+            sample_wins = measure::hover_prefers_sample(extremum, gap_px, vd, sd);
+        }
+        if (!sample_wins)
         {
             best       = seg_best;
             best_dist2 = seg_dist2;

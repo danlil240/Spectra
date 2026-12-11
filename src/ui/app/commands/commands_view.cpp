@@ -538,6 +538,29 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         pan_view(0.1, 0.0);
                     }});
 
+    // Ctrl+Left / Ctrl+Right: selected data tips jump to the previous / next
+    // peak or trough of their series.
+    cmds.push_back({"view.tip_prev_extremum",
+                    "Data Tip: Previous Peak or Trough",
+                    "Ctrl+Left",
+                    "View",
+                    0,
+                    [&data_interaction]()
+                    {
+                        if (data_interaction)
+                            data_interaction->step_selected_markers(-1, true);
+                    }});
+    cmds.push_back({"view.tip_next_extremum",
+                    "Data Tip: Next Peak or Trough",
+                    "Ctrl+Right",
+                    "View",
+                    0,
+                    [&data_interaction]()
+                    {
+                        if (data_interaction)
+                            data_interaction->step_selected_markers(1, true);
+                    }});
+
     cmds.push_back(
         {"view.pan_up", "Pan Up", "Up", "View", 0, [pan_view]() { pan_view(0.0, 0.1); }});
 

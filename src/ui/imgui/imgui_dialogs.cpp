@@ -1091,9 +1091,13 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         // The spectrum opens as a new figure, so only where figures are shown.
         if (canvas_visible_ && menu_state.selected_series == 1)
         {
-            const Series* s = selection_ctx_.selected_series.front().series;
+            const auto&   entry = selection_ctx_.selected_series.front();
+            const Series* s     = entry.series;
             menu_state.spectrum_views =
                 dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
+            menu_state.spectrum_time_unit = static_cast<int>(spectrum_time_unit_);
+            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
+                guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
         }
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
@@ -1617,6 +1621,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::YScale:
                 case AxesMenuItemKind::LegendVisible:
                 case AxesMenuItemKind::LegendPosition:
+                case AxesMenuItemKind::SpectrumTimeUnit:
                     break;   // submenu choices run through apply_axes_menu_choice()
             }
         }
@@ -1631,7 +1636,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     ImGui::PopStyleVar(4);     // WindowPadding, PopupRounding, PopupBorderSize, ItemSpacing
 }
 
-// A choice of the axes menu's "Y Scale", "X Scale" and "Legend" submenus.
+// A choice of the axes menu's "Y Scale", "X Scale", "Legend" and "Spectrum
+// Time Unit" submenus.
 void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const AxesMenuItem& item)
 {
     switch (item.kind)
@@ -1672,6 +1678,9 @@ void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const
                                        inspector_.live_figures());
             break;
         }
+        case AxesMenuItemKind::SpectrumTimeUnit:
+            spectrum_time_unit_ = static_cast<SpectrumTimeUnit>(item.value);
+            break;
         default:
             break;
     }

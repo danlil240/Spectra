@@ -86,8 +86,16 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
             ui_ctx.toasts.error(std::string("No ") + what, "Select a line or scatter series first");
             return;
         }
+        // x in the unit picked in the axes menu, else the one its axis label names.
+        SpectrumTimeUnit unit = imgui->spectrum_time_unit();
+        if (unit == SpectrumTimeUnit::Auto)
+        {
+            const Axes* axes = !sel.selected_series.empty() ? sel.selected_series.front().axes
+                                                            : sel.axes;
+            unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
+        }
         std::string error;
-        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error) == INVALID_FIGURE_ID)
+        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error, unit) == INVALID_FIGURE_ID)
             ui_ctx.toasts.error(std::string("No ") + what, error);
     };
 

@@ -17,24 +17,25 @@ class CommandRegistry;
 enum class AxesMenuItemKind
 {
     Separator,
-    Command,          // Run command_id from the CommandRegistry
-    AxesProperties,   // Select this axes and show the inspector's Axes section
+    Command,            // Run command_id from the CommandRegistry
+    AxesProperties,     // Select this axes and show the inspector's Axes section
     LinkX,
     LinkY,
     LinkBoth,
     Link3D,
-    LinkGroupsInfo,   // Read-only list of link groups this axes belongs to
+    LinkGroupsInfo,     // Read-only list of link groups this axes belongs to
     UnlinkThis,
     UnlinkAll,
     CopySeries,
     CutSeries,
     DeleteSeries,
     PasteSeries,
-    Submenu,          // Opens `children`
-    XScale,           // Set the x scale to `value` (0 = linear, 1 = log)
-    YScale,           // Set the y scale to `value` (0 = linear, 1 = log)
-    LegendVisible,    // Show / hide the figure legend
-    LegendPosition,   // Move the legend to LegendPosition(`value`)
+    Submenu,            // Opens `children`
+    XScale,             // Set the x scale to `value` (0 = linear, 1 = log)
+    YScale,             // Set the y scale to `value` (0 = linear, 1 = log)
+    LegendVisible,      // Show / hide the figure legend
+    LegendPosition,     // Move the legend to LegendPosition(`value`)
+    SpectrumTimeUnit,   // Read x in SpectrumTimeUnit(`value`) for spectra
 };
 
 struct AxesMenuItem
@@ -44,7 +45,7 @@ struct AxesMenuItem
     std::string               shortcut;
     std::string               command_id;        // Only for AxesMenuItemKind::Command
     bool                      danger  = false;   // Destructive action (drawn in red)
-    int                       value   = 0;       // XScale / YScale / LegendPosition argument
+    int                       value   = 0;       // Argument of a submenu choice
     bool                      checked = false;   // Current choice (drawn with a check mark)
     std::vector<AxesMenuItem> children{};        // Only for AxesMenuItemKind::Submenu
 };
@@ -65,6 +66,10 @@ struct AxesContextMenuState
     // One line or scatter series is selected and the app shows new figures:
     // offer its spectrum and spectrogram.
     bool spectrum_views = false;
+    // The x unit spectra use, as SpectrumTimeUnit (0 = Auto), and the symbol
+    // Auto stands for with this series' axis label ("ms").
+    int         spectrum_time_unit = 0;
+    std::string spectrum_auto_unit = "s";
 };
 
 // Builds the ordered item list for the axes context menu.  Command items are

@@ -71,6 +71,67 @@ TEST(SpectrumFigure, SpectrumPeaksAtTheToneFrequency)
     EXPECT_EQ(out.tab_title(), "Spectrum: gyro");
 }
 
+// S5-08: x in milliseconds gives the same spectrum as x in seconds, in Hz.
+TEST(SpectrumFigure, XInMillisecondsGivesHz)
+{
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    std::vector<float> x_ms(x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+        x_ms[i] = x[i] * 1000.0f;
+    Figure source;
+    auto&  in_s  = source.subplot(1, 2, 1).line(x, y);
+    auto&  in_ms = source.subplot(1, 2, 2).line(x_ms, y);
+    in_ms.label("sig");
+
+    Figure      out_s, out_ms;
+    std::string error;
+    ASSERT_TRUE(build_spectrum_figure(out_s, in_s, SpectrumView::Spectrum, error)) << error;
+    ASSERT_TRUE(build_spectrum_figure(out_ms,
+                                      in_ms,
+                                      SpectrumView::Spectrum,
+                                      error,
+                                      SpectrumTimeUnit::Milliseconds))
+        << error;
+    const auto* a = dynamic_cast<const LineSeries*>(out_s.axes().front()->series().front().get());
+    const auto* b = dynamic_cast<const LineSeries*>(out_ms.axes().front()->series().front().get());
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    ASSERT_EQ(a->x_data().size(), b->x_data().size());
+    for (size_t i = 0; i < a->x_data().size(); i += 37)
+    {
+        EXPECT_NEAR(a->x_offset() + a->x_data()[i], b->x_offset() + b->x_data()[i], 0.01) << i;
+        EXPECT_NEAR(a->y_data()[i], b->y_data()[i], 0.01) << i;   // dB
+    }
+    const Axes& ax = *out_ms.axes().front();
+    EXPECT_EQ(ax.xlabel(), "Frequency [Hz]");
+    EXPECT_EQ(ax.title(), "Spectrum of sig (x in ms)");
+
+    // The spectrogram's time axis is in seconds too.
+    Figure gram;
+    ASSERT_TRUE(build_spectrum_figure(gram,
+                                      in_ms,
+                                      SpectrumView::Spectrogram,
+                                      error,
+                                      SpectrumTimeUnit::Milliseconds))
+        << error;
+    EXPECT_LT(gram.axes().front()->x_limits().max, 25.0);
+}
+
+TEST(SpectrumFigure, TimeUnitFromTheAxisLabel)
+{
+    EXPECT_EQ(guess_spectrum_time_unit("time_ms"), SpectrumTimeUnit::Milliseconds);
+    EXPECT_EQ(guess_spectrum_time_unit("Time (ms)"), SpectrumTimeUnit::Milliseconds);
+    EXPECT_EQ(guess_spectrum_time_unit("t [us]"), SpectrumTimeUnit::Microseconds);
+    EXPECT_EQ(guess_spectrum_time_unit("t (\xC2\xB5s)"), SpectrumTimeUnit::Microseconds);
+    EXPECT_EQ(guess_spectrum_time_unit("stamp_ns "), SpectrumTimeUnit::Nanoseconds);
+    EXPECT_EQ(guess_spectrum_time_unit("Time (s)"), SpectrumTimeUnit::Seconds);
+    EXPECT_EQ(guess_spectrum_time_unit("timestamp"), SpectrumTimeUnit::Seconds);
+    EXPECT_EQ(guess_spectrum_time_unit("status"), SpectrumTimeUnit::Seconds);
+    EXPECT_EQ(guess_spectrum_time_unit(""), SpectrumTimeUnit::Seconds);
+    EXPECT_STREQ(spectrum_time_unit_symbol(SpectrumTimeUnit::Microseconds), "\xC2\xB5s");
+}
+
 TEST(SpectrumFigure, SpectrogramIsAnImageWithAColorbar)
 {
     Figure             source;

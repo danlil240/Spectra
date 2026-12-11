@@ -123,6 +123,28 @@ std::vector<AxesMenuItem> legend_choices(const AxesContextMenuState& state)
     return items;
 }
 
+// Values are SpectrumTimeUnit (ui/figures/spectrum_figure.hpp).
+std::vector<AxesMenuItem> time_unit_choices(const AxesContextMenuState& state)
+{
+    const std::string auto_label = "Auto (" + state.spectrum_auto_unit + ", from the x label)";
+    std::vector<AxesMenuItem> items;
+    items.push_back(choice(AxesMenuItemKind::SpectrumTimeUnit,
+                           auto_label.c_str(),
+                           0,
+                           state.spectrum_time_unit == 0));
+    items.push_back(AxesMenuItem{});
+    static constexpr const char* UNITS[] = {"Seconds (s)",
+                                            "Milliseconds (ms)",
+                                            "Microseconds (\xC2\xB5s)",
+                                            "Nanoseconds (ns)"};
+    for (int k = 0; k < 4; ++k)
+        items.push_back(choice(AxesMenuItemKind::SpectrumTimeUnit,
+                               UNITS[k],
+                               k + 1,
+                               state.spectrum_time_unit == k + 1));
+    return items;
+}
+
 }   // namespace
 
 std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& state,
@@ -169,6 +191,8 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     {
         m.command("data.show_spectrum");
         m.command("data.show_spectrogram");
+        if (registry && registry->find("data.show_spectrum"))
+            m.submenu("Spectrum Time Unit", time_unit_choices(state));
         m.separator();
     }
 

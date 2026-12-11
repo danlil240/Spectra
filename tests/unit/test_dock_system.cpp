@@ -535,3 +535,39 @@ TEST(DockSystemSplit, CanSplitStopsAtMaxPanes)
     EXPECT_FALSE(ds.can_split());
     EXPECT_EQ(ds.split_into_new_pane(next - 1, next, SplitDirection::Horizontal), nullptr);
 }
+
+TEST(DockSystemTabs, MoveFigureToPaneAtReordersAndTransfers)
+{
+    DockSystem ds;
+    SplitPane* root = ds.split_view().root();
+    ASSERT_NE(root, nullptr);
+    root->add_figure(1);
+    root->add_figure(2);
+
+    // Same-pane reorder: move figure 2 to slot 0
+    EXPECT_TRUE(ds.move_figure_to_pane_at(2, root->id(), 0));
+    EXPECT_EQ(root->figure_indices(), (std::vector<FigureId>{2, 0, 1}));
+
+    // Split right with figure 3, then move figure 1 into the right pane at index 0
+    SplitPane* right = ds.split_into_new_pane(2, 3, SplitDirection::Horizontal);
+    ASSERT_NE(right, nullptr);
+    EXPECT_TRUE(ds.move_figure_to_pane_at(1, right->id(), 0));
+    EXPECT_EQ(right->figure_indices(), (std::vector<FigureId>{1, 3}));
+    EXPECT_FALSE(right->parent()->first()->has_figure(1));
+}
+
+TEST(DockSystemDropZones, CornerPicksNearestEdge)
+{
+    DockSystem ds;
+    ds.update_layout(Rect{0, 0, 1000, 600});
+
+    // Near top-left corner, but much closer to top (y=12 -> 0.02) than left (x=150 -> 0.15)
+    ds.begin_drag(0, 500.0f, 300.0f);
+    auto target = ds.update_drag(150.0f, 12.0f);
+    EXPECT_EQ(target.zone, DropZone::Top);
+
+    // Near bottom-right corner, much closer to bottom (y=588 -> 0.02) than right (x=850 -> 0.15)
+    target = ds.update_drag(850.0f, 588.0f);
+    EXPECT_EQ(target.zone, DropZone::Bottom);
+    ds.cancel_drag();
+}

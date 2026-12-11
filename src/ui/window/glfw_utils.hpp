@@ -32,9 +32,13 @@ inline void configure_glfw_platform()
     static const bool configured = []()
     {
     #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
-        const char* wayland = std::getenv("WAYLAND_DISPLAY");
+        const char* wayland        = std::getenv("WAYLAND_DISPLAY");
+        const char* x11            = std::getenv("DISPLAY");
+        const char* wayland_native = std::getenv("SPECTRA_WAYLAND_NATIVE");
 
-        const auto preference = choose_glfw_platform(wayland ? wayland : "");
+        const auto preference = choose_glfw_platform(wayland ? wayland : "",
+                                                     x11 ? x11 : "",
+                                                     wayland_native ? wayland_native : "");
         switch (preference)
         {
             case GlfwPlatformPreference::X11:
@@ -43,9 +47,6 @@ inline void configure_glfw_platform()
                 SPECTRA_LOG_INFO(
                     "glfw",
                     "Wayland session detected; using XWayland for correct tab tear-off behavior");
-                const char* x11 = std::getenv("DISPLAY");
-                if (!x11 || !*x11)
-                    SPECTRA_LOG_ERROR("glfw", "XWayland is required but DISPLAY is not set");
                 break;
             }
             case GlfwPlatformPreference::Automatic:

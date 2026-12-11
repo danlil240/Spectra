@@ -146,6 +146,10 @@ class DockSystem
 
     // Move a figure from one pane to another (cross-pane tab drag)
     bool move_figure_to_pane(FigureId figure_index, SplitPane::PaneId target_pane_id);
+    bool move_figure_to_pane_at(FigureId          figure_index,
+                                SplitPane::PaneId target_pane_id,
+                                size_t            insert_idx);
+    bool focus_adjacent_pane(int delta);
 
     // Activate a specific figure within a pane's local tab bar
     void activate_local_tab(SplitPane::PaneId pane_id, size_t local_index);

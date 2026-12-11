@@ -221,11 +221,15 @@ bool WindowManager::move_figure(FigureId figure_id, uint32_t from_window_id, uin
         // Remove from source FigureManager (preserves FigureState, does NOT unregister)
         FigureState transferred_state = from_wctx->ui_ctx->fig_mgr->remove_figure(figure_id);
 
-        // Remove from source DockSystem split panes if active
+        // Remove from source DockSystem split panes if active (preserve sibling tabs!)
         auto& src_dock = from_wctx->ui_ctx->dock_system;
         if (src_dock.is_split())
         {
-            src_dock.split_view().close_pane(figure_id);
+            auto* src_pane = src_dock.split_view().pane_for_figure(figure_id);
+            if (src_pane && src_pane->figure_count() > 1)
+                src_pane->remove_figure(figure_id);
+            else
+                src_dock.split_view().close_pane(figure_id);
         }
 
         // Add to target FigureManager with the transferred state.
@@ -370,16 +374,24 @@ int WindowManager::compute_cross_window_drop_zone(uint32_t target_wid, float loc
     float rel_y = local_y - b.y;
 
     // DropZone: 0=None, 1=Left, 2=Right, 3=Top, 4=Bottom, 5=Center
-    int zone = 5;   // Default: Center
-
-    if (rel_x < edge_w)
-        zone = 1;   // Left
-    else if (rel_x > b.w - edge_w)
-        zone = 2;   // Right
-    else if (rel_y < edge_h)
-        zone = 3;   // Top
-    else if (rel_y > b.h - edge_h)
-        zone = 4;   // Bottom
+    int   zone      = 5;   // Default: Center
+    float best_norm = 1.0f;
+    auto  try_edge  = [&](float dist, float depth, int z)
+    {
+        if (depth > 0.0f && dist < depth)
+        {
+            float norm = dist / depth;
+            if (norm < best_norm)
+            {
+                best_norm = norm;
+                zone      = z;
+            }
+        }
+    };
+    try_edge(rel_x, edge_w, 1);         // Left
+    try_edge(b.w - rel_x, edge_w, 2);   // Right
+    try_edge(rel_y, edge_h, 3);         // Top
+    try_edge(b.h - rel_y, edge_h, 4);   // Bottom
 
     // Compute highlight rect
     float hx = b.x;

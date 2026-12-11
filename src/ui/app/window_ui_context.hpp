@@ -60,6 +60,15 @@ class PluginManager;
 // One instance per WindowContext.
 struct WindowUIContext
 {
+    // Pointer position of the latest cursor event, in event order.  Button
+    // events use it instead of asking the window system where the pointer is
+    // now: when a press and its release are handled in one batch (slow
+    // frame) "now" is the release point for both, and a fast drag would look
+    // like a click.
+    double event_cursor_x     = 0.0;
+    double event_cursor_y     = 0.0;
+    bool   event_cursor_valid = false;
+
     // Injected ThemeManager (not owned).  Set by WindowManager::init_window_ui()
     // from the App-owned instance.  All commands and UI code that previously
     // called ThemeManager::instance() should use this pointer instead.

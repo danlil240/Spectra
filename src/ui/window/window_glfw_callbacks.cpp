@@ -202,6 +202,9 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
         ImGui::SetCurrentContext(static_cast<ImGuiContext*>(wctx->imgui_context));
     ImGui_ImplGlfw_CursorPosCallback(window, x, y);
     mgr->request_redraw("mouse_move");
+    ui.event_cursor_x     = x;
+    ui.event_cursor_y     = y;
+    ui.event_cursor_valid = true;
 
     auto& input_handler = ui.input_handler;
     auto& imgui_ui      = ui.imgui_ui;
@@ -292,9 +295,19 @@ void WindowManager::glfw_mouse_button_callback(GLFWwindow* window, int button, i
     auto& imgui_ui      = ui.imgui_ui;
     auto& dock_system   = ui.dock_system;
 
+    // Where the pointer was when this button event happened (see
+    // WindowUIContext::event_cursor_x), not where it is by now.
     double x = 0.0;
     double y = 0.0;
-    glfwGetCursorPos(window, &x, &y);
+    if (ui.event_cursor_valid)
+    {
+        x = ui.event_cursor_x;
+        y = ui.event_cursor_y;
+    }
+    else
+    {
+        glfwGetCursorPos(window, &x, &y);
+    }
 
     bool input_is_dragging = input_handler.mode() == InteractionMode::Dragging
                              || input_handler.is_measure_dragging()

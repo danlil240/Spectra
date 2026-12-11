@@ -21,10 +21,12 @@
     #include <vector>
 
     #include "core/axis_text_style.hpp"
+    #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -55,8 +57,8 @@ void Inspector::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
 
 void Inspector::draw(Figure& figure)
 {
-    // Context header
-    // const auto& c = theme();  // Currently unused
+    // An edit of the previous frames ends once its widget was released.
+    commit_pending_edits(figure);
 
     switch (ctx_.type)
     {
@@ -95,6 +97,110 @@ void Inspector::draw(Figure& figure)
             }
             break;
     }
+
+    // Clicks (checkbox, combo item) are complete in the frame they happen.
+    commit_pending_edits(figure);
+}
+
+// ─── Undo for property edits ────────────────────────────────────────────────
+
+void Inspector::track_series_edit(Series& s, const SeriesStyleState& before)
+{
+    if (series_edit_.open && series_edit_.id == s.instance_id())
+        return;
+    if (describe_series_change(before, capture_series_style(s)).empty())
+        return;
+    series_edit_ = {true, &s, s.instance_id(), before};
+}
+
+void Inspector::track_axes_edit(Axes& ax, const AxesPropsState& before)
+{
+    if (axes_edit_.open && axes_edit_.axes == &ax)
+        return;
+    if (describe_axes_change(before, capture_axes_props(ax)).empty())
+        return;
+    axes_edit_ = {true, &ax, before};
+}
+
+void Inspector::track_figure_edit(Figure& fig, const FigurePropsState& before)
+{
+    if (figure_edit_.open && figure_edit_.figure == &fig)
+        return;
+    if (describe_figure_change(before, capture_figure_props(fig)).empty())
+        return;
+    figure_edit_ = {true, &fig, before};
+}
+
+void Inspector::commit_pending_edits(Figure& drawn)
+{
+    if (!series_edit_.open && !axes_edit_.open && !figure_edit_.open)
+        return;
+    // A drag, a focused text field or an open colour picker drag is still one edit.
+    if (ImGui::IsAnyItemActive())
+        return;
+    Figure*             drawn_ptr = &drawn;
+    const LiveFiguresFn live =
+        live_figures_ ? live_figures_
+                      : LiveFiguresFn([drawn_ptr]() { return std::vector<Figure*>{drawn_ptr}; });
+    if (series_edit_.open)
+    {
+        if (Series* s = find_live_series(live, series_edit_.id, nullptr))
+            push_series_style_undo(undo_mgr_,
+                                   *s,
+                                   series_edit_.before,
+                                   capture_series_style(*s),
+                                   live_figures_);
+        series_edit_ = {};
+    }
+    if (axes_edit_.open)
+    {
+        if (Axes* ax = find_live_axes(live, axes_edit_.axes))
+            push_axes_props_undo(undo_mgr_,
+                                 *ax,
+                                 axes_edit_.before,
+                                 capture_axes_props(*ax),
+                                 live_figures_);
+        axes_edit_ = {};
+    }
+    if (figure_edit_.open)
+    {
+        if (Figure* fig = find_live_figure(live, figure_edit_.figure))
+            push_figure_props_undo(undo_mgr_,
+                                   *fig,
+                                   figure_edit_.before,
+                                   capture_figure_props(*fig),
+                                   live_figures_);
+        figure_edit_ = {};
+    }
+}
+
+void Inspector::draw_scale_field(Axes& ax, bool x_axis)
+{
+    // Linear / Log cover what people ask for; an axis set to Log2 or Sqrt
+    // through the API keeps its entry so the combo shows the truth.
+    const ScaleType current = x_axis ? ax.xscale() : ax.yscale();
+    const char*     items[4];
+    ScaleType       values[4];
+    int             count = 0;
+    items[count]          = "Linear";
+    values[count++]       = ScaleType::Linear;
+    items[count]          = "Log";
+    values[count++]       = ScaleType::Log10;
+    if (current == ScaleType::Log2 || current == ScaleType::Sqrt)
+    {
+        items[count]    = axis_scale_label(current);
+        values[count++] = current;
+    }
+    int idx = 0;
+    for (int i = 0; i < count; ++i)
+        if (values[i] == current)
+            idx = i;
+    if (!widgets::combo_field("Scale", idx, items, count))
+        return;
+    const AxisScaleResult res = set_axis_scale(undo_mgr_, ax, x_axis, values[idx]);
+    if (toasts_ && res.non_positive > 0)
+        toasts_->warning(non_positive_message(res.non_positive, x_axis),
+                         "A log axis only shows values above zero");
 }
 
 // ─── Figure Properties ──────────────────────────────────────────────────────
@@ -126,6 +232,8 @@ void Inspector::draw_figure_properties(Figure& fig)
     ImGui::TextUnformatted(subtitle.c_str());
     ImGui::PopStyleColor();
 
+    const FigurePropsState props_before_style = capture_figure_props(fig);
+
     widgets::section_spacing();
     widgets::begin_group("fig_suptitle");
     std::string suptitle = fig.suptitle();
@@ -137,8 +245,10 @@ void Inspector::draw_figure_properties(Figure& fig)
     widgets::separator();
     widgets::section_spacing();
 
-    // ── Plot style presets
-    draw_style_picker(fig);
+    // ── Plot style presets (the style.<name> command pushes its own undo step)
+    FigurePropsState props_before = props_before_style;
+    if (draw_style_picker(fig))
+        props_before = capture_figure_props(fig);
 
     // ── Background section
     auto& sty = fig.style();
@@ -310,16 +420,19 @@ void Inspector::draw_figure_properties(Figure& fig)
             widgets::end_animated_section();
         }
     }
+
+    track_figure_edit(fig, props_before);
 }
 
 // ─── Series Browser ─────────────────────────────────────────────────────────
 
-void Inspector::draw_style_picker(Figure& fig)
+bool Inspector::draw_style_picker(Figure& fig)
 {
     if (!widgets::section_header("STYLE", &sec_plot_style_, font_heading_))
-        return;
+        return false;
     if (!widgets::begin_animated_section("STYLE"))
-        return;
+        return false;
+    bool applied = false;
     widgets::begin_group("plot_style");
     // One chip per built-in preset; the active one is highlighted.  Runs the
     // style.<name> command (undoable) when a registry is wired.
@@ -340,6 +453,7 @@ void Inspector::draw_style_picker(Figure& fig)
             const std::string cmd = "style." + name;
             if (!command_registry_ || !command_registry_->execute(cmd))
                 fig.apply_style(name);
+            applied = true;
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Apply the %s plot style to this figure", name.c_str());
@@ -347,6 +461,7 @@ void Inspector::draw_style_picker(Figure& fig)
     widgets::end_group();
     widgets::small_spacing();
     widgets::end_animated_section();
+    return applied;
 }
 
 void Inspector::draw_series_browser(Figure& fig)
@@ -706,10 +821,16 @@ void Inspector::draw_series_browser(Figure& fig)
             bool eye_hovered = ImGui::IsItemHovered();
             if (eye_clicked)
             {
+                const SeriesStyleState eye_before = capture_series_style(*s);
                 if (figure_vm_)
                     figure_vm_->get_or_create_series_vm(s.get()).set_visible(!vis);
                 else
                     s->visible(!vis);
+                push_series_style_undo(undo_mgr_,
+                                       *s,
+                                       eye_before,
+                                       capture_series_style(*s),
+                                       live_figures_);
             }
 
             // Draw icon text centered within the button rect
@@ -964,6 +1085,8 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
     ImGui::TextUnformatted(sub.c_str());
     ImGui::PopStyleColor();
 
+    const AxesPropsState props_before = capture_axes_props(ax);
+
     widgets::section_spacing();
     widgets::begin_group("axes_title");
     std::string ax_title = ax.get_title();
@@ -1007,6 +1130,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             }
             if (!ImGui::IsItemActive())
                 xlim_edit_active_ = false;
+            draw_scale_field(ax, true);
             std::string xlabel = ax.get_xlabel();
             if (widgets::text_field("Label", xlabel))
             {
@@ -1048,6 +1172,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             }
             if (!ImGui::IsItemActive())
                 ylim_edit_active_ = false;
+            draw_scale_field(ax, false);
             std::string ylabel = ax.get_ylabel();
             if (widgets::text_field("Label", ylabel))
             {
@@ -1166,6 +1291,8 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             widgets::end_animated_section();
         }
     }
+
+    track_axes_edit(ax, props_before);
 }
 
 // ─── Axis style fields ──────────────────────────────────────────────────────
@@ -1789,6 +1916,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     widgets::separator();
     widgets::section_spacing();
 
+    const SeriesStyleState style_before = capture_series_style(s);
+
     // ── Appearance
     if (widgets::section_header("APPEARANCE", &sec_appearance_, font_heading_))
     {
@@ -1961,6 +2090,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             widgets::end_animated_section();
         }
     }
+
+    track_series_edit(s, style_before);
 
     // ── Data Preview (sparkline)
     if (widgets::section_header("PREVIEW", &sec_preview_, font_heading_))

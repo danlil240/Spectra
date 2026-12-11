@@ -413,6 +413,16 @@ void Axes::ylim(double min, double max)
     }
 }
 
+void Axes::clear_xlim()
+{
+    xlim_.reset();
+    if (share_x_)
+    {
+        for (Axes* m : share_x_->members)
+            m->xlim_.reset();
+    }
+}
+
 void Axes::clear_ylim()
 {
     ylim_.reset();

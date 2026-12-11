@@ -16,7 +16,7 @@ class MenuBuilder
     void separator()
     {
         if (!items_.empty() && items_.back().kind != AxesMenuItemKind::Separator)
-            items_.push_back({AxesMenuItemKind::Separator, {}, {}, {}, false});
+            items_.push_back(AxesMenuItem{});
     }
 
     // Adds a registry command; `label` overrides the registry label when the
@@ -26,8 +26,12 @@ class MenuBuilder
         const Command* cmd = registry_ ? registry_->find(id) : nullptr;
         if (!cmd)
             return;
-        items_.push_back(
-            {AxesMenuItemKind::Command, label ? label : cmd->label, cmd->shortcut, id, false});
+        AxesMenuItem item;
+        item.kind       = AxesMenuItemKind::Command;
+        item.label      = label ? label : cmd->label;
+        item.shortcut   = cmd->shortcut;
+        item.command_id = id;
+        items_.push_back(std::move(item));
     }
 
     void action(AxesMenuItemKind kind,
@@ -41,7 +45,21 @@ class MenuBuilder
             if (const Command* cmd = registry_->find(shortcut_from))
                 shortcut = cmd->shortcut;
         }
-        items_.push_back({kind, std::move(label), std::move(shortcut), {}, danger});
+        AxesMenuItem item;
+        item.kind     = kind;
+        item.label    = std::move(label);
+        item.shortcut = std::move(shortcut);
+        item.danger   = danger;
+        items_.push_back(std::move(item));
+    }
+
+    void submenu(std::string label, std::vector<AxesMenuItem> children)
+    {
+        AxesMenuItem item;
+        item.kind     = AxesMenuItemKind::Submenu;
+        item.label    = std::move(label);
+        item.children = std::move(children);
+        items_.push_back(std::move(item));
     }
 
     std::vector<AxesMenuItem> finish()
@@ -63,12 +81,65 @@ std::string counted(const char* verb, size_t n)
     return std::string(verb) + " Series";
 }
 
+AxesMenuItem choice(AxesMenuItemKind kind, const char* label, int value, bool checked)
+{
+    AxesMenuItem item;
+    item.kind    = kind;
+    item.label   = label;
+    item.value   = value;
+    item.checked = checked;
+    return item;
+}
+
+std::vector<AxesMenuItem> scale_choices(AxesMenuItemKind kind, bool is_log)
+{
+    return {choice(kind, "Linear", 0, !is_log), choice(kind, "Log", 1, is_log)};
+}
+
+// Values are LegendPosition (include/spectra/figure.hpp); LegendPosition::None
+// (4) is left out: "Show Legend" already covers hiding.
+std::vector<AxesMenuItem> legend_choices(const AxesContextMenuState& state)
+{
+    std::vector<AxesMenuItem> items;
+    items.push_back(
+        choice(AxesMenuItemKind::LegendVisible, "Show Legend", 0, state.legend_visible));
+    items.push_back(AxesMenuItem{});
+    struct Pos
+    {
+        const char* label;
+        int         value;
+    };
+    static constexpr Pos POSITIONS[] = {{"Best", 5},
+                                        {"Top Right", 0},
+                                        {"Top Left", 1},
+                                        {"Bottom Right", 2},
+                                        {"Bottom Left", 3},
+                                        {"Outside Right", 6}};
+    for (const Pos& p : POSITIONS)
+        items.push_back(choice(AxesMenuItemKind::LegendPosition,
+                               p.label,
+                               p.value,
+                               state.legend_position == p.value));
+    return items;
+}
+
 }   // namespace
 
 std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& state,
                                                   const CommandRegistry*      registry)
 {
     MenuBuilder m(registry);
+
+    // ── Styling first: what people right-click a plot for ────────────────
+    if (state.has_inspector)
+        m.action(AxesMenuItemKind::AxesProperties, "Axes Properties...");
+    if (!state.is_3d)
+    {
+        m.submenu("Y Scale", scale_choices(AxesMenuItemKind::YScale, state.y_log));
+        m.submenu("X Scale", scale_choices(AxesMenuItemKind::XScale, state.x_log));
+        m.submenu("Legend", legend_choices(state));
+    }
+    m.separator();
 
     // ── Series under the cursor / selection ──────────────────────────────
     if (state.has_series_clipboard)
@@ -147,12 +218,6 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("file.export_svg", "Export SVG...");
         m.command("file.export_pdf", "Export PDF...");
     }
-    m.separator();
-
-    // ── Properties ───────────────────────────────────────────────────────
-    if (state.has_inspector)
-        m.action(AxesMenuItemKind::AxesProperties, "Axes Properties...");
-
     return m.finish();
 }
 

@@ -76,6 +76,7 @@ class SettingsStore;
 namespace spectra
 {
 
+struct AxesMenuItem;
 class AnimationCurveEditor;
 class DocumentSession;
 class LayoutSession;
@@ -611,6 +612,13 @@ class ImGuiIntegration
 
     // Select series without toggle behavior (for right-click context menu)
     void select_series_no_toggle(Figure* fig, Axes* ax, int ax_idx, Series* s, int s_idx);
+    // Select @p series and show its properties in the inspector's Series tab
+    // (opens the inspector when hidden).
+    void show_series_in_inspector(Figure& figure, Series* series);
+    // Show the inspector panel; no-op when it is visible.
+    void open_inspector_panel();
+    // Run a choice of the axes context menu's scale / legend submenus.
+    void apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const AxesMenuItem& item);
 
     // Add/toggle a series in multi-selection (shift-click)
     void toggle_series_in_selection(Figure*   fig,
@@ -1121,8 +1129,15 @@ class ImGuiIntegration
 
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
     // Owned by WindowUIContext.  Without them nothing is drawn.
-    void             set_document_session(DocumentSession* doc) { document_ = doc; }
-    void             set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
+    void set_document_session(DocumentSession* doc) { document_ = doc; }
+    void set_toast_queue(ui::ToastQueue* toasts)
+    {
+        toasts_ = toasts;
+        inspector_.set_toast_queue(toasts);
+    }
+    // Figures alive right now (all windows): undo steps of inspector edits
+    // resolve their target through it.
+    void set_live_figures(ui::LiveFiguresFn fn) { inspector_.set_live_figures(std::move(fn)); }
     DocumentSession* document_session() const { return document_; }
     ui::ToastQueue*  toast_queue() const { return toasts_; }
     // Draws the toast stack, the Save / Don't Save / Cancel prompt and the

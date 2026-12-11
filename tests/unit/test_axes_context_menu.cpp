@@ -163,7 +163,8 @@ TEST(AxesContextMenu, SeriesSelectionAddsSeriesActions)
     const auto* del = find_kind(items, AxesMenuItemKind::DeleteSeries);
     ASSERT_NE(del, nullptr);
     EXPECT_TRUE(del->danger);
-    EXPECT_EQ(items.front().kind, AxesMenuItemKind::CopySeries);
+    // Styling leads the menu; the selection actions follow its separator.
+    EXPECT_EQ(items.front().kind, AxesMenuItemKind::AxesProperties);
 
     st.selected_series  = 3;
     st.clipboard_series = 2;
@@ -218,4 +219,62 @@ TEST(AxesContextMenu, Axes3DMenu)
     EXPECT_EQ(find_command(items, "file.export_pdf"), nullptr);
     // The inspector has a 3D axes page, so 3D axes offer it too (issue #105).
     EXPECT_NE(find_kind(items, AxesMenuItemKind::AxesProperties), nullptr);
+}
+
+// QA 2026-12: "Axes Properties..." was the last of ~17 items and there was no
+// scale or legend control in the menu.
+TEST(AxesContextMenu, StylingComesFirstWithScaleAndLegendSubmenus)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+
+    AxesContextMenuState st;
+    st.y_log           = true;
+    st.legend_visible  = true;
+    st.legend_position = 5;   // LegendPosition::Best
+    const auto items   = build_axes_context_menu(st, &reg);
+    expect_well_formed_separators(items);
+
+    ASSERT_GE(items.size(), 4u);
+    EXPECT_EQ(items[0].kind, AxesMenuItemKind::AxesProperties);
+    ASSERT_EQ(items[1].kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items[1].label, "Y Scale");
+    ASSERT_EQ(items[1].children.size(), 2u);
+    EXPECT_EQ(items[1].children[0].kind, AxesMenuItemKind::YScale);
+    EXPECT_EQ(items[1].children[0].label, "Linear");
+    EXPECT_FALSE(items[1].children[0].checked);
+    EXPECT_EQ(items[1].children[1].value, 1);
+    EXPECT_TRUE(items[1].children[1].checked);   // y is log
+    ASSERT_EQ(items[2].kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items[2].label, "X Scale");
+    EXPECT_TRUE(items[2].children[0].checked);   // x is linear
+    ASSERT_EQ(items[3].kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items[3].label, "Legend");
+
+    const auto& legend = items[3].children;
+    ASSERT_FALSE(legend.empty());
+    EXPECT_EQ(legend.front().kind, AxesMenuItemKind::LegendVisible);
+    EXPECT_TRUE(legend.front().checked);
+    int checked_positions = 0;
+    for (const auto& c : legend)
+    {
+        if (c.kind != AxesMenuItemKind::LegendPosition)
+            continue;
+        EXPECT_NE(c.value, 4) << "LegendPosition::None duplicates Show Legend";
+        if (c.checked)
+        {
+            ++checked_positions;
+            EXPECT_EQ(c.label, "Best");
+        }
+    }
+    EXPECT_EQ(checked_positions, 1);
+}
+
+TEST(AxesContextMenu, Axes3DHasNoScaleSubmenus)
+{
+    AxesContextMenuState st;
+    st.is_3d         = true;
+    const auto items = build_axes_context_menu(st, nullptr);
+    EXPECT_EQ(find_kind(items, AxesMenuItemKind::Submenu), nullptr);
+    EXPECT_EQ(items.front().kind, AxesMenuItemKind::AxesProperties);
 }

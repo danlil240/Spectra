@@ -382,6 +382,8 @@ class Axes : public AxesBase
     void xlim(double min, double max);
     /// @brief Set fixed y-axis limits (disables y autoscale).
     void ylim(double min, double max);
+    /// @brief Remove the fixed x limits and return to autoscale.
+    void clear_xlim();
     /// @brief Remove the fixed y limits and return to autoscale.
     void clear_ylim();
     /// @brief Set the axes title.

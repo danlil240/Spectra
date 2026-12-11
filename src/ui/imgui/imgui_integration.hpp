@@ -501,6 +501,14 @@ class ImGuiIntegration
     void set_pane_tab_detach_cb(PaneTabDetachCallback cb) { pane_tab_detach_cb_ = std::move(cb); }
     void set_pane_tab_rename_cb(PaneTabRenameCallback cb) { pane_tab_rename_cb_ = std::move(cb); }
 
+    // Runs a change of the pane layout as one undo step (description, action).
+    using DockStepFn = std::function<void(const std::string&, std::function<void()>)>;
+    void set_dock_step(DockStepFn fn) { dock_step_ = std::move(fn); }
+
+    // Move a tab into another pane of this window (undoable); the tab stays
+    // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+
     // CSV data load callback: called when user confirms column selection.
     // Args: file path, x column data, y column data, x header, y header,
     //       optional z column data, optional z header, x column base offset.
@@ -1015,6 +1023,13 @@ class ImGuiIntegration
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab
     bool     pane_ctx_menu_open_            = false;
     bool     pane_ctx_menu_close_requested_ = false;
+
+    // "All tabs" list of a pane header (opened from its overflow button).
+    uint32_t   pane_overflow_menu_pane_ = 0;
+    bool       pane_overflow_menu_open_ = false;
+    float      pane_overflow_menu_x_    = 0.0f;
+    float      pane_overflow_menu_y_    = 0.0f;
+    DockStepFn dock_step_;
 
     // Pane tab rename state
     bool     pane_tab_renaming_        = false;

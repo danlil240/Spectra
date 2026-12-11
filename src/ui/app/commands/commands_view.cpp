@@ -736,6 +736,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
             }});
     };
 
+    // Tab moves made with the mouse (tab menu, drop on another pane's tabs)
+    // are undo steps of the same kind.
+    if (imgui_ui)
+        imgui_ui->set_dock_step(dock_step);
+
     // Split the active pane: its ACTIVE tab moves into the new pane (right /
     // below) and stays focused; the pane keeps its other tabs.  A pane with
     // a single tab has nothing to move, so a new figure opens in the new one.

@@ -144,35 +144,35 @@ void LayoutManager::compute_zones()
 
 Rect LayoutManager::compute_command_bar() const
 {
-    return Rect{0.0f, 0.0f, window_width_, COMMAND_BAR_HEIGHT};
+    return Rect{0.0f, 0.0f, window_width_, command_bar_height()};
 }
 
 Rect LayoutManager::compute_nav_rail() const
 {
-    float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
-    return Rect{0.0f, COMMAND_BAR_HEIGHT, nav_rail_anim_width_, std::max(0.0f, content_h)};
+    float content_h = window_height_ - command_bar_height() - status_bar_height();
+    return Rect{0.0f, command_bar_height(), nav_rail_anim_width_, std::max(0.0f, content_h)};
 }
 
 Rect LayoutManager::compute_inspector() const
 {
     if (inspector_anim_width_ < 1.0f)
     {
-        return Rect{window_width_, COMMAND_BAR_HEIGHT, 0.0f, 0.0f};
+        return Rect{window_width_, command_bar_height(), 0.0f, 0.0f};
     }
-    float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
+    float content_h = window_height_ - command_bar_height() - status_bar_height();
     return Rect{window_width_ - inspector_anim_width_,
-                COMMAND_BAR_HEIGHT,
+                command_bar_height(),
                 inspector_anim_width_,
                 std::max(0.0f, content_h)};
 }
 
 Rect LayoutManager::compute_left_panel() const
 {
-    const float content_h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height();
+    const float content_h = window_height_ - command_bar_height() - status_bar_height();
     if (left_fit_width_ < 1.0f)
-        return Rect{nav_rail_anim_width_, COMMAND_BAR_HEIGHT, 0.0f, 0.0f};
+        return Rect{nav_rail_anim_width_, command_bar_height(), 0.0f, 0.0f};
     return Rect{nav_rail_anim_width_,
-                COMMAND_BAR_HEIGHT,
+                command_bar_height(),
                 left_fit_width_,
                 std::max(0.0f, content_h)};
 }
@@ -190,7 +190,7 @@ Rect LayoutManager::compute_tab_bar() const
     }
     float x = nav_rail_anim_width_ + left_fit_width_ + PLOT_LEFT_MARGIN;
     float w = window_width_ - x - inspector_anim_width_;
-    return Rect{x, COMMAND_BAR_HEIGHT, std::max(0.0f, w), TAB_BAR_HEIGHT};
+    return Rect{x, command_bar_height(), std::max(0.0f, w), tab_bar_height()};
 }
 
 Rect LayoutManager::workspace_rect() const
@@ -202,15 +202,15 @@ Rect LayoutManager::compute_workspace() const
 {
     float x = nav_rail_anim_width_ + left_fit_width_;
     float w = window_width_ - x - inspector_anim_width_;
-    float y = COMMAND_BAR_HEIGHT;
+    float y = command_bar_height();
 
-    float h = window_height_ - COMMAND_BAR_HEIGHT - status_bar_height() - bottom_panel_height_;
+    float h = window_height_ - command_bar_height() - status_bar_height() - bottom_panel_height_;
 
     // Offset canvas below tab bar when visible
     if (tab_bar_visible_)
     {
-        y += TAB_BAR_HEIGHT;
-        h -= TAB_BAR_HEIGHT;
+        y += tab_bar_height();
+        h -= tab_bar_height();
     }
 
     return Rect{x, y, std::max(0.0f, w), std::max(0.0f, h)};

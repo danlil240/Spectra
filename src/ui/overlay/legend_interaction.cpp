@@ -466,8 +466,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
         theme_mgr_->cvd_preview());
     ImFont* font = font_body_ ? font_body_ : ImGui::GetFont();
 
-    // Use font size from LegendConfig; fall back to font's native size
-    float font_size = (config.font_size > 0.0f) ? config.font_size : font->LegacySize;
+    // Font size from LegendConfig; automatic is the body font size, which
+    // follows the UI scale like the tick labels and the rest of the window.
+    float font_size =
+        (config.font_size > 0.0f) ? config.font_size : font->LegacySize * theme_mgr_->ui_scale();
 
     // Use padding from LegendConfig
     float pad        = config.padding;
@@ -480,9 +482,31 @@ bool LegendInteraction::draw(AxesBase&           axes,
     // their full text on hover (audit S04).
     auto text_w = [&](const std::string& t)
     { return font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, t.c_str()).x; };
-    float max_label_w = 0.0f;
-    for (const Series* s : entries)
-        max_label_w = std::max(max_label_w, std::min(text_w(s->label()), MAX_LABEL_BUDGET));
+    auto widest_label = [&]()
+    {
+        float w = 0.0f;
+        for (const Series* s : entries)
+            w = std::max(w, std::min(text_w(s->label()), MAX_LABEL_BUDGET));
+        return w;
+    };
+    float max_label_w = widest_label();
+
+    // The strip of an outside legend is reserved by the figure layout at the
+    // unscaled label size.  A UI-scaled automatic font that does not fit it
+    // shrinks back towards that size instead of ellipsizing every label.
+    if (config.font_size <= 0.0f && requested == LegendPosition::OutsideRight
+        && font_size > font->LegacySize)
+    {
+        const float strip_w = legend_layout::legend_area(axes, requested).w;
+        const float fixed_w = row_reserved_width() + 2.0f * pad_x;
+        if (max_label_w > 0.0f && fixed_w + max_label_w > strip_w)
+        {
+            const float fit = (strip_w - fixed_w) / max_label_w;
+            font_size       = std::max(font->LegacySize, std::floor(font_size * fit));
+            row_height      = font_size + 6.0f;
+            max_label_w     = widest_label();
+        }
+    }
 
     // One column = swatch + label (+ visibility eye).  Entries flow into
     // extra columns instead of being cut off.  When even the widest grid that

@@ -53,11 +53,13 @@ class LayoutManager
     void set_left_panel_width(float width);   // clamped to LEFT_PANEL_MIN/MAX_WIDTH
 
     // UI scale (Settings -> Appearance, 1.0 = 100%).  The chrome that holds
-    // text scales with it: nav rail width and cells, status bar height and the
-    // inspector's drawn width.  Saved widths (inspector_width()) stay unscaled.
+    // text scales with it: nav rail width and cells, command / tab / status bar
+    // heights and the inspector's drawn width.  Saved widths (inspector_width()) stay unscaled.
     void  set_ui_scale(float scale);
     float ui_scale() const { return ui_scale_; }
     float status_bar_height() const { return STATUS_BAR_HEIGHT * ui_scale_; }
+    float command_bar_height() const { return COMMAND_BAR_HEIGHT * ui_scale_; }
+    float tab_bar_height() const { return TAB_BAR_HEIGHT * ui_scale_; }
     // Cell scale for a rail of this many buttons / separators: the UI scale,
     // reduced when the rail is too short to fit them at full size.
     float nav_rail_cell_scale(int button_count, int separator_count) const;

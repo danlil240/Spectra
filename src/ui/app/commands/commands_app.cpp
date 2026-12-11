@@ -106,6 +106,9 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     //   3. finished tool results left on screen (measurement, ROI selection);
     //   4. the series selection;
     //   5. the active tool, back to Pan.
+    // Only a series selection counts in step 4: the Inspector keeps a figure,
+    // axes or series-browser context selected while it is open, and Esc can't
+    // clear that, so it must not stop Esc from reaching step 5.
     cmds.push_back({"app.cancel",
                     "Cancel / Close",
                     "Escape",
@@ -149,7 +152,7 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             return;
     #endif
                         if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized()
-                            && ui_ctx.imgui_ui->selection_context().type != ui::SelectionType::None)
+                            && ui_ctx.imgui_ui->selection_context().type == ui::SelectionType::Series)
                         {
                             ui_ctx.imgui_ui->deselect_series();
                             return;

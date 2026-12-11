@@ -104,9 +104,9 @@ class FileDialogService
         return std::exchange(pending_reports_, {});
     }
 
-    bool active() const { return state_ != State::Idle; }
-    bool waiting_for_native() const { return state_ == State::Native; }
-    bool prompt_open() const { return state_ == State::Prompt; }
+    bool                     active() const { return state_ != State::Idle; }
+    bool                     waiting_for_native() const { return state_ == State::Native; }
+    bool                     prompt_open() const { return state_ == State::Prompt; }
     const FileDialogRequest& current_request() const { return request_; }
 
     /// Check the native child (no UI).  draw() calls it.
@@ -121,7 +121,7 @@ class FileDialogService
     /// Enter: validate and accept.  Returns true when the request finished.
     bool submit_prompt();
     /// Tab: complete the typed path.
-    void complete_prompt();
+    void                            complete_prompt();
     const std::vector<std::string>& prompt_candidates() const { return candidates_; }
 
     /// Backends tried in order ("zenity", "kdialog"); empty = in-app prompt
@@ -151,14 +151,14 @@ class FileDialogService
     void finish(const std::string& path);
     void report(const std::string& title, const std::string& detail);
 
-    State                  state_ = State::Idle;
-    FileDialogRequest      request_;
-    Callback               on_accept_;
-    ErrorSink              error_sink_;
+    State                                            state_ = State::Idle;
+    FileDialogRequest                                request_;
+    Callback                                         on_accept_;
+    ErrorSink                                        error_sink_;
     std::vector<std::pair<std::string, std::string>> pending_reports_;
-    std::vector<std::string> backends_;
-    size_t                   backend_index_ = 0;
-    std::unique_ptr<Child>   child_;
+    std::vector<std::string>                         backends_;
+    size_t                                           backend_index_ = 0;
+    std::unique_ptr<Child>                           child_;
 
     std::string              prompt_text_;
     std::string              prompt_message_;
@@ -166,8 +166,8 @@ class FileDialogService
     bool                     overwrite_armed_      = false;
     std::string              overwrite_path_;
     std::vector<std::string> candidates_;
-    bool                     prompt_focus_     = false;
-    bool                     prompt_text_dirty_ = false;
+    bool                     prompt_focus_       = false;
+    bool                     prompt_text_dirty_  = false;
     bool                     no_backend_toasted_ = false;
     void*                    owner_context_      = nullptr;
 };

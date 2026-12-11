@@ -83,10 +83,10 @@ void CsvExportDialog::export_to(const Figure& figure, const std::string& path)
         if (host_.on_exported)
             host_.on_exported(path);
         if (toasts_)
-            toasts_->success("Exported " + name,
-                             describe_table(stats)
-                                 + (visible_only_ ? std::string(" (visible x-range)")
-                                                  : std::string()));
+            toasts_->success(
+                "Exported " + name,
+                describe_table(stats)
+                    + (visible_only_ ? std::string(" (visible x-range)") : std::string()));
         close();
     }
     else if (toasts_)
@@ -152,7 +152,7 @@ void CsvExportDialog::draw(Figure* figure)
         {
             // Count without building the text: an empty-separator pass is
             // still O(rows), so only the header-level facts are shown live.
-            CsvExportOptions o = options();
+            CsvExportOptions           o = options();
             std::vector<const Series*> counted;
             for (const auto& ax : figure->axes())
             {

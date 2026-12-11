@@ -93,7 +93,7 @@ std::string expand_user_path(const std::string& path)
 
 std::string file_dialog_default_path(const FileDialogRequest& req)
 {
-    std::string dir = req.start_dir.empty() ? home_dir() : expand_user_path(req.start_dir);
+    std::string     dir = req.start_dir.empty() ? home_dir() : expand_user_path(req.start_dir);
     std::error_code ec;
     if (!fs::is_directory(dir, ec))
         dir = home_dir();
@@ -145,11 +145,10 @@ std::string complete_path(const std::string& typed, std::vector<std::string>* ca
         candidates->clear();
     const std::string expanded = expand_user_path(typed);
     const size_t      slash    = expanded.find_last_of("/\\");
-    const std::string dir      = slash == std::string::npos ? std::string(".")
-                                                            : expanded.substr(0, slash + 1);
-    const std::string prefix   = slash == std::string::npos ? expanded
-                                                            : expanded.substr(slash + 1);
-    const std::string head     = slash == std::string::npos ? std::string() : dir;
+    const std::string dir =
+        slash == std::string::npos ? std::string(".") : expanded.substr(0, slash + 1);
+    const std::string prefix = slash == std::string::npos ? expanded : expanded.substr(slash + 1);
+    const std::string head   = slash == std::string::npos ? std::string() : dir;
 
     std::vector<std::string> matches;
     std::error_code          ec;
@@ -204,7 +203,7 @@ PromptValidation validate_prompt_path(const FileDialogRequest& req,
     {
         const std::string base = file_dialog_default_path(
             FileDialogRequest{FileDialogRequest::Kind::Open, {}, req.start_dir, {}, {}, {}});
-        p                      = fs::path(base) / p;
+        p = fs::path(base) / p;
     }
     std::error_code ec;
     p = p.lexically_normal();
@@ -399,13 +398,13 @@ bool looks_fatal(const std::string& err)
 
 }   // namespace
 
-static std::unique_ptr<FileDialogService::Child> spawn_child(const std::string&              backend,
+static std::unique_ptr<FileDialogService::Child> spawn_child(const std::string& backend,
                                                              const std::vector<std::string>& args);
 static ChildOutcome poll_child(FileDialogService::Child& c, std::string& path, std::string& why);
 #endif
 
 #ifdef SPECTRA_FILE_DIALOG_CHILD
-static std::unique_ptr<FileDialogService::Child> spawn_child(const std::string&              backend,
+static std::unique_ptr<FileDialogService::Child> spawn_child(const std::string& backend,
                                                              const std::vector<std::string>& args)
 {
     int out_pipe[2];
@@ -648,20 +647,19 @@ void FileDialogService::request(FileDialogRequest req, Callback on_accept)
         filters.push_back(p.c_str());
     const std::string start = file_dialog_default_path(request_);
     const char*       desc  = request_.description.empty() ? nullptr : request_.description.c_str();
-    const char*       result =
-        request_.kind == FileDialogRequest::Kind::Save
-            ? tinyfd_saveFileDialog(request_.title.c_str(),
-                                    start.c_str(),
-                                    static_cast<int>(filters.size()),
-                                    filters.empty() ? nullptr : filters.data(),
-                                    desc)
-            : tinyfd_openFileDialog(request_.title.c_str(),
-                                    start.c_str(),
-                                    static_cast<int>(filters.size()),
-                                    filters.empty() ? nullptr : filters.data(),
-                                    desc,
-                                    0);
-    state_ = State::Native;
+    const char*       result = request_.kind == FileDialogRequest::Kind::Save
+                                   ? tinyfd_saveFileDialog(request_.title.c_str(),
+                                                     start.c_str(),
+                                                     static_cast<int>(filters.size()),
+                                                     filters.empty() ? nullptr : filters.data(),
+                                                     desc)
+                                   : tinyfd_openFileDialog(request_.title.c_str(),
+                                                     start.c_str(),
+                                                     static_cast<int>(filters.size()),
+                                                     filters.empty() ? nullptr : filters.data(),
+                                                     desc,
+                                                     0);
+    state_                   = State::Native;
     finish(result ? std::string(result) : std::string());
 #endif
 }
@@ -720,9 +718,9 @@ std::optional<std::string> FileDialogService::run_blocking(const FileDialogReque
     {
         if (!program_in_path(name))
             continue;
-        const auto args = name == "kdialog" ? file_dialog_kdialog_args(req)
-                                            : file_dialog_zenity_args(req);
-        auto       child = spawn_child(name, args);
+        const auto args =
+            name == "kdialog" ? file_dialog_kdialog_args(req) : file_dialog_zenity_args(req);
+        auto child = spawn_child(name, args);
         if (!child)
             continue;
         any = true;
@@ -750,16 +748,16 @@ std::optional<std::string> FileDialogService::run_blocking(const FileDialogReque
     const char*       desc   = req.description.empty() ? nullptr : req.description.c_str();
     const char*       result = req.kind == FileDialogRequest::Kind::Save
                                    ? tinyfd_saveFileDialog(req.title.c_str(),
-                                                           start.c_str(),
-                                                           static_cast<int>(filters.size()),
-                                                           filters.empty() ? nullptr : filters.data(),
-                                                           desc)
+                                                     start.c_str(),
+                                                     static_cast<int>(filters.size()),
+                                                     filters.empty() ? nullptr : filters.data(),
+                                                     desc)
                                    : tinyfd_openFileDialog(req.title.c_str(),
-                                                           start.c_str(),
-                                                           static_cast<int>(filters.size()),
-                                                           filters.empty() ? nullptr : filters.data(),
-                                                           desc,
-                                                           0);
+                                                     start.c_str(),
+                                                     static_cast<int>(filters.size()),
+                                                     filters.empty() ? nullptr : filters.data(),
+                                                     desc,
+                                                     0);
     if (!result)
         return std::nullopt;
     return std::string(result);
@@ -864,8 +862,8 @@ void FileDialogService::draw()
     if (owner_context_ != ImGui::GetCurrentContext())
         return;
 
-    const auto&                  c           = ui::theme();
-    ImGuiIO&                     io          = ImGui::GetIO();
+    const auto& c  = ui::theme();
+    ImGuiIO&    io = ImGui::GetIO();
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(ui::tokens::SPACE_6, ui::tokens::SPACE_5));
@@ -877,8 +875,8 @@ void FileDialogService::draw()
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_subtle, 0.3f));
     ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_primary, 1.0f));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse
-                                   | ImGuiWindowFlags_AlwaysAutoResize
-                                   | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove;
+                                   | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar
+                                   | ImGuiWindowFlags_NoMove;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
@@ -938,13 +936,13 @@ void FileDialogService::draw()
                 prompt_focus_ = false;
             }
             const std::string before = buffer.text;
-            if (ImGui::InputText("##spectra_file_prompt_path",
-                                 buffer.text,
-                                 sizeof(buffer.text),
-                                 ImGuiInputTextFlags_EnterReturnsTrue
-                                     | ImGuiInputTextFlags_CallbackCompletion,
-                                 prompt_input_callback,
-                                 this))
+            if (ImGui::InputText(
+                    "##spectra_file_prompt_path",
+                    buffer.text,
+                    sizeof(buffer.text),
+                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion,
+                    prompt_input_callback,
+                    this))
                 do_submit = true;
             if (before != buffer.text)
             {
@@ -958,8 +956,8 @@ void FileDialogService::draw()
             if (!candidates_.empty())
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, 1.0f));
-                std::string       line;
-                const size_t      shown = std::min<size_t>(candidates_.size(), 12);
+                std::string  line;
+                const size_t shown = std::min<size_t>(candidates_.size(), 12);
                 for (size_t i = 0; i < shown; ++i)
                     line += (i ? "   " : "") + candidates_[i];
                 if (candidates_.size() > shown)
@@ -971,9 +969,9 @@ void FileDialogService::draw()
             }
             if (!prompt_message_.empty())
             {
-                ImGui::PushStyleColor(ImGuiCol_Text,
-                                      ui::to_imvec4(prompt_message_error_ ? c.error : c.warning,
-                                                    1.0f));
+                ImGui::PushStyleColor(
+                    ImGuiCol_Text,
+                    ui::to_imvec4(prompt_message_error_ ? c.error : c.warning, 1.0f));
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
                 ImGui::TextUnformatted(prompt_message_.c_str());
                 ImGui::PopTextWrapPos();

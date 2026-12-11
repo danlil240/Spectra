@@ -529,11 +529,12 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
         clean.enable_autosave(dir.string());
         clean.detect_changes();
     }
-    // A clean close leaves only the earlier orphan.
+    // A clean close leaves only the earlier orphan and its info sidecar.
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
         files += e.is_regular_file() ? 1 : 0;
-    EXPECT_EQ(files, 1u);
+    EXPECT_EQ(files, 2u);
+    EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(autosave_path)));
     fs::remove_all(dir);
 }
 
@@ -592,6 +593,59 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
         EXPECT_FALSE(fs::exists(f));
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
     EXPECT_TRUE(fs::exists(dir / alive_name));
+    fs::remove_all(dir);
+}
+
+// QA 2026-12: a recovered workspace forgot which file it was and the prompt
+// could not say what it would restore.
+TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
+{
+    const fs::path dir = fresh_dir("recovery_info");
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    const std::string orphan = (dir / "autosave-999999-aaaa.spectra").string();
+    std::ofstream(orphan, std::ios::binary) << WorkspaceDocument::encode({"{}", {}});
+    DocumentSession::RecoveryInfo info;
+    info.original_path = (dir / "session 1.spectra").string();
+    info.figures       = 2;
+    ASSERT_TRUE(DocumentSession::write_recovery_info(orphan, info));
+    // The sidecar is not itself an autosave.
+    EXPECT_EQ(DocumentSession::find_orphan_autosaves(dir.string()).size(), 1u);
+
+    const auto back = DocumentSession::read_recovery_info(orphan);
+    EXPECT_EQ(back.original_path, info.original_path);
+    EXPECT_EQ(back.figures, 2u);
+    EXPECT_GT(back.saved_unix, 0);
+
+    ui::ToastQueue  toasts;
+    DocumentSession doc;
+    doc.set_toasts(&toasts);
+    doc.set_open_fn([](const std::string&) { return true; });
+    doc.enable_autosave(dir.string());
+    ASSERT_TRUE(doc.check_recovery());
+    ASSERT_EQ(doc.recovery_infos().size(), 1u);
+    const std::string q = doc.recovery_question();
+    EXPECT_EQ(q.rfind("Restore unsaved changes to session 1.spectra (2 figures, autosaved ", 0), 0u)
+        << q;
+    EXPECT_EQ(q.back(), '?');
+
+    // Restored into an empty window it is that file again, with unsaved changes.
+    EXPECT_EQ(doc.restore_recovery(), 1u);
+    EXPECT_EQ(doc.path(), info.original_path);
+    EXPECT_TRUE(doc.is_modified());
+    size_t files = 0;
+    for (const auto& e : fs::directory_iterator(dir))
+        files += e.is_regular_file() ? 1 : 0;
+    EXPECT_EQ(files, 0u);   // autosave and sidecar are gone
+
+    // Wording for the other cases.
+    EXPECT_EQ(DocumentSession::recovery_question({}), "Restore unsaved changes?");
+    DocumentSession::RecoveryInfo untitled;
+    untitled.figures = 1;
+    EXPECT_EQ(DocumentSession::recovery_question({untitled}),
+              "Restore unsaved changes to an untitled workspace (1 figure)?");
+    EXPECT_EQ(DocumentSession::recovery_question({untitled, untitled}),
+              "Restore unsaved changes to 2 workspaces?");
     fs::remove_all(dir);
 }
 

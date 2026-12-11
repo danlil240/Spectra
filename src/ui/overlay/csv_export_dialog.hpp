@@ -57,16 +57,16 @@ class CsvExportDialog
 
     /// Copy `figure`'s table (tab-separated) with `options`; toasts the result.
     /// `set_clipboard` receives the text.  Returns false when nothing was copied.
-    static bool copy_table(const Figure&                          figure,
-                           const CsvExportOptions&                options,
-                           ui::ToastQueue*                        toasts,
+    static bool copy_table(const Figure&                           figure,
+                           const CsvExportOptions&                 options,
+                           ui::ToastQueue*                         toasts,
                            const std::function<void(const char*)>& set_clipboard);
 
    private:
     void export_to(const Figure& figure, const std::string& path);
 
     Host            host_;
-    ui::ToastQueue* toasts_ = nullptr;
+    ui::ToastQueue* toasts_        = nullptr;
     bool            open_          = false;
     bool            first_frame_   = false;
     bool            visible_only_  = false;

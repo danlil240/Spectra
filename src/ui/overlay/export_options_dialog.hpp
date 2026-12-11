@@ -138,12 +138,15 @@ class ExportOptionsDialog
     DestroyTextureFn destroy_texture_;
 
     ui::settings::ExportDialogSettings settings_;
-    bool                               open_          = false;
-    bool                               first_frame_   = false;
-    bool                               preview_dirty_ = true;
-    double                             dirty_since_   = 0.0;
-    std::string                        status_;
-    bool                               status_error_ = false;
+    bool                               open_        = false;
+    bool                               first_frame_ = false;
+    // Height of the options + preview body last frame, and whether it scrolls.
+    float       body_content_h_ = 320.0f;
+    bool        body_scrolled_  = false;
+    bool        preview_dirty_  = true;
+    double      dirty_since_    = 0.0;
+    std::string status_;
+    bool        status_error_ = false;
 
     // Preview: one background render at a time; its texture is shown until
     // the next one is ready.  Released textures wait a few frames (in-flight

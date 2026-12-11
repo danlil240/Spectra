@@ -1131,6 +1131,7 @@ class ImGuiIntegration
     void             set_document_session(DocumentSession* doc) { document_ = doc; }
     void             set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
     DocumentSession* document_session() const { return document_; }
+    void             set_recovery_quiet(bool quiet) { recovery_quiet_ = quiet; }
     ui::ToastQueue*  toast_queue() const { return toasts_; }
     // Draws the toast stack, the Save / Don't Save / Cancel prompt and the
     // crash-recovery prompt.  Called at the end of build_ui()/build_empty_ui().
@@ -1141,10 +1142,14 @@ class ImGuiIntegration
     void             draw_unsaved_changes_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
-    ui::ToastQueue*  toasts_   = nullptr;
-    std::string      open_submenu_label_;    // cascading submenu open in the command bar
-    Rect             open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
-    bool             submenu_item_clicked_ = false;
+    // Recovery is offered once per window; quietly (a notification, no modal)
+    // when the launch already opens files or a layout.
+    bool            recovery_offered_ = false;
+    bool            recovery_quiet_   = false;
+    ui::ToastQueue* toasts_           = nullptr;
+    std::string     open_submenu_label_;    // cascading submenu open in the command bar
+    Rect            open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
+    bool            submenu_item_clicked_ = false;
 
     // Draws the rows of a command-bar menu (and cascading submenus) in the
     // current popup.  Returns true when an item ran and the menu should close.

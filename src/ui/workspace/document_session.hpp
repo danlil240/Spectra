@@ -189,24 +189,43 @@ class DocumentSession
     bool                            check_recovery();
     const std::vector<std::string>& recovery_files() const { return recovery_files_; }
     bool                            recovery_pending() const { return !recovery_files_.empty(); }
-    // Opens every recovery file (as unsaved changes) and deletes it.
+    // Opens every recovery file (as unsaved changes) and deletes it.  A single
+    // recovered workspace keeps the file it was saved as: path() is restored
+    // and the document is modified, so Ctrl+S writes back to that file.
     size_t restore_recovery();
     void   discard_recovery();
+
+    // What an autosave belongs to, kept next to it in "<autosave>.info".
+    struct RecoveryInfo
+    {
+        std::string original_path;    // "" = never saved (untitled)
+        size_t      figures    = 0;   // 0 = unknown
+        int64_t     saved_unix = 0;   // autosave time, seconds since the epoch (0 = unknown)
+    };
+    const std::vector<RecoveryInfo>& recovery_infos() const { return recovery_infos_; }
+    // The question the recovery prompt asks, e.g. "Restore unsaved changes to
+    // session1.spectra (2 figures, autosaved 14:03)?".
+    std::string        recovery_question() const;
+    static std::string recovery_question(const std::vector<RecoveryInfo>& infos);
+    static std::string recovery_info_path(const std::string& autosave_file);
+    static bool write_recovery_info(const std::string& autosave_file, const RecoveryInfo& info);
+    static RecoveryInfo read_recovery_info(const std::string& autosave_file);
 
    private:
     DocumentTracker::Snapshot snapshot() const;
     void                      toast_error(const std::string& title, const std::string& detail);
 
-    DocumentTracker          tracker_;
-    UnsavedChangesPrompt     prompt_;
-    WorkspaceAutosave        autosave_;
-    std::string              path_;
-    std::string              autosave_dir_;
-    bool                     autosave_enabled_ = false;
-    bool                     close_confirmed_  = false;
-    bool                     document_enabled_ = true;
-    bool                     recovery_checked_ = false;
-    std::vector<std::string> recovery_files_;
+    DocumentTracker           tracker_;
+    UnsavedChangesPrompt      prompt_;
+    WorkspaceAutosave         autosave_;
+    std::string               path_;
+    std::string               autosave_dir_;
+    bool                      autosave_enabled_ = false;
+    bool                      close_confirmed_  = false;
+    bool                      document_enabled_ = true;
+    bool                      recovery_checked_ = false;
+    std::vector<std::string>  recovery_files_;
+    std::vector<RecoveryInfo> recovery_infos_;
 
     SnapshotFn                              snapshot_fn_;
     EncodeFn                                encode_fn_;

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <spectra/axes.hpp>
 #include <spectra/export.hpp>
@@ -744,6 +746,31 @@ TEST(ExportDialogSettings, InchesAndDpi)
     EXPECT_EQ(r.layout_height, 384u);
     EXPECT_EQ(r.pixel_width, 1800u);   // 6 in x 300 dpi
     EXPECT_EQ(r.pixel_height, 1200u);
+    EXPECT_FLOAT_EQ(r.dpi, 300.0f);
+}
+
+// QA 2026-12: 6.4 x 4.8 in at 300 dpi came out 1919 x 1441 (the rounded
+// layout size times the scale).
+TEST(ExportDialogSettings, InchesTimesDpiIsExact)
+{
+    ExportDialogSettings s;
+    s.unit      = ExportSizeUnit::Inches;
+    s.width_in  = 6.4f;
+    s.height_in = 4.8f;
+    s.dpi       = 300.0f;
+    auto r      = ui::settings::resolve_export_size(s, 800, 600);
+    EXPECT_EQ(r.pixel_width, 1920u);
+    EXPECT_EQ(r.pixel_height, 1440u);
+    // Scale is a pixel-mode control (hidden in inches): DPI alone decides.
+    s.scale = 2.0f;
+    r       = ui::settings::resolve_export_size(s, 800, 600);
+    EXPECT_EQ(r.pixel_width, 1920u);
+    EXPECT_EQ(r.pixel_height, 1440u);
+    EXPECT_FLOAT_EQ(r.dpi, 300.0f);
+    // Pixel mode: 96 px per inch times the scale.
+    ExportDialogSettings px;
+    px.scale = 2.0f;
+    EXPECT_FLOAT_EQ(ui::settings::resolve_export_size(px, 800, 600).dpi, 192.0f);
 }
 
 TEST(ExportDialogSettings, ClampsToTheExportLimit)
@@ -783,17 +810,18 @@ TEST(ExportDialogSettings, RememberedInSettingsJson)
     const std::string path = temp_file("settings.json");
     {
         ui::settings::SettingsStore store;
-        auto&                       e = store.data_mut().export_dialog;
-        e.format                      = ExportFormat::Pdf;
-        e.theme                       = "dark";
-        e.style                       = "paper";
-        e.unit                        = ExportSizeUnit::Inches;
-        e.width_in                    = 3.5f;
-        e.height_in                   = 2.5f;
-        e.dpi                         = 600.0f;
-        e.scale                       = 2.0f;
-        e.width_px                    = 1234;
-        e.transparent                 = true;
+        auto&                       e    = store.data_mut().export_dialog;
+        e.format                         = ExportFormat::Pdf;
+        e.theme                          = "dark";
+        e.style                          = "paper";
+        e.unit                           = ExportSizeUnit::Inches;
+        e.width_in                       = 3.5f;
+        e.height_in                      = 2.5f;
+        e.dpi                            = 600.0f;
+        e.scale                          = 2.0f;
+        e.width_px                       = 1234;
+        e.transparent                    = true;
+        store.data_mut().last_export_dir = "/data/exports \"q\"";
         ASSERT_TRUE(store.save(path));
     }
     ui::settings::SettingsStore loaded;
@@ -810,6 +838,38 @@ TEST(ExportDialogSettings, RememberedInSettingsJson)
     EXPECT_FLOAT_EQ(e.scale, 2.0f);
     EXPECT_EQ(e.width_px, 1234u);
     EXPECT_TRUE(e.transparent);
+    EXPECT_EQ(loaded.data().last_export_dir, "/data/exports \"q\"");
     // Other settings still load next to the new section.
     EXPECT_EQ(loaded.data().default_theme, ui::settings::SettingsData{}.default_theme);
+}
+
+// The export dialog's PNG carries its resolution (pHYs), so 6.4 in at 300 dpi
+// is placed 6.4 in wide by print and layout tools.
+TEST(ExportDialogSettings, PngStoresItsResolution)
+{
+    const std::string          path = temp_file("dpi.png");
+    const std::vector<uint8_t> rgba(4 * 4 * 4, 200);
+    ASSERT_TRUE(ImageExporter::write_png(path, rgba.data(), 4, 4, 300.0f));
+    std::ifstream     in(path, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ASSERT_GT(bytes.size(), 54u);
+    EXPECT_EQ(bytes.compare(12, 4, "IHDR"), 0);
+    ASSERT_EQ(bytes.compare(37, 4, "pHYs"), 0);
+    auto be32 = [&](size_t at)
+    {
+        uint32_t v = 0;
+        for (size_t i = 0; i < 4; ++i)
+            v = (v << 8) | static_cast<unsigned char>(bytes[at + i]);
+        return v;
+    };
+    EXPECT_EQ(be32(41), 11811u);   // 300 dpi in pixels per metre
+    EXPECT_EQ(be32(45), 11811u);
+    EXPECT_EQ(bytes[49], 1);
+
+    // Without a resolution no chunk is written.
+    ASSERT_TRUE(ImageExporter::write_png(path, rgba.data(), 4, 4));
+    std::ifstream     plain(path, std::ios::binary);
+    const std::string plain_bytes((std::istreambuf_iterator<char>(plain)),
+                                  std::istreambuf_iterator<char>());
+    EXPECT_EQ(plain_bytes.find("pHYs"), std::string::npos);
 }

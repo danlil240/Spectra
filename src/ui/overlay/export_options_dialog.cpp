@@ -357,15 +357,24 @@ void ExportOptionsDialog::draw(Figure* figure)
             return;
     }
 
-    const auto& c = ui::theme();
-    if (first_frame_)
+    const auto&  c       = ui::theme();
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    // Small windows (1280x720 and below): the options and preview scroll
+    // inside the dialog so the buttons never end up off-screen.
+    const float chrome_h   = 150.0f;   // title bar, padding, status line, buttons
+    const float max_body_h = std::max(160.0f, display.y - 2.0f * 16.0f - chrome_h);
+    const float body_h     = std::min(body_content_h_, max_body_h);
+    const bool  scrolls    = body_content_h_ > max_body_h + 0.5f;
+    if (first_frame_ || scrolls != body_scrolled_)
     {
-        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        // Centred when it opens and again when its height class changes.
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowFocus();
-        first_frame_ = false;
+        if (first_frame_)
+            ImGui::SetNextWindowFocus();
+        first_frame_   = false;
+        body_scrolled_ = scrolls;
     }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
@@ -378,6 +387,12 @@ void ExportOptionsDialog::draw(Figure* figure)
     {
         const ExportDialogSettings before = settings_;
 
+        const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+        ImGui::BeginChild("##export_body",
+                          ImVec2(OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH + scrollbar_w, body_h),
+                          ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoBackground
+                              | (scrolls ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar));
         ImGui::BeginGroup();
         // Fixed width, height follows the rows (pixel and inch modes differ).
         ImGui::BeginChild("##export_opts",
@@ -390,6 +405,8 @@ void ExportOptionsDialog::draw(Figure* figure)
 
         ImGui::SameLine(0.0f, 16.0f);
         draw_preview(*figure);
+        body_content_h_ = ImGui::GetCursorPosY();
+        ImGui::EndChild();
 
         if (!(settings_ == before))
         {
@@ -468,6 +485,7 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
             s.style = cur <= 0 ? std::string() : names[static_cast<size_t>(cur - 1)];
     }
 
+    const bool raster = s.format == ExportFormat::Png;
     ui::widgets::small_spacing();
     int unit = static_cast<int>(s.unit);
     if (ui::widgets::combo_field("Size in", unit, UNIT_LABELS, 2))
@@ -494,18 +512,25 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     {
         ui::widgets::drag_field("Width", s.width_in, 0.05f, 0.5f, 100.0f, "%.2f in");
         ui::widgets::drag_field("Height", s.height_in, 0.05f, 0.5f, 100.0f, "%.2f in");
+        // DPI only sets the pixel count of a PNG; a vector page has none.
+        ImGui::BeginDisabled(!raster);
         ui::widgets::drag_field("DPI", s.dpi, 1.0f, 36.0f, 1200.0f, "%.0f");
+        ImGui::EndDisabled();
     }
 
-    const bool raster = s.format == ExportFormat::Png;
-    ImGui::BeginDisabled(!raster);
-    int scale_idx = 0;
-    for (int i = 0; i < 4; ++i)
-        if (std::abs(s.scale - SCALES[i]) < 1e-3f)
-            scale_idx = i;
-    if (ui::widgets::combo_field("Scale", scale_idx, SCALE_LABELS, 4))
-        s.scale = SCALES[std::clamp(scale_idx, 0, 3)];
-    ImGui::EndDisabled();
+    // Scale multiplies a pixel size (HiDPI).  In inches the DPI is the one
+    // resolution control, so Scale is not shown (and not applied).
+    if (s.unit == ExportSizeUnit::Pixels)
+    {
+        ImGui::BeginDisabled(!raster);
+        int scale_idx = 0;
+        for (int i = 0; i < 4; ++i)
+            if (std::abs(s.scale - SCALES[i]) < 1e-3f)
+                scale_idx = i;
+        if (ui::widgets::combo_field("Scale", scale_idx, SCALE_LABELS, 4))
+            s.scale = SCALES[std::clamp(scale_idx, 0, 3)];
+        ImGui::EndDisabled();
+    }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
 
@@ -515,7 +540,9 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     ui::widgets::small_spacing();
     const auto  r = ui::settings::resolve_export_size(s, figure.width(), figure.height());
     std::string summary;
-    if (raster)
+    if (raster && s.unit == ExportSizeUnit::Inches)
+        summary = std::format("{} x {} px at {:.0f} dpi", r.pixel_width, r.pixel_height, r.dpi);
+    else if (raster)
         summary = std::format("{} x {} px", r.pixel_width, r.pixel_height);
     else
         summary = std::format("{:.2f} x {:.2f} in page ({} x {} px)",

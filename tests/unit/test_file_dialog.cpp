@@ -26,9 +26,9 @@ class FileDialogTest : public ::testing::Test
     void SetUp() override
     {
         dir_ = fs::temp_directory_path()
-               / ("spectra_file_dialog_" + std::to_string(::testing::UnitTest::GetInstance()
-                                                              ->random_seed())
-                  + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+               / ("spectra_file_dialog_"
+                  + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "_"
+                  + ::testing::UnitTest::GetInstance()->current_test_info()->name());
         fs::remove_all(dir_);
         fs::create_directories(dir_ / "data");
         std::ofstream(dir_ / "data" / "sensors.csv") << "t,v\n0,1\n";

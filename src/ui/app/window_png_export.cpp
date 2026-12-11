@@ -274,6 +274,7 @@ bool export_figure_png_offscreen(const Figure&      fig,
     job.size.layout_height = std::max(1u, fig.height());
     job.size.pixel_width   = width > 0 ? width : job.size.layout_width;
     job.size.pixel_height  = height > 0 ? height : job.size.layout_height;
+    job.size.dpi           = fig.export_req_.png_dpi;   // 0: no pHYs chunk
     if (theme_mgr)
     {
         job.app_theme   = theme_mgr->current_theme_name();

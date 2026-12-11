@@ -1,5 +1,6 @@
 #include <spectra/export.hpp>
 
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <vector>
@@ -47,16 +48,16 @@ bool ImageExporter::write_png(const std::string& path,
         if (png.size() < 33)
             return false;
         const auto ppm = static_cast<uint32_t>(std::lround(static_cast<double>(dpi) / 0.0254));
-        uint8_t    chunk[21] = {0, 0, 0, 9, 'p', 'H', 'Y', 's'};
-        auto       put_be32  = [](uint8_t* at, uint32_t v)
+        std::array<uint8_t, 21> chunk{0, 0, 0, 9, 'p', 'H', 'Y', 's'};
+        auto                    put_be32 = [](uint8_t* at, uint32_t v)
         {
             at[0] = static_cast<uint8_t>(v >> 24);
             at[1] = static_cast<uint8_t>(v >> 16);
             at[2] = static_cast<uint8_t>(v >> 8);
             at[3] = static_cast<uint8_t>(v);
         };
-        put_be32(chunk + 8, ppm);
-        put_be32(chunk + 12, ppm);
+        put_be32(&chunk[8], ppm);
+        put_be32(&chunk[12], ppm);
         chunk[16]    = 1;   // unit: metre
         uint32_t crc = 0xFFFFFFFFu;
         for (size_t i = 4; i < 17; ++i)
@@ -65,8 +66,8 @@ bool ImageExporter::write_png(const std::string& path,
             for (int bit = 0; bit < 8; ++bit)
                 crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
         }
-        put_be32(chunk + 17, ~crc);
-        png.insert(png.begin() + 33, chunk, chunk + sizeof(chunk));
+        put_be32(&chunk[17], ~crc);
+        png.insert(png.begin() + 33, chunk.begin(), chunk.end());
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(png.data()),
                   static_cast<std::streamsize>(png.size()));

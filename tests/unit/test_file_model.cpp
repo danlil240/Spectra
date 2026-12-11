@@ -859,6 +859,40 @@ TEST(ExportFigureCsv, WritesLineSeriesAndRefusesEmptyFigures)
     fs::remove_all(dir);
 }
 
+// The ROI tool copies / exports one subplot's rows inside the rectangle's x-range.
+TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    std::vector<float> ya = {10.0f, 11.0f, 12.0f, 13.0f, 14.0f};
+    std::vector<float> yb = {20.0f, 21.0f, 22.0f, 23.0f, 24.0f};
+    fig.subplot(1, 2, 1).line(xs, ya).label("a");
+    fig.subplot(1, 2, 2).line(xs, yb).label("b");
+
+    CsvExportOptions o;
+    o.only_axes   = fig.axes()[1].get();
+    o.x_range_set = true;
+    o.x_min       = 2.5;   // given in either order
+    o.x_max       = 0.5;
+    SeriesTableStats  stats;
+    const std::string csv = figure_series_table(fig, o, ',', &stats);
+    EXPECT_EQ(stats.series, 1u);
+    EXPECT_EQ(stats.rows, 2u);
+    EXPECT_NE(csv.find("1,21"), std::string::npos) << csv;
+    EXPECT_NE(csv.find("2,22"), std::string::npos) << csv;
+    EXPECT_EQ(csv.find("23"), std::string::npos) << csv;
+    EXPECT_EQ(csv.find("11"), std::string::npos) << csv;   // the other subplot
+
+    // Nothing inside the range: refused with the reason.
+    o.x_min = 100.0;
+    o.x_max = 200.0;
+    std::string    error;
+    const fs::path dir = fresh_dir("csv_roi");
+    EXPECT_FALSE(export_figure_csv(fig, (dir / "r.csv").string(), o, nullptr, &error));
+    EXPECT_NE(error.find("selected x-range"), std::string::npos) << error;
+    fs::remove_all(dir);
+}
+
 TEST(WindowTitle, ShowsDocumentAndModifiedMarker)
 {
     EXPECT_EQ(window_title_for_document("Figure 1", "", false), "Figure 1 — Spectra");

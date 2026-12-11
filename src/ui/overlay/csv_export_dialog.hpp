@@ -15,6 +15,7 @@
 namespace spectra
 {
 
+class Axes;
 class Figure;
 class Series;
 
@@ -62,6 +63,11 @@ class CsvExportDialog
                            ui::ToastQueue*                         toasts,
                            const std::function<void(const char*)>& set_clipboard);
 
+    /// ROI tool: copy / export the rows of `axes` with x in [x_min, x_max].
+    /// The export asks for a file and is written on a later draw().
+    void copy_region(const Figure& figure, const Axes* axes, double x_min, double x_max);
+    void export_region(const Axes* axes, double x_min, double x_max);
+
    private:
     void export_to(const Figure& figure, const std::string& path);
 
@@ -73,6 +79,9 @@ class CsvExportDialog
     bool            shared_x_      = true;
     bool            selected_only_ = false;
     std::string     pending_path_;
+    // ROI export waiting for / holding its file name.
+    CsvExportOptions region_options_;
+    std::string      region_path_;
 };
 
 }   // namespace spectra

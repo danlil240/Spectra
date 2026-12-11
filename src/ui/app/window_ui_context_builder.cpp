@@ -304,7 +304,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     if (ui->imgui_ui)
+    {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        ui->data_interaction->set_region_action_callback(
+            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
+            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+    }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 
     ui->box_zoom_overlay.set_input_handler(&ui->input_handler);

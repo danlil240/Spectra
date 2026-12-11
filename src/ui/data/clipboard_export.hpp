@@ -59,6 +59,13 @@ struct CsvExportOptions
     bool shared_x = true;
     // Non-empty: export only these series (the selection).
     std::vector<const Series*> only_series;
+    // Set: only the series of this axes (the ROI tool's subplot).
+    const Axes* only_axes = nullptr;
+    // Only the rows with x in [x_min, x_max] (the ROI); wins over
+    // visible_range_only.
+    bool   x_range_set = false;
+    double x_min       = 0.0;
+    double x_max       = 0.0;
 };
 
 // True when any 2D axes of @p figure shows less than the x extent of its

@@ -1496,6 +1496,19 @@ void ImGuiIntegration::load_logo_textures(VulkanBackend& backend)
                           corner_logo_height_);
 }
 
+void ImGuiIntegration::region_csv_action(bool        export_csv,
+                                         const Axes* axes,
+                                         double      x_min,
+                                         double      x_max)
+{
+    if (!csv_export_dialog_ || !current_figure_ || !axes)
+        return;
+    if (export_csv)
+        csv_export_dialog_->export_region(axes, x_min, x_max);
+    else
+        csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
+}
+
 void ImGuiIntegration::open_csv_export_options()
 {
     if (csv_export_dialog_ && current_figure_)

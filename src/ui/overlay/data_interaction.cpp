@@ -1021,6 +1021,26 @@ void DataInteraction::finish_region_select()
     region_.finish(region_axes_ ? region_axes_ : active_axes_);
 }
 
+void DataInteraction::set_region_action_callback(RegionActionCallback cb)
+{
+    region_action_ = std::move(cb);
+    if (!region_action_)
+    {
+        region_.set_action_callback(nullptr);
+        return;
+    }
+    region_.set_action_callback(
+        [this](RegionSelect::Action action)
+        {
+            const Axes* axes = region_axes_ ? region_axes_ : active_axes_;
+            if (axes && region_action_)
+                region_action_(action == RegionSelect::Action::ExportCsv,
+                               axes,
+                               region_.data_x_min(),
+                               region_.data_x_max());
+        });
+}
+
 void DataInteraction::dismiss_region_select()
 {
     region_.dismiss();

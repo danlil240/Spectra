@@ -345,7 +345,7 @@ std::string figure_series_table(const Figure&           figure,
     std::string                                        x_header;
     for (const auto& ax : figure.axes())
     {
-        if (!ax)
+        if (!ax || (options.only_axes && ax.get() != options.only_axes))
             continue;
         for (const auto& sp : ax->series())
         {
@@ -371,7 +371,16 @@ std::string figure_series_table(const Figure&           figure,
     table.sep      = sep;
     table.shared_x = options.shared_x;
     table.x_header = x_header;
-    if (options.visible_range_only)
+    if (options.x_range_set)
+    {
+        table.x_range = [&options](const Series&, double& lo, double& hi)
+        {
+            lo = std::min(options.x_min, options.x_max);
+            hi = std::max(options.x_min, options.x_max);
+            return true;
+        };
+    }
+    else if (options.visible_range_only)
     {
         table.x_range = [&owners](const Series& s, double& lo, double& hi)
         {
@@ -421,7 +430,8 @@ bool export_figure_csv(const Figure&           figure,
                         ? "This figure has no 2D line or scatter series to export"
                         : "The selection has no 2D line or scatter series to export");
     if (local.rows == 0)
-        return fail("No data points in the visible x-range");
+        return fail(options.x_range_set ? "No data points in the selected x-range"
+                                        : "No data points in the visible x-range");
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f.is_open())
         return fail("Cannot write " + path);

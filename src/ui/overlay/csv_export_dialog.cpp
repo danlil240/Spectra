@@ -51,7 +51,9 @@ bool CsvExportDialog::copy_table(const Figure&                           figure,
     if (stats.rows == 0)
     {
         if (toasts)
-            toasts->warning("Nothing to copy", "No data points in the visible x-range");
+            toasts->warning("Nothing to copy",
+                            options.x_range_set ? "No data points in the selected x-range"
+                                                : "No data points in the visible x-range");
         return false;
     }
     if (tsv.size() > MAX_CLIPBOARD_BYTES)
@@ -68,8 +70,9 @@ bool CsvExportDialog::copy_table(const Figure&                           figure,
         set_clipboard(tsv.c_str());
     if (toasts)
         toasts->success("Copied " + describe_table(stats),
-                        options.visible_range_only ? "Visible x-range, tab-separated"
-                                                   : "All rows, tab-separated");
+                        options.x_range_set          ? "Selected x-range, tab-separated"
+                        : options.visible_range_only ? "Visible x-range, tab-separated"
+                                                     : "All rows, tab-separated");
     return true;
 }
 
@@ -95,8 +98,71 @@ void CsvExportDialog::export_to(const Figure& figure, const std::string& path)
     }
 }
 
+namespace
+{
+CsvExportOptions region_options(const Axes* axes, double x_min, double x_max)
+{
+    CsvExportOptions o;
+    o.only_axes   = axes;
+    o.x_range_set = true;
+    o.x_min       = x_min;
+    o.x_max       = x_max;
+    return o;
+}
+}   // namespace
+
+void CsvExportDialog::copy_region(const Figure& figure,
+                                  const Axes*   axes,
+                                  double        x_min,
+                                  double        x_max)
+{
+    copy_table(figure,
+               region_options(axes, x_min, x_max),
+               toasts_,
+               [](const char* text) { ImGui::SetClipboardText(text); });
+}
+
+void CsvExportDialog::export_region(const Axes* axes, double x_min, double x_max)
+{
+    region_options_  = region_options(axes, x_min, x_max);
+    std::string stem = host_.default_stem ? host_.default_stem() : std::string();
+    if (stem.empty())
+        stem = "spectra_data";
+    ask_save_path_async("Export Selected Range as CSV",
+                        stem + "_roi.csv",
+                        {"*.csv"},
+                        "CSV file",
+                        host_.start_dir ? host_.start_dir() : std::string(),
+                        [this](const std::string& chosen)
+                        {
+                            std::string path = chosen;
+                            if (std::filesystem::path(path).extension().empty())
+                                path += ".csv";
+                            region_path_ = path;
+                        });
+}
+
 void CsvExportDialog::draw(Figure* figure)
 {
+    if (!region_path_.empty())
+    {
+        const std::string path = std::move(region_path_);
+        region_path_.clear();
+        SeriesTableStats stats;
+        std::string      error;
+        if (figure && export_figure_csv(*figure, path, region_options_, &stats, &error))
+        {
+            if (host_.on_exported)
+                host_.on_exported(path);
+            if (toasts_)
+                toasts_->success("Exported " + std::filesystem::path(path).filename().string(),
+                                 describe_table(stats) + " (selected x-range)");
+        }
+        else if (toasts_)
+        {
+            toasts_->error("Could not export CSV", error);
+        }
+    }
     if (!open_)
     {
         pending_path_.clear();

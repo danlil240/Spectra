@@ -97,40 +97,40 @@ std::string capture_view_state(const std::vector<const Figure*>& figures)
         if (!fig)
             continue;
         out += "fig " + std::to_string(view_axes_count(*fig)) + '\n';
-        for_each_view_axes(*fig,
-                           [&out](const AxesBase* base)
-                           {
-                               if (const auto* a3 = dynamic_cast<const Axes3D*>(base))
-                               {
-                                   out += "ax3";
-                                   for (const AxisLimits& l :
-                                        {a3->x_limits(), a3->y_limits(), a3->z_limits()})
-                                   {
-                                       out += ' ';
-                                       put(out, l.min);
-                                       out += ' ';
-                                       put(out, l.max);
-                                   }
-                                   out += '\n';
-                                   out += "cam " + a3->camera().serialize() + '\n';
-                               }
-                               else if (const auto* a2 = dynamic_cast<const Axes*>(base))
-                               {
-                                   out += "ax2";
-                                   for (const AxisLimits& l : {a2->x_limits(), a2->y_limits()})
-                                   {
-                                       out += ' ';
-                                       put(out, l.min);
-                                       out += ' ';
-                                       put(out, l.max);
-                                   }
-                                   out += '\n';
-                               }
-                               else
-                               {
-                                   out += "none\n";
-                               }
-                           });
+        for_each_view_axes(
+            *fig,
+            [&out](const AxesBase* base)
+            {
+                if (const auto* a3 = dynamic_cast<const Axes3D*>(base))
+                {
+                    out += "ax3";
+                    for (const AxisLimits& l : {a3->x_limits(), a3->y_limits(), a3->z_limits()})
+                    {
+                        out += ' ';
+                        put(out, l.min);
+                        out += ' ';
+                        put(out, l.max);
+                    }
+                    out += '\n';
+                    out += "cam " + a3->camera().serialize() + '\n';
+                }
+                else if (const auto* a2 = dynamic_cast<const Axes*>(base))
+                {
+                    out += "ax2";
+                    for (const AxisLimits& l : {a2->x_limits(), a2->y_limits()})
+                    {
+                        out += ' ';
+                        put(out, l.min);
+                        out += ' ';
+                        put(out, l.max);
+                    }
+                    out += '\n';
+                }
+                else
+                {
+                    out += "none\n";
+                }
+            });
     }
     return out;
 }

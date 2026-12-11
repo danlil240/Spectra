@@ -466,6 +466,8 @@ class ImGuiIntegration
     void                 set_csv_export_dialog(CsvExportDialog* d) { csv_export_dialog_ = d; }
     // Opens the CSV export options (File > Export > CSV Data) for the active figure.
     void open_csv_export_options();
+    // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
+    void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
 
     // Tab bar (owned externally by App)
     void    set_tab_bar(TabBar* tb) { tab_bar_ = tb; }

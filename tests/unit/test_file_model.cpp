@@ -630,6 +630,20 @@ TEST(ToastQueue, AutoDismissErrorsPersistAndCap)
     EXPECT_FALSE(q.activate(id));
 }
 
+TEST(ToastQueue, HoverPausesAutoDismiss)
+{
+    ui::ToastQueue q;
+    const uint64_t id = q.info("Hover me");
+    q.set_paused(id, true);
+    q.update(ui::ToastQueue::DEFAULT_LIFETIME * 2.0f);
+    ASSERT_EQ(q.size(), 1u);
+    EXPECT_EQ(q.toasts().front().id, id);
+
+    q.set_paused(id, false);
+    q.update(ui::ToastQueue::DEFAULT_LIFETIME + 0.1f);
+    EXPECT_TRUE(q.empty());
+}
+
 TEST(ToastQueue, NeedsFramesOnlyWhileSomethingMoves)
 {
     ui::ToastQueue q;

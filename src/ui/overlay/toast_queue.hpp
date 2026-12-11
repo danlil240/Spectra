@@ -30,9 +30,10 @@ struct Toast
     uint64_t    id   = 0;
     ToastKind   kind = ToastKind::Info;
     std::string title;
-    std::string detail;            // optional second line (path, reason)
-    float       age      = 0.0f;   // seconds shown
-    float       lifetime = 0.0f;   // seconds; 0 = until dismissed
+    std::string detail;             // optional second line (path, reason)
+    float       age      = 0.0f;    // seconds shown
+    float       lifetime = 0.0f;    // seconds; 0 = until dismissed
+    bool        paused   = false;   // true while hovered so toast doesn't vanish mid-read
     // Optional action button ("Show", "Undo"); runs then dismisses the toast.
     std::string           action_label;
     std::function<void()> action;
@@ -67,6 +68,8 @@ class ToastQueue
 
     // Ages every toast by @p dt seconds and drops expired ones.
     void update(float dt);
+    // Pause/resume auto-dismiss countdown while user hovers toast @p id.
+    void set_paused(uint64_t id, bool paused);
     // Removes toast @p id (click on it).  False if it is gone.
     bool dismiss(uint64_t id);
     // Runs toast @p id's action, then dismisses it.

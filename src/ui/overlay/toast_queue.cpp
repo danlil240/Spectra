@@ -97,12 +97,27 @@ void ToastQueue::update(float dt)
 {
     poll_watches(dt);
     for (auto& t : toasts_)
-        t.age += dt;
+    {
+        if (!t.paused)
+            t.age += dt;
+    }
     toasts_.erase(
         std::remove_if(toasts_.begin(),
                        toasts_.end(),
                        [](const Toast& t) { return t.lifetime > 0.0f && t.age >= t.lifetime; }),
         toasts_.end());
+}
+
+void ToastQueue::set_paused(uint64_t id, bool paused)
+{
+    for (auto& t : toasts_)
+    {
+        if (t.id == id)
+        {
+            t.paused = paused;
+            return;
+        }
+    }
 }
 
 bool ToastQueue::dismiss(uint64_t id)

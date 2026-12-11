@@ -322,7 +322,8 @@ void ExportOptionsDialog::draw(Figure* figure)
         ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_inverse));
         const bool do_it = ImGui::Button("Export...", ImVec2(button_w, 0.0f));
         ImGui::PopStyleColor(3);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && ImGui::IsWindowFocused())
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)
+            && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
             keep_open = false;
         if (do_it)
             do_export(*figure);

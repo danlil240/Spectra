@@ -96,8 +96,9 @@ class WindowManager
     // whose document is modified shows Save / Don't Save / Cancel instead and
     // closes itself once the user picks Save or Don't Save.
     bool confirm_close(WindowContext& wctx);
-    // The same guard; @p again runs once the user picks Save or Don't Save.
-    bool confirm_close(WindowContext& wctx, std::function<void()> again);
+    // The same guard for one close / quit attempt; @p again runs once the
+    // user picks Save or Don't Save.
+    bool confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt);
 
     // Destroy a window immediately.  Waits for GPU idle on that window's
     // resources before cleanup.  Do NOT call while iterating windows().
@@ -430,6 +431,11 @@ class WindowManager
 
     // IDs of windows pending destruction (deferred to avoid mutation during iteration)
     std::vector<uint32_t> pending_close_ids_;
+    // Each close / quit request is its own attempt: Save / Don't Save answers
+    // count for that attempt only (see DocumentSession::confirm_close_window).
+    uint64_t next_close_attempt_ = 1;
+    void     close_step(uint32_t window_id, uint64_t attempt);
+    void     quit_step(uint64_t attempt);
 
     // Tearoff preview window (0 = none active)
     uint32_t preview_window_id_ = 0;

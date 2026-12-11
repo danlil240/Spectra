@@ -370,6 +370,10 @@ class Renderer
                        uint32_t            shape3d_first_shape = 0,
                        uint32_t            shape3d_shape_count = 0);
     void render_selection_highlight(AxesBase& axes, const Rect& viewport);
+    // Accent halo of one selected series.  2D: drawn under the series (a wide
+    // translucent line, dots only for few points); 3D: accent overlay on top.
+    void render_selection_halo(AxesBase& axes, const Series& series);
+    bool is_series_selected(const Series* series) const;
 
     // Build orthographic projection matrix for given axis limits
     void build_ortho_projection(double left, double right, double bottom, double top, float* m);

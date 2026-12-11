@@ -1019,13 +1019,22 @@ void Renderer::render_series(Series&             series,
     }
 }
 
+// Selection highlight.
+//
+// 2D series get a soft accent halo drawn UNDER the series (render_axes calls
+// render_selection_halo() right before the series itself), so the series keeps
+// its own colour, width, dashes and markers while it is selected and a style
+// edit is visible as it is made.  3D series keep the accent overlay on top.
+namespace
+{
+// Per-point dots only when the visible points are few enough to tell apart.
+constexpr uint32_t SELECTION_DOTS_MAX_POINTS = 300;
+constexpr float    SELECTION_HALO_EXTRA_PX   = 6.0f;
+constexpr float    SELECTION_HALO_ALPHA      = 0.35f;
+}   // namespace
+
 void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport*/)
 {
-    if (selected_series_.empty())
-        return;
-
-    const auto& accent = plot_colors().accent;
-
     for (const auto* sel : selected_series_)
     {
         if (!sel)
@@ -1041,21 +1050,37 @@ void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport
                 break;
             }
         }
-        if (!found)
-            continue;
+        if (found)
+            render_selection_halo(axes, *sel);
+    }
+}
 
+bool Renderer::is_series_selected(const Series* series) const
+{
+    return std::find(selected_series_.begin(), selected_series_.end(), series)
+           != selected_series_.end();
+}
+
+void Renderer::render_selection_halo(AxesBase& axes, const Series& series)
+{
+    const auto& accent = plot_colors().accent;
+    const auto* sel    = &series;
+    {
         auto it = series_gpu_data_.find(sel);
         if (it == series_gpu_data_.end() || !it->second.ssbo)
-            continue;
+            return;
 
         auto& gpu = it->second;
 
         SeriesPushConstants pc{};
-        pc.color[0] = accent.r;
-        pc.color[1] = accent.g;
-        pc.color[2] = accent.b;
-        pc.color[3] = 0.85f;
-        pc.opacity  = 1.0f;
+        pc.color[0]     = accent.r;
+        pc.color[1]     = accent.g;
+        pc.color[2]     = accent.b;
+        pc.color[3]     = 0.85f;
+        pc.opacity      = 1.0f;
+        const bool halo = dynamic_cast<Axes*>(&axes) != nullptr;   // 2D: under the series
+        if (halo)
+            pc.color[3] = SELECTION_HALO_ALPHA;
 
         // Camera-relative data_offset for 2D selection highlight
         auto agpu_it = axes_gpu_data_.find(&axes);
@@ -1100,16 +1125,21 @@ void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport
                 const uint32_t first_pt  = range.first_pt;
                 const uint32_t pt_count  = range.pt_count;
 
-                if (seg_count > 0)
+                const float halo_w = line->width() + SELECTION_HALO_EXTRA_PX;
+                // A markers-only series has no line to put a halo under.
+                const bool has_line = line->line_style() != LineStyle::None;
+                if (seg_count > 0 && has_line)
                 {
-                    pc.line_width = 1.5f;
+                    pc.line_width = halo_w;
                     draw_polyline(pc, gpu, first_seg, seg_count);
                 }
-                // Point dots only where the ssbo holds the data points.
-                if (pt_count > 0 && !gpu.line_transformed)
+                // Point dots only where the ssbo holds the data points, and
+                // only while they are few enough to be told apart.
+                if (pt_count > 0 && (pt_count <= SELECTION_DOTS_MAX_POINTS || !has_line)
+                    && !gpu.line_transformed)
                 {
                     backend_.bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = 5.0f;
+                    pc.point_size  = halo_w + 3.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
                     backend_.push_constants(pc);
                     backend_.bind_buffer(gpu.ssbo, 0);
@@ -1125,15 +1155,18 @@ void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport
                 uint32_t seg_count = static_cast<uint32_t>(gpu.uploaded_count) - 1;
                 auto     pt_count  = static_cast<uint32_t>(gpu.uploaded_count);
 
+                float halo_w = 2.0f + SELECTION_HALO_EXTRA_PX;
+                if (auto* chunked_line = dynamic_cast<const LineSeries*>(sel))
+                    halo_w = chunked_line->width() + SELECTION_HALO_EXTRA_PX;
                 if (seg_count > 0)
                 {
-                    pc.line_width = 1.5f;
+                    pc.line_width = halo_w;
                     draw_polyline(pc, gpu, 0, seg_count);
                 }
-                if (pt_count > 0)
+                if (pt_count > 0 && pt_count <= SELECTION_DOTS_MAX_POINTS)
                 {
                     backend_.bind_pipeline(scatter_pipeline_);
-                    pc.point_size  = 5.0f;
+                    pc.point_size  = halo_w + 3.0f;
                     pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
                     backend_.push_constants(pc);
                     backend_.bind_buffer(gpu.ssbo, 0);
@@ -1155,8 +1188,8 @@ void Renderer::render_selection_highlight(AxesBase& axes, const Rect& /*viewport
                 backend_.bind_pipeline(cmap_ssbo ? scatter_colormap_pipeline_ : scatter_pipeline_);
                 if (cmap_ssbo)
                     backend_.bind_texture(lut, 1);
-                pc.point_size  = scatter->size() + 3.0f;
-                pc.marker_type = static_cast<uint32_t>(MarkerStyle::Circle);
+                pc.point_size  = scatter->size() + SELECTION_HALO_EXTRA_PX;
+                pc.marker_type = static_cast<uint32_t>(MarkerStyle::FilledCircle);
                 pc.dash_count  = 0;
                 pc._pad2[0]    = 0.0f;
                 backend_.push_constants(pc);

@@ -1656,11 +1656,13 @@ void Renderer::render_axes(AxesBase&   axes,
                 upload_series_data(*series_ptr, view_cx, view_cy, xscale, yscale);
             }
 
+            // Selection halo under the series, so its own style stays visible.
+            if (!selected_series_.empty() && is_series_selected(series_ptr.get()))
+                render_selection_halo(axes, *series_ptr);
+
             render_series(*series_ptr, viewport, vis_ptr, view_cx, view_cy);
         }
 
-        // Selection highlight on top of all 2D series
-        render_selection_highlight(axes, viewport);
         line_view_ = LineView{};
     }
 

@@ -64,6 +64,27 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
 
 }   // namespace
 
+// A column against itself is not useful: it is plotted against the row number,
+// as is any column when x is the row number or a text column.
+static bool plots_against_row(const CsvData& data, int x_col, size_t y_col)
+{
+    return !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
+           || !data.plottable(static_cast<size_t>(x_col));
+}
+
+std::string csv_column_binding(const CsvData&     data,
+                               const std::string& file_name,
+                               int                x_col,
+                               size_t             y_col)
+{
+    if (!data.plottable(y_col))
+        return {};
+    const bool use_index = plots_against_row(data, x_col, y_col);
+    return csv_binding_uri(file_name,
+                           use_index ? std::string() : data.header(static_cast<size_t>(x_col)),
+                           data.header(y_col));
+}
+
 bool view_differs_from_fit(const Axes& ax)
 {
     AxisLimits fx;
@@ -178,9 +199,7 @@ LineSeries* plot_csv_column(Axes&              ax,
         return fail(data.header(y_col) + " is a text column and cannot be plotted");
 
     const std::vector<float>& y = data.columns[y_col];
-    // A column against itself is not useful: plot it against the row number.
-    const bool use_index = !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
-                           || !data.plottable(static_cast<size_t>(x_col));
+    const bool                use_index = plots_against_row(data, x_col, y_col);
     const size_t       x_idx = use_index ? 0 : static_cast<size_t>(x_col);
     std::vector<float> index;
     if (use_index)
@@ -197,12 +216,13 @@ LineSeries* plot_csv_column(Axes&              ax,
     line.label(data.header(y_col));
     // Absolute value = offset + stored float, for every row of the column.
     line.y_offset(data.offset(y_col));
+    // Saved by File > Save Layout: the file by name, so a teammate's copy
+    // elsewhere still matches.  The Data sidebar finds the column's series by
+    // it too, also for columns plotted against the row number.
+    line.set_data_binding(csv_column_binding(data, file_name, x_col, y_col));
     if (!use_index)
     {
         line.x_offset(data.offset(x_idx));
-        // Saved by File > Save Layout: the file by name, so a teammate's copy
-        // elsewhere still matches.
-        line.set_data_binding(csv_binding_uri(file_name, data.header(x_idx), data.header(y_col)));
         if (first_series)
         {
             if (ax.xlabel().empty())

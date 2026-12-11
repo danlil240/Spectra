@@ -386,6 +386,26 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 },
                 [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
                 { imgui->defer_series_removal(owner, series); });
+            // Fields plotted by the Column Picker are found by their binding
+            // on the active figure, so they are marked and toggled too.
+            ui->data_sidebar.model().set_series_finder(
+                [fm = ui->fig_mgr](const std::string& binding) -> std::pair<AxesBase*, Series*>
+                {
+                    Figure* fig = fm->registry().get(fm->active_index());
+                    if (!fig)
+                        return {nullptr, nullptr};
+                    for (const auto& ax : fig->axes())
+                    {
+                        if (!ax)
+                            continue;
+                        for (const auto& s : ax->series())
+                        {
+                            if (s && s->data_binding() == binding)
+                                return {ax.get(), s.get()};
+                        }
+                    }
+                    return {nullptr, nullptr};
+                });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             auto counts = std::make_shared<series_ops::SeriesCounts>();

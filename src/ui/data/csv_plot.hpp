@@ -63,6 +63,14 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 // axes the widest would flatten the others.
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
 
+// Layout binding of column `y_col` plotted against `x_col` from `file_name`
+// (as plot_csv_column() records it): the x column is "" for the row number.
+// "" for a column that cannot be plotted.
+std::string csv_column_binding(const CsvData&     data,
+                               const std::string& file_name,
+                               int                x_col,
+                               size_t             y_col);
+
 // True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
 // panned or typed limits.  Adding data then keeps that view.
 bool view_differs_from_fit(const Axes& ax);

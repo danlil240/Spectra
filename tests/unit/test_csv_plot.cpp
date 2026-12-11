@@ -16,6 +16,7 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 using namespace spectra;
 
@@ -108,7 +109,11 @@ TEST(CsvPlot, RefusesTextColumnsAndPlotsSelfAgainstRowIndex)
     LineSeries* self = plot_csv_column(ax, *data, "f.csv", 0, 0);
     ASSERT_NE(self, nullptr);
     EXPECT_FLOAT_EQ(self->x_data()[2], 2.0f);
-    EXPECT_TRUE(self->data_binding().empty());
+    // Bound to the column against the row number (x column "").
+    const auto binding = parse_data_binding(self->data_binding());
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_EQ(binding->field, "t");
+    EXPECT_EQ(binding->x_field, "");
 }
 
 TEST(CsvPlot, MissingCellsStayGapsThroughAutofit)

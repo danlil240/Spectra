@@ -381,6 +381,16 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
             line};
 }
 
+std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) const
+{
+    for (const auto& f : files_)
+    {
+        if (f.id == source_key)
+            return csv_column_binding(*f.data, f.name, f.x_col, static_cast<size_t>(field_key));
+    }
+    return {};
+}
+
 bool CsvProvider::close_source(uint64_t source_key)
 {
     const auto before = files_.size();

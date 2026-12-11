@@ -130,8 +130,9 @@ class CsvProvider final : public DataProvider
 
     void       list_sources(std::vector<DataSource>& out) override;
     PlotResult plot_field(uint64_t source_key, uint64_t field_key, const PlotTarget& t) override;
-    bool       supports_close() const override { return true; }
-    bool       close_source(uint64_t source_key) override;
+    std::string field_binding(uint64_t source_key, uint64_t field_key) const override;
+    bool        supports_close() const override { return true; }
+    bool        close_source(uint64_t source_key) override;
 
     std::string open_label() const override { return open_dialog_ ? "Open CSV..." : ""; }
     void        open() override;

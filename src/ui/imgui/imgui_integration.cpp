@@ -2386,6 +2386,24 @@ bool ImGuiIntegration::wants_capture_keyboard() const
     return initialized_ && ImGui::GetIO().WantCaptureKeyboard;
 }
 
+bool ImGuiIntegration::is_tab_interacting() const
+{
+    if (pane_tab_hovered_ || pane_tab_drag_.dragging)
+        return true;
+    if (dock_system_)
+    {
+        if (dock_system_->is_dragging_splitter())
+            return true;
+        if (initialized_ && ImGui::GetCurrentContext())
+        {
+            const ImVec2 mp = ImGui::GetMousePos();
+            if (dock_system_->is_over_splitter(mp.x, mp.y))
+                return true;
+        }
+    }
+    return false;
+}
+
 // ─── Fonts ──────────────────────────────────────────────────────────────────
 
 void ImGuiIntegration::load_fonts()

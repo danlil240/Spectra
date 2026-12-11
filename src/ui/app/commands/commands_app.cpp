@@ -206,7 +206,16 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             uint32_t    w         = dup_fig ? dup_fig->width() : 800;
                             uint32_t    h         = dup_fig ? dup_fig->height() : 600;
                             std::string win_title = fig_mgr.get_title(dup_id);
-                            window_mgr->create_window_with_ui(w, h, win_title, dup_id);
+                            // Remove the duplicate from the source FigureManager before handing
+                            // it to the new window so the two windows never co-own one figure.
+                            FigureState state = fig_mgr.remove_figure(dup_id);
+                            auto*       new_wctx =
+                                window_mgr->create_window_with_ui(w, h, win_title, dup_id);
+                            if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)
+                            {
+                                auto* new_fm          = new_wctx->ui_ctx->fig_mgr;
+                                new_fm->state(dup_id) = std::move(state);
+                            }
                         }});
 
         cmds.push_back(
@@ -238,7 +247,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                  WindowContext* target = nullptr;
                  for (auto* wctx : window_mgr->windows())
                  {
-                     if (wctx != src_wctx && wctx->ui_ctx)
+                     if (wctx != src_wctx && !wctx->is_preview && !wctx->is_panel && wctx->ui_ctx
+                         && wctx->ui_ctx->fig_mgr)
                      {
                          target = wctx;
                          break;

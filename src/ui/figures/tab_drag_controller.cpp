@@ -251,9 +251,11 @@ void TabDragController::update(float mouse_x,
                 }
             }
 
-            // Create preview window once drag exceeds tearoff threshold
-            constexpr float TEAROFF_THRESHOLD = 25.0f;
-            if (!preview_created_ && std::abs(dy) > TEAROFF_THRESHOLD && window_manager_)
+            // Only create an OS tear-off preview window once the cursor actually
+            // leaves all open figure windows (avoiding premature 25 px flashes and
+            // 200 ms mouse-release suppression during intra-window drag-to-split).
+            if (!preview_created_ && window_manager_
+                && is_outside_all_windows(screen_mouse_x, screen_mouse_y))
             {
                 constexpr uint32_t PREVIEW_W = 280;
                 constexpr uint32_t PREVIEW_H = 200;
@@ -411,7 +413,7 @@ bool TabDragController::is_outside_all_windows(float /*screen_x*/, float /*scree
 
     for (auto* wctx : window_manager_->windows())
     {
-        if (!wctx || !wctx->glfw_window || wctx->is_preview)
+        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel)
             continue;
 
         double cx = NAN;
@@ -447,7 +449,7 @@ uint32_t TabDragController::find_window_at(float /*screen_x*/, float /*screen_y*
     uint64_t best_z  = 0;
     for (auto* wctx : window_manager_->windows())
     {
-        if (!wctx || !wctx->glfw_window || wctx->is_preview)
+        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel)
             continue;
 
         double cx = NAN;

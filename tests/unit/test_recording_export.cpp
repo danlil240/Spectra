@@ -1,5 +1,6 @@
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 
 #include "io/ffmpeg_command.hpp"
@@ -734,4 +735,53 @@ TEST(RecordingSessionEdgeCases, NonZeroStartTime)
 
     rs.cancel();
     std::filesystem::remove_all("/tmp/spectra_test_offset");
+}
+
+TEST(RecordingSessionGifQA, MultiFrameGlobalPaletteAndLzwHeader)
+{
+    const std::string gif_path = "/tmp/spectra_test_gif_qa.gif";
+    std::filesystem::remove(gif_path);
+
+    RecordingSession rs;
+    RecordingConfig  cfg;
+    cfg.output_path = gif_path;
+    cfg.format      = RecordingFormat::GIF;
+    cfg.width       = 16;
+    cfg.height      = 16;
+    cfg.fps         = 10.0f;
+    cfg.start_time  = 0.0f;
+    cfg.end_time    = 0.3f;   // 3 frames
+    cfg.gif_dither  = true;
+
+    // Frame 0 has red+blue; Frame 1 is solid blue; Frame 2 is solid red.
+    auto render = [](uint32_t frame_idx, float /*t*/, uint8_t* rgba, uint32_t w, uint32_t h) -> bool
+    {
+        for (uint32_t i = 0; i < w * h; ++i)
+        {
+            const bool red  = (frame_idx == 0) ? (i < (w * h) / 2) : (frame_idx == 2);
+            rgba[i * 4 + 0] = red ? 240 : 20;
+            rgba[i * 4 + 1] = 20;
+            rgba[i * 4 + 2] = red ? 20 : 240;
+            rgba[i * 4 + 3] = 255;
+        }
+        return true;
+    };
+
+    ASSERT_TRUE(rs.begin(cfg, render));
+    ASSERT_TRUE(rs.run_all());
+    ASSERT_TRUE(std::filesystem::exists(gif_path));
+
+    // Verify valid GIF89a header & trailer and reasonable compressed size
+    std::vector<uint8_t> bytes;
+    {
+        std::ifstream ifs(gif_path, std::ios::binary);
+        ASSERT_TRUE(ifs.good());
+        bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
+    ASSERT_GT(bytes.size(), 32u);
+    EXPECT_EQ(std::string(bytes.begin(), bytes.begin() + 6), "GIF89a");
+    EXPECT_EQ(bytes.back(), 0x3Bu);
+
+    std::error_code ec;
+    std::filesystem::remove(gif_path, ec);
 }

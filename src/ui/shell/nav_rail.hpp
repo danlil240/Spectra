@@ -28,6 +28,7 @@ struct NavItem
     // active); pinned items sit at the bottom of the rail.
     bool                  tool_mode  = false;
     bool                  pin_bottom = false;
+    bool                  dimmed     = false;
     std::function<bool()> is_active;
     std::function<void()> on_click;
 };

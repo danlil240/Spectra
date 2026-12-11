@@ -264,6 +264,10 @@ class InputHandler
     // Gutter drag in progress (pans only that axis), or AxisGutter::None.
     AxisGutter gutter_drag_axis() const { return gutter_drag_; }
 
+    // UI scale factor synced from ThemeManager so View Cube hit-tests match rendering.
+    void  set_ui_scale(float scale) { ui_scale_ = scale; }
+    float ui_scale() const { return ui_scale_; }
+
     // ─── View history (Back / Forward) ──────────────────────────────────
     // See view_history.hpp.  One history per figure; 2D axes only.
     ViewHistoryStore& view_history_store() { return view_history_; }
@@ -323,7 +327,12 @@ class InputHandler
     void cancel_box_zoom();
 
     // ─── Pan/Zoom helpers (input_pan_zoom.cpp) ──────────────────────────
-    void handle_mouse_button_3d(Axes3D* axes3d, int button, int action, double x, double y);
+    void handle_mouse_button_3d(Axes3D* axes3d,
+                                int     button,
+                                int     action,
+                                int     mods,
+                                double  x,
+                                double  y);
     void handle_mouse_button_middle_pan(int action, double x, double y);
     void handle_mouse_button_rclick_zoom(int action, double x, double y);
     void handle_mouse_button_box_zoom(int action, double x, double y);
@@ -385,11 +394,15 @@ class InputHandler
     Axes*            last_pressed_axes_ = nullptr;
 
     // 3D orbit drag state
-    bool                   is_3d_orbit_drag_   = false;
-    bool                   is_3d_pan_drag_     = false;
-    static constexpr int   MOUSE_BUTTON_MIDDLE = 2;
-    static constexpr float ORBIT_SENSITIVITY   = 0.3f;
-    static constexpr float ZOOM_3D_FACTOR      = 0.1f;
+    bool                   is_3d_orbit_drag_       = false;
+    bool                   is_3d_pan_drag_         = false;
+    int                    pan_3d_button_          = MOUSE_BUTTON_MIDDLE;
+    bool                   view_cube_face_armed_   = false;
+    Camera::ViewPreset     view_cube_press_preset_ = Camera::ViewPreset::Front;
+    float                  ui_scale_               = 1.0f;
+    static constexpr int   MOUSE_BUTTON_MIDDLE     = 2;
+    static constexpr float ORBIT_SENSITIVITY       = 0.3f;
+    static constexpr float ZOOM_3D_FACTOR          = 0.1f;
 
     InteractionMode mode_      = InteractionMode::Idle;
     ToolMode        tool_mode_ = ToolMode::Pan;   // Default tool mode
@@ -489,6 +502,21 @@ class InputHandler
     AxisLimits drag3d_start_zlim_{};
     Camera     drag3d_start_camera_{};
     Axes3D*    drag3d_axes_ = nullptr;
+
+    // 3D wheel zoom undo burst coalescing
+    struct Zoom3DBurst
+    {
+        Axes3D*                               axes = nullptr;
+        AxisLimits                            before_x{};
+        AxisLimits                            before_y{};
+        AxisLimits                            before_z{};
+        AxisLimits                            after_x{};
+        AxisLimits                            after_y{};
+        AxisLimits                            after_z{};
+        std::chrono::steady_clock::time_point last_time{};
+        uint64_t                              undo_revision = 0;
+    };
+    std::shared_ptr<Zoom3DBurst> zoom3d_burst_;
 
     // Modifier key tracking (updated from on_key)
     int mods_ = 0;

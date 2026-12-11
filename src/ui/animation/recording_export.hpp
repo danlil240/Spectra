@@ -229,8 +229,9 @@ class RecordingSession
     // GIF accumulation state
     struct GifState
     {
-        std::vector<std::vector<uint8_t>> frames;           // Indexed frames
-        std::vector<uint8_t>              global_palette;   // RGB palette
+        std::vector<std::vector<uint8_t>> frames;                  // Indexed frames
+        std::vector<uint8_t>              global_palette;          // RGB palette bytes
+        std::vector<Color>                global_palette_colors;   // Cached palette Colors
         bool                              palette_computed = false;
     };
     std::unique_ptr<GifState> gif_state_;

@@ -130,6 +130,15 @@ void AnimationController::cancel_for_axes(Axes* axes)
     }
 }
 
+void AnimationController::cancel_for_camera(const Camera* camera)
+{
+    for (auto& a : camera_anims_)
+    {
+        if (a.camera == camera)
+            a.finished = true;
+    }
+}
+
 void AnimationController::cancel_all()
 {
     for (auto& a : limit_anims_)
@@ -289,6 +298,7 @@ void AnimationController::gc()
 {
     std::erase_if(limit_anims_, [](const LimitAnim& a) { return a.finished; });
     std::erase_if(inertial_anims_, [](const InertialPanAnim& a) { return a.finished; });
+    std::erase_if(camera_anims_, [](const CameraAnim& a) { return a.finished; });
 }
 
 }   // namespace spectra

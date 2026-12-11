@@ -314,9 +314,12 @@ void ModeTransition::interpolate_to_3d(float t)
     interp_camera_.far_clip   = lerp_f(top_down.far_clip, target.far_clip, t);
     interp_camera_.distance   = lerp_f(top_down.distance, target.distance, t);
 
-    // Projection mode: switch to perspective at t=0.5
+    // Projection mode: switch to perspective at t=0.5 with matched target-plane scale
+    // so there is no abrupt zoom jump at the projection boundary.
     interp_camera_.projection_mode =
         (t < 0.5f) ? Camera::ProjectionMode::Orthographic : Camera::ProjectionMode::Perspective;
+    if (interp_camera_.projection_mode == Camera::ProjectionMode::Orthographic)
+        interp_camera_.ortho_size = interp_camera_.perspective_matched_ortho_size();
 
     // Axis limits stay unchanged — we only animate the camera
     interp_xlim_        = state_3d_.xlim;
@@ -342,9 +345,12 @@ void ModeTransition::interpolate_to_2d(float t)
     interp_camera_.far_clip   = lerp_f(start.far_clip, top_down.far_clip, t);
     interp_camera_.distance   = lerp_f(start.distance, top_down.distance, t);
 
-    // Projection mode: switch to orthographic at t=0.5
+    // Projection mode: switch to orthographic at t=0.5 with matched target-plane scale
+    // so there is no abrupt zoom jump at the projection boundary.
     interp_camera_.projection_mode =
         (t < 0.5f) ? Camera::ProjectionMode::Perspective : Camera::ProjectionMode::Orthographic;
+    if (interp_camera_.projection_mode == Camera::ProjectionMode::Orthographic)
+        interp_camera_.ortho_size = interp_camera_.perspective_matched_ortho_size();
 
     // Axis limits stay unchanged — we only animate the camera
     interp_xlim_        = state_3d_.xlim;

@@ -338,6 +338,49 @@ void test_axes3d_world_to_screen_projection()
     std::cout << "✓ test_axes3d_world_to_screen_projection passed\n";
 }
 
+void test_axes3d_reset_camera_and_autofit()
+{
+    Axes3D ax;
+    ax.camera().azimuth         = 123.0f;
+    ax.camera().elevation       = -40.0f;
+    ax.camera().distance        = 3.0f;
+    ax.camera().projection_mode = Camera::ProjectionMode::Orthographic;
+    ax.reset_camera();
+
+    const float expected_dist = Axes3D::box_half_size() * 2.0f * 2.2f;
+    assert(std::abs(ax.camera().distance - expected_dist) < 1e-3f);
+    assert(std::abs(ax.camera().azimuth - 45.0f) < 1e-3f);
+    assert(std::abs(ax.camera().elevation - 30.0f) < 1e-3f);
+    assert(ax.camera().projection_mode == Camera::ProjectionMode::Perspective);
+
+    // Hidden series should be skipped by auto_fit()
+    std::vector<float> vx = {0.0f, 1.0f};
+    std::vector<float> vy = {0.0f, 1.0f};
+    std::vector<float> vz = {0.0f, 1.0f};
+    ax.scatter3d(vx, vy, vz);
+    std::vector<float> hx = {0.0f, 1000.0f};
+    std::vector<float> hy = {0.0f, 1000.0f};
+    std::vector<float> hz = {0.0f, 1000.0f};
+    auto&              hs = ax.scatter3d(hx, hy, hz);
+    hs.visible(false);
+    ax.camera().ortho_size = 999.0f;
+    ax.auto_fit();
+    assert(ax.x_limits().max < 5.0);
+    assert(std::abs(ax.camera().ortho_size - ax.camera().perspective_matched_ortho_size()) < 1e-3f);
+
+    // equal_aspect should not bake widened span into raw limits when zooming/panning
+    ax.xlim(0.0, 10.0);
+    ax.ylim(0.0, 2.0);
+    ax.zlim(0.0, 2.0);
+    ax.equal_aspect(true);
+    ax.zoom_limits(0.5f);
+    ax.equal_aspect(false);
+    // Raw Y span was 2 -> zoomed by 0.5 => ~1.0 (not ~5.0 from equal_aspect!)
+    assert((ax.y_limits().max - ax.y_limits().min) < 2.0);
+
+    std::cout << "✓ test_axes3d_reset_camera_and_autofit passed\n";
+}
+
 int main()
 {
     std::cout << "Running Axes3D unit tests...\n\n";
@@ -359,6 +402,7 @@ int main()
     test_axes3d_bounding_box_vertices();
     test_axes3d_tick_mark_positions();
     test_axes3d_world_to_screen_projection();
+    test_axes3d_reset_camera_and_autofit();
 
     std::cout << "\n✅ All Axes3D tests passed!\n";
     return 0;

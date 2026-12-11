@@ -46,6 +46,9 @@ class AnimationController
     // Cancel all animations targeting a specific Axes.
     void cancel_for_axes(Axes* axes);
 
+    // Cancel all camera animations targeting a specific Camera.
+    void cancel_for_camera(const Camera* camera);
+
     // Cancel every active animation.
     void cancel_all();
 

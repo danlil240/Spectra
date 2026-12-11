@@ -36,16 +36,21 @@ struct RegionStatistics
     double y_mean = 0.0;
     double y_std  = 0.0;
     double y_rms  = 0.0;
+    // X of the lowest / highest point (where the trough / peak is).
+    double x_at_y_min = 0.0;
+    double x_at_y_max = 0.0;
 
     struct PerSeries
     {
         std::string label;
-        size_t      count  = 0;
-        double      y_min  = 0.0;
-        double      y_max  = 0.0;
-        double      y_mean = 0.0;
-        double      y_std  = 0.0;
-        double      y_rms  = 0.0;
+        size_t      count      = 0;
+        double      y_min      = 0.0;
+        double      y_max      = 0.0;
+        double      x_at_y_min = 0.0;
+        double      x_at_y_max = 0.0;
+        double      y_mean     = 0.0;
+        double      y_std      = 0.0;
+        double      y_rms      = 0.0;
     };
     std::vector<PerSeries> per_series;
 };
@@ -63,6 +68,17 @@ struct SelectedPoint
 // spread, plus enough leading digits that a value such as 1e7 + 0.5 or an
 // epoch timestamp is not rounded to "1e+07".
 std::string format_region_value(double value, double spread);
+
+// Text rows of the region stats popup (also what Copy Stats copies): the
+// point count, mean / std / RMS, the min and max with the X where each is,
+// and the X range of the points; one block per series when there are
+// several.  [box_x0, box_x1] x [box_y0, box_y1] is the drawn rectangle,
+// shown when no point is inside.
+std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
+                                           double                  box_x0,
+                                           double                  box_x1,
+                                           double                  box_y0,
+                                           double                  box_y1);
 
 // Top-left corner of the region stats popup (@p w x @p h) for a selection
 // drawn at [rx0, rx1] x [ry0, ry1] (screen pixels): centred below the

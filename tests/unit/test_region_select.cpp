@@ -370,4 +370,62 @@ TEST(RegionPopupPos, BelowAboveOrOverTheSelectionInsideBounds)
     p = spectra::region_popup_pos(1440.0f, 200.0f, 1470.0f, 300.0f, 500.0f, 120.0f, bounds);
     EXPECT_FLOAT_EQ(p.x + 500.0f, bounds.x + bounds.w);
 }
+
+    #include "ui/overlay/axis_mapping.hpp"
+
+// QA S3-02: the ROI stats say where the peak and the trough are (min / max
+// with their X), per series when there are several, not only the range.
+TEST(RegionStatsRows, MinAndMaxWithTheirX)
+{
+    spectra::Figure fig({.width = 800, .height = 600});
+    auto&           ax = fig.subplot(1, 1, 1);
+    // temp: peak 5 at x = 3, trough -2 at x = 7.
+    std::vector<float> x  = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    std::vector<float> y1 = {0, 1, 2, 5, 1, 0, -1, -2, 0, 1};
+    std::vector<float> y2 = {3, 3, 3, 3, 4, 3, 3, 3, 3, 3};   // peak 4 at x = 4
+    ax.line(x, y1).label("temp");
+    ax.xlim(-1.0f, 10.0f);
+    ax.ylim(-3.0f, 6.0f);
+    ax.set_viewport({0.0f, 0.0f, 1100.0f, 900.0f});
+
+    const spectra::AxisMapping m(ax);
+    spectra::RegionSelect      rs;
+    rs.begin(m.to_screen_x(-0.5), m.to_screen_y(5.5), m);
+    rs.update_drag(m.to_screen_x(9.5), m.to_screen_y(-2.5), m);
+    rs.finish(&ax);
+    ASSERT_TRUE(rs.has_selection());
+    const auto& st = rs.statistics();
+    EXPECT_EQ(st.point_count, 10u);
+    EXPECT_DOUBLE_EQ(st.y_max, 5.0);
+    EXPECT_DOUBLE_EQ(st.x_at_y_max, 3.0);
+    EXPECT_DOUBLE_EQ(st.y_min, -2.0);
+    EXPECT_DOUBLE_EQ(st.x_at_y_min, 7.0);
+
+    auto rows = spectra::region_stats_rows(st, -0.5, 9.5, -2.5, 5.5);
+    auto has  = [&](const std::string& needle)
+    {
+        return std::any_of(rows.begin(),
+                           rows.end(),
+                           [&](const std::string& r) { return r.find(needle) != std::string::npos; });
+    };
+    EXPECT_TRUE(has("temp: 10 points")) << rows.front();
+    EXPECT_TRUE(has("Min: -2 at X = 7"));
+    EXPECT_TRUE(has("Max: 5 at X = 3"));
+    EXPECT_TRUE(has("X: [0, 9]"));
+
+    // Two series: one min / max row each.
+    ax.line(x, y2).label("volt");
+    rs.begin(m.to_screen_x(-0.5), m.to_screen_y(5.5), m);
+    rs.update_drag(m.to_screen_x(9.5), m.to_screen_y(-2.5), m);
+    rs.finish(&ax);
+    ASSERT_EQ(rs.statistics().per_series.size(), 2u);
+    EXPECT_DOUBLE_EQ(rs.statistics().per_series[1].x_at_y_max, 4.0);
+    rows = spectra::region_stats_rows(rs.statistics(), -0.5, 9.5, -2.5, 5.5);
+    EXPECT_TRUE(has("Max: 5 at X = 3"));
+    EXPECT_TRUE(has("Max: 4 at X = 4"));
+
+    // Nothing inside: the box bounds, labelled as the box.
+    rows = spectra::region_stats_rows(spectra::RegionStatistics{}, 1.0, 2.0, 3.0, 4.0);
+    EXPECT_TRUE(has("Box X: [1, 2]"));
+}
 #endif

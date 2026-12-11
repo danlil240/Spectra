@@ -70,6 +70,11 @@ bool drag_field(const char* label,
                 const char* fmt   = "%.1f");
 
 // Two-component float drag (e.g. axis limits)
+// Two number boxes (min, max) for an axis range: editable with a single
+// click, full double precision, shortest "%g" style display.  A change is
+// reported only while v0 < v1.  @p active (optional) receives whether either
+// box is being edited.
+bool range_field(const char* label, double& v0, double& v1, bool* active = nullptr);
 bool drag_field2(const char* label,
                  float&      v0,
                  float&      v1,

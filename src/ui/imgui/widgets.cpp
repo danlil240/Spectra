@@ -764,6 +764,50 @@ bool drag_field2(const char* label, float& v0, float& v1, float speed, const cha
     return changed;
 }
 
+// ─── Range Field ────────────────────────────────────────────────────────────
+
+bool range_field(const char* label, double& v0, double& v1, bool* active)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+    field_label(label);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleColor(
+        ImGuiCol_FrameBg,
+        ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
+
+    const float gap        = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float box_w      = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    double      v[2]       = {v0, v1};
+    bool        edited[2]  = {false, false};
+    bool        any_active = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (i == 1)
+            ImGui::SameLine(0.0f, gap);
+        ImGui::SetNextItemWidth(box_w);
+        edited[i] = ImGui::InputDouble(i == 0 ? "##min" : "##max", &v[i], 0.0, 0.0, "%.6g");
+        any_active |= ImGui::IsItemActive();
+        draw_focus_ring_if_needed();
+    }
+
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    if (active)
+        *active = any_active;
+    // Half-typed numbers pass through invalid ranges ("1" on the way to
+    // "100"): only a proper range is reported.
+    if ((edited[0] || edited[1]) && std::isfinite(v[0]) && std::isfinite(v[1]) && v[0] < v[1])
+    {
+        v0 = v[0];
+        v1 = v[1];
+        return true;
+    }
+    return false;
+}
+
 // ─── Checkbox Field ─────────────────────────────────────────────────────────
 
 bool checkbox_field(const char* label, bool& value)

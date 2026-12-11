@@ -1155,10 +1155,12 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
         if (widgets::begin_animated_section("X AXIS"))
         {
             widgets::begin_group("xaxis");
-            auto xlim   = ax.x_limits();
-            auto xmin_f = static_cast<float>(xlim.min);
-            auto xmax_f = static_cast<float>(xlim.max);
-            if (widgets::drag_field2("Range", xmin_f, xmax_f, 0.01f, "%.3f"))
+            auto xlim = ax.x_limits();
+            // Doubles: epoch-second and other large ranges keep their digits.
+            double xmin_f        = xlim.min;
+            double xmax_f        = xlim.max;
+            bool   xrange_active = false;
+            if (widgets::range_field("Range", xmin_f, xmax_f, &xrange_active))
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1177,7 +1179,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                                       old_y,
                                       "inspector-xlim:" + std::to_string(limits_edit_serial_));
             }
-            if (!ImGui::IsItemActive())
+            if (!xrange_active)
                 xlim_edit_active_ = false;
             draw_scale_field(ax, true);
             std::string xlabel = ax.get_xlabel();
@@ -1197,10 +1199,12 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
         if (widgets::begin_animated_section("Y AXIS"))
         {
             widgets::begin_group("yaxis");
-            auto ylim   = ax.y_limits();
-            auto ymin_f = static_cast<float>(ylim.min);
-            auto ymax_f = static_cast<float>(ylim.max);
-            if (widgets::drag_field2("Range", ymin_f, ymax_f, 0.01f, "%.3f"))
+            auto ylim = ax.y_limits();
+            // Doubles: epoch-second and other large ranges keep their digits.
+            double ymin_f        = ylim.min;
+            double ymax_f        = ylim.max;
+            bool   yrange_active = false;
+            if (widgets::range_field("Range", ymin_f, ymax_f, &yrange_active))
             {
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
@@ -1219,7 +1223,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                                       old_y,
                                       "inspector-ylim:" + std::to_string(limits_edit_serial_));
             }
-            if (!ImGui::IsItemActive())
+            if (!yrange_active)
                 ylim_edit_active_ = false;
             draw_scale_field(ax, false);
             std::string ylabel = ax.get_ylabel();

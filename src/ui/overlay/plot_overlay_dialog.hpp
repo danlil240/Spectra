@@ -6,6 +6,11 @@
 
 struct ImFont;
 
+namespace spectra
+{
+class UndoManager;
+}
+
 namespace spectra::ui
 {
 
@@ -20,7 +25,7 @@ class PlotOverlayDialog
         Function,
     };
 
-    void open(Axes* axes, Mode mode);
+    void open(Axes* axes, Mode mode, UndoManager* undo = nullptr);
     void close();
     bool is_open() const { return open_; }
     void draw();
@@ -30,15 +35,16 @@ class PlotOverlayDialog
     void apply();
     void validate_function();
 
-    bool  open_ = false;
-    Mode  mode_ = Mode::HorizontalLine;
-    Axes* axes_ = nullptr;
+    bool         open_     = false;
+    Mode         mode_     = Mode::HorizontalLine;
+    Axes*        axes_     = nullptr;
+    UndoManager* undo_mgr_ = nullptr;
 
-    float value_        = 0.0f;
-    float xmin_         = -1.0f;
-    float xmax_         = 1.0f;
-    int   samples_      = 200;
-    char  formula_[256] = "x^2";
+    double value_        = 0.0;
+    double xmin_         = -1.0;
+    double xmax_         = 1.0;
+    int    samples_      = 200;
+    char   formula_[256] = "x^2";
 
     std::string validation_error_;
     bool        formula_valid_ = false;

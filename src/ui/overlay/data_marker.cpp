@@ -112,6 +112,68 @@ void DataMarkerManager::remove_for_series(const Series* series)
                    markers_.end());
 }
 
+void DataMarkerManager::remove_for_axes(const Axes* axes)
+{
+    if (!axes)
+        return;
+    markers_.erase(std::remove_if(markers_.begin(),
+                                  markers_.end(),
+                                  [axes](const DataMarker& m) { return m.axes == axes; }),
+                   markers_.end());
+}
+
+void DataMarkerManager::remove_for_axes3d(const Axes3D* axes3d)
+{
+    if (!axes3d)
+        return;
+    markers_.erase(std::remove_if(markers_.begin(),
+                                  markers_.end(),
+                                  [axes3d](const DataMarker& m) { return m.axes3d == axes3d; }),
+                   markers_.end());
+}
+
+void DataMarkerManager::refresh_from_series()
+{
+    for (auto& m : markers_)
+    {
+        if (!m.series)
+            continue;
+        m.color        = m.series->color();
+        m.series_label = m.series->label();
+        if (!m.is_3d)
+        {
+            double x = 0.0;
+            double y = 0.0;
+            if (measure::point_at(*m.series, m.point_index, x, y))
+            {
+                m.data_x      = x;
+                m.data_y      = y;
+                m.dy_dx_valid = measure::point_derivative(*m.series, m.point_index, m.dy_dx);
+                if (!m.dy_dx_valid)
+                    m.dy_dx = 0.0f;
+            }
+        }
+        else if (const auto* ls3 = dynamic_cast<const LineSeries3D*>(m.series))
+        {
+            if (m.point_index < ls3->point_count())
+            {
+                m.data_x = ls3->x_data()[m.point_index];
+                m.data_y = ls3->y_data()[m.point_index];
+                m.data_z = ls3->z_data()[m.point_index];
+            }
+        }
+        else if (const auto* ss3 = dynamic_cast<const ScatterSeries3D*>(m.series))
+        {
+            if (m.point_index < ss3->point_count())
+            {
+                m.data_x = ss3->x_data()[m.point_index];
+                m.data_y = ss3->y_data()[m.point_index];
+                m.data_z = ss3->z_data()[m.point_index];
+            }
+        }
+    }
+}
+
 void DataMarkerManager::remove(size_t marker_index)
 {
     if (marker_index < markers_.size())

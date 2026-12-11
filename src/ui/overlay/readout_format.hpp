@@ -16,7 +16,8 @@ namespace spectra::ui
 // "1e+07" for every point; other values use `sig_digits` significant digits.
 inline std::string format_readout_value(double v, int sig_digits)
 {
-    if (std::abs(v) >= 1e6)
+    const double av = std::abs(v);
+    if (av >= 1e6 && av < 1e12)
         return std::format("{:.3f}", v);
     return std::format("{:.{}g}", v, sig_digits);
 }

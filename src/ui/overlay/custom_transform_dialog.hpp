@@ -92,8 +92,10 @@ class CustomTransformDialog
     char        formula_buf_[1024] = {};
     char        name_buf_[256]     = {};
     std::string validation_error_;
-    bool        formula_valid_   = false;
-    bool        formula_changed_ = true;
+    std::string preset_status_;
+    bool        preset_status_is_warn_ = false;
+    bool        formula_valid_         = false;
+    bool        formula_changed_       = true;
 
     // Target configuration
     int  target_axes_   = 0;       // Which axes to apply to (-1 = all)

@@ -74,10 +74,10 @@ void RegionSelect::finish(const Axes* axes)
         return;
     dragging_ = false;
 
-    // Require minimum selection size (in data coords)
-    const double dx = std::abs(data_x1_ - data_x0_);
-    const double dy = std::abs(data_y1_ - data_y0_);
-    if (dx < 1e-10 && dy < 1e-10)
+    // Require minimum selection size in screen pixels (so nano-scale data plots work).
+    const double spx = std::abs(screen_end_x_ - screen_start_x_);
+    const double spy = std::abs(screen_end_y_ - screen_start_y_);
+    if (spx < 4.0 && spy < 4.0)
     {
         dismiss();
         return;
@@ -165,19 +165,24 @@ void RegionSelect::compute_statistics()
     stats_.y_min       = selected_points_[0].data_y;
     stats_.y_max       = selected_points_[0].data_y;
 
-    double sum_y = 0.0;
+    double sum_y    = 0.0;
+    double sum_sq_y = 0.0;
     for (const auto& pt : selected_points_)
     {
+        if (!std::isfinite(pt.data_x) || !std::isfinite(pt.data_y))
+            continue;
         stats_.x_min = std::min(stats_.x_min, pt.data_x);
         stats_.x_max = std::max(stats_.x_max, pt.data_x);
         stats_.y_min = std::min(stats_.y_min, pt.data_y);
         stats_.y_max = std::max(stats_.y_max, pt.data_y);
         sum_y += pt.data_y;
+        sum_sq_y += pt.data_y * pt.data_y;
     }
 
     stats_.y_mean = sum_y / static_cast<double>(stats_.point_count);
+    stats_.y_rms  = std::sqrt(sum_sq_y / static_cast<double>(stats_.point_count));
 
-    // Standard deviation
+    // Standard deviation (sample)
     if (stats_.point_count > 1)
     {
         double sum_sq = 0.0;
@@ -187,6 +192,58 @@ void RegionSelect::compute_statistics()
             sum_sq += diff * diff;
         }
         stats_.y_std = std::sqrt(sum_sq / static_cast<double>(stats_.point_count - 1));
+    }
+
+    // Per-series breakdown so multi-series plots don't silently blend unrelated signals.
+    std::vector<const Series*> order;
+    for (const auto& pt : selected_points_)
+    {
+        if (std::find(order.begin(), order.end(), pt.series) == order.end())
+            order.push_back(pt.series);
+    }
+    stats_.per_series.clear();
+    for (const Series* sp : order)
+    {
+        RegionStatistics::PerSeries ps;
+        ps.label  = (sp && !sp->label().empty()) ? sp->label() : "Series";
+        double sy = 0.0, ssq = 0.0;
+        bool   first = true;
+        for (const auto& pt : selected_points_)
+        {
+            if (pt.series != sp || !std::isfinite(pt.data_y))
+                continue;
+            if (first)
+            {
+                ps.y_min = ps.y_max = pt.data_y;
+                first               = false;
+            }
+            else
+            {
+                ps.y_min = std::min(ps.y_min, pt.data_y);
+                ps.y_max = std::max(ps.y_max, pt.data_y);
+            }
+            sy += pt.data_y;
+            ssq += pt.data_y * pt.data_y;
+            ++ps.count;
+        }
+        if (ps.count > 0)
+        {
+            ps.y_mean = sy / static_cast<double>(ps.count);
+            ps.y_rms  = std::sqrt(ssq / static_cast<double>(ps.count));
+            if (ps.count > 1)
+            {
+                double vsum = 0.0;
+                for (const auto& pt : selected_points_)
+                {
+                    if (pt.series != sp || !std::isfinite(pt.data_y))
+                        continue;
+                    const double d = pt.data_y - ps.y_mean;
+                    vsum += d * d;
+                }
+                ps.y_std = std::sqrt(vsum / static_cast<double>(ps.count - 1));
+            }
+            stats_.per_series.push_back(std::move(ps));
+        }
     }
 }
 
@@ -277,23 +334,8 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
         fg->AddRect(ImVec2(rx0 - 1, ry0 - 1), ImVec2(rx1 + 1, ry1 + 1), glow_col, 0.0f, 0, 2.0f);
     }
 
-    // Corner handles (small squares)
-    float handle_size = 4.0f;
-    ImU32 handle_col  = border_col;
-    auto  draw_handle = [&](float hx, float hy)
-    {
-        fg->AddRectFilled(ImVec2(hx - handle_size, hy - handle_size),
-                          ImVec2(hx + handle_size, hy + handle_size),
-                          handle_col,
-                          1.0f);
-    };
-    draw_handle(rx0, ry0);
-    draw_handle(rx1, ry0);
-    draw_handle(rx0, ry1);
-    draw_handle(rx1, ry1);
-
-    // ─── Floating mini-toolbar (only when selection is finalized) ────────
-    if (has_selection_ && !dragging_ && stats_.point_count > 0)
+    // ─── Floating mini-toolbar (shown even when 0 points so user can dismiss/zoom) ──
+    if (has_selection_ && !dragging_)
     {
         draw_mini_toolbar(rx0, ry0, rx1, ry1, window_width, window_height);
     }
@@ -308,33 +350,68 @@ void RegionSelect::draw_mini_toolbar(float rx0,
 {
     const auto& colors = theme_mgr_->colors();
 
-    // Format statistics
-    const std::string count_buf = std::format("{} points", stats_.point_count);
-    const double      x_spread  = stats_.x_max - stats_.x_min;
-    const double      y_spread  = stats_.y_max - stats_.y_min;
-    const std::string mean_buf  = "Mean: " + format_region_value(stats_.y_mean, y_spread);
-    const std::string std_buf   = std::format("Std: {:.4g}", stats_.y_std);
-    const std::string range_buf = std::format("X: [{}, {}]  Y: [{}, {}]",
-                                              format_region_value(stats_.x_min, x_spread),
-                                              format_region_value(stats_.x_max, x_spread),
-                                              format_region_value(stats_.y_min, y_spread),
-                                              format_region_value(stats_.y_max, y_spread));
+    // Format statistics (handles 0 points gracefully, plus per-series breakdown)
+    const double x_lo     = data_x_min();
+    const double x_hi     = data_x_max();
+    const double y_lo     = data_y_min();
+    const double y_hi     = data_y_max();
+    const double x_spread = stats_.point_count > 0 ? (stats_.x_max - stats_.x_min) : (x_hi - x_lo);
+    const double y_spread = stats_.point_count > 0 ? (stats_.y_max - stats_.y_min) : (y_hi - y_lo);
 
-    ImFont* font      = font_body_ ? font_body_ : ImGui::GetFont();
-    float   font_size = font->LegacySize * 0.85f;
+    std::vector<std::string> rows;
+    if (stats_.point_count == 0)
+    {
+        rows.push_back("0 points in region");
+        rows.push_back(std::format("X: [{}, {}]  Y: [{}, {}]",
+                                   format_region_value(x_lo, x_spread),
+                                   format_region_value(x_hi, x_spread),
+                                   format_region_value(y_lo, y_spread),
+                                   format_region_value(y_hi, y_spread)));
+    }
+    else if (stats_.per_series.size() <= 1)
+    {
+        rows.push_back(std::format("{} points", stats_.point_count));
+        rows.push_back(std::format("Mean: {}   Std: {:.4g}   RMS: {:.4g}",
+                                   format_region_value(stats_.y_mean, y_spread),
+                                   stats_.y_std,
+                                   stats_.y_rms));
+        rows.push_back(std::format("X: [{}, {}]  Y: [{}, {}]",
+                                   format_region_value(stats_.x_min, x_spread),
+                                   format_region_value(stats_.x_max, x_spread),
+                                   format_region_value(stats_.y_min, y_spread),
+                                   format_region_value(stats_.y_max, y_spread)));
+    }
+    else
+    {
+        rows.push_back(
+            std::format("{} points ({} series)", stats_.point_count, stats_.per_series.size()));
+        const size_t max_show = std::min<size_t>(stats_.per_series.size(), 6);
+        for (size_t i = 0; i < max_show; ++i)
+        {
+            const auto& ps = stats_.per_series[i];
+            rows.push_back(std::format("{}: n={}  mean={}  std={:.4g}  rms={:.4g}",
+                                       ps.label,
+                                       ps.count,
+                                       format_region_value(ps.y_mean, ps.y_max - ps.y_min),
+                                       ps.y_std,
+                                       ps.y_rms));
+        }
+        if (stats_.per_series.size() > max_show)
+            rows.push_back(std::format("... +{} more series", stats_.per_series.size() - max_show));
+    }
 
-    ImVec2 count_sz = font->CalcTextSizeA(font_size, 400.0f, 0.0f, count_buf.c_str());
-    ImVec2 mean_sz  = font->CalcTextSizeA(font_size, 400.0f, 0.0f, mean_buf.c_str());
-    ImVec2 std_sz   = font->CalcTextSizeA(font_size, 400.0f, 0.0f, std_buf.c_str());
-    ImVec2 range_sz = font->CalcTextSizeA(font_size, 400.0f, 0.0f, range_buf.c_str());
+    ImFont*     font      = font_body_ ? font_body_ : ImGui::GetFont();
+    const float font_size = font->LegacySize * 0.88f;
+    const float pad       = 10.0f;
+    const float row_h     = std::max(16.0f, ImGui::GetTextLineHeight() + 2.0f);
+    const float btn_row_h = ImGui::GetFrameHeight() + 4.0f;
 
-    constexpr float pad           = 10.0f;
-    constexpr float row_h         = 16.0f;
-    constexpr float dismiss_row_h = 20.0f;
+    float content_w = 210.0f;
+    for (const auto& r : rows)
+        content_w = std::max(content_w, font->CalcTextSizeA(font_size, 520.0f, 0.0f, r.c_str()).x);
 
-    float content_w = std::max({count_sz.x, mean_sz.x, std_sz.x, range_sz.x, 120.0f});
-    float toolbar_w = content_w + pad * 2.0f;
-    float toolbar_h = pad * 2.0f + row_h * 4.0f + dismiss_row_h;
+    const float toolbar_w = content_w + pad * 2.0f;
+    const float toolbar_h = pad * 2.0f + row_h * static_cast<float>(rows.size()) + btn_row_h + 6.0f;
 
     // Position: below the selection rectangle, centered
     float cx = (rx0 + rx1) * 0.5f;
@@ -345,7 +422,7 @@ void RegionSelect::draw_mini_toolbar(float rx0,
     if (tx < 4.0f)
         tx = 4.0f;
     if (tx + toolbar_w > window_width - 4.0f)
-        tx = window_width - toolbar_w - 4.0f;
+        tx = std::max(4.0f, window_width - toolbar_w - 4.0f);
     if (ty + toolbar_h > window_height - 4.0f)
         ty = ry0 - toolbar_h - 8.0f;
     if (ty < 4.0f)
@@ -353,7 +430,7 @@ void RegionSelect::draw_mini_toolbar(float rx0,
 
     // Draw toolbar window
     ImGui::SetNextWindowPos(ImVec2(tx, ty));
-    ImGui::SetNextWindowSize(ImVec2(toolbar_w, toolbar_h));
+    ImGui::SetNextWindowSize(ImVec2(toolbar_w, 0.0f));
 
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, opacity_);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::tokens::RADIUS_MD);
@@ -375,59 +452,48 @@ void RegionSelect::draw_mini_toolbar(float rx0,
 
     if (ImGui::Begin("##region_stats", nullptr, flags))
     {
-        ImU32 text_primary   = ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_primary.r,
-                                                                   colors.text_primary.g,
-                                                                   colors.text_primary.b,
-                                                                   colors.text_primary.a));
-        ImU32 text_secondary = ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_secondary.r,
-                                                                     colors.text_secondary.g,
-                                                                     colors.text_secondary.b,
-                                                                     colors.text_secondary.a));
-        ImU32 accent_col     = ImGui::ColorConvertFloat4ToU32(
-            ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, colors.accent.a));
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const ImVec4 col = (i == 0)
+                                   ? ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f)
+                                   : ImVec4(colors.text_primary.r,
+                                            colors.text_primary.g,
+                                            colors.text_primary.b,
+                                            1.0f);
+            ImGui::TextColored(col, "%s", rows[i].c_str());
+        }
 
-        ImDrawList* dl     = ImGui::GetWindowDrawList();
-        ImVec2      cursor = ImGui::GetCursorScreenPos();
-
-        // Row 1: Point count (accent color, bold)
-        dl->AddText(font, font_size, cursor, accent_col, count_buf.c_str());
-        cursor.y += row_h;
-
-        // Row 2: Mean
-        dl->AddText(font, font_size, cursor, text_primary, mean_buf.c_str());
-        cursor.y += row_h;
-
-        // Row 3: Std
-        dl->AddText(font, font_size, cursor, text_primary, std_buf.c_str());
-        cursor.y += row_h;
-
-        // Row 4: Range
-        dl->AddText(font, font_size, cursor, text_secondary, range_buf.c_str());
-        cursor.y += row_h + 4.0f;
-
-        // Dismiss button
-        ImGui::SetCursorScreenPos(cursor);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                              ImVec4(colors.accent_subtle.r,
-                                     colors.accent_subtle.g,
-                                     colors.accent_subtle.b,
-                                     colors.accent_subtle.a));
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ImVec4(colors.text_secondary.r,
-                                     colors.text_secondary.g,
-                                     colors.text_secondary.b,
-                                     colors.text_secondary.a));
+        ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_SM);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 2));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
 
-        if (ImGui::Button("Dismiss"))
+        if (ImGui::SmallButton("Copy Stats"))
+        {
+            std::string clip;
+            for (const auto& r : rows)
+            {
+                clip += r;
+                clip += '\n';
+            }
+            ImGui::SetClipboardText(clip.c_str());
+        }
+        if (target_axes_ && x_hi > x_lo && y_hi > y_lo)
+        {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Zoom to ROI"))
+            {
+                target_axes_->xlim(x_lo, x_hi);
+                target_axes_->ylim(y_lo, y_hi);
+                dismiss();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Dismiss"))
         {
             dismiss();
         }
 
         ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(3);
     }
     ImGui::End();
 

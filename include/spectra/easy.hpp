@@ -604,6 +604,17 @@ inline ViolinSeries& violin()
     return detail::easy_state().ensure_axes().violin();
 }
 
+/// matplotlib-style names for box_plot() / violin().
+inline BoxPlotSeries& boxplot()
+{
+    return box_plot();
+}
+
+inline ViolinSeries& violinplot()
+{
+    return violin();
+}
+
 /// Histogram from raw data values.
 inline HistogramSeries& histogram(std::span<const float> values, int bins = 30)
 {
@@ -613,6 +624,29 @@ inline HistogramSeries& histogram(std::span<const float> values, int bins = 30)
 inline HistogramSeries& histogram(std::initializer_list<float> values, int bins = 30)
 {
     return histogram(std::span<const float>(values.begin(), values.size()), bins);
+}
+
+/// Histogram of double values (stored as float, like every histogram).
+inline HistogramSeries& histogram(std::span<const double> values, int bins = 30)
+{
+    const std::vector<float> v(values.begin(), values.end());
+    return histogram(std::span<const float>(v), bins);
+}
+
+/// matplotlib-style name for histogram().
+inline HistogramSeries& hist(std::span<const float> values, int bins = 30)
+{
+    return histogram(values, bins);
+}
+
+inline HistogramSeries& hist(std::span<const double> values, int bins = 30)
+{
+    return histogram(values, bins);
+}
+
+inline HistogramSeries& hist(std::initializer_list<float> values, int bins = 30)
+{
+    return histogram(values, bins);
 }
 
 /// Bar chart from positions and heights.
@@ -627,10 +661,24 @@ inline BarSeries& bar(std::initializer_list<float> positions, std::initializer_l
                std::span<const float>(heights.begin(), heights.size()));
 }
 
+/// Bar chart from double positions and heights (stored as float).
+inline BarSeries& bar(std::span<const double> positions, std::span<const double> heights)
+{
+    const std::vector<float> p(positions.begin(), positions.end());
+    const std::vector<float> h(heights.begin(), heights.end());
+    return bar(std::span<const float>(p), std::span<const float>(h));
+}
+
 /// Bar chart of named categories: bar i at x = i, one x tick per category name.
 inline BarSeries& bar(const std::vector<std::string>& categories, std::span<const float> heights)
 {
     return detail::easy_state().ensure_axes().bar(categories, heights);
+}
+
+inline BarSeries& bar(const std::vector<std::string>& categories, std::span<const double> heights)
+{
+    const std::vector<float> h(heights.begin(), heights.end());
+    return bar(categories, std::span<const float>(h));
 }
 
 inline BarSeries& bar(const std::vector<std::string>& categories,

@@ -194,6 +194,15 @@ TEST_F(BagPlayerLogicTest, ConstructionDefaults)
     EXPECT_EQ(player_->timeline_editor(), nullptr);
 }
 
+// A process-wide player (one per ROS core) has no plot manager to hand.
+TEST(BagPlayerCtor, NeedsOnlyTheIntrospector)
+{
+    MessageIntrospector intr;
+    BagPlayer           player(intr);
+    EXPECT_FALSE(player.is_open());
+    EXPECT_TRUE(player.is_stopped());
+}
+
 TEST_F(BagPlayerLogicTest, ConstructionWithConfig)
 {
     BagPlayerConfig cfg;

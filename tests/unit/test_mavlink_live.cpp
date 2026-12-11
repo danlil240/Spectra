@@ -1,0 +1,488 @@
+// Unit tests for live MAVLink in the main app: LiveGapDetector, MavlinkLive
+// (connections and live series) and the Data sidebar's MavlinkProvider.
+//
+// Frames go straight into each connection's bridge (process_datagram) with an
+// injected clock: no socket, no thread, no sleeping.
+
+#include <gtest/gtest.h>
+
+#ifdef SPECTRA_HAS_MAVLINK
+
+    #include <spectra/axes.hpp>
+    #include <spectra/figure.hpp>
+    #include <spectra/series.hpp>
+
+    #include <algorithm>
+    #include <cmath>
+    #include <cstdint>
+    #include <cstring>
+    #include <string>
+    #include <utility>
+    #include <vector>
+
+    #include "io/mavlink/live_gap.hpp"
+    #include "io/mavlink/px4_bridge.hpp"
+    #include "ui/data_sidebar/mavlink_provider.hpp"
+    #include "ui/live/mavlink_live.hpp"
+
+using spectra::Axes;
+using spectra::Figure;
+using spectra::LineSeries;
+using spectra::Series;
+using spectra::px4::LiveGapDetector;
+using spectra::ui::live::MavlinkLive;
+
+namespace
+{
+
+// ─── Frames ──────────────────────────────────────────────────────────────────
+
+uint16_t x25(const uint8_t* d, size_t n, uint8_t extra)
+{
+    uint16_t crc = 0xFFFF;
+    auto     acc = [&](uint8_t b)
+    {
+        uint8_t t = static_cast<uint8_t>(b ^ (crc & 0xFF));
+        t         = static_cast<uint8_t>(t ^ (t << 4));
+        crc       = static_cast<uint16_t>((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4));
+    };
+    for (size_t i = 0; i < n; ++i)
+        acc(d[i]);
+    acc(extra);
+    return crc;
+}
+
+// MAVLink v1 ATTITUDE (id 30, CRC_EXTRA 39) from system 1, component 1.
+std::vector<uint8_t> attitude_frame(uint32_t time_boot_ms, float roll, uint8_t seq)
+{
+    std::vector<uint8_t> f(6 + 28 + 2, 0);
+    f[0] = 0xFE;
+    f[1] = 28;
+    f[2] = seq;
+    f[3] = 1;
+    f[4] = 1;
+    f[5] = 30;
+    std::memcpy(f.data() + 6, &time_boot_ms, sizeof(time_boot_ms));
+    std::memcpy(f.data() + 10, &roll, sizeof(roll));
+    const uint16_t crc = x25(f.data() + 1, 5 + 28, 39);
+    f[6 + 28]          = static_cast<uint8_t>(crc & 0xFF);
+    f[7 + 28]          = static_cast<uint8_t>(crc >> 8);
+    return f;
+}
+
+// A MavlinkLive with one connection that is fed by hand.
+struct Rig
+{
+    MavlinkLive              live;
+    uint32_t                 id     = 0;
+    double                   now    = 0.0;
+    uint32_t                 next   = 0;   // frame index; also the roll value
+    spectra::px4::Px4Bridge* bridge = nullptr;
+
+    Rig()
+    {
+        std::string error;
+        id = live.add("udp://:14540", error);
+        EXPECT_NE(id, 0u) << error;
+        bridge = live.find(id)->bridge.get();
+        bridge->set_clock([this]() { return now; });
+    }
+
+    // `count` frames at 50 Hz on the vehicle clock (started at 100 s).
+    void run(uint32_t count)
+    {
+        for (const uint32_t end = next + count; next < end; ++next)
+        {
+            now        = 0.02 * next;
+            auto frame = attitude_frame(100000 + 20 * next,
+                                        static_cast<float>(next),
+                                        static_cast<uint8_t>(next));
+            bridge->process_datagram(frame.data(), frame.size());
+        }
+    }
+};
+
+// Logical (x, y) of every point of a series.
+std::vector<std::pair<double, double>> points(const Series& s)
+{
+    const auto&                            line = dynamic_cast<const LineSeries&>(s);
+    std::vector<std::pair<double, double>> out;
+    for (size_t i = 0; i < line.point_count(); ++i)
+        out.emplace_back(line.x_offset() + line.x_data()[i], line.y_offset() + line.y_data()[i]);
+    return out;
+}
+
+size_t nan_count(const Series& s)
+{
+    size_t n = 0;
+    for (const auto& [x, y] : points(s))
+        n += std::isnan(y) ? 1 : 0;
+    return n;
+}
+
+}   // namespace
+
+// ─── LiveGapDetector ─────────────────────────────────────────────────────────
+
+TEST(LiveGapDetector, SteadySamplesHaveNoGap)
+{
+    LiveGapDetector g;
+    for (int i = 0; i < 500; ++i)
+        ASSERT_FALSE(g.gap_before(0.02 * i)) << i;
+    EXPECT_NEAR(g.interval(), 0.02, 1e-9);
+}
+
+TEST(LiveGapDetector, AnOutageIsAGapOnceAndTheRateIsKept)
+{
+    LiveGapDetector g;
+    double          t = 0.0;
+    for (int i = 0; i < 100; ++i, t += 0.02)
+        g.gap_before(t);
+    EXPECT_TRUE(g.gap_before(t + 2.0));
+    t += 2.0;
+    for (int i = 1; i < 100; ++i)
+        ASSERT_FALSE(g.gap_before(t + 0.02 * i)) << i;
+    // A second outage is found too.
+    EXPECT_TRUE(g.gap_before(t + 0.02 * 99 + 1.0));
+}
+
+TEST(LiveGapDetector, ShortHiccupsAndSlowMessagesAreNotGaps)
+{
+    LiveGapDetector fast;   // 100 Hz with a 0.1 s hiccup: under kMinGapS
+    double          t = 0.0;
+    for (int i = 0; i < 50; ++i, t += 0.01)
+        fast.gap_before(t);
+    EXPECT_FALSE(fast.gap_before(t + 0.1));
+
+    LiveGapDetector slow;   // 1 Hz with some jitter
+    for (double s : {0.0, 1.0, 2.1, 2.9, 4.0, 5.2, 6.0})
+        EXPECT_FALSE(slow.gap_before(s)) << s;
+}
+
+TEST(LiveGapDetector, TheFirstIntervalOnlyLearns)
+{
+    LiveGapDetector g;
+    EXPECT_FALSE(g.gap_before(10.0));
+    EXPECT_FALSE(g.gap_before(15.0));   // nothing to compare with yet
+    EXPECT_FALSE(g.gap_before(20.0));
+    EXPECT_FALSE(g.gap_before(std::nan("")));
+    g.reset();
+    EXPECT_DOUBLE_EQ(g.interval(), 0.0);
+}
+
+// ─── MavlinkLive: connections ────────────────────────────────────────────────
+
+TEST(MavlinkLive, ABadLinkIsRefused)
+{
+    MavlinkLive live;
+    std::string error;
+    EXPECT_EQ(live.add("carrier-pigeon://coop", error), 0u);
+    EXPECT_FALSE(error.empty());
+    EXPECT_TRUE(live.connections().empty());
+}
+
+TEST(MavlinkLive, LinkStateFollowsTheBridge)
+{
+    Rig         rig;
+    const auto& c = *rig.live.find(rig.id);
+    EXPECT_EQ(c.link, "udp://:14540");
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Stopped);
+    EXPECT_EQ(MavlinkLive::status_text(c), "stopped");
+
+    rig.bridge->begin_listening();
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Waiting);
+    EXPECT_EQ(MavlinkLive::status_text(c), "waiting for data");
+
+    rig.run(50);
+    rig.bridge->tick();
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Receiving);
+    EXPECT_NE(MavlinkLive::status_text(c).find("msg/s"), std::string::npos);
+
+    rig.now += 5.0;
+    rig.bridge->tick();
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::LinkLost);
+    EXPECT_EQ(MavlinkLive::status_text(c).rfind("link lost", 0), 0u) << MavlinkLive::status_text(c);
+
+    rig.live.stop(rig.id);
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Stopped);
+}
+
+TEST(MavlinkLive, ChannelsAndFieldsComeFromTheLatestMessage)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(3);
+    const auto& c = *rig.live.find(rig.id);
+    EXPECT_EQ(MavlinkLive::channels(c), std::vector<std::string>{"ATTITUDE"});
+    const auto fields = MavlinkLive::channel_fields(c, "ATTITUDE");
+    EXPECT_NE(std::find(fields.begin(), fields.end(), "roll"), fields.end());
+    EXPECT_NE(std::find(fields.begin(), fields.end(), "yawspeed"), fields.end());
+    EXPECT_TRUE(MavlinkLive::channel_fields(c, "GPS_RAW_INT").empty());
+}
+
+// ─── MavlinkLive: live series ────────────────────────────────────────────────
+
+TEST(MavlinkLive, APlotStartsWithTheHistoryAndFollowsNewData)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(100);
+
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* s = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    EXPECT_EQ(s->label(), "ATTITUDE.roll");
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    EXPECT_TRUE(ax.is_presented_buffer_following());
+    EXPECT_FLOAT_EQ(ax.presented_buffer_seconds(), 30.0f);
+    EXPECT_EQ(rig.live.feed_count(), 1u);
+
+    auto p = points(*s);
+    ASSERT_EQ(p.size(), 100u);
+    EXPECT_NEAR(p.front().first, 0.0, 1e-6);   // the bridge's session time
+    EXPECT_NEAR(p.back().first, 1.98, 1e-6);
+    EXPECT_DOUBLE_EQ(p.back().second, 99.0);
+
+    EXPECT_EQ(rig.live.update(fig), 0u);   // nothing new
+    rig.run(25);
+    EXPECT_EQ(rig.live.update(fig), 25u);
+    p = points(*s);
+    ASSERT_EQ(p.size(), 125u);
+    EXPECT_DOUBLE_EQ(p.back().second, 124.0);
+    EXPECT_EQ(nan_count(*s), 0u);
+}
+
+TEST(MavlinkLive, ALostLinkBreaksTheLine)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(100);
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* s = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+
+    rig.next += 150;   // 3 s without frames
+    rig.run(50);
+    EXPECT_EQ(rig.live.update(fig), 50u);
+
+    const auto p = points(*s);
+    ASSERT_EQ(p.size(), 151u);
+    ASSERT_EQ(nan_count(*s), 1u);
+    const auto& brk = p[100];
+    EXPECT_TRUE(std::isnan(brk.second));
+    EXPECT_GT(brk.first, p[99].first);
+    EXPECT_LT(brk.first, p[101].first);
+    EXPECT_NEAR(p[101].first - p[99].first, 3.02, 1e-5);
+}
+
+TEST(MavlinkLive, HistoryIsTrimmed)
+{
+    Rig rig;
+    rig.live.set_history_seconds(1.0);
+    rig.bridge->begin_listening();
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    rig.run(1);
+    std::string error;
+    LineSeries* s = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    for (int i = 0; i < 10; ++i)
+    {
+        rig.run(25);
+        rig.live.update(fig);
+    }
+    const auto p = points(*s);
+    ASSERT_FALSE(p.empty());
+    EXPECT_GE(p.front().first, p.back().first - 1.0 - 1e-6);
+    EXPECT_LE(p.size(), 52u);
+    EXPECT_DOUBLE_EQ(p.back().second, 250.0);
+}
+
+TEST(MavlinkLive, PlotRefusesUnknownConnectionsAndFields)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(3);
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    EXPECT_EQ(rig.live.plot(rig.id, "ATTITUDE", "altitude", ax, error), nullptr);
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_EQ(rig.live.plot(rig.id + 7, "ATTITUDE", "roll", ax, error), nullptr);
+    EXPECT_FALSE(error.empty());
+    EXPECT_TRUE(ax.series().empty());
+    EXPECT_EQ(rig.live.feed_count(), 0u);
+}
+
+TEST(MavlinkLive, RemovedSeriesAndConnectionsStopBeingFed)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    ASSERT_NE(rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error), nullptr);
+    ASSERT_NE(rig.live.plot(rig.id, "ATTITUDE", "pitch", ax, error), nullptr);
+    EXPECT_EQ(rig.live.feed_count(), 2u);
+
+    ASSERT_TRUE(ax.remove_series(0));
+    rig.run(10);
+    EXPECT_EQ(rig.live.update(fig), 10u);   // only the pitch line is left
+
+    EXPECT_TRUE(rig.live.remove(rig.id));
+    EXPECT_EQ(rig.live.feed_count(), 0u);
+    EXPECT_TRUE(rig.live.connections().empty());
+    EXPECT_EQ(rig.live.update(fig), 0u);
+    EXPECT_EQ(ax.series().size(), 1u);   // the plotted data stays
+}
+
+TEST(MavlinkLive, TickAsksForADrawOnNewDataAndStateChanges)
+{
+    Rig rig;
+    EXPECT_TRUE(rig.live.tick({}));   // a new connection
+    EXPECT_FALSE(rig.live.tick({}));
+
+    rig.bridge->begin_listening();   // Stopped -> Waiting
+    EXPECT_TRUE(rig.live.tick({}));
+    EXPECT_FALSE(rig.live.tick({}));
+
+    rig.run(10);   // Waiting -> Receiving
+    EXPECT_TRUE(rig.live.tick({}));
+    EXPECT_FALSE(rig.live.tick({}));
+
+    Figure      fig;
+    Axes&       ax = fig.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* s = rig.live.plot(rig.id, "ATTITUDE", "roll", ax, error);
+    ASSERT_NE(s, nullptr) << error;
+    Figure* const shown[] = {&fig};
+    EXPECT_FALSE(rig.live.tick(shown));   // nothing new since plot()
+    rig.run(5);
+    EXPECT_TRUE(rig.live.tick(shown));
+    EXPECT_EQ(s->point_count(), 15u);
+    EXPECT_FALSE(rig.live.tick(shown));
+
+    rig.now += 5.0;   // link lost
+    rig.bridge->tick();
+    EXPECT_TRUE(rig.live.tick(shown));
+    EXPECT_FALSE(rig.live.tick(shown));
+
+    rig.live.remove(rig.id);
+    EXPECT_TRUE(rig.live.tick(shown));
+    EXPECT_FALSE(rig.live.tick(shown));
+}
+
+TEST(MavlinkLive, AHiddenFigureKeepsItsSamplesWithoutAskingForADraw)
+{
+    Rig rig;
+    rig.bridge->begin_listening();
+    rig.run(10);
+    rig.live.tick({});
+
+    Figure      shown_fig;
+    Figure      hidden_fig;
+    Axes&       shown_ax  = shown_fig.subplot(1, 1, 1);
+    Axes&       hidden_ax = hidden_fig.subplot(1, 1, 1);
+    std::string error;
+    LineSeries* on_screen = rig.live.plot(rig.id, "ATTITUDE", "roll", shown_ax, error);
+    ASSERT_NE(on_screen, nullptr) << error;
+    LineSeries* in_tab = rig.live.plot(rig.id, "ATTITUDE", "roll", hidden_ax, error);
+    ASSERT_NE(in_tab, nullptr) << error;
+
+    Figure* const all[]   = {&shown_fig, &hidden_fig};
+    Figure* const shown[] = {&shown_fig};
+    EXPECT_FALSE(rig.live.tick(all, shown));
+
+    // The shown figure was drawn meanwhile; the hidden one is still fed, and
+    // its samples alone do not redraw the window.
+    rig.run(5);
+    EXPECT_EQ(rig.live.update(shown_fig), 5u);
+    EXPECT_FALSE(rig.live.tick(all, shown));
+    EXPECT_EQ(in_tab->point_count(), 15u);
+
+    rig.run(5);
+    EXPECT_TRUE(rig.live.tick(all, shown));
+    EXPECT_EQ(on_screen->point_count(), 20u);
+    EXPECT_EQ(in_tab->point_count(), 20u);
+}
+
+// ─── MavlinkProvider ─────────────────────────────────────────────────────────
+
+namespace ds = spectra::ui::data_sidebar;
+
+TEST(MavlinkProvider, ListsConnectionsByChannelAndPlotsFields)
+{
+    Rig                 rig;
+    ds::MavlinkProvider provider(&rig.live);
+    EXPECT_EQ(provider.id(), "mavlink");
+    EXPECT_FALSE(provider.empty_hint().empty());
+
+    std::vector<ds::DataSource> sources;
+    provider.list_sources(sources);
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].name, "udp://:14540");
+    EXPECT_EQ(sources[0].state, ds::DataSource::State::Stopped);
+    EXPECT_TRUE(sources[0].fields.empty());
+
+    rig.bridge->begin_listening();
+    rig.run(10);
+    sources.clear();
+    provider.list_sources(sources);
+    ASSERT_EQ(sources.size(), 1u);
+    EXPECT_EQ(sources[0].state, ds::DataSource::State::Running);
+    const ds::DataField* roll = nullptr;
+    for (const auto& f : sources[0].fields)
+    {
+        EXPECT_EQ(f.group, "ATTITUDE");
+        if (f.name == "roll")
+            roll = &f;
+    }
+    ASSERT_NE(roll, nullptr);
+    EXPECT_EQ(roll->key, ds::MavlinkProvider::key_for("ATTITUDE", "roll"));
+
+    Figure         fig;
+    ds::PlotTarget target;
+    target.axes  = &fig.subplot(1, 1, 1);
+    const auto r = provider.plot_field(sources[0].key, roll->key, target);
+    EXPECT_TRUE(r.ok) << r.message;
+    ASSERT_EQ(target.axes->series().size(), 1u);
+    EXPECT_EQ(target.axes->series()[0]->label(), "ATTITUDE.roll");
+    EXPECT_FALSE(provider.plot_field(sources[0].key, 12345, target).ok);
+
+    // A lost link shows as a fault with its age.
+    rig.now += 5.0;
+    rig.bridge->tick();
+    sources.clear();
+    provider.list_sources(sources);
+    EXPECT_EQ(sources[0].state, ds::DataSource::State::Faulted);
+    EXPECT_EQ(sources[0].detail.rfind("link lost", 0), 0u);
+
+    EXPECT_TRUE(provider.set_source_running(sources[0].key, false));
+    sources.clear();
+    provider.list_sources(sources);
+    EXPECT_EQ(sources[0].state, ds::DataSource::State::Stopped);
+
+    EXPECT_TRUE(provider.close_source(sources[0].key));
+    sources.clear();
+    provider.list_sources(sources);
+    EXPECT_TRUE(sources.empty());
+    EXPECT_EQ(target.axes->series().size(), 1u);
+}
+
+TEST(MavlinkProvider, OpenShowsThePanel)
+{
+    MavlinkLive         live;
+    ds::MavlinkProvider provider(&live);
+    EXPECT_FALSE(live.is_visible());
+    provider.open();
+    EXPECT_TRUE(live.is_visible());
+    EXPECT_EQ(std::string(live.link_text()), "udp://:14540");
+}
+
+#endif   // SPECTRA_HAS_MAVLINK

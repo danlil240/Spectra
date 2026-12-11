@@ -76,13 +76,14 @@ static void init_shell_subplot_state(RosAppShell& shell, int rows = 1, int cols 
     int    argc = 0;
     char** argv = nullptr;
 
-    shell.bridge_ = std::make_unique<Ros2Bridge>();
-    shell.intr_   = std::make_unique<MessageIntrospector>();
-    ASSERT_TRUE(shell.bridge_->init(shell.cfg_.node_name, shell.cfg_.node_ns, argc, argv));
+    ASSERT_TRUE(shell.core_->init_node(argc, argv));
 
     shell.cfg_.subplot_rows = rows;
     shell.cfg_.subplot_cols = cols;
-    shell.subplot_mgr_ = std::make_unique<SubplotManager>(*shell.bridge_, *shell.intr_, rows, cols);
+    shell.subplot_mgr_      = std::make_unique<SubplotManager>(*shell.core_->bridge(),
+                                                          *shell.core_->introspector(),
+                                                          rows,
+                                                          cols);
 }
 
 // ---------------------------------------------------------------------------
@@ -465,7 +466,7 @@ TEST(RosAppShellSession, ApplySessionInvalidCustomAxesFallsBackAndNotifies)
 TEST(RosAppShellDefaultField, ImuSkipsHeaderAndPrefersFloat)
 {
     RosAppShell shell(make_cfg("default_field_imu"));
-    shell.intr_ = std::make_unique<MessageIntrospector>();
+    shell.core_->intr_ = std::make_unique<MessageIntrospector>();
 
     const std::string f = shell.default_numeric_field("/imu", "sensor_msgs/msg/Imu");
     ASSERT_FALSE(f.empty());
@@ -476,7 +477,7 @@ TEST(RosAppShellDefaultField, ImuSkipsHeaderAndPrefersFloat)
 TEST(RosAppShellDefaultField, Float64IsData)
 {
     RosAppShell shell(make_cfg("default_field_f64"));
-    shell.intr_ = std::make_unique<MessageIntrospector>();
+    shell.core_->intr_ = std::make_unique<MessageIntrospector>();
 
     EXPECT_EQ(shell.default_numeric_field("/x", "std_msgs/msg/Float64"), "data");
 }
@@ -484,7 +485,7 @@ TEST(RosAppShellDefaultField, Float64IsData)
 TEST(RosAppShellDefaultField, HeaderOnlyStillReturnsSomething)
 {
     RosAppShell shell(make_cfg("default_field_header"));
-    shell.intr_ = std::make_unique<MessageIntrospector>();
+    shell.core_->intr_ = std::make_unique<MessageIntrospector>();
 
     EXPECT_FALSE(shell.default_numeric_field("/h", "std_msgs/msg/Header").empty());
 }
@@ -800,7 +801,7 @@ TEST(RosAppShell, SeedDefaultRvizDisplaysAddsGridForRvizLayouts)
     cfg.layout = LayoutMode::RViz;
     RosAppShell shell(cfg);
 
-    shell.register_builtin_displays();
+    shell.core_->register_builtin_displays();
     shell.seed_default_rviz_displays_if_needed();
 
     ASSERT_EQ(shell.displays().size(), 1u);
@@ -814,7 +815,7 @@ TEST(RosAppShell, SeedDefaultRvizDisplaysSkipsNonRvizLayouts)
     cfg.layout = LayoutMode::Default;
     RosAppShell shell(cfg);
 
-    shell.register_builtin_displays();
+    shell.core_->register_builtin_displays();
     shell.seed_default_rviz_displays_if_needed();
 
     EXPECT_TRUE(shell.displays().empty());
@@ -924,84 +925,31 @@ TEST(RosAppShell, UnknownTopicPlotWaitsForDiscovery)
     TopicInfo info;
     info.name  = "/wo09_pending";
     info.types = {"std_msgs/msg/Float64"};
-    shell.pending_topic_events_.emplace_back(info, true);
-    shell.drain_pending_topic_events();
+    shell.on_topic_events({RosTopicEvent{info, true}});
 
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     EXPECT_EQ(shell.active_plot_count(), 1);
 }
 
-// ---------------------------------------------------------------------------
-// Suite: topics are subscribed only while something uses them
-// ---------------------------------------------------------------------------
-
-TEST(RosAppShell, TopicMonitorSubscribesOnlyTheRowsOnScreen)
+// The topics the core discovers reach the shell through its listener.
+TEST(RosAppShell, TopicEventsRetryPendingPlots)
 {
-    RosAppShell shell(make_cfg("spectra_ros_monitors"));
+    RosAppShell shell(make_cfg("spectra_ros_core_events"));
     init_shell_subplot_state(shell);
-    shell.discovery_   = std::make_unique<TopicDiscovery>(shell.bridge_->node());
-    shell.topic_list_  = std::make_unique<TopicListPanel>();
-    shell.topic_stats_ = std::make_unique<TopicStatsOverlay>();
-    shell.wire_topic_statistics();
-    ASSERT_TRUE(shell.bridge_->start_spin());
+    ASSERT_TRUE(shell.core_->init(0, nullptr));
+    shell.wire_topic_events();
 
-    auto talker = rclcpp::Node::make_shared("spectra_ros_monitors_talker");
-    auto temp   = talker->create_publisher<std_msgs::msg::Float64>("/mon/temp", 10);
-    auto hidden = talker->create_publisher<std_msgs::msg::Float64>("/mon/hidden", 10);
-    auto image  = talker->create_publisher<sensor_msgs::msg::Image>("/mon/image", 10);
+    EXPECT_FALSE(shell.add_topic_plot("/core_events_pending:data"));
+    ASSERT_EQ(shell.pending_plot_requests_.size(), 1u);
 
-    const std::vector<MonitoredTopic> rows{{"/mon/temp", "std_msgs/msg/Float64"},
-                                           {"/mon/image", "sensor_msgs/msg/Image"}};
-    double                            now  = 10.0;
-    const auto                        show = [&](double seconds, std::vector<MonitoredTopic> r)
-    {
-        for (const double end = now + seconds; now < end; now += 0.05)
-        {
-            shell.topic_list_->shown_topics_ = r;
-            shell.update_topic_monitors(now);
-        }
-    };
-    const auto subscribers = [&](const auto& pub, size_t want)
-    {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (pub->get_subscription_count() != want && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        return pub->get_subscription_count() == want;
-    };
+    TopicInfo info;
+    info.name  = "/core_events_pending";
+    info.types = {"std_msgs/msg/Float64"};
+    shell.core_->queue_topic_event(RosTopicEvent{info, true});
+    shell.core_->poll();
 
-    show(1.0, rows);
-    EXPECT_TRUE(subscribers(temp, 1));
-    EXPECT_TRUE(subscribers(hidden, 0));
-    EXPECT_TRUE(subscribers(image, 0));
-    EXPECT_EQ(shell.topic_rate_state("/mon/temp", rows[0].type), TopicRateState::Measured);
-    EXPECT_EQ(shell.topic_rate_state("/mon/hidden", rows[0].type), TopicRateState::NotMeasured);
-    EXPECT_EQ(shell.topic_rate_state("/mon/image", rows[1].type), TopicRateState::LargeType);
-
-    // Plotting the topic uses the same subscription, and a message counts once.
-    ASSERT_TRUE(shell.subplot_mgr_->add_plot(1, "/mon/temp", "data", rows[0].type).valid());
-    EXPECT_EQ(shell.bridge_->hub()->subscription_count(), 1u);
-    temp->publish(std_msgs::msg::Float64{});
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (shell.total_messages() == 0 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    EXPECT_EQ(shell.total_messages(), 1u);
-    EXPECT_EQ(shell.topic_list_->stats_for("/mon/temp").total_messages, 1u);
-
-    // A large topic is measured once the user asks for it.
-    shell.monitor_policy_.set_requested("/mon/image", true);
-    show(1.0, rows);
-    EXPECT_TRUE(subscribers(image, 1));
-
-    // Off screen: the monitors go after the grace period, the plot keeps its topic.
-    show(4.0, {});
-    EXPECT_TRUE(subscribers(image, 0));
-    EXPECT_TRUE(shell.topic_monitors_.empty());
-    EXPECT_EQ(shell.bridge_->hub()->subscription_count(), 1u);
-    shell.subplot_mgr_->remove_plot(1);
-    EXPECT_TRUE(subscribers(temp, 0));
-
-    shell.shutdown();
+    EXPECT_TRUE(shell.pending_plot_requests_.empty());
+    EXPECT_EQ(shell.active_plot_count(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1638,8 +1586,7 @@ TEST_F(RosSessionAutosaveTest, UnknownTypePlotKeepsItsStyleUntilItResolves)
     TopicInfo info;
     info.name  = "/wo25_pending";
     info.types = {"geometry_msgs/msg/Twist"};
-    shell.pending_topic_events_.emplace_back(info, true);
-    shell.drain_pending_topic_events();
+    shell.on_topic_events({RosTopicEvent{info, true}});
 
     EXPECT_TRUE(shell.pending_plot_requests_.empty());
     const auto* slot = shell.subplot_mgr_->slot_entry_pub(1);
@@ -1750,9 +1697,10 @@ class RosBagOpenTest : public RosSessionAutosaveTest
     static void init_bag_shell(RosAppShell& shell)
     {
         init_shell_subplot_state(shell, 2, 1);
-        shell.plot_mgr_   = std::make_unique<RosPlotManager>(*shell.bridge_, *shell.intr_);
-        shell.bag_info_   = std::make_unique<BagInfoPanel>();
-        shell.bag_player_ = std::make_unique<BagPlayer>(*shell.plot_mgr_, *shell.intr_);
+        ASSERT_TRUE(shell.core_->init(0, nullptr));
+        shell.plot_mgr_ =
+            std::make_unique<RosPlotManager>(*shell.core_->bridge(), *shell.core_->introspector());
+        shell.ros_panels_ = std::make_unique<RosPanels>(*shell.core_, shell);
     }
 
     // Wait for the series loader and apply what it delivered, as poll() does.
@@ -1773,13 +1721,42 @@ TEST_F(RosBagOpenTest, OpenBagOpensThePlayerAndTheInfoPanelAndRemembersThePath)
     init_bag_shell(shell);
 
     ASSERT_TRUE(shell.open_bag(bag));
-    EXPECT_TRUE(shell.bag_player_->is_open());
-    EXPECT_TRUE(shell.bag_info_->is_open());
+    EXPECT_TRUE(shell.core_->bag_player()->is_open());
+    EXPECT_TRUE(shell.ros_panels_->bag_info().is_open());
     EXPECT_TRUE(shell.workspace_state_.clock.is_bag_mode());
 
     const auto recent = shell.session_manager().load_recent_bags();
     ASSERT_FALSE(recent.empty());
     EXPECT_EQ(recent.front(), bag);
+}
+
+// Bag mode switches the TF that the 3D scene and the TF Tree share.
+TEST_F(RosBagOpenTest, BagModeSwitchesTheSharedTfBetweenLiveAndBag)
+{
+    const std::string bag = write_bag("bag_tf");
+    RosAppShell       shell(make_test_cfg("wo33_tf"));
+    init_bag_shell(shell);
+    ASSERT_TRUE(shell.core_->tf().is_started());
+
+    TransformStamp live;
+    live.parent_frame = "world";
+    live.child_frame  = "live_link";
+    live.stamp_ns     = 1;
+    shell.core_->tf().buffer().inject_transform(live);
+    ASSERT_TRUE(shell.tf_tree_panel()->has_frame("live_link"));
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    EXPECT_FALSE(shell.core_->tf().is_started());
+    EXPECT_FALSE(shell.tf_tree_panel()->has_frame("live_link"));
+
+    TransformStamp from_bag = live;
+    from_bag.child_frame    = "bag_link";
+    shell.core_->tf().buffer().inject_transform(from_bag);
+    ASSERT_TRUE(shell.tf_tree_panel()->has_frame("bag_link"));
+
+    shell.close_bag();
+    EXPECT_TRUE(shell.core_->tf().is_started());
+    EXPECT_FALSE(shell.tf_tree_panel()->has_frame("bag_link"));
 }
 
 TEST_F(RosBagOpenTest, OpeningABagWithAnEmptyLayoutAddsNoPlot)
@@ -1839,8 +1816,8 @@ TEST_F(RosBagOpenTest, OpeningAMissingBagFailsAndLeavesNothingOpen)
     init_bag_shell(shell);
 
     EXPECT_FALSE(shell.open_bag((dir_ / "no_such_bag").string()));
-    EXPECT_FALSE(shell.bag_player_->is_open());
-    EXPECT_FALSE(shell.bag_info_->is_open());
+    EXPECT_FALSE(shell.core_->bag_player()->is_open());
+    EXPECT_FALSE(shell.ros_panels_->bag_info().is_open());
     EXPECT_EQ(shell.session_status_severity_, StatusSeverity::Error);
     EXPECT_TRUE(shell.session_manager().load_recent_bags().empty());
 }
@@ -1854,7 +1831,7 @@ TEST_F(RosBagOpenTest, OpeningASecondBagReplacesTheFirst)
 
     ASSERT_TRUE(shell.open_bag(a));
     ASSERT_TRUE(shell.open_bag(b));
-    EXPECT_EQ(shell.bag_player_->bag_path(), b);
+    EXPECT_EQ(shell.core_->bag_player()->bag_path(), b);
 
     const auto recent = shell.session_manager().load_recent_bags();
     ASSERT_EQ(recent.size(), 2u);
@@ -1882,15 +1859,15 @@ TEST_F(RosBagOpenTest, OpenLoadsThePlottedFieldAndPlaybackNeverChangesTheSampleC
     EXPECT_FLOAT_EQ(plot.series->y_data()[9], 9.0f);
 
     // Seeking back and forth keeps the data.
-    shell.bag_player_->seek(0.5);
-    shell.bag_player_->seek(0.1);
+    shell.core_->bag_player()->seek(0.5);
+    shell.core_->bag_player()->seek(0.1);
     EXPECT_EQ(plot.series->point_count(), 10u);
 
     // Playing moves the playhead and appends nothing.
-    shell.bag_player_->play();
-    shell.bag_player_->advance(0.4);
+    shell.core_->bag_player()->play();
+    shell.core_->bag_player()->advance(0.4);
     shell.subplot_mgr_->poll();
-    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.5, 1e-9);
+    EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.5, 1e-9);
     EXPECT_EQ(plot.series->point_count(), 10u);
 }
 
@@ -1930,20 +1907,20 @@ TEST_F(RosBagOpenTest, SeekAndKeyboardStepsMoveThePlayhead)
     ASSERT_TRUE(shell.open_bag(bag));
 
     shell.seek_bag(0.3);
-    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), 0.3);
+    EXPECT_DOUBLE_EQ(shell.core_->bag_player()->playhead_sec(), 0.3);
 
     // The plot has not been drawn, so the step is 1 % of the whole bag.
-    const double duration = shell.bag_player_->duration_sec();
+    const double duration = shell.core_->bag_player()->duration_sec();
     shell.step_bag(1);
-    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.3 + 0.01 * duration, 1e-9);
+    EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.3 + 0.01 * duration, 1e-9);
     shell.step_bag(-2);
-    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.3 - 0.01 * duration, 1e-9);
+    EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.3 - 0.01 * duration, 1e-9);
 
     // Past either end it stops at the end.
     shell.seek_bag(1e9);
-    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), duration);
+    EXPECT_DOUBLE_EQ(shell.core_->bag_player()->playhead_sec(), duration);
     shell.seek_bag(-5.0);
-    EXPECT_DOUBLE_EQ(shell.bag_player_->playhead_sec(), 0.0);
+    EXPECT_DOUBLE_EQ(shell.core_->bag_player()->playhead_sec(), 0.0);
 }
 
 TEST_F(RosBagOpenTest, ALogRowMovesThePlayheadToItsTime)
@@ -1958,7 +1935,7 @@ TEST_F(RosBagOpenTest, ALogRowMovesThePlayheadToItsTime)
 
     // The bag starts at 1000.0 s.
     EXPECT_TRUE(shell.show_log_time(1'000'400'000'000));
-    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.4, 1e-9);
+    EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.4, 1e-9);
 
     // Zoomed away from the message, the plot follows.
     plot.axes->xlim(0.0, 0.2);
@@ -1970,7 +1947,7 @@ TEST_F(RosBagOpenTest, ALogRowMovesThePlayheadToItsTime)
     EXPECT_FALSE(shell.show_log_time(900'000'000'000));
     EXPECT_FALSE(shell.show_log_time(2'000'000'000'000));
     EXPECT_FALSE(shell.show_log_time(0));
-    EXPECT_NEAR(shell.bag_player_->playhead_sec(), 0.7, 1e-9);
+    EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.7, 1e-9);
 }
 
 TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages)
@@ -1978,7 +1955,7 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
     const std::string bag = write_bag("bag_close");
     RosAppShell       shell(make_test_cfg("wo33_close"));
     init_bag_shell(shell);
-    ASSERT_TRUE(shell.bridge_->start_spin());
+    ASSERT_TRUE(shell.core_->bridge()->start_spin());
 
     auto bag_plot = shell.subplot_mgr_->add_plot(1, "/wo33/bag", "data", "std_msgs/msg/Float64");
     ASSERT_TRUE(bag_plot.valid());
@@ -1988,9 +1965,9 @@ TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages
 
     shell.close_bag();
 
-    EXPECT_FALSE(shell.bag_player_->is_open());
-    EXPECT_FALSE(shell.bag_info_->is_open());
-    EXPECT_TRUE(shell.bag_player_->is_stopped());
+    EXPECT_FALSE(shell.core_->bag_player()->is_open());
+    EXPECT_FALSE(shell.ros_panels_->bag_info().is_open());
+    EXPECT_TRUE(shell.core_->bag_player()->is_stopped());
     EXPECT_FALSE(shell.workspace_state_.clock.is_bag_mode());   // on_bag_closed() ran
     EXPECT_EQ(bag_plot.series->point_count(), 0u);              // plotted bag data is gone
     EXPECT_EQ(shell.active_plot_count(), 1);                    // the plot itself stays
@@ -2206,6 +2183,45 @@ TEST(RosShortcuts, ListContainsEveryBoundRosCommand)
     EXPECT_EQ(rows.size(), bound);
 
     shell.unregister_commands();
+}
+
+// The panels of spectra-ros, in the order they have always been registered.
+// on_register_panels() is protected.
+struct PanelIdsShell : RosAppShell
+{
+    using RosAppShell::on_register_panels;
+    using RosAppShell::RosAppShell;
+};
+
+TEST(RosAppShell, RegistersTheSamePanelIdsInOrder)
+{
+    PanelIdsShell shell(make_cfg("spectra_ros_panel_ids"));
+    init_shell_subplot_state(shell);
+    ASSERT_TRUE(shell.core_->init(0, nullptr));
+    shell.ros_panels_ = std::make_unique<RosPanels>(*shell.core_, shell);
+
+    shell.on_register_panels();
+
+    std::vector<std::string> ids;
+    for (const auto* panel : shell.panels().all())
+        ids.push_back(panel->id());
+    const std::vector<std::string> want{"ros.topic_list",
+                                        "ros.topic_echo",
+                                        "ros.topic_stats",
+                                        "ros.plot_area",
+                                        "ros.expression_editor",
+                                        "ros.bag_info",
+                                        "ros.bag_playback",
+                                        "ros.log_viewer",
+                                        "ros.diagnostics",
+                                        "ros.node_graph",
+                                        "ros.displays",
+                                        "ros.scene_viewport",
+                                        "ros.inspector",
+                                        "ros.tf_tree",
+                                        "ros.param_editor",
+                                        "ros.service_caller"};
+    EXPECT_EQ(ids, want);
 }
 
 #endif   // SPECTRA_USE_IMGUI

@@ -3,7 +3,7 @@
 // Actuator output adapter — converts ULog actuator_outputs messages
 // into actuator frames for visualization (motor/servo outputs).
 
-#include "../ulog_reader.hpp"
+#include "ulog_reader.hpp"
 
 #include <algorithm>
 #include <string>

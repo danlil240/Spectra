@@ -5,6 +5,7 @@
     #include <spectra/figure.hpp>
 
     #include "imgui.h"
+    #include "imgui_internal.h"
     #include "io/export_registry.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/welcome_actions.hpp"
@@ -21,6 +22,7 @@
     #include "ui/overlay/readout_format.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
     #include "ui/topics/topics_panel.hpp"
@@ -30,6 +32,9 @@
     #include <filesystem>
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
+    #ifdef SPECTRA_HAS_MAVLINK
+        #include "ui/live/mavlink_live.hpp"
+    #endif
 
 namespace spectra::ui::shell
 {
@@ -690,7 +695,120 @@ void SpectraAppShell::draw_registered_panels()
 {
     if (!imgui_ || !current_figure_)
         return;
-    panels_.draw_all();
+    for (Panel* panel : panels_.all())
+    {
+        if (!panel->visible())
+            continue;
+        if (!is_core_panel_id(panel->id()))
+            prepare_dock(*panel);
+        panel->draw();
+    }
+}
+
+void SpectraAppShell::draw_extension_panels()
+{
+    if (!imgui_)
+        return;
+    for (Panel* panel : panels_.all())
+    {
+        if (panel->visible() && !is_core_panel_id(panel->id()))
+        {
+            prepare_dock(*panel);
+            panel->draw();
+        }
+    }
+}
+
+bool SpectraAppShell::wants_dock_space() const
+{
+    for (const Panel* panel : panels_.all())
+    {
+        if (panel->visible() && !is_core_panel_id(panel->id())
+            && dock_dir_for(panel->default_slot()) >= 0)
+            return true;
+    }
+    return false;
+}
+
+std::optional<spectra::Rect> SpectraAppShell::submit_dock_space(const spectra::Rect& workspace)
+{
+    #ifdef IMGUI_HAS_DOCK
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+
+    ImGui::SetNextWindowPos(ImVec2(workspace.x, workspace.y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(std::max(160.0f, workspace.w), std::max(120.0f, workspace.h)),
+                             ImGuiCond_Always);
+    const ImGuiWindowFlags host_flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings
+        | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoDocking
+        | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+
+    std::optional<spectra::Rect> central_rect;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    if (ImGui::Begin("##SpectraDockHost", nullptr, host_flags))
+    {
+        main_dockspace_id_ = ImGui::GetID("##SpectraDockSpace");
+        ImGui::DockSpace(
+            main_dockspace_id_,
+            ImVec2(0.0f, 0.0f),
+            ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_NoDockingOverCentralNode);
+        if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
+            central && central->Size.x > 0.0f && central->Size.y > 0.0f)
+            central_rect =
+                spectra::Rect{central->Pos.x, central->Pos.y, central->Size.x, central->Size.y};
+        else
+            central_rect = workspace;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    return central_rect;
+    #else
+    (void)workspace;
+    return std::nullopt;
+    #endif
+}
+
+void SpectraAppShell::prepare_dock(const Panel& panel)
+{
+    #ifdef IMGUI_HAS_DOCK
+    const int dir = dock_dir_for(panel.default_slot());
+    if (dir < 0 || main_dockspace_id_ == 0
+        || !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_DockingEnable))
+        return;
+    // A window ImGui already knows (this run or the saved settings) keeps
+    // where the user put it.
+    const char* title = panel.title().c_str();
+    if (ImGui::FindWindowByName(title) || ImGui::FindWindowSettingsByID(ImHashStr(title)))
+        return;
+    const size_t slot = dir == ImGuiDir_Left ? 0 : dir == ImGuiDir_Right ? 1 : 2;
+    ImGuiID      node = slot_nodes_[slot];
+    if (node == 0 || !ImGui::DockBuilderGetNode(node))
+    {
+        const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(main_dockspace_id_);
+        if (!central)
+            return;
+        ImGuiID rest = 0;
+        node         = ImGui::DockBuilderSplitNode(central->ID,
+                                           static_cast<ImGuiDir>(dir),
+                                           dock_ratio_for(panel.default_slot()),
+                                           nullptr,
+                                           &rest);
+        ImGui::DockBuilderFinish(main_dockspace_id_);
+        slot_nodes_[slot] = node;
+    }
+    // Only the first time the window appears: afterwards the user's own
+    // docking (saved with the other UI settings) wins.
+    ImGui::SetNextWindowDockID(node, ImGuiCond_FirstUseEver);
+    #else
+    (void)panel;
+    #endif
+}
+
+bool SpectraAppShell::is_core_panel_id(std::string_view id)
+{
+    return id.rfind("core.", 0) == 0;
 }
 
 void SpectraAppShell::sync_status_bar_segments()
@@ -720,6 +838,10 @@ void SpectraAppShell::sync_panel_state_from_imgui()
         p->set_visible(imgui_->topics_panel_ && imgui_->topics_panel_->is_visible());
     if (auto* p = panels_.find("core.logs"))
         p->set_visible(imgui_->log_browser_panel_ && imgui_->log_browser_panel_->is_visible());
+    #ifdef SPECTRA_HAS_MAVLINK
+    if (auto* p = panels_.find("core.mavlink"))
+        p->set_visible(imgui_->mavlink_live_ && imgui_->mavlink_live_->is_visible());
+    #endif
 }
 
 void SpectraAppShell::sync_panel_state_to_imgui()
@@ -755,6 +877,13 @@ void SpectraAppShell::sync_panel_state_to_imgui()
         if (imgui_->log_browser_panel_)
             imgui_->log_browser_panel_->set_visible(p->visible());
     }
+    #ifdef SPECTRA_HAS_MAVLINK
+    if (const Panel* p = panels_.find("core.mavlink"))
+    {
+        if (imgui_->mavlink_live_)
+            imgui_->mavlink_live_->set_visible(p->visible());
+    }
+    #endif
 }
 
 std::unique_ptr<CanvasHost> SpectraAppShell::create_canvas_host()
@@ -883,8 +1012,22 @@ void SpectraAppShell::on_register_panels()
         [this](bool* /*p_open*/)
         {
             if (imgui_->log_browser_panel_)
-                imgui_->log_browser_panel_->draw();
+                imgui_->log_browser_panel_->draw(imgui_->current_figure_);
         });
+
+    #ifdef SPECTRA_HAS_MAVLINK
+    add("core.mavlink",
+        "MAVLink",
+        "Panels",
+        Icon::Link,
+        DockSlot::Floating,
+        false,
+        [this](bool* /*p_open*/)
+        {
+            if (imgui_->mavlink_live_)
+                imgui_->mavlink_live_->draw();
+        });
+    #endif
 
     add("core.settings",
         "Settings",
@@ -1289,6 +1432,9 @@ const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels
         {"core.plugins", "Plugins", Icon::Wrench},
         {"core.topics", "Topics", Icon::Broadcast},
         {"core.logs", "Log Browser", Icon::FolderOpen},
+    #ifdef SPECTRA_HAS_MAVLINK
+        {"core.mavlink", "MAVLink", Icon::Link},
+    #endif
         {"core.settings", "Settings", Icon::Settings},
     };
     return panels;

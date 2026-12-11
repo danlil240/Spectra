@@ -81,6 +81,30 @@ DataProvider* DataSidebarModel::add_provider(std::unique_ptr<DataProvider> provi
     return providers_.back().get();
 }
 
+bool DataSidebarModel::remove_provider(DataProvider* provider)
+{
+    const auto it = std::find_if(providers_.begin(),
+                                 providers_.end(),
+                                 [provider](const std::unique_ptr<DataProvider>& p)
+                                 { return p.get() == provider; });
+    if (!provider || it == providers_.end())
+        return false;
+    const auto index = static_cast<size_t>(it - providers_.begin());
+    providers_.erase(it);
+    sources_.erase(sources_.begin() + static_cast<std::ptrdiff_t>(index));
+    rebuild_rows();
+    const bool selection_left =
+        std::any_of(rows_.begin(),
+                    rows_.end(),
+                    [this](const DataRow& r) { return r.id == selected_id_; });
+    if (!selection_left)
+    {
+        selected_ = -1;
+        selected_id_.clear();
+    }
+    return true;
+}
+
 DataProvider* DataSidebarModel::provider(size_t index) const
 {
     return index < providers_.size() ? providers_[index].get() : nullptr;

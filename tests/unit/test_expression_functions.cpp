@@ -1,7 +1,5 @@
 // Unit tests for the stateful and vector functions of ExpressionEngine (norm,
 // roll / pitch / yaw, deriv, integ, lowpass) and for array-index variables.
-//
-// No ROS2 runtime required.  Registered in tests/CMakeLists.txt with gtest_main.
 
 #include <gtest/gtest.h>
 
@@ -13,9 +11,9 @@
 #include <string>
 #include <unordered_map>
 
-#include "expression_engine.hpp"
+#include "math/expression_engine.hpp"
 
-using spectra::adapters::ros2::ExpressionEngine;
+using spectra::ExpressionEngine;
 
 namespace
 {

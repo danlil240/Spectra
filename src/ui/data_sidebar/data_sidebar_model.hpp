@@ -76,6 +76,9 @@ class DataSidebarModel
     // ─── Providers ───────────────────────────────────────────────────────
 
     DataProvider* add_provider(std::unique_ptr<DataProvider> provider);
+    // Removes and destroys @p provider with its rows (and the selection when
+    // it was one of them).  False when it is not one of this model's.
+    bool          remove_provider(DataProvider* provider);
     size_t        provider_count() const { return providers_.size(); }
     DataProvider* provider(size_t index) const;
     DataProvider* find_provider(std::string_view id) const;

@@ -12,13 +12,51 @@
     #include <memory>
 
     #include "math/data_transform.hpp"
-    #include "math/expression_eval.hpp"
+    #include "math/expression_engine.hpp"
+    #include "math/expression_points.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
 
 namespace spectra::ui
 {
+
+namespace
+{
+
+// Every line and scatter series of the figure, in order: the formula's s0, s1, ...
+std::vector<ExpressionSeriesData> formula_series(const Figure* figure)
+{
+    std::vector<ExpressionSeriesData> out;
+    if (!figure)
+        return out;
+    for (auto& ax : figure->axes())
+    {
+        if (!ax)
+            continue;
+        for (auto& sp : ax->series())
+        {
+            if (!sp)
+                continue;
+            ExpressionSeriesData data;
+            if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
+                data = {l->x_data(), l->y_data()};
+            else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
+                data = {s->x_data(), s->y_data()};
+            out.push_back(data);
+        }
+    }
+    return out;
+}
+
+CompileResult compile_formula(ExpressionEngine& engine, const std::string& formula)
+{
+    CompileOptions options;
+    options.plain_names = true;
+    return engine.compile(formula, options);
+}
+
+}   // namespace
 
 void CustomTransformDialog::open(Figure* figure)
 {
@@ -567,9 +605,8 @@ void CustomTransformDialog::draw_preview()
         return;
 
     // Parse the formula
-    ExpressionParser parser;
-    auto             ast = parser.parse(formula_buf_);
-    if (!ast)
+    ExpressionEngine engine;
+    if (!compile_formula(engine, formula_buf_).ok)
         return;
 
     // Find a series to preview
@@ -616,38 +653,9 @@ void CustomTransformDialog::draw_preview()
         return;
     }
 
-    // Build evaluation context
-    ExprContext ctx;
-    ctx.n = std::min(x_data.size(), y_data.size());
-
-    // Add all series as references
-    if (figure_ && !figure_->axes().empty())
-    {
-        for (auto& ax : figure_->axes())
-        {
-            if (!ax)
-                continue;
-            for (auto& sp : ax->series())
-            {
-                if (!sp)
-                    continue;
-                ExprContext::SeriesRef ref;
-                if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-                {
-                    ref.x     = l->x_data();
-                    ref.y     = l->y_data();
-                    ref.label = l->label();
-                }
-                else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
-                {
-                    ref.x     = s->x_data();
-                    ref.y     = s->y_data();
-                    ref.label = s->label();
-                }
-                ctx.series_data.push_back(ref);
-            }
-        }
-    }
+    // Every series of the figure is a variable of the formula (s0_y, ...).
+    const size_t     n = std::min(x_data.size(), y_data.size());
+    ExpressionPoints points(engine, formula_series(figure_));
 
     // Show preview table
     if (ImGui::BeginTable("##preview_table", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg))
@@ -658,15 +666,10 @@ void CustomTransformDialog::draw_preview()
         ImGui::TableSetupColumn("result", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
 
-        size_t preview_n = std::min(ctx.n, size_t{8});
+        size_t preview_n = std::min(n, size_t{8});
         for (size_t i = 0; i < preview_n; ++i)
         {
-            ctx.x = x_data[i];
-            ctx.y = y_data[i];
-            ctx.t = x_data[i];
-            ctx.i = i;
-
-            float result = evaluate(*ast, ctx);
+            const double result = points.evaluate(x_data[i], y_data[i], i, n);
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -695,7 +698,7 @@ void CustomTransformDialog::draw_preview()
                 ImGui::TextColored(
                     ImVec4(colors.success.r, colors.success.g, colors.success.b, 1.0f),
                     "%.4g",
-                    static_cast<double>(result));
+                    result);
             }
         }
         ImGui::EndTable();
@@ -739,28 +742,19 @@ void CustomTransformDialog::draw_action_buttons(float avail)
                           std::vector<float>&    x_out,
                           std::vector<float>&    y_out)
             {
-                ExpressionParser parser;
-                auto             ast = parser.parse(formula_str);
-                if (!ast)
+                ExpressionEngine engine;
+                if (!compile_formula(engine, formula_str).ok)
                     return;
 
                 const size_t n = std::min(x_in.size(), y_in.size());
                 x_out.resize(n);
                 y_out.resize(n);
 
-                ExprContext ctx;
-                ctx.n = n;
-
+                ExpressionPoints points(engine);
                 for (size_t i = 0; i < n; ++i)
                 {
-                    ctx.x = x_in[i];
-                    ctx.y = y_in[i];
-                    ctx.t = x_in[i];
-                    ctx.i = i;
-
-                    float result = evaluate(*ast, ctx);
-                    x_out[i]     = x_in[i];
-                    y_out[i]     = result;
+                    x_out[i] = x_in[i];
+                    y_out[i] = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
                 }
             },
             "Custom: " + formula_str);
@@ -805,11 +799,12 @@ void CustomTransformDialog::validate_formula()
         return;
     }
 
-    auto info = parse_expression(formula_buf_);
-    if (!info.ast)
+    ExpressionEngine    engine;
+    const CompileResult result = compile_formula(engine, formula_buf_);
+    if (!result.ok)
     {
         formula_valid_    = false;
-        validation_error_ = info.error;
+        validation_error_ = result.error;
         return;
     }
 
@@ -912,60 +907,28 @@ bool CustomTransformDialog::apply()
     if (!figure_ || !formula_valid_)
         return false;
 
-    ExpressionParser                parser;
-    std::shared_ptr<const ExprNode> ast(parser.parse(formula_buf_).release());
-    if (!ast)
+    auto engine = std::make_shared<ExpressionEngine>();
+    if (!compile_formula(*engine, formula_buf_).ok)
         return false;
 
     // Every series is a variable of the formula.  The spans stay valid while
     // the outputs are computed: apply_series_transform() computes all of
     // them before it changes any series.
-    std::vector<ExprContext::SeriesRef> all_series_refs;
-    for (auto& ax : figure_->axes())
-    {
-        if (!ax)
-            continue;
-        for (auto& sp : ax->series())
-        {
-            if (!sp)
-                continue;
-            ExprContext::SeriesRef ref;
-            if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-            {
-                ref.x     = l->x_data();
-                ref.y     = l->y_data();
-                ref.label = l->label();
-            }
-            else if (auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-            {
-                ref.x     = sc->x_data();
-                ref.y     = sc->y_data();
-                ref.label = sc->label();
-            }
-            all_series_refs.push_back(ref);
-        }
-    }
-
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;
-    spec.fn = [ast, refs = std::move(all_series_refs), to_x](std::span<const float> x_data,
+    spec.fn = [engine, refs = formula_series(figure_), to_x](std::span<const float> x_data,
                                                              std::span<const float> y_data,
                                                              std::vector<float>&    result_x,
                                                              std::vector<float>&    result_y)
     {
         const size_t n = std::min(x_data.size(), y_data.size());
-        ExprContext  ctx;
-        ctx.n           = n;
-        ctx.series_data = refs;
+        // A new binding per series: deriv / integ / lowpass start over.
+        ExpressionPoints points(*engine, refs);
         result_x.resize(n);
         result_y.resize(n);
         for (size_t i = 0; i < n; ++i)
         {
-            ctx.x              = x_data[i];
-            ctx.y              = y_data[i];
-            ctx.t              = x_data[i];
-            ctx.i              = i;
-            const float result = evaluate(*ast, ctx);
+            const float result = static_cast<float>(points.evaluate(x_data[i], y_data[i], i, n));
             result_x[i]        = to_x ? result : x_data[i];
             result_y[i]        = to_x ? y_data[i] : result;
         }

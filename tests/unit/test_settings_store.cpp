@@ -314,3 +314,29 @@ TEST(PlotDefaults, TickNumberFormatAndDecimalSeparator)
     spectra::ui::settings::apply_tick_label_settings({});
     EXPECT_EQ(spectra::tick_label_style(), spectra::TickLabelStyle{});
 }
+
+TEST(DisabledNativePlugins, RoundTripAndOldFilesHaveNone)
+{
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_disabled_plugins_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    SettingsStore store;
+    store.data_mut().disabled_native_plugins = {"ROS 2", "with \"quote\""};
+    ASSERT_TRUE(store.save(path.string()));
+
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    ASSERT_EQ(loaded.data().disabled_native_plugins.size(), 2u);
+    EXPECT_EQ(loaded.data().disabled_native_plugins[0], "ROS 2");
+    EXPECT_EQ(loaded.data().disabled_native_plugins[1], "with \"quote\"");
+
+    {
+        std::ofstream f(path);
+        f << R"({"version":1,"ui":{"default_theme":"dark"}})";
+    }
+    SettingsStore old;
+    ASSERT_TRUE(old.load(path.string()));
+    EXPECT_TRUE(old.data().disabled_native_plugins.empty());
+    std::filesystem::remove(path);
+}

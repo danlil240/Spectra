@@ -77,6 +77,9 @@ struct SettingsData
     // default changes still reach users who never touched the sliders.
     std::optional<ui::ThemeGlassSettings> glass;
     std::string                           glass_theme;
+    // Native plugins switched off in the Plugins panel (manifest names): not
+    // loaded at start.
+    std::vector<std::string> disabled_native_plugins;
 };
 
 // Longest SettingsData::recent_files list.

@@ -117,6 +117,21 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                                 !ui_ctx.log_browser_panel.is_visible());
                     }});
 
+    #ifdef SPECTRA_HAS_MAVLINK
+    cmds.push_back({"panel.toggle_mavlink",
+                    "Toggle MAVLink Panel",
+                    "",
+                    "Panel",
+                    static_cast<uint16_t>(ui::Icon::Link),
+                    [&, toggle_shell_panel]()
+                    {
+                        if (app_shell)
+                            toggle_shell_panel("core.mavlink", "Show MAVLink", "Hide MAVLink");
+                        else
+                            ui_ctx.mavlink_live.set_visible(!ui_ctx.mavlink_live.is_visible());
+                    }});
+    #endif
+
     cmds.push_back({"panel.open_settings", "Settings", "", "Panel", 0, [&]() {
                         ui_ctx.settings_panel.open();
                     }});

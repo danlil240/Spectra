@@ -594,8 +594,8 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             }
 
             // Runs whether or not this window renders this tick.
-            if (wctx->ui_ctx)
-                WindowRuntime::background_tick(*wctx->ui_ctx);
+            if (wctx->ui_ctx && WindowRuntime::background_tick(*wctx->ui_ctx, win_fs.active_figure))
+                redraw_tracker_.mark_dirty("live data");
 
             if (not should_render_tick)
             {

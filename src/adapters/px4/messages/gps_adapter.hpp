@@ -3,7 +3,7 @@
 // GPS position adapter — converts ULog vehicle_gps_position or
 // vehicle_global_position messages into GPS coordinate frames.
 
-#include "../ulog_reader.hpp"
+#include "ulog_reader.hpp"
 
 #include <cmath>
 #include <optional>

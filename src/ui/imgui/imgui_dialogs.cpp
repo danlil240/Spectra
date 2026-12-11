@@ -892,6 +892,13 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             context_menu_series_ = nullptr;
         if (selection_ctx_.type == ui::SelectionType::Series && !context_menu_series_)
             menu_state.selected_series = selection_ctx_.selected_series.size();
+        // The spectrum opens as a new figure, so only where figures are shown.
+        if (canvas_visible_ && menu_state.selected_series == 1)
+        {
+            const Series* s = selection_ctx_.selected_series.front().series;
+            menu_state.spectrum_views =
+                dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
+        }
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
         if (ax_2d)

@@ -428,6 +428,10 @@ class ParamEditorPanel
     std::thread                set_worker_;
     std::atomic<bool>          stop_worker_{false};
 
+    // The parameter refresh; the destructor stops it and waits.
+    std::thread       refresh_thread_;
+    std::atomic<bool> abort_refresh_{false};
+
     // ImGui transient state (render thread only — no lock needed)
     char node_input_buf_[256]{};    // node name text box
     char search_buf_[128]{};        // search/filter text

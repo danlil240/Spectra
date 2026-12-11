@@ -26,6 +26,8 @@
 #include "message_introspector.hpp"
 #include "expression_series.hpp"
 #include "ros2_bridge.hpp"
+#include "ros_core.hpp"
+#include "ros_panels.hpp"
 #include "ros_plot_manager.hpp"
 #include "ros_export_controller.hpp"
 #include "ros_screenshot_export.hpp"
@@ -155,9 +157,6 @@ struct RosWorkspaceState
     // Index of the subplot slot that should receive new series (-1 = auto).
     int active_subplot_idx = -1;
 
-    // Current TF fixed frame for scene-space displays.
-    std::string fixed_frame;
-
     // Master clock — live wall time or bag playhead (Phase B temporal bus).
     RosTimeClock clock;
 
@@ -223,9 +222,9 @@ std::vector<RosShortcutRow> ros_shortcut_rows(const spectra::CommandRegistry& re
 #endif
 
 #ifdef SPECTRA_USE_IMGUI
-class RosAppShell : public spectra::ui::shell::AppShell
+class RosAppShell : public spectra::ui::shell::AppShell, private RosPanelActions
 #else
-class RosAppShell
+class RosAppShell : private RosPanelActions
 #endif
 {
    public:
@@ -320,30 +319,67 @@ class RosAppShell
     void  set_nav_rail_expanded(bool v);
     void  set_nav_rail_width(float px);
 
-    Ros2Bridge&          bridge() { return *bridge_; }
-    TopicDiscovery&      discovery() { return *discovery_; }
-    MessageIntrospector& introspector() { return *intr_; }
+    // The process-wide ROS state and this window's ROS panels (null before init()).
+    RosCore&   core() { return *core_; }
+    RosPanels* ros_panels() const { return ros_panels_.get(); }
+
+    Ros2Bridge&          bridge() { return *core_->bridge(); }
+    TopicDiscovery&      discovery() { return *core_->discovery(); }
+    MessageIntrospector& introspector() { return *core_->introspector(); }
     RosPlotManager&      plot_manager() { return *plot_mgr_; }
     SubplotManager&      subplot_manager() { return *subplot_mgr_; }
 
     // Automation / QA accessors. These expose non-owning pointers to shell-managed
     // components so external harnesses can verify end-to-end state without duplicating
     // the shell wiring. Callers must handle nullptr before init() / after shutdown().
-    TopicListPanel*      topic_list_panel() const { return topic_list_.get(); }
-    TopicEchoPanel*      topic_echo_panel() const { return topic_echo_.get(); }
-    TopicStatsOverlay*   topic_stats_panel() const { return topic_stats_.get(); }
-    BagInfoPanel*        bag_info_panel() const { return bag_info_.get(); }
-    BagPlayer*           bag_player() const { return bag_player_.get(); }
-    RosLogViewer*        log_viewer() const { return log_viewer_.get(); }
-    DiagnosticsPanel*    diagnostics_panel() const { return diag_panel_.get(); }
-    DisplaysPanel*       displays_panel() const { return displays_panel_.get(); }
-    NodeGraphPanel*      node_graph_panel() const { return node_graph_panel_.get(); }
-    SceneViewport*       scene_viewport() const { return scene_viewport_.get(); }
-    InspectorPanel*      inspector_panel() const { return inspector_panel_.get(); }
-    TfTreePanel*         tf_tree_panel() const { return tf_tree_panel_.get(); }
-    ParamEditorPanel*    param_editor_panel() const { return param_editor_.get(); }
-    ServiceCaller*       service_caller() const { return service_caller_.get(); }
-    ServiceCallerPanel*  service_caller_panel() const { return service_caller_panel_.get(); }
+    TopicListPanel* topic_list_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->topic_list() : nullptr;
+    }
+    TopicEchoPanel* topic_echo_panel() const
+    {
+        return ros_panels_ ? ros_panels_->topic_echo() : nullptr;
+    }
+    TopicStatsOverlay* topic_stats_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->topic_stats() : nullptr;
+    }
+    BagInfoPanel* bag_info_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->bag_info() : nullptr;
+    }
+    BagPlayer*        bag_player() const { return core_->bag_player(); }
+    RosLogViewer*     log_viewer() const { return core_->log_viewer(); }
+    DiagnosticsPanel* diagnostics_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->diagnostics() : nullptr;
+    }
+    DisplaysPanel* displays_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->displays() : nullptr;
+    }
+    NodeGraphPanel* node_graph_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->node_graph() : nullptr;
+    }
+    SceneViewport* scene_viewport() const
+    {
+        return ros_panels_ ? &ros_panels_->scene_viewport() : nullptr;
+    }
+    InspectorPanel* inspector_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->inspector() : nullptr;
+    }
+    TfTreePanel* tf_tree_panel() const { return ros_panels_ ? &ros_panels_->tf_tree() : nullptr; }
+    ParamEditorPanel* param_editor_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->param_editor() : nullptr;
+    }
+    ServiceCaller*      service_caller() const { return core_->service_caller(); }
+    ServiceCallerPanel* service_caller_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->service_caller() : nullptr;
+    }
     RosScreenshotExport* screenshot_export() const { return screenshot_export_.get(); }
 
     // CSV / TSV export of the plots and live bag recording (commands ros.export.*,
@@ -352,7 +388,7 @@ class RosAppShell
 
     const RosAppConfig& config() const { return cfg_; }
 
-    uint64_t total_messages() const { return total_messages_.load(std::memory_order_relaxed); }
+    uint64_t total_messages() const { return core_->total_messages(); }
 
     int active_plot_count() const;
 
@@ -456,11 +492,16 @@ class RosAppShell
 
     // Read-only access to the shared workspace selection context.
     const RosWorkspaceState& workspace() const { return workspace_state_; }
-    const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const { return displays_; }
-    const std::string& fixed_frame() const { return workspace_state_.fixed_frame; }
-    void set_fixed_frame(const std::string& frame_id) { workspace_state_.fixed_frame = frame_id; }
-    SceneManager&    scene_manager() { return scene_manager_; }
-    SceneImageStore& scene_images() { return scene_images_; }
+    const std::vector<std::unique_ptr<DisplayPlugin>>& displays() const
+    {
+        return core_->displays();
+    }
+    const std::string& fixed_frame() const { return core_->fixed_frame(); }
+    void          set_fixed_frame(const std::string& frame_id) { core_->set_fixed_frame(frame_id); }
+    SceneManager& scene_manager() { return core_->scene(); }
+
+    // Inside the window's render pass: the 3D scene into its viewport.
+    void render_scene(spectra::Renderer& renderer);
 
 #ifdef SPECTRA_USE_IMGUI
    protected:
@@ -473,6 +514,30 @@ class RosAppShell
 #endif
 
    private:
+    // RosPanelActions
+    void request_select_topic(const std::string& topic, const std::string& type_hint) override;
+    void request_plot(const std::string& topic_field, const std::string& type_hint) override;
+    void request_plot_field(const std::string& topic,
+                            const std::string& field,
+                            const std::string& type) override;
+    void request_plot_drop(const FieldDragPayload& payload, PlotTarget target) override;
+    void request_show_panel(const char* id) override;
+    void request_show_log_time(int64_t stamp_ns) override;
+    bool request_open_bag(const std::string& path) override;
+    void request_close_bag() override;
+    bool is_favorite_topic(const std::string& topic) const override;
+    void toggle_favorite_topic(const std::string& topic) override;
+
+    BagPlaybackPanel* bag_playback_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->bag_playback() : nullptr;
+    }
+    LogViewerPanel* log_viewer_panel() const
+    {
+        return ros_panels_ ? &ros_panels_->log_viewer() : nullptr;
+    }
+    FieldDragDrop* drag_drop() const { return ros_panels_ ? &ros_panels_->drag_drop() : nullptr; }
+
     void sync_layout_chrome();
     void subscribe_initial_topics();
 
@@ -486,7 +551,6 @@ class RosAppShell
     void queue_pending_plot(PendingPlotRequest request);
     void retry_pending_plots(const std::string& topic, const std::string& type_name);
     void draw_pending_plot_notes() const;
-    void wire_panel_callbacks();
     void on_bag_opened(const std::string& path);
     void on_bag_closed();
     // Puts back the layout that was active before open_bag() switched to Bag
@@ -528,13 +592,11 @@ class RosAppShell
         session_status_timer_    = seconds;
         session_status_severity_ = severity;
     }
-    void           setup_layout_visibility();
-    void           register_builtin_displays();
-    void           seed_default_rviz_displays_if_needed();
-    DisplayContext display_context();
-    void           refresh_scene_displays(float dt);
-    void           draw_display_auxiliary_windows();
-    void           draw_ros_shell_popups();
+    void setup_layout_visibility();
+    void seed_default_rviz_displays_if_needed();
+    void refresh_scene_displays(float dt);
+    void draw_display_auxiliary_windows();
+    void draw_ros_shell_popups();
 
     void draw_session_save_dialog();
     void draw_session_load_dialog();
@@ -593,56 +655,28 @@ class RosAppShell
     std::string detect_topic_type(const std::string& topic) const;
     std::string default_numeric_field(const std::string& topic, const std::string& type_hint) const;
 
-    // Topics that appeared or left since the last poll (app thread).
-    void drain_pending_topic_events();
-
-    // Rates in the Topic Monitor.  The hub reports every message of every topic that is
-    // subscribed, whoever asked for it; update_topic_monitors() subscribes the topics on
-    // screen that nobody uses otherwise.
-    void           wire_topic_statistics();
-    void           update_topic_monitors(double now_s);
-    TopicRateState topic_rate_state(const std::string& topic, const std::string& type) const;
-
-    // Subscribe the echoed topic only while its messages are on screen (app thread).
-    void update_echo_subscription(double now_s);
+    // Topics found or gone (app thread): the plots waiting for a topic retry.
+    void wire_topic_events();
+    void on_topic_events(const std::vector<RosTopicEvent>& events);
 
     RosAppConfig cfg_;
 
-    std::unique_ptr<Ros2Bridge>          bridge_;
-    std::unique_ptr<TopicDiscovery>      discovery_;
-    std::unique_ptr<MessageIntrospector> intr_;
+    // Declared first so that it goes last.
+    std::unique_ptr<RosCore>   core_;
+    std::unique_ptr<RosPanels> ros_panels_;
+    uint64_t                   topic_events_listener_{0};
 
     std::unique_ptr<RosPlotManager> plot_mgr_;
     std::unique_ptr<SubplotManager> subplot_mgr_;
 
-    std::unique_ptr<TopicListPanel>     topic_list_;
-    std::unique_ptr<TopicEchoPanel>     topic_echo_;
-    std::unique_ptr<TopicStatsOverlay>  topic_stats_;
-    std::unique_ptr<BagInfoPanel>       bag_info_;
-    std::unique_ptr<BagPlayer>          bag_player_;
-    std::unique_ptr<BagSeriesLoader>    bag_loader_;
-    std::unique_ptr<BagDisplaySync>     bag_display_sync_;
-    std::unique_ptr<BagPlaybackPanel>   bag_playback_panel_;
-    std::unique_ptr<RosLogViewer>       log_viewer_;
-    std::unique_ptr<LogViewerPanel>     log_viewer_panel_;
-    std::unique_ptr<DiagnosticsPanel>   diag_panel_;
-    std::unique_ptr<DisplaysPanel>      displays_panel_;
-    std::unique_ptr<NodeGraphPanel>     node_graph_panel_;
-    std::unique_ptr<SceneViewport>      scene_viewport_;
-    std::unique_ptr<InspectorPanel>     inspector_panel_;
-    std::unique_ptr<TfTreePanel>        tf_tree_panel_;
-    std::unique_ptr<ParamEditorPanel>   param_editor_;
-    std::unique_ptr<ServiceCaller>      service_caller_;
-    std::unique_ptr<ServiceCallerPanel> service_caller_panel_;
-    std::unique_ptr<ExpressionEditor>   expression_editor_;
+    std::unique_ptr<BagSeriesLoader>  bag_loader_;
+    std::unique_ptr<ExpressionEditor> expression_editor_;
     // Short names for expression variables: "$ax" -> (topic, field, type).
     std::unordered_map<std::string, VariableBindingRequest> expression_aliases_;
     // Expressions from a loaded session whose topic types were not known yet.
     std::vector<ExpressionEntry> pending_expression_entries_;
     // What the completion list was last built from (topics and open bag).
     std::string expression_entries_signature_;
-
-    std::unique_ptr<FieldDragDrop> drag_drop_;
 
     std::unique_ptr<RosScreenshotExport> screenshot_export_;
     std::unique_ptr<RosExportController> export_ctl_ = std::make_unique<RosExportController>();
@@ -689,25 +723,8 @@ class RosAppShell
     // Optional external render figure for subplot manager integration.
     spectra::Figure* canvas_figure_ = nullptr;
 
-    std::mutex                              pending_topic_events_mutex_;
-    std::vector<std::pair<TopicInfo, bool>> pending_topic_events_;   // (topic, added)
-
-    // Subscriptions that only measure the rate of a topic on screen (app thread).
-    TopicMonitorPolicy                             monitor_policy_;
-    std::unordered_map<std::string, TopicConsumer> topic_monitors_;
-    double                                         echo_last_shown_s_{-1.0};
-
-    std::atomic<uint64_t> total_messages_{0};
-
     // Centralised selection context — reset each frame in draw().
     RosWorkspaceState workspace_state_;
-
-    DisplayRegistry                             display_registry_;
-    SceneManager                                scene_manager_;
-    SceneImageStore                             scene_images_;
-    MeshLibrary                                 scene_meshes_;
-    std::vector<std::unique_ptr<DisplayPlugin>> displays_;
-    std::unordered_map<DisplayPlugin*, bool>    display_activation_state_;
 
     int next_replace_slot_ = 1;
 

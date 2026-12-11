@@ -1,0 +1,340 @@
+// Plots of PX4 logs shared by spectra-px4 and the main app's log browser
+// (ui/logs/px4/px4_log_plots.hpp): flight-mode bands and event lines, one field
+// as a series, preset figures and centring the view on a time.
+
+#include <gtest/gtest.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_stats.hpp>
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <numbers>
+#include <string>
+#include <vector>
+
+#include "io/logs/px4/px4_log_fields.hpp"
+#include "io/logs/px4/px4_presets.hpp"
+#include "io/logs/px4/px4_session.hpp"
+#include "io/logs/px4/px4_timeline.hpp"
+#include "io/logs/ulog_log_reader.hpp"
+#include "ui/logs/px4/px4_log_plots.hpp"
+#include "ulog_builder.hpp"
+
+using namespace spectra;
+using namespace spectra::px4;
+
+namespace
+{
+
+// battery_status at 1..4 s; vehicle_status with three modes (Manual 1-2 s,
+// Position 2-4 s, Hold from 4 s), armed at 3 s and disarmed at 4 s; sensor_test.a,
+// a 10 Hz sine sampled at 100 Hz from 1 s to 5 s.
+std::string write_flight_log(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    builder.add_format("sensor_test:uint64_t timestamp;float a");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_status");
+    builder.add_subscription(0, 3, "sensor_test");
+    const uint8_t nav[4] = {0, 2, 2, 4};
+    const uint8_t arm[4] = {1, 1, 2, 1};
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const float   bat[2] = {12.0f - 0.1f * static_cast<float>(i), 5.0f};
+        const uint8_t st[3]  = {nav[i - 1], arm[i - 1], 0};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, i * 1000000, st, sizeof(st));
+    }
+    for (uint64_t k = 0; k < 400; ++k)
+    {
+        const double t = 1.0 + static_cast<double>(k) / 100.0;
+        const float  a = static_cast<float>(std::sin(2.0 * std::numbers::pi * 10.0 * t));
+        builder.add_data(3,
+                         static_cast<uint64_t>(std::llround(t * 1e6)),
+                         reinterpret_cast<const uint8_t*>(&a),
+                         sizeof(a));
+    }
+    const auto path =
+        std::filesystem::temp_directory_path() / ("spectra_px4_log_plots_" + name + ".ulg");
+    return builder.write_to_file(path.string());
+}
+
+struct Decor
+{
+    size_t bands{0};
+    size_t lines{0};
+    size_t fields{0};
+};
+
+Decor count(const Axes& ax)
+{
+    Decor d;
+    for (const auto& s : ax.series())
+    {
+        if (dynamic_cast<const BandSeries*>(s.get()))
+            ++d.bands;
+        else if (s->is_reference_line())
+            ++d.lines;
+        else
+            ++d.fields;
+    }
+    return d;
+}
+
+Px4Session parse(const std::string& json)
+{
+    Px4Session  s;
+    std::string err;
+    EXPECT_TRUE(s.from_json_text(json, err)) << err;
+    return s;
+}
+
+class Px4LogPlotsTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        path_ = write_flight_log(::testing::UnitTest::GetInstance()->current_test_info()->name());
+        ASSERT_TRUE(reader_.open(path_));
+    }
+    void TearDown() override
+    {
+        std::error_code ec;
+        std::filesystem::remove(path_, ec);
+    }
+
+    std::string         path_;
+    logs::ULogLogReader reader_;
+};
+
+}   // namespace
+
+TEST_F(Px4LogPlotsTest, PlotFieldReadsTheLoggedValues)
+{
+    const Px4LogFields log(reader_);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    LineSeries*        line = plot_px4_field(ax, log, "battery_status", "voltage_v", 0, error);
+    ASSERT_NE(line, nullptr) << error;
+    EXPECT_EQ(line->label(), "battery_status.voltage_v");
+    ASSERT_EQ(line->y_data().size(), 4u);
+    EXPECT_FLOAT_EQ(line->y_data()[0], 11.9f);
+    EXPECT_NEAR(line->x_offset() + static_cast<double>(line->x_data()[3]), 4.0, 1e-6);
+
+    EXPECT_EQ(plot_px4_field(ax, log, "battery_status", "no_such_field", 0, error), nullptr);
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(ax.series().size(), 1u);
+}
+
+TEST_F(Px4LogPlotsTest, TimelineAddsBandsAndEventLinesOutsideAutoscaleAndLegend)
+{
+    const Px4Timeline timeline = build_px4_timeline(reader_.ulog());
+    ASSERT_EQ(timeline.spans.size(), 3u);
+    ASSERT_GE(timeline.events.size(), 2u);   // armed, disarmed
+
+    const Px4LogFields log(reader_);
+    Figure             fig;
+    Axes&              ax = fig.subplot(1, 1, 1);
+    std::string        error;
+    ASSERT_NE(plot_px4_field(ax, log, "battery_status", "voltage_v", 0, error), nullptr);
+    ax.auto_fit();
+
+    std::vector<Series*> decor = add_timeline(ax, timeline, true, true);
+    EXPECT_EQ(decor.size(), timeline.spans.size() + timeline.events.size());
+    const Decor d = count(ax);
+    EXPECT_EQ(d.bands, 3u);
+    EXPECT_EQ(d.lines, timeline.events.size());
+    EXPECT_EQ(d.fields, 1u);
+    for (Series* s : decor)
+    {
+        EXPECT_TRUE(s->excluded_from_autoscale());
+        EXPECT_FALSE(s->show_in_legend());
+    }
+    EXPECT_EQ(decor.front()->label(), timeline.spans.front().name);
+
+    // Only modes, then only events.
+    remove_series_from(ax, decor);
+    EXPECT_TRUE(decor.empty());
+    EXPECT_EQ(count(ax).bands + count(ax).lines, 0u);
+    decor = add_timeline(ax, timeline, true, false);
+    EXPECT_EQ(count(ax).bands, 3u);
+    EXPECT_EQ(count(ax).lines, 0u);
+    remove_series_from(ax, decor);
+    decor = add_timeline(ax, timeline, false, true);
+    EXPECT_EQ(count(ax).bands, 0u);
+    EXPECT_EQ(count(ax).lines, timeline.events.size());
+
+    // A time origin moves them with the data.
+    remove_series_from(ax, decor);
+    decor      = add_timeline(ax, timeline, true, false, 1.0);
+    auto* band = dynamic_cast<BandSeries*>(decor.front());
+    ASSERT_NE(band, nullptr);
+    EXPECT_NEAR(band->x_offset() + static_cast<double>(band->x_values()[0]),
+                timeline.spans.front().t0 - 1.0,
+                1e-6);
+}
+
+TEST_F(Px4LogPlotsTest, ModeBandsFollowTheYRange)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.ylim(0.0, 1.0);
+    std::vector<Series*> decor;
+    decor.push_back(add_mode_band(ax, 1.0, 2.0, 0, "Manual"));
+    auto* band = dynamic_cast<BandSeries*>(decor.front());
+    ASSERT_NE(band, nullptr);
+
+    ax.ylim(-500.0, 500.0);
+    refit_mode_bands(ax, decor);
+    EXPECT_LE(static_cast<double>(band->lower_values()[0]), -500.0);
+    EXPECT_GE(static_cast<double>(band->upper_values()[0]), 500.0);
+    EXPECT_TRUE(axes_hold(ax, band));
+
+    // A band no longer on the axes is left alone.
+    std::vector<Series*> gone = decor;
+    remove_series_from(ax, decor);
+    EXPECT_FALSE(axes_hold(ax, gone.front()));
+}
+
+TEST_F(Px4LogPlotsTest, RefitNeverTouchesASeriesTheAxesNoLongerHold)
+{
+    // A decoration deleted in the Inspector leaves a freed pointer in the
+    // list.  Stand in for freed memory with zeroed bytes (no vtable): refit
+    // must reject the pointer before it dereferences it.
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ax.ylim(0.0, 1.0);
+    std::vector<Series*> decor;
+    decor.push_back(add_mode_band(ax, 1.0, 2.0, 0, "Manual"));
+    alignas(std::max_align_t) unsigned char freed[256] = {};
+    decor.insert(decor.begin(), reinterpret_cast<Series*>(freed));
+
+    ax.ylim(-500.0, 500.0);
+    refit_mode_bands(ax, decor);
+    auto* band = dynamic_cast<BandSeries*>(decor.back());
+    ASSERT_NE(band, nullptr);
+    EXPECT_LE(static_cast<double>(band->lower_values()[0]), -500.0);
+}
+
+TEST_F(Px4LogPlotsTest, PresetFigureHasOneSubplotPerGroupThatTheLogHolds)
+{
+    const Px4LogFields   log(reader_);
+    const BuiltinPreset* power = find_builtin_preset("Power");
+    ASSERT_NE(power, nullptr);
+    Px4Session    s = parse(power->json);
+    Figure        fig;
+    Px4PresetPlot out = plot_px4_preset(fig, s.groups, log);
+
+    // Voltage and current are logged; the charge group's fields are not.
+    EXPECT_EQ(out.groups, 1u);
+    EXPECT_GE(out.missing, 1u);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    Axes& ax = *fig.axes().front();
+    EXPECT_EQ(ax.title(), "Battery voltage and current");
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    ASSERT_NE(ax.twin(), nullptr);   // current on the right axis
+    EXPECT_EQ(ax.twin()->ylabel(), "A");
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(ax.twin()->series().size(), 1u);
+    ASSERT_EQ(out.fields.size(), 2u);
+    EXPECT_EQ(out.fields[1].path, "current_a");
+    ASSERT_EQ(out.time_axes.size(), 1u);
+    EXPECT_EQ(out.time_axes.front(), &ax);
+}
+
+TEST_F(Px4LogPlotsTest, PresetFigureDrawsSpectrumAndSpectrogramGroups)
+{
+    const Px4LogFields log(reader_);
+    Px4Session         s = parse(R"({"version":1,"groups":[
+        {"title":"Signal","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"PSD","kind":"spectrum","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Over time","kind":"spectrogram","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Absent","fields":[{"topic":"nothing","field":"x"}]}]})");
+    Figure             fig;
+    Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
+
+    EXPECT_EQ(out.groups, 3u);
+    EXPECT_EQ(out.missing, 1u);
+    ASSERT_EQ(fig.axes().size(), 3u);
+    EXPECT_EQ(out.time_axes.size(), 1u);   // decorations go on the time subplot only
+
+    const Axes& psd = *fig.axes()[1];
+    EXPECT_EQ(psd.xlabel(), "Frequency [Hz]");
+    ASSERT_EQ(psd.series().size(), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(psd.series().front().get());
+    ASSERT_NE(line, nullptr);
+    const auto db   = line->y_data();
+    size_t     peak = 0;
+    for (size_t i = 1; i < db.size(); ++i)
+        if (db[i] > db[peak])
+            peak = i;
+    EXPECT_NEAR(line->x_offset() + static_cast<double>(line->x_data()[peak]), 10.0, 1.0);
+
+    const Axes& sg = *fig.axes()[2];
+    EXPECT_TRUE(sg.colorbar_visible());
+    ASSERT_EQ(sg.series().size(), 1u);
+    EXPECT_NE(dynamic_cast<const ImageSeries*>(sg.series().front().get()), nullptr);
+}
+
+TEST_F(Px4LogPlotsTest, PresetTimeSubplotsShareTheirXAxis)
+{
+    const Px4LogFields log(reader_);
+    Px4Session         s = parse(R"({"version":1,"groups":[
+        {"title":"Volts","fields":[{"topic":"battery_status","field":"voltage_v"}]},
+        {"title":"PSD","kind":"spectrum","fields":[{"topic":"sensor_test","field":"a"}]},
+        {"title":"Signal","fields":[{"topic":"sensor_test","field":"a"}]}]})");
+    Figure             fig;
+    Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
+    ASSERT_EQ(out.time_axes.size(), 2u);
+    out.time_axes[0]->xlim(2.0, 3.0);
+    EXPECT_DOUBLE_EQ(out.time_axes[1]->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(out.time_axes[1]->x_limits().max, 3.0);
+    // The spectrum keeps its frequency axis.
+    EXPECT_GT(fig.axes()[1]->x_limits().max, 10.0);
+}
+
+TEST_F(Px4LogPlotsTest, PresetWithNothingLoggedDrawsNothing)
+{
+    const Px4LogFields log(reader_);
+    Px4Session         s = parse(R"({"version":1,"groups":[
+        {"title":"Absent","fields":[{"topic":"nothing","field":"x"}]}]})");
+    Figure             fig;
+    Px4PresetPlot      out = plot_px4_preset(fig, s.groups, log);
+    EXPECT_EQ(out.groups, 0u);
+    EXPECT_TRUE(fig.axes().empty());
+}
+
+TEST(Px4LogPlots, AutoPlotGridKeepsPlotsUsable)
+{
+    EXPECT_EQ(px4_auto_plot_grid(1), (std::pair<int, int>{1, 1}));
+    EXPECT_EQ(px4_auto_plot_grid(3), (std::pair<int, int>{3, 1}));
+    EXPECT_EQ(px4_auto_plot_grid(4), (std::pair<int, int>{2, 2}));
+    EXPECT_EQ(px4_auto_plot_grid(6), (std::pair<int, int>{3, 2}));
+    EXPECT_EQ(px4_auto_plot_grid(9), (std::pair<int, int>{3, 3}));
+    EXPECT_EQ(px4_auto_plot_grid(10), (std::pair<int, int>{4, 3}));
+}
+
+TEST(Px4LogPlots, CenterAxesOnKeepsTheWidth)
+{
+    Figure fig;
+    Axes&  a = fig.subplot(2, 1, 1);
+    Axes&  b = fig.subplot(2, 1, 2);
+    a.xlim(0.0, 10.0);
+    b.xlim(100.0, 104.0);
+    std::vector<Axes*> axes{&a, &b, nullptr};
+    center_axes_on(axes, 50.0);
+    EXPECT_DOUBLE_EQ(a.x_limits().min, 45.0);
+    EXPECT_DOUBLE_EQ(a.x_limits().max, 55.0);
+    EXPECT_DOUBLE_EQ(b.x_limits().min, 48.0);
+    EXPECT_DOUBLE_EQ(b.x_limits().max, 52.0);
+}

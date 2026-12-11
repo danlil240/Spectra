@@ -7,7 +7,7 @@
 // of every message, allows selecting channels/fields to add to the live plot,
 // and can ask the vehicle for other message rates.
 
-#include "../px4_bridge.hpp"
+#include "io/mavlink/px4_bridge.hpp"
 #include "../px4_plot_manager.hpp"
 
 #include <ui/panel/panel_detach_controller.hpp>

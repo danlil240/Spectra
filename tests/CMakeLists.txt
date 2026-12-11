@@ -232,6 +232,10 @@ set(SPECTRA_UNIT_TESTS
     test_shortcut_config
     test_shell_panel
     test_shell_panel_registry
+    test_shell_dock_slot
+    test_file_open_handlers
+    test_native_plugin_manifest
+    test_app_native_plugin_host
     test_shell_menu_bar
     test_shell_nav_rail
     test_shell_app_shell
@@ -304,6 +308,7 @@ set(SPECTRA_UNIT_TESTS
     test_log_readers
     test_log_browser_panel
     test_data_sidebar
+    test_mavlink_live
     test_series_stats
     test_bar_layout
     test_double_precision_data
@@ -352,6 +357,10 @@ set(SPECTRA_UNIT_TESTS
     test_webgpu_backend
     test_render_unsupported_series
     test_expression_eval
+    test_expression_engine
+    test_expression_functions
+    test_spectrum_figure
+    test_px4_log_plots
     test_visual_correctness
     test_logger_defaults
     test_config_paths
@@ -483,6 +492,60 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plugin_lifecycle.cpp)
     endif()
 endif()
 
+# C plugin (API 2.3) that adds a panel and a menu item: loaded by
+# test_plugin_panels.  It reads IMGUI_VERSION_NUM from imgui.h only.
+if(DEFINED imgui_SOURCE_DIR)
+    add_library(mock_panel_plugin SHARED unit/mock_panel_plugin.cpp)
+    target_include_directories(mock_panel_plugin PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_BINARY_DIR}/generated
+    )
+    target_include_directories(mock_panel_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_features(mock_panel_plugin PRIVATE cxx_std_20)
+    if(WIN32)
+        target_link_libraries(mock_panel_plugin PRIVATE spectra)
+    elseif(APPLE)
+        target_link_options(mock_panel_plugin PRIVATE -undefined dynamic_lookup)
+    else()
+        target_link_options(mock_panel_plugin PRIVATE "LINKER:--allow-shlib-undefined")
+    endif()
+    set_target_properties(mock_panel_plugin PROPERTIES PREFIX "")
+
+    add_spectra_test(unit test_plugin_panels)
+    target_include_directories(unit_test_plugin_panels SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_plugin_panels PRIVATE
+        SPECTRA_MOCK_PANEL_PLUGIN_PATH="$<TARGET_FILE:mock_panel_plugin>"
+    )
+    target_link_libraries(unit_test_plugin_panels PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(unit_test_plugin_panels mock_panel_plugin)
+    if(TARGET panel_hello)
+        target_compile_definitions(unit_test_plugin_panels PRIVATE
+            SPECTRA_EXAMPLE_PLUGIN_PANEL_HELLO_PATH="$<TARGET_FILE:panel_hello>"
+        )
+        add_dependencies(unit_test_plugin_panels panel_hello)
+    endif()
+    if(NOT WIN32)
+        # The plugin resolves the C ABI from the test executable.
+        target_link_options(unit_test_plugin_panels PRIVATE -rdynamic)
+    endif()
+    if(UNIX AND NOT APPLE)
+        # Its own hidden copy of the registry, unloadable (no GNU unique
+        # symbols): what a plugin with a static Spectra runs on Windows.
+        add_library(mock_own_ui_registry MODULE
+            unit/mock_own_ui_registry.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/workspace/plugin_ui_registry.cpp)
+        spectra_native_plugin_usage(mock_own_ui_registry)
+        set_target_properties(mock_own_ui_registry PROPERTIES
+            PREFIX "lib" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(mock_own_ui_registry PRIVATE -fno-gnu-unique)
+        endif()
+        target_compile_definitions(unit_test_plugin_panels PRIVATE
+            SPECTRA_MOCK_OWN_UI_REGISTRY_PATH="$<TARGET_FILE:mock_own_ui_registry>")
+        add_dependencies(unit_test_plugin_panels mock_own_ui_registry)
+    endif()
+endif()
+
 # Second, independent build of the same plug-in with non-colliding names
 # ("MockLeakyPluginB", "LeakyShiftB" = +10, ...) — loaded next to
 # mock_leaky_plugin by test_plugin_concurrent.
@@ -599,7 +662,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|imgui_descriptor_pool_gpu)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|imgui_descriptor_pool_gpu|shell_dock_slot)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # The resize case drives the GLFW window directly; glfw is PRIVATE to
@@ -1975,29 +2038,6 @@ if(SPECTRA_USE_ROS2)
         add_test(NAME unit_test_ros_bag_mode_helpers COMMAND unit_test_ros_bag_mode_helpers)
     endif()
 
-    # ExpressionEngine tests — pure C++ logic, no ROS2 runtime needed.
-    # Uses gtest_main (no custom main) since no RclcppEnvironment is required.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp)
-        add_executable(unit_test_expression_engine
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_engine.cpp
-        )
-        target_link_libraries(unit_test_expression_engine PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_expression_engine PRIVATE cxx_std_20)
-        target_include_directories(unit_test_expression_engine PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        target_compile_definitions(unit_test_expression_engine PRIVATE
-            SPECTRA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        )
-        add_test(NAME unit_test_expression_engine COMMAND unit_test_expression_engine)
-        set_tests_properties(unit_test_expression_engine PROPERTIES LABELS "ros2")
-    endif()
-
     # field_path: pure C++ logic, no ROS2 runtime needed.
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_field_path.cpp)
         add_executable(unit_test_field_path
@@ -2034,25 +2074,6 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_expression_series COMMAND unit_test_expression_series)
         set_tests_properties(unit_test_expression_series PROPERTIES LABELS "ros2")
-    endif()
-
-    # expression_functions: pure C++ logic, no ROS2 runtime needed.
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp)
-        add_executable(unit_test_expression_functions
-            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_expression_functions.cpp
-        )
-        target_link_libraries(unit_test_expression_functions PRIVATE
-            spectra_ros2_adapter
-            GTest::gtest_main
-        )
-        target_compile_features(unit_test_expression_functions PRIVATE cxx_std_20)
-        target_include_directories(unit_test_expression_functions PRIVATE
-            ${CMAKE_SOURCE_DIR}/src
-            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
-            ${CMAKE_CURRENT_SOURCE_DIR}/util
-        )
-        add_test(NAME unit_test_expression_functions COMMAND unit_test_expression_functions)
-        set_tests_properties(unit_test_expression_functions PROPERTIES LABELS "ros2")
     endif()
 
     # introspector_arrays: indexed field accessors on real messages, no running node needed.
@@ -2188,6 +2209,77 @@ if(SPECTRA_USE_ROS2)
         )
         add_test(NAME unit_test_ros_app_shell COMMAND unit_test_ros_app_shell)
         set_tests_properties(unit_test_ros_app_shell PROPERTIES LABELS "ros2")
+    endif()
+
+    # RosCore (ROS state shared by windows) and RosPanels (one window's panels).
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_core.cpp)
+        add_executable(unit_test_ros_core
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_core.cpp
+        )
+        target_link_libraries(unit_test_ros_core PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest_main
+        )
+        target_compile_features(unit_test_ros_core PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_core PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_core COMMAND unit_test_ros_core)
+        set_tests_properties(unit_test_ros_core PROPERTIES LABELS "ros2")
+    endif()
+
+    # The main app's live ROS plots and the Data sidebar's "ROS 2 topics".
+    add_executable(unit_test_ros_topic_provider
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_topic_provider.cpp
+    )
+    target_link_libraries(unit_test_ros_topic_provider PRIVATE
+        spectra_ros2_adapter
+        GTest::gtest
+    )
+    target_compile_features(unit_test_ros_topic_provider PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_topic_provider PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+    )
+    add_test(NAME unit_test_ros_topic_provider COMMAND unit_test_ros_topic_provider)
+    set_tests_properties(unit_test_ros_topic_provider PROPERTIES LABELS "ros2")
+
+    # ROS 2 bags in the main app's Log Browser (the ROS plugin's reader).
+    if(SPECTRA_ROS2_BAG)
+        add_executable(unit_test_ros_bag_log_reader
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_log_reader.cpp
+        )
+        target_link_libraries(unit_test_ros_bag_log_reader PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_ros_bag_log_reader PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_bag_log_reader PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_bag_log_reader COMMAND unit_test_ros_bag_log_reader)
+        set_tests_properties(unit_test_ros_bag_log_reader PROPERTIES LABELS "ros2")
+
+        # ROS fields plotted from the open bag in the main app.
+        add_executable(unit_test_ros_bag_plots
+            ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_bag_plots.cpp
+        )
+        target_link_libraries(unit_test_ros_bag_plots PRIVATE
+            spectra_ros2_adapter
+            GTest::gtest
+        )
+        target_compile_features(unit_test_ros_bag_plots PRIVATE cxx_std_20)
+        target_include_directories(unit_test_ros_bag_plots PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/src/adapters/ros2
+            ${CMAKE_CURRENT_SOURCE_DIR}/util
+        )
+        add_test(NAME unit_test_ros_bag_plots COMMAND unit_test_ros_bag_plots)
+        set_tests_properties(unit_test_ros_bag_plots PROPERTIES LABELS "ros2")
     endif()
 
     # BagPlayer tests (D2) — state machine / logic tests run without SPECTRA_ROS2_BAG;
@@ -2914,3 +3006,90 @@ endif()
 
 # Manual (interactive, not run by CTest) test programs
 add_subdirectory(manual)
+
+# The spectra executable exports Spectra's symbols for native plugins, and
+# nothing of the third-party code compiled into it.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND TARGET spectra-app)
+    add_test(NAME app_exports_clean
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_app_exports.sh $<TARGET_FILE:spectra-app>)
+    set_tests_properties(app_exports_clean PROPERTIES LABELS "packaging")
+endif()
+
+# Native plugin loader: mock same-build plugins (no Spectra library linked;
+# they resolve Spectra from the test executable, which exports it like the
+# spectra executable does).  Linux only.
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND SPECTRA_USE_IMGUI AND DEFINED imgui_SOURCE_DIR)
+    set(_native_dir ${CMAKE_CURRENT_BINARY_DIR}/native_plugins)
+    foreach(_mock mock_native_plugin mock_native_plugin_bad mock_native_other
+                  mock_native_throw mock_native_throw_create)
+        if(_mock STREQUAL "mock_native_other")
+            add_library(${_mock} MODULE unit/mock_native_plugin.cpp)
+        elseif(_mock MATCHES "^mock_native_throw")
+            add_library(${_mock} MODULE unit/mock_native_plugin_throw.cpp)
+            if(_mock STREQUAL "mock_native_throw_create")
+                target_compile_definitions(${_mock} PRIVATE MOCK_THROW_IN_CREATE)
+            endif()
+        else()
+            add_library(${_mock} MODULE unit/${_mock}.cpp)
+        endif()
+        spectra_native_plugin_usage(${_mock})
+        set_target_properties(${_mock} PROPERTIES PREFIX "lib" LIBRARY_OUTPUT_DIRECTORY ${_native_dir})
+    endforeach()
+    foreach(_m IN ITEMS "mock|mock_native_plugin" "mock_bad|mock_native_plugin_bad" "mock_other|mock_native_other"
+            "mock_throw|mock_native_throw" "mock_throw_create|mock_native_throw_create")
+        string(REPLACE "|" ";" _m "${_m}")
+        list(GET _m 0 _file)
+        list(GET _m 1 _lib)
+        file(CONFIGURE OUTPUT ${_native_dir}/${_file}.plugin.json
+            CONTENT "{\"name\": \"${_file}\", \"kind\": \"native\", \"library\": \"lib${_lib}.so\", \"version\": \"1.0\", \"build_id\": \"${SPECTRA_BUILD_ID}\"}
+")
+    endforeach()
+
+    add_spectra_test(unit test_native_plugin_loader)
+    target_link_libraries(unit_test_native_plugin_loader PRIVATE ${CMAKE_DL_LIBS})
+    target_include_directories(unit_test_native_plugin_loader SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_native_plugin_loader PRIVATE
+        SPECTRA_TEST_NATIVE_PLUGIN_DIR="${_native_dir}")
+    spectra_export_host_symbols(unit_test_native_plugin_loader)
+    if(CMAKE_EXE_LINKER_FLAGS MATCHES "static-libstdc")
+        # The executable carries its own C++ runtime (release builds): an
+        # exception thrown in a plugin cannot be caught in it.
+        target_compile_definitions(unit_test_native_plugin_loader PRIVATE
+            SPECTRA_TEST_STATIC_CXX_RUNTIME)
+    endif()
+    add_dependencies(unit_test_native_plugin_loader
+        mock_native_plugin mock_native_plugin_bad mock_native_other
+        mock_native_throw mock_native_throw_create)
+endif()
+
+# The main app's ROS 2 plugin, loaded from its manifest as the app loads it.
+# The test executable exports Spectra like the app and links rclcpp (to probe
+# the ROS graph) but no ROS adapter code.
+if(TARGET spectra_ros_plugin AND TARGET spectra-app)
+    find_package(rclcpp REQUIRED)
+    add_executable(unit_test_ros_plugin unit/test_ros_plugin.cpp)
+    target_link_libraries(unit_test_ros_plugin PRIVATE
+        spectra GTest::gtest rclcpp::rclcpp ${CMAKE_DL_LIBS})
+    target_compile_features(unit_test_ros_plugin PRIVATE cxx_std_20)
+    target_include_directories(unit_test_ros_plugin PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/util
+        ${CMAKE_BINARY_DIR}/generated)
+    target_include_directories(unit_test_ros_plugin SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    target_compile_definitions(unit_test_ros_plugin PRIVATE
+        SPECTRA_TEST_ROS_PLUGIN_DIR="${SPECTRA_ROS_PLUGIN_DIR}"
+        SPECTRA_TEST_ROS_DISTRO="${SPECTRA_ROS_PLUGIN_DISTRO}")
+    if(SPECTRA_ROS2_BAG)
+        # The bag tests write a bag (ROS libraries only, no adapter code).
+        target_link_libraries(unit_test_ros_plugin PRIVATE spectra_ros_deps)
+    endif()
+    spectra_export_host_symbols(unit_test_ros_plugin)
+    add_dependencies(unit_test_ros_plugin spectra_ros_plugin)
+    add_test(NAME unit_test_ros_plugin COMMAND unit_test_ros_plugin)
+    set_tests_properties(unit_test_ros_plugin PROPERTIES LABELS "ros2")
+
+    add_test(NAME ros_plugin_no_spectra_copy
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/unit/check_plugin_no_spectra_copy.sh
+                $<TARGET_FILE:spectra-app> $<TARGET_FILE:spectra_ros_plugin>)
+    set_tests_properties(ros_plugin_no_spectra_copy PROPERTIES LABELS "ros2")
+endif()

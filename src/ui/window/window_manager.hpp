@@ -108,7 +108,9 @@ class WindowManager
 
     // Block until an event arrives or timeout (seconds) elapses.
     // Use when the application is idle (nothing to render) to save CPU/GPU.
-    void wait_events_timeout(double timeout_seconds);
+    // Interrupts wait_events_timeout() from any thread.
+    static void wake_from_any_thread();
+    void        wait_events_timeout(double timeout_seconds);
 
     // Returns all currently active (non-closed) window contexts.
     const std::vector<WindowContext*>& windows() const { return active_ptrs_; }
@@ -298,8 +300,11 @@ class WindowManager
     using FigureUnregisteringHandler = std::function<void(FigureId, Figure*)>;
     using InteractiveFrameHandler    = std::function<void()>;
     // Called once per window, after GPU idle and before its UI context is
-    // destroyed (window close and shutdown()), while the context is alive.
+    // destroyed (window close and shutdown()), while the context and the
+    // window's figures are alive.
     using WindowUIDestroyingHandler = std::function<void(WindowContext&)>;
+    // Called once a window's UI context is complete (every window kind).
+    using WindowUICreatedHandler = std::function<void(WindowContext&)>;
 
     void set_tab_detach_handler(TabDetachHandler cb) { tab_detach_handler_ = std::move(cb); }
     void set_tab_move_handler(TabMoveHandler cb) { tab_move_handler_ = std::move(cb); }
@@ -333,6 +338,10 @@ class WindowManager
     void set_window_ui_destroying_handler(WindowUIDestroyingHandler cb)
     {
         window_ui_destroying_handler_ = std::move(cb);
+    }
+    void set_window_ui_created_handler(WindowUICreatedHandler cb)
+    {
+        window_ui_created_handler_ = std::move(cb);
     }
 
     // Render one frame synchronously (Win32 size/move modal loop).
@@ -437,6 +446,7 @@ class WindowManager
     float                      drop_y_              = 0.0f;
     FigureUnregisteringHandler figure_unregistering_handler_;
     WindowUIDestroyingHandler  window_ui_destroying_handler_;
+    WindowUICreatedHandler     window_ui_created_handler_;
 
     // Cross-window drag target tracking
     uint32_t            drag_target_window_id_ = 0;

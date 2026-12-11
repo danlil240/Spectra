@@ -7,8 +7,8 @@
 #include <gtest/gtest.h>
 
 #include "px4_app_shell.hpp"
-#include "px4_presets.hpp"
-#include "px4_session.hpp"
+#include "io/logs/px4/px4_presets.hpp"
+#include "io/logs/px4/px4_session.hpp"
 #include "px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
@@ -183,9 +183,10 @@ TEST(Px4PresetsTest, EveryBuiltinPresetParsesAndHasSignals)
     std::set<std::string> names;
     for (const auto& p : presets)
     {
+        // Each file names itself.
+        EXPECT_FALSE(p.name.empty());
         EXPECT_TRUE(names.insert(p.name).second) << "duplicate preset " << p.name;
-        EXPECT_GT(std::strlen(p.description), 0u) << p.name;
-        EXPECT_LT(std::strlen(p.json), 16000u) << p.name << " exceeds the MSVC literal limit";
+        EXPECT_FALSE(p.description.empty()) << p.name;
 
         const Px4Session s = parse_preset(p);
         EXPECT_FALSE(s.groups.empty()) << p.name;

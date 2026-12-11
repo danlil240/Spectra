@@ -344,37 +344,39 @@ static flatbuffers::Offset<fb::SnapshotAxisState> build_fb_axis(flatbuffers::Fla
     };
     const auto xtick_labels = strings(ax.xtick_labels);
     const auto ytick_labels = strings(ax.ytick_labels);
-    return fb::CreateSnapshotAxisStateDirect(fbb,
-                                             ax.x_min,
-                                             ax.x_max,
-                                             ax.y_min,
-                                             ax.y_max,
-                                             ax.z_min,
-                                             ax.z_max,
-                                             ax.grid_visible,
-                                             ax.is_3d,
-                                             ax.x_label.c_str(),
-                                             ax.y_label.c_str(),
-                                             ax.title.c_str(),
-                                             ann_offsets.empty() ? nullptr : &ann_offsets,
-                                             ax.x_scale,
-                                             ax.y_scale,
-                                             ax.x_datetime,
-                                             ax.y_datetime,
-                                             ax.bar_mode,
-                                             ax.light_mode,
-                                             ax.fog,
-                                             ax.light_angles_set,
-                                             ax.light_azimuth,
-                                             ax.light_elevation,
-                                             ax.colorbar_visible,
-                                             ax.xticks_set,
-                                             ax.yticks_set,
-                                             ax.xticks_set ? &ax.xtick_positions : nullptr,
-                                             ax.yticks_set ? &ax.ytick_positions : nullptr,
-                                             xtick_labels.empty() ? nullptr : &xtick_labels,
-                                             ytick_labels.empty() ? nullptr : &ytick_labels,
-                                             ax.twin_of);
+    return fb::CreateSnapshotAxisStateDirect(
+        fbb,
+        ax.x_min,
+        ax.x_max,
+        ax.y_min,
+        ax.y_max,
+        ax.z_min,
+        ax.z_max,
+        ax.grid_visible,
+        ax.is_3d,
+        ax.x_label.c_str(),
+        ax.y_label.c_str(),
+        ax.title.c_str(),
+        ann_offsets.empty() ? nullptr : &ann_offsets,
+        ax.x_scale,
+        ax.y_scale,
+        ax.x_datetime,
+        ax.y_datetime,
+        ax.bar_mode,
+        ax.light_mode,
+        ax.fog,
+        ax.light_angles_set,
+        ax.light_azimuth,
+        ax.light_elevation,
+        ax.colorbar_visible,
+        ax.xticks_set,
+        ax.yticks_set,
+        ax.xticks_set ? &ax.xtick_positions : nullptr,
+        ax.yticks_set ? &ax.ytick_positions : nullptr,
+        xtick_labels.empty() ? nullptr : &xtick_labels,
+        ytick_labels.empty() ? nullptr : &ytick_labels,
+        ax.twin_of,
+        ax.colorbar_label.empty() ? nullptr : ax.colorbar_label.c_str());
 }
 
 static SnapshotAxisState read_fb_axis(const fb::SnapshotAxisState* fb)
@@ -405,9 +407,11 @@ static SnapshotAxisState read_fb_axis(const fb::SnapshotAxisState* fb)
     ax.light_azimuth    = fb->light_azimuth();
     ax.light_elevation  = fb->light_elevation();
     ax.colorbar_visible = fb->colorbar_visible();
-    ax.xticks_set       = fb->xticks_set();
-    ax.yticks_set       = fb->yticks_set();
-    ax.twin_of          = fb->twin_of();
+    if (fb->colorbar_label())
+        ax.colorbar_label = fb->colorbar_label()->str();
+    ax.xticks_set = fb->xticks_set();
+    ax.yticks_set = fb->yticks_set();
+    ax.twin_of    = fb->twin_of();
     auto read_ticks =
         [](const auto* pos, const auto* labels, std::vector<double>& p, std::vector<std::string>& l)
     {

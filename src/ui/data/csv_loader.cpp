@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <optional>
+#include <limits>
 #include <string_view>
 
 namespace spectra
@@ -15,67 +18,57 @@ namespace spectra
 namespace
 {
 
-char detect_delimiter(const std::string& line)
-{
-    int commas     = 0;
-    int semicolons = 0;
-    int tabs       = 0;
-    for (char c : line)
-    {
-        if (c == ',')
-            ++commas;
-        else if (c == ';')
-            ++semicolons;
-        else if (c == '\t')
-            ++tabs;
-    }
-    if (tabs >= commas && tabs >= semicolons)
-        return '\t';
-    if (semicolons > commas)
-        return ';';
-    return ',';
-}
-
-bool try_parse_float(const std::string& s, float& out)
-{
-    if (s.empty())
-        return false;
-    char* end = nullptr;
-    float val = std::strtof(s.c_str(), &end);
-    // Must consume the entire string (ignoring trailing whitespace)
-    while (end && *end && std::isspace(static_cast<unsigned char>(*end)))
-        ++end;
-    if (end == s.c_str() || (end && *end != '\0'))
-        return false;
-    out = val;
-    return true;
-}
-
-bool try_parse_double(const std::string& s, double& out)
-{
-    if (s.empty())
-        return false;
-    char*  end = nullptr;
-    double val = std::strtod(s.c_str(), &end);
-    while (end && *end && std::isspace(static_cast<unsigned char>(*end)))
-        ++end;
-    if (end == s.c_str() || (end && *end != '\0'))
-        return false;
-    out = val;
-    return true;
-}
-
-std::string trim_copy(const std::string& s)
+std::string_view trim_view(std::string_view s)
 {
     size_t begin = 0;
     while (begin < s.size() && std::isspace(static_cast<unsigned char>(s[begin])))
         ++begin;
-
     size_t end = s.size();
     while (end > begin && std::isspace(static_cast<unsigned char>(s[end - 1])))
         --end;
-
     return s.substr(begin, end - begin);
+}
+
+// strtod over a view (the buffer is not NUL-terminated per field).  The whole
+// field must be consumed.
+bool try_parse_double(std::string_view s, double& out)
+{
+    if (s.empty())
+        return false;
+    char        stack[64];
+    std::string heap;
+    const char* text = nullptr;
+    if (s.size() < sizeof(stack))
+    {
+        std::memcpy(stack, s.data(), s.size());
+        stack[s.size()] = '\0';
+        text            = stack;
+    }
+    else
+    {
+        heap.assign(s);
+        text = heap.c_str();
+    }
+    char*        end = nullptr;
+    const double val = std::strtod(text, &end);
+    if (end == text || *end != '\0')
+        return false;
+    out = val;
+    return true;
+}
+
+// "1,5" in a file whose separator is not the comma: a decimal comma.
+bool try_parse_decimal_comma(std::string_view s, double& out)
+{
+    const size_t comma = s.find(',');
+    if (comma == std::string_view::npos || s.find(',', comma + 1) != std::string_view::npos
+        || s.size() >= 63)
+        return false;
+    char buf[64];
+    std::memcpy(buf, s.data(), s.size());
+    buf[s.size()] = '\0';
+    buf[comma]    = '.';
+    return try_parse_double(std::string_view(buf, s.size()), out);
 }
 
 bool parse_fixed_width_int(std::string_view s, size_t pos, size_t width, int& out)
@@ -296,13 +289,11 @@ bool parse_timezone_part(std::string_view s,
     return true;
 }
 
-bool try_parse_datetime(const std::string& s, double& out)
+bool try_parse_datetime(std::string_view view, double& out)
 {
-    const std::string trimmed = trim_copy(s);
-    if (trimmed.empty())
+    view = trim_view(view);
+    if (view.empty())
         return false;
-
-    const std::string_view view(trimmed);
 
     int    year_value  = 0;
     int    month_value = 0;
@@ -377,170 +368,372 @@ bool try_parse_datetime(const std::string& s, double& out)
     return true;
 }
 
-std::vector<std::string> split_line(const std::string& line, char delim)
+// Next line of `text` from `pos` (which moves past it), without its line end.
+std::string_view next_line(std::string_view text, size_t& pos)
 {
-    std::vector<std::string> fields;
-    std::string              field;
-    bool                     in_quotes = false;
+    const size_t     nl   = text.find('\n', pos);
+    const size_t     end  = nl == std::string_view::npos ? text.size() : nl;
+    std::string_view line = text.substr(pos, end - pos);
+    pos                   = nl == std::string_view::npos ? text.size() : nl + 1;
+    if (!line.empty() && line.back() == '\r')
+        line.remove_suffix(1);
+    return line;
+}
 
+// Blank lines and '#' / '//' comment lines carry no data.
+bool is_skippable_line(std::string_view line)
+{
+    const std::string_view t = trim_view(line);
+    return t.empty() || t.front() == '#' || (t.size() >= 2 && t[0] == '/' && t[1] == '/');
+}
+
+// Number of `delim` separators in `line` outside double quotes.
+int count_delimiters(std::string_view line, char delim)
+{
+    int  n         = 0;
+    bool in_quotes = false;
     for (char c : line)
     {
         if (c == '"')
-        {
             in_quotes = !in_quotes;
-        }
         else if (c == delim && !in_quotes)
+            ++n;
+    }
+    return n;
+}
+
+// Separator vote over the first data lines: the candidate that splits the most
+// lines into the same (non-zero) number of fields wins.  On a tie a tab,
+// semicolon or pipe beats the comma, because those files often carry decimal
+// commas ("1,5;2,5") while the reverse is rare.
+char detect_delimiter(const std::vector<std::string_view>& sample)
+{
+    static constexpr char CANDIDATES[] = {'\t', ';', '|', ','};
+    char                  best         = ',';
+    int                   best_lines   = 0;
+    for (char cand : CANDIDATES)
+    {
+        std::vector<int> counts;
+        counts.reserve(sample.size());
+        for (std::string_view line : sample)
+            counts.push_back(count_delimiters(line, cand));
+        int agree = 0;
+        for (int target : counts)
         {
-            // Trim whitespace
-            while (!field.empty() && std::isspace(static_cast<unsigned char>(field.front())))
-                field.erase(field.begin());
-            while (!field.empty() && std::isspace(static_cast<unsigned char>(field.back())))
-                field.pop_back();
-            fields.push_back(field);
-            field.clear();
+            if (target == 0)
+                continue;
+            const int same = static_cast<int>(std::count(counts.begin(), counts.end(), target));
+            agree          = std::max(agree, same);
         }
-        else
+        if (agree > best_lines)
         {
-            field += c;
+            best_lines = agree;
+            best       = cand;
         }
     }
-    // Last field
-    while (!field.empty() && std::isspace(static_cast<unsigned char>(field.front())))
-        field.erase(field.begin());
-    while (!field.empty() && std::isspace(static_cast<unsigned char>(field.back())))
-        field.pop_back();
-    fields.push_back(field);
+    return best;
+}
 
-    return fields;
+// Splits one line.  Fields are trimmed; double quotes group text that holds
+// the separator and "" inside quotes is a literal quote.  Views point into
+// `line` or into `scratch` (which must outlive them and not reallocate: it is
+// reserved up front).
+void split_line(std::string_view               line,
+                char                           delim,
+                std::vector<std::string_view>& fields,
+                std::string&                   scratch)
+{
+    fields.clear();
+    scratch.clear();
+    if (scratch.capacity() < line.size() + 1)
+        scratch.reserve(line.size() + 1);
+
+    size_t pos = 0;
+    while (true)
+    {
+        size_t end        = pos;
+        bool   in_quotes  = false;
+        bool   has_quotes = false;
+        while (end < line.size() && (in_quotes || line[end] != delim))
+        {
+            if (line[end] == '"')
+            {
+                in_quotes  = !in_quotes;
+                has_quotes = true;
+            }
+            ++end;
+        }
+        std::string_view raw = line.substr(pos, end - pos);
+        if (has_quotes)
+        {
+            const size_t start = scratch.size();
+            bool         open  = false;
+            for (size_t i = 0; i < raw.size(); ++i)
+            {
+                if (raw[i] != '"')
+                {
+                    scratch += raw[i];
+                    continue;
+                }
+                if (open && i + 1 < raw.size() && raw[i + 1] == '"')
+                {
+                    scratch += '"';
+                    ++i;
+                    continue;
+                }
+                open = !open;
+            }
+            raw = std::string_view(scratch).substr(start);
+        }
+        fields.push_back(trim_view(raw));
+        if (end >= line.size())
+            break;
+        pos = end + 1;
+    }
 }
 
 }   // namespace
 
-CsvData parse_csv(const std::string& path)
+bool CsvData::plottable(size_t column) const
 {
-    CsvData result;
+    if (column >= num_cols || column >= columns.size())
+        return false;
+    return column >= column_is_text.size() || column_is_text[column] == 0;
+}
 
-    std::ifstream file(path);
+std::string CsvData::header(size_t column) const
+{
+    if (column < headers.size() && !headers[column].empty())
+        return headers[column];
+    return "Column " + std::to_string(column + 1);
+}
+
+CsvData parse_csv(const std::string& path, std::atomic<float>* progress)
+{
+    std::ifstream file(path, std::ios::binary);
     if (!file.is_open())
     {
+        CsvData result;
         result.error = "Cannot open file: " + path;
         return result;
     }
-
-    // Read all lines
-    std::vector<std::string> lines;
-    std::string              line;
-    while (std::getline(file, line))
+    std::string text;
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    file.seekg(0, std::ios::beg);
+    if (size > 0)
     {
-        // Strip trailing \r (Windows line endings)
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (!line.empty())
-            lines.push_back(line);
+        text.resize(static_cast<size_t>(size));
+        file.read(text.data(), size);
+        text.resize(static_cast<size_t>(std::max<std::streamsize>(file.gcount(), 0)));
     }
+    else
+    {
+        // Pipes and special files report no size: read to the end.
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    return parse_csv_text(text, progress);
+}
 
-    if (lines.empty())
+CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
+{
+    CsvData result;
+    if (progress)
+        progress->store(0.0f, std::memory_order_relaxed);
+
+    // A NUL byte means a binary file (an image renamed to .csv, UTF-16...).
+    if (std::memchr(text.data(), '\0', std::min<size_t>(text.size(), 1 << 16)) != nullptr)
+    {
+        result.error = "Not a text file (it contains binary data)";
+        return result;
+    }
+    // UTF-8 byte order mark.
+    if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF")
+        text.remove_prefix(3);
+
+    // Leading comments and blank lines are skipped; the next line decides the
+    // header.  An Excel "sep=;" line names the separator outright.
+    size_t pos            = 0;
+    char   forced_delim   = 0;
+    size_t first_line_pos = text.size();
+    while (pos < text.size())
+    {
+        const size_t           line_start = pos;
+        const std::string_view line       = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        const std::string_view t = trim_view(line);
+        if (forced_delim == 0 && t.size() == 5 && t.substr(0, 4) == "sep=")
+        {
+            forced_delim = t[4];
+            continue;
+        }
+        first_line_pos = line_start;
+        break;
+    }
+    if (first_line_pos >= text.size())
     {
         result.error = "File is empty";
         return result;
     }
 
-    // Detect delimiter from first line
-    char delim = detect_delimiter(lines[0]);
-
-    // Parse first line to detect if it's a header
-    auto first_fields = split_line(lines[0], delim);
-    result.num_cols   = first_fields.size();
-
-    if (result.num_cols == 0)
+    // Sample the first lines for the separator vote.
+    static constexpr size_t       SAMPLE_LINES = 20;
+    std::vector<std::string_view> sample;
+    for (size_t p = first_line_pos; p < text.size() && sample.size() < SAMPLE_LINES;)
     {
-        result.error = "No columns detected";
-        return result;
+        const std::string_view line = next_line(text, p);
+        if (!is_skippable_line(line))
+            sample.push_back(line);
     }
+    const char delim = forced_delim != 0 ? forced_delim : detect_delimiter(sample);
+    result.delimiter = delim;
 
-    // Check if first row is a header (at least one non-numeric field)
+    std::vector<std::string_view> fields;
+    std::string                   scratch;
+    split_line(sample.front(), delim, fields, scratch);
+
+    // Header row: at least one field that is neither a number nor a datetime.
     bool has_header = false;
-    for (const auto& f : first_fields)
+    for (std::string_view f : fields)
     {
-        float  dummy          = 0.0f;
-        double datetime_dummy = 0.0;
-        if (!trim_copy(f).empty() && !try_parse_float(f, dummy)
-            && !try_parse_datetime(f, datetime_dummy))
+        double dummy = 0.0;
+        if (!f.empty() && !try_parse_double(f, dummy) && !try_parse_datetime(f, dummy)
+            && !(delim != ',' && try_parse_decimal_comma(f, dummy)))
         {
             has_header = true;
             break;
         }
     }
 
-    size_t data_start = 0;
+    result.num_cols = fields.size();
     if (has_header)
     {
-        result.headers = first_fields;
-        data_start     = 1;
+        for (std::string_view f : fields)
+            result.headers.emplace_back(f);
     }
     else
     {
-        // Generate default column names
+        // Without a header a short first row must not hide later columns.
+        std::vector<std::string_view> probe;
+        std::string                   probe_scratch;
+        for (std::string_view line : sample)
+        {
+            split_line(line, delim, probe, probe_scratch);
+            result.num_cols = std::max(result.num_cols, probe.size());
+        }
         for (size_t i = 0; i < result.num_cols; ++i)
             result.headers.push_back("Column " + std::to_string(i + 1));
     }
-
-    // Initialize columns
-    result.columns.resize(result.num_cols);
-    // Per-column double base for values that exceed float precision
-    // (datetimes and large numeric timestamps).  The base is recorded in
-    // CsvData::column_offsets so callers can recover absolute values.
-    std::vector<std::optional<double>> column_bases(result.num_cols);
-
-    // Parse data rows
-    for (size_t i = data_start; i < lines.size(); ++i)
+    if (result.num_cols == 0)
     {
-        auto fields = split_line(lines[i], delim);
-        for (size_t c = 0; c < result.num_cols; ++c)
-        {
-            float val = 0.0f;
-            if (c < fields.size())
-            {
-                const std::string trimmed_field  = trim_copy(fields[c]);
-                double            datetime_value = 0.0;
-                const bool        has_datetime_shape =
-                    looks_like_datetime_candidate(std::string_view(trimmed_field));
+        result.error = "No columns detected";
+        return result;
+    }
+    const size_t ncols = result.num_cols;
 
-                if (has_datetime_shape && try_parse_datetime(trimmed_field, datetime_value))
-                {
-                    if (!column_bases[c].has_value())
-                        column_bases[c] = datetime_value;
-                    val = static_cast<float>(datetime_value - *column_bases[c]);
-                }
-                else
-                {
-                    // Parse as double first to detect large numeric values
-                    // (e.g. epoch timestamps ~1.7e9) that exceed float's
-                    // ~7-digit precision.  Store them relative to the first
-                    // value in the column; the base is recorded in
-                    // column_offsets so the absolute value is preserved.
-                    double double_val = 0.0;
-                    if (try_parse_double(trimmed_field, double_val) && std::abs(double_val) > 1e6)
-                    {
-                        if (!column_bases[c].has_value())
-                            column_bases[c] = double_val;
-                        val = static_cast<float>(double_val - *column_bases[c]);
-                    }
-                    else
-                    {
-                        try_parse_float(fields[c], val);
-                    }
-                }
-            }
-            result.columns[c].push_back(val);
+    // Rows are parsed straight from the buffer into float columns.
+    pos = first_line_pos;
+    if (has_header)
+        next_line(text, pos);
+    const size_t row_estimate =
+        static_cast<size_t>(
+            std::count(text.begin() + static_cast<std::ptrdiff_t>(pos), text.end(), '\n'))
+        + 1;
+    result.columns.resize(ncols);
+    for (auto& col : result.columns)
+        col.reserve(row_estimate);
+
+    // Per-column double base for values that exceed float precision
+    // (datetimes and large numbers).  It is chosen at the first such value and
+    // the rows stored before it are rebased, so every row of a column is
+    // relative to the same base: absolute = column_offsets[c] + columns[c][i].
+    std::vector<double>  base(ncols, 0.0);
+    std::vector<uint8_t> has_base(ncols, 0);
+    std::vector<size_t>  numeric_cells(ncols, 0);
+    std::vector<size_t>  datetime_cells(ncols, 0);
+    std::vector<size_t>  text_cells(ncols, 0);
+    const float          nan = std::numeric_limits<float>::quiet_NaN();
+
+    auto store = [&](size_t c, double value, bool force_base)
+    {
+        auto& col = result.columns[c];
+        if (has_base[c] == 0 && std::isfinite(value) && (force_base || std::abs(value) > 1e6))
+        {
+            has_base[c] = 1;
+            base[c]     = value;
+            for (float& earlier : col)
+                earlier = static_cast<float>(static_cast<double>(earlier) - value);
         }
+        col.push_back(static_cast<float>(value - base[c]));
+    };
+
+    static constexpr size_t PREVIEW_ROWS = 8;
+    size_t                  rows         = 0;
+    while (pos < text.size())
+    {
+        const std::string_view line = next_line(text, pos);
+        if (is_skippable_line(line))
+            continue;
+        split_line(line, delim, fields, scratch);
+        if (rows < PREVIEW_ROWS)
+        {
+            auto& row = result.preview.emplace_back(ncols);
+            for (size_t c = 0; c < ncols && c < fields.size(); ++c)
+                row[c].assign(fields[c]);
+        }
+        for (size_t c = 0; c < ncols; ++c)
+        {
+            const std::string_view field = c < fields.size() ? fields[c] : std::string_view{};
+            double                 value = 0.0;
+            if (field.empty())
+            {
+                // Missing cell: a gap in the line, never a zero.
+                result.columns[c].push_back(nan);
+            }
+            else if (looks_like_datetime_candidate(field) && try_parse_datetime(field, value))
+            {
+                ++numeric_cells[c];
+                ++datetime_cells[c];
+                store(c, value, true);
+            }
+            else if (try_parse_double(field, value)
+                     || (delim != ',' && try_parse_decimal_comma(field, value)))
+            {
+                ++numeric_cells[c];
+                store(c, value, false);
+            }
+            else
+            {
+                ++text_cells[c];
+                result.columns[c].push_back(nan);
+            }
+        }
+        ++rows;
+        if (progress && (rows & 0xFFF) == 0)
+            progress->store(static_cast<float>(pos) / static_cast<float>(text.size()),
+                            std::memory_order_relaxed);
     }
 
-    result.column_offsets.resize(result.num_cols, 0.0);
-    for (size_t c = 0; c < result.num_cols; ++c)
-        result.column_offsets[c] = column_bases[c].value_or(0.0);
+    result.num_rows       = rows;
+    result.column_offsets = std::move(base);
+    result.column_is_text.resize(ncols, 0);
+    result.column_is_datetime.resize(ncols, 0);
+    size_t total_numeric = 0;
+    for (size_t c = 0; c < ncols; ++c)
+    {
+        total_numeric += numeric_cells[c];
+        // Mostly words (or nothing at all): a text column, not plottable.
+        result.column_is_text[c]     = (numeric_cells[c] == 0 || text_cells[c] > numeric_cells[c]);
+        result.column_is_datetime[c] = (datetime_cells[c] * 2 > numeric_cells[c]);
+    }
+    if (progress)
+        progress->store(1.0f, std::memory_order_relaxed);
 
-    result.num_rows = lines.size() - data_start;
+    if (rows == 0)
+        result.error = has_header ? "No data rows below the header" : "File is empty";
+    else if (total_numeric == 0)
+        result.error = "No numeric values found";
     return result;
 }
 

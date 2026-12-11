@@ -495,6 +495,14 @@ bool service_window_exports(WindowPngExport&     png_export,
 {
     png_export.collect(vk);
 
+    // Further save_png() / save_svg() / save_pdf() requests of a figure take
+    // their turn once its previous ones were scheduled or written.
+    for (auto id : registry.all_ids())
+    {
+        if (Figure* fig = registry.get(id))
+            fig->promote_queued_export();
+    }
+
     // Figure-only PNG / clipboard images, for every figure (not just the one
     // on screen): rendered offscreen, written before this call returns.
     for (auto id : registry.all_ids())

@@ -12,7 +12,6 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "python"))
 
 import spectra
-from spectra import _codec as codec, _protocol as P
 
 
 def main() -> None:
@@ -24,12 +23,8 @@ def main() -> None:
     ax = fig.subplot(1, 1, 1)
     fig.show()
 
-    # Subscribe via raw request (no high-level API yet).
-    # Sentinel series_index=0xFFFFFFFF asks the daemon to auto-create a series.
-    payload = codec.encode_req_subscribe_topic(topic_name, fig._id, 0)
-    reply = sess._request(P.REQ_SUBSCRIBE_TOPIC, payload)
-    info = codec.decode_resp_subscribe_topic(reply["payload"])
-    print(f"Subscribed: {info}")
+    series = ax.subscribe_topic(topic_name)
+    print(f"Subscribed: series {series._index}")
 
     # Block until the figure window closes.
     sess.show()

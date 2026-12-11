@@ -6,6 +6,7 @@
 //
 // CLI:
 //   --ulog FILE       open a ULog file on launch
+//   --compare FILE    open a second ULog to compare with the first
 //   --port PORT       MAVLink UDP listen port (default 14540)
 //   --connect         auto-connect to MAVLink on launch
 //   --link LINK       connect to udp://:PORT, udpout://HOST:PORT, tcp://HOST:PORT or

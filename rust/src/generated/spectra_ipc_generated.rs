@@ -37,10 +37,10 @@ pub mod fb {
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_DIFF_OP_TYPE: u8 = 1;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_DIFF_OP_TYPE: u8 = 50;
+pub const ENUM_MAX_DIFF_OP_TYPE: u8 = 59;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_DIFF_OP_TYPE: [DiffOpType; 40] = [
+pub const ENUM_VALUES_DIFF_OP_TYPE: [DiffOpType; 41] = [
   DiffOpType::SET_AXIS_LIMITS,
   DiffOpType::SET_SERIES_COLOR,
   DiffOpType::SET_SERIES_VISIBLE,
@@ -81,6 +81,7 @@ pub const ENUM_VALUES_DIFF_OP_TYPE: [DiffOpType; 40] = [
   DiffOpType::SET_SERIES_COLOR_VALUES,
   DiffOpType::SET_COLORBAR_VISIBLE,
   DiffOpType::SET_AXIS_TICKS,
+  DiffOpType::SET_COLORBAR_LABEL,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -128,9 +129,10 @@ impl DiffOpType {
   pub const SET_SERIES_COLOR_VALUES: Self = Self(48);
   pub const SET_COLORBAR_VISIBLE: Self = Self(49);
   pub const SET_AXIS_TICKS: Self = Self(50);
+  pub const SET_COLORBAR_LABEL: Self = Self(59);
 
   pub const ENUM_MIN: u8 = 1;
-  pub const ENUM_MAX: u8 = 50;
+  pub const ENUM_MAX: u8 = 59;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::SET_AXIS_LIMITS,
     Self::SET_SERIES_COLOR,
@@ -172,6 +174,7 @@ impl DiffOpType {
     Self::SET_SERIES_COLOR_VALUES,
     Self::SET_COLORBAR_VISIBLE,
     Self::SET_AXIS_TICKS,
+    Self::SET_COLORBAR_LABEL,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -216,6 +219,7 @@ impl DiffOpType {
       Self::SET_SERIES_COLOR_VALUES => Some("SET_SERIES_COLOR_VALUES"),
       Self::SET_COLORBAR_VISIBLE => Some("SET_COLORBAR_VISIBLE"),
       Self::SET_AXIS_TICKS => Some("SET_AXIS_TICKS"),
+      Self::SET_COLORBAR_LABEL => Some("SET_COLORBAR_LABEL"),
       _ => None,
     }
   }
@@ -2190,6 +2194,7 @@ impl<'a> SnapshotAxisState<'a> {
   pub const VT_XTICK_LABELS: flatbuffers::VOffsetT = 58;
   pub const VT_YTICK_LABELS: flatbuffers::VOffsetT = 60;
   pub const VT_TWIN_OF: flatbuffers::VOffsetT = 62;
+  pub const VT_COLORBAR_LABEL: flatbuffers::VOffsetT = 64;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -2207,6 +2212,7 @@ impl<'a> SnapshotAxisState<'a> {
     builder.add_y_min(args.y_min);
     builder.add_x_max(args.x_max);
     builder.add_x_min(args.x_min);
+    if let Some(x) = args.colorbar_label { builder.add_colorbar_label(x); }
     builder.add_twin_of(args.twin_of);
     if let Some(x) = args.ytick_labels { builder.add_ytick_labels(x); }
     if let Some(x) = args.xtick_labels { builder.add_xtick_labels(x); }
@@ -2445,6 +2451,13 @@ impl<'a> SnapshotAxisState<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<i32>(SnapshotAxisState::VT_TWIN_OF, Some(-1)).unwrap()}
   }
+  #[inline]
+  pub fn colorbar_label(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(SnapshotAxisState::VT_COLORBAR_LABEL, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for SnapshotAxisState<'_> {
@@ -2484,6 +2497,7 @@ impl flatbuffers::Verifiable for SnapshotAxisState<'_> {
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("xtick_labels", Self::VT_XTICK_LABELS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<&'_ str>>>>("ytick_labels", Self::VT_YTICK_LABELS, false)?
      .visit_field::<i32>("twin_of", Self::VT_TWIN_OF, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<&str>>("colorbar_label", Self::VT_COLORBAR_LABEL, false)?
      .finish();
     Ok(())
   }
@@ -2519,6 +2533,7 @@ pub struct SnapshotAxisStateArgs<'a> {
     pub xtick_labels: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub ytick_labels: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub twin_of: i32,
+    pub colorbar_label: Option<flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for SnapshotAxisStateArgs<'a> {
   #[inline]
@@ -2554,6 +2569,7 @@ impl<'a> Default for SnapshotAxisStateArgs<'a> {
       xtick_labels: None,
       ytick_labels: None,
       twin_of: -1,
+      colorbar_label: None,
     }
   }
 }
@@ -2684,6 +2700,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> SnapshotAxisStateBuilder<'a, 'b
     self.fbb_.push_slot::<i32>(SnapshotAxisState::VT_TWIN_OF, twin_of, -1);
   }
   #[inline]
+  pub fn add_colorbar_label(&mut self, colorbar_label: flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(SnapshotAxisState::VT_COLORBAR_LABEL, colorbar_label);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> SnapshotAxisStateBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     SnapshotAxisStateBuilder {
@@ -2731,6 +2751,7 @@ impl core::fmt::Debug for SnapshotAxisState<'_> {
       ds.field("xtick_labels", &self.xtick_labels());
       ds.field("ytick_labels", &self.ytick_labels());
       ds.field("twin_of", &self.twin_of());
+      ds.field("colorbar_label", &self.colorbar_label());
       ds.finish()
   }
 }

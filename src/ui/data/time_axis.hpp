@@ -1,0 +1,41 @@
+#pragma once
+
+// time_axis.hpp — the two ways a time x axis is shown.
+//
+//  - date/time: x values are Unix epoch seconds and the ticks are calendar
+//    labels (Axes::xaxis_datetime(true)).
+//  - seconds from start: the same data shifted so the first sample is 0
+//    (Axes::xaxis_time_origin() remembers the Unix time of that 0).
+//
+// CSV datetime columns start in the first view, log files (MCAP, ULog) in the
+// second; the "X axis as date/time" command switches an axes between them.
+
+#include <vector>
+
+namespace spectra
+{
+
+class Axes;
+
+// x values at or above this are taken for Unix epoch seconds (year 2001+).
+inline constexpr double EPOCH_SECONDS_MIN = 1.0e9;
+
+// Shift every series of `ax` and its x limits by `delta` seconds.
+void shift_x_axis(Axes& ax, double delta);
+
+// Switch `ax` to date/time ticks (`on`) or to seconds from start.  Epoch-scale
+// data is shifted so the readout stays meaningful either way; data that is
+// already small (boot time, plain seconds) only changes its tick labels.
+void set_x_axis_datetime(Axes& ax, bool on);
+// Same for several axes at once (subplots that share their x axis): they get
+// one common origin and their limits move together.
+void set_x_axis_datetime(const std::vector<Axes*>& axes, bool on);
+
+// For a log series whose first sample is at Unix/boot time `first_time` and
+// that is about to be added to `ax`: the amount to subtract from its
+// timestamps so it lands on the axes' time base.  An empty axes showing
+// seconds takes `first_time` as its origin when that is epoch-scale; a
+// date/time axes keeps absolute times (returns 0).
+double log_time_shift(Axes& ax, double first_time);
+
+}   // namespace spectra

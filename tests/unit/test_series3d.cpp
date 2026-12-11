@@ -1065,6 +1065,17 @@ TEST(FigureIntegration, Subplot3dOutOfRange)
 {
     Figure fig;
     EXPECT_THROW(fig.subplot3d(1, 1, 0), std::out_of_range);
+    try
+    {
+        fig.subplot(2, 3, 0);
+        ADD_FAILURE() << "subplot(2, 3, 0) did not throw";
+    }
+    catch (const std::out_of_range& e)
+    {
+        // The message names the call and the valid 1-based range.
+        EXPECT_NE(std::string(e.what()).find("subplot(2, 3, 0)"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find("1..6"), std::string::npos) << e.what();
+    }
     EXPECT_THROW(fig.subplot3d(1, 1, 2), std::out_of_range);
     EXPECT_THROW(fig.subplot3d(0, 1, 1), std::out_of_range);
 }

@@ -503,7 +503,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install vulkan-headers vulkan-loader glslang molten-vk glfw
+          brew install vulkan-headers vulkan-loader glslang molten-vk glfw zstd lz4
           python -m venv .venv
           source .venv/bin/activate
           python -m pip install --upgrade pip
@@ -767,6 +767,8 @@ jobs:
               libxi-dev \
               libxkbcommon-dev \
               libgl1-mesa-dev \
+              libzstd-dev \
+              liblz4-dev \
               glslang-tools \
               nlohmann-json3-dev \
               libtinyxml2-dev \

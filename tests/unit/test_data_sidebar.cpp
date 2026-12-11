@@ -482,6 +482,84 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     std::filesystem::remove(path);
 }
 
+TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
+{
+    const std::string path = temp_path("toggle.csv");
+    {
+        std::ofstream f(path);
+        f << "t,a,label\n0,1,x\n1,2,y\n2,3,z\n";
+    }
+    DataSidebarModel     model;
+    BuiltinProviderHooks hooks;
+    CsvProvider*         csv = install_builtin_providers(model, hooks);
+    ASSERT_NE(csv, nullptr);
+    ASSERT_NE(csv->open_file(path), 0u);
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &ax;
+            return t;
+        });
+    std::vector<spectra::Series*> removed;
+    model.set_series_hooks(
+        [&](const spectra::Series* s)
+        {
+            for (const auto& own : ax.series())
+            {
+                if (own.get() == s)
+                    return true;
+            }
+            return false;
+        },
+        [&](spectra::AxesBase*, spectra::Series* s) { removed.push_back(s); });
+    model.refresh();
+    model.set_query("a");   // filtering expands everything
+
+    size_t a_row     = model.rows().size();
+    size_t label_row = model.rows().size();
+    for (size_t i = 0; i < model.rows().size(); ++i)
+    {
+        if (model.rows()[i].kind != RowKind::Field)
+            continue;
+        if (model.rows()[i].label == "a")
+            a_row = i;
+        if (model.rows()[i].label == "label")
+            label_row = i;
+    }
+    ASSERT_LT(a_row, model.rows().size());
+    EXPECT_EQ(model.plotted_series(a_row), nullptr);
+
+    // First activation plots and marks the field with its series.
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    ASSERT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(model.plotted_series(a_row), ax.series()[0].get());
+
+    // Second activation asks the host to remove exactly that series.
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_EQ(removed[0], ax.series()[0].get());
+    EXPECT_EQ(model.plotted_series(a_row), nullptr);
+
+    // A series the user deleted elsewhere stops being marked.
+    ax.clear_series();
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    ASSERT_EQ(ax.series().size(), 1u);
+    ax.clear_series();
+    model.drop_dead_series();
+    EXPECT_EQ(model.plotted_series(a_row), nullptr);
+
+    // Text columns are listed but cannot be plotted.
+    if (label_row < model.rows().size())
+    {
+        EXPECT_FALSE(model.toggle_row(label_row).ok);
+        EXPECT_TRUE(model.status_is_error());
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(DataSidebarProviders, TopicsGroupBySourceAndSubscribe)
 {
     using spectra::ui::topics::TopicsPanel;

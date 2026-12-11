@@ -90,6 +90,9 @@ class FigureModel
     // Set grid visibility. Returns a DiffOp.
     ipc::DiffOp set_grid_visible(uint64_t figure_id, uint32_t axes_index, bool visible);
     ipc::DiffOp set_colorbar_visible(uint64_t figure_id, uint32_t axes_index, bool visible);
+    ipc::DiffOp set_colorbar_label(uint64_t           figure_id,
+                                   uint32_t           axes_index,
+                                   const std::string& label);
     // Fixed ticks of one axis (0 = x, 1 = y); `set` false = automatic.
     // false (and no op) when the axes does not exist.
     bool set_axis_ticks(uint64_t                 figure_id,

@@ -114,6 +114,13 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     {
         m.command("view.toggle_spikes_3d", "Spike Lines");
     }
+    if (!state.is_3d)
+    {
+        m.command("axes.toggle_x_datetime", "X Axis as Date/Time");
+        m.separator();
+        m.command("figure.add_subplot_below");
+        m.command("figure.add_subplot_right");
+    }
     m.separator();
 
     // ── Axis linking (only meaningful with several axes) ─────────────────

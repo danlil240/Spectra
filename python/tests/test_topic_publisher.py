@@ -125,3 +125,42 @@ def test_publisher_checks_cached_transport_liveness_before_publish(monkeypatch):
     assert old.sent == [P.HELLO, P.REQ_DECLARE_TOPIC]
     assert pub._socket_path == "new.sock"
     pub.close()
+
+
+def _bare_publisher(kind="2d"):
+    pub = topic_mod.Publisher.__new__(topic_mod.Publisher)
+    pub._stride = 3 if kind == "3d" else 2
+    pub._closed = True
+    pub._transport = None
+    return pub
+
+
+def test_publish_accepts_one_sequence_per_component():
+    pub = _bare_publisher()
+    assert pub._flatten(([0.0, 1.0, 2.0], [5.0, 6.0, 7.0])) == [0.0, 5.0, 1.0, 6.0, 2.0, 7.0]
+    assert pub._flatten((1.0, 2.0)) == [1.0, 2.0]
+    assert pub._flatten(([(0, 1), (2, 3)],)) == [0.0, 1.0, 2.0, 3.0]
+    pub3 = _bare_publisher("3d")
+    assert pub3._flatten(([0, 1], [2, 3], [4, 5])) == [0.0, 2.0, 4.0, 1.0, 3.0, 5.0]
+    import pytest
+
+    with pytest.raises(ValueError, match="same length"):
+        pub._flatten(([0.0, 1.0], [5.0]))
+
+
+def test_publisher_kind_by_name(monkeypatch):
+    monkeypatch.setattr(topic_mod.Publisher, "_connect_and_declare", lambda self: True)
+    assert topic_mod.Publisher("a", kind="2d").kind == topic_mod.KIND_SCALAR_2D
+    assert topic_mod.Publisher("a", kind="3D").kind == topic_mod.KIND_SCALAR_3D
+    import pytest
+
+    with pytest.raises(ValueError, match="'2d' or '3d'"):
+        topic_mod.Publisher("a", kind="4d")
+
+
+def test_public_names_used_by_the_docs():
+    import spectra
+
+    assert callable(spectra.save_session) and callable(spectra.restore_session)
+    assert hasattr(spectra.Axes, "subscribe_topic")
+    assert "EmbedSurface" in spectra.__all__

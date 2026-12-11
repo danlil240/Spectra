@@ -7,12 +7,12 @@ namespace spectra
 
 void ImGuiIntegration::select_series(Figure* fig, Axes* ax, int ax_idx, Series* s, int s_idx)
 {
-    bool shift_down = false;
+    bool multi_mod = false;
     if (initialized_ && ImGui::GetCurrentContext() == imgui_context_)
-        shift_down = ImGui::GetIO().KeyShift;
+        multi_mod = ImGui::GetIO().KeyShift || ImGui::GetIO().KeyCtrl;
 
-    // Shift+click: toggle in multi-selection (add/remove without clearing others)
-    if (shift_down)
+    // Shift+click or Ctrl+click: toggle in multi-selection (add/remove without clearing others)
+    if (multi_mod)
     {
         toggle_series_in_selection(fig, ax, static_cast<AxesBase*>(ax), ax_idx, s, s_idx);
         return;

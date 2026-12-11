@@ -126,6 +126,13 @@ class ShortcutManager
     // Register all default shortcuts (call once at startup).
     void register_defaults();
 
+    // Capture current bindings as the default snapshot for restore_defaults().
+    void snapshot_defaults();
+
+    // Restore bindings to the last captured default snapshot. Returns true if a
+    // snapshot existed and was restored.
+    bool restore_defaults();
+
     // Total number of bindings.
     size_t count() const;
 
@@ -136,11 +143,14 @@ class ShortcutManager
     CommandRegistry*                                        registry_ = nullptr;
     mutable std::mutex                                      mutex_;
     std::unordered_map<Shortcut, std::string, ShortcutHash> bindings_;
+    std::unordered_map<Shortcut, std::string, ShortcutHash> default_bindings_;
+    bool                                                    has_defaults_snapshot_ = false;
     KeyGate                                                 key_gate_;
 
     // GLFW action constants (to avoid including GLFW in header).
     // Named with kGlfw prefix to avoid macro conflicts when GLFW is included.
-    static constexpr int kGlfwPress = 1;
+    static constexpr int kGlfwPress  = 1;
+    static constexpr int kGlfwRepeat = 2;
 };
 
 // Shortcut text to show next to a command in a menu, e.g. "Ctrl+Shift+T".

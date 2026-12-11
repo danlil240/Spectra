@@ -197,6 +197,11 @@ class AxesBase
     bool colorbar_visible() const { return colorbar_visible_; }
     void show_colorbar(bool visible) { colorbar_visible_ = visible; }
 
+    /// Text along the colorbar (what its values are, e.g. "Temperature (K)").
+    /// Empty: no label.  Shown when the colorbar is.
+    const std::string& colorbar_label() const { return colorbar_label_; }
+    void               set_colorbar_label(const std::string& label) { colorbar_label_ = label; }
+
     /// @brief Mutable tick/label/grid style.
     AxisStyle&       axis_style() { return axis_style_; }
     const AxisStyle& axis_style() const { return axis_style_; }
@@ -209,6 +214,7 @@ class AxesBase
    protected:
     std::vector<std::unique_ptr<Series>> series_;
     std::string                          title_;
+    std::string                          colorbar_label_;
     bool                                 grid_enabled_        = true;
     bool                                 border_enabled_      = true;
     bool                                 colorbar_visible_    = false;
@@ -428,6 +434,13 @@ class Axes : public AxesBase
     bool xaxis_datetime() const { return x_datetime_; }
     void yaxis_datetime(bool enabled) { y_datetime_ = enabled; }
     bool yaxis_datetime() const { return y_datetime_; }
+
+    /// Unix time (seconds) that x = 0 stands for while the axis shows a time
+    /// span as "seconds from start" instead of dates; 0 when the x values are
+    /// not shifted.  Bookkeeping only (ticks and limits do not read it): the
+    /// "X axis as date/time" toggle uses it to move between the two views.
+    void   xaxis_time_origin(double unix_seconds) { x_time_origin_ = unix_seconds; }
+    double xaxis_time_origin() const { return x_time_origin_; }
 
     /// Fixed ticks (matplotlib's xticks / yticks): marks only at `positions`
     /// inside the axis limits, labelled with `labels` (same length) or, when
@@ -654,10 +667,11 @@ class Axes : public AxesBase
 
     std::string               xlabel_;
     std::string               ylabel_;
-    ScaleType                 xscale_     = ScaleType::Linear;
-    ScaleType                 yscale_     = ScaleType::Linear;
-    bool                      x_datetime_ = false;
-    bool                      y_datetime_ = false;
+    ScaleType                 xscale_        = ScaleType::Linear;
+    ScaleType                 yscale_        = ScaleType::Linear;
+    bool                      x_datetime_    = false;
+    double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
+    bool                      y_datetime_    = false;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;
     AutoscaleMode             autoscale_mode_ = AutoscaleMode::Padded;

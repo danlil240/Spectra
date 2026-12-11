@@ -170,6 +170,40 @@ inline int sdl3_to_spectra_key(SDL_Keycode sym)
             return 300;
         case SDLK_F12:
             return 301;
+        case SDLK_KP_0:
+            return 320;
+        case SDLK_KP_1:
+            return 321;
+        case SDLK_KP_2:
+            return 322;
+        case SDLK_KP_3:
+            return 323;
+        case SDLK_KP_4:
+            return 324;
+        case SDLK_KP_5:
+            return 325;
+        case SDLK_KP_6:
+            return 326;
+        case SDLK_KP_7:
+            return 327;
+        case SDLK_KP_8:
+            return 328;
+        case SDLK_KP_9:
+            return 329;
+        case SDLK_KP_DECIMAL:
+            return 330;
+        case SDLK_KP_DIVIDE:
+            return 331;
+        case SDLK_KP_MULTIPLY:
+            return 332;
+        case SDLK_KP_MINUS:
+            return 333;
+        case SDLK_KP_PLUS:
+            return 334;
+        case SDLK_KP_ENTER:
+            return 335;
+        case SDLK_KP_EQUALS:
+            return 336;
         case SDLK_LSHIFT:
             return 340;
         case SDLK_LCTRL:

@@ -371,6 +371,17 @@ class Figure
     /// consume pending requests without requiring friend access).
     FigureExportRequest export_req_;
     FigureAnimState     anim_;
+    /// Further save_png() / save_svg() / save_pdf() requests of a kind whose
+    /// slot in export_req_ was already taken, in call order.
+    std::vector<FigureExportRequest> queued_exports_;
+
+    /// @brief Move the next queued request into export_req_ once the file
+    /// requests there are done (all three paths empty).  Returns true if a
+    /// request was moved.
+    bool promote_queued_export();
+    /// @brief Drop the file requests in export_req_ (they have been written)
+    /// and move the next queued request in.  Returns false when none is left.
+    bool advance_export_queue();
 
    private:
     // Re-group the 2D axes for share_x_ / share_y_ (called when a mode is set
@@ -403,5 +414,18 @@ class Figure
     ShareAxes   share_x_ = ShareAxes::None;
     ShareAxes   share_y_ = ShareAxes::None;
 };
+
+/// @brief Render @p figure offscreen now and write it to @p path.
+///
+/// The format follows the extension: .png, .svg or .pdf (anything else is
+/// rejected with an error in the log).  Unlike Figure::save_png(), which
+/// writes the file when the app runs, this returns once the file is on disk,
+/// needs no window or display and leaves the figure untouched; it draws a copy
+/// of the figure, so series added by plugins are not included.
+/// ExportOptions::theme defaults to "light" here, the usual choice for files.
+/// Returns false when nothing was written (bad path, no Vulkan device).
+bool render_to_file(const Figure&        figure,
+                    const std::string&   path,
+                    const ExportOptions& options = {});
 
 }   // namespace spectra

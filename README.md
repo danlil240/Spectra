@@ -240,7 +240,7 @@ sudo apt install build-essential cmake ninja-build git pkg-config \
     libvulkan-dev vulkan-validationlayers mesa-vulkan-drivers \
     glslang-tools \
     libwayland-dev libxrandr-dev libxinerama-dev libxcursor-dev \
-    libxi-dev libxkbcommon-dev libgl1-mesa-dev \
+    libxi-dev libxkbcommon-dev libgl1-mesa-dev libzstd-dev liblz4-dev \
     python3 python3-pillow libeigen3-dev
 
 git clone https://github.com/danlil240/Spectra.git

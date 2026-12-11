@@ -1414,9 +1414,10 @@ void ImGuiIntegration::draw_split_view_splitters()
     }
 
     // Handle splitter interaction
-    if (dock_system_->is_over_splitter(mouse.x, mouse.y))
+    SplitPane* hovered_splitter = dock_system_->split_view().splitter_at_point(mouse.x, mouse.y);
+    if (hovered_splitter)
     {
-        auto dir = dock_system_->splitter_direction_at(mouse.x, mouse.y);
+        auto dir = hovered_splitter->split_direction();
         ImGui::SetMouseCursor(dir == SplitDirection::Horizontal ? ImGuiMouseCursor_ResizeEW
                                                                 : ImGuiMouseCursor_ResizeNS);
 
@@ -1466,6 +1467,7 @@ void ImGuiIntegration::draw_split_view_splitters()
         Rect sr          = node->splitter_rect();
         bool is_dragging = dock_system_->is_dragging_splitter()
                            && dock_system_->split_view().dragging_splitter() == node;
+        bool is_hovered = (hovered_splitter == node);
 
         // Splitter background
         ImU32 splitter_color = 0;
@@ -1475,6 +1477,13 @@ void ImGuiIntegration::draw_split_view_splitters()
                                       static_cast<int>(theme.accent.g * 255),
                                       static_cast<int>(theme.accent.b * 255),
                                       200);
+        }
+        else if (is_hovered)
+        {
+            splitter_color = IM_COL32(static_cast<int>(theme.accent.r * 255),
+                                      static_cast<int>(theme.accent.g * 255),
+                                      static_cast<int>(theme.accent.b * 255),
+                                      130);
         }
         else
         {

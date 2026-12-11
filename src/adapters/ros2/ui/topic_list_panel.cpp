@@ -1604,25 +1604,28 @@ void TopicListPanel::draw_topic_row(const TopicInfo& info, TopicStats& stats)
         if (select_cb_)
             select_cb_(info.name);
     }
+    FieldDragPayload row_payload;
+    if (drag_drop_)
+    {
+        row_payload.topic_name = info.name;
+        row_payload.field_path = "";
+        row_payload.type_name  = info.types.empty() ? "" : info.types[0];
+        row_payload.label      = info.name;
+        drag_drop_->begin_drag_source(row_payload);
+    }
+
     if (ImGui::BeginPopupContextItem("##topic_row_context"))
     {
+        if (drag_drop_)
+        {
+            drag_drop_->draw_context_menu_items(row_payload);
+            ImGui::Separator();
+        }
         if (ImGui::MenuItem("Copy topic name"))
             ImGui::SetClipboardText(info.name.c_str());
         if (!info.types.empty() && ImGui::MenuItem("Copy topic type"))
             ImGui::SetClipboardText(info.types.front().c_str());
         ImGui::EndPopup();
-    }
-
-    if (drag_drop_)
-    {
-        FieldDragPayload payload;
-        payload.topic_name = info.name;
-        payload.field_path = "";
-        payload.type_name  = info.types.empty() ? "" : info.types[0];
-        payload.label      = info.name;
-        drag_drop_->begin_drag_source(payload);
-        std::string ctx_id = std::string("##tctx_") + info.name;
-        drag_drop_->show_context_menu(payload, ctx_id.c_str());
     }
 
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
@@ -1988,25 +1991,28 @@ void TopicListPanel::draw_schema_field(
                 false,
                 ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
                 ImVec2(0, ImGui::GetTextLineHeight()));
+            FieldDragPayload field_payload;
+            if (drag_drop_)
+            {
+                field_payload.topic_name = topic_name;
+                field_payload.field_path = field.full_path;
+                field_payload.type_name  = type_name;
+                field_payload.label = FieldDragPayload::make_label(topic_name, field.full_path);
+                drag_drop_->begin_drag_source(field_payload);
+            }
+
             if (ImGui::BeginPopupContextItem("##field_context"))
             {
+                if (drag_drop_)
+                {
+                    drag_drop_->draw_context_menu_items(field_payload);
+                    ImGui::Separator();
+                }
                 if (ImGui::MenuItem("Copy field path"))
                     ImGui::SetClipboardText(field.full_path.c_str());
                 if (ImGui::MenuItem("Copy topic name"))
                     ImGui::SetClipboardText(topic_name.c_str());
                 ImGui::EndPopup();
-            }
-
-            if (drag_drop_)
-            {
-                FieldDragPayload payload;
-                payload.topic_name = topic_name;
-                payload.field_path = field.full_path;
-                payload.type_name  = type_name;
-                payload.label      = FieldDragPayload::make_label(topic_name, field.full_path);
-                drag_drop_->begin_drag_source(payload);
-                const std::string ctx_id = std::format("##topic_monitor_ctx_{}", field.full_path);
-                drag_drop_->show_context_menu(payload, ctx_id.c_str());
             }
 
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) && field_plot_cb_)

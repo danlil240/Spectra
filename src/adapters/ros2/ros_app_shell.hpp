@@ -120,7 +120,8 @@ struct RosAppConfig
     // Autosave file; empty = ros_autosave.session.json in the config directory.
     std::string autosave_file;
 
-    LayoutMode layout = LayoutMode::Default;
+    LayoutMode layout          = LayoutMode::Default;
+    bool       layout_explicit = false;
 
     double time_window_s = 30.0;
 
@@ -435,8 +436,9 @@ class RosAppShell : private RosPanelActions
     // 1 % of the visible span of the reference plot.  No-op when no bag is open.
     void step_bag(int steps);
 
-    // Rebuild File > Recent Bags from the stored list.
+    // Rebuild File > Recent Bags and File > Recent Sessions from the stored lists.
     void sync_recent_bags_menu();
+    void sync_recent_sessions_menu();
 
     bool add_topic_plot(const std::string& topic_field, const std::string& type_hint = "");
     void clear_plots();

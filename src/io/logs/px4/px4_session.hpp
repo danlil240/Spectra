@@ -28,6 +28,8 @@ struct Px4Session
     std::string               last_file;   // empty in a preset
     std::vector<SubplotGroup> groups;
     bool                      link_x{true};
+    bool                      show_flight_modes{true};
+    bool                      show_events{true};
     double                    history_window_s{60.0};
     TimeOrigin                time_origin{TimeOrigin::Boot};   // X = 0 of the log plots
     // MAVLink connection string last used, and what the link may send.  Empty in
@@ -39,6 +41,7 @@ struct Px4Session
     // was open; a field's `log_id` says which of the two it is read from.
     std::string comparison_file;
     TimeOrigin  comparison_time_origin{TimeOrigin::Boot};
+    double      comparison_manual_offset_s{0.0};
 
     // Writes the session to `path` (parent directories are created).  Returns
     // false and fills `error` on failure.

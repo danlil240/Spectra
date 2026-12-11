@@ -15,6 +15,7 @@
 #include <rclcpp/serialization.hpp>
 #include <rclcpp/serialized_message.hpp>
 
+#include "display/occupancy_grid_display.hpp"
 #include "display/odometry_display.hpp"
 #include "display/polygon_display.hpp"
 #include "display/pose_array_display.hpp"
@@ -549,4 +550,25 @@ TEST(MessageDisplays, ANewTopicForgetsTheOldOne)
     f.draw(display);
     EXPECT_EQ(f.scene.entity_count(), 0u);
     EXPECT_EQ(display.status(), DisplayStatus::Warn);
+}
+
+TEST(OccupancyGridDisplay, ConfigBlobPreservesTopicAndAlpha)
+{
+    OccupancyGridDisplay first;
+    first.set_topic("/nav/costmap");
+    first.deserialize_config_blob("topic=/nav/costmap;alpha=0.650");
+    const std::string blob = first.serialize_config_blob();
+    expect_contains(blob, "topic=/nav/costmap");
+    expect_contains(blob, "alpha=0.650");
+
+    OccupancyGridDisplay second;
+    second.deserialize_config_blob(blob);
+    EXPECT_EQ(second.topic(), "/nav/costmap");
+    EXPECT_EQ(second.serialize_config_blob(), blob);
+
+    // Backwards compatibility with legacy alpha-only blobs.
+    OccupancyGridDisplay legacy;
+    legacy.deserialize_config_blob("alpha=0.400");
+    EXPECT_EQ(legacy.topic(), "/map");
+    expect_contains(legacy.serialize_config_blob(), "alpha=0.400");
 }

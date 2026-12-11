@@ -638,24 +638,66 @@ void SceneViewport::draw(bool*              p_open,
                                                             camera_initialized_,
                                                             paint,
                                                             ImVec2(avail.x, canvas_height));
-    if (interaction.picked_index.has_value())
+    if (interaction.clicked && measure_tool_.active())
+    {
+        const ImVec2       origin_screen{canvas_x_, canvas_y_};
+        const spectra::Ray ray = build_pick_ray(camera_,
+                                                ImGui::GetIO().MousePos,
+                                                origin_screen,
+                                                ImVec2(avail.x, canvas_height));
+        if (const auto hit = intersect_ground_plane(ray))
+            measure_tool_.click_point(*hit);
+    }
+    else if (interaction.picked_index.has_value())
+    {
         scene.set_selected_index(*interaction.picked_index);
+    }
     else if (interaction.clicked)
     {
-        if (measure_tool_.active())
+        scene.clear_selection();
+    }
+
+    // Visual overlay for active MeasureTool points, connecting line, and distance readout.
+    if (measure_tool_.active() && measure_tool_.click_count() > 0 && avail.x > 8.0f
+        && canvas_height > 8.0f)
+    {
+        const ImVec2 origin_screen{canvas_x_, canvas_y_};
+        const ImVec2 canvas_sz{avail.x, canvas_height};
+        ImDrawList*  dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(origin_screen,
+                         ImVec2(origin_screen.x + canvas_sz.x, origin_screen.y + canvas_sz.y),
+                         true);
+        const ImU32 accent_col = spectra::ui::to_imu32(spectra::ui::theme().accent);
+        const ImU32 text_col   = spectra::ui::to_imu32(spectra::ui::theme().text_primary);
+        const ImU32 bg_col     = spectra::ui::to_imu32(spectra::ui::theme().bg_elevated, 0.88f);
+
+        ImVec2     p1{};
+        const bool p1_vis =
+            project_point(camera_, measure_tool_.first_point(), origin_screen, canvas_sz, p1);
+        if (p1_vis)
+            dl->AddCircleFilled(p1, 5.0f, accent_col);
+
+        if (measure_tool_.has_result())
         {
-            const ImVec2       origin_screen{canvas_x_, canvas_y_};
-            const spectra::Ray ray = build_pick_ray(camera_,
-                                                    ImGui::GetIO().MousePos,
-                                                    origin_screen,
-                                                    ImVec2(avail.x, canvas_height));
-            if (const auto hit = intersect_ground_plane(ray))
-                measure_tool_.click_point(*hit);
+            ImVec2     p2{};
+            const bool p2_vis =
+                project_point(camera_, measure_tool_.second_point(), origin_screen, canvas_sz, p2);
+            if (p2_vis)
+                dl->AddCircleFilled(p2, 5.0f, accent_col);
+            if (p1_vis && p2_vis)
+            {
+                dl->AddLine(p1, p2, accent_col, 2.0f);
+                const std::string dist_lbl = std::format("{:.3f} m", measure_tool_.distance());
+                const ImVec2      mid{(p1.x + p2.x) * 0.5f + 6.0f, (p1.y + p2.y) * 0.5f - 10.0f};
+                const ImVec2      tsz = ImGui::CalcTextSize(dist_lbl.c_str());
+                dl->AddRectFilled(ImVec2(mid.x - 4.0f, mid.y - 2.0f),
+                                  ImVec2(mid.x + tsz.x + 4.0f, mid.y + tsz.y + 2.0f),
+                                  bg_col,
+                                  3.0f);
+                dl->AddText(mid, text_col, dist_lbl.c_str());
+            }
         }
-        else
-        {
-            scene.clear_selection();
-        }
+        dl->PopClipRect();
     }
 
     ImGui::Separator();

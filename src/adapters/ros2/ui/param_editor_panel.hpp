@@ -378,7 +378,7 @@ class ParamEditorPanel
 
     std::string target_node_;
     std::string title_{"Parameter Editor"};
-    bool        live_edit_{true};
+    bool        live_edit_{false};
 
     // Service clients (recreated on set_target_node)
     rclcpp::Client<rcl_interfaces::srv::ListParameters>::SharedPtr     list_client_;

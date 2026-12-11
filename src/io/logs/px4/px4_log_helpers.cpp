@@ -312,13 +312,17 @@ std::vector<ParamRow> build_parameter_rows(std::span<const ULogParameter> initia
         for (const auto& p : other_initial)
             other[p.key] = parameter_numeric_value(p);
 
+    std::unordered_map<std::string, bool> primary_keys;
+    primary_keys.reserve(initial.size());
+
     std::vector<ParamRow> rows;
-    rows.reserve(initial.size());
+    rows.reserve(initial.size() + (has_other_log ? other_initial.size() : 0));
     for (size_t i = 0; i < initial.size(); ++i)
     {
         ParamRow row;
-        row.index       = i;
-        row.param       = initial[i];
+        row.index = i;
+        row.param = initial[i];
+        primary_keys.emplace(row.param.key, true);
         const double v  = parameter_numeric_value(row.param);
         row.final_value = v;
 
@@ -353,6 +357,24 @@ std::vector<ParamRow> build_parameter_rows(std::span<const ULogParameter> initia
             }
         }
         rows.push_back(std::move(row));
+    }
+
+    // Outer-join A U B: include parameters present only in the comparison log.
+    if (has_other_log)
+    {
+        for (const auto& op : other_initial)
+        {
+            if (primary_keys.find(op.key) != primary_keys.end())
+                continue;
+            ParamRow row;
+            row.index              = rows.size();
+            row.param              = op;
+            row.missing_in_primary = true;
+            row.has_other          = true;
+            row.other_value        = parameter_numeric_value(op);
+            row.differs_from_other = true;
+            rows.push_back(std::move(row));
+        }
     }
     return rows;
 }

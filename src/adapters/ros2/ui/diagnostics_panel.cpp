@@ -1,5 +1,7 @@
 #include "diagnostics_panel.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <format>
@@ -667,8 +669,17 @@ void DiagnosticsPanel::draw_summary_bar()
 
 bool DiagnosticsPanel::draw_filter_bar()
 {
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 80.0f);
-    bool changed = ImGui::InputText("##diagfilter", filter_buf_, sizeof(filter_buf_));
+    const ImGuiStyle& style     = ImGui::GetStyle();
+    const float       expand_w  = ImGui::CalcTextSize("Expand All").x + style.FramePadding.x * 2.0f;
+    const float       coll_w    = ImGui::CalcTextSize("Collapse").x + style.FramePadding.x * 2.0f;
+    const float       buttons_w = expand_w + coll_w + style.ItemSpacing.x * 2.0f;
+    const float       input_w   = std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons_w);
+
+    ImGui::SetNextItemWidth(input_w);
+    bool changed = ImGui::InputTextWithHint("##diagfilter",
+                                            "Filter components...",
+                                            filter_buf_,
+                                            sizeof(filter_buf_));
     if (changed)
         filter_str_ = filter_buf_;
 
@@ -699,6 +710,36 @@ void DiagnosticsPanel::draw_component_table()
     ImGui::TableSetupColumn("History", ImGuiTableColumnFlags_WidthFixed, 80.0f);
     ImGui::TableHeadersRow();
 
+    auto to_lower = [](std::string s)
+    {
+        std::transform(s.begin(),
+                       s.end(),
+                       s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    const std::string filter_lower = to_lower(filter_str_);
+
+    auto severity_rank = [](DiagLevel lv) -> int
+    {
+        switch (lv)
+        {
+            case DiagLevel::Error:
+                return 0;
+            case DiagLevel::Stale:
+                return 1;
+            case DiagLevel::Warn:
+                return 2;
+            case DiagLevel::OK:
+                return 3;
+        }
+        return 4;
+    };
+
+    // Sort active faults (Error, Stale, Warn) above OK while preserving insertion order within
+    // ties.
+    std::vector<DiagComponent*> visible;
+    visible.reserve(model_.order.size());
     for (const auto& name : model_.order)
     {
         auto it = model_.components.find(name);
@@ -727,17 +768,25 @@ void DiagnosticsPanel::draw_component_table()
                 break;
         }
 
-        // Text filter.
-        if (!filter_str_.empty())
+        // Case-insensitive text filter.
+        if (!filter_lower.empty())
         {
-            const bool matches = name.find(filter_str_) != std::string::npos
-                                 || comp.message.find(filter_str_) != std::string::npos;
+            const bool matches = to_lower(name).find(filter_lower) != std::string::npos
+                                 || to_lower(comp.message).find(filter_lower) != std::string::npos;
             if (!matches)
                 continue;
         }
 
-        draw_component_row(comp);
+        visible.push_back(&comp);
     }
+
+    std::stable_sort(visible.begin(),
+                     visible.end(),
+                     [&](const DiagComponent* a, const DiagComponent* b)
+                     { return severity_rank(a->level) < severity_rank(b->level); });
+
+    for (DiagComponent* comp : visible)
+        draw_component_row(*comp);
 
     ImGui::EndTable();
 }

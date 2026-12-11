@@ -226,6 +226,7 @@ class BagInfoPanel
 
     std::string title_{"Bag Info"};
     int         selected_index_{-1};
+    char        topic_filter_buf_[128]{};
 
     BagTopicSelectCallback  select_cb_;
     BagTopicPlotCallback    plot_cb_;

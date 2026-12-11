@@ -78,6 +78,19 @@ class LiveConnectionPanel
             disconnect_cb_();
     }
 
+    // Optional live-plot control hooks wired by Px4AppShell (Pause/Freeze, Follow Live, History
+    // Window).
+    struct LiveViewHooks
+    {
+        std::function<bool()>       is_paused;
+        std::function<void(bool)>   set_paused;
+        std::function<bool()>       is_following;
+        std::function<void(bool)>   set_following;
+        std::function<double()>     history_window_s;
+        std::function<void(double)> set_history_window_s;
+    };
+    void set_live_view_hooks(LiveViewHooks hooks) { live_hooks_ = std::move(hooks); }
+
     /// Draw the panel — handles ImGui Begin/End and controller state.
     void draw(bool* p_open = nullptr);
 
@@ -120,10 +133,13 @@ class LiveConnectionPanel
     std::string link_error_;
 
     // Message rate request being edited.
-    uint16_t    rate_target_{0};    // system id << 8 | component id; 0 until one is known
-    uint32_t    rate_msg_id_{30};   // ATTITUDE
-    float       rate_hz_{10.0f};
-    std::string rate_filter_;
+    uint16_t      rate_target_{0};    // system id << 8 | component id; 0 until one is known
+    uint32_t      rate_msg_id_{30};   // ATTITUDE
+    float         rate_hz_{10.0f};
+    std::string   rate_filter_;
+    double        stop_confirm_until_{0.0};
+    std::string   channel_filter_;
+    LiveViewHooks live_hooks_;
 
     std::function<void(const MavlinkEndpoint&)> connect_cb_;
     std::function<void()>                       disconnect_cb_;

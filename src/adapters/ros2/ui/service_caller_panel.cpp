@@ -3,7 +3,10 @@
 #include "ui/floating_window_placement.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <ranges>
 #include <sstream>
 
@@ -258,13 +261,23 @@ void ServiceCallerPanel::draw_service_list(float /*pane_width*/)
     ImGui::TextDisabled("Services");
     ImGui::Separator();
 
+    // Filter (case-insensitive).
+    auto to_lower = [](std::string s)
+    {
+        std::transform(s.begin(),
+                       s.end(),
+                       s.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return s;
+    };
+    const std::string filter_lower = to_lower(filter_str_);
+
     for (auto& entry : services_snap_)
     {
-        // Filter.
-        if (!filter_str_.empty())
+        if (!filter_lower.empty())
         {
-            if (entry.name.find(filter_str_) == std::string::npos
-                && entry.type.find(filter_str_) == std::string::npos)
+            if (to_lower(entry.name).find(filter_lower) == std::string::npos
+                && to_lower(entry.type).find(filter_lower) == std::string::npos)
                 continue;
         }
 
@@ -460,9 +473,81 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         if (ImGui::InputText(widget_id.c_str(), buf, sizeof(buf)))
             fv.value_str = buf;
     }
+    else if (fv.type == FieldType::Int8 || fv.type == FieldType::Int16
+             || fv.type == FieldType::Int32 || fv.type == FieldType::Int64)
+    {
+        int64_t ival = 0;
+        try
+        {
+            ival = std::stoll(fv.value_str);
+        }
+        catch (...)
+        {
+        }
+        const int64_t step = 1;
+        if (ImGui::InputScalar(widget_id.c_str(), ImGuiDataType_S64, &ival, &step))
+        {
+            if (fv.type == FieldType::Int8)
+                ival = std::clamp<int64_t>(ival, INT8_MIN, INT8_MAX);
+            else if (fv.type == FieldType::Int16)
+                ival = std::clamp<int64_t>(ival, INT16_MIN, INT16_MAX);
+            else if (fv.type == FieldType::Int32)
+                ival = std::clamp<int64_t>(ival, INT32_MIN, INT32_MAX);
+            fv.value_str = std::to_string(ival);
+        }
+    }
+    else if (fv.type == FieldType::Uint8 || fv.type == FieldType::Uint16
+             || fv.type == FieldType::Uint32 || fv.type == FieldType::Uint64
+             || fv.type == FieldType::Byte || fv.type == FieldType::Char)
+    {
+        uint64_t uval = 0;
+        try
+        {
+            uval = std::stoull(fv.value_str);
+        }
+        catch (...)
+        {
+        }
+        const uint64_t step = 1;
+        if (ImGui::InputScalar(widget_id.c_str(), ImGuiDataType_U64, &uval, &step))
+        {
+            if (fv.type == FieldType::Uint8 || fv.type == FieldType::Byte
+                || fv.type == FieldType::Char)
+                uval = std::min<uint64_t>(uval, UINT8_MAX);
+            else if (fv.type == FieldType::Uint16)
+                uval = std::min<uint64_t>(uval, UINT16_MAX);
+            else if (fv.type == FieldType::Uint32)
+                uval = std::min<uint64_t>(uval, UINT32_MAX);
+            fv.value_str = std::to_string(uval);
+        }
+    }
+    else if (fv.type == FieldType::Float64)
+    {
+        double dval = 0.0;
+        try
+        {
+            dval = std::stod(fv.value_str);
+        }
+        catch (...)
+        {
+        }
+        if (ImGui::DragScalar(widget_id.c_str(),
+                              ImGuiDataType_Double,
+                              &dval,
+                              0.01f,
+                              nullptr,
+                              nullptr,
+                              "%.12g",
+                              ImGuiSliderFlags_NoRoundToFormat))
+        {
+            std::ostringstream oss;
+            oss << std::setprecision(15) << dval;
+            fv.value_str = oss.str();
+        }
+    }
     else
     {
-        // Numeric: float drag (display) backed by string.
+        // Float32 fallback.
         float fval = 0.0f;
         try
         {
@@ -471,10 +556,10 @@ void ServiceCallerPanel::draw_field_row(ServiceFieldValue& fv, int idx)
         catch (...)
         {
         }
-        if (ImGui::DragFloat(widget_id.c_str(), &fval, 0.01f))
+        if (ImGui::DragFloat(widget_id.c_str(), &fval, 0.01f, 0.0f, 0.0f, "%.7g"))
         {
             std::ostringstream oss;
-            oss << fval;
+            oss << std::setprecision(9) << fval;
             fv.value_str = oss.str();
         }
     }
@@ -580,6 +665,7 @@ void ServiceCallerPanel::draw_history_pane()
 void ServiceCallerPanel::draw_history_entry(const CallRecord& rec, bool selected)
 {
 #ifdef SPECTRA_USE_IMGUI
+    ImGui::PushID(static_cast<int>(rec.id));
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
 
@@ -621,6 +707,7 @@ void ServiceCallerPanel::draw_history_entry(const CallRecord& rec, bool selected
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Re-populate form from this call");
+    ImGui::PopID();
 #else
     (void)rec;
     (void)selected;

@@ -81,6 +81,11 @@ void ImageDisplay::on_disable()
 void ImageDisplay::on_destroy()
 {
     on_disable();
+    clear_playback();
+}
+
+void ImageDisplay::clear_playback()
+{
     std::lock_guard<std::mutex> lock(frame_mutex_);
     latest_frame_.reset();
     pose_.reset();
@@ -88,6 +93,8 @@ void ImageDisplay::on_destroy()
     raw_image_.reset();
     raw_compressed_.reset();
 #endif
+    built_frame_.reset();
+    entity_.reset();
 }
 
 void ImageDisplay::on_update(float)

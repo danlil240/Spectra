@@ -411,7 +411,8 @@ RosAppConfig parse_args(int argc, char** argv, std::string& error_out)
 
         if ((arg == "--layout" || arg == "-l") && i + 1 < argc)
         {
-            cfg.layout = parse_layout_mode(argv[++i]);
+            cfg.layout          = parse_layout_mode(argv[++i]);
+            cfg.layout_explicit = true;
             continue;
         }
 
@@ -691,7 +692,7 @@ bool RosAppShell::init(int argc, char** argv)
     subscribe_initial_topics();
 
     if (!cfg_.bag_file.empty())
-        open_bag(cfg_.bag_file);
+        open_bag(cfg_.bag_file, !cfg_.layout_explicit);
 
     restore_startup_session();
     autosave_enabled_ = true;
@@ -2260,7 +2261,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
                                           ImVec2(drop_w, remaining),
                                           ImGuiChildFlags_None,
                                           ImGuiWindowFlags_NoBackground);
-                        ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, remaining * 0.18f)));
+                        // Center the empty-state stack without pushing CTA buttons off-screen.
+                        constexpr float kEmptyStackH = 180.0f;
+                        ImGui::Dummy(
+                            ImVec2(0.0f, std::max(0.0f, (remaining - kEmptyStackH) * 0.42f)));
                         const bool bag_prompt = empty_kind == PlotEmptyKind::PickFields;
                         const spectra::ui::widgets::EmptyStateAction actions[] = {
                             {.label   = bag_prompt ? "Browse bag topics" : "Browse topics",
@@ -4637,26 +4641,37 @@ void RosAppShell::draw_session_save_dialog()
         {
             session_save_path_buf_.copy(path_buf, sizeof(path_buf) - 1);
             path_buf[std::min(session_save_path_buf_.size(), sizeof(path_buf) - 1)] = '\0';
+            ImGui::SetKeyboardFocusHere();
         }
 
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("##session_path", path_buf, sizeof(path_buf));
-        session_save_path_buf_ = path_buf;
+        const bool enter_submit = ImGui::InputText("##session_path",
+                                                   path_buf,
+                                                   sizeof(path_buf),
+                                                   ImGuiInputTextFlags_EnterReturnsTrue);
+        session_save_path_buf_  = path_buf;
 
         ImGui::Spacing();
-        if (ImGui::Button("Save", ImVec2(80, 0)))
+        if (ImGui::Button("Save", ImVec2(80, 0)) || enter_submit)
         {
             SaveResult sr = save_session(session_save_path_buf_);
             set_status(sr.ok ? "Session saved" : ("Save failed: " + sr.error),
                        3.0f,
                        sr.ok ? StatusSeverity::Success : StatusSeverity::Error);
             if (sr.ok)
+            {
                 layout_unsaved_ = false;
+                sync_recent_sessions_menu();
+            }
             show_session_save_dialog_ = false;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(80, 0)))
+        if (ImGui::Button("Cancel", ImVec2(80, 0))
+            || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+                && ImGui::IsKeyPressed(ImGuiKey_Escape)))
+        {
             show_session_save_dialog_ = false;
+        }
     }
     ImGui::End();
 
@@ -4689,24 +4704,36 @@ void RosAppShell::draw_session_load_dialog()
         {
             session_save_path_buf_.copy(load_buf, sizeof(load_buf) - 1);
             load_buf[std::min(session_save_path_buf_.size(), sizeof(load_buf) - 1)] = '\0';
+            ImGui::SetKeyboardFocusHere();
         }
 
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("##session_load_path", load_buf, sizeof(load_buf));
+        const bool enter_submit = ImGui::InputText("##session_load_path",
+                                                   load_buf,
+                                                   sizeof(load_buf),
+                                                   ImGuiInputTextFlags_EnterReturnsTrue);
 
         ImGui::Spacing();
-        if (ImGui::Button("Load", ImVec2(80, 0)))
+        if (ImGui::Button("Load", ImVec2(80, 0)) || enter_submit)
         {
             LoadResult lr = load_session(load_buf);
             if (!lr.ok)
             {
                 set_status("Load failed: " + lr.error, 3.0f, StatusSeverity::Error);
             }
+            else
+            {
+                sync_recent_sessions_menu();
+            }
             show_session_load_dialog_ = false;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(80, 0)))
+        if (ImGui::Button("Cancel", ImVec2(80, 0))
+            || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+                && ImGui::IsKeyPressed(ImGuiKey_Escape)))
+        {
             show_session_load_dialog_ = false;
+        }
     }
     ImGui::End();
 
@@ -4741,13 +4768,17 @@ void RosAppShell::draw_session_merge_dialog()
         {
             session_save_path_buf_.copy(merge_buf, sizeof(merge_buf) - 1);
             merge_buf[std::min(session_save_path_buf_.size(), sizeof(merge_buf) - 1)] = '\0';
+            ImGui::SetKeyboardFocusHere();
         }
 
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("##session_merge_path", merge_buf, sizeof(merge_buf));
+        const bool enter_submit = ImGui::InputText("##session_merge_path",
+                                                   merge_buf,
+                                                   sizeof(merge_buf),
+                                                   ImGuiInputTextFlags_EnterReturnsTrue);
 
         ImGui::Spacing();
-        if (ImGui::Button("Import", ImVec2(80, 0)))
+        if (ImGui::Button("Import", ImVec2(80, 0)) || enter_submit)
         {
             LoadResult lr = merge_session(merge_buf);
             if (!lr.ok)
@@ -4757,8 +4788,12 @@ void RosAppShell::draw_session_merge_dialog()
             show_session_merge_dialog_ = false;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(80, 0)))
+        if (ImGui::Button("Cancel", ImVec2(80, 0))
+            || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+                && ImGui::IsKeyPressed(ImGuiKey_Escape)))
+        {
             show_session_merge_dialog_ = false;
+        }
     }
     ImGui::End();
 

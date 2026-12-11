@@ -1062,12 +1062,37 @@ void TopicEchoPanel::draw_view_mode_bar()
         view_mode_ = EchoViewMode::Json;
 
     ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 72.0f);
+    const char* copy_tip = view_mode_ == EchoViewMode::Json ? "Copy displayed message as JSON"
+                                                            : "Copy displayed message";
     if (spectra::ui::widgets::icon_button_small(spectra::ui::icon_str(spectra::ui::Icon::Copy),
-                                                "Copy latest message"))
+                                                copy_tip))
     {
-        std::lock_guard<std::mutex> lk(ring_mutex_);
-        if (!ring_.empty())
-            ImGui::SetClipboardText(format_message_raw(ring_.back()).c_str());
+        std::vector<EchoMessage> snap;
+        {
+            std::lock_guard<std::mutex> lk(ring_mutex_);
+            snap = ring_;
+        }
+        if (!snap.empty())
+        {
+            int idx = selected_msg_idx_;
+            if (echo_live_ || idx < 0 || idx >= static_cast<int>(snap.size()))
+                idx = static_cast<int>(snap.size()) - 1;
+            if (bag_echo_mode_ && bag_playhead_follow_)
+            {
+                const int nearest = find_nearest_bag_message_index(snap);
+                if (nearest >= 0)
+                    idx = nearest;
+            }
+            else if (bag_echo_mode_ && bag_manual_msg_idx_ >= 0
+                     && bag_manual_msg_idx_ < static_cast<int>(snap.size()))
+            {
+                idx = bag_manual_msg_idx_;
+            }
+            const EchoMessage& msg  = snap[static_cast<size_t>(idx)];
+            const std::string  text = view_mode_ == EchoViewMode::Json ? format_message_json(msg)
+                                                                       : format_message_raw(msg);
+            ImGui::SetClipboardText(text.c_str());
+        }
     }
 }
 
@@ -1305,18 +1330,10 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
                 false,
                 ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
                 ImVec2(0, ImGui::GetTextLineHeight()));
-            // Hover highlight + copy button.
-            if (ImGui::IsItemHovered())
-            {
+            const bool row_hovered =
+                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            if (row_hovered)
                 hovered_field_ = fv.path;
-                // Small clipboard icon button on hover.
-                ImGui::SameLine(ImGui::GetContentRegionAvail().x - 18.0f);
-                const std::string copy_id = std::format("##cp_{}", fv.path);
-                if (ImGui::SmallButton(copy_id.c_str()))
-                    ImGui::SetClipboardText(field_value_text(fv).c_str());
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                    ImGui::SetTooltip("Copy value: %s", field_value_text(fv).c_str());
-            }
             // Drag source for numeric array element.
             if (drag_drop_)
             {
@@ -1333,6 +1350,18 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             ImGui::TextColored(kColorArray, "%-8s", fv.display_name.c_str());
             ImGui::SameLine();
             ImGui::TextColored(kColorNumeric, "%s", format_numeric(fv.numeric).c_str());
+            if (row_hovered)
+            {
+                const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
+                                              ImGui::GetWindowContentRegionMax().x - 24.0f);
+                ImGui::SameLine(copy_x);
+                const std::string copy_id =
+                    std::format("{}##cp_{}", ui::icon_str(ui::Icon::Copy), fv.path);
+                if (ImGui::SmallButton(copy_id.c_str()))
+                    ImGui::SetClipboardText(field_value_text(fv).c_str());
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                    ImGui::SetTooltip("Copy value: %s", field_value_text(fv).c_str());
+            }
             ++idx;
             break;
         }
@@ -1345,17 +1374,10 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
                 false,
                 ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
                 ImVec2(0, ImGui::GetTextLineHeight()));
-            // Hover highlight + copy button.
-            if (ImGui::IsItemHovered())
-            {
+            const bool row_hovered =
+                ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            if (row_hovered)
                 hovered_field_ = fv.path;
-                ImGui::SameLine(ImGui::GetContentRegionAvail().x - 18.0f);
-                const std::string copy_id = std::format("##cp_{}", fv.path);
-                if (ImGui::SmallButton(copy_id.c_str()))
-                    ImGui::SetClipboardText(field_value_text(fv).c_str());
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                    ImGui::SetTooltip("Copy value: %s", field_value_text(fv).c_str());
-            }
             // Drag source + right-click menu.
             if (drag_drop_)
             {
@@ -1372,6 +1394,18 @@ void TopicEchoPanel::draw_field_node(EchoFieldValue&                    fv,
             ImGui::TextUnformatted(fv.display_name.c_str());
             ImGui::SameLine();
             ImGui::TextColored(kColorNumeric, "%s", format_numeric(fv.numeric).c_str());
+            if (row_hovered)
+            {
+                const float copy_x = std::max(ImGui::GetCursorPosX() + 8.0f,
+                                              ImGui::GetWindowContentRegionMax().x - 24.0f);
+                ImGui::SameLine(copy_x);
+                const std::string copy_id =
+                    std::format("{}##cp_{}", ui::icon_str(ui::Icon::Copy), fv.path);
+                if (ImGui::SmallButton(copy_id.c_str()))
+                    ImGui::SetClipboardText(field_value_text(fv).c_str());
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                    ImGui::SetTooltip("Copy value: %s", field_value_text(fv).c_str());
+            }
             ++idx;
             break;
         }

@@ -126,7 +126,7 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     [&, toggle_shell_panel]()
                     {
                         if (app_shell)
-                            toggle_shell_panel("core.mavlink", "Show MAVLink", "Hide MAVLink");
+                            toggle_shell_panel("core.mavlink");
                         else
                             ui_ctx.mavlink_live.set_visible(!ui_ctx.mavlink_live.is_visible());
                     }});

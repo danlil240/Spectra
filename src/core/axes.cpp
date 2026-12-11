@@ -197,9 +197,18 @@ constexpr float k_ref_line_span = 1e12f;
 
 LineSeries& Axes::hline(double y, std::string_view fmt)
 {
-    const float xs[] = {-k_ref_line_span, k_ref_line_span};
-    const float ys[] = {static_cast<float>(y), static_cast<float>(y)};
-    auto&       line = plot(xs, ys, fmt);
+    double     x_lo  = -static_cast<double>(k_ref_line_span);
+    double     x_hi  = static_cast<double>(k_ref_line_span);
+    const bool x_log = (xscale_ == ScaleType::Log10 || xscale_ == ScaleType::Log2);
+    if (x_log || xscale_ == ScaleType::Sqrt)
+    {
+        const auto xl = x_limits();
+        x_lo          = x_log ? std::max(1e-30, std::min(xl.min * 1e-6, 1e-12)) : 0.0;
+        x_hi          = std::max(xl.max * 1e6, static_cast<double>(k_ref_line_span));
+    }
+    const double xs[] = {x_lo, x_hi};
+    const double ys[] = {y, y};
+    auto&        line = plot(std::span<const double>(xs), std::span<const double>(ys), fmt);
     line.set_excluded_from_autoscale(true);
     line.set_show_in_legend(false);
     line.set_reference_line(true);
@@ -208,9 +217,18 @@ LineSeries& Axes::hline(double y, std::string_view fmt)
 
 LineSeries& Axes::vline(double x, std::string_view fmt)
 {
-    const float xs[] = {static_cast<float>(x), static_cast<float>(x)};
-    const float ys[] = {-k_ref_line_span, k_ref_line_span};
-    auto&       line = plot(xs, ys, fmt);
+    double     y_lo  = -static_cast<double>(k_ref_line_span);
+    double     y_hi  = static_cast<double>(k_ref_line_span);
+    const bool y_log = (yscale_ == ScaleType::Log10 || yscale_ == ScaleType::Log2);
+    if (y_log || yscale_ == ScaleType::Sqrt)
+    {
+        const auto yl = y_limits();
+        y_lo          = y_log ? std::max(1e-30, std::min(yl.min * 1e-6, 1e-12)) : 0.0;
+        y_hi          = std::max(yl.max * 1e6, static_cast<double>(k_ref_line_span));
+    }
+    const double xs[] = {x, x};
+    const double ys[] = {y_lo, y_hi};
+    auto&        line = plot(std::span<const double>(xs), std::span<const double>(ys), fmt);
     line.set_excluded_from_autoscale(true);
     line.set_show_in_legend(false);
     line.set_reference_line(true);

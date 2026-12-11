@@ -48,6 +48,31 @@ class LineSeries3D : public Series
     std::span<const float> z_data() const { return z_; }
     size_t point_count() const { return std::min({x_.size(), y_.size(), z_.size()}); }
 
+    bool set_point_x(size_t idx, float value)
+    {
+        if (idx >= x_.size())
+            return false;
+        x_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+    bool set_point_y(size_t idx, float value)
+    {
+        if (idx >= y_.size())
+            return false;
+        y_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+    bool set_point_z(size_t idx, float value)
+    {
+        if (idx >= z_.size())
+            return false;
+        z_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+
     vec3 compute_centroid() const;
     void get_bounds(vec3& min_out, vec3& max_out) const;
 
@@ -142,6 +167,31 @@ class ScatterSeries3D : public Series
     std::span<const float> y_data() const { return y_; }
     std::span<const float> z_data() const { return z_; }
     size_t point_count() const { return std::min({x_.size(), y_.size(), z_.size()}); }
+
+    bool set_point_x(size_t idx, float value)
+    {
+        if (idx >= x_.size())
+            return false;
+        x_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+    bool set_point_y(size_t idx, float value)
+    {
+        if (idx >= y_.size())
+            return false;
+        y_[idx] = value;
+        mark_dirty();
+        return true;
+    }
+    bool set_point_z(size_t idx, float value)
+    {
+        if (idx >= z_.size())
+            return false;
+        z_[idx] = value;
+        mark_dirty();
+        return true;
+    }
 
     vec3 compute_centroid() const;
     void get_bounds(vec3& min_out, vec3& max_out) const;

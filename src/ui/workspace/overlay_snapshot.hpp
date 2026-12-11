@@ -25,20 +25,24 @@ struct OverlaySnapshot
         double      data_x = 0.0;
         double      data_y = 0.0;
         std::string series_label;
-        size_t      point_index = 0;
-        size_t      axes_index  = 0;
+        size_t      point_index  = 0;
+        size_t      axes_index   = 0;
+        float       data_z       = 0.0f;
+        bool        is_3d        = false;
+        int         series_index = -1;   // -1 = fall back to series_label match
     };
     std::vector<MarkerEntry> markers;
 
     struct AnnotationEntry
     {
-        float       data_x = 0.0f;
-        float       data_y = 0.0f;
+        double      data_x = 0.0;
+        double      data_y = 0.0;
         std::string text;
         Color       color      = {1.0f, 1.0f, 1.0f, 1.0f};
         float       offset_x   = 0.0f;
         float       offset_y   = -40.0f;
         size_t      axes_index = 0;
+        Color       text_color = {0.0f, 0.0f, 0.0f, 0.0f};
     };
     std::vector<AnnotationEntry> annotations;
 };

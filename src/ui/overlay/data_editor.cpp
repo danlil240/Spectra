@@ -3,6 +3,8 @@
     #include "data_editor.hpp"
 
     #include <algorithm>
+    #include <cmath>
+    #include <cstdlib>
     #include <cstring>
     #include <format>
     #include <spectra/axes.hpp>
@@ -13,7 +15,9 @@
 
     #include "imgui.h"
 
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/readout_format.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -187,14 +191,15 @@ void DataEditor::draw(Figure& figure)
         if (s)
         {
             if (show_3d || is_series_3d(s))
-                draw_data_table_3d(*s, selected_series_);
+                draw_data_table_3d(*s, selected_series_, false);
             else
-                draw_data_table_2d(*s, selected_series_);
+                draw_data_table_2d(*s, selected_series_, false);
         }
     }
     else
     {
         // All series
+        const bool multi = series_vec.size() > 1;
         for (int i = 0; i < static_cast<int>(series_vec.size()); ++i)
         {
             Series* s = series_vec[i].get();
@@ -208,15 +213,16 @@ void DataEditor::draw(Figure& figure)
             const std::string header_buf =
                 std::format("{} ({}) [{} pts]##series_{}", lbl, type, get_point_count(s), i);
 
-            bool sec_open = true;
+            auto [it, inserted] = section_open_.try_emplace(header_buf, true);
+            bool& sec_open      = it->second;
             if (widgets::section_header(header_buf.c_str(), &sec_open, font_heading_))
             {
                 if (widgets::begin_animated_section(header_buf.c_str()))
                 {
                     if (show_3d || is_series_3d(s))
-                        draw_data_table_3d(*s, i);
+                        draw_data_table_3d(*s, i, multi);
                     else
-                        draw_data_table_2d(*s, i);
+                        draw_data_table_2d(*s, i, multi);
                     widgets::end_animated_section();
                 }
             }
@@ -382,11 +388,12 @@ void DataEditor::draw_series_selector(AxesBase& axes)
 // 2D Data Table (X, Y columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_2d(Series& series, int series_idx)
+void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_series_mode)
 {
     // Get data spans
     std::span<const float> x_data;
     std::span<const float> y_data;
+    bool                   editable = true;
 
     if (auto* ls = dynamic_cast<LineSeries*>(&series))
     {
@@ -415,12 +422,112 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx)
         return;
     }
 
+    const double x_off = series.x_offset();
+    const double y_off = series.y_offset();
+
     auto select_row = [&](int row)
     {
         highlighted_series_      = &series;
         highlighted_point_index_ = static_cast<size_t>(row);
         if (on_point_selected_)
             on_point_selected_(&series, static_cast<size_t>(row));
+    };
+
+    auto commit_point = [&](int row, int col, double parsed_val)
+    {
+        const float new_stored = static_cast<float>(parsed_val - (col == 0 ? x_off : y_off));
+        if (!std::isfinite(new_stored))
+            return;
+        const size_t idx        = static_cast<size_t>(row);
+        const float  old_stored = (col == 0) ? x_data[idx] : y_data[idx];
+        if (new_stored == old_stored)
+            return;
+
+        auto apply_val = [&series, idx, col](float v)
+        {
+            if (auto* ls = dynamic_cast<LineSeries*>(&series))
+            {
+                if (col == 0)
+                    ls->set_point_x(idx, v);
+                else
+                    ls->set_point_y(idx, v);
+            }
+            else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
+            {
+                if (col == 0)
+                    ss->set_point_x(idx, v);
+                else
+                    ss->set_point_y(idx, v);
+            }
+        };
+
+        apply_val(new_stored);
+        if (undo_mgr_)
+        {
+            const std::string desc = std::format("Edit {}[{}]", col == 0 ? "X" : "Y", row);
+            undo_mgr_->push(UndoAction{desc,
+                                       [apply_val, old_stored]() { apply_val(old_stored); },
+                                       [apply_val, new_stored]() { apply_val(new_stored); }});
+        }
+    };
+
+    auto draw_cell = [&](int row, int col, double display_val, const char* prefix)
+    {
+        const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
+        const bool        is_editing =
+            (editing_ && edit_row_ == row && edit_col_ == col && edit_series_ == series_idx);
+
+        if (is_editing)
+        {
+            ImGui::SetNextItemWidth(-1);
+            if (edit_just_started_)
+            {
+                ImGui::SetKeyboardFocusHere();
+                edit_just_started_ = false;
+            }
+            const bool enter_pressed = ImGui::InputText(
+                cell_id.c_str(),
+                edit_buf_,
+                sizeof(edit_buf_),
+                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
+            const bool deactivated = ImGui::IsItemDeactivated();
+            const bool edited_blur = ImGui::IsItemDeactivatedAfterEdit();
+
+            if (esc_pressed)
+            {
+                editing_ = false;
+            }
+            else if (enter_pressed || edited_blur)
+            {
+                char*  endp = nullptr;
+                double val  = std::strtod(edit_buf_, &endp);
+                if (endp != edit_buf_ && std::isfinite(val))
+                    commit_point(row, col, val);
+                editing_ = false;
+            }
+            else if (deactivated)
+            {
+                editing_ = false;
+            }
+        }
+        else
+        {
+            const std::string val_buf = format_readout_value(display_val, 8);
+            ImGui::TextUnformatted(val_buf.c_str());
+            if (editable && ImGui::IsItemClicked())
+            {
+                select_row(row);
+                editing_                   = true;
+                edit_just_started_         = true;
+                edit_row_                  = row;
+                edit_col_                  = col;
+                edit_series_               = series_idx;
+                const std::string edit_str = std::format("{:.12g}", display_val);
+                std::strncpy(edit_buf_, edit_str.c_str(), sizeof(edit_buf_) - 1);
+                edit_buf_[sizeof(edit_buf_) - 1] = '\0';
+            }
+        }
     };
 
     // Info row
@@ -435,8 +542,9 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx)
                                   | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
                                   | ImGuiTableFlags_SizingStretchProp;
 
-    float avail_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
-    avail_h       = std::min(avail_h, 400.0f);
+    float avail_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
+    if (multi_series_mode)
+        avail_h = std::clamp(avail_h, 160.0f, 320.0f);
 
     if (ImGui::BeginTable(table_id.c_str(), 3, table_flags, ImVec2(0, avail_h)))
     {
@@ -474,117 +582,11 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx)
 
                 // X value
                 ImGui::TableSetColumnIndex(1);
-                {
-                    const std::string cell_id = std::format("##x_{}_{}", series_idx, row);
-
-                    bool is_editing = (editing_ && edit_row_ == row && edit_col_ == 0
-                                       && edit_series_ == series_idx);
-
-                    if (is_editing)
-                    {
-                        ImGui::SetNextItemWidth(-1);
-                        if (ImGui::InputText(cell_id.c_str(),
-                                             edit_buf_,
-                                             sizeof(edit_buf_),
-                                             ImGuiInputTextFlags_EnterReturnsTrue
-                                                 | ImGuiInputTextFlags_AutoSelectAll))
-                        {
-                            float val = 0.0f;
-                            if (std::sscanf(edit_buf_, "%f", &val) == 1)
-                            {
-                                if (auto* ls = dynamic_cast<LineSeries*>(&series))
-                                {
-                                    std::vector<float> xv(ls->x_data().begin(), ls->x_data().end());
-                                    xv[row] = val;
-                                    ls->set_x(xv);
-                                }
-                                else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
-                                {
-                                    std::vector<float> xv(ss->x_data().begin(), ss->x_data().end());
-                                    xv[row] = val;
-                                    ss->set_x(xv);
-                                }
-                            }
-                            editing_ = false;
-                        }
-                        if (ImGui::IsItemDeactivated())
-                            editing_ = false;
-                    }
-                    else
-                    {
-                        const std::string val_buf = std::format("{:.6g}", x_data[row]);
-                        ImGui::TextUnformatted(val_buf.c_str());
-                        if (ImGui::IsItemClicked())
-                        {
-                            select_row(row);
-                            editing_     = true;
-                            edit_row_    = row;
-                            edit_col_    = 0;
-                            edit_series_ = series_idx;
-                            std::strncpy(edit_buf_,
-                                         std::format("{:.6g}", x_data[row]).c_str(),
-                                         sizeof(edit_buf_) - 1);
-                            edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-                        }
-                    }
-                }
+                draw_cell(row, 0, x_off + static_cast<double>(x_data[row]), "x");
 
                 // Y value
                 ImGui::TableSetColumnIndex(2);
-                {
-                    const std::string cell_id = std::format("##y_{}_{}", series_idx, row);
-
-                    bool is_editing = (editing_ && edit_row_ == row && edit_col_ == 1
-                                       && edit_series_ == series_idx);
-
-                    if (is_editing)
-                    {
-                        ImGui::SetNextItemWidth(-1);
-                        if (ImGui::InputText(cell_id.c_str(),
-                                             edit_buf_,
-                                             sizeof(edit_buf_),
-                                             ImGuiInputTextFlags_EnterReturnsTrue
-                                                 | ImGuiInputTextFlags_AutoSelectAll))
-                        {
-                            float val = 0.0f;
-                            if (std::sscanf(edit_buf_, "%f", &val) == 1)
-                            {
-                                if (auto* ls = dynamic_cast<LineSeries*>(&series))
-                                {
-                                    std::vector<float> yv(ls->y_data().begin(), ls->y_data().end());
-                                    yv[row] = val;
-                                    ls->set_y(yv);
-                                }
-                                else if (auto* ss = dynamic_cast<ScatterSeries*>(&series))
-                                {
-                                    std::vector<float> yv(ss->y_data().begin(), ss->y_data().end());
-                                    yv[row] = val;
-                                    ss->set_y(yv);
-                                }
-                            }
-                            editing_ = false;
-                        }
-                        if (ImGui::IsItemDeactivated())
-                            editing_ = false;
-                    }
-                    else
-                    {
-                        const std::string val_buf = std::format("{:.6g}", y_data[row]);
-                        ImGui::TextUnformatted(val_buf.c_str());
-                        if (ImGui::IsItemClicked())
-                        {
-                            select_row(row);
-                            editing_     = true;
-                            edit_row_    = row;
-                            edit_col_    = 1;
-                            edit_series_ = series_idx;
-                            std::strncpy(edit_buf_,
-                                         std::format("{:.6g}", y_data[row]).c_str(),
-                                         sizeof(edit_buf_) - 1);
-                            edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-                        }
-                    }
-                }
+                draw_cell(row, 1, y_off + static_cast<double>(y_data[row]), "y");
             }
         }
         ImGui::EndTable();
@@ -595,7 +597,7 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx)
 // 3D Data Table (X, Y, Z columns)
 // ────────────────────────────────────────────────────────────────────────────
 
-void DataEditor::draw_data_table_3d(Series& series, int series_idx)
+void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_series_mode)
 {
     // Get data spans
     std::span<const float> x_data;
@@ -717,8 +719,111 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx)
                                   | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY
                                   | ImGuiTableFlags_SizingStretchProp;
 
-    float avail_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
-    avail_h       = std::min(avail_h, 400.0f);
+    float avail_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - tokens::SPACE_4);
+    if (multi_series_mode)
+        avail_h = std::clamp(avail_h, 160.0f, 320.0f);
+
+    auto commit_point_3d = [&](int row, int col, double parsed_val)
+    {
+        const float new_stored = static_cast<float>(parsed_val);
+        if (!std::isfinite(new_stored))
+            return;
+        const size_t idx        = static_cast<size_t>(row);
+        const float  old_stored = (col == 0) ? x_data[idx] : (col == 1 ? y_data[idx] : z_data[idx]);
+        if (new_stored == old_stored)
+            return;
+
+        auto apply_val = [&series, idx, col](float v)
+        {
+            if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
+            {
+                if (col == 0)
+                    ls->set_point_x(idx, v);
+                else if (col == 1)
+                    ls->set_point_y(idx, v);
+                else
+                    ls->set_point_z(idx, v);
+            }
+            else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
+            {
+                if (col == 0)
+                    ss->set_point_x(idx, v);
+                else if (col == 1)
+                    ss->set_point_y(idx, v);
+                else
+                    ss->set_point_z(idx, v);
+            }
+        };
+
+        apply_val(new_stored);
+        if (undo_mgr_)
+        {
+            const char*       axis = (col == 0) ? "X" : (col == 1 ? "Y" : "Z");
+            const std::string desc = std::format("Edit {}[{}]", axis, row);
+            undo_mgr_->push(UndoAction{desc,
+                                       [apply_val, old_stored]() { apply_val(old_stored); },
+                                       [apply_val, new_stored]() { apply_val(new_stored); }});
+        }
+    };
+
+    auto draw_cell_3d = [&](int row, int col, double display_val, const char* prefix)
+    {
+        const std::string cell_id = std::format("##{}_{}_{}", prefix, series_idx, row);
+        const bool        is_editing =
+            (editing_ && edit_row_ == row && edit_col_ == col && edit_series_ == series_idx);
+
+        if (is_editing)
+        {
+            ImGui::SetNextItemWidth(-1);
+            if (edit_just_started_)
+            {
+                ImGui::SetKeyboardFocusHere();
+                edit_just_started_ = false;
+            }
+            const bool enter_pressed = ImGui::InputText(
+                cell_id.c_str(),
+                edit_buf_,
+                sizeof(edit_buf_),
+                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
+            const bool deactivated = ImGui::IsItemDeactivated();
+            const bool edited_blur = ImGui::IsItemDeactivatedAfterEdit();
+
+            if (esc_pressed)
+            {
+                editing_ = false;
+            }
+            else if (enter_pressed || edited_blur)
+            {
+                char*  endp = nullptr;
+                double val  = std::strtod(edit_buf_, &endp);
+                if (endp != edit_buf_ && std::isfinite(val))
+                    commit_point_3d(row, col, val);
+                editing_ = false;
+            }
+            else if (deactivated)
+            {
+                editing_ = false;
+            }
+        }
+        else
+        {
+            const std::string val_buf = format_readout_value(display_val, 8);
+            ImGui::TextUnformatted(val_buf.c_str());
+            if (ImGui::IsItemClicked())
+            {
+                select_row(row);
+                editing_                   = true;
+                edit_just_started_         = true;
+                edit_row_                  = row;
+                edit_col_                  = col;
+                edit_series_               = series_idx;
+                const std::string edit_str = std::format("{:.12g}", display_val);
+                std::strncpy(edit_buf_, edit_str.c_str(), sizeof(edit_buf_) - 1);
+                edit_buf_[sizeof(edit_buf_) - 1] = '\0';
+            }
+        }
+    };
 
     if (ImGui::BeginTable(table_id.c_str(), 4, table_flags, ImVec2(0, avail_h)))
     {
@@ -754,176 +859,13 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx)
                 if (ImGui::IsItemClicked())
                     select_row(row);
 
-                // X value
+                // X, Y, Z values
                 ImGui::TableSetColumnIndex(1);
-                {
-                    const std::string cell_id = std::format("##x3_{}_{}", series_idx, row);
-
-                    bool is_editing = (editing_ && edit_row_ == row && edit_col_ == 0
-                                       && edit_series_ == series_idx);
-
-                    if (is_editing)
-                    {
-                        ImGui::SetNextItemWidth(-1);
-                        if (ImGui::InputText(cell_id.c_str(),
-                                             edit_buf_,
-                                             sizeof(edit_buf_),
-                                             ImGuiInputTextFlags_EnterReturnsTrue
-                                                 | ImGuiInputTextFlags_AutoSelectAll))
-                        {
-                            float val = 0.0f;
-                            if (std::sscanf(edit_buf_, "%f", &val) == 1)
-                            {
-                                if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
-                                {
-                                    std::vector<float> xv(ls->x_data().begin(), ls->x_data().end());
-                                    xv[row] = val;
-                                    ls->set_x(xv);
-                                }
-                                else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
-                                {
-                                    std::vector<float> xv(ss->x_data().begin(), ss->x_data().end());
-                                    xv[row] = val;
-                                    ss->set_x(xv);
-                                }
-                            }
-                            editing_ = false;
-                        }
-                        if (ImGui::IsItemDeactivated())
-                            editing_ = false;
-                    }
-                    else
-                    {
-                        const std::string val_buf = std::format("{:.6g}", x_data[row]);
-                        ImGui::TextUnformatted(val_buf.c_str());
-                        if (ImGui::IsItemClicked())
-                        {
-                            select_row(row);
-                            editing_     = true;
-                            edit_row_    = row;
-                            edit_col_    = 0;
-                            edit_series_ = series_idx;
-                            std::strncpy(edit_buf_,
-                                         std::format("{:.6g}", x_data[row]).c_str(),
-                                         sizeof(edit_buf_) - 1);
-                            edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-                        }
-                    }
-                }
-
-                // Y value
+                draw_cell_3d(row, 0, static_cast<double>(x_data[row]), "x3");
                 ImGui::TableSetColumnIndex(2);
-                {
-                    const std::string cell_id = std::format("##y3_{}_{}", series_idx, row);
-
-                    bool is_editing = (editing_ && edit_row_ == row && edit_col_ == 1
-                                       && edit_series_ == series_idx);
-
-                    if (is_editing)
-                    {
-                        ImGui::SetNextItemWidth(-1);
-                        if (ImGui::InputText(cell_id.c_str(),
-                                             edit_buf_,
-                                             sizeof(edit_buf_),
-                                             ImGuiInputTextFlags_EnterReturnsTrue
-                                                 | ImGuiInputTextFlags_AutoSelectAll))
-                        {
-                            float val = 0.0f;
-                            if (std::sscanf(edit_buf_, "%f", &val) == 1)
-                            {
-                                if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
-                                {
-                                    std::vector<float> yv(ls->y_data().begin(), ls->y_data().end());
-                                    yv[row] = val;
-                                    ls->set_y(yv);
-                                }
-                                else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
-                                {
-                                    std::vector<float> yv(ss->y_data().begin(), ss->y_data().end());
-                                    yv[row] = val;
-                                    ss->set_y(yv);
-                                }
-                            }
-                            editing_ = false;
-                        }
-                        if (ImGui::IsItemDeactivated())
-                            editing_ = false;
-                    }
-                    else
-                    {
-                        const std::string val_buf = std::format("{:.6g}", y_data[row]);
-                        ImGui::TextUnformatted(val_buf.c_str());
-                        if (ImGui::IsItemClicked())
-                        {
-                            select_row(row);
-                            editing_     = true;
-                            edit_row_    = row;
-                            edit_col_    = 1;
-                            edit_series_ = series_idx;
-                            std::strncpy(edit_buf_,
-                                         std::format("{:.6g}", y_data[row]).c_str(),
-                                         sizeof(edit_buf_) - 1);
-                            edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-                        }
-                    }
-                }
-
-                // Z value
+                draw_cell_3d(row, 1, static_cast<double>(y_data[row]), "y3");
                 ImGui::TableSetColumnIndex(3);
-                {
-                    const std::string cell_id = std::format("##z3_{}_{}", series_idx, row);
-
-                    bool is_editing = (editing_ && edit_row_ == row && edit_col_ == 2
-                                       && edit_series_ == series_idx);
-
-                    if (is_editing)
-                    {
-                        ImGui::SetNextItemWidth(-1);
-                        if (ImGui::InputText(cell_id.c_str(),
-                                             edit_buf_,
-                                             sizeof(edit_buf_),
-                                             ImGuiInputTextFlags_EnterReturnsTrue
-                                                 | ImGuiInputTextFlags_AutoSelectAll))
-                        {
-                            float val = 0.0f;
-                            if (std::sscanf(edit_buf_, "%f", &val) == 1)
-                            {
-                                if (auto* ls = dynamic_cast<LineSeries3D*>(&series))
-                                {
-                                    std::vector<float> zv(ls->z_data().begin(), ls->z_data().end());
-                                    zv[row] = val;
-                                    ls->set_z(zv);
-                                }
-                                else if (auto* ss = dynamic_cast<ScatterSeries3D*>(&series))
-                                {
-                                    std::vector<float> zv(ss->z_data().begin(), ss->z_data().end());
-                                    zv[row] = val;
-                                    ss->set_z(zv);
-                                }
-                            }
-                            editing_ = false;
-                        }
-                        if (ImGui::IsItemDeactivated())
-                            editing_ = false;
-                    }
-                    else
-                    {
-                        const std::string val_buf = std::format("{:.6g}", z_data[row]);
-                        ImGui::TextUnformatted(val_buf.c_str());
-                        if (ImGui::IsItemClicked())
-                        {
-                            select_row(row);
-                            editing_     = true;
-                            edit_row_    = row;
-                            edit_col_    = 2;
-                            edit_series_ = series_idx;
-                            std::strncpy(edit_buf_,
-                                         std::format("{:.6g}", z_data[row]).c_str(),
-                                         sizeof(edit_buf_) - 1);
-                            edit_buf_[sizeof(edit_buf_) - 1] = '\0';
-                        }
-                    }
-                }
+                draw_cell_3d(row, 2, static_cast<double>(z_data[row]), "z3");
             }
         }
         ImGui::EndTable();

@@ -2059,83 +2059,168 @@ void Inspector::draw_series_statistics(const Series& s)
     if (count == 0)
         return;
 
+    // Recompute only when series identity or data generation changes.
+    const uint64_t sid = s.instance_id();
+    const uint64_t gen = s.change_generation();
+    if (cached_series_stats_.series_id != sid || cached_series_stats_.generation != gen)
+    {
+        CachedSeriesStats st;
+        st.series_id  = sid;
+        st.generation = gen;
+        st.count      = count;
+
+        const double x_off = s.x_offset();
+        const double y_off = s.y_offset();
+
+        if (!x_data.empty())
+        {
+            double x_min = std::numeric_limits<double>::infinity();
+            double x_max = -std::numeric_limits<double>::infinity();
+            double x_sum = 0.0;
+            for (float raw : x_data)
+            {
+                const double v = x_off + static_cast<double>(raw);
+                if (!std::isfinite(v))
+                    continue;
+                if (v < x_min)
+                    x_min = v;
+                if (v > x_max)
+                    x_max = v;
+                x_sum += v;
+                ++st.x_finite;
+            }
+            if (st.x_finite > 0)
+            {
+                st.xmin   = x_min;
+                st.xmax   = x_max;
+                st.x_mean = x_sum / static_cast<double>(st.x_finite);
+            }
+        }
+
+        if (!y_data.empty())
+        {
+            std::vector<float> finite_y;
+            finite_y.reserve(y_data.size());
+            double y_min    = std::numeric_limits<double>::infinity();
+            double y_max    = -std::numeric_limits<double>::infinity();
+            double y_sum    = 0.0;
+            double y_sq_abs = 0.0;
+            for (float raw : y_data)
+            {
+                const double v = y_off + static_cast<double>(raw);
+                if (!std::isfinite(v))
+                {
+                    ++st.y_nonfinite;
+                    continue;
+                }
+                finite_y.push_back(raw);
+                if (v < y_min)
+                    y_min = v;
+                if (v > y_max)
+                    y_max = v;
+                y_sum += v;
+                y_sq_abs += v * v;
+            }
+            st.y_finite = finite_y.size();
+            if (st.y_finite > 0)
+            {
+                st.ymin   = y_min;
+                st.ymax   = y_max;
+                st.y_mean = y_sum / static_cast<double>(st.y_finite);
+                st.y_rms  = std::sqrt(y_sq_abs / static_cast<double>(st.y_finite));
+
+                std::sort(finite_y.begin(), finite_y.end());
+                st.y_median = y_off + compute_percentile(finite_y, 0.5);
+                if (st.y_finite >= 4)
+                {
+                    st.p05 = y_off + compute_percentile(finite_y, 0.05);
+                    st.p25 = y_off + compute_percentile(finite_y, 0.25);
+                    st.p75 = y_off + compute_percentile(finite_y, 0.75);
+                    st.p95 = y_off + compute_percentile(finite_y, 0.95);
+                }
+
+                double var_sum = 0.0;
+                for (float raw : finite_y)
+                {
+                    const double diff = (y_off + static_cast<double>(raw)) - st.y_mean;
+                    var_sum += diff * diff;
+                }
+                const double denom = (st.y_finite > 1) ? static_cast<double>(st.y_finite - 1) : 1.0;
+                st.y_std           = std::sqrt(var_sum / denom);
+            }
+        }
+
+        cached_series_stats_ = st;
+    }
+
+    const auto& st = cached_series_stats_;
+    if (st.y_nonfinite > 0)
+        widgets::stat_row("NaN / Inf", std::format("{}", st.y_nonfinite).c_str());
+
     widgets::small_spacing();
     widgets::separator_label("X Axis", font_heading_);
     widgets::small_spacing();
 
-    // X statistics
-    if (!x_data.empty())
+    if (st.x_finite > 0)
     {
-        auto [xmin_it, xmax_it] = std::minmax_element(x_data.begin(), x_data.end());
-        float xmin              = *xmin_it;
-        float xmax              = *xmax_it;
-
-        widgets::stat_row("Min", std::format("{:.6g}", static_cast<double>(xmin)).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", static_cast<double>(xmax)).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", static_cast<double>(xmax - xmin)).c_str());
-
-        // X mean
-        double x_sum  = std::accumulate(x_data.begin(), x_data.end(), 0.0);
-        double x_mean = x_sum / static_cast<double>(count);
-        widgets::stat_row("Mean", std::format("{:.6g}", x_mean).c_str());
+        widgets::stat_row("Min", std::format("{:.6g}", st.xmin).c_str());
+        widgets::stat_row("Max", std::format("{:.6g}", st.xmax).c_str());
+        widgets::stat_row("Range", std::format("{:.6g}", st.xmax - st.xmin).c_str());
+        widgets::stat_row("Mean", std::format("{:.6g}", st.x_mean).c_str());
     }
 
     widgets::small_spacing();
     widgets::separator_label("Y Axis", font_heading_);
     widgets::small_spacing();
 
-    // Y statistics
-    if (!y_data.empty())
+    if (st.y_finite > 0)
     {
-        auto [ymin_it, ymax_it] = std::minmax_element(y_data.begin(), y_data.end());
-        float ymin              = *ymin_it;
-        float ymax              = *ymax_it;
+        widgets::stat_row("Min", std::format("{:.6g}", st.ymin).c_str());
+        widgets::stat_row("Max", std::format("{:.6g}", st.ymax).c_str());
+        widgets::stat_row("Range", std::format("{:.6g}", st.ymax - st.ymin).c_str());
+        widgets::stat_row("Mean", std::format("{:.6g}", st.y_mean).c_str());
+        widgets::stat_row("Median", std::format("{:.6g}", st.y_median).c_str());
+        widgets::stat_row("Std (sample)", std::format("{:.6g}", st.y_std).c_str());
+        widgets::stat_row("RMS", std::format("{:.6g}", st.y_rms).c_str());
 
-        widgets::stat_row("Min", std::format("{:.6g}", static_cast<double>(ymin)).c_str());
-        widgets::stat_row("Max", std::format("{:.6g}", static_cast<double>(ymax)).c_str());
-        widgets::stat_row("Range", std::format("{:.6g}", static_cast<double>(ymax - ymin)).c_str());
-
-        // Mean
-        double sum  = std::accumulate(y_data.begin(), y_data.end(), 0.0);
-        double mean = sum / static_cast<double>(count);
-        widgets::stat_row("Mean", std::format("{:.6g}", mean).c_str());
-
-        // Median (requires sorted copy)
-        std::vector<float> sorted(y_data.begin(), y_data.end());
-        std::sort(sorted.begin(), sorted.end());
-        double median = compute_percentile(sorted, 0.5);
-        widgets::stat_row("Median", std::format("{:.6g}", median).c_str());
-
-        // Std deviation
-        double sq_sum = 0.0;
-        for (float v : y_data)
-        {
-            double diff = static_cast<double>(v) - mean;
-            sq_sum += diff * diff;
-        }
-        double stddev = std::sqrt(sq_sum / static_cast<double>(count));
-        widgets::stat_row("Std Dev", std::format("{:.6g}", stddev).c_str());
-
-        // Percentiles (only for datasets with enough points)
-        if (count >= 4)
+        if (st.y_finite >= 4)
         {
             widgets::small_spacing();
             widgets::separator_label("Percentiles", font_heading_);
             widgets::small_spacing();
 
-            double p25 = compute_percentile(sorted, 0.25);
-            double p75 = compute_percentile(sorted, 0.75);
-            double p05 = compute_percentile(sorted, 0.05);
-            double p95 = compute_percentile(sorted, 0.95);
+            widgets::stat_row("P5", std::format("{:.6g}", st.p05).c_str());
+            widgets::stat_row("P25 (Q1)", std::format("{:.6g}", st.p25).c_str());
+            widgets::stat_row("P50 (Med)", std::format("{:.6g}", st.y_median).c_str());
+            widgets::stat_row("P75 (Q3)", std::format("{:.6g}", st.p75).c_str());
+            widgets::stat_row("P95", std::format("{:.6g}", st.p95).c_str());
+            widgets::stat_row("IQR", std::format("{:.6g}", st.p75 - st.p25).c_str());
+        }
 
-            widgets::stat_row("P5", std::format("{:.6g}", p05).c_str());
-            widgets::stat_row("P25 (Q1)", std::format("{:.6g}", p25).c_str());
-            widgets::stat_row("P50 (Med)", std::format("{:.6g}", median).c_str());
-            widgets::stat_row("P75 (Q3)", std::format("{:.6g}", p75).c_str());
-            widgets::stat_row("P95", std::format("{:.6g}", p95).c_str());
-
-            // IQR
-            widgets::stat_row("IQR", std::format("{:.6g}", p75 - p25).c_str());
+        widgets::small_spacing();
+        if (ImGui::SmallButton("Copy Stats##series_stats"))
+        {
+            const std::string text =
+                std::format("Series: {}\nPoints: {} (finite Y: {}, non-finite Y: {})\n"
+                            "X: min={:.8g}, max={:.8g}, range={:.8g}, mean={:.8g}\n"
+                            "Y: min={:.8g}, max={:.8g}, range={:.8g}, mean={:.8g}, median={:.8g}, "
+                            "std(sample)={:.8g}, rms={:.8g}\n",
+                            s.label().empty() ? "Unnamed" : s.label(),
+                            st.count,
+                            st.y_finite,
+                            st.y_nonfinite,
+                            st.xmin,
+                            st.xmax,
+                            st.xmax - st.xmin,
+                            st.x_mean,
+                            st.ymin,
+                            st.ymax,
+                            st.ymax - st.ymin,
+                            st.y_mean,
+                            st.y_median,
+                            st.y_std,
+                            st.y_rms);
+            ImGui::SetClipboardText(text.c_str());
         }
     }
 }

@@ -704,4 +704,31 @@ TEST(HoverHit, DatetimeTooltipRows)
     EXPECT_EQ(np.axes, &ax);
     EXPECT_EQ(row_value(tooltip_rows(np), "X"), "2024-03-05 14:30:12");
 }
+
+TEST(CompareAtX, LogXNearestUsesLogDistanceAndLogYSkipsNonPositive)
+{
+    Axes ax;
+    ax.xscale(ScaleType::Log10);
+    ax.yscale(ScaleType::Log10);
+    std::vector<float> x = {1.0f, 100.0f};
+    std::vector<float> y = {10.0f, 100.0f};
+    ax.line(x, y).label("pos");
+
+    // On log10 scale, geometric midpoint of [1, 100] is 10.
+    // x = 5 is closer to 1 than 100 in log space (|log10(5)-0|=0.70 < |2-0.70|=1.30),
+    // whereas x = 20 is closer to 100 (|2-1.30|=0.70 < |1.30-0|=1.30), even though
+    // linearly 20 is much closer to 1 than 100!
+    auto rows = compare_at_x(ax, 20.0, ProbeMode::Nearest, CompareSort::Legend);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_DOUBLE_EQ(rows[0].sample.x, 100.0);
+
+    // Non-positive Y on log-Y axis must not emit a NaN row during interpolation.
+    std::vector<float> yn = {-5.0f, 10.0f};
+    ax.line(x, yn).label("neg");
+    rows = compare_at_x(ax, 10.0, ProbeMode::Interpolate, CompareSort::Legend);
+    for (const auto& r : rows)
+    {
+        EXPECT_TRUE(std::isfinite(r.sample.y));
+    }
+}
 #endif

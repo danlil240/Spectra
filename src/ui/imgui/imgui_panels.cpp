@@ -696,6 +696,39 @@ void ImGuiIntegration::draw_inspector(Figure& figure)
             if (active_section_ == Section::DataEditor)
             {
                 // Data editor mode: draw tabular data view instead of inspector
+                data_editor_.set_undo_manager(undo_manager_);
+                if (data_interaction_)
+                {
+                    // Sync pinned/selected or hovered point -> DataEditor highlight
+                    const Series* hl_series = nullptr;
+                    size_t        hl_index  = 0;
+                    for (const auto& m : data_interaction_->markers())
+                    {
+                        if (m.selected && m.series)
+                        {
+                            hl_series = m.series;
+                            hl_index  = m.point_index;
+                            break;
+                        }
+                    }
+                    if (!hl_series)
+                    {
+                        const auto& np = data_interaction_->nearest_point();
+                        if (np.found && np.series)
+                        {
+                            hl_series = np.series;
+                            hl_index  = np.point_index;
+                        }
+                    }
+                    if (hl_series)
+                        data_editor_.set_highlighted_point(hl_series, hl_index);
+                    data_editor_.set_on_point_selected(
+                        [di = data_interaction_](const Series* s, size_t idx)
+                        {
+                            if (di && s)
+                                di->select_point(s, idx);
+                        });
+                }
                 data_editor_.draw(figure);
             }
             else

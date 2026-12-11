@@ -127,6 +127,10 @@ enum ChunkTag : uint16_t
     // given index (i32), not a new subplot.  Version-free: older readers skip
     // it and load the twin as one more subplot.
     TAG_AXES_TWIN = 0x0067,
+    // Extended data marker (2D/3D + series_index) and f64 text annotation.
+    // Version-free: older readers skip unknown tags.
+    TAG_MARKER_EXT     = 0x0068,
+    TAG_ANNOTATION_F64 = 0x0069,
 
     TAG_END = 0xFFFF,
 };
@@ -1077,28 +1081,32 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             w.end_chunk(spos);
         }
 
-        // Markers
+        // Markers (extended format preserves 3D markers and series_index)
         for (const auto& m : overlay->markers)
         {
-            auto mpos = w.begin_chunk(TAG_MARKER_F64);
+            auto mpos = w.begin_chunk(TAG_MARKER_EXT);
             w.write_f64(m.data_x);
             w.write_f64(m.data_y);
+            w.write_f32(m.data_z);
+            w.write_u8(m.is_3d ? 1 : 0);
             w.write_string(m.series_label);
             w.write_u32(static_cast<uint32_t>(m.point_index));
             w.write_i32(static_cast<int32_t>(m.axes_index));
+            w.write_i32(static_cast<int32_t>(m.series_index));
             w.end_chunk(mpos);
         }
 
-        // Annotations
+        // Annotations (double coordinates + text_color)
         for (const auto& ann : overlay->annotations)
         {
             if (ann.text.empty())
                 continue;
-            auto apos = w.begin_chunk(TAG_ANNOTATION);
-            w.write_f32(ann.data_x);
-            w.write_f32(ann.data_y);
+            auto apos = w.begin_chunk(TAG_ANNOTATION_F64);
+            w.write_f64(ann.data_x);
+            w.write_f64(ann.data_y);
             w.write_string(ann.text);
             w.write_color(ann.color);
+            w.write_color(ann.text_color);
             w.write_f32(ann.offset_x);
             w.write_f32(ann.offset_y);
             w.write_i32(static_cast<int32_t>(ann.axes_index));
@@ -2164,14 +2172,18 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             }
 
             case TAG_ANNOTATION:
+            case TAG_ANNOTATION_F64:
             {
                 if (overlay)
                 {
+                    const bool                       f64 = (tag == TAG_ANNOTATION_F64);
                     OverlaySnapshot::AnnotationEntry ae;
-                    ae.data_x     = r.read_f32();
-                    ae.data_y     = r.read_f32();
-                    ae.text       = r.read_string();
-                    ae.color      = r.read_color();
+                    ae.data_x = f64 ? r.read_f64() : static_cast<double>(r.read_f32());
+                    ae.data_y = f64 ? r.read_f64() : static_cast<double>(r.read_f32());
+                    ae.text   = r.read_string();
+                    ae.color  = r.read_color();
+                    if (f64)
+                        ae.text_color = r.read_color();
                     ae.offset_x   = r.read_f32();
                     ae.offset_y   = r.read_f32();
                     int32_t ai    = r.read_i32();
@@ -2187,17 +2199,26 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
 
             case TAG_MARKER:
             case TAG_MARKER_F64:
+            case TAG_MARKER_EXT:
             {
                 if (overlay)
                 {
-                    const bool                   f64 = tag == TAG_MARKER_F64;
+                    const bool                   ext = (tag == TAG_MARKER_EXT);
+                    const bool                   f64 = (tag == TAG_MARKER_F64) || ext;
                     OverlaySnapshot::MarkerEntry me;
-                    me.data_x       = f64 ? r.read_f64() : r.read_f32();
-                    me.data_y       = f64 ? r.read_f64() : r.read_f32();
+                    me.data_x = f64 ? r.read_f64() : r.read_f32();
+                    me.data_y = f64 ? r.read_f64() : r.read_f32();
+                    if (ext)
+                    {
+                        me.data_z = r.read_f32();
+                        me.is_3d  = r.read_u8() != 0;
+                    }
                     me.series_label = r.read_string();
                     me.point_index  = r.read_u32();
                     int32_t ai      = r.read_i32();
                     me.axes_index   = (ai >= 0) ? static_cast<size_t>(ai) : 0;
+                    if (ext)
+                        me.series_index = r.read_i32();
                     overlay->markers.push_back(std::move(me));
                 }
                 else

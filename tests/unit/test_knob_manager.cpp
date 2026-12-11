@@ -340,3 +340,17 @@ TEST(KnobManagerEdge, ChoiceClampedIndex)
     mgr.set_value("Mode", 10.0f);   // Clamped to max=2
     EXPECT_FLOAT_EQ(mgr.value("Mode"), 2.0f);
 }
+
+TEST(KnobManagerEdge, SetValuePassesClampedValueToCallbackAndReturnsTrueWithoutCallback)
+{
+    KnobManager mgr;
+    float       seen = -1.0f;
+    mgr.add_float("Gain", 1.0f, 0.0f, 5.0f, 0.0f, [&](float v) { seen = v; });
+    EXPECT_TRUE(mgr.set_value("Gain", 99.0f));
+    EXPECT_FLOAT_EQ(seen, 5.0f);
+
+    mgr.add_float("NoCb", 1.0f, 0.0f, 5.0f);
+    EXPECT_TRUE(mgr.set_value("NoCb", 3.0f));
+    EXPECT_FLOAT_EQ(mgr.value("NoCb"), 3.0f);
+    EXPECT_FALSE(mgr.set_value("Missing", 1.0f));
+}

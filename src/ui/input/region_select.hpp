@@ -35,6 +35,19 @@ struct RegionStatistics
     double y_min = 0.0, y_max = 0.0;
     double y_mean = 0.0;
     double y_std  = 0.0;
+    double y_rms  = 0.0;
+
+    struct PerSeries
+    {
+        std::string label;
+        size_t      count  = 0;
+        double      y_min  = 0.0;
+        double      y_max  = 0.0;
+        double      y_mean = 0.0;
+        double      y_std  = 0.0;
+        double      y_rms  = 0.0;
+    };
+    std::vector<PerSeries> per_series;
 };
 
 // A point captured inside a region selection (absolute data coordinates).
@@ -106,6 +119,7 @@ class RegionSelect
     void set_fill_alpha(float a) { fill_alpha_ = a; }
     void set_border_width(float w) { border_width_ = w; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
+    void set_target_axes(Axes* ax) { target_axes_ = ax; }
 
     // Copy / Export CSV buttons of the mini-toolbar (shown when set).
     enum class Action
@@ -156,7 +170,8 @@ class RegionSelect
     ImFont* font_body_    = nullptr;
     ImFont* font_heading_ = nullptr;
 
-    ui::ThemeManager* theme_mgr_ = nullptr;
+    ui::ThemeManager* theme_mgr_   = nullptr;
+    Axes*             target_axes_ = nullptr;
 
     // Visual config
     float fill_alpha_   = 0.15f;

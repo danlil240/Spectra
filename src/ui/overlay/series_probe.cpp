@@ -161,17 +161,28 @@ ProbeSample sample_sorted(const Samples& d, double lx, ProbeMode mode, const Pro
 
     if (mode == ProbeMode::Nearest)
     {
-        // Nearest finite sample of the two around lx (step over NaN gaps).
+        // Nearest finite sample of the two around lx (in axis space so log-X
+        // picks the visually closer neighbor, stepping over NaN gaps).
         const bool ok0 = finite_xy(d.x(lo), d.y(lo));
         const bool ok1 = finite_xy(d.x(hi), d.y(hi));
         if (!ok0 && !ok1)
             return out;
-        const bool   pick_hi = !ok0 || (ok1 && (x1 - lx) < (lx - x0));
-        const size_t idx     = pick_hi ? hi : lo;
-        out.valid            = true;
-        out.x                = d.x(idx);
-        out.y                = d.y(idx);
-        out.index            = idx;
+        bool pick_hi = !ok0;
+        if (ok0 && ok1)
+        {
+            const double ax0 = to_axis_space(sc.x, x0 + sc.xoff);
+            const double ax1 = to_axis_space(sc.x, x1 + sc.xoff);
+            const double alx = to_axis_space(sc.x, lx + sc.xoff);
+            if (std::isfinite(ax0) && std::isfinite(ax1) && std::isfinite(alx))
+                pick_hi = std::abs(ax1 - alx) < std::abs(alx - ax0);
+            else
+                pick_hi = (x1 - lx) < (lx - x0);
+        }
+        const size_t idx = pick_hi ? hi : lo;
+        out.valid        = true;
+        out.x            = d.x(idx);
+        out.y            = d.y(idx);
+        out.index        = idx;
         return out;
     }
 
@@ -194,8 +205,14 @@ ProbeSample sample_sorted(const Samples& d, double lx, ProbeMode mode, const Pro
         out.index = hi;
         return out;
     }
-    double t         = 0.0;
-    out.y            = lerp_axis_space(sc, x0, y0, x1, y1, lx, t);
+    double       t        = 0.0;
+    const double interp_y = lerp_axis_space(sc, x0, y0, x1, y1, lx, t);
+    if (!std::isfinite(interp_y))
+    {
+        out.valid = false;
+        return out;
+    }
+    out.y            = interp_y;
     out.index        = t < 0.5 ? lo : hi;
     out.interpolated = true;
     return out;

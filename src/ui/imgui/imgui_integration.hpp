@@ -713,6 +713,11 @@ class ImGuiIntegration
             selection_ctx_.clear();
         if (inspector_.context().figure == fig)
             inspector_.set_context({});
+        if (custom_transform_dialog_.is_open())
+            custom_transform_dialog_.close();
+        if (plot_overlay_dialog_.is_open())
+            plot_overlay_dialog_.close();
+        xform_param_open_ = false;
     }
 
     // Called when a series is about to be destroyed.  Clears any selection
@@ -896,6 +901,20 @@ class ImGuiIntegration
     // Custom transform dialog (user-defined formula transforms)
     ui::CustomTransformDialog custom_transform_dialog_;
     ui::PlotOverlayDialog     plot_overlay_dialog_;
+
+    // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
+    bool        xform_param_open_ = false;
+    std::string xform_param_name_;
+    float       xform_param_scale_       = 2.0f;
+    float       xform_param_offset_      = 0.0f;
+    float       xform_param_clamp_min_   = 0.0f;
+    float       xform_param_clamp_max_   = 1.0f;
+    bool        xform_param_fft_db_      = true;
+    bool        xform_param_fft_hann_    = true;
+    bool        xform_param_fft_rm_dc_   = true;
+    float       xform_param_fft_fs_      = 0.0f;
+    bool        xform_param_fft_subplot_ = true;
+    void        draw_transform_params_dialog();
 
     // Deferred series removal queue (flushed after on_frame callback)
     std::vector<PendingSeriesRemoval> pending_series_removals_;

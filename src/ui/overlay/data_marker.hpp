@@ -64,6 +64,14 @@ class DataMarkerManager
     // Remove all markers that reference the given series (call before series is destroyed)
     void remove_for_series(const Series* series);
 
+    // Remove all markers that belong to the given axes (2D or 3D).
+    void remove_for_axes(const Axes* axes);
+    void remove_for_axes3d(const Axes3D* axes3d);
+
+    // Refresh coordinates, derivative, label, and color of live markers from
+    // their owning Series so data edits / style edits are reflected immediately.
+    void refresh_from_series();
+
     // Toggle a data label: if a marker already exists at this (series, index),
     // remove it; otherwise add a new one. Returns true if a label was added.
     bool toggle_or_add(double        data_x,

@@ -14,6 +14,7 @@
     #include "crosshair_mapping.hpp"
     #include "overlay_text_fit.hpp"
     #include "readout_format.hpp"
+    #include "ui/data/axis_link.hpp"
     #include "ui/input/input.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -245,8 +246,8 @@ void Crosshair::draw(const CursorReadout& cursor,
 
 void Crosshair::draw_all_axes(const CursorReadout& cursor,
                               Figure&              figure,
-                              AxisLinkManager* /*link_mgr*/,
-                              ImDrawList* dl)
+                              AxisLinkManager*     link_mgr,
+                              ImDrawList*          dl)
 {
     // Animate opacity (shared across all axes)
     float target = (enabled_ && cursor.valid) ? 1.0f : 0.0f;
@@ -390,9 +391,22 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                             fl.text.c_str());
             }
         }
-        // Horizontal line on non-hovered axes at the same data-Y
-        else
+        // Horizontal line on non-hovered axes ONLY when Y-linked via AxisLinkManager
+        else if (link_mgr)
         {
+            bool y_linked = false;
+            for (LinkGroupId gid : link_mgr->groups_for(hovered_axes))
+            {
+                const LinkGroup* g = link_mgr->group(gid);
+                if (g && (g->axis == LinkAxis::Y || g->axis == LinkAxis::Both)
+                    && g->contains(axes_ptr.get()))
+                {
+                    y_linked = true;
+                    break;
+                }
+            }
+            if (!y_linked)
+                continue;
             // Map the hovered axes' data-Y into this subplot's screen coordinates
             auto sy = static_cast<float>(crosshair_mapping::data_to_screen_y(*axes_ptr, data_y));
 

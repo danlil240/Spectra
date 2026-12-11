@@ -25,15 +25,15 @@ class Axes;
 // A persistent text annotation pinned to a data coordinate on the plot.
 struct Annotation
 {
-    float       data_x = 0.0f;           // Data-space X coordinate (anchor point)
-    float       data_y = 0.0f;           // Data-space Y coordinate (anchor point)
-    std::string text;                    // User-entered annotation text
-    Color       color = colors::white;   // Accent color (left bar)
-    Color       text_color;              // {0,0,0,0} = use theme text_primary
-    const Axes* axes     = nullptr;      // Owning axes (for multi-subplot)
-    float       offset_x = 0.0f;         // Screen-space drag offset from anchor (px)
-    float       offset_y = -40.0f;       // Default: above the anchor point
-    bool        editing  = false;        // True while inline text editing is active
+    double      data_x = 0.0;                         // Data-space X coordinate (anchor point)
+    double      data_y = 0.0;                         // Data-space Y coordinate (anchor point)
+    std::string text;                                 // User-entered annotation text
+    Color       color = colors::white;                // Accent color (left bar)
+    Color       text_color{0.0f, 0.0f, 0.0f, 0.0f};   // a==0 -> use theme text_primary
+    const Axes* axes     = nullptr;                   // Owning axes (for multi-subplot)
+    float       offset_x = 0.0f;                      // Screen-space drag offset from anchor (px)
+    float       offset_y = -40.0f;                    // Default: above the anchor point
+    bool        editing  = false;                     // True while inline text editing is active
 };
 
 // Manages a collection of text annotations on the plot canvas.
@@ -50,7 +50,13 @@ class AnnotationManager
 
     // Add a new annotation at the given data coordinates.
     // Returns the index of the newly created annotation.
-    size_t add(float data_x, float data_y, const Axes* axes);
+    size_t add(double data_x, double data_y, const Axes* axes);
+
+    // Insert a previously captured annotation at index (clamped to end) for Undo.
+    void insert(size_t index, Annotation ann);
+
+    // Begin inline editing on an existing annotation (populates edit buffer).
+    void begin_edit(size_t index);
 
     // Remove an annotation by index.
     void remove(size_t index);
@@ -121,7 +127,9 @@ class AnnotationManager
     float  drag_start_offset_y_ = 0.0f;
 
     // Inline edit buffer
-    char edit_buf_[512] = {};
+    char        edit_buf_[512] = {};
+    std::string edit_original_text_;
+    bool        edit_just_opened_ = false;
 };
 
 }   // namespace spectra

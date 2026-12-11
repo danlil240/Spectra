@@ -23,6 +23,7 @@
     #include "series_probe.hpp"
     #include "marker_actions.hpp"
     #include "measure_math.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
@@ -144,6 +145,9 @@ void DataInteraction::update(const CursorReadout& pointer, Figure& figure)
     }
     last_cursor_ = cursor;
     last_figure_ = &figure;
+
+    // Keep live marker coordinates, labels, colors, and derivatives synced with data edits.
+    markers_.refresh_from_series();
 
     // Update legend animation state
     float dt = 0.016f;   // fallback
@@ -536,20 +540,113 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
     return false;
 }
 
+void DataInteraction::clear_figure_cache(Figure* fig)
+{
+    if (!fig)
+    {
+        last_figure_   = nullptr;
+        active_axes_   = nullptr;
+        active_axes3d_ = nullptr;
+        region_axes_   = nullptr;
+        region_.set_target_axes(nullptr);
+        nearest_ = {};
+        markers_.clear();
+        annotations_.clear();
+        drag_marker_ = -1;
+        return;
+    }
+
+    // The legend keys its state and pooled ImGui window by figure address.
+    legend_.forget_figure(reinterpret_cast<uintptr_t>(fig));
+
+    // Remove ONLY markers and annotations owned by @p fig so closing Tab 2
+    // never wipes pinned markers or annotations on Tab 1.
+    for (const auto& ax : fig->axes())
+    {
+        if (!ax)
+            continue;
+        annotations_.remove_for_axes(ax.get());
+        markers_.remove_for_axes(ax.get());
+        for (const auto& sp : ax->series())
+        {
+            if (sp)
+                markers_.remove_for_series(sp.get());
+        }
+    }
+    for (const auto& ab : fig->all_axes())
+    {
+        if (!ab)
+            continue;
+        if (const auto* ax3d = dynamic_cast<const Axes3D*>(ab.get()))
+            markers_.remove_for_axes3d(ax3d);
+        for (const auto& sp : ab->series())
+        {
+            if (sp)
+                markers_.remove_for_series(sp.get());
+        }
+    }
+    drag_marker_ = -1;
+
+    if (last_figure_ == fig)
+    {
+        last_figure_   = nullptr;
+        active_axes_   = nullptr;
+        active_axes3d_ = nullptr;
+        region_axes_   = nullptr;
+        region_.set_target_axes(nullptr);
+        nearest_ = {};
+    }
+}
+
 bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     constexpr float SELECT_SNAP_PX = 30.0f;
     if (!nearest_.found || nearest_.distance_px > SELECT_SNAP_PX)
         return false;
 
+    auto push_toggle_undo = [&](bool added, size_t idx, DataMarker snap)
+    {
+        if (!undo_mgr_)
+            return;
+        if (added)
+        {
+            undo_mgr_->push(UndoAction{"Pin data tip",
+                                       [this, idx]() { markers_.remove(idx); },
+                                       [this, idx, snap]() { markers_.insert(idx, snap); }});
+        }
+        else
+        {
+            undo_mgr_->push(UndoAction{"Remove data tip",
+                                       [this, idx, snap]() { markers_.insert(idx, snap); },
+                                       [this, idx]() { markers_.remove(idx); }});
+        }
+    };
+
     if (nearest_.is_3d && nearest_.axes3d)
     {
-        markers_.toggle_or_add_3d(nearest_.data_x,
-                                  nearest_.data_y,
-                                  nearest_.data_z,
-                                  nearest_.series,
-                                  nearest_.point_index,
-                                  nearest_.axes3d);
+        const size_t before = markers_.count();
+        DataMarker   removed_snap;
+        size_t       removed_idx = before;
+        for (size_t i = 0; i < markers_.count(); ++i)
+        {
+            const auto& m = markers_.markers()[i];
+            if (m.series == nearest_.series && m.point_index == nearest_.point_index)
+            {
+                removed_snap = m;
+                removed_idx  = i;
+                break;
+            }
+        }
+        const bool added = markers_.toggle_or_add_3d(nearest_.data_x,
+                                                     nearest_.data_y,
+                                                     nearest_.data_z,
+                                                     nearest_.series,
+                                                     nearest_.point_index,
+                                                     nearest_.axes3d);
+        if (added && markers_.count() > 0)
+            push_toggle_undo(true, markers_.count() - 1, markers_.markers().back());
+        else if (!added && removed_idx < before)
+            push_toggle_undo(false, removed_idx, removed_snap);
         return true;
     }
 
@@ -565,18 +662,37 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
                      active_axes_,
                      nearest_.dy_dx,
                      nearest_.dy_dx_valid);
+        if (markers_.count() > 0)
+            push_toggle_undo(true, markers_.count() - 1, markers_.markers().back());
         return true;
     }
 
     if (active_axes_)
     {
-        markers_.toggle_or_add(nearest_.data_x,
-                               nearest_.data_y,
-                               nearest_.series,
-                               nearest_.point_index,
-                               active_axes_,
-                               nearest_.dy_dx,
-                               nearest_.dy_dx_valid);
+        const size_t before = markers_.count();
+        DataMarker   removed_snap;
+        size_t       removed_idx = before;
+        for (size_t i = 0; i < markers_.count(); ++i)
+        {
+            const auto& m = markers_.markers()[i];
+            if (m.series == nearest_.series && m.point_index == nearest_.point_index)
+            {
+                removed_snap = m;
+                removed_idx  = i;
+                break;
+            }
+        }
+        const bool added = markers_.toggle_or_add(nearest_.data_x,
+                                                  nearest_.data_y,
+                                                  nearest_.series,
+                                                  nearest_.point_index,
+                                                  active_axes_,
+                                                  nearest_.dy_dx,
+                                                  nearest_.dy_dx_valid);
+        if (added && markers_.count() > 0)
+            push_toggle_undo(true, markers_.count() - 1, markers_.markers().back());
+        else if (!added && removed_idx < before)
+            push_toggle_undo(false, removed_idx, removed_snap);
         return true;
     }
 
@@ -789,7 +905,14 @@ void DataInteraction::click_marker(size_t idx, int mods)
     // Clicking the only selected tip removes it (the old click-to-toggle).
     if (m->selected && markers_.selected_count() == 1)
     {
+        DataMarker snap = *m;
         markers_.remove(idx);
+        if (undo_mgr_)
+        {
+            undo_mgr_->push(UndoAction{"Remove data tip",
+                                       [this, idx, snap]() { markers_.insert(idx, snap); },
+                                       [this, idx]() { markers_.remove(idx); }});
+        }
         return;
     }
     markers_.select_only(idx);
@@ -839,9 +962,22 @@ void DataInteraction::end_marker_drag(double screen_x, double screen_y, bool mov
         click_marker(static_cast<size_t>(idx), mods);
         return;
     }
+    const size_t uidx = static_cast<size_t>(idx);
+    if (undo_mgr_)
+    {
+        if (const DataMarker* m = markers_.marker(uidx); m && m->point_index != drag_start_point_)
+        {
+            const size_t from_pt = drag_start_point_;
+            const size_t to_pt   = m->point_index;
+            undo_mgr_->push(
+                UndoAction{"Move data tip",
+                           [this, uidx, from_pt]() { markers_.move_to_point(uidx, from_pt); },
+                           [this, uidx, to_pt]() { markers_.move_to_point(uidx, to_pt); }});
+        }
+    }
     // A dragged tip becomes the selection (arrow keys fine-tune it).
     if (!(mods & SHIFT_MOD))
-        markers_.select_only(static_cast<size_t>(idx));
+        markers_.select_only(uidx);
 }
 
 void DataInteraction::cancel_marker_drag()
@@ -853,7 +989,12 @@ void DataInteraction::cancel_marker_drag()
 
 bool DataInteraction::step_selected_markers(int delta)
 {
-    bool any = false;
+    int effective_delta = delta;
+    if (ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift)
+        effective_delta *= 10;
+
+    bool                                            any = false;
+    std::vector<std::tuple<size_t, size_t, size_t>> moves;
     for (size_t i = 0; i < markers_.count(); ++i)
     {
         const DataMarker* m = markers_.marker(i);
@@ -862,8 +1003,28 @@ bool DataInteraction::step_selected_markers(int delta)
         if (last_figure_ && !marker_in_figure(*m, *last_figure_))
             continue;
         any = true;
-        if (auto next = measure::step_index(*m->series, m->point_index, delta))
-            markers_.move_to_point(i, *next);
+        if (auto next = measure::step_index(*m->series, m->point_index, effective_delta))
+        {
+            if (*next != m->point_index)
+            {
+                moves.emplace_back(i, m->point_index, *next);
+                markers_.move_to_point(i, *next);
+            }
+        }
+    }
+    if (undo_mgr_ && !moves.empty())
+    {
+        undo_mgr_->push(UndoAction{"Step data tip",
+                                   [this, moves]()
+                                   {
+                                       for (const auto& [idx, from_pt, to_pt] : moves)
+                                           markers_.move_to_point(idx, from_pt);
+                                   },
+                                   [this, moves]()
+                                   {
+                                       for (const auto& [idx, from_pt, to_pt] : moves)
+                                           markers_.move_to_point(idx, to_pt);
+                                   }});
     }
     return any;
 }
@@ -881,16 +1042,36 @@ void DataInteraction::draw_measurement_label(ImDrawList*                     dl,
     float       w      = 0.0f;
     for (const auto& l : lines)
         w = std::max(w, ImGui::CalcTextSize(l.c_str()).x);
-    const float h  = line_h * static_cast<float>(lines.size());
-    const float x0 = x - w * 0.5f - pad;
-    const float y1 = y - pad;
-    const float y0 = y1 - h - pad * 2.0f;
+    const float box_w = w + pad * 2.0f;
+    const float box_h = line_h * static_cast<float>(lines.size()) + pad * 2.0f;
+    float       x0    = x - box_w * 0.5f;
+    float       y0    = y - pad - box_h;
+
+    // Clamp inside the current viewport so edge labels never clip off screen.
+    if (ImGui::GetCurrentContext())
+    {
+        const ImVec2 disp = ImGui::GetIO().DisplaySize;
+        if (disp.x > 0.0f && disp.y > 0.0f)
+        {
+            constexpr float margin = 6.0f;
+            if (x0 + box_w > disp.x - margin)
+                x0 = disp.x - margin - box_w;
+            if (x0 < margin)
+                x0 = margin;
+            if (y0 < margin)
+                y0 = y + pad;   // flip below point
+            if (y0 + box_h > disp.y - margin)
+                y0 = std::max(margin, disp.y - margin - box_h);
+        }
+    }
+
+    const float y1 = y0 + box_h;
     dl->AddRectFilled(ImVec2(x0, y0),
-                      ImVec2(x0 + w + pad * 2.0f, y1),
+                      ImVec2(x0 + box_w, y1),
                       ui::to_imu32(colors.bg_elevated, 0.92f),
                       4.0f);
     dl->AddRect(ImVec2(x0, y0),
-                ImVec2(x0 + w + pad * 2.0f, y1),
+                ImVec2(x0 + box_w, y1),
                 ui::to_imu32(colors.border_subtle, 0.9f),
                 4.0f);
     float ty = y0 + pad;
@@ -1005,6 +1186,7 @@ void DataInteraction::begin_region_select(double screen_x, double screen_y)
     if (!active_axes_)
         return;
     region_axes_ = active_axes_;
+    region_.set_target_axes(region_axes_);
     region_.begin(screen_x, screen_y, AxisMapping(*active_axes_));
 }
 
@@ -1236,7 +1418,16 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
                                         active_axes_);
         if (idx >= 0)
         {
-            annotations_.remove(static_cast<size_t>(idx));
+            const size_t uidx = static_cast<size_t>(idx);
+            Annotation   snap = annotations_.annotations()[uidx];
+            annotations_.remove(uidx);
+            if (undo_mgr_)
+            {
+                undo_mgr_->push(UndoAction{"Remove annotation",
+                                           [this, uidx, snap]()
+                                           { annotations_.insert(uidx, snap); },
+                                           [this, uidx]() { annotations_.remove(uidx); }});
+            }
             return true;
         }
         return false;
@@ -1256,18 +1447,28 @@ bool DataInteraction::on_mouse_click_annotate(int button, double screen_x, doubl
                                         active_axes_);
         if (hit >= 0)
         {
-            // Re-enter editing mode on the clicked annotation
-            auto& anns                             = annotations_.annotations_mut();
-            anns[static_cast<size_t>(hit)].editing = true;
+            // Re-enter editing mode on the clicked annotation with its current text
+            annotations_.begin_edit(static_cast<size_t>(hit));
             return true;
         }
 
-        // Place a new annotation at the click position (data coordinates,
-        // through the axis scale so it lands under the cursor on log axes).
+        // Place a new annotation at the click position (double data coordinates,
+        // through the axis scale so it lands under the cursor on log/epoch axes).
         const AxisMapping map = active_mapping();
-        annotations_.add(static_cast<float>(map.to_data_x(screen_x)),
-                         static_cast<float>(map.to_data_y(screen_y)),
-                         active_axes_);
+        const size_t      idx =
+            annotations_.add(map.to_data_x(screen_x), map.to_data_y(screen_y), active_axes_);
+        if (undo_mgr_)
+        {
+            const Annotation snap = annotations_.annotations()[idx];
+            undo_mgr_->push(UndoAction{"Add annotation",
+                                       [this, idx]() { annotations_.remove(idx); },
+                                       [this, idx, snap]()
+                                       {
+                                           Annotation copy = snap;
+                                           copy.editing    = false;
+                                           annotations_.insert(idx, std::move(copy));
+                                       }});
+        }
         return true;
     }
 
@@ -1911,6 +2112,32 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         return 0;
     };
 
+    auto resolve_axes3d_index = [&](const Axes3D* axes3d) -> size_t
+    {
+        if (!axes3d)
+            return 0;
+        size_t idx = 0;
+        for (const auto& ab : figure.all_axes())
+        {
+            if (ab.get() == static_cast<const AxesBase*>(axes3d))
+                return idx;
+            ++idx;
+        }
+        return 0;
+    };
+
+    auto resolve_series_index = [](const AxesBase* ab, const Series* s) -> int
+    {
+        if (!ab || !s)
+            return -1;
+        for (size_t i = 0; i < ab->series().size(); ++i)
+        {
+            if (ab->series()[i].get() == s)
+                return static_cast<int>(i);
+        }
+        return -1;
+    };
+
     // Markers
     for (const auto& m : markers_.markers())
     {
@@ -1919,9 +2146,20 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         OverlaySnapshot::MarkerEntry me;
         me.data_x       = m.data_x;
         me.data_y       = m.data_y;
+        me.data_z       = m.data_z;
+        me.is_3d        = m.is_3d;
         me.series_label = m.series_label;
         me.point_index  = m.point_index;
-        me.axes_index   = resolve_axes_index(m.axes);
+        if (m.is_3d)
+        {
+            me.axes_index   = resolve_axes3d_index(m.axes3d);
+            me.series_index = resolve_series_index(m.axes3d, m.series);
+        }
+        else
+        {
+            me.axes_index   = resolve_axes_index(m.axes);
+            me.series_index = resolve_series_index(m.axes, m.series);
+        }
         snap.markers.push_back(std::move(me));
     }
 
@@ -1935,6 +2173,7 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         ae.data_y     = ann.data_y;
         ae.text       = ann.text;
         ae.color      = ann.color;
+        ae.text_color = ann.text_color;
         ae.offset_x   = ann.offset_x;
         ae.offset_y   = ann.offset_y;
         ae.axes_index = resolve_axes_index(ann.axes);
@@ -2012,17 +2251,59 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
     // Restore markers
     for (const auto& me : snapshot.markers)
     {
-        // Find the series by label to get a valid pointer
+        if (me.is_3d)
+        {
+            const Axes3D* axes3d_ptr = nullptr;
+            if (me.axes_index < figure.all_axes().size())
+                axes3d_ptr = dynamic_cast<const Axes3D*>(figure.all_axes()[me.axes_index].get());
+            const Series* series_ptr = nullptr;
+            if (axes3d_ptr)
+            {
+                if (me.series_index >= 0
+                    && static_cast<size_t>(me.series_index) < axes3d_ptr->series().size())
+                {
+                    series_ptr = axes3d_ptr->series()[static_cast<size_t>(me.series_index)].get();
+                }
+                else
+                {
+                    for (const auto& sp : axes3d_ptr->series())
+                    {
+                        if (sp && sp->label() == me.series_label)
+                        {
+                            series_ptr = sp.get();
+                            break;
+                        }
+                    }
+                }
+            }
+            markers_.add_3d(static_cast<float>(me.data_x),
+                            static_cast<float>(me.data_y),
+                            me.data_z,
+                            series_ptr,
+                            me.point_index,
+                            axes3d_ptr);
+            continue;
+        }
+
+        // Find the series by index first, then fall back to label match.
         const Series* series_ptr = nullptr;
         const Axes*   axes_ptr   = resolve_axes_ptr(me.axes_index);
         if (axes_ptr)
         {
-            for (const auto& sp : axes_ptr->series())
+            if (me.series_index >= 0
+                && static_cast<size_t>(me.series_index) < axes_ptr->series().size())
             {
-                if (sp->label() == me.series_label)
+                series_ptr = axes_ptr->series()[static_cast<size_t>(me.series_index)].get();
+            }
+            if (!series_ptr)
+            {
+                for (const auto& sp : axes_ptr->series())
                 {
-                    series_ptr = sp.get();
-                    break;
+                    if (sp->label() == me.series_label)
+                    {
+                        series_ptr = sp.get();
+                        break;
+                    }
                 }
             }
         }
@@ -2059,6 +2340,7 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
         auto&       ann      = annotations_.annotations_mut()[idx];
         ann.text             = ae.text;
         ann.color            = ae.color;
+        ann.text_color       = ae.text_color;
         ann.offset_x         = ae.offset_x;
         ann.offset_y         = ae.offset_y;
         ann.editing          = false;

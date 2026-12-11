@@ -227,6 +227,9 @@ class DataInteraction
     void             set_axis_link_manager(class AxisLinkManager* alm) { axis_link_mgr_ = alm; }
     AxisLinkManager* axis_link_manager() const { return axis_link_mgr_; }
 
+    // Set optional UndoManager so marker & annotation edits support Ctrl+Z / Ctrl+Y.
+    void set_undo_manager(class UndoManager* um) { undo_mgr_ = um; }
+
     // Set snap radius for nearest-point detection (in pixels)
     void  set_snap_radius(float px);
     float snap_radius() const { return tooltip_.snap_radius(); }
@@ -241,27 +244,10 @@ class DataInteraction
             nearest_ = {};
     }
 
-    // Invalidate cached figure pointer (call when a figure is destroyed)
-    void clear_figure_cache(Figure* fig = nullptr)
-    {
-        // The legend keys its state and pooled ImGui window by figure address.
-        if (fig)
-            legend_.forget_figure(reinterpret_cast<uintptr_t>(fig));
-        if (!fig || last_figure_ == fig)
-        {
-            last_figure_   = nullptr;
-            active_axes_   = nullptr;
-            active_axes3d_ = nullptr;
-            region_axes_   = nullptr;
-            // Reset nearest-point result — it holds a raw Series* pointer
-            // that becomes dangling when the figure's series are destroyed.
-            nearest_ = {};
-            // Clear markers — they hold raw Series* pointers that become
-            // dangling when the figure (and its series) are destroyed.
-            markers_.clear();
-            drag_marker_ = -1;
-        }
-    }
+    // Invalidate cached figure pointer (call when a figure is destroyed).
+    // Scoped strictly to @p fig when non-null so closing one tab never wipes
+    // pinned data markers or annotations belonging to other open tabs.
+    void clear_figure_cache(Figure* fig = nullptr);
 
     // Series selection callback: fired when user left-clicks near a series (toggles selection).
     // Args: (Figure*, Axes*, int axes_index, Series*, int series_index)
@@ -376,6 +362,7 @@ class DataInteraction
 
     // Axis link manager for shared cursor
     AxisLinkManager* axis_link_mgr_ = nullptr;
+    UndoManager*     undo_mgr_      = nullptr;
 
     ui::ThemeManager* theme_mgr_ = nullptr;
 

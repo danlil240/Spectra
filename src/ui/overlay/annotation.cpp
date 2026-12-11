@@ -20,7 +20,7 @@ void AnnotationManager::set_fonts(ImFont* body, ImFont* heading)
     font_heading_ = heading;
 }
 
-size_t AnnotationManager::add(float data_x, float data_y, const Axes* axes)
+size_t AnnotationManager::add(double data_x, double data_y, const Axes* axes)
 {
     Annotation a;
     a.data_x           = data_x;
@@ -42,8 +42,31 @@ size_t AnnotationManager::add(float data_x, float data_y, const Axes* axes)
 
     // Prepare edit buffer
     std::memset(edit_buf_, 0, sizeof(edit_buf_));
+    edit_original_text_.clear();
+    edit_just_opened_ = true;
 
     return idx;
+}
+
+void AnnotationManager::insert(size_t index, Annotation ann)
+{
+    if (index > annotations_.size())
+        index = annotations_.size();
+    annotations_.insert(annotations_.begin() + static_cast<std::ptrdiff_t>(index), std::move(ann));
+}
+
+void AnnotationManager::begin_edit(size_t index)
+{
+    if (index >= annotations_.size())
+        return;
+    for (auto& ann : annotations_)
+        ann.editing = false;
+    auto& a             = annotations_[index];
+    a.editing           = true;
+    edit_original_text_ = a.text;
+    std::memset(edit_buf_, 0, sizeof(edit_buf_));
+    std::strncpy(edit_buf_, a.text.c_str(), sizeof(edit_buf_) - 1);
+    edit_just_opened_ = true;
 }
 
 void AnnotationManager::remove(size_t index)
@@ -274,9 +297,12 @@ void AnnotationManager::draw(const AxisMapping& map,
 
                 const std::string input_id = std::format("##ann_input_{}", i);
 
-                // Auto-focus on first frame
-                if (ImGui::IsWindowAppearing())
+                // Auto-focus on first frame of editing
+                if (edit_just_opened_ || ImGui::IsWindowAppearing())
+                {
                     ImGui::SetKeyboardFocusHere();
+                    edit_just_opened_ = false;
+                }
 
                 bool committed = ImGui::InputText(
                     input_id.c_str(),
@@ -284,12 +310,14 @@ void AnnotationManager::draw(const AxisMapping& map,
                     sizeof(edit_buf_),
                     ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
 
-                // Commit on Enter
-                if (committed)
+                const bool esc_pressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
+                const bool deactivated = ImGui::IsItemDeactivated();
+
+                // Cancel on Escape (restores previous text, or removes empty new annotation)
+                if (esc_pressed)
                 {
-                    a.text    = edit_buf_;
+                    a.text    = edit_original_text_;
                     a.editing = false;
-                    // Remove empty annotations
                     if (a.text.empty())
                     {
                         annotations_.erase(annotations_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -297,10 +325,10 @@ void AnnotationManager::draw(const AxisMapping& map,
                     }
                     std::memset(edit_buf_, 0, sizeof(edit_buf_));
                 }
-
-                // Cancel on Escape or clicking away
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+                // Commit on Enter or clicking away (focus loss)
+                else if (committed || deactivated)
                 {
+                    a.text    = edit_buf_;
                     a.editing = false;
                     if (a.text.empty())
                     {
@@ -382,8 +410,14 @@ void AnnotationManager::draw(const AxisMapping& map,
                           accent_col);
 
         // ── Text ────────────────────────────────────────────────────────
-        ImU32 text_col = ImGui::ColorConvertFloat4ToU32(
-            ImVec4(colors.text_primary.r, colors.text_primary.g, colors.text_primary.b, opacity));
+        const ImVec4 tc =
+            (a.text_color.a > 0.0f)
+                ? ImVec4(a.text_color.r, a.text_color.g, a.text_color.b, a.text_color.a * opacity)
+                : ImVec4(colors.text_primary.r,
+                         colors.text_primary.g,
+                         colors.text_primary.b,
+                         opacity);
+        ImU32 text_col = ImGui::ColorConvertFloat4ToU32(tc);
         fg->AddText(font, fs, ImVec2(box_left + pad_x, box_top + pad_y), text_col, display_text);
     }
 }

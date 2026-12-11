@@ -4,6 +4,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
@@ -13,6 +14,8 @@
 
 #include "ui/data/csv_picker_model.hpp"
 #include "ui/data/csv_plot.hpp"
+#include "ui/data/time_axis.hpp"
+#include "ui/figures/subplot_ops.hpp"
 
 using namespace spectra;
 
@@ -295,4 +298,132 @@ TEST(CsvPickerModel, SuggestsLayout)
     EXPECT_EQ(req.x_col, 0);
     EXPECT_EQ(req.y_cols, (std::vector<int>{1}));
     EXPECT_EQ(req.layout, CsvPlotLayout::NewFigure);
+}
+
+// ─── Time axis: date/time <-> seconds from start ────────────────────────────
+
+TEST(TimeAxis, DatetimeAxisTogglesToSecondsFromStartAndBack)
+{
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 1, 1);
+    const std::string csv =
+        "date,v\n2024-01-02T09:30:00,1\n2024-01-02T09:30:10,2\n2024-01-02T09:30:20,3\n";
+    const auto        data = parse(csv);
+    const LineSeries* line = plot_csv_column(ax, *data, "f.csv", 0, 1);
+    ASSERT_NE(line, nullptr);
+    ASSERT_TRUE(ax.xaxis_datetime());
+    const double t0 = abs_x(*line, 0);
+    EXPECT_GT(t0, EPOCH_SECONDS_MIN);
+
+    set_x_axis_datetime(ax, false);
+    EXPECT_FALSE(ax.xaxis_datetime());
+    EXPECT_NEAR(abs_x(*line, 0), 0.0, 1e-6);
+    EXPECT_NEAR(abs_x(*line, 2), 20.0, 1e-6);
+    EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), t0);
+    EXPECT_NEAR(ax.x_limits().max - ax.x_limits().min, 20.0, 5.0);
+    EXPECT_LT(ax.x_limits().max, 100.0);
+
+    set_x_axis_datetime(ax, true);
+    EXPECT_TRUE(ax.xaxis_datetime());
+    EXPECT_NEAR(abs_x(*line, 0), t0, 1e-6);
+    EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 0.0);
+}
+
+TEST(TimeAxis, SmallTimesOnlyChangeTheirLabels)
+{
+    Figure      fig;
+    Axes&       ax   = fig.subplot(1, 1, 1);
+    const auto  data = parse("t,v\n0,1\n1,2\n2,3\n");
+    const auto* line = plot_csv_column(ax, *data, "f.csv", 0, 1);
+    ASSERT_NE(line, nullptr);
+    set_x_axis_datetime(ax, true);
+    EXPECT_TRUE(ax.xaxis_datetime());
+    set_x_axis_datetime(ax, false);
+    EXPECT_DOUBLE_EQ(abs_x(*line, 2), 2.0);
+    EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 0.0);
+}
+
+TEST(TimeAxis, LogTimeStartsAtZeroAndLaterSeriesShareTheOrigin)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    // Epoch-scale log time on an empty axes: its first sample is the origin.
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9), 1.7e9);
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 2.0f});
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9 + 5.0), 1.7e9);
+    // On a date/time axes the absolute time is kept.
+    set_x_axis_datetime(ax, true);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax, 1.7e9 + 5.0), 0.0);
+
+    // Boot-relative time (ULog) is not shifted.
+    Figure fig2;
+    Axes&  ax2 = fig2.subplot(1, 1, 1);
+    EXPECT_DOUBLE_EQ(log_time_shift(ax2, 12.5), 0.0);
+}
+
+// ─── Add subplot ────────────────────────────────────────────────────────────
+
+TEST(SubplotOps, AddBelowAppendsARowAndKeepsContents)
+{
+    Figure fig;
+    Axes&  first = fig.subplot(1, 1, 1);
+    first.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 2.0f});
+    Axes* added = add_subplot(fig, &first, false);
+    ASSERT_NE(added, nullptr);
+    EXPECT_EQ(fig.grid_rows(), 2);
+    EXPECT_EQ(fig.grid_cols(), 1);
+    EXPECT_EQ(fig.axes()[0].get(), &first);
+    EXPECT_EQ(fig.axes()[1].get(), added);
+    EXPECT_EQ(first.series().size(), 1u);
+    EXPECT_TRUE(added->series().empty());
+}
+
+TEST(SubplotOps, AddRightReindexesRowMajorGrid)
+{
+    Figure fig;
+    Axes&  top    = fig.subplot(2, 1, 1);
+    Axes&  bottom = fig.subplot(2, 1, 2);
+    Axes*  added  = add_subplot(fig, &bottom, true);
+    ASSERT_NE(added, nullptr);
+    EXPECT_EQ(fig.grid_rows(), 2);
+    EXPECT_EQ(fig.grid_cols(), 2);
+    ASSERT_EQ(fig.axes().size(), 4u);
+    EXPECT_EQ(fig.axes()[0].get(), &top);
+    EXPECT_EQ(fig.axes()[1], nullptr);
+    EXPECT_EQ(fig.axes()[2].get(), &bottom);
+    EXPECT_EQ(fig.axes()[3].get(), added);   // right of the one it was asked for
+}
+
+TEST(SubplotOps, EmptyFigureGetsItsFirstAxes)
+{
+    Figure fig;
+    EXPECT_NE(add_subplot(fig, nullptr, true), nullptr);
+    EXPECT_EQ(fig.axes().size(), 1u);
+}
+
+TEST(TimeAxis, SharedXSubplotsSwitchTogether)
+{
+    Figure            fig;
+    const std::string csv =
+        "date,a,b\n2024-01-02T09:30:00,1,10\n2024-01-02T09:30:10,2,20\n2024-01-02T09:30:20,3,30\n";
+    CsvPlotRequest request;
+    request.path   = "f.csv";
+    request.data   = parse(csv);
+    request.x_col  = 0;
+    request.y_cols = {1, 2};
+    request.layout = CsvPlotLayout::Subplots;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, request), 2u);
+    std::vector<Axes*> axes{fig.axes()[0].get(), fig.axes()[1].get()};
+
+    set_x_axis_datetime(axes, false);
+    for (Axes* ax : axes)
+    {
+        EXPECT_FALSE(ax->xaxis_datetime());
+        EXPECT_GT(ax->x_limits().max, 15.0);
+        EXPECT_LT(ax->x_limits().max, 100.0);   // moved once, not once per subplot
+        EXPECT_GT(ax->x_limits().min, -100.0);
+    }
+    set_x_axis_datetime(axes, true);
+    for (Axes* ax : axes)
+        EXPECT_GT(ax->x_limits().min, EPOCH_SECONDS_MIN);
 }

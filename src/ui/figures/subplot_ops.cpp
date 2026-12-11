@@ -1,0 +1,67 @@
+#include "ui/figures/subplot_ops.hpp"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+
+namespace spectra
+{
+
+Axes* add_subplot(Figure& fig, const Axes* near, bool right)
+{
+    for (const auto& ax : fig.all_axes())
+    {
+        if (ax)
+            return nullptr;
+    }
+    auto& axes = fig.axes_mut();
+    if (axes.empty())
+        return &fig.subplot(1, 1, 1);
+
+    const int rows = std::max(1, fig.grid_rows());
+    const int cols = std::max(1, fig.grid_cols());
+    int       near_idx = 0;
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        if (axes[i] && axes[i].get() == near)
+            near_idx = static_cast<int>(i);
+    }
+    const int near_row = std::min(near_idx / cols, rows - 1);
+    const int near_col = near_idx % cols;
+
+    // The new subplot reads time the way its neighbour does (a figure that
+    // shares its x axis shows one time base).
+    const Axes* source = axes[static_cast<size_t>(near_idx)].get();
+    auto        adopt  = [source](Axes& made) -> Axes*
+    {
+        if (source)
+        {
+            made.xaxis_datetime(source->xaxis_datetime());
+            made.xaxis_time_origin(source->xaxis_time_origin());
+        }
+        return &made;
+    };
+
+    if (!right)
+        return adopt(fig.subplot(rows + 1, cols, rows * cols + near_col + 1));
+
+    // A new column changes every row-major index: move the axes over.
+    std::vector<std::unique_ptr<Axes>> old = std::move(axes);
+    axes.clear();
+    axes.resize(static_cast<size_t>(rows) * static_cast<size_t>(cols + 1));
+    for (size_t i = 0; i < old.size(); ++i)
+    {
+        const int r = static_cast<int>(i) / cols;
+        const int c = static_cast<int>(i) % cols;
+        if (old[i] && r < rows)
+            axes[static_cast<size_t>(r * (cols + 1) + c)] = std::move(old[i]);
+    }
+    fig.set_grid(rows, cols + 1);
+    return adopt(fig.subplot(rows, cols + 1, near_row * (cols + 1) + cols + 1));
+}
+
+}   // namespace spectra

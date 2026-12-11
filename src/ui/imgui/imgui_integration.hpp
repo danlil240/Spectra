@@ -1239,7 +1239,7 @@ class ImGuiIntegration
     void process_pending_opens();
 
     // Native "Open CSV" dialog; on success parses the file and opens the column picker.
-    // Shared by Data > Load from CSV, the canvas welcome button and the empty-app welcome.
+    // Shared by the canvas welcome button and the empty-app welcome.
     void open_csv_with_dialog();
     // Parses `path` and opens the column picker.  Files above a few MB are
     // parsed on a worker thread (see csv_load_); a parse error is reported as

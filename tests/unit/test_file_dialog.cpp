@@ -69,7 +69,10 @@ TEST_F(FileDialogTest, ZenityCommandLineSavesWithoutAttach)
     EXPECT_TRUE(has_arg(args, "--file-selection"));
     EXPECT_TRUE(has_arg(args, "--save"));
     EXPECT_TRUE(has_arg(args, "--confirm-overwrite"));
-    EXPECT_TRUE(has_arg(args, "--filename=" + (dir_ / "figure.png").string()));
+    // The folder gets a '/' appended on every platform, so compare as paths.
+    const std::string default_path = file_dialog_default_path(save_request());
+    EXPECT_EQ(fs::path(default_path), dir_ / "figure.png");
+    EXPECT_TRUE(has_arg(args, "--filename=" + default_path));
     for (const auto& a : args)
         EXPECT_EQ(a.find("--attach"), std::string::npos) << a;
 
@@ -156,7 +159,7 @@ TEST_F(FileDialogTest, AutomationUsesTheInAppPrompt)
     service.request(save_request(), [&](const std::string& p) { chosen = p; });
     ASSERT_TRUE(service.prompt_open());
     EXPECT_FALSE(service.waiting_for_native());
-    EXPECT_EQ(service.prompt_text(), (dir_ / "figure.png").string());
+    EXPECT_EQ(fs::path(service.prompt_text()), dir_ / "figure.png");
 
     // A second request while one is open is refused and reported.
     bool second = false;

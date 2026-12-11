@@ -1978,7 +1978,31 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
     if (fresh.empty())
     {
         if (already_plotted)
-            toasts_->warning("Already plotted", topic + " is already in this figure.");
+        {
+            // Name the series that holds it: a field may be on the plot under
+            // another name ("altitude (-z)" is local position z, negated).
+            std::string as;
+            if (keys.size() == 1)
+            {
+                AutoPlotField probe;
+                probe.topic     = topic;
+                probe.field     = keys.front().name;
+                probe.array_idx = keys.front().array_idx;
+                probe.multi_id  = payload.multi_id;
+                probe.log_id    = log_id;
+                for (const auto& group : fp->groups)
+                    if (group.kind == SubplotKind::Time)
+                        for (const auto& f : group.fields)
+                            if (as.empty() && f.key() == probe.key())
+                                as = f.label;
+            }
+            if (!as.empty() && keys.size() == 1)
+                toasts_->warning(
+                    "Already plotted",
+                    topic + "." + keys.front().name + " is in this figure as \"" + as + "\".");
+            else
+                toasts_->warning("Already plotted", topic + " is already in this figure.");
+        }
         else
             toasts_->warning("Nothing to plot", topic + " has no plottable samples in this log.");
         return false;

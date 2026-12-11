@@ -213,11 +213,13 @@ def fake(monkeypatch):
               st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
+    st._manual_limits.clear()
     yield ax, fig
     for d in (st._axes_bounds, st._axes_sticky, st._axes_scales, st._errorbar_counts,
               st._axes_bars):
         d.clear()
     st._datetime_axes.clear()
+    st._manual_limits.clear()
 
 
 # ─── Native statistical series (easy API) ─────────────────────────────────────
@@ -736,7 +738,7 @@ def test_pyplot_subplots_shapes_and_axes_methods(monkeypatch, fake_plt):
     axs[0, 1].set_title("top right")
     assert axs[0, 1].spectra_axes.title == "top right"
     with pytest.raises(AttributeError):
-        axs[0, 0].pcolormesh
+        axs[0, 0].no_such_method
     fig.suptitle("S")
     assert fig.spectra_figure.sup == "S"
     fig.tight_layout()
@@ -829,7 +831,8 @@ def test_pyplot_clf_clears_every_axes(monkeypatch, fake_plt):
 
 def test_pyplot_interactive_mode_and_pause(monkeypatch, fake_plt):
     shown = []
-    monkeypatch.setattr(easy._state, "_show_if_pending", lambda: shown.append(1))
+    monkeypatch.setattr(easy._state, "_show_all_pending", lambda: shown.append(1))
+    monkeypatch.setattr(easy._state, "_session", None)
     slept = []
     import time
 

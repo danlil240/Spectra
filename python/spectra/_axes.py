@@ -30,6 +30,8 @@ class Axes:
         "_bar_mode",
         "_twin",
         "_twin_host",
+        "_xlim",
+        "_ylim",
     )
 
     def __init__(self, session: Session, figure_id: int, axes_index: int, is_3d: bool = False) -> None:
@@ -45,6 +47,9 @@ class Axes:
         self._bar_mode = "grouped"
         self._twin: Optional["Axes"] = None
         self._twin_host: Optional["Axes"] = None
+        # Limits last sent with set_xlim() / set_ylim() (None: never set).
+        self._xlim: Optional[Tuple[float, float]] = None
+        self._ylim: Optional[Tuple[float, float]] = None
 
     @property
     def index(self) -> int:
@@ -448,6 +453,18 @@ class Axes:
             f2=xmax,
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._xlim = (float(xmin), float(xmax))
+
+    def get_xlim(self) -> Optional[Tuple[float, float]]:
+        """The x limits last set from Python, or None (the window may have been
+        panned or zoomed since: its view is not read back)."""
+        if self._twin_host is not None:
+            return self._twin_host.get_xlim()
+        return self._xlim
+
+    def get_ylim(self) -> Optional[Tuple[float, float]]:
+        """The y limits last set from Python, or None (see :meth:`get_xlim`)."""
+        return self._ylim
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
         payload = codec.encode_req_update_property(
@@ -458,6 +475,7 @@ class Axes:
             f2=ymax,
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._ylim = (float(ymin), float(ymax))
 
     def set_zlim(self, zmin: float, zmax: float) -> None:
         payload = codec.encode_req_update_property(

@@ -385,6 +385,21 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
             open_submenu_label_.clear();
         }
 
+        // Esc closes the menu; Ctrl+K closes it and opens the command
+        // palette (an open popup otherwise keeps the keyboard).
+        const bool esc_pressed  = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        const bool palette_keys = ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift
+                                  && !ImGui::GetIO().KeyAlt
+                                  && ImGui::IsKeyPressed(ImGuiKey_K, false);
+        if (esc_pressed || palette_keys)
+        {
+            ImGui::CloseCurrentPopup();
+            open_menu_label_.clear();
+            open_submenu_label_.clear();
+            if (palette_keys && command_registry_)
+                command_registry_->execute("app.command_palette");
+        }
+
         // Multi-layer soft shadow behind popup (elevation 3)
         ImDrawList* bg_dl        = ImGui::GetBackgroundDrawList();
         float       popup_shadow = ui::tokens::ELEVATION_3_SPREAD;

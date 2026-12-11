@@ -1,10 +1,13 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -264,6 +267,51 @@ TEST(CsvLoader, EpochScaleColumnAfterSmallValuesIsRebased)
     EXPECT_NEAR(absolute(data, 0, 0), 0.0, 200.0);   // float cannot hold -1.7e9 exactly
     EXPECT_NEAR(absolute(data, 0, 1), 1700000000.25, 1e-3);
     EXPECT_NEAR(absolute(data, 0, 2), 1700000001.50, 1e-3);
+}
+
+TEST(CsvLoader, HighPrecisionDecimalsKeepEveryDigit)
+{
+    // QA S1-29: GPS latitude in 1e-7 steps collapsed to ~27 float values (a
+    // staircase), pressure in 0.001 steps at 101325 to ~129.
+    std::string text = "t_us,pressure_pa,lat,plain\n";
+    for (int i = 0; i < 1000; ++i)
+        text += std::format("{},{:.3f},{:.7f},{:.4f}\n",
+                            900000 + 10 * i,
+                            101325.123 + 0.001 * i,
+                            47.3977419 + 1e-7 * i,
+                            102.9989 + 0.0001 * i);
+    const spectra::CsvData data = spectra::parse_csv_text(text);
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    ASSERT_EQ(data.num_rows, 1000u);
+    for (size_t c : {size_t{1}, size_t{2}})
+    {
+        std::vector<double> seen;
+        for (size_t i = 0; i < data.num_rows; ++i)
+            seen.push_back(absolute(data, c, i));
+        std::sort(seen.begin(), seen.end());
+        EXPECT_EQ(std::unique(seen.begin(), seen.end()) - seen.begin(), 1000) << "column " << c;
+    }
+    for (size_t i = 0; i < data.num_rows; i += 37)
+    {
+        EXPECT_NEAR(absolute(data, 1, i), 101325.123 + 0.001 * static_cast<double>(i), 1e-6);
+        EXPECT_NEAR(absolute(data, 2, i), 47.3977419 + 1e-7 * static_cast<double>(i), 1e-11);
+    }
+    // Integers and decimals that float holds as written keep plain values.
+    EXPECT_EQ(data.column_offsets[0], 0.0);
+    EXPECT_EQ(data.column_offsets[3], 0.0);
+    EXPECT_EQ(data.columns[3][0], 102.9989f);
+}
+
+TEST(CsvLoader, LossyDecimalAfterExactValuesRebasesEarlierRows)
+{
+    const spectra::CsvData data =
+        spectra::parse_csv_text("v\n0.5\n12\n47.3977419\n47.3977420\n");
+    ASSERT_TRUE(data.error.empty()) << data.error;
+    EXPECT_NE(data.column_offsets[0], 0.0);
+    EXPECT_NEAR(absolute(data, 0, 0), 0.5, 1e-5);
+    EXPECT_NEAR(absolute(data, 0, 1), 12.0, 1e-5);
+    EXPECT_NEAR(absolute(data, 0, 2), 47.3977419, 1e-12);
+    EXPECT_NEAR(absolute(data, 0, 3) - absolute(data, 0, 2), 1e-7, 1e-12);
 }
 
 // ─── QA 2026-12: robustness ─────────────────────────────────────────────────

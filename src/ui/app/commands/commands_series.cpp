@@ -17,6 +17,7 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <memory>
 #include <string>
 
 namespace spectra
@@ -47,23 +48,63 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
                             return;
                         if (!imgui_ui || !imgui_ui->is_initialized())
                             return;
-                        Axes* target_ax  = nullptr;
-                        int   target_idx = -1;
-                        for (size_t i = 0; i < current_fig->axes().size(); ++i)
+                        auto& sel = imgui_ui->selection_context();
+
+                        // Prefer the currently selected axes, then the hovered/last-pressed
+                        // axes, otherwise fall back to the first populated axes.
+                        Axes* target_ax     = nullptr;
+                        int   target_idx    = -1;
+                        auto  find_2d_index = [&](const Axes* cand) -> int
                         {
-                            auto* ax = current_fig->axes_mut()[i].get();
-                            if (ax && !ax->series().empty())
+                            if (!cand)
+                                return -1;
+                            for (size_t i = 0; i < current_fig->axes().size(); ++i)
                             {
-                                target_ax  = ax;
-                                target_idx = static_cast<int>(i);
-                                break;
+                                if (current_fig->axes()[i].get() == cand)
+                                    return static_cast<int>(i);
+                            }
+                            return -1;
+                        };
+                        if (sel.figure == current_fig && sel.axes && !sel.axes->series().empty())
+                        {
+                            int idx = find_2d_index(sel.axes);
+                            if (idx >= 0)
+                            {
+                                target_ax  = sel.axes;
+                                target_idx = idx;
+                            }
+                        }
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                        if (!target_ax)
+                        {
+                            Axes* cand = ui_ctx.input_handler.active_axes();
+                            if (!cand)
+                                cand = ui_ctx.input_handler.last_pressed_axes();
+                            int idx = find_2d_index(cand);
+                            if (idx >= 0 && !cand->series().empty())
+                            {
+                                target_ax  = cand;
+                                target_idx = idx;
+                            }
+                        }
+    #endif
+                        if (!target_ax)
+                        {
+                            for (size_t i = 0; i < current_fig->axes().size(); ++i)
+                            {
+                                auto* ax = current_fig->axes_mut()[i].get();
+                                if (ax && !ax->series().empty())
+                                {
+                                    target_ax  = ax;
+                                    target_idx = static_cast<int>(i);
+                                    break;
+                                }
                             }
                         }
                         if (!target_ax || target_ax->series().empty())
                             return;
 
-                        auto& sel        = imgui_ui->selection_context();
-                        int   next_s_idx = 0;
+                        int next_s_idx = 0;
                         if (sel.type == ui::SelectionType::Series && sel.axes == target_ax
                             && sel.series_index >= 0)
                         {
@@ -217,36 +258,61 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
              {
                  AxesBase*      owner;
                  SeriesSnapshot snap;
+                 uint64_t       restored_id = 0;
              };
-             std::vector<DeleteEntry> entries;
-             entries.reserve(sel.selected_series.size());
+             auto entries = std::make_shared<std::vector<DeleteEntry>>();
+             entries->reserve(sel.selected_series.size());
+             Figure* owner_fig = sel.figure ? sel.figure : fig_mgr.active_figure();
 
              for (const auto& e : sel.selected_series)
              {
                  AxesBase* owner = e.axes_base ? e.axes_base : static_cast<AxesBase*>(e.axes);
                  if (owner && e.series)
                  {
-                     entries.push_back({owner, SeriesClipboard::snapshot(*e.series)});
+                     entries->push_back({owner, SeriesClipboard::snapshot(*e.series), 0});
                      imgui_ui->defer_series_removal(owner, const_cast<Series*>(e.series));
                  }
              }
              sel.clear();
 
-             if (!entries.empty())
+             if (!entries->empty())
              {
-                 undo_mgr.push(UndoAction{"Delete series",
-                                          [entries]()
-                                          {
-                                              for (const auto& de : entries)
-                                                  SeriesClipboard::paste_to(*de.owner, de.snap);
-                                          },
-                                          nullptr});
+                 auto* imgui_raw = imgui_ui.get();
+                 undo_mgr.push(UndoAction{
+                     "Delete series",
+                     [entries]()
+                     {
+                         for (auto& de : *entries)
+                         {
+                             Series* pasted = SeriesClipboard::paste_to(*de.owner, de.snap);
+                             de.restored_id = pasted ? pasted->instance_id() : 0;
+                         }
+                     },
+                     [entries, imgui_raw]()
+                     {
+                         for (auto& de : *entries)
+                         {
+                             if (de.restored_id == 0 || !de.owner)
+                                 continue;
+                             for (const auto& sp : de.owner->series())
+                             {
+                                 if (sp && sp->instance_id() == de.restored_id)
+                                 {
+                                     if (imgui_raw)
+                                         imgui_raw->defer_series_removal(de.owner, sp.get());
+                                     break;
+                                 }
+                             }
+                             de.restored_id = 0;
+                         }
+                     },
+                     owner_fig});
              }
          }});
 
     cmds.push_back({"series.deselect",
                     "Deselect Series",
-                    "Escape",
+                    "",
                     "Series",
                     0,
                     [&]()

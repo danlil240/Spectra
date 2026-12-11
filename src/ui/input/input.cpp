@@ -41,6 +41,12 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
     if (new_tool == tool_mode_)
         return;
 
+    // Leaving BoxZoom mode: cancel any active box-zoom rectangle
+    if (tool_mode_ == ToolMode::BoxZoom)
+    {
+        cancel_box_zoom();
+    }
+
     // Leaving Select mode: cancel any select rectangle
     if (tool_mode_ == ToolMode::Select)
     {
@@ -88,6 +94,29 @@ void InputHandler::set_tool_mode(ToolMode new_tool)
 }
 
 // ─── Esc: cancel gestures, dismiss results ──────────────────────────────────
+
+bool InputHandler::is_any_drag_active() const
+{
+    return mode_ == InteractionMode::Dragging || is_3d_orbit_drag_ || is_3d_pan_drag_
+           || rclick_zoom_dragging_ || middle_pan_dragging_ || gutter_drag_ != AxisGutter::None
+           || select_rect_active_ || region_dragging_ || measure_dragging_ || annotate_dragging_
+           || tip_dragging_;
+}
+
+void InputHandler::on_focus_lost()
+{
+    mods_ = 0;
+    cancel_active_gesture();
+    is_3d_orbit_drag_     = false;
+    is_3d_pan_drag_       = false;
+    rclick_zoom_dragging_ = false;
+    rclick_zoom_3d_       = false;
+    rclick_zoom_axis_     = ZoomAxis::None;
+    middle_pan_dragging_  = false;
+    ctrl_box_zoom_active_ = false;
+    mode_                 = InteractionMode::Idle;
+    view_gesture_open_    = false;
+}
 
 bool InputHandler::has_active_gesture() const
 {
@@ -469,8 +498,7 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
     // was clicked, otherwise moving the cursor over a different subplot would
     // swap the target axes mid-drag (causing jumps in 2D and broken release
     // handling in 3D).
-    bool in_active_drag = is_3d_orbit_drag_ || is_3d_pan_drag_ || rclick_zoom_dragging_
-                          || mode_ == InteractionMode::Dragging || middle_pan_dragging_;
+    bool in_active_drag = is_any_drag_active();
 
     // Plot interactions may only start inside the layout canvas (not chrome).
     if (!in_active_drag && !point_in_interaction_rect(x, y))
@@ -684,8 +712,7 @@ void InputHandler::on_mouse_move(double x, double y)
 
         // Restore if we were in a drag with a different axes
         // (includes middle-mouse pan, measure drag, and measure two-click mode)
-        if (mode_ == InteractionMode::Dragging || middle_pan_dragging_ || measure_dragging_
-            || (measure_click_state_ == 1 && tool_mode_ == ToolMode::Measure))
+        if (is_any_drag_active() || (measure_click_state_ == 1 && tool_mode_ == ToolMode::Measure))
         {
             active_axes_      = prev;
             active_axes_base_ = prev_base;
@@ -712,8 +739,7 @@ void InputHandler::on_mouse_move(double x, double y)
         cursor_readout_.screen_x = x;
         cursor_readout_.screen_y = y;
 
-        const bool in_active_drag = is_3d_orbit_drag_ || is_3d_pan_drag_ || rclick_zoom_dragging_
-                                    || mode_ == InteractionMode::Dragging || middle_pan_dragging_;
+        const bool in_active_drag = is_any_drag_active();
         const bool keep_axes_for_measure =
             tool_mode_ == ToolMode::Measure && measure_click_state_ == 1;
         if (!in_active_drag && !keep_axes_for_measure)

@@ -294,3 +294,40 @@ TEST(ShortcutManager, RegisterDefaultsPopulatesBindings)
     EXPECT_EQ(mgr.command_for_shortcut({82, KeyMod::None}), "view.reset");         // R
     EXPECT_EQ(mgr.command_for_shortcut({71, KeyMod::None}), "view.toggle_grid");   // G
 }
+
+TEST(Shortcut, FromStringPlusAndNumPad)
+{
+    Shortcut plus = Shortcut::from_string("+");
+    EXPECT_EQ(plus.key, 61);
+    Shortcut ctrl_plus = Shortcut::from_string("Ctrl++");
+    EXPECT_EQ(ctrl_plus.key, 61);
+    EXPECT_TRUE(has_mod(ctrl_plus.mods, KeyMod::Control));
+
+    Shortcut kp_add = Shortcut::from_string("KP+");
+    EXPECT_EQ(kp_add.key, 334);
+    EXPECT_EQ(kp_add.to_string(), "KP+");
+
+    Shortcut kp_sub = Shortcut::from_string("Ctrl+KP-");
+    EXPECT_EQ(kp_sub.key, 333);
+    EXPECT_TRUE(has_mod(kp_sub.mods, KeyMod::Control));
+    EXPECT_EQ(kp_sub.to_string(), "Ctrl+KP-");
+}
+
+TEST(ShortcutManager, RepeatTriggersNavigationButNotToggles)
+{
+    CommandRegistry reg;
+    int             pan_calls  = 0;
+    int             grid_calls = 0;
+    reg.register_command("view.pan_left", "Pan Left", [&]() { ++pan_calls; });
+    reg.register_command("view.toggle_grid", "Toggle Grid", [&]() { ++grid_calls; });
+
+    ShortcutManager mgr;
+    mgr.set_command_registry(&reg);
+    mgr.register_defaults();
+
+    // Key repeat (action = 2) repeats pan, but does not toggle grid.
+    EXPECT_TRUE(mgr.on_key(263, 2, 0));   // Left
+    EXPECT_FALSE(mgr.on_key(71, 2, 0));   // G
+    EXPECT_EQ(pan_calls, 1);
+    EXPECT_EQ(grid_calls, 0);
+}

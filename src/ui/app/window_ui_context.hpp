@@ -211,6 +211,12 @@ struct WindowUIContext
     // cursor moves again.
     void clear_figure_caches(Figure* fig)
     {
+        // Drop figure-scoped undo entries so Ctrl+Z cannot dereference freed
+        // Figure/Axes/Series pointers after a tab closes or reloads.
+        if (fig)
+            undo_mgr.remove_owned(fig);
+        else
+            undo_mgr.clear();
 #ifdef SPECTRA_USE_IMGUI
         if (data_interaction)
             data_interaction->clear_figure_cache(fig);

@@ -30,6 +30,7 @@
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/imgui/imgui_integration.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/window/window_manager.hpp"
 
 namespace fs = std::filesystem;
@@ -205,9 +206,24 @@ TEST_F(GlfwFileDropTest, UnreadableCsvDropShowsTheError)
     step(app, 2);
     capture(app, "glfw_drop_unreadable_csv_error");
     ImGuiIntegration& imgui = *ui->imgui_ui;
-    // Used to fail silently: the picker only opened for files that parsed.
-    EXPECT_TRUE(imgui.csv_dialog_open()) << "parse error not shown";
+    // Used to fail silently.  There is nothing to pick from, so the reason is
+    // shown as an error toast (naming the file) instead of an empty picker;
+    // without a toast queue the picker opens to show it.
     EXPECT_FALSE(imgui.csv_error().empty());
+    if (const ui::ToastQueue* toasts = imgui.toast_queue())
+    {
+        EXPECT_FALSE(imgui.csv_dialog_open()) << "empty picker opened for an unreadable file";
+        bool shown = false;
+        for (const ui::Toast& t : toasts->toasts())
+            if (t.kind == ui::ToastKind::Error && t.title.find("empty.csv") != std::string::npos
+                && t.detail == imgui.csv_error())
+                shown = true;
+        EXPECT_TRUE(shown) << "parse error not shown";
+    }
+    else
+    {
+        EXPECT_TRUE(imgui.csv_dialog_open()) << "parse error not shown";
+    }
     EXPECT_FALSE(imgui.plot_csv_selection());
     app.shutdown_runtime();
 }

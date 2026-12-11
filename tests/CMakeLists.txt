@@ -2870,14 +2870,36 @@ endif()
 # missing from the exported targets (C++ standard, include dirs, link deps).
 # (No build-tree package exists with a bundled SDL3, see the top-level file.)
 if(SPECTRA_INSTALL AND NOT (SPECTRA_USE_SDL3 AND NOT SPECTRA_SDL3_FROM_SYSTEM))
+    # The consumer is its own CMake project: hand it this build's toolchain
+    # settings (sanitizer flags among them, or its link against the
+    # instrumented libspectra fails) and, for multi-config generators, the
+    # configuration under test (the default, Debug, may not have been built).
+    set(_consumer_options
+        -Dspectra_DIR=${CMAKE_BINARY_DIR}
+        -DCMAKE_BUILD_TYPE=$<CONFIG>
+        -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
+        "-DCMAKE_EXE_LINKER_FLAGS=${CMAKE_EXE_LINKER_FLAGS}")
+    if(CMAKE_MSVC_RUNTIME_LIBRARY)
+        list(APPEND _consumer_options
+             "-DCMAKE_MSVC_RUNTIME_LIBRARY=${CMAKE_MSVC_RUNTIME_LIBRARY}")
+    endif()
+    set(_consumer_generator --build-generator ${CMAKE_GENERATOR})
+    if(CMAKE_GENERATOR_PLATFORM)
+        list(APPEND _consumer_generator --build-generator-platform ${CMAKE_GENERATOR_PLATFORM})
+    endif()
+    if(CMAKE_GENERATOR_TOOLSET)
+        list(APPEND _consumer_generator --build-generator-toolset ${CMAKE_GENERATOR_TOOLSET})
+    endif()
     add_test(NAME package_consumer
         COMMAND ${CMAKE_CTEST_COMMAND}
             --build-and-test ${CMAKE_CURRENT_SOURCE_DIR}/consumer
                              ${CMAKE_CURRENT_BINARY_DIR}/consumer_build
-            --build-generator ${CMAKE_GENERATOR}
-            --build-options -Dspectra_DIR=${CMAKE_BINARY_DIR}
-                            -DCMAKE_BUILD_TYPE=$<CONFIG>
-                            -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+            ${_consumer_generator}
+            --build-project spectra_consumer
+            --build-config $<CONFIG>
+            --build-noclean
+            --build-options ${_consumer_options}
             --test-command consumer)
     set_tests_properties(package_consumer PROPERTIES TIMEOUT 600 LABELS "package")
 endif()

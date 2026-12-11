@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdio>
 
+#include <spectra/color.hpp>
+#include <spectra/series.hpp>
+
 #include "ui/layout/layout_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -205,24 +208,35 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
             else
                 std::snprintf(summary,
                               sizeof(summary),
-                              "%zu fields in %zu sources",
+                              "%zu %s in %zu %s",
                               model_.field_count(),
-                              model_.source_count());
+                              model_.field_count() == 1 ? "field" : "fields",
+                              model_.source_count(),
+                              model_.source_count() == 1 ? "source" : "sources");
             ImGui::PushStyleColor(
                 ImGuiCol_Text,
                 ui::to_imvec4(model_.filtering() && model_.match_count() == 0 ? th.warning
                                                                               : th.text_secondary));
             ImGui::TextUnformatted(summary);
             ImGui::PopStyleColor();
+
+            // The status ("Plotted x (N rows)") has its own line, always
+            // there, so the rows below do not jump when it appears; a long
+            // message is cut and shown whole on hover.
+            const float  line_h = ImGui::GetTextLineHeight();
+            const ImVec2 sp     = ImGui::GetCursorScreenPos();
+            const float  sw     = ImGui::GetContentRegionAvail().x;
+            ImGui::Dummy(ImVec2(sw, line_h));
             if (!model_.status().empty())
             {
-                ImGui::PushStyleColor(
-                    ImGuiCol_Text,
-                    ui::to_imvec4(model_.status_is_error() ? th.error : th.text_secondary));
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(model_.status().c_str());
-                ImGui::PopTextWrapPos();
-                ImGui::PopStyleColor();
+                ImDrawList* sdl = ImGui::GetWindowDrawList();
+                sdl->PushClipRect(sp, ImVec2(sp.x + sw, sp.y + line_h), true);
+                sdl->AddText(sp,
+                             ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary),
+                             model_.status().c_str());
+                sdl->PopClipRect();
+                if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
+                    ImGui::SetTooltip("%s", model_.status().c_str());
             }
             ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_1));
         }
@@ -283,228 +297,264 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
     const float chev_w = ui::tokens::ICON_XS + ui::tokens::SPACE_1;
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(rows.size()), row_h);
+    // The user may have deleted a series the sidebar plotted.
+    model_.drop_dead_series();
     const int sel = model_.selected();
-    if (scroll_to_sel_ && sel >= 0)
-        clipper.IncludeItemByIndex(sel);
+    // A provider without sources shows its hint, wrapped over as many lines
+    // as it needs: those rows are taller, so the clipper (which needs one row
+    // height) is only used when there is none.
+    bool has_hint_rows = false;
+    for (const DataRow& row : rows)
+        has_hint_rows = has_hint_rows || row.kind == RowKind::Empty;
 
-    while (clipper.Step())
+    auto draw_row = [&](int i)
     {
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+        const DataRow& r = rows[static_cast<size_t>(i)];
+        ImGui::PushID(i);
+        const ImVec2 p     = ImGui::GetCursorScreenPos();
+        const float  avail = ImGui::GetContentRegionAvail().x;
+        float        x     = p.x + ui::tokens::SPACE_1 + static_cast<float>(r.depth) * indent;
+        const float  ty    = p.y + std::floor((row_h - ImGui::GetTextLineHeight()) * 0.5f);
+
+        if (r.kind == RowKind::Empty)
         {
-            const DataRow& r = rows[static_cast<size_t>(i)];
-            ImGui::PushID(i);
-            const ImVec2 p     = ImGui::GetCursorScreenPos();
-            const float  avail = ImGui::GetContentRegionAvail().x;
-            float        x     = p.x + ui::tokens::SPACE_1 + static_cast<float>(r.depth) * indent;
-            const float  ty    = p.y + std::floor((row_h - ImGui::GetTextLineHeight()) * 0.5f);
-
-            if (r.kind == RowKind::Empty)
-            {
-                // Hint; clicking it runs the provider's "open" action if any.
-                DataProvider*     prov    = model_.provider(r.provider);
-                const std::string open    = prov ? prov->open_label() : std::string();
-                const bool        clicked = ImGui::InvisibleButton("##empty", ImVec2(avail, row_h));
-                const bool        hovered = ImGui::IsItemHovered();
-                dl->PushClipRect(p, ImVec2(p.x + avail, p.y + row_h), true);
-                dl->AddText(
-                    ImVec2(x + chev_w, ty),
-                    ui::to_imu32(hovered && !open.empty() ? th.text_secondary : th.text_tertiary),
-                    r.label.c_str());
-                dl->PopClipRect();
-                if (hovered && !r.label.empty())
-                {
-                    if (open.empty())
-                        ImGui::SetTooltip("%s", r.label.c_str());
-                    else
-                        ImGui::SetTooltip("%s\nClick to %s", r.label.c_str(), open.c_str());
-                }
-                if (clicked && !open.empty())
-                {
-                    pending_     = Pending::OpenProvider;
-                    pending_row_ = static_cast<size_t>(i);
-                }
-                ImGui::PopID();
-                continue;
-            }
-
+            // Hint; clicking it runs the provider's "open" action if any.
             DataProvider*     prov = model_.provider(r.provider);
-            const DataSource* src =
-                r.kind != RowKind::Provider ? &model_.sources(r.provider)[r.source] : nullptr;
-
-            const bool selected = sel == i;
-            if (ImGui::Selectable("##row",
-                                  selected,
-                                  ImGuiSelectableFlags_AllowDoubleClick,
-                                  ImVec2(avail, row_h)))
+            const std::string open = prov ? prov->open_label() : std::string();
+            const float wrap_w  = std::max(40.0f, p.x + avail - ui::tokens::SPACE_2 - (x + chev_w));
+            const float text_h  = ImGui::CalcTextSize(r.label.c_str(), nullptr, false, wrap_w).y;
+            const float hint_h  = std::max(row_h, text_h + 2.0f * ui::tokens::ROW_PADDING_V);
+            const bool  clicked = ImGui::InvisibleButton("##empty", ImVec2(avail, hint_h));
+            const bool  hovered = ImGui::IsItemHovered();
+            dl->AddText(
+                ImGui::GetFont(),
+                ImGui::GetFontSize(),
+                ImVec2(x + chev_w, ty),
+                ui::to_imu32(hovered && !open.empty() ? th.text_secondary : th.text_tertiary),
+                r.label.c_str(),
+                nullptr,
+                wrap_w);
+            if (hovered && !open.empty())
+                ImGui::SetTooltip("Click to %s", open.c_str());
+            if (clicked && !open.empty())
             {
-                model_.select(static_cast<size_t>(i));
-                if (is_container(r.kind))
-                {
-                    pending_     = Pending::ToggleRow;
-                    pending_row_ = static_cast<size_t>(i);
-                }
-                else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                {
-                    pending_     = Pending::PlotRow;
-                    pending_row_ = static_cast<size_t>(i);
-                }
+                pending_     = Pending::OpenProvider;
+                pending_row_ = static_cast<size_t>(i);
             }
-            if (scroll_to_sel_ && selected)
-            {
-                if (!ImGui::IsItemVisible())
-                    ImGui::SetScrollHereY(0.5f);
-                scroll_to_sel_ = false;
-            }
-            const bool hovered = ImGui::IsItemHovered();
-            if (selected)
-            {
-                // Clear selection marker (the keyboard target): tint + accent bar.
-                dl->AddRectFilled(p,
-                                  ImVec2(p.x + avail, p.y + row_h),
-                                  ui::to_imu32(th.accent_muted, 0.55f),
-                                  ui::tokens::RADIUS_SM);
-                dl->AddRectFilled(p, ImVec2(p.x + 2.0f, p.y + row_h), ui::to_imu32(th.accent));
-            }
-
-            // Drag a field onto a plot.
-            if (r.kind == RowKind::Field && ImGui::BeginDragDropSource())
-            {
-                const DragPayload payload = model_.drag_payload(static_cast<size_t>(i));
-                if (!payload.empty())
-                    ImGui::SetDragDropPayload(payload.type.c_str(),
-                                              payload.data.data(),
-                                              payload.data.size());
-                ImGui::TextUnformatted(r.label.c_str());
-                ImGui::EndDragDropSource();
-            }
-
-            if (r.kind == RowKind::Field && hovered && src)
-            {
-                const DataField& f = src->fields[r.field];
-                ImGui::SetItemTooltip("%s / %s%s%s%s%s\nDouble-click or Enter to plot, or drag "
-                                      "onto a plot",
-                                      src->name.c_str(),
-                                      f.group.c_str(),
-                                      f.group.empty() ? "" : "/",
-                                      f.name.c_str(),
-                                      f.detail.empty() ? "" : "  ",
-                                      f.detail.c_str());
-            }
-
-            // Context menu.
-            if (ImGui::BeginPopupContextItem("##ctx"))
-            {
-                model_.select(static_cast<size_t>(i));
-                auto pick = [&](Pending what)
-                {
-                    pending_     = what;
-                    pending_row_ = static_cast<size_t>(i);
-                };
-                if (r.kind == RowKind::Field)
-                {
-                    if (ImGui::MenuItem("Plot", "Enter"))
-                        pick(Pending::PlotRow);
-                    if (ImGui::MenuItem("Copy Name") && src)
-                    {
-                        const DataField&  f    = src->fields[r.field];
-                        const std::string full = f.group.empty() ? f.name : f.group + "/" + f.name;
-                        ImGui::SetClipboardText(full.c_str());
-                    }
-                }
-                if (r.kind == RowKind::Source && src)
-                {
-                    if (src->state == DataSource::State::Stopped && ImGui::MenuItem("Start"))
-                        pick(Pending::StartSource);
-                    if (src->state == DataSource::State::Running && ImGui::MenuItem("Stop"))
-                        pick(Pending::StopSource);
-                    if (prov && prov->supports_close() && ImGui::MenuItem("Close"))
-                        pick(Pending::CloseSource);
-                }
-                if (is_container(r.kind) && !model_.filtering()
-                    && ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
-                    pick(Pending::ToggleRow);
-                if (prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source))
-                {
-                    const std::string open = prov->open_label();
-                    if (!open.empty() && ImGui::MenuItem(open.c_str()))
-                        pick(Pending::OpenProvider);
-                    const std::string details = prov->details_label();
-                    if (!details.empty() && ImGui::MenuItem(details.c_str()))
-                        pick(Pending::DetailsProvider);
-                }
-                ImGui::EndPopup();
-            }
-
-            // ── Row contents ──
-            dl->PushClipRect(p, ImVec2(p.x + avail, p.y + row_h), true);
-            if (is_container(r.kind))
-            {
-                draw_icon(dl,
-                          r.expanded ? Icon::ChevronDown : Icon::ChevronRight,
-                          ui::tokens::ICON_XS * 0.8f,
-                          ImVec2(x, p.y),
-                          row_h,
-                          ui::to_imu32(th.text_tertiary));
-                x += chev_w;
-            }
-            else
-            {
-                x += chev_w;
-            }
-
-            ImU32 label_col = ui::to_imu32(th.text_primary);
-            if (r.kind == RowKind::Provider && prov)
-            {
-                x += draw_icon(dl,
-                               prov->icon(),
-                               ui::tokens::ICON_XS,
-                               ImVec2(x, p.y),
-                               row_h,
-                               ui::to_imu32(th.accent))
-                     + ui::tokens::SPACE_2;
-            }
-            else if (r.kind == RowKind::Source && src && src->state != DataSource::State::Static)
-            {
-                const ui::Color dot = src->state == DataSource::State::Running   ? th.success
-                                      : src->state == DataSource::State::Faulted ? th.error
-                                                                                 : th.text_tertiary;
-                const float     rad = 3.5f;
-                dl->AddCircleFilled(ImVec2(x + rad, p.y + row_h * 0.5f), rad, ui::to_imu32(dot));
-                x += rad * 2.0f + ui::tokens::SPACE_2;
-            }
-            else if (r.kind == RowKind::Group)
-            {
-                label_col = ui::to_imu32(th.text_secondary);
-            }
-
-            // Right-aligned detail / count.
-            std::string right;
-            if (is_container(r.kind))
-                right = std::to_string(r.count);
-            else
-                right = r.detail;
-            float right_w = 0.0f;
-            if (!right.empty())
-            {
-                right_w = ImGui::CalcTextSize(right.c_str()).x;
-                dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, ty),
-                            ui::to_imu32(th.text_tertiary),
-                            right.c_str());
-                right_w += ui::tokens::SPACE_3;
-            }
-            dl->PopClipRect();
-
-            const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
-            dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
-            dl->AddText(ImVec2(x, ty), label_col, r.label.c_str());
-            dl->PopClipRect();
-
             ImGui::PopID();
+            return;
         }
+
+        DataProvider*     prov = model_.provider(r.provider);
+        const DataSource* src =
+            r.kind != RowKind::Provider ? &model_.sources(r.provider)[r.source] : nullptr;
+        const DataField* field = r.kind == RowKind::Field && src ? &src->fields[r.field] : nullptr;
+        const bool       disabled = field && field->disabled;
+        const Series*    plotted  = field ? model_.plotted_series(static_cast<size_t>(i)) : nullptr;
+
+        const bool selected = sel == i;
+        if (ImGui::Selectable("##row",
+                              selected,
+                              ImGuiSelectableFlags_AllowDoubleClick,
+                              ImVec2(avail, row_h)))
+        {
+            model_.select(static_cast<size_t>(i));
+            if (is_container(r.kind))
+            {
+                pending_     = Pending::ToggleRow;
+                pending_row_ = static_cast<size_t>(i);
+            }
+            else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            {
+                pending_     = Pending::PlotRow;
+                pending_row_ = static_cast<size_t>(i);
+            }
+        }
+        if (scroll_to_sel_ && selected)
+        {
+            if (!ImGui::IsItemVisible())
+                ImGui::SetScrollHereY(0.5f);
+            scroll_to_sel_ = false;
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        if (selected)
+        {
+            // Clear selection marker (the keyboard target): tint + accent bar.
+            dl->AddRectFilled(p,
+                              ImVec2(p.x + avail, p.y + row_h),
+                              ui::to_imu32(th.accent_muted, 0.55f),
+                              ui::tokens::RADIUS_SM);
+            dl->AddRectFilled(p, ImVec2(p.x + 2.0f, p.y + row_h), ui::to_imu32(th.accent));
+        }
+
+        // Drag a field onto a plot.
+        if (r.kind == RowKind::Field && !disabled && ImGui::BeginDragDropSource())
+        {
+            const DragPayload payload = model_.drag_payload(static_cast<size_t>(i));
+            if (!payload.empty())
+                ImGui::SetDragDropPayload(payload.type.c_str(),
+                                          payload.data.data(),
+                                          payload.data.size());
+            ImGui::TextUnformatted(r.label.c_str());
+            ImGui::EndDragDropSource();
+        }
+
+        if (r.kind == RowKind::Field && hovered && src)
+        {
+            const DataField& f = src->fields[r.field];
+            ImGui::SetItemTooltip("%s / %s%s%s%s%s\n%s",
+                                  src->name.c_str(),
+                                  f.group.c_str(),
+                                  f.group.empty() ? "" : "/",
+                                  f.name.c_str(),
+                                  f.detail.empty() ? "" : "  ",
+                                  f.detail.c_str(),
+                                  disabled  ? "Not numeric: cannot be plotted"
+                                  : plotted ? "Plotted. Double-click or Enter to remove it "
+                                              "from the plot"
+                                            : "Double-click or Enter to plot, or drag onto a "
+                                              "plot");
+        }
+
+        // Context menu.
+        if (ImGui::BeginPopupContextItem("##ctx"))
+        {
+            model_.select(static_cast<size_t>(i));
+            auto pick = [&](Pending what)
+            {
+                pending_     = what;
+                pending_row_ = static_cast<size_t>(i);
+            };
+            if (r.kind == RowKind::Field)
+            {
+                if (ImGui::MenuItem("Plot", plotted ? nullptr : "Enter", false, !disabled))
+                    pick(Pending::PlotAgain);
+                if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
+                    pick(Pending::PlotRow);
+                if (ImGui::MenuItem("Copy Name") && src)
+                {
+                    const DataField&  f    = src->fields[r.field];
+                    const std::string full = f.group.empty() ? f.name : f.group + "/" + f.name;
+                    ImGui::SetClipboardText(full.c_str());
+                }
+            }
+            if (r.kind == RowKind::Source && src)
+            {
+                if (src->state == DataSource::State::Stopped && ImGui::MenuItem("Start"))
+                    pick(Pending::StartSource);
+                if (src->state == DataSource::State::Running && ImGui::MenuItem("Stop"))
+                    pick(Pending::StopSource);
+                if (prov && prov->supports_close() && ImGui::MenuItem("Close"))
+                    pick(Pending::CloseSource);
+            }
+            if (is_container(r.kind) && !model_.filtering()
+                && ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
+                pick(Pending::ToggleRow);
+            if (prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source))
+            {
+                const std::string open = prov->open_label();
+                if (!open.empty() && ImGui::MenuItem(open.c_str()))
+                    pick(Pending::OpenProvider);
+                const std::string details = prov->details_label();
+                if (!details.empty() && ImGui::MenuItem(details.c_str()))
+                    pick(Pending::DetailsProvider);
+            }
+            ImGui::EndPopup();
+        }
+
+        // ── Row contents ──
+        dl->PushClipRect(p, ImVec2(p.x + avail, p.y + row_h), true);
+        if (is_container(r.kind))
+        {
+            draw_icon(dl,
+                      r.expanded ? Icon::ChevronDown : Icon::ChevronRight,
+                      ui::tokens::ICON_XS * 0.8f,
+                      ImVec2(x, p.y),
+                      row_h,
+                      ui::to_imu32(th.text_tertiary));
+            x += chev_w;
+        }
+        else
+        {
+            // A plotted field carries a dot in its series' colour.
+            if (plotted)
+            {
+                const spectra::Color& c = plotted->color();
+                dl->AddCircleFilled(ImVec2(x + chev_w * 0.5f - 1.0f, p.y + row_h * 0.5f),
+                                    3.5f,
+                                    ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f)));
+            }
+            x += chev_w;
+        }
+
+        ImU32 label_col = ui::to_imu32(disabled ? th.text_tertiary : th.text_primary);
+        if (r.kind == RowKind::Provider && prov)
+        {
+            x += draw_icon(dl,
+                           prov->icon(),
+                           ui::tokens::ICON_XS,
+                           ImVec2(x, p.y),
+                           row_h,
+                           ui::to_imu32(th.accent))
+                 + ui::tokens::SPACE_2;
+        }
+        else if (r.kind == RowKind::Source && src && src->state != DataSource::State::Static)
+        {
+            const ui::Color dot = src->state == DataSource::State::Running   ? th.success
+                                  : src->state == DataSource::State::Faulted ? th.error
+                                                                             : th.text_tertiary;
+            const float     rad = 3.5f;
+            dl->AddCircleFilled(ImVec2(x + rad, p.y + row_h * 0.5f), rad, ui::to_imu32(dot));
+            x += rad * 2.0f + ui::tokens::SPACE_2;
+        }
+        else if (r.kind == RowKind::Group)
+        {
+            label_col = ui::to_imu32(th.text_secondary);
+        }
+
+        // Right-aligned detail / count.
+        std::string right;
+        if (is_container(r.kind))
+            right = std::to_string(r.count);
+        else
+            right = r.detail;
+        float right_w = 0.0f;
+        if (!right.empty())
+        {
+            right_w = ImGui::CalcTextSize(right.c_str()).x;
+            dl->AddText(ImVec2(p.x + avail - ui::tokens::SPACE_2 - right_w, ty),
+                        ui::to_imu32(th.text_tertiary),
+                        right.c_str());
+            right_w += ui::tokens::SPACE_3;
+        }
+        dl->PopClipRect();
+
+        const float label_max = p.x + avail - ui::tokens::SPACE_2 - right_w;
+        dl->PushClipRect(p, ImVec2(std::max(x, label_max), p.y + row_h), true);
+        dl->AddText(ImVec2(x, ty), label_col, r.label.c_str());
+        dl->PopClipRect();
+
+        ImGui::PopID();
+    };
+
+    if (has_hint_rows && rows.size() <= 2000)
+    {
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            draw_row(i);
     }
-    clipper.End();
+    else
+    {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(rows.size()), row_h);
+        if (scroll_to_sel_ && sel >= 0)
+            clipper.IncludeItemByIndex(sel);
+        while (clipper.Step())
+        {
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                draw_row(i);
+        }
+        clipper.End();
+    }
     ImGui::PopStyleVar();
 
     if (rows.empty())
@@ -538,10 +588,16 @@ void DataSidebar::run_pending_actions()
     switch (what)
     {
         case Pending::PlotRow:
+            // Double-click / Enter: plot the field, or take it off the plot
+            // again when it is on it.
             if (r.kind == RowKind::Field)
-                model_.plot_row(pending_row_);
+                model_.toggle_row(pending_row_);
             else
                 model_.toggle_expanded(pending_row_);
+            break;
+        case Pending::PlotAgain:
+            if (r.kind == RowKind::Field)
+                model_.plot_row(pending_row_);
             break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);

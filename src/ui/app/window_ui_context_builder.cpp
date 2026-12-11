@@ -286,6 +286,31 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr]() { return ui::data_sidebar::active_figure_target(*fm); });
+            // Plotted fields carry their series colour; activating one again
+            // removes the series (deferred, like every other removal).
+            ui->data_sidebar.model().set_series_hooks(
+                [fm = ui->fig_mgr](const Series* series)
+                {
+                    for (FigureId id : fm->figure_ids())
+                    {
+                        const Figure* fig = fm->registry().get(id);
+                        if (!fig)
+                            continue;
+                        for (const auto& ax : fig->axes())
+                        {
+                            if (!ax)
+                                continue;
+                            for (const auto& s : ax->series())
+                            {
+                                if (s.get() == series)
+                                    return true;
+                            }
+                        }
+                    }
+                    return false;
+                },
+                [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
+                { imgui->defer_series_removal(owner, series); });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
         }
         ui->app_shell = std::make_unique<ui::shell::SpectraAppShell>(ui->imgui_ui.get());

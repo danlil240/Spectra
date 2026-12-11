@@ -132,6 +132,22 @@ class DataSidebarModel
     // Plot a dropped generic payload into `target`.
     PlotResult plot_payload(const DataFieldDragPayload& payload, const PlotTarget& target);
 
+    // ── Plotted fields ───────────────────────────────────────────────────
+    // The sidebar marks the fields it plotted with their series colour, and
+    // activating such a field again removes that series.  Both need the host:
+    // `alive` says whether a series still exists (the user may have deleted
+    // it), `remove` deletes one.  Without the hooks nothing is tracked.
+    using SeriesAliveFn  = std::function<bool(const Series*)>;
+    using SeriesRemoveFn = std::function<void(AxesBase* owner, Series* series)>;
+    void set_series_hooks(SeriesAliveFn alive, SeriesRemoveFn remove);
+    // The series this sidebar last plotted for a field, null when none is
+    // left.  Call drop_dead_series() first (refresh() does).
+    const Series* plotted_series(size_t provider, uint64_t source_key, uint64_t field_key) const;
+    const Series* plotted_series(size_t row) const;
+    void          drop_dead_series();
+    // Plot the field of `row`, or remove its series when it is plotted.
+    PlotResult toggle_row(size_t row);
+
     // Payload for dragging a field row: the provider's native one, else a
     // DATA_FIELD_DRAG_TYPE DataFieldDragPayload.  Empty for other rows.
     DragPayload drag_payload(size_t row) const;
@@ -164,6 +180,18 @@ class DataSidebarModel
 
     std::string status_;
     bool        status_error_ = false;
+
+    struct Plotted
+    {
+        size_t    provider   = 0;
+        uint64_t  source_key = 0;
+        uint64_t  field_key  = 0;
+        Series*   series     = nullptr;
+        AxesBase* owner      = nullptr;
+    };
+    std::vector<Plotted> plotted_;
+    SeriesAliveFn        series_alive_;
+    SeriesRemoveFn       series_remove_;
 };
 
 }   // namespace spectra::ui::data_sidebar

@@ -71,6 +71,7 @@ class DataSidebar
     {
         None,
         PlotRow,
+        PlotAgain,   // context menu "Plot": always adds a series
         ToggleRow,
         StartSource,
         StopSource,

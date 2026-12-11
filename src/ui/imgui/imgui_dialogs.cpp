@@ -189,11 +189,15 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttons_w);
             if (appearing)
                 ImGui::SetKeyboardFocusHere();
+            bool filter_changed = false;
             if (ImGui::InputTextWithHint("##csv_filter",
                                          "Filter columns...",
                                          filter_buf,
                                          sizeof(filter_buf)))
+            {
                 csv_picker_.set_filter(filter_buf);
+                filter_changed = true;   // the matches start at the top
+            }
             ImGui::SameLine();
             if (ImGui::Button("All"))
                 csv_picker_.select_all_listed();
@@ -224,7 +228,7 @@ void ImGuiIntegration::draw_csv_dialog()
             ImGui::PopStyleColor(2);
             if (list_visible)
             {
-                if (appearing)
+                if (appearing || filter_changed)
                     ImGui::SetScrollY(0.0f);
                 if (listed.empty())
                 {

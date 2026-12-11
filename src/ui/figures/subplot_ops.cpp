@@ -22,8 +22,8 @@ Axes* add_subplot(Figure& fig, const Axes* near, bool right)
     if (axes.empty())
         return &fig.subplot(1, 1, 1);
 
-    const int rows = std::max(1, fig.grid_rows());
-    const int cols = std::max(1, fig.grid_cols());
+    const int rows     = std::max(1, fig.grid_rows());
+    const int cols     = std::max(1, fig.grid_cols());
     int       near_idx = 0;
     for (size_t i = 0; i < axes.size(); ++i)
     {

@@ -26,7 +26,9 @@
 namespace spectra
 {
 class Axes;
-}
+class AxesBase;
+class Series;
+}   // namespace spectra
 
 namespace spectra::ui::data_sidebar
 {
@@ -72,7 +74,8 @@ struct PlotTarget
 struct PlotResult
 {
     bool        ok = false;
-    std::string message;   // shown in the sidebar's status line
+    std::string message;            // shown in the sidebar's status line
+    Series*     series = nullptr;   // the series that was added (optional)
 };
 
 // Drag-and-drop payload for a field row.  A provider whose fields already

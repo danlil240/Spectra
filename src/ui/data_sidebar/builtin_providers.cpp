@@ -89,7 +89,7 @@ PlotResult LogFileProvider::plot_field(uint64_t source_key, uint64_t field_key, 
     LineSeries* s = panel_->plot_field(static_cast<uint32_t>(source_key),
                                        static_cast<size_t>(field_key),
                                        t.axes);
-    return {s != nullptr, panel_->status()};
+    return {s != nullptr, panel_->status(), s};
 }
 
 DragPayload LogFileProvider::drag_payload(uint64_t source_key, uint64_t field_key) const
@@ -339,14 +339,15 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
         return {false, "No plot to add the column to"};
 
     // Same helper as the Column Picker: offsets, datetime axis, labels.
-    std::string       error;
-    const LineSeries* line =
+    std::string error;
+    LineSeries* line =
         plot_csv_column(*t.axes, d, it->name, x_column(d), static_cast<size_t>(field_key), &error);
     if (!line)
         return {false, error};
     return {true,
             "Plotted " + d.header(static_cast<size_t>(field_key)) + " ("
-                + count_text(line->point_count(), "row", "rows") + ")"};
+                + count_text(line->point_count(), "row", "rows") + ")",
+            line};
 }
 
 bool CsvProvider::close_source(uint64_t source_key)

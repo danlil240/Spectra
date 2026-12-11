@@ -20,6 +20,14 @@ namespace spectra::ui
 // several times in a frame returns the same draw list.
 ImDrawList* canvas_overlay_draw_list();
 
+// Put the current window (call between ImGui::Begin() and ImGui::End()) at
+// the canvas overlay level, above the overlays drawn so far this frame: for a
+// window that belongs to the plot, such as the ROI stats popup, which must
+// cover data tips and other canvas overlays but stay below floating panels,
+// menus, popups, modals and tooltips.  A NoBringToFrontOnFocus window is
+// otherwise created behind every other window.
+void raise_current_window_to_canvas_overlay();
+
 }   // namespace spectra::ui
 
 #endif   // SPECTRA_USE_IMGUI

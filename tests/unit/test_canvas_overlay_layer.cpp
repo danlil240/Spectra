@@ -131,6 +131,45 @@ TEST_F(CanvasOverlayLayerTest, NeverUsesTheForegroundDrawList)
     ImGui::Render();
 }
 
+// QA S3-04: the ROI stats popup (a canvas-level window created after the
+// window the data tips draw into) is raised over the data tips, still below
+// floating panels.
+TEST_F(CanvasOverlayLayerTest, RaisedPlotPopupDrawsAboveTheOverlaysBelowPanels)
+{
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(1000.0f, 700.0f));
+        ImGui::Begin("##overlay_host", nullptr, k_canvas_flags | ImGuiWindowFlags_NoBackground);
+        ImGui::GetWindowDrawList()->AddRect(ImVec2(10, 10), ImVec2(50, 50), IM_COL32_WHITE);
+        ImGui::End();
+        ImDrawList* layer = spectra::ui::canvas_overlay_draw_list();
+        layer->AddRect(ImVec2(500.0f, 100.0f), ImVec2(900.0f, 600.0f), IM_COL32_WHITE);
+
+        ImGui::SetNextWindowPos(ImVec2(200.0f, 200.0f));
+        ImGui::SetNextWindowSize(ImVec2(250.0f, 80.0f));
+        ImGui::Begin("##region_stats", nullptr, k_canvas_flags);
+        spectra::ui::raise_current_window_to_canvas_overlay();
+        ImGui::TextUnformatted("12204 points");
+        ImGui::End();
+
+        ImGui::SetNextWindowPos(ImVec2(300.0f, 200.0f));
+        ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+        ImGui::Begin("Floating panel");
+        ImGui::TextUnformatted("panel");
+        ImGui::End();
+        ImGui::Render();
+
+        const int popup = draw_list_index("##region_stats");
+        ASSERT_GE(popup, 0) << "frame " << frame;
+        ASSERT_GE(draw_list_index("##overlay_host"), 0) << "frame " << frame;
+        EXPECT_GT(popup, draw_list_index("##overlay_host")) << "frame " << frame;
+        EXPECT_GT(popup, draw_list_index(layer)) << "frame " << frame;
+        EXPECT_LT(popup, draw_list_index("Floating panel")) << "frame " << frame;
+    }
+}
+
 #else
 
 TEST(CanvasOverlayLayerTest, SkippedWithoutImGui)

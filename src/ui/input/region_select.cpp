@@ -535,7 +535,10 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
         | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
         | ImGuiWindowFlags_AlwaysAutoResize;
 
-    if (ImGui::Begin("##region_stats", nullptr, flags))
+    const bool open = ImGui::Begin("##region_stats", nullptr, flags);
+    // Above the data tips and other canvas overlays (S3-04).
+    ui::raise_current_window_to_canvas_overlay();
+    if (open)
     {
         for (size_t i = 0; i < rows.size(); ++i)
         {

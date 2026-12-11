@@ -9,6 +9,7 @@
     #include <spectra/axes.hpp>
 
     #include "math/expression_engine.hpp"
+    #include "math/expression_points.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/plot/plot_annotations.hpp"
@@ -92,7 +93,9 @@ void PlotOverlayDialog::validate_function()
         validation_error_ = result.error.empty() ? "Invalid expression" : result.error;
         return;
     }
-    formula_valid_ = true;
+    // A misspelt name would plot NaN everywhere.
+    validation_error_ = ExpressionPoints(engine).unknown_names_error();
+    formula_valid_    = validation_error_.empty();
 }
 
 void PlotOverlayDialog::apply()

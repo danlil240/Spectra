@@ -417,6 +417,36 @@ TEST(SeriesTransformDialog, FormulaAppliesToPreselectedSeriesWithUndo)
     EXPECT_EQ(p.temp->label(), "temp");
 }
 
+// S5-01: a name the formula cannot be given is an error, not an all-NaN series.
+TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+
+    dlg.set_formula("yy * 2");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_NE(dlg.validation_error().find("'yy'"), std::string::npos) << dlg.validation_error();
+    EXPECT_NE(dlg.validation_error().find("s0_y ... s2_y"), std::string::npos)
+        << dlg.validation_error();
+    EXPECT_FALSE(dlg.apply());
+    EXPECT_EQ(p.bottom->series().size(), 1u);
+
+    // A series name used as a variable: the error says which s<k>_y it is.
+    dlg.set_formula("temp * 2");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_NE(dlg.validation_error().find("write s2_y"), std::string::npos)
+        << dlg.validation_error();
+
+    // Past the last series.
+    dlg.set_formula("s3_y");
+    EXPECT_FALSE(dlg.formula_valid());
+
+    dlg.set_formula("y * 2 + s2_y");
+    EXPECT_TRUE(dlg.formula_valid());
+    EXPECT_TRUE(dlg.validation_error().empty());
+}
+
 TEST(SeriesTransformDialog, PreselectAxesWhenNoSelection)
 {
     TwoPlots                  p;

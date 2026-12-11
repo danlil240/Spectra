@@ -341,6 +341,20 @@ TEST(ExprEval, SeriesReferences)
     EXPECT_TRUE(std::isnan(points.evaluate(0.0, 0.0, 5, 6)));
 }
 
+TEST(ExprEval, UnknownNamesErrorListsTheValidNames)
+{
+    const std::vector<float> s = {0.0f, 1.0f};
+    ExpressionEngine         engine;
+    ASSERT_TRUE(compile_plain(engine, "yy + temp_c").ok);
+    EXPECT_EQ(ExpressionPoints(engine).unknown_names_error(),
+              "Unknown names 'yy', 'temp_c'. Use x, t, y, i, n");
+    EXPECT_EQ(ExpressionPoints(engine, {{s, s}, {s, s}, {s, s}}).unknown_names_error(),
+              "Unknown names 'yy', 'temp_c'. Use x, t, y, i, n, s0_y ... s2_y (also _x, _n)");
+    ASSERT_TRUE(compile_plain(engine, "s1_y").ok);
+    EXPECT_EQ(ExpressionPoints(engine, {{s, s}}).unknown_names_error(),
+              "Unknown name 's1_y'. Use x, t, y, i, n, s0_y, s0_x, s0_n");
+}
+
 TEST(ExprEval, UnknownNamesAreListedAndNaN)
 {
     ExpressionEngine engine;

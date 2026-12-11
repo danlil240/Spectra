@@ -72,6 +72,21 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
     engine.reset_state();
 }
 
+std::string ExpressionPoints::unknown_names_error() const
+{
+    if (unknown_.empty())
+        return {};
+    std::string out = unknown_.size() == 1 ? "Unknown name " : "Unknown names ";
+    for (size_t k = 0; k < unknown_.size(); ++k)
+        out += (k > 0 ? ", '" : "'") + unknown_[k] + "'";
+    out += ". Use x, t, y, i, n";
+    if (series_.size() == 1)
+        out += ", s0_y, s0_x, s0_n";
+    else if (series_.size() > 1)
+        out += ", s0_y ... s" + std::to_string(series_.size() - 1) + "_y (also _x, _n)";
+    return out;
+}
+
 double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
 {
     for (size_t k = 0; k < slots_.size(); ++k)

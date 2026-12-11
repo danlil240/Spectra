@@ -51,6 +51,10 @@ class ExpressionPoints
     // Names of the formula this binding cannot supply (each evaluates to NaN).
     const std::vector<std::string>& unknown_names() const { return unknown_; }
 
+    // "Unknown name 'yy'. Use x, t, y, i, n, s0_y ... s2_y" or "" when every
+    // name is known.
+    std::string unknown_names_error() const;
+
     // The formula at one point.  NaN when the engine has no compiled formula.
     double evaluate(double x, double y, size_t i, size_t n);
 

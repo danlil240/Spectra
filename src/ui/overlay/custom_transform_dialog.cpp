@@ -532,9 +532,11 @@ void CustomTransformDialog::draw_formula_input()
         }
         else
         {
+            ImGui::PushTextWrapPos(0.0f);   // the list of valid names can be long
             ImGui::TextColored(ImVec4(colors.error.r, colors.error.g, colors.error.b, 1.0f),
                                "\xE2\x9C\x97 %s",
                                validation_error_.c_str());
+            ImGui::PopTextWrapPos();
         }
     }
 }
@@ -973,8 +975,25 @@ void CustomTransformDialog::validate_formula()
         return;
     }
 
-    formula_valid_ = true;
-    validation_error_.clear();
+    // A name the formula cannot be given (a typo, a column name) would be NaN
+    // at every point: refuse it and say which names exist.
+    const ExpressionPoints points(engine, formula_series(figure_));
+    validation_error_ = points.unknown_names_error();
+    formula_valid_    = validation_error_.empty();
+    if (formula_valid_)
+        return;
+    for (const auto& name : points.unknown_names())
+    {
+        for (size_t k = 0; k < series_info_.size(); ++k)
+        {
+            if (series_info_[k].label == name)
+            {
+                validation_error_ += "\n'" + name + "' is series " + std::to_string(k)
+                                     + ": write s" + std::to_string(k) + "_y";
+                break;
+            }
+        }
+    }
 }
 
 void CustomTransformDialog::set_formula(const std::string& formula)
@@ -1079,6 +1098,8 @@ bool CustomTransformDialog::apply()
     // Every series is a variable of the formula.  The spans stay valid while
     // the outputs are computed: apply_series_transform() computes all of
     // them before it changes any series.
+    if (!ExpressionPoints(*engine, formula_series(figure_)).unknown_names().empty())
+        return false;   // the series changed since validate_formula()
     const bool          to_x = apply_to_x_;
     SeriesTransformSpec spec;
     spec.fn = [engine, refs = formula_series(figure_), to_x](std::span<const float> x_data,

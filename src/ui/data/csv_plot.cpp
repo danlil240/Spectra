@@ -180,6 +180,53 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
     return true;
 }
 
+bool csv_column_increasing(const CsvData& data, size_t column)
+{
+    if (column >= data.columns.size())
+        return true;
+    bool  have = false;
+    float prev = 0.0f;
+    for (float v : data.columns[column])
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (have && v < prev)
+            return false;
+        prev = v;
+        have = true;
+    }
+    return true;
+}
+
+CsvData csv_sorted_by(const CsvData& data, size_t column)
+{
+    CsvData out = data;
+    if (column >= data.columns.size())
+        return out;
+    const std::vector<float>& key = data.columns[column];
+    std::vector<size_t>       order(key.size());
+    for (size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
+    std::stable_sort(order.begin(),
+                     order.end(),
+                     [&](size_t a, size_t b)
+                     {
+                         const bool fa = std::isfinite(key[a]);
+                         const bool fb = std::isfinite(key[b]);
+                         if (fa != fb)
+                             return fa;   // empty cells last
+                         return fa && key[a] < key[b];
+                     });
+    for (size_t c = 0; c < out.columns.size(); ++c)
+    {
+        const std::vector<float>& src = data.columns[c];
+        std::vector<float>&       dst = out.columns[c];
+        for (size_t i = 0; i < order.size() && i < dst.size(); ++i)
+            dst[i] = order[i] < src.size() ? src[order[i]] : std::nanf("");
+    }
+    return out;
+}
+
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns)
 {
     double union_lo = 0.0;
@@ -296,7 +343,11 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
 {
     if (!request.data)
         return 0;
-    const CsvData&    data = *request.data;
+    // Rows sorted by x, when asked for: a copy, the picker's data stays as read.
+    CsvData sorted;
+    if (request.sort_by_x && valid_column(*request.data, request.x_col))
+        sorted = csv_sorted_by(*request.data, static_cast<size_t>(request.x_col));
+    const CsvData&    data = !sorted.columns.empty() ? sorted : *request.data;
     const std::string file = [&]
     {
         const size_t slash = request.path.find_last_of("/\\");

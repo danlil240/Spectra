@@ -197,6 +197,24 @@ void ImGuiIntegration::draw_csv_dialog()
                          csv_picker_.z_col(),
                          "(none)",
                          [&](int c) { csv_picker_.set_z_col(c); });
+            // An x column out of order draws a line back and forth across
+            // the plot: say so, and offer to sort the rows by x.
+            if (!csv_picker_.x_in_order())
+            {
+                const std::string x_name = column_name(csv_picker_.x_col(), "x");
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ui::to_imvec4(colors.warning),
+                                   "%s is not in increasing order.",
+                                   x_name.c_str());
+                ImGui::SameLine();
+                bool sort = csv_picker_.sort_by_x();
+                if (ImGui::Checkbox(("Sort rows by " + x_name + "##csv_sort_x").c_str(), &sort))
+                    csv_picker_.set_sort_by_x(sort);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Off: the line joins the rows in file order (right for a "
+                                      "path or a loop).\nOn: the rows are sorted by %s first.",
+                                      x_name.c_str());
+            }
 
             // ── Filter ─────────────────────────────────────────────────
             char filter_buf[128];

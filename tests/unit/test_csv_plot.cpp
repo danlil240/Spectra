@@ -554,3 +554,43 @@ TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
     EXPECT_EQ(plot_csv_column(top, *a, "logA_200hz.csv", 0, 1)->label(), "alt");
     EXPECT_EQ(plot_csv_column(bottom, *b, "logB_50hz.csv", 0, 1)->label(), "alt");
 }
+
+// QA S1-10: an x column out of order (unsorted_x.csv) was drawn as a line
+// zig-zagging across the plot, with no warning and no way to sort it.
+TEST(CsvPickerModel, OffersToSortAnXColumnOutOfOrder)
+{
+    const auto data = parse("x,y\n2,4\n0,0\n3,9\n,7\n1,1\n");
+    ASSERT_TRUE(data->error.empty());
+    EXPECT_FALSE(csv_column_increasing(*data, 0));
+    EXPECT_TRUE(csv_column_increasing(*parse("t,v\n0,5\n1,\n,3\n2,1\n"), 0)) << "gaps skipped";
+
+    CsvPickerModel picker;
+    picker.reset(data);
+    EXPECT_EQ(picker.x_col(), 0);
+    EXPECT_FALSE(picker.x_in_order());
+    EXPECT_FALSE(picker.make_request("u.csv", false).sort_by_x) << "file order by default";
+    picker.set_sort_by_x(true);
+    CsvPlotRequest request = picker.make_request("u.csv", false);
+    EXPECT_TRUE(request.sort_by_x);
+    // Against the row number there is nothing to sort.
+    picker.set_x_col(CSV_ROW_INDEX);
+    EXPECT_TRUE(picker.x_in_order());
+    EXPECT_FALSE(picker.make_request("u.csv", false).sort_by_x);
+
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, request), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(fig.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    ASSERT_EQ(line->point_count(), 5u);
+    const float want_x[] = {0.0f, 1.0f, 2.0f, 3.0f};
+    const float want_y[] = {0.0f, 1.0f, 4.0f, 9.0f};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_FLOAT_EQ(line->x_data()[i], want_x[i]);
+        EXPECT_FLOAT_EQ(line->y_data()[i], want_y[i]);
+    }
+    EXPECT_TRUE(std::isnan(line->x_data()[4])) << "the row without x goes last";
+    EXPECT_FLOAT_EQ(line->y_data()[4], 7.0f);
+    // The picker's data is not changed.
+    EXPECT_FLOAT_EQ(data->columns[0][0], 2.0f);
+}

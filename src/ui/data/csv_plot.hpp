@@ -41,6 +41,10 @@ struct CsvPlotRequest
     std::vector<int>               y_cols;        // in plot order
     int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
     CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
+    // Sort the rows by the x column before plotting (for an x column that is
+    // not in increasing order; otherwise the line joins the rows in file
+    // order, which is right for a path but a scribble for a shuffled table).
+    bool sort_by_x = false;
     // Where the file was dropped (window coordinates), when it was: a
     // SameAxes plot goes to the axes under that point.
     bool  has_drop_point = false;
@@ -58,6 +62,14 @@ std::string csv_header_unit(std::string_view header);
 // Lowest / highest absolute value of a column (NaN cells ignored).  False
 // when it holds no finite value.
 bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi);
+
+// True when the column's values never decrease from one row to the next
+// (empty cells skipped).  A line then reads left to right.
+bool csv_column_increasing(const CsvData& data, size_t column);
+
+// A copy of `data` with its rows sorted by `column` (stable, empty cells
+// last).  The preview rows are not reordered.
+CsvData csv_sorted_by(const CsvData& data, size_t column);
 
 // True when the value spans of the columns differ by more than 10x, so on one
 // axes the widest would flatten the others.

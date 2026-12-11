@@ -32,6 +32,8 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
     layout_              = CsvPlotLayout::SameAxes;
     layout_chosen_       = false;
     ranges_differ_valid_ = false;
+    sort_by_x_           = false;
+    x_order_col_         = -2;
     if (!data_)
         return;
 
@@ -58,6 +60,18 @@ void CsvPickerModel::set_x_col(int column)
     if (z_col_ == column)
         z_col_ = -1;
     ranges_differ_valid_ = false;
+}
+
+bool CsvPickerModel::x_in_order() const
+{
+    if (!data_ || x_col_ < 0)
+        return true;
+    if (x_order_col_ != x_col_)
+    {
+        x_in_order_  = csv_column_increasing(*data_, static_cast<size_t>(x_col_));
+        x_order_col_ = x_col_;
+    }
+    return x_in_order_;
 }
 
 void CsvPickerModel::set_z_col(int column)
@@ -236,7 +250,8 @@ CsvPlotRequest CsvPickerModel::make_request(const std::string& path,
     r.x_col  = x_col_;
     r.y_cols = selected_in_column_order();
     r.z_col  = z_col_;
-    r.layout = layout(figure_has_other_data);
+    r.layout    = layout(figure_has_other_data);
+    r.sort_by_x = sort_by_x_ && !x_in_order();
     return r;
 }
 

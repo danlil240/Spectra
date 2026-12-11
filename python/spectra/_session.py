@@ -275,7 +275,7 @@ class Session:
         return timeout
 
     def _register_animator(self, animator) -> None:
-        """Register a BackendAnimator for ANIM_TICK dispatch."""
+        """Register a BackendAnimator: show() / ipc_sleep() then run its frames."""
         if animator not in self._animators:
             self._animators.append(animator)
 
@@ -285,6 +285,23 @@ class Session:
             self._animators.remove(animator)
         except ValueError:
             pass
+
+    def _tick_animators(self) -> None:
+        """Run the due frame of every registered BackendAnimator (never under the lock)."""
+        import time
+
+        for anim in list(self._animators):
+            anim._tick_if_due(time.monotonic())
+
+    def _animator_wait(self, limit: float) -> float:
+        """Seconds until the next animator frame is due, at most ``limit``."""
+        import time
+
+        now = time.monotonic()
+        wait = limit
+        for anim in self._animators:
+            wait = min(wait, max(anim._seconds_until_due(now), 0.0))
+        return wait
 
     def _handle_event(self, msg: dict) -> None:
         """Handle asynchronous events from the backend."""
@@ -297,12 +314,6 @@ class Session:
             for fig in self._figures:
                 if fig._id == figure_id:
                     fig._visible = False
-                    break
-        elif hdr["type"] == P.ANIM_TICK:
-            tick = codec.decode_anim_tick(msg["payload"])
-            for anim in self._animators:
-                if anim._figure_id == tick["figure_id"]:
-                    anim.handle_tick(tick["t"], tick["dt"], tick["frame_num"])
                     break
         elif hdr["type"] == P.BLOB_RELEASE:
             blob_name = codec.decode_blob_release(msg["payload"])
@@ -429,16 +440,19 @@ class Session:
         while any(f._visible for f in self._figures):
             if self._transport is None or not self._transport.is_open:
                 break
+            if self._animators:
+                self._tick_animators()
 
             # If live threads are running, they own the socket — just
             # sleep and re-check _visible flags.
             if self._live_thread_count > 0:
-                time.sleep(0.1)
+                time.sleep(self._animator_wait(0.1))
                 continue
 
             # No live threads — do our own event drain.
             try:
-                ready, _, _ = select.select([self._transport.fileno()], [], [], 0.1)
+                ready, _, _ = select.select([self._transport.fileno()], [], [],
+                                            self._animator_wait(0.1))
             except (ValueError, OSError):
                 break
 

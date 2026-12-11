@@ -139,10 +139,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 // Mouse is over this pane's header — compute insertion index
                 if (pane->id() != pane_tab_drag_.source_pane_id || pane->figure_count() > 1)
                 {
-                    gap_pane_id        = pane->id();
-                    has_active_gap     = true;
-                    gap_insert_after   = SIZE_MAX;   // Before first tab by default
-                    const auto& figs   = pane->figure_indices();
+                    gap_pane_id             = pane->id();
+                    has_active_gap          = true;
+                    gap_insert_after        = SIZE_MAX;   // Before first tab by default
+                    size_t      insert_slot = 0;
+                    const auto& figs        = pane->figure_indices();
                     const auto  widths = tab_widths(figs, hr.w, pane->active_local_index()).widths;
                     float       cx     = hr.x + 2.0f;
                     for (size_t li = 0; li < figs.size(); ++li)
@@ -158,13 +159,21 @@ void ImGuiIntegration::draw_pane_tab_headers()
                         if (mouse.x > cx + w * 0.5f)
                         {
                             gap_insert_after = li;
+                            ++insert_slot;
                         }
                         cx += w + 1.0f;
                     }
+                    pane_tab_drag_.hover_pane_id    = gap_pane_id;
+                    pane_tab_drag_.hover_insert_idx = insert_slot;
                 }
                 break;
             }
         }
+    }
+    if (!has_active_gap && pane_tab_drag_.dragging)
+    {
+        pane_tab_drag_.hover_pane_id    = 0;
+        pane_tab_drag_.hover_insert_idx = SIZE_MAX;
     }
 
     // Update insertion gap animation
@@ -376,23 +385,32 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 continue;
 
             // Tab background
-            ImU32 bg         = 0;
-            ImU32 border_col = 0;
-            bool  is_active_styled =
+            ImU32      bg         = 0;
+            ImU32      border_col = 0;
+            const bool is_focused_pane =
+                (panes.size() <= 1)
+                || (ph.pane->figure_index() == dock_system_->active_figure_index());
+            bool is_active_styled =
                 tr.is_active && !is_menu_open();   // Don't show active styling when menus are open
             auto& anim     = pane_tab_anims_[{ph.pane->id(), tr.figure_index}];
             float motion_t = std::clamp(anim.opacity, 0.0f, 1.0f);
-            float active_t = is_active_styled ? std::max(0.72f, motion_t) : 0.0f;
-            float hover_t  = tr.is_hovered ? std::max(0.45f, motion_t) : motion_t * 0.45f;
+            float active_t =
+                is_active_styled ? (is_focused_pane ? std::max(0.72f, motion_t) : 0.30f) : 0.0f;
+            float hover_t = tr.is_hovered ? std::max(0.45f, motion_t) : motion_t * 0.45f;
             if (is_being_dragged)
             {
                 bg         = to_col(theme.bg_elevated);
                 border_col = to_col(theme.border_strong, 0.88f);
             }
-            else if (is_active_styled)
+            else if (is_active_styled && is_focused_pane)
             {
                 bg = to_col(theme.bg_tertiary.lerp(theme.accent, 0.10f + active_t * 0.08f), 0.96f);
                 border_col = to_col(theme.border_default, 0.92f);
+            }
+            else if (is_active_styled)
+            {
+                bg         = to_col(theme.bg_tertiary, 0.72f);
+                border_col = to_col(theme.border_subtle, 0.65f);
             }
             else if (tr.is_hovered)
             {
@@ -476,7 +494,12 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     to_col(theme.warning));
             }
 
-            float close_vis = tr.is_hovered ? 1.0f : (tr.is_active && !tab_modified ? 0.24f : 0.0f);
+            // Hide close X on narrow inactive tabs (<72 px) to prevent accidental closes
+            const bool allow_close_btn = tr.is_active || tr.w >= 72.0f;
+            float      close_vis =
+                allow_close_btn
+                         ? (tr.is_hovered ? 1.0f : (tr.is_active && !tab_modified ? 0.24f : 0.0f))
+                         : 0.0f;
             if (close_vis > 0.01f)
             {
                 float cx = tr.x + tr.w - CLOSE_SZ * 0.5f - 4.0f;
@@ -520,6 +543,21 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     continue;
                 }
 
+                // Double-click opens rename popup directly
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    pane_tab_renaming_   = true;
+                    pane_tab_rename_fig_ = tr.figure_index;
+                    std::string title    = fig_title(tr.figure_index);
+                    strncpy(pane_tab_rename_buf_, title.c_str(), sizeof(pane_tab_rename_buf_) - 1);
+                    pane_tab_rename_buf_[sizeof(pane_tab_rename_buf_) - 1] = '\0';
+                    if (tab_drag_controller_ && tab_drag_controller_->is_active())
+                        tab_drag_controller_->cancel();
+                    pane_tab_drag_.dragging             = false;
+                    pane_tab_drag_.dragged_figure_index = INVALID_FIGURE_ID;
+                    continue;
+                }
+
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     // Activate this tab
@@ -559,12 +597,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     pane_tab_drag_.preview_shadow  = 0.0f;
                 }
 
-                // Right-click context menu
+                // Right-click context menu (opened once in Phase 5 ##pane_tab_popup_host)
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
                 {
                     pane_ctx_menu_fig_  = tr.figure_index;
                     pane_ctx_menu_open_ = true;
-                    ImGui::OpenPopup("##pane_tab_ctx");
                 }
             }
         }
@@ -730,14 +767,24 @@ void ImGuiIntegration::draw_pane_tab_headers()
             pane_tab_drag_.dock_dragging = tab_drag_controller_->is_dock_dragging();
         }
 
-        // If controller returned to Idle, the drop/cancel already executed
-        // via callbacks — reset legacy state.
+        // If controller returned to Idle, commit horizontal tab reorder / cross-pane
+        // header drop when not handled by dock_dragging_, then reset legacy state.
         if (!tab_drag_controller_->is_active())
         {
+            if (pane_tab_drag_.dragging && !pane_tab_drag_.dock_dragging
+                && pane_tab_drag_.dragged_figure_index != INVALID_FIGURE_ID
+                && pane_tab_drag_.hover_pane_id != 0 && pane_tab_drag_.hover_insert_idx != SIZE_MAX)
+            {
+                dock_system_->move_figure_to_pane_at(pane_tab_drag_.dragged_figure_index,
+                                                     pane_tab_drag_.hover_pane_id,
+                                                     pane_tab_drag_.hover_insert_idx);
+            }
             pane_tab_drag_.dragging             = false;
             pane_tab_drag_.dragged_figure_index = INVALID_FIGURE_ID;
             pane_tab_drag_.cross_pane           = false;
             pane_tab_drag_.dock_dragging        = false;
+            pane_tab_drag_.hover_pane_id        = 0;
+            pane_tab_drag_.hover_insert_idx     = SIZE_MAX;
         }
     }
     else if (pane_tab_drag_.dragged_figure_index != INVALID_FIGURE_ID
@@ -1103,13 +1150,29 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     }
                 }
 
-                if (menu_item("Move to New Window"))
+                size_t total_window_tabs = 0;
+                for (auto* p : panes)
+                    total_window_tabs += p->figure_count();
+
+                if (total_window_tabs > 1 && menu_item("Move to New Window"))
                 {
                     if (pane_tab_detach_cb_)
                     {
-                        ImVec2 m    = ImGui::GetMousePos();
-                        ImVec2 wpos = ImGui::GetMainViewport()->Pos;
-                        pane_tab_detach_cb_(pane_ctx_menu_fig_, wpos.x + m.x, wpos.y + m.y);
+                        double gsx = 0.0;
+                        double gsy = 0.0;
+                        if (tab_drag_controller_
+                            && tab_drag_controller_->get_screen_cursor(gsx, gsy))
+                        {
+                            pane_tab_detach_cb_(pane_ctx_menu_fig_,
+                                                static_cast<float>(gsx),
+                                                static_cast<float>(gsy));
+                        }
+                        else
+                        {
+                            ImVec2 m    = ImGui::GetMousePos();
+                            ImVec2 wpos = ImGui::GetMainViewport()->Pos;
+                            pane_tab_detach_cb_(pane_ctx_menu_fig_, wpos.x + m.x, wpos.y + m.y);
+                        }
                     }
                 }
 
@@ -1127,6 +1190,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 {
                     if (pane_tab_close_cb_)
                         pane_tab_close_cb_(pane_ctx_menu_fig_);
+                }
+                if (total_window_tabs > 1 && pane_tab_close_others_cb_ && menu_item("Close Others"))
+                {
+                    pane_tab_close_others_cb_(pane_ctx_menu_fig_);
+                }
+                if (total_window_tabs > 1 && pane_tab_close_right_cb_
+                    && menu_item("Close to the Right"))
+                {
+                    pane_tab_close_right_cb_(pane_ctx_menu_fig_);
                 }
 
                 // Paste Series (from clipboard into first axes of this figure)
@@ -1223,10 +1295,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
         {
             ImGui::TextUnformatted("Rename tab");
             ImGui::Spacing();
-            bool enter = ImGui::InputText("##pane_rename_input",
-                                          pane_tab_rename_buf_,
-                                          sizeof(pane_tab_rename_buf_),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
+            bool enter = ImGui::InputText(
+                "##pane_rename_input",
+                pane_tab_rename_buf_,
+                sizeof(pane_tab_rename_buf_),
+                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
             if (ImGui::IsWindowAppearing())
                 ImGui::SetKeyboardFocusHere(-1);
             ImGui::Spacing();
@@ -1245,7 +1318,7 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
             {
                 pane_tab_rename_fig_ = INVALID_FIGURE_ID;
                 ImGui::CloseCurrentPopup();

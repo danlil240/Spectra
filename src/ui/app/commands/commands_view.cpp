@@ -999,6 +999,28 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         dock_step("Equalize pane sizes",
                                   [&]() { dock_arrange::equalize(dock_system); });
                     }});
+
+    cmds.push_back({"view.focus_next_pane",
+                    "Focus Next Split Pane",
+                    "Ctrl+Alt+Right",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (dock_system.focus_adjacent_pane(+1))
+                            fig_mgr.switch_to(dock_system.active_figure_index());
+                    }});
+
+    cmds.push_back({"view.focus_prev_pane",
+                    "Focus Previous Split Pane",
+                    "Ctrl+Alt+Left",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        if (dock_system.focus_adjacent_pane(-1))
+                            fig_mgr.switch_to(dock_system.active_figure_index());
+                    }});
 #else
     (void)ctx;
 #endif

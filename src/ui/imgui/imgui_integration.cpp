@@ -3,7 +3,9 @@
     #include "imgui_integration_internal.hpp"
 
     #include <filesystem>
+    #include <algorithm>
     #include <cmath>
+    #include <cstdio>
     #include <format>
 
     #define GLFW_INCLUDE_NONE

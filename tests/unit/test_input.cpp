@@ -587,3 +587,33 @@ TEST(InputHandler3DTest, CursorReadoutValidOverSubplot3d)
     EXPECT_DOUBLE_EQ(readout.screen_x, vp.x + vp.w * 0.5);
     EXPECT_DOUBLE_EQ(readout.screen_y, vp.y + vp.h * 0.5);
 }
+
+TEST_F(MultiAxesInputTest, SelectMarqueeReleaseOutsideViewportEndsDrag)
+{
+    auto& ax1 = *fig_->axes()[0];
+    auto& vp1 = ax1.viewport();
+
+    handler_.set_tool_mode(ToolMode::Select);
+    handler_.on_mouse_button(0, 1, 0, vp1.x + 10.0, vp1.y + 10.0);
+    EXPECT_TRUE(handler_.is_select_rect_active());
+    EXPECT_TRUE(handler_.is_any_drag_active());
+
+    // Release outside the axes viewport (margin / panel area).
+    handler_.on_mouse_button(0, 0, 0, 2.0, 2.0);
+    EXPECT_FALSE(handler_.is_select_rect_active());
+    EXPECT_FALSE(handler_.is_any_drag_active());
+}
+
+TEST_F(MultiAxesInputTest, FocusLostCancelsActiveDrag)
+{
+    auto& ax1 = *fig_->axes()[0];
+    auto& vp1 = ax1.viewport();
+
+    handler_.set_tool_mode(ToolMode::Select);
+    handler_.on_mouse_button(0, 1, 0, vp1.x + 10.0, vp1.y + 10.0);
+    EXPECT_TRUE(handler_.is_any_drag_active());
+
+    handler_.on_focus_lost();
+    EXPECT_FALSE(handler_.is_select_rect_active());
+    EXPECT_FALSE(handler_.is_any_drag_active());
+}

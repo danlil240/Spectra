@@ -325,3 +325,47 @@ TEST(ShortcutConfigCallback, NoCallbackNoCrash)
     config.remove_override("view.reset");
     config.reset_all();
 }
+
+TEST(ShortcutConfigSerialize, BackslashRoundTripPreservesRemovedFlag)
+{
+    ShortcutConfig config;
+    config.set_override("view.split_right", "Ctrl+\\");
+    config.set_override("view.reset", "");
+
+    std::string    json = config.serialize();
+    ShortcutConfig loaded;
+    ASSERT_TRUE(loaded.deserialize(json));
+    ASSERT_EQ(loaded.override_count(), 2u);
+    auto ovs = loaded.overrides();
+    EXPECT_EQ(ovs[0].command_id, "view.split_right");
+    EXPECT_EQ(ovs[0].shortcut_str, "Ctrl+\\");
+    EXPECT_FALSE(ovs[0].removed);
+    EXPECT_EQ(ovs[1].command_id, "view.reset");
+    EXPECT_TRUE(ovs[1].removed);
+}
+
+TEST(ShortcutConfigApply, ResetAndRemoveRestoreDefaultsInSession)
+{
+    ShortcutManager mgr;
+    mgr.register_defaults();
+    const Shortcut default_reset = mgr.shortcut_for_command("view.reset");
+    ASSERT_TRUE(default_reset.valid());
+
+    ShortcutConfig config;
+    config.set_shortcut_manager(&mgr);
+    config.set_override("view.reset", "Ctrl+Shift+R");
+    config.apply_overrides();
+    EXPECT_EQ(mgr.command_for_shortcut(Shortcut::from_string("Ctrl+Shift+R")), "view.reset");
+    EXPECT_TRUE(mgr.command_for_shortcut(default_reset).empty());
+
+    config.remove_override("view.reset");
+    config.apply_overrides();
+    EXPECT_EQ(mgr.command_for_shortcut(default_reset), "view.reset");
+    EXPECT_TRUE(mgr.command_for_shortcut(Shortcut::from_string("Ctrl+Shift+R")).empty());
+
+    config.set_override("view.toggle_grid", "Ctrl+G");
+    config.apply_overrides();
+    config.reset_all();
+    config.apply_overrides();
+    EXPECT_EQ(mgr.command_for_shortcut(Shortcut::from_string("G")), "view.toggle_grid");
+}

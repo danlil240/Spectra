@@ -637,8 +637,11 @@ class ImGuiIntegration
     void set_inspector_section_series() { active_section_ = Section::Series; }
     // Switch inspector to the Axes section (shows the selected/first axes' properties).
     void set_inspector_section_axes() { active_section_ = Section::Axes; }
+    // Switch inspector to the tabular Data Editor section.
+    void set_inspector_section_data_editor() { active_section_ = Section::DataEditor; }
     bool is_inspector_section_axes() const { return active_section_ == Section::Axes; }
     bool is_inspector_section_series() const { return active_section_ == Section::Series; }
+    bool is_inspector_section_data_editor() const { return active_section_ == Section::DataEditor; }
     // Figure whose pane-tab context menu is open or pending (INVALID_FIGURE_ID = none).
     FigureId tab_context_menu_figure() const { return pane_ctx_menu_fig_; }
 

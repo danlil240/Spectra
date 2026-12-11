@@ -109,6 +109,8 @@ void WindowManager::process_sdl3_events()
                         wctx->is_focused = (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
                         if (wctx->is_focused)
                             wctx->z_order = next_z_order_++;
+                        else if (wctx->ui_ctx)
+                            wctx->ui_ctx->input_handler.on_focus_lost();
                         request_redraw("focus");
                         break;
                     }
@@ -164,11 +166,14 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
 
-                            bool input_is_dragging =
-                                input_handler.mode() == InteractionMode::Dragging
-                                || input_handler.is_measure_dragging()
-                                || input_handler.is_middle_pan_dragging()
-                                || input_handler.has_measure_result();
+                            if (ui.cmd_palette.is_open())
+                            {
+                                request_redraw("sdl_mouse_move");
+                                break;
+                            }
+
+                            bool input_is_dragging = input_handler.is_any_drag_active()
+                                                     || input_handler.is_measure_tracking();
 
                             ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
                             if (wctx->imgui_context)
@@ -185,7 +190,7 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
-                            if (dock_system.is_split())
+                            if (!input_is_dragging && dock_system.is_split())
                             {
                                 auto* root = dock_system.split_view().root();
                                 if (root)
@@ -249,15 +254,18 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
 
+                            if (ui.cmd_palette.is_open())
+                            {
+                                request_redraw("sdl_mouse_button");
+                                break;
+                            }
+
                             ImGuiContext* prev_ctx = ImGui::GetCurrentContext();
                             if (wctx->imgui_context)
                                 ImGui::SetCurrentContext(
                                     static_cast<ImGuiContext*>(wctx->imgui_context));
 
-                            bool input_is_dragging =
-                                input_handler.mode() == InteractionMode::Dragging
-                                || input_handler.is_measure_dragging()
-                                || input_handler.is_middle_pan_dragging();
+                            bool input_is_dragging = input_handler.is_any_drag_active();
 
                             if (!input_is_dragging && imgui_ui
                                 && (imgui_ui->wants_capture_mouse()
@@ -275,7 +283,7 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
-                            if (dock_system.is_split())
+                            if (!input_is_dragging && dock_system.is_split())
                             {
                                 auto* root = dock_system.split_view().root();
                                 if (root)
@@ -406,7 +414,7 @@ void WindowManager::process_sdl3_events()
             case SDL_EVENT_KEY_UP:
             {
                 int key    = sdl3_to_spectra_key(event.key.key);
-                int action = (event.type == SDL_EVENT_KEY_DOWN) ? 1 : 0;
+                int action = (event.type == SDL_EVENT_KEY_DOWN) ? (event.key.repeat ? 2 : 1) : 0;
                 int mods   = sdl3_to_spectra_mods(event.key.mod);
 
                 for (auto* wctx : active_ptrs_)
@@ -429,6 +437,38 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& shortcut_mgr  = ui.shortcut_mgr;
 
+                            if (ui.settings_panel.is_capturing_shortcut())
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
+                            const bool want_text_input =
+                                ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+                            constexpr int SDL_PRESS_VAL_  = 1;
+                            constexpr int SDL_MOD_CTRL_   = 0x0002;
+                            constexpr int SDL_KEY_DELETE_ = 261;
+                            constexpr int SDL_KEY_ESC_    = 256;
+                            bool          is_app_shortcut = false;
+                            if (action == SDL_PRESS_VAL_)
+                            {
+                                if (want_text_input)
+                                    is_app_shortcut = (key == SDL_KEY_ESC_);
+                                else
+                                    is_app_shortcut =
+                                        ((mods & SDL_MOD_CTRL_) != 0 || key == SDL_KEY_DELETE_
+                                         || key == SDL_KEY_ESC_);
+                            }
+                            if (is_app_shortcut && shortcut_mgr.on_key(key, action, mods))
+                            {
+                                if (prev_ctx)
+                                    ImGui::SetCurrentContext(prev_ctx);
+                                request_redraw("sdl_key");
+                                break;
+                            }
+
                             if (imgui_ui && imgui_ui->wants_capture_keyboard())
                             {
                                 if (prev_ctx)
@@ -437,8 +477,9 @@ void WindowManager::process_sdl3_events()
                                 break;
                             }
 
+                            // InputHandler::on_key delegates to shortcut_mgr_ first; do not
+                            // invoke shortcut_mgr.on_key() a second time.
                             input_handler.on_key(key, action, mods);
-                            shortcut_mgr.on_key(key, action, mods);
 
                             if (prev_ctx)
                                 ImGui::SetCurrentContext(prev_ctx);

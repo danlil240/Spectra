@@ -207,8 +207,11 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
 
     // If we have an input handler with active axes, show data-space dimensions
     std::string buf;
+    BoxZoomKind kind = BoxZoomKind::XY;
     if (input_handler_ && input_handler_->active_axes())
     {
+        const auto& bz = input_handler_->box_zoom_rect();
+        kind           = classify_box_zoom(bz.x1 - bz.x0, bz.y1 - bz.y0);
         // Convert corners to data space for the label
         double d_x0 = NAN;
         double d_y0 = NAN;
@@ -220,20 +223,36 @@ void BoxZoomOverlay::draw_dimension_label_impl(float        x0,
         ih->screen_to_data(x1, y1, d_x1, d_y1);
         double dw = std::abs(d_x1 - d_x0);
         double dh = std::abs(d_y1 - d_y0);
-        buf       = std::format("{:.3g} \xc3\x97 {:.3g}", dw, dh);
+        if (kind == BoxZoomKind::X)
+            buf = std::format("Zoom X: {:.3g}", dw);
+        else if (kind == BoxZoomKind::Y)
+            buf = std::format("Zoom Y: {:.3g}", dh);
+        else
+            buf = std::format("{:.3g} \xc3\x97 {:.3g}", dw, dh);
     }
     else
     {
         buf = std::format("{:.0f} \xc3\x97 {:.0f} px", w_px, h_px);
     }
 
-    // Position label below the bottom edge, centered
+    // Position label below the bottom edge, centered, clamped inside the axes viewport
     ImVec2 text_size = ImGui::CalcTextSize(buf.c_str());
+    float  pad_x     = 6.0f;
+    float  pad_y     = 2.0f;
     float  label_x   = (x0 + x1) * 0.5f - text_size.x * 0.5f;
     float  label_y   = std::max(y0, y1) + 6.0f;
+    if (input_handler_ && input_handler_->active_axes())
+    {
+        const auto& vp     = input_handler_->active_axes()->viewport();
+        const float min_lx = vp.x + pad_x + 4.0f;
+        const float max_lx = std::max(min_lx, vp.x + vp.w - text_size.x - pad_x - 4.0f);
+        label_x            = std::clamp(label_x, min_lx, max_lx);
+        const float max_ly = vp.y + vp.h - text_size.y - pad_y - 4.0f;
+        if (label_y > max_ly)
+            label_y = std::max(vp.y + pad_y + 4.0f, std::min(y0, y1) - text_size.y - pad_y - 6.0f);
+        label_y = std::clamp(label_y, vp.y + pad_y + 4.0f, std::max(vp.y + pad_y + 4.0f, max_ly));
+    }
 
-    float       pad_x  = 6.0f;
-    float       pad_y  = 2.0f;
     const auto& colors = ui::theme();
     ImU32       bg_col = IM_COL32(static_cast<uint8_t>(colors.bg_elevated.r * 255),
                             static_cast<uint8_t>(colors.bg_elevated.g * 255),

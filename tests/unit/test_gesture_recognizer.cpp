@@ -36,9 +36,9 @@ TEST(GestureRecognizer, ThirdClickAfterDoubleIsNotDouble)
     GestureRecognizer gr;
     gr.on_click(100.0, 100.0);
     gr.on_click(101.0, 101.0);   // double
-    // Third click should NOT be a double (resets)
+    // Third click should NOT be a double (double-click resets the timer)
     bool result = gr.on_click(101.0, 101.0);
-    EXPECT_TRUE(result);   // Actually this is still within time+distance, so it's another double
+    EXPECT_FALSE(result);
 }
 
 // ─── Scroll accumulation ────────────────────────────────────────────────────

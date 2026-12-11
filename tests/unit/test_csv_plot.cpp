@@ -209,6 +209,31 @@ TEST(CsvPlot, ZColumnMakes3DLines)
     EXPECT_EQ(ax3->zlabel(), "z");
 }
 
+// QA S3-R3: a new figure starts with an empty 2D axes; a 3D plot replaces
+// it instead of being drawn over its 0..1 ticks and "No data yet" hint.
+TEST(CsvPlot, ZColumnReplacesEmptyPlaceholderAxes)
+{
+    const auto     data = parse("x,y,z\n0,0,0\n1,1,2\n2,4,8\n");
+    Figure         fig;
+    fig.subplot(1, 1, 1);   // FigureManager::create_figure's placeholder
+    CsvPlotRequest req;
+    req.path   = "grid3d.csv";
+    req.data   = data;
+    req.x_col  = 0;
+    req.y_cols = {1};
+    req.z_col  = 2;
+    EXPECT_EQ(plot_csv_selection(fig, nullptr, req), 1u);
+    EXPECT_TRUE(fig.axes().empty());
+    ASSERT_EQ(fig.all_axes().size(), 1u);
+    ASSERT_NE(dynamic_cast<Axes3D*>(fig.all_axes()[0].get()), nullptr);
+
+    // 2D axes that hold data are never removed.
+    Figure kept;
+    kept.subplot(1, 1, 1).line(std::vector<float>{0, 1}, std::vector<float>{0, 1});
+    EXPECT_EQ(plot_csv_selection(kept, nullptr, req), 1u);
+    EXPECT_EQ(kept.axes().size(), 1u);
+}
+
 // ─── Picker model ───────────────────────────────────────────────────────────
 
 TEST(CsvPickerModel, PreselectsOnlySmallFiles)

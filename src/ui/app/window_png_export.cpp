@@ -7,6 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <spectra/custom_series.hpp>
+#include <system_error>
 #include <utility>
 
 #include "platform/clipboard_image.hpp"
@@ -19,6 +24,9 @@
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     #include "ui/window/window_manager.hpp"
+#endif
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/app/offscreen_export.hpp"
 #endif
 
 namespace spectra
@@ -215,10 +223,11 @@ bool WindowPngExport::schedule(Figure& fig, VulkanBackend* vk, WindowContext* ta
                          path_.empty() ? std::string("the clipboard image") : path_);
     req.png_path.clear();
     req.png_theme.clear();
-    req.png_transparent   = false;
-    req.png_width         = 0;
-    req.png_height        = 0;
-    req.copy_to_clipboard = false;
+    req.png_transparent    = false;
+    req.png_width          = 0;
+    req.png_height         = 0;
+    req.copy_to_clipboard  = false;
+    req.png_window_capture = false;
 
     if (!vk)
     {
@@ -228,6 +237,146 @@ bool WindowPngExport::schedule(Figure& fig, VulkanBackend* vk, WindowContext* ta
     }
     // Size is resolved when the capture runs (see request_surface_capture).
     vk->request_surface_capture(target_window);
+    return true;
+}
+
+bool figure_has_plugin_series(const Figure& fig)
+{
+    auto holds = [](const auto& axes_list)
+    {
+        for (const auto& ax : axes_list)
+        {
+            if (!ax)
+                continue;
+            for (const auto& sp : ax->series())
+                if (dynamic_cast<const CustomSeries*>(sp.get()))
+                    return true;
+        }
+        return false;
+    };
+    return holds(fig.axes()) || holds(fig.all_axes());
+}
+
+bool export_figure_png_offscreen(const Figure&      fig,
+                                 ui::ThemeManager*  theme_mgr,
+                                 const std::string& path,
+                                 uint32_t           width,
+                                 uint32_t           height,
+                                 const std::string& theme,
+                                 bool               transparent,
+                                 std::string*       error)
+{
+#ifdef SPECTRA_USE_IMGUI
+    namespace fs = std::filesystem;
+    OffscreenExportJob job;
+    job.format             = ui::settings::ExportFormat::Png;
+    job.size.layout_width  = std::max(1u, fig.width());
+    job.size.layout_height = std::max(1u, fig.height());
+    job.size.pixel_width   = width > 0 ? width : job.size.layout_width;
+    job.size.pixel_height  = height > 0 ? height : job.size.layout_height;
+    job.size.dpi           = fig.export_req_.png_dpi;   // 0: no pHYs chunk
+    if (theme_mgr)
+    {
+        job.app_theme   = theme_mgr->current_theme_name();
+        job.app_palette = theme_mgr->current_data_palette_name();
+    }
+    job.export_theme        = theme;
+    job.transparent         = transparent;
+    job.figure_file         = offscreen_temp_path("spectra");
+    const bool to_clipboard = path.empty();
+    job.out_path            = to_clipboard ? offscreen_temp_path("png") : path;
+
+    std::error_code ec;
+    bool            ok = snapshot_figure(fig, job.figure_file);
+    if (!ok && error)
+        *error = "could not copy the figure";
+    if (ok)
+        ok = run_offscreen_export(job, error);
+    fs::remove(job.figure_file, ec);
+    if (ok && to_clipboard)
+    {
+        std::ifstream              in(job.out_path, std::ios::binary);
+        const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)),
+                                       std::istreambuf_iterator<char>());
+        ok = !png.empty() && platform::copy_image_to_clipboard(png.data(), png.size());
+        if (!ok && error)
+            *error = "the clipboard did not accept the image";
+    }
+    if (to_clipboard)
+        fs::remove(job.out_path, ec);
+    return ok;
+#else
+    (void)fig;
+    (void)theme_mgr;
+    (void)path;
+    (void)width;
+    (void)height;
+    (void)theme;
+    (void)transparent;
+    if (error)
+        *error = "offscreen figure export is not built in";
+    return false;
+#endif
+}
+
+bool service_offscreen_png_request(Figure& fig, ui::ThemeManager* theme_mgr)
+{
+    auto& req = fig.export_req_;
+    if (req.png_path.empty() && !req.copy_to_clipboard)
+        return false;
+    if (req.png_window_capture || figure_has_plugin_series(fig))
+        return false;
+
+    bool        consumed = true;
+    std::string error;
+    if (!req.png_path.empty())
+    {
+        if (export_figure_png_offscreen(fig,
+                                        theme_mgr,
+                                        req.png_path,
+                                        req.png_width,
+                                        req.png_height,
+                                        req.png_theme,
+                                        req.png_transparent,
+                                        &error))
+            SPECTRA_LOG_INFO("export", "Saved PNG: " + req.png_path);
+        else
+            consumed = false;
+    }
+    if (consumed && req.copy_to_clipboard)
+    {
+        if (export_figure_png_offscreen(fig,
+                                        theme_mgr,
+                                        {},
+                                        req.png_width,
+                                        req.png_height,
+                                        req.png_theme,
+                                        req.png_transparent,
+                                        &error))
+            SPECTRA_LOG_INFO("export", "Figure copied to clipboard");
+        else if (req.png_path.empty())
+            consumed = false;
+        else
+            SPECTRA_LOG_WARN("export", "Clipboard image copy failed: {}", error);
+    }
+    if (!consumed)
+    {
+        // No second render device (or the copy failed): fall back to a
+        // window screenshot rather than writing nothing.
+        SPECTRA_LOG_WARN("export",
+                         "Offscreen figure render unavailable ({}); capturing the window instead",
+                         error);
+        req.png_window_capture = true;
+        return false;
+    }
+    const bool wrote_file = !req.png_path.empty();
+    if (wrote_file)
+        req.png_path.clear();
+    req.png_theme.clear();
+    req.png_transparent   = false;
+    req.png_width         = 0;
+    req.png_height        = 0;
+    req.copy_to_clipboard = false;
     return true;
 }
 
@@ -345,6 +494,22 @@ bool service_window_exports(WindowPngExport&     png_export,
                             const SvgExportHost* svg_host)
 {
     png_export.collect(vk);
+
+    // Further save_png() / save_svg() / save_pdf() requests of a figure take
+    // their turn once its previous ones were scheduled or written.
+    for (auto id : registry.all_ids())
+    {
+        if (Figure* fig = registry.get(id))
+            fig->promote_queued_export();
+    }
+
+    // Figure-only PNG / clipboard images, for every figure (not just the one
+    // on screen): rendered offscreen, written before this call returns.
+    for (auto id : registry.all_ids())
+    {
+        if (Figure* fig = registry.get(id))
+            service_offscreen_png_request(*fig, theme_mgr);
+    }
 
     bool scheduled = false;
     if (Figure* active = registry.get(active_id); active && !png_export.active())

@@ -214,22 +214,44 @@ class Figure:
         width: int = 0,
         height: int = 0,
         format: Optional[str] = None,
-        theme: str = "",
+        theme: Optional[str] = None,
         dpi=None,
     ) -> str:
         """Write this figure to a PNG, SVG or PDF file and return its absolute path.
+
+        ``path`` may also be a binary file object (``io.BytesIO()``, an open
+        file): the image bytes are written to it (PNG unless ``format`` is
+        given) and ``""`` is returned.
 
         The backend renders the figure offscreen (no window has to be open)
         and replies once the file is written.  ``format`` is "png", "svg" or
         "pdf"; by default it follows the file extension (.png, .svg or .pdf).
         ``width`` / ``height`` set the PNG size in pixels (0 = figure size);
-        ``theme`` (e.g. "light") overrides the saved theme for this file.
+        Files use the light theme unless ``theme`` names another one
+        ("dark", a registered theme name, or "" for the theme saved in the
+        Spectra settings) or a plot style was applied to the figure
+        (:meth:`apply_style`), which then decides.
         ``dpi`` is accepted for matplotlib compatibility and ignored.
 
         Raises :class:`~spectra.BackendError` when the backend cannot write
         the file (bad directory, no GPU/Vulkan driver, ...).
         """
         import os
+
+        if hasattr(path, "write") and not isinstance(path, (str, bytes, os.PathLike)):
+            # A binary file object (io.BytesIO, an open file): render to a
+            # temporary file and copy the bytes.  PNG unless format= says else.
+            import tempfile
+
+            fmt = (format or "png").lower()
+            if fmt not in ("png", "svg", "pdf"):
+                raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
+            with tempfile.TemporaryDirectory(prefix="spectra-savefig-") as tmp:
+                tmp_path = os.path.join(tmp, "figure." + fmt)
+                self.savefig(tmp_path, width=width, height=height, format=fmt, theme=theme, dpi=dpi)
+                with open(tmp_path, "rb") as f:
+                    path.write(f.read())
+            return ""
 
         target = os.path.abspath(os.path.expanduser(os.fspath(path)))
         fmt = (format or "").lower()
@@ -245,13 +267,16 @@ class Figure:
             raise ValueError(f"unsupported format {format!r}; use 'png', 'svg' or 'pdf'")
         if int(width) < 0 or int(height) < 0:
             raise ValueError("width and height must be >= 0")
+        if theme is None:
+            # A file is usually read on a white page; a plot style keeps its look.
+            theme = "light" if self._style is None else ""
         payload = codec.encode_req_export_figure(
             figure_id=self._id,
             path=target,
             fmt=fmt,
             width=int(width),
             height=int(height),
-            theme=theme,
+            theme=str(theme),
         )
         self._session._request(P.REQ_EXPORT_FIGURE, payload)
         return target

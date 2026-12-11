@@ -13,10 +13,15 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/undoable_property.hpp"
+#include "ui/data/time_axis.hpp"
+#include "ui/docking/dock_arrange.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/overlay/live_status.hpp"
+#include "ui/overlay/marker_actions.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
@@ -26,7 +31,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -51,7 +59,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Reset View ──────────────────────────────────────────────────────
     cmds.push_back({"view.reset",
-                    "Reset View",
+                    "Fit All Axes",
                     "R",
                     "View",
                     static_cast<uint16_t>(ui::Icon::Home),
@@ -107,7 +115,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // ─── Auto-Fit ────────────────────────────────────────────────────────
     cmds.push_back({"view.autofit",
-                    "Auto-Fit Active Axes",
+                    "Fit Active Axes",
                     "A",
                     "View",
                     0,
@@ -129,6 +137,90 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         }
                     }});
 
+    // The 2D axes a menu or palette command acts on: the hovered / right-
+    // clicked one, else the last one clicked, else the figure's first.
+    auto command_axes = [&]() -> Axes*
+    {
+        if (!active_figure)
+            return nullptr;
+        auto owned = [&](const Axes* ax)
+        {
+            if (!ax)
+                return false;
+            for (const auto& a : active_figure->axes())
+            {
+                if (a.get() == ax)
+                    return true;
+            }
+            return false;
+        };
+        if (owned(input_handler.active_axes()))
+            return input_handler.active_axes();
+        if (owned(input_handler.last_pressed_axes()))
+            return input_handler.last_pressed_axes();
+        for (auto& a : active_figure->axes_mut())
+        {
+            if (a)
+                return a.get();
+        }
+        return nullptr;
+    };
+
+    // ─── X axis as date/time ─────────────────────────────────────────────
+    cmds.push_back({"axes.toggle_x_datetime",
+                    "X Axis as Date/Time",
+                    "",
+                    "Axes",
+                    static_cast<uint16_t>(ui::Icon::Clock),
+                    [&, command_axes]()
+                    {
+                        Axes* target = command_axes();
+                        if (!target)
+                            return;
+                        // Subplots that share their x axis switch together.
+                        std::vector<Axes*> axes;
+                        if (active_figure->share_x() != ShareAxes::None)
+                        {
+                            for (auto& a : active_figure->axes_mut())
+                            {
+                                if (a)
+                                    axes.push_back(a.get());
+                            }
+                        }
+                        else
+                        {
+                            axes.push_back(target);
+                        }
+                        const bool on    = !target->xaxis_datetime();
+                        auto       apply = [axes](bool value) { set_x_axis_datetime(axes, value); };
+                        apply(on);
+                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
+                                                 [apply, on]() { apply(!on); },
+                                                 [apply, on]() { apply(on); }});
+                    }});
+
+    // ─── Add subplot ─────────────────────────────────────────────────────
+    cmds.push_back({"figure.add_subplot_below",
+                    "Add Subplot Below",
+                    "",
+                    "Figure",
+                    static_cast<uint16_t>(ui::Icon::Plus),
+                    [&, command_axes]()
+                    {
+                        if (active_figure)
+                            add_subplot(*active_figure, command_axes(), false);
+                    }});
+    cmds.push_back({"figure.add_subplot_right",
+                    "Add Subplot Right",
+                    "",
+                    "Figure",
+                    static_cast<uint16_t>(ui::Icon::Plus),
+                    [&, command_axes]()
+                    {
+                        if (active_figure)
+                            add_subplot(*active_figure, command_axes(), true);
+                    }});
+
     // ─── Toggle Grid ─────────────────────────────────────────────────────
     cmds.push_back(
         {"view.toggle_grid",
@@ -140,9 +232,10 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
          {
              if (!active_figure)
                  return;
-             undoable_toggle_grid_all(&undo_mgr, *active_figure);
-             undo_mgr.begin_group("Toggle 3D grid");
-             for (auto& ax_base : active_figure->all_axes_mut())
+             Figure* fig = active_figure;
+             undo_mgr.begin_group("Toggle grid");
+             undoable_toggle_grid_all(&undo_mgr, *fig);
+             for (auto& ax_base : fig->all_axes_mut())
              {
                  if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
                  {
@@ -153,7 +246,8 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                      Axes3D* ax = ax3d;
                      undo_mgr.push(UndoAction{was_on ? "Hide 3D grid" : "Show 3D grid",
                                               [ax, old_planes]() { ax->grid_planes(old_planes); },
-                                              [ax, new_planes]() { ax->grid_planes(new_planes); }});
+                                              [ax, new_planes]() { ax->grid_planes(new_planes); },
+                                              fig});
                  }
              }
              undo_mgr.end_group();
@@ -220,18 +314,42 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     "Shift+C",
                     "View",
                     static_cast<uint16_t>(ui::Icon::Crosshair),
-                    [&]()
+                    [&, brought_crosshair = std::make_shared<bool>(false)]()
                     {
                         if (!data_interaction)
                             return;
-                        // Turning it on also shows the crosshair it rides on.
+                        // Turning it on also shows the crosshair it rides on;
+                        // turning it off hides a crosshair this command showed
+                        // (one that was already on stays).
                         if (!data_interaction->crosshair_active())
                         {
                             data_interaction->set_crosshair(true);
                             data_interaction->set_compare_enabled(true);
+                            *brought_crosshair = true;
                             return;
                         }
-                        data_interaction->set_compare_enabled(!data_interaction->compare_enabled());
+                        const bool on = !data_interaction->compare_enabled();
+                        data_interaction->set_compare_enabled(on);
+                        if (!on && *brought_crosshair)
+                            data_interaction->set_crosshair(false);
+                        *brought_crosshair = false;
+                    }});
+
+    // ─── Remove all data tips and the measurement ────────────────────────
+    cmds.push_back({"view.clear_data_tips",
+                    "Remove All Data Tips and Measurements",
+                    "Shift+Escape",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        input_handler.dismiss_tool_results();
+                        if (data_interaction && active_figure)
+                            clear_figure_markers_undoable(*data_interaction,
+                                                          *active_figure,
+                                                          &undo_mgr,
+                                                          [&active_figure]()
+                                                          { return active_figure; });
                     }});
 
     cmds.push_back({"view.compare_toggle_nearest",
@@ -287,9 +405,10 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (!active_figure)
                             return;
-                        undoable_toggle_border_all(&undo_mgr, *active_figure);
-                        undo_mgr.begin_group("Toggle 3D border");
-                        for (auto& ax_base : active_figure->all_axes_mut())
+                        Figure* fig = active_figure;
+                        undo_mgr.begin_group("Toggle border");
+                        undoable_toggle_border_all(&undo_mgr, *fig);
+                        for (auto& ax_base : fig->all_axes_mut())
                         {
                             if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
                             {
@@ -300,56 +419,80 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                 undo_mgr.push(UndoAction{
                                     new_val ? "Show 3D bounding box" : "Hide 3D bounding box",
                                     [ax, old_val]() { ax->show_bounding_box(old_val); },
-                                    [ax, new_val]() { ax->show_bounding_box(new_val); }});
+                                    [ax, new_val]() { ax->show_bounding_box(new_val); },
+                                    fig});
                             }
                         }
                         undo_mgr.end_group();
                     }});
 
     // ─── Toggle Fullscreen ───────────────────────────────────────────────
-    cmds.push_back(
-        {"view.fullscreen",
-         "Toggle Fullscreen Canvas",
-         "F",
-         "View",
-         static_cast<uint16_t>(ui::Icon::Fullscreen),
-         [&]()
-         {
-             if (imgui_ui)
-             {
-                 auto& lm            = imgui_ui->get_layout_manager();
-                 bool  old_inspector = lm.is_inspector_visible();
-                 bool  old_nav       = lm.is_nav_rail_expanded();
-                 bool  all_hidden    = !old_inspector && !old_nav;
-                 bool  new_inspector = all_hidden;
-                 bool  new_nav       = all_hidden;
-                 lm.set_inspector_visible(new_inspector);
-                 lm.set_nav_rail_expanded(new_nav);
-                 undo_mgr.push(UndoAction{
-                     "Toggle fullscreen",
-                     [&imgui_ui, old_inspector, old_nav]()
-                     {
-                         if (imgui_ui)
-                         {
-                             imgui_ui->get_layout_manager().set_inspector_visible(old_inspector);
-                             imgui_ui->get_layout_manager().set_nav_rail_expanded(old_nav);
-                         }
-                     },
-                     [&imgui_ui, new_inspector, new_nav]()
-                     {
-                         if (imgui_ui)
-                         {
-                             imgui_ui->get_layout_manager().set_inspector_visible(new_inspector);
-                             imgui_ui->get_layout_manager().set_nav_rail_expanded(new_nav);
-                         }
-                     }});
-             }
-         }});
+    {
+        auto saved_panels = std::make_shared<std::vector<std::pair<std::string, bool>>>();
+        cmds.push_back({"view.fullscreen",
+                        "Toggle Fullscreen Canvas",
+                        "F",
+                        "View",
+                        static_cast<uint16_t>(ui::Icon::Fullscreen),
+                        [&, saved_panels]()
+                        {
+                            if (auto* shell = ui_ctx.app_shell.get())
+                            {
+                                static constexpr const char* k_panel_ids[] = {"core.inspector",
+                                                                              "core.data",
+                                                                              "core.timeline",
+                                                                              "core.curve_editor",
+                                                                              "core.topics",
+                                                                              "core.logs",
+                                                                              "core.plugins"};
+                                bool                         any_visible   = false;
+                                for (const char* pid : k_panel_ids)
+                                {
+                                    if (shell->panel_visible(pid))
+                                    {
+                                        any_visible = true;
+                                        break;
+                                    }
+                                }
+                                if (any_visible)
+                                {
+                                    saved_panels->clear();
+                                    for (const char* pid : k_panel_ids)
+                                    {
+                                        const bool vis = shell->panel_visible(pid);
+                                        saved_panels->emplace_back(pid, vis);
+                                        if (vis)
+                                            shell->set_panel_visible(pid, false);
+                                    }
+                                }
+                                else if (!saved_panels->empty())
+                                {
+                                    for (const auto& [pid, vis] : *saved_panels)
+                                        shell->set_panel_visible(pid, vis);
+                                    saved_panels->clear();
+                                }
+                                else
+                                {
+                                    shell->set_panel_visible("core.inspector", true);
+                                }
+                                return;
+                            }
+                            if (imgui_ui)
+                            {
+                                auto& lm            = imgui_ui->get_layout_manager();
+                                bool  old_inspector = lm.is_inspector_visible();
+                                bool  old_nav       = lm.is_nav_rail_expanded();
+                                bool  all_hidden    = !old_inspector && !old_nav;
+                                lm.set_inspector_visible(all_hidden);
+                                lm.set_nav_rail_expanded(all_hidden);
+                            }
+                        }});
+    }
 
     // ─── Home ────────────────────────────────────────────────────────────
     cmds.push_back(
         {"view.home",
-         "Home (Restore Original View)",
+         "Original View",
          "Home",
          "View",
          static_cast<uint16_t>(ui::Icon::Home),
@@ -381,7 +524,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                  if (ax_base)
                  {
                      if (auto* ax3d = dynamic_cast<Axes3D*>(ax_base.get()))
+                     {
+                         // Fit the framing, then turn the camera back to
+                         // the view the axes started with.
                          ax3d->auto_fit();
+                         active_vm.restore_home_camera(*ax3d);
+                     }
                  }
              }
              auto after = capture_figure_axes(*active_figure);
@@ -447,7 +595,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // ─── Zoom In ─────────────────────────────────────────────────────────
     cmds.push_back({"view.zoom_in",
                     "Zoom In",
-                    "",
+                    "=",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ZoomIn),
                     [&, zoom_about_data_center, set_view_limits]()
@@ -466,7 +614,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // ─── Zoom Out ────────────────────────────────────────────────────────
     cmds.push_back({"view.zoom_out",
                     "Zoom Out",
-                    "",
+                    "-",
                     "View",
                     0,
                     [&, zoom_about_data_center, set_view_limits]()
@@ -507,6 +655,29 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         if (data_interaction && data_interaction->step_selected_markers(1))
                             return;
                         pan_view(0.1, 0.0);
+                    }});
+
+    // Ctrl+Left / Ctrl+Right: selected data tips jump to the previous / next
+    // peak or trough of their series.
+    cmds.push_back({"view.tip_prev_extremum",
+                    "Data Tip: Previous Peak or Trough",
+                    "Ctrl+Left",
+                    "View",
+                    0,
+                    [&data_interaction]()
+                    {
+                        if (data_interaction)
+                            data_interaction->step_selected_markers(-1, true);
+                    }});
+    cmds.push_back({"view.tip_next_extremum",
+                    "Data Tip: Next Peak or Trough",
+                    "Ctrl+Right",
+                    "View",
+                    0,
+                    [&data_interaction]()
+                    {
+                        if (data_interaction)
+                            data_interaction->step_selected_markers(1, true);
                     }});
 
     cmds.push_back(
@@ -622,128 +793,211 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── Split commands ──────────────────────────────────────────────────
+    // Every command below is one undo step: the whole pane tree (tabs of each
+    // pane, sizes, active pane) is captured before and after, and a figure
+    // the command created for a new pane is closed again by undo.
+    struct DockStep
+    {
+        dock_arrange::Snapshot before;
+        dock_arrange::Snapshot after;
+        std::vector<FigureId>  created;
+    };
+    auto figures_without = [&fig_mgr](const std::vector<FigureId>& drop)
+    {
+        std::vector<FigureId> ids;
+        for (FigureId id : fig_mgr.figure_ids())
+            if (std::find(drop.begin(), drop.end(), id) == drop.end())
+                ids.push_back(id);
+        return ids;
+    };
+    auto dock_step =
+        [&, figures_without](const std::string& description, std::function<void()> action)
+    {
+        auto run = [&fig_mgr, &dock_system, action](DockStep& step)
+        {
+            const std::vector<FigureId> ids_before = fig_mgr.figure_ids();
+            step.before                            = dock_arrange::capture(dock_system);
+            action();
+            step.after = dock_arrange::capture(dock_system);
+            step.created.clear();
+            for (FigureId id : fig_mgr.figure_ids())
+                if (std::find(ids_before.begin(), ids_before.end(), id) == ids_before.end())
+                    step.created.push_back(id);
+        };
+        auto step = std::make_shared<DockStep>();
+        run(*step);
+        if (step->created.empty() && step->before == step->after)
+            return;
+        undo_mgr.push(UndoAction{
+            description,
+            [&fig_mgr, &dock_system, step, figures_without]()
+            {
+                dock_arrange::restore(dock_system, step->before, figures_without(step->created));
+                for (FigureId id : step->created)
+                    fig_mgr.queue_close_keep_window(id);
+                if (fig_mgr.get_figure(dock_system.active_figure_index()))
+                    fig_mgr.queue_switch(dock_system.active_figure_index());
+            },
+            [&fig_mgr, &dock_system, step, run, figures_without]()
+            {
+                if (!step->created.empty())
+                {
+                    // The figure made for the new pane is gone: make it again.
+                    DockStep again;
+                    run(again);
+                    step->after   = again.after;
+                    step->created = again.created;
+                    return;
+                }
+                dock_arrange::restore(dock_system, step->after, figures_without({}));
+                if (fig_mgr.get_figure(dock_system.active_figure_index()))
+                    fig_mgr.queue_switch(dock_system.active_figure_index());
+            }});
+    };
+
+    // Tab moves made with the mouse (tab menu, drop on another pane's tabs)
+    // are undo steps of the same kind.
+    if (imgui_ui)
+        imgui_ui->set_dock_step(dock_step);
+
+    // Split the active pane: its ACTIVE tab moves into the new pane (right /
+    // below) and stays focused; the pane keeps its other tabs.  A pane with
+    // a single tab has nothing to move, so a new figure opens in the new one.
     auto do_split = [&](SplitDirection dir)
     {
+        if (!dock_system.can_split())
+        {
+            ui_ctx.toasts.info(
+                "Cannot split further",
+                "A window holds at most " + std::to_string(SplitViewManager::MAX_PANES) + " panes");
+            return;
+        }
+        SplitPane* pane = nullptr;
         if (dock_system.is_split())
         {
-            SplitPane* active_pane = dock_system.split_view().active_pane();
-            if (!active_pane)
-                return;
-            if (active_pane->figure_count() < 2)
-            {
-                // A single tab has nothing to move: open a new figure there.
-                const FigureId anchor = active_pane->figure_index();
-                if (!dock_system.can_split())
-                    return;
-                dock_system.split_into_new_pane(anchor, fig_mgr.create_figure(), dir);
-                return;
-            }
-
-            size_t active_local = active_pane->active_local_index();
-            size_t move_local   = (active_local + 1) % active_pane->figure_count();
-            size_t move_fig     = active_pane->figure_indices()[move_local];
-
-            active_pane->remove_figure(move_fig);
-
-            size_t     active_fig = active_pane->figure_index();
-            SplitPane* new_pane   = nullptr;
-            if (dir == SplitDirection::Horizontal)
-                new_pane = dock_system.split_figure_right(active_fig, move_fig);
-            else
-                new_pane = dock_system.split_figure_down(active_fig, move_fig);
-
-            (void)new_pane;
+            pane = dock_system.split_view().active_pane();
         }
         else
         {
-            if (fig_mgr.count() < 2)
+            // One pane: it shows every figure of the window (the per-frame
+            // sync may not have listed a figure created this frame yet).
+            pane = dock_system.split_view().root();
+            if (pane)
             {
-                // A single figure has nothing to move: open a new one in the
-                // new pane.
-                const FigureId anchor = fig_mgr.active_index();
-                if (anchor == INVALID_FIGURE_ID || !dock_system.can_split())
-                    return;
-                dock_system.split_into_new_pane(anchor, fig_mgr.create_figure(), dir);
-                return;
+                for (FigureId id : fig_mgr.figure_ids())
+                    if (!pane->has_figure(id))
+                        pane->add_figure(id);
+                const FigureId active = fig_mgr.active_index();
+                for (size_t li = 0; li < pane->figure_indices().size(); ++li)
+                    if (pane->figure_indices()[li] == active)
+                        pane->set_active_local_index(li);
+                dock_system.set_active_figure_index(active);
             }
-
-            FigureId orig_active = fig_mgr.active_index();
-
-            FigureId move_fig = INVALID_FIGURE_ID;
-            for (auto id : fig_mgr.figure_ids())
-            {
-                if (id != orig_active)
-                {
-                    move_fig = id;
-                    break;
-                }
-            }
-            if (move_fig == INVALID_FIGURE_ID)
-                return;
-
-            SplitPane* new_pane = nullptr;
-            if (dir == SplitDirection::Horizontal)
-                new_pane = dock_system.split_figure_right(orig_active, move_fig);
-            else
-                new_pane = dock_system.split_figure_down(orig_active, move_fig);
-
-            if (new_pane)
-            {
-                SplitPane* root       = dock_system.split_view().root();
-                SplitPane* first_pane = root ? root->first() : nullptr;
-                if (first_pane && first_pane->is_leaf())
-                {
-                    if (first_pane->has_figure(move_fig))
-                    {
-                        first_pane->remove_figure(move_fig);
-                    }
-                    for (auto id : fig_mgr.figure_ids())
-                    {
-                        if (id == move_fig)
-                            continue;
-                        if (!first_pane->has_figure(id))
-                        {
-                            first_pane->add_figure(id);
-                        }
-                    }
-                    for (size_t li = 0; li < first_pane->figure_indices().size(); ++li)
-                    {
-                        if (first_pane->figure_indices()[li] == orig_active)
-                        {
-                            first_pane->set_active_local_index(li);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            dock_system.set_active_figure_index(orig_active);
         }
+        if (!pane || !pane->is_leaf() || pane->figure_index() == INVALID_FIGURE_ID)
+            return;
+
+        if (pane->figure_count() < 2)
+        {
+            const FigureId anchor = pane->figure_index();
+            dock_system.split_into_new_pane(anchor, fig_mgr.create_figure(), dir);
+            return;
+        }
+
+        const FigureId moving = pane->figure_index();
+        pane->remove_figure(moving);
+        const FigureId staying  = pane->figure_index();
+        SplitPane*     new_pane = dir == SplitDirection::Horizontal
+                                      ? dock_system.split_figure_right(staying, moving)
+                                      : dock_system.split_figure_down(staying, moving);
+        if (!new_pane)
+        {
+            // Could not split after all: put the tab back.
+            if (SplitPane* back = dock_system.split_view().pane_for_figure(staying))
+                back->add_figure(moving);
+        }
+        dock_system.set_active_figure_index(moving);
+        fig_mgr.queue_switch(moving);
     };
 
-    cmds.push_back({"view.split_right", "Split Right", "Ctrl+\\", "View", 0, [&, do_split]() {
-                        do_split(SplitDirection::Horizontal);
-                    }});
+    cmds.push_back(
+        {"view.split_right", "Split Right", "Ctrl+\\", "View", 0, [&, do_split, dock_step]() {
+             dock_step("Split right", [do_split]() { do_split(SplitDirection::Horizontal); });
+         }});
 
-    cmds.push_back({"view.split_down", "Split Down", "Ctrl+Shift+\\", "View", 0, [&, do_split]() {
-                        do_split(SplitDirection::Vertical);
-                    }});
+    cmds.push_back(
+        {"view.split_down", "Split Down", "Ctrl+Shift+\\", "View", 0, [&, do_split, dock_step]() {
+             dock_step("Split down", [do_split]() { do_split(SplitDirection::Vertical); });
+         }});
 
+    // The pane's tabs move to the neighbouring pane; no figure is closed.
     cmds.push_back({"view.close_split",
-                    "Close Split Pane",
+                    "Close Pane",
+                    "Ctrl+Shift+W",
+                    "View",
+                    0,
+                    [&, dock_step]()
+                    {
+                        if (!dock_system.is_split())
+                            return;
+                        dock_step("Close pane",
+                                  [&]() {
+                                      dock_arrange::close_pane_keep_tabs(
+                                          dock_system,
+                                          dock_system.active_figure_index());
+                                  });
+                    }});
+
+    cmds.push_back({"view.reset_splits",
+                    "Reset All Splits",
                     "",
                     "View",
                     0,
-                    [&]()
+                    [&, dock_step]()
                     {
-                        if (dock_system.is_split())
-                        {
-                            dock_system.close_split(dock_system.active_figure_index());
-                        }
+                        if (!dock_system.is_split())
+                            return;
+                        dock_step("Reset all splits", [&]() { dock_system.reset_splits(); });
                     }});
 
-    cmds.push_back({"view.reset_splits", "Reset All Splits", "", "View", 0, [&]() {
-                        dock_system.reset_splits();
+    // ─── Arrange: one equally sized pane per open figure ─────────────────
+    auto arrange = [&, dock_step](dock_arrange::Mode mode, const char* description)
+    {
+        if (fig_mgr.count() < 2)
+        {
+            ui_ctx.toasts.info("Nothing to arrange", "Arranging needs two or more figures");
+            return;
+        }
+        dock_step(description,
+                  [&, mode]() {
+                      dock_arrange::arrange(dock_system,
+                                            fig_mgr.figure_ids(),
+                                            mode,
+                                            fig_mgr.active_index());
+                  });
+    };
+    cmds.push_back(
+        {"view.arrange_side_by_side", "Arrange Figures Side by Side", "", "View", 0, [arrange]() {
+             arrange(dock_arrange::Mode::SideBySide, "Arrange side by side");
+         }});
+    cmds.push_back({"view.arrange_stacked", "Arrange Figures Stacked", "", "View", 0, [arrange]() {
+                        arrange(dock_arrange::Mode::Stacked, "Arrange stacked");
+                    }});
+    cmds.push_back({"view.arrange_grid", "Arrange Figures in a Grid", "", "View", 0, [arrange]() {
+                        arrange(dock_arrange::Mode::Grid, "Arrange in a grid");
+                    }});
+
+    cmds.push_back({"view.equalize_splits",
+                    "Equalize Pane Sizes",
+                    "Ctrl+Alt+=",
+                    "View",
+                    0,
+                    [&, dock_step]()
+                    {
+                        if (!dock_system.is_split())
+                            return;
+                        dock_step("Equalize pane sizes",
+                                  [&]() { dock_arrange::equalize(dock_system); });
                     }});
 #else
     (void)ctx;

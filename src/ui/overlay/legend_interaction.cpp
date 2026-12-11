@@ -1,6 +1,8 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "legend_interaction.hpp"
+    #include "visibility_refit.hpp"
+    #include "ui/commands/series_ops.hpp"
 
     #include <algorithm>
     #include <cfloat>
@@ -278,6 +280,28 @@ LegendInteraction::LegendOffset& LegendInteraction::get_offset(uintptr_t figure_
     return legend_offsets_[make_offset_key(figure_id, axes_index)];
 }
 
+bool LegendInteraction::drag_offset(uintptr_t figure_id,
+                                    size_t    axes_index,
+                                    float&    dx,
+                                    float&    dy) const
+{
+    dx      = 0.0f;
+    dy      = 0.0f;
+    auto it = legend_offsets_.find(make_offset_key(figure_id, axes_index));
+    if (it == legend_offsets_.end() || (it->second.dx == 0.0f && it->second.dy == 0.0f))
+        return false;
+    dx = it->second.dx;
+    dy = it->second.dy;
+    return true;
+}
+
+void LegendInteraction::set_drag_offset(uintptr_t figure_id, size_t axes_index, float dx, float dy)
+{
+    auto& offset = get_offset(figure_id, axes_index);
+    offset.dx    = dx;
+    offset.dy    = dy;
+}
+
 size_t LegendInteraction::window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh)
 {
     const OffsetKey key = make_offset_key(figure_id, axes_index);
@@ -320,6 +344,7 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
             free_window_slots_.push_back(it->second.slot);
             legend_offsets_.erase(key);
             best_corner_.erase(key);
+            best_corner_moved_at_.erase(key);
             overflow_cells_.erase(key);
             scroll_offsets_.erase(key);
             it = window_slots_.erase(it);
@@ -553,10 +578,25 @@ bool LegendInteraction::draw(AxesBase&           axes,
     // Resolve LegendPosition::Best to the corner with the least data overlap.
     auto                 it   = best_corner_.find(key);
     const LegendPosition prev = (it != best_corner_.end()) ? it->second : LegendPosition::None;
-    const LegendPosition position =
+    LegendPosition       position =
         legend_layout::resolve_position(axes, viewport, legend_w, legend_h, requested, prev);
     if (requested == LegendPosition::Best)
+    {
+        // The corner stays put while the view follows live data or a mouse
+        // button is held, and otherwise moves at most once every few seconds.
+        const auto* axes2d = dynamic_cast<const Axes*>(&axes);
+        const bool  following =
+            axes2d && axes2d->has_presented_buffer() && axes2d->is_presented_buffer_following();
+        const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
+                                || ImGui::IsMouseDown(ImGuiMouseButton_Right)
+                                || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+        position          = legend_layout::hold_best_corner(prev,
+                                                   position,
+                                                   following || mouse_held,
+                                                   ImGui::GetTime(),
+                                                   best_corner_moved_at_[key]);
         best_corner_[key] = position;
+    }
 
     auto&      offset = get_offset(figure_id, axes_index);
     const Rect box =
@@ -808,7 +848,9 @@ void LegendInteraction::toggle_series(Series& s)
     auto& state          = get_state(&s);
     state.user_visible   = !state.user_visible;
     state.target_opacity = state.user_visible ? 1.0f : HIDDEN_OPACITY;
-    s.visible(state.user_visible);   // apply visibility to the actual series
+    // Apply to the series; a view that was auto-fitted re-fits to what is
+    // still visible (a zoomed or panned view stays).
+    ui::change_visibility_refit(drawing_axes_, [&]() { s.visible(state.user_visible); });
 }
 
 bool LegendInteraction::draw_entry_row(Series&         s,
@@ -894,6 +936,18 @@ bool LegendInteraction::draw_entry_row(Series&         s,
             clicked = true;
         }
 
+        // Drag the entry onto another plot (or pane) to move the series
+        // there; the canvas accepts it (ImGuiIntegration::draw_series_drop_target).
+        if (drawing_axes_ && series_ops::can_snapshot(s)
+            && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+        {
+            const series_ops::SeriesDragPayload payload{&s, drawing_axes_};
+            ImGui::SetDragDropPayload(series_ops::SERIES_DRAG_TYPE, &payload, sizeof(payload));
+            ImGui::TextUnformatted(full.empty() ? "Series" : full.c_str());
+            ImGui::TextDisabled("Drop on a plot to move it there (Ctrl: copy)");
+            ImGui::EndDragDropSource();
+        }
+
         // Hover highlight
         const bool hovered = ImGui::IsItemHovered();
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && drawing_axes_)
@@ -904,7 +958,7 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 toggle_series(s);
             last_toggled_   = nullptr;
             suppress_click_ = &s;
-            solo_.toggle(*drawing_axes_, s);
+            ui::change_visibility_refit(drawing_axes_, [&]() { solo_.toggle(*drawing_axes_, s); });
             clicked = true;
         }
         if (hovered)

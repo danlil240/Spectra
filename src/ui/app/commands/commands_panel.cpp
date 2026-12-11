@@ -48,7 +48,7 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
 
     cmds.push_back({"panel.toggle_curve_editor",
                     "Toggle Curve Editor",
-                    "",
+                    "Shift+T",
                     "Panel",
                     0,
                     [&, toggle_shell_panel]()
@@ -174,18 +174,26 @@ std::vector<CommandDescriptor> make_panel_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Edit),
                     [&]()
                     {
-                        if (imgui_ui)
+                        if (!imgui_ui)
+                            return;
+                        auto*      shell = app_shell.get();
+                        const bool inspector_open =
+                            shell ? shell->panel_visible("core.inspector")
+                                  : imgui_ui->get_layout_manager().is_inspector_visible();
+                        if (inspector_open && imgui_ui->is_inspector_section_data_editor())
                         {
-                            auto& lm  = imgui_ui->get_layout_manager();
-                            bool  vis = lm.is_inspector_visible();
-                            if (vis)
-                            {
-                                lm.set_inspector_visible(false);
-                            }
+                            if (shell)
+                                shell->set_panel_visible("core.inspector", false);
                             else
-                            {
-                                lm.set_inspector_visible(true);
-                            }
+                                imgui_ui->get_layout_manager().set_inspector_visible(false);
+                        }
+                        else
+                        {
+                            imgui_ui->set_inspector_section_data_editor();
+                            if (shell)
+                                shell->set_panel_visible("core.inspector", true);
+                            else
+                                imgui_ui->get_layout_manager().set_inspector_visible(true);
                         }
                     }});
 #else

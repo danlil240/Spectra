@@ -102,10 +102,10 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     // One Esc undoes one level, innermost first:
     //   1. the gesture in progress (box zoom / ROI / select drag, measurement
     //      being placed, annotation drag or pending annotation);
-    //   2. the command palette, or an ImGui popup / menu (ImGui closes those
-    //      itself on the same key);
+    //   2. the command palette, the shortcut sheet, or an ImGui popup / menu;
     //   3. finished tool results left on screen (measurement, ROI selection);
-    //   4. the series selection.
+    //   4. the series selection;
+    //   5. the active tool, back to Pan.
     cmds.push_back({"app.cancel",
                     "Cancel / Close",
                     "Escape",
@@ -120,6 +120,11 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                         if (cmd_palette.is_open())
                         {
                             cmd_palette.close();
+                            return;
+                        }
+                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_shortcut_sheet_open())
+                        {
+                            ui_ctx.imgui_ui->set_shortcut_sheet_open(false);
                             return;
                         }
                         if (ImGui::GetCurrentContext())
@@ -143,9 +148,20 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                         if (ui_ctx.input_handler.dismiss_tool_results())
                             return;
     #endif
-                        //   4. the series selection.
-                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized())
+                        if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized()
+                            && ui_ctx.imgui_ui->selection_context().type != ui::SelectionType::None)
+                        {
                             ui_ctx.imgui_ui->deselect_series();
+                            return;
+                        }
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+                        if (ui_ctx.input_handler.tool_mode() != ToolMode::Pan)
+                        {
+                            ui_ctx.input_handler.set_tool_mode(ToolMode::Pan);
+                            if (ui_ctx.imgui_ui)
+                                ui_ctx.imgui_ui->set_interaction_mode(ToolMode::Pan);
+                        }
+    #endif
                     }});
 
     // File > Exit. Closes every window this process owns through the same
@@ -320,11 +336,25 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
          }});
     #endif   // SPECTRA_USE_ROS2
 
+    // ─── Help: the in-app shortcut sheet (F1, and ? bound in the shortcut
+    // manager), which links to the online documentation ──────────────────
+    cmds.push_back({"help.shortcuts",
+                    "Keyboard Shortcuts and Mouse Gestures",
+                    "F1",
+                    "App",
+                    static_cast<uint16_t>(ui::Icon::Help),
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->set_shortcut_sheet_open(
+                                !ui_ctx.imgui_ui->is_shortcut_sheet_open());
+                    }});
+
     // ─── Help: open documentation in the system browser ─────────────────
     cmds.push_back(
         {"help.show",
-         "Help / Documentation",
-         "F1",
+         "Online Documentation",
+         "",
          "App",
          static_cast<uint16_t>(ui::Icon::Help),
          []()

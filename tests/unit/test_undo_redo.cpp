@@ -292,6 +292,32 @@ TEST(UndoManager, GroupDescription)
     EXPECT_EQ(mgr.undo_description(), "Batch Edit");
 }
 
+TEST(UndoManager, NestedGroupsPreserveOuterActions)
+{
+    UndoManager mgr;
+    int         a = 0, b = 0, c = 0;
+    mgr.begin_group("Outer");
+    mgr.push({"A", [&]() { a = 1; }, [&]() { a = 2; }});
+    mgr.begin_group("Inner");
+    mgr.push({"B", [&]() { b = 1; }, [&]() { b = 2; }});
+    mgr.end_group();
+    EXPECT_TRUE(mgr.in_group());
+    mgr.push({"C", [&]() { c = 1; }, [&]() { c = 2; }});
+    mgr.end_group();
+
+    EXPECT_FALSE(mgr.in_group());
+    EXPECT_EQ(mgr.undo_count(), 1u);
+    EXPECT_EQ(mgr.undo_description(), "Outer");
+    EXPECT_TRUE(mgr.undo());
+    EXPECT_EQ(a, 1);
+    EXPECT_EQ(b, 1);
+    EXPECT_EQ(c, 1);
+    EXPECT_TRUE(mgr.redo());
+    EXPECT_EQ(a, 2);
+    EXPECT_EQ(b, 2);
+    EXPECT_EQ(c, 2);
+}
+
 // ─── Null function safety ────────────────────────────────────────────────────
 
 TEST(UndoManager, NullUndoFnSafe)

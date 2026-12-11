@@ -740,6 +740,21 @@ void Renderer::build_colorbar(AxesBase& axes)
                                      TextAlign::Left,
                                      TextVAlign::Middle);
     }
+    if (!axes.colorbar_label().empty() && text_renderer_.is_initialized())
+    {
+        float cx = 0.0f;
+        float cy = 0.0f;
+        colorbar_layout::label_center(bar, cx, cy);
+        constexpr float neg_90_deg = -1.5707963f;   // reads upwards, like a y label
+        text_renderer_.draw_text_rotated(axes.colorbar_label(),
+                                         cx,
+                                         cy,
+                                         neg_90_deg,
+                                         FontSize::Label,
+                                         pack_rgba(theme_color(tc.text_primary, theme_mgr_)),
+                                         TextAlign::Center,
+                                         TextVAlign::Middle);
+    }
     SeriesPushConstants pc{};
     set_color(pc, theme_color(tc.axis_line, theme_mgr_));
     pc.line_width = 1.0f;

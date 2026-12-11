@@ -5,7 +5,8 @@ while waiting, preventing the backend from stalling on a blocked client.
 
 Two animation modes:
   1. Python-driven: Python controls the loop with FramePacer
-  2. Backend-driven: Backend sends ANIM_TICK at fixed rate, Python responds
+  2. Callback-driven: BackendAnimator calls on_tick at a fixed rate while
+     Session.show() blocks (the frames are timed by this client)
 """
 
 import time
@@ -33,11 +34,13 @@ def ipc_sleep(session: "Session", duration: float) -> None:
 
     deadline = time.monotonic() + duration
     while True:
+        if session._animators:
+            session._tick_animators()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
 
-        timeout = min(remaining, 0.05)  # poll at 20 Hz
+        timeout = min(remaining, 0.05, session._animator_wait(0.05))  # poll at 20 Hz
         try:
             ready, _, _ = select.select([session._transport.fileno()], [], [], timeout)
         except (ValueError, OSError):
@@ -85,13 +88,27 @@ class FramePacer:
     def fps(self, value: float) -> None:
         self._interval = 1.0 / max(value, 1.0)
 
-    def pace(self, session: "Session") -> float:
-        """Wait until the next frame time, draining events. Returns dt since last call."""
+    def pace(self, session: Optional["Session"] = None) -> float:
+        """Wait until the next frame time, draining events. Returns dt since last call.
+
+        ``session`` defaults to the session of the easy API (``sp.plot`` ...,
+        ``spectra.pyplot``); pass it when you created a :class:`Session` yourself.
+        Without any session this is a plain sleep.
+        """
+        if session is None:
+            from . import _easy
+
+            session = _easy._state._session
+        if session is not None and session._animators:
+            session._tick_animators()
         now = time.monotonic()
         elapsed = now - self._last_time
         remaining = self._interval - elapsed
         if remaining > 0:
-            ipc_sleep(session, remaining)
+            if session is None:
+                time.sleep(remaining)
+            else:
+                ipc_sleep(session, remaining)
         now = time.monotonic()
         dt = now - self._last_time
         self._last_time = now
@@ -99,9 +116,15 @@ class FramePacer:
 
 
 class BackendAnimator:
-    """Backend-driven animation: the backend controls the clock and sends
-    ANIM_TICK events at a fixed rate. Python registers a callback that
-    receives (t, dt, frame_num) and updates data accordingly.
+    """Fixed-rate animation: ``on_tick(t, dt, frame_num)`` is called ``fps``
+    times per second while :meth:`Session.show` (or ``sp.show()``,
+    :func:`ipc_sleep`, :meth:`FramePacer.pace`) is running, and the window
+    redraws continuously at that rate.
+
+    The frames are timed by this client (like the Rust crate's
+    ``Figure::animate``): the callback runs on the thread that waits in
+    ``show()``, so it may call ``set_data`` etc. directly.  ``duration`` (in
+    seconds, 0 = endless) stops the animation by itself.
 
     Usage::
 
@@ -109,16 +132,19 @@ class BackendAnimator:
             y = [math.sin(x_i + t) for x_i in x]
             series.set_data(x, y)
 
-        animator = BackendAnimator(session, figure, fps=60)
+        animator = BackendAnimator(session, fig.id, fps=60)
         animator.on_tick = on_tick
         animator.start()
-        session.show()  # blocks until windows closed
+        fig.show()
+        session.show()  # blocks until windows closed; ticks run here
         animator.stop()
+
+    For most scripts :func:`spectra.live` is simpler.
     """
 
     __slots__ = (
         "_session", "_figure_id", "_fps", "_duration",
-        "_running", "_on_tick",
+        "_running", "_on_tick", "_start", "_last", "_frame",
     )
 
     def __init__(
@@ -128,12 +154,19 @@ class BackendAnimator:
         fps: float = 60.0,
         duration: float = 0.0,
     ) -> None:
+        if not isinstance(figure_id, int):
+            figure_id = getattr(figure_id, "id", figure_id)  # a Figure is fine too
+        if not fps > 0:
+            raise ValueError("fps must be > 0")
         self._session = session
         self._figure_id = figure_id
-        self._fps = fps
-        self._duration = duration
+        self._fps = float(fps)
+        self._duration = float(duration)
         self._running = False
         self._on_tick: Optional[Callable[[float, float, int], None]] = None
+        self._start = 0.0
+        self._last = 0.0
+        self._frame = 0
 
     @property
     def on_tick(self) -> Optional[Callable[[float, float, int], None]]:
@@ -148,7 +181,7 @@ class BackendAnimator:
         return self._running
 
     def start(self) -> None:
-        """Request the backend to start sending ANIM_TICK events."""
+        """Start the animation: the window redraws at ``fps`` and ticks begin."""
         from . import _protocol as P
         from . import _codec as codec
 
@@ -159,22 +192,45 @@ class BackendAnimator:
         )
         self._session._request(P.REQ_ANIM_START, payload)
         self._running = True
+        self._start = self._last = time.monotonic()
+        self._frame = 0
         # Register this animator with the session for tick dispatch
         self._session._register_animator(self)
 
     def stop(self) -> None:
-        """Request the backend to stop sending ANIM_TICK events."""
+        """Stop the animation and the window's continuous redraw."""
         from . import _protocol as P
         from . import _codec as codec
 
         if not self._running:
             return
-        payload = codec.encode_req_anim_stop(self._figure_id)
-        self._session._request(P.REQ_ANIM_STOP, payload)
         self._running = False
         self._session._unregister_animator(self)
+        payload = codec.encode_req_anim_stop(self._figure_id)
+        try:
+            self._session._request(P.REQ_ANIM_STOP, payload)
+        except Exception:
+            pass  # figure or connection already gone
+
+    def _seconds_until_due(self, now: float) -> float:
+        return self._start + self._frame / self._fps - now
+
+    def _tick_if_due(self, now: float) -> None:
+        """Run one frame when its time has come (frames missed while the
+        callback was slow are skipped, not replayed)."""
+        if not self._running or self._seconds_until_due(now) > 0:
+            return
+        t = now - self._start
+        if self._duration > 0 and t >= self._duration:
+            self.stop()
+            return
+        dt = now - self._last if self._frame else 1.0 / self._fps
+        frame = self._frame
+        self._last = now
+        self._frame = max(self._frame + 1, int(t * self._fps) + 1)
+        self.handle_tick(t, dt, frame)
 
     def handle_tick(self, t: float, dt: float, frame_num: int) -> None:
-        """Called by Session when an ANIM_TICK is received for this figure."""
+        """Call the ``on_tick`` callback for one frame."""
         if self._on_tick is not None:
             self._on_tick(t, dt, frame_num)

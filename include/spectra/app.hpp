@@ -105,6 +105,13 @@ class App
     /// and returns immediately without rendering or exporting anything.
     bool ok() const { return initialized_; }
 
+    /// @brief True when run() could not open a window (no display).
+    ///
+    /// run() then logs the reason, writes the pending file exports offscreen
+    /// and returns without showing anything.  Use AppConfig::headless for
+    /// programs that are meant to run without a display.
+    bool window_failed() const { return window_failed_; }
+
     /// @brief Create a new figure shown in its own window.
     Figure& figure(const FigureConfig& config = {});
     /// @brief Create a new figure shown as a tab next to @p sibling.
@@ -118,6 +125,16 @@ class App
     void set_default_style(std::optional<StyleSheet> style) { default_style_ = std::move(style); }
     /// @brief Style applied to new figures, or nullopt for the built-in look.
     const std::optional<StyleSheet>& default_style() const { return default_style_; }
+
+    /// @brief Write the pending Figure::save_png() / save_svg() / save_pdf()
+    /// requests of every figure now, without waiting for run().
+    ///
+    /// A windowed app renders each figure alone, offscreen (no window is needed
+    /// and no window chrome ends up in the image).  Does nothing for a headless
+    /// app, which writes its exports in run().  A request that cannot be served
+    /// yet (no render device) stays queued for run().  Returns the number of
+    /// files written.
+    size_t flush_exports();
 
     /// @brief Run the application until all windows close (blocking).
     ///
@@ -191,8 +208,12 @@ class App
     /// that should share one OS window.
     std::vector<std::vector<FigureId>> compute_window_groups() const;
 
+    /// run() could not open a window: write the pending file exports offscreen.
+    void write_pending_exports_offscreen();
+
     AppConfig                         config_;
-    bool                              initialized_ = false;
+    bool                              initialized_   = false;
+    bool                              window_failed_ = false;
     FigureRegistry                    registry_;
     std::unique_ptr<ui::ThemeManager> theme_mgr_;
     std::unique_ptr<Backend>          backend_;

@@ -14,7 +14,12 @@ Inline mode is used automatically inside a Jupyter kernel (IPython's
 
 Switch with :func:`use_window` (native windows, interactive), back with
 :func:`use_inline`, or set ``SPECTRA_DISPLAY=window`` / ``inline`` before the
-first plot.  The interactive notebook canvas stays available through
+first plot.
+
+Outside Jupyter, inline mode is the headless mode (what ``Agg`` is to
+matplotlib): ``SPECTRA_DISPLAY=inline python script.py`` (``headless`` is an
+alias) never opens a window, ``show()`` returns at once and ``savefig()``
+renders offscreen.  Use it on servers and in CI.  The interactive notebook canvas stays available through
 ``spectra.notebook`` / ``EmbedSurface.widget()``.
 """
 
@@ -75,7 +80,7 @@ def in_jupyter_kernel() -> bool:
 
 def _env_mode() -> Optional[str]:
     raw = os.environ.get("SPECTRA_DISPLAY", "").strip().lower()
-    if raw in ("inline", "png"):
+    if raw in ("inline", "png", "headless", "agg", "off", "none"):
         return "inline"
     if raw in ("window", "windows", "native"):
         return "window"
@@ -195,6 +200,11 @@ def flush() -> None:
                 display(fig)
         except Exception as exc:
             log.warning("inline display failed: %s", exc)
+    if shell is None:
+        # Headless script (SPECTRA_DISPLAY=inline outside Jupyter): show() is a
+        # no-op like matplotlib's Agg backend, and the figure stays current so
+        # a later savefig() still finds it.
+        return
     from . import _easy
 
     _easy._detach_current_figure()

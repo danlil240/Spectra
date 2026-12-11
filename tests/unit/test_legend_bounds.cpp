@@ -96,6 +96,28 @@ TEST(LegendBounds, PlaceKeepsOversizedBoxInside)
     EXPECT_TRUE(legend_layout::fits(vp, 150.0f, 40.0f));
 }
 
+TEST(LegendBounds, BestCornerIsHeldWhileFrozenAndMovesAtMostEveryFewSeconds)
+{
+    using LP          = LegendPosition;
+    double last_moved = 0.0;
+    // First choice is taken as is.
+    EXPECT_EQ(legend_layout::hold_best_corner(LP::None, LP::TopRight, true, 10.0, last_moved),
+              LP::TopRight);
+    EXPECT_DOUBLE_EQ(last_moved, 10.0);
+    // Frozen (live follow / mouse held): never moves, however long ago.
+    EXPECT_EQ(legend_layout::hold_best_corner(LP::TopRight, LP::TopLeft, true, 100.0, last_moved),
+              LP::TopRight);
+    // Not frozen but moved recently: stays.
+    EXPECT_EQ(legend_layout::hold_best_corner(LP::TopRight, LP::TopLeft, false, 12.0, last_moved),
+              LP::TopRight);
+    // After the interval it may move once, then waits again.
+    EXPECT_EQ(legend_layout::hold_best_corner(LP::TopRight, LP::TopLeft, false, 16.0, last_moved),
+              LP::TopLeft);
+    EXPECT_DOUBLE_EQ(last_moved, 16.0);
+    EXPECT_EQ(legend_layout::hold_best_corner(LP::TopLeft, LP::BottomLeft, false, 18.0, last_moved),
+              LP::TopLeft);
+}
+
 TEST(LegendBounds, TinyCellDoesNotFitOneRow)
 {
     // A 60 x 30 subplot: compute_grid keeps one row, but it does not fit.

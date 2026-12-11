@@ -27,8 +27,8 @@ Usage::
     sp.figure()
     sp.plot(x, y3)
 
-    # Live streaming
-    sp.live(lambda t, dt: sp.append(math.sin(t)), fps=30)
+    # Live streaming: the returned value is appended at time t
+    sp.live(lambda t: math.sin(t), fps=30)
 
     # 3D
     sp.plot3(x, y, z)
@@ -40,6 +40,15 @@ Usage::
 
 Everything runs in the background. Windows appear instantly.
 No Session(), no figure(), no subplot(), no show() needed.
+
+When windows open
+-----------------
+* Easy API (``sp.plot`` ...): the window opens on the first plot call.
+* ``spectra.pyplot``: like matplotlib, on ``show()`` / ``draw()`` / ``pause()``,
+  or on every plot call after ``ion()``.  A savefig-only script opens none.
+* Jupyter, or ``SPECTRA_DISPLAY=inline`` (headless): never; figures are
+  rendered offscreen (inline images, ``savefig``).
+* C++ and Rust: on ``show()``.
 """
 
 from __future__ import annotations
@@ -346,10 +355,18 @@ class _EasyState:
         self._current_axes_key = (1, 1, 1)  # (rows, cols, index)
         self._figures: List = []
         self._pending_show: set = set()  # figure ids needing show()
+        # Figures whose window opens only on show()/draw()/pause()/live()
+        # (spectra.pyplot outside interactive mode), never on a plot call.
+        self._deferred: set = set()
+        self._defer_new = 0  # > 0 while a pyplot call runs: new figures are deferred
+        self._warned_no_display = False
         self._live_threads: List[threading.Thread] = []
         self._live_stop_events: List[threading.Event] = []
         self._shutting_down = False
         self._axes_bounds: dict = {}  # id(axes) -> [xmin, xmax, ymin, ymax]
+        # (figure_id, axes_index, "x" | "y") whose limits the user set with
+        # xlim() / ylim(): plot calls no longer refit that axis (like matplotlib).
+        self._manual_limits: set = set()
         # (fig, axes) -> [sx_lo, sx_hi, sy_lo, sy_hi]: sticky edges (bar baselines)
         self._axes_sticky: dict = {}
         self._errorbar_counts: dict = {}  # (figure_id, axes_index) -> errorbar calls
@@ -382,25 +399,55 @@ class _EasyState:
             self._current_axes_key = (1, 1, 1)
             self._figures.append(self._current_fig)
             self._pending_show.add(id(self._current_fig))
+            if self._defer_new > 0:
+                self._deferred.add(id(self._current_fig))
         return self._current_fig
 
     def _show_if_pending(self):
-        """Show the current figure if it hasn't been shown yet."""
+        """Open the current figure's window if it has none yet.
+
+        Called by every easy-API plot call (windows open on the first plot).
+        Figures made through ``spectra.pyplot`` outside interactive mode are
+        deferred: they wait for ``show()`` / ``draw()`` / ``pause()``.
+        """
         fig = self._current_fig
         if fig is None:
             return
+        self._show_figure(fig, explicit=False)
+
+    def _show_figure(self, fig, explicit: bool) -> None:
+        """Open ``fig``'s window; ``explicit`` is a show()/draw()/pause()/live() call."""
         from . import _inline
 
         if _inline.is_inline():
-            # Jupyter inline mode: no window; the figure is rendered as a PNG
-            # under the cell (post_run_cell hook) or by show().
+            # Inline / headless mode: no window; the figure is rendered as a
+            # PNG under the cell (post_run_cell hook), by show() or by savefig().
             _inline.track(fig)
             return
-        if id(fig) in self._pending_show:
-            self._flush_pending_knobs()
-            self._pending_show.discard(id(fig))
-            fig.show()
-            _ensure_interactive_loop()
+        if id(fig) not in self._pending_show:
+            return
+        if not explicit and id(fig) in self._deferred:
+            return
+        problem = _display_problem()
+        if problem:
+            if explicit:
+                raise RuntimeError(problem)
+            if not self._warned_no_display:
+                self._warned_no_display = True
+                import warnings
+
+                warnings.warn(problem, RuntimeWarning, stacklevel=4)
+            return
+        self._flush_pending_knobs()
+        self._pending_show.discard(id(fig))
+        self._deferred.discard(id(fig))
+        fig.show()
+        _ensure_interactive_loop()
+
+    def _show_all_pending(self) -> None:
+        """Open the window of every figure that has none yet (show(), draw(), pause())."""
+        for fig in list(self._figures):
+            self._show_figure(fig, explicit=True)
 
     def _ensure_axes(self):
         """Lazily create axes on the current figure."""
@@ -470,6 +517,9 @@ class _EasyState:
         self._current_axes = None
         self._current_axes3d = None
         self._figures.clear()
+        self._pending_show.clear()
+        self._deferred.clear()
+        self._manual_limits.clear()
         self._axes_bounds.clear()
         self._axes_sticky.clear()
         self._errorbar_counts.clear()
@@ -483,7 +533,46 @@ class _EasyState:
 
 
 _state = _EasyState()
+
+
+class _target_axes:
+    """Run easy-API plot functions on *ax* (an axes of any session): the
+    current figure / axes are untouched and no window is opened.  Used by the
+    plot methods of :class:`spectra.Axes` (``ax.plot``, ``ax.errorbar``, ...)."""
+
+    def __init__(self, ax) -> None:
+        self._ax = ax
+        self._saved = None
+
+    def __enter__(self):
+        self._saved = (_state._current_fig, _state._current_axes)
+        _state._current_fig = None      # _show_if_pending() then does nothing
+        _state._current_axes = self._ax
+        return self._ax
+
+    def __exit__(self, *exc) -> None:
+        _state._current_fig, _state._current_axes = self._saved
 atexit.register(_state.shutdown)
+
+
+def _display_problem() -> str:
+    """Why no window can open on this machine ("" when one can).
+
+    Linux and the BSDs need an X11 or Wayland display; without one the window
+    process cannot start, so say so instead of silently showing nothing.
+    """
+    import os
+    import sys
+
+    if sys.platform.startswith(("win", "cygwin", "darwin")):
+        return ""
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return ""
+    return (
+        "spectra: cannot open a window: no display found (DISPLAY and WAYLAND_DISPLAY "
+        "are not set). Set DISPLAY, or run headless with SPECTRA_DISPLAY=inline "
+        "(or sp.use_inline()) and write files with savefig()."
+    )
 
 
 def _detach_current_figure() -> None:
@@ -514,6 +603,8 @@ def figure(title: str = "", width: int = DEFAULT_WINDOW_WIDTH, height: int = DEF
     _state._current_axes_key = (1, 1, 1)
     _state._figures.append(fig)
     _state._pending_show.add(id(fig))
+    if _state._defer_new > 0:
+        _state._deferred.add(id(fig))
     return fig
 
 
@@ -688,6 +779,14 @@ def plot(
     Returns the Series object for further customization.
     """
     from ._style import resolve_style
+
+    if "kind" in kwargs and len(args) == 1 and hasattr(args[0], "index"):
+        # pandas calls spectra.plot(data, kind=...) when the plotting backend
+        # is named "spectra" and the package entry point is not installed.
+        from ._pandas_backend import plot as _pandas_plot
+
+        extra = {k: v for k, v in (("color", color), ("label", label)) if v}
+        return _pandas_plot(args[0], **extra, **kwargs)
 
     args, fmt = _split_fmt(args)
     if linestyle is None and "ls" in kwargs:
@@ -1883,13 +1982,16 @@ def _apply_fit(ax) -> None:
     sy = _shared_sticky(y_targets, 2)
     xr = _stick(xr, xb[0], xb[1], sx[0], sx[1], xscale)
     yr = _stick(yr, yb[0], yb[1], sy[0], sy[1], yscale)
+    manual = _state._manual_limits
     try:
         if xr is not None:
             for t in x_targets:
-                t.set_xlim(*xr)
+                if (t._figure_id, t._index, "x") not in manual:
+                    t.set_xlim(*xr)
         if yr is not None:
             for t in y_targets:
-                t.set_ylim(*yr)
+                if (t._figure_id, t._index, "y") not in manual:
+                    t.set_ylim(*yr)
     except Exception:
         pass
 
@@ -2273,10 +2375,14 @@ def _grid_shape(values: Any):
     return _grid(values, allow_rgb=True)
 
 
-def colorbar(visible: bool = True):
+def colorbar(visible: bool = True, label: Optional[str] = None):
     """Show (or hide) a colorbar for the current axes' colormapped series,
-    e.g. after ``scatter(x, y, c=z)`` or ``surf(..., cmap=...)``."""
-    _current_axes_any().colorbar(visible)
+    e.g. after ``scatter(x, y, c=z)`` or ``surf(..., cmap=...)``.
+    ``label`` is the text along the bar: ``sp.colorbar(label="Temperature (K)")``."""
+    if label is None:
+        _current_axes_any().colorbar(visible)
+    else:
+        _current_axes_any().colorbar(visible, label=str(label))
 
 
 def title(text: str):
@@ -2295,13 +2401,35 @@ def ylabel(text: str):
 
 
 def xlim(xmin: float, xmax: float):
-    """Set x-axis limits."""
-    _current_axes_any().set_xlim(xmin, xmax)
+    """Set x-axis limits.  They stay until :func:`clear` (later plot calls on
+    this axes no longer refit the x axis to the data)."""
+    ax = _current_axes_any()
+    ax.set_xlim(xmin, xmax)
+    _mark_manual_limits(ax, "x")
 
 
 def ylim(ymin: float, ymax: float):
-    """Set y-axis limits."""
-    _current_axes_any().set_ylim(ymin, ymax)
+    """Set y-axis limits.  They stay until :func:`clear` (later plot calls on
+    this axes no longer refit the y axis to the data)."""
+    ax = _current_axes_any()
+    ax.set_ylim(ymin, ymax)
+    _mark_manual_limits(ax, "y")
+
+
+def _mark_manual_limits(ax, axis: str) -> None:
+    host = getattr(ax, "_twin_host", None)
+    if axis == "x" and host is not None:
+        ax = host   # a twin's x axis is its host's
+    key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
+    _state._manual_limits.add(key + (axis,))
+
+
+def _auto_limits(ax, axis: str = "both") -> None:
+    """Let plot calls fit the limits of ``ax`` to the data again."""
+    key = (getattr(ax, "_figure_id", 0), getattr(ax, "_index", 0))
+    for a in ("x", "y"):
+        if axis in (a, "both"):
+            _state._manual_limits.discard(key + (a,))
 
 
 def grid(visible: bool = True):
@@ -2355,12 +2483,14 @@ def loglog(*args, **kwargs):
 
 
 def savefig(path, width: int = 0, height: int = 0, format: Optional[str] = None,
-            theme: str = "", dpi=None):
+            theme: Optional[str] = None, dpi=None):
     """Save the current figure to a PNG, SVG or PDF file; returns the absolute path.
 
     The backend renders it offscreen (works before or without a window).
     ``width`` / ``height`` set the PNG size in pixels (0 = figure size); the
-    format follows the extension unless ``format`` is given.
+    format follows the extension unless ``format`` is given.  Files use the
+    light theme unless ``theme`` is given ("dark", ...; "" = the theme saved
+    in the Spectra settings) or a plot style was applied to the figure.
 
     Usage::
 
@@ -2443,30 +2573,35 @@ def live(
     callback: Callable,
     fps: float = 30.0,
     duration: float = 0.0,
-    title: str = "Live",
+    title: str = "",
+    label: str = "",
 ):
-    """Start a live-updating plot. Callback runs in background.
+    """Start a live-updating plot. The callback runs on a background thread.
 
     The callback signature can be:
         callback(t)           — receives elapsed time
         callback(t, dt)       — receives time and delta
-        callback(t, dt, ax)   — receives time, delta, and axes for appending
+        callback(t, dt, ax)   — receives time, delta, and the axes
 
     Usage::
 
-        # Simplest: update a global series
-        line = sp.plot([], [])
-        sp.live(lambda t: line.set_data([t], [math.sin(t)]))
+        # Return a number: it is appended to a line at time t (10 s window)
+        sp.live(lambda t: math.sin(t), fps=30, title="Sine wave", label="sin(t)")
 
-        # With axes access for appending
-        def update(t, dt, ax):
-            ax.series[0].append([t], [math.sin(t)])
-        sp.live(update, fps=60)
+        # Return (x, y) to append a point (or arrays of points)
+        sp.live(lambda t: (t, math.sin(t)))
 
-        # Auto-creates a streaming plot
-        sp.live(lambda t: math.sin(t), fps=30, title="Sine Wave")
+        # Or update series yourself
+        line = sp.plot([0.0], [0.0])
+        sp.live(lambda t: line.set_data(xs, [math.sin(x + t) for x in xs]))
 
-    If callback returns a single number, it's auto-appended to a line series.
+        sp.show()   # keep the script (and so the updates) running
+
+    ``title`` is the axes title and ``label`` the legend entry of the line that
+    the returned values are appended to.  ``duration`` (seconds, 0 = endless)
+    ends the updates.  If the callback raises, the error is printed once and
+    this live plot stops.  Returns a ``threading.Event``; ``set()`` it (or call
+    :func:`stop_live`) to stop.
     """
     import inspect
 
@@ -2484,7 +2619,9 @@ def live(
         )
     fig_obj = _state._ensure_figure()
     ax = _state._ensure_axes()
-    _state._show_if_pending()
+    if title:
+        ax.set_title(str(title))
+    _state._show_figure(fig_obj, explicit=True)
 
     # Notify the backend that this figure is live-streaming at the
     # requested FPS so the render loop runs continuously.
@@ -2549,7 +2686,7 @@ def live(
                     # Auto-append mode: if callback returns a number
                     if result is not None and isinstance(result, (int, float)):
                         if auto_series is None:
-                            auto_series = ax.line([], [], label=title if title != "Live" else "")
+                            auto_series = ax.line([], [], label=label)
                             try:
                                 ax.set_ylim(-2.0, 2.0)
                             except Exception:
@@ -2576,7 +2713,7 @@ def live(
                         if len(result) == 2:
                             xv, yv = result
                             if auto_series is None:
-                                auto_series = ax.line([], [], label=title if title != "Live" else "")
+                                auto_series = ax.line([], [], label=label)
                             if isinstance(xv, (int, float)):
                                 auto_t_data.append(float(xv))
                                 auto_y_data.append(float(yv))
@@ -2597,8 +2734,17 @@ def live(
                                 except Exception:
                                     pass
 
-                except Exception as e:
-                    log.warning("live callback error: %s", e)
+                except Exception:
+                    # Report once and stop: a broken callback would otherwise
+                    # fail again on every frame.
+                    import sys
+                    import traceback
+
+                    if not _state._shutting_down:
+                        print("spectra.live: the callback raised an exception; "
+                              "this live plot has stopped updating:", file=sys.stderr)
+                        traceback.print_exc()
+                    break
 
                 t += dt
                 pacer.pace(session)
@@ -2650,27 +2796,34 @@ def append(series, x_or_y, y=None):
 
 # ─── Show / Close ────────────────────────────────────────────────────────────
 
-def show():
-    """Block until all windows are closed.
+def show(block: bool = True):
+    """Open every figure that has no window yet and block until all windows are closed.
 
-    Optional. Windows are drawn by separate Spectra processes, so without
+    ``show(block=False)`` opens the windows and returns at once.
+
+    Optional for the easy API (``sp.plot`` opens its window on the first plot
+    call).  Windows are drawn by separate Spectra processes, so without
     ``show()`` they stay open after your script (and the Python process)
     exits, until you close them. What stops with the Python process is
     everything Python drives: :func:`live` callbacks, streaming appends and
     other updates. Call ``show()`` at the end of a script that keeps the plot
     changing, or that should wait for the user before it continues.
 
-    In Jupyter inline mode (see :func:`use_inline`) it displays the pending
-    figures as images under the cell and returns immediately.
+    In inline mode (Jupyter, :func:`use_inline`, ``SPECTRA_DISPLAY=inline``)
+    it displays the pending figures as images under the cell and returns
+    immediately; outside Jupyter it does nothing (headless mode).
+
+    Raises ``RuntimeError`` when no window can open (no X11/Wayland display).
     """
     from . import _inline
 
-    # Flush any pending figure shows before blocking
-    _state._show_if_pending()
     if _inline.is_inline():
+        _state._show_if_pending()
         _inline.flush()
         return
-    if _state._session is not None:
+    # Open every figure that is still waiting for its window.
+    _state._show_all_pending()
+    if block and _state._session is not None:
         _state._session.show()
 
 
@@ -2693,10 +2846,7 @@ def close():
     from . import _inline
 
     _inline.forget(fig)
-    try:
-        fig.close()
-    except Exception:
-        pass
+    _destroy_figure(fig)
     # Remove from tracking
     if fig in _state._figures:
         _state._figures.remove(fig)
@@ -2725,7 +2875,21 @@ def close_all():
         sp.plot(x, y2)
         sp.close_all()   # everything gone
     """
+    # Destroy the figures first: their windows close.  (A plain disconnect, as
+    # at interpreter exit, leaves the windows open.)
+    for fig in list(_state._figures):
+        _destroy_figure(fig)
     _state.shutdown()
+
+
+def _destroy_figure(fig) -> None:
+    """Close ``fig``'s window (if any) and remove the figure from the backend."""
+    try:
+        if fig._visible:
+            fig.close_window()
+        fig.close()
+    except Exception:
+        pass
 
 
 def clear():
@@ -2744,6 +2908,7 @@ def _forget_axes_extent(ax) -> None:
     for d in (_state._axes_bounds, _state._axes_sticky, _state._errorbar_counts,
               _state._axes_bars):
         d.pop(ax_key, None)
+    _auto_limits(ax)
 
 
 # ─── Multi-plot helpers ──────────────────────────────────────────────────────

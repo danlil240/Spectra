@@ -110,7 +110,9 @@ class FigureManager
     bool process_pending();
 
     // Queue operations (safe to call from callbacks)
-    void queue_create();
+    // `on_created` (optional) is called once with the new figure's id when
+    // the queued figure has been created.
+    void queue_create(std::function<void(FigureId)> on_created = {});
     void queue_close(FigureId index);
     // Like queue_close(), but closing the last figure leaves the window empty
     // (start page) instead of asking to close the window (Ctrl+W / Q).
@@ -137,10 +139,11 @@ class FigureManager
     FigureId pos_to_id(size_t pos) const;
 
     // Pending operations (processed in process_pending())
-    FigureId pending_switch_            = INVALID_FIGURE_ID;
-    FigureId pending_close_             = INVALID_FIGURE_ID;
-    bool     pending_close_keep_window_ = false;
-    bool     pending_create_            = false;
+    FigureId                                   pending_switch_            = INVALID_FIGURE_ID;
+    FigureId                                   pending_close_             = INVALID_FIGURE_ID;
+    bool                                       pending_close_keep_window_ = false;
+    bool                                       pending_create_            = false;
+    std::vector<std::function<void(FigureId)>> pending_create_callbacks_;
 
     // Callbacks
     FigureChangeCallback       on_figure_changed_;

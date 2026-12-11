@@ -6,9 +6,11 @@
     #include <cstdint>
     #include <deque>
     #include <functional>
+    #include <map>
     #include <memory>
     #include <spectra/fwd.hpp>
     #include <string>
+    #include <utility>
     #include <string_view>
     #include <unordered_map>
     #include <vector>
@@ -17,6 +19,7 @@
     #include "render/text_fit.hpp"
     #include "render/font_fallback.hpp"
     #include "ui/data/csv_loader.hpp"
+    #include "ui/data/csv_picker_model.hpp"
 
     #include "ui/docking/dock_system.hpp"
     #include "ui/input/input.hpp"
@@ -28,6 +31,7 @@
     #include "ui/overlay/inspector.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
+    #include "ui/commands/series_ops.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -89,6 +93,7 @@ class DataInteraction;
 class DockSystem;
 class ExportFormatRegistry;
 class ExportOptionsDialog;
+class CsvExportDialog;
 class KeyframeInterpolator;
 class ModeTransition;
 class OverlayRegistry;
@@ -388,6 +393,11 @@ class ImGuiIntegration
     }
     SeriesClipboard* series_clipboard() const { return series_clipboard_; }
 
+    // Undoable add / remove / move of series (cut, paste, delete, legend
+    // "Move to", drops): figure lookup, deferred removal and the undo stack.
+    void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
+    const series_ops::Host& series_ops_host() const { return series_ops_host_; }
+
     // Mode transition (owned externally by App)
     void            set_mode_transition(ModeTransition* mt) { mode_transition_ = mt; }
     ModeTransition* mode_transition() const { return mode_transition_; }
@@ -411,6 +421,10 @@ class ImGuiIntegration
     PluginManager* plugin_manager() const { return plugin_manager_; }
 
     // Plugins panel visibility
+    // Shortcut sheet (?, F1): every command that has a key, then the mouse
+    // gestures, with a link to the online documentation.
+    bool is_shortcut_sheet_open() const { return shortcut_sheet_open_; }
+    void set_shortcut_sheet_open(bool open) { shortcut_sheet_open_ = open; }
     bool is_plugins_panel_visible() const { return show_plugins_panel_; }
     void set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
 
@@ -438,12 +452,20 @@ class ImGuiIntegration
     // Native "Open File" dialog (File > Open File..., start page): CSV/TSV,
     // ULog, MCAP and .spectra layouts, routed by open_path().
     void open_file_with_dialog();
+    // Folder of the most recently opened data file ("" = home).
+    std::string data_folder() const;
 
     // Opens @p path as if it were dropped on the window (classify_open_file()):
     // CSV/TSV -> column picker, ULog/MCAP -> log browser, .spectra/.json ->
     // layout.  Data files are added to the recent-files list.  Returns false
     // (and logs why) for unsupported or missing files.
     bool open_path(const std::string& path);
+    // The point a CSV was dropped at; its "same axes" plot goes to the axes
+    // under it.  Forgotten when the file is opened again another way.
+    void set_csv_drop_point(const std::string& path, float x, float y)
+    {
+        csv_drop_points_[path] = {x, y};
+    }
     // When set (by the window's File commands), open_path() hands existing
     // files to @p handler instead of routing them itself: it also opens
     // .spectra workspaces and figures and reports results as toasts.
@@ -470,6 +492,11 @@ class ImGuiIntegration
     // preview texture upload to this window's Vulkan backend.
     void                 set_export_dialog(ExportOptionsDialog* d);
     ExportOptionsDialog* export_dialog() const { return export_dialog_; }
+    void                 set_csv_export_dialog(CsvExportDialog* d) { csv_export_dialog_ = d; }
+    // Opens the CSV export options (File > Export > CSV Data) for the active figure.
+    void open_csv_export_options();
+    // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
+    void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
 
     // Tab bar (owned externally by App)
     void    set_tab_bar(TabBar* tb) { tab_bar_ = tb; }
@@ -505,35 +532,41 @@ class ImGuiIntegration
     void set_pane_tab_detach_cb(PaneTabDetachCallback cb) { pane_tab_detach_cb_ = std::move(cb); }
     void set_pane_tab_rename_cb(PaneTabRenameCallback cb) { pane_tab_rename_cb_ = std::move(cb); }
 
-    // CSV data load callback: called when user confirms column selection.
-    // Args: file path, x column data, y column data, x header, y header,
-    //       optional z column data, optional z header, x column base offset.
-    // x_offset is the double-precision base of the x column (non-zero for
-    // datetime/epoch-timestamp columns); absolute x = x_offset + x[i].
-    using CsvPlotCallback = std::function<void(const std::string&        path,
-                                               const std::vector<float>& x,
-                                               const std::vector<float>& y,
-                                               const std::string&        x_label,
-                                               const std::string&        y_label,
-                                               const std::vector<float>* z,
-                                               const std::string*        z_label,
-                                               double                    x_offset)>;
+    // Runs a change of the pane layout as one undo step (description, action).
+    using DockStepFn = std::function<void(const std::string&, std::function<void()>)>;
+    void set_dock_step(DockStepFn fn) { dock_step_ = std::move(fn); }
+
+    // Move a tab into another pane of this window (undoable); the tab stays
+    // the shown one.  Used by the tab menu and by a drop on a pane's tabs.
+    void move_tab_to_pane(FigureId figure, uint32_t pane_id);
+
+    // CSV plot callback: called when the user confirms the column picker.
+    // The request names the file, the shared parsed data, the X / Y / Z
+    // columns and the layout (same axes, subplots, new figure); the host
+    // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
+    using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.
     // Several files dropped at once are queued and opened one after another: the next
     // one is loaded once the column picker of the previous one is closed.
-    void request_csv_load(const std::string& path) { pending_csv_loads_.push_back(path); }
+    void request_csv_load(const std::string& path);
     // Show the "Open CSV" file dialog on the next build_ui() call.
     void request_open_csv_dialog() { pending_open_csv_ = true; }
 
     // CSV column picker state (read by tests and automation).
     bool               csv_dialog_open() const { return csv_dialog_open_; }
     const std::string& csv_file_path() const { return csv_file_path_; }
-    const CsvData&     csv_data() const { return csv_data_; }
+    const CsvData&     csv_data() const;
     const std::string& csv_error() const { return csv_error_; }
     size_t             pending_csv_load_count() const { return pending_csv_loads_.size(); }
+    // True while a large file is being parsed on the worker thread.
+    bool                  csv_loading() const { return csv_load_ != nullptr; }
+    CsvPickerModel&       csv_picker() { return csv_picker_; }
+    const CsvPickerModel& csv_picker() const { return csv_picker_; }
+    // Picker window title: "Plot columns from wide60.csv (1 of 3)".
+    std::string csv_dialog_title() const;
 
     // Plots the column picker's current selection through the CSV plot callback
     // and closes the picker, as its "Plot" button does.  Returns false (and
@@ -650,8 +683,11 @@ class ImGuiIntegration
     void set_inspector_section_series() { active_section_ = Section::Series; }
     // Switch inspector to the Axes section (shows the selected/first axes' properties).
     void set_inspector_section_axes() { active_section_ = Section::Axes; }
+    // Switch inspector to the tabular Data Editor section.
+    void set_inspector_section_data_editor() { active_section_ = Section::DataEditor; }
     bool is_inspector_section_axes() const { return active_section_ == Section::Axes; }
     bool is_inspector_section_series() const { return active_section_ == Section::Series; }
+    bool is_inspector_section_data_editor() const { return active_section_ == Section::DataEditor; }
     // Figure whose pane-tab context menu is open or pending (INVALID_FIGURE_ID = none).
     FigureId tab_context_menu_figure() const { return pane_ctx_menu_fig_; }
 
@@ -799,6 +835,7 @@ class ImGuiIntegration
     // Pill at the top of the canvas naming the active CVD preview, with "Off".
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
+    void draw_shortcut_sheet();
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
@@ -811,6 +848,9 @@ class ImGuiIntegration
     void draw_log_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
+    // A legend entry dragged onto another plot, of any visible pane: the
+    // series moves there (Ctrl: is copied), as one undo step.
+    void draw_series_drop_target();
     // Invisible canvas-wide drop overlay shared by the topic and log-field
     // drop targets: highlights the axes under the mouse while a `payload_type`
     // payload is dragged and calls `on_drop(payload, axes_index)` on release
@@ -961,6 +1001,7 @@ class ImGuiIntegration
 
     // Series clipboard (not owned)
     SeriesClipboard* series_clipboard_ = nullptr;
+    series_ops::Host series_ops_host_;
 
     // Mode transition (not owned)
     ModeTransition* mode_transition_ = nullptr;
@@ -980,7 +1021,8 @@ class ImGuiIntegration
     PluginManager* plugin_manager_ = nullptr;
 
     // Plugins panel state
-    bool                     show_plugins_panel_ = false;
+    bool                     show_plugins_panel_  = false;
+    bool                     shortcut_sheet_open_ = false;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
     std::string              plugin_panel_status_;
@@ -997,7 +1039,8 @@ class ImGuiIntegration
     ui::settings::SettingsPanel* settings_panel_ = nullptr;
 
     // Export options dialog — not owned.
-    ExportOptionsDialog* export_dialog_ = nullptr;
+    ExportOptionsDialog* export_dialog_     = nullptr;
+    CsvExportDialog*     csv_export_dialog_ = nullptr;
 
     // Settings store — not owned.
     ui::settings::SettingsStore*            settings_store_ = nullptr;
@@ -1030,6 +1073,13 @@ class ImGuiIntegration
     FigureId pane_ctx_menu_fig_             = INVALID_FIGURE_ID;   // Figure id of right-clicked tab
     bool     pane_ctx_menu_open_            = false;
     bool     pane_ctx_menu_close_requested_ = false;
+
+    // "All tabs" list of a pane header (opened from its overflow button).
+    uint32_t   pane_overflow_menu_pane_ = 0;
+    bool       pane_overflow_menu_open_ = false;
+    float      pane_overflow_menu_x_    = 0.0f;
+    float      pane_overflow_menu_y_    = 0.0f;
+    DockStepFn dock_step_;
 
     // Pane tab rename state
     bool     pane_tab_renaming_        = false;
@@ -1156,6 +1206,7 @@ class ImGuiIntegration
     // resolve their target through it.
     void set_live_figures(ui::LiveFiguresFn fn) { inspector_.set_live_figures(std::move(fn)); }
     DocumentSession* document_session() const { return document_; }
+    void             set_recovery_quiet(bool quiet) { recovery_quiet_ = quiet; }
     ui::ToastQueue*  toast_queue() const { return toasts_; }
     // Draws the toast stack, the Save / Don't Save / Cancel prompt and the
     // crash-recovery prompt.  Called at the end of build_ui()/build_empty_ui().
@@ -1166,10 +1217,14 @@ class ImGuiIntegration
     void             draw_unsaved_changes_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
-    ui::ToastQueue*  toasts_   = nullptr;
-    std::string      open_submenu_label_;    // cascading submenu open in the command bar
-    Rect             open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
-    bool             submenu_item_clicked_ = false;
+    // Recovery is offered once per window; quietly (a notification, no modal)
+    // when the launch already opens files or a layout.
+    bool            recovery_offered_ = false;
+    bool            recovery_quiet_   = false;
+    ui::ToastQueue* toasts_           = nullptr;
+    std::string     open_submenu_label_;    // cascading submenu open in the command bar
+    Rect            open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
+    bool            submenu_item_clicked_ = false;
 
     // Draws the rows of a command-bar menu (and cascading submenus) in the
     // current popup.  Returns true when an item ran and the menu should close.
@@ -1198,7 +1253,8 @@ class ImGuiIntegration
     // Theme settings window state
 
     // CSV plot callback (set by App)
-    CsvPlotCallback csv_plot_cb_;
+    CsvPlotCallback                                csv_plot_cb_;
+    std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (set by spectra-ros or other adapters)
     ExtraDrawCallback                   extra_draw_cb_;
@@ -1209,16 +1265,24 @@ class ImGuiIntegration
     SceneRenderCallback scene_render_cb_;
 
     // CSV column picker dialog state (file selected via native OS dialog)
-    bool                    pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    bool pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    // A log file was opened into the Data sidebar while no figure exists: the
+    // welcome screen has no sidebar, so an empty figure is created for it.
+    bool                    pending_log_reveal_          = false;
+    bool                    log_reveal_figure_requested_ = false;
     std::deque<std::string> pending_csv_loads_;   // Set by OS drag-and-drop, handled in draw()
     bool                    csv_dialog_open_ = false;
     std::string             csv_file_path_;
-    CsvData                 csv_data_;
-    bool                    csv_data_loaded_ = false;
-    int                     csv_col_x_       = 0;
-    std::vector<int>        csv_selected_y_;   // selected Y column indices
-    int                     csv_col_z_ = -1;   // -1 = no Z column (2D plot)
-    std::string             csv_error_;
+    CsvPickerModel          csv_picker_;   // data + X / Y / Z selection, filter, layout
+    bool                    csv_data_loaded_      = false;
+    bool                    csv_dialog_appearing_ = false;   // focus filter, reset scroll
+    // "1 of 3": position in the batch of files queued together.
+    size_t csv_batch_total_ = 0;
+    size_t csv_batch_index_ = 0;
+    // Large files are parsed on a worker thread; the UI shows "Loading... N%".
+    struct CsvLoadJob;
+    std::unique_ptr<CsvLoadJob> csv_load_;
+    std::string                 csv_error_;
 
     // Menubar hover-switch state: tracks which menu popup is currently open
     // so hovering another menu button auto-opens it
@@ -1279,11 +1343,15 @@ class ImGuiIntegration
     void process_pending_opens();
 
     // Native "Open CSV" dialog; on success parses the file and opens the column picker.
-    // Shared by Data > Load from CSV, the canvas welcome button and the empty-app welcome.
+    // Shared by the canvas welcome button and the empty-app welcome.
     void open_csv_with_dialog();
-    // Parses `path` and opens the column picker (also on a parse error, so the
-    // error is shown instead of the load failing silently).
+    // Parses `path` and opens the column picker.  Files above a few MB are
+    // parsed on a worker thread (see csv_load_); a parse error is reported as
+    // a toast.
     void load_csv_into_dialog(const std::string& path);
+    void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
+    void draw_csv_loading();
+    bool csv_target_has_other_data() const;
 };
 
 // Helper factory to construct an ImGuiIntegration instance from translation units

@@ -12,9 +12,12 @@
     #include <cmath>
     #include <filesystem>
     #include <format>
+    #include <fstream>
+    #include <iterator>
     #include <system_error>
 
-    #include "ui/export_dialog.hpp"
+    #include "platform/clipboard_image.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/theme/theme.hpp"
@@ -66,10 +69,17 @@ ExportOptionsDialog::~ExportOptionsDialog()
         std::filesystem::remove(preview_figure_file_, ec);
 }
 
-void ExportOptionsDialog::open()
+ExportDialogSettings ExportOptionsDialog::stored_settings() const
 {
-    settings_ =
-        store_ ? ui::settings::sanitized(store_->data().export_dialog) : ExportDialogSettings{};
+    return store_ ? ui::settings::sanitized(store_->data().export_dialog) : ExportDialogSettings{};
+}
+
+void ExportOptionsDialog::open(std::optional<ExportFormat> format)
+{
+    settings_ = stored_settings();
+    if (format)
+        settings_.format = *format;
+    pending_export_path_.clear();
     open_          = true;
     first_frame_   = true;
     preview_dirty_ = true;
@@ -104,17 +114,23 @@ void ExportOptionsDialog::remember_settings()
 
 OffscreenExportJob ExportOptionsDialog::make_job(const Figure& figure) const
 {
+    return make_job(figure, settings_);
+}
+
+OffscreenExportJob ExportOptionsDialog::make_job(const Figure&               figure,
+                                                 const ExportDialogSettings& s) const
+{
     OffscreenExportJob job;
-    job.format = settings_.format;
-    job.size   = ui::settings::resolve_export_size(settings_, figure.width(), figure.height());
+    job.format = s.format;
+    job.size   = ui::settings::resolve_export_size(s, figure.width(), figure.height());
     if (theme_mgr_)
     {
         job.app_theme   = theme_mgr_->current_theme_name();
         job.app_palette = theme_mgr_->current_data_palette_name();
     }
-    job.export_theme = ui::settings::export_theme_name(settings_);
-    job.style        = settings_.style;
-    job.transparent  = settings_.transparent;
+    job.export_theme = ui::settings::export_theme_name(s);
+    job.style        = s.style;
+    job.transparent  = s.transparent;
     return job;
 }
 
@@ -122,17 +138,85 @@ bool ExportOptionsDialog::export_to(const Figure&      figure,
                                     const std::string& path,
                                     std::string*       error)
 {
-    OffscreenExportJob job = make_job(figure);
+    return export_with(figure, settings_, path, error);
+}
+
+bool ExportOptionsDialog::export_with(const Figure&               figure,
+                                      const ExportDialogSettings& s,
+                                      const std::string&          path,
+                                      std::string*                error)
+{
+    OffscreenExportJob job = make_job(figure, s);
     job.out_path           = path;
     job.figure_file        = offscreen_temp_path("spectra");
-    bool ok                = snapshot_figure(figure, job.figure_file);
-    if (!ok && error)
+    std::string local_error;
+    if (!error)
+        error = &local_error;
+    bool ok = snapshot_figure(figure, job.figure_file);
+    if (!ok)
         *error = "Export: could not copy the figure";
     if (ok)
         ok = run_offscreen_export(job, error);
     std::error_code ec;
     std::filesystem::remove(job.figure_file, ec);
+    if (ok)
+    {
+        SPECTRA_LOG_INFO("export", "Exported {}", path);
+        if (on_exported_)
+            on_exported_(path);
+    }
+    else if (on_error_)
+    {
+        on_error_("Could not export " + std::filesystem::path(path).filename().string(),
+                  error->empty() ? std::string("Export failed") : *error);
+    }
     return ok;
+}
+
+bool ExportOptionsDialog::copy_image(const Figure&               figure,
+                                     const ExportDialogSettings& s,
+                                     uint32_t*                   width,
+                                     uint32_t*                   height,
+                                     std::string*                error)
+{
+    ExportDialogSettings png = s;
+    png.format               = ExportFormat::Png;
+    OffscreenExportJob job   = make_job(figure, png);
+    job.out_path             = offscreen_temp_path("png");
+    job.figure_file          = offscreen_temp_path("spectra");
+    std::string local_error;
+    if (!error)
+        error = &local_error;
+    bool ok = snapshot_figure(figure, job.figure_file);
+    if (!ok)
+        *error = "could not copy the figure";
+    if (ok)
+        ok = run_offscreen_export(job, error);
+    if (ok)
+    {
+        std::ifstream              in(job.out_path, std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                         std::istreambuf_iterator<char>());
+        ok = !bytes.empty() && platform::copy_image_to_clipboard(bytes.data(), bytes.size());
+        if (!ok)
+            *error = "the clipboard did not accept the image";
+    }
+    std::error_code ec;
+    std::filesystem::remove(job.figure_file, ec);
+    std::filesystem::remove(job.out_path, ec);
+    if (width)
+        *width = job.size.pixel_width;
+    if (height)
+        *height = job.size.pixel_height;
+    return ok;
+}
+
+std::string ExportOptionsDialog::default_file_name(ExportFormat format) const
+{
+    std::string stem = default_name_fn_ ? default_name_fn_() : std::string();
+    if (stem.empty())
+        stem = "spectra_export";
+    return stem + "." + ui::settings::export_format_extension(format);
 }
 
 void ExportOptionsDialog::release_preview_texture()
@@ -196,31 +280,34 @@ void ExportOptionsDialog::poll_preview()
 
 void ExportOptionsDialog::do_export(Figure& figure)
 {
+    (void)figure;
     const ExportFormat fmt            = settings_.format;
     const char*        ext            = ui::settings::export_format_extension(fmt);
-    const std::string  pattern        = std::string("*.") + ext;
-    const char*        patterns[]     = {pattern.c_str()};
-    const std::string  default_name   = std::string("spectra_export.") + ext;
     const char* const  descriptions[] = {"PNG Image", "SVG Image", "PDF Document"};
-    std::string        scratch_dir;
-    auto               path = ask_export_path("Export Figure",
-                                default_name.c_str(),
-                                1,
-                                patterns,
-                                descriptions[static_cast<int>(fmt)],
-                                last_dir_ ? *last_dir_ : scratch_dir);
-    if (!path)
-        return;
-    std::string target = *path;
-    if (std::filesystem::path(target).extension().empty())
-        target = ui::settings::with_export_extension(target, fmt);
+    remember_settings();
+    // Non-blocking: the chosen path arrives on a later frame (draw() then
+    // exports the figure that is active at that point).
+    ask_save_path_async("Export Figure",
+                        default_file_name(fmt),
+                        {std::string("*.") + ext},
+                        descriptions[static_cast<int>(fmt)],
+                        last_dir_ ? *last_dir_ : std::string(),
+                        [this, fmt](const std::string& path)
+                        {
+                            std::string target = path;
+                            if (std::filesystem::path(target).extension().empty())
+                                target = ui::settings::with_export_extension(target, fmt);
+                            pending_export_path_ = target;
+                        });
+}
 
+void ExportOptionsDialog::finish_export(Figure& figure, const std::string& path)
+{
     remember_settings();
     std::string error;
-    if (export_to(figure, target, &error))
+    if (export_to(figure, path, &error))
     {
-        SPECTRA_LOG_INFO("export", "Exported {}", target);
-        status_       = "Saved " + target;
+        status_       = "Saved " + path;
         status_error_ = false;
         close();
     }
@@ -252,22 +339,42 @@ void ExportOptionsDialog::draw(Figure* figure)
     }
     poll_preview();
     if (!open_)
+    {
+        pending_export_path_.clear();
         return;
+    }
     if (!figure)
     {
         close();
         return;
     }
-
-    const auto& c = ui::theme();
-    if (first_frame_)
+    if (!pending_export_path_.empty())
     {
-        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const std::string path = std::move(pending_export_path_);
+        pending_export_path_.clear();
+        finish_export(*figure, path);
+        if (!open_)
+            return;
+    }
+
+    const auto&  c       = ui::theme();
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    // Small windows (1280x720 and below): the options and preview scroll
+    // inside the dialog so the buttons never end up off-screen.
+    const float chrome_h   = 150.0f;   // title bar, padding, status line, buttons
+    const float max_body_h = std::max(160.0f, display.y - 2.0f * 16.0f - chrome_h);
+    const float body_h     = std::min(body_content_h_, max_body_h);
+    const bool  scrolls    = body_content_h_ > max_body_h + 0.5f;
+    if (first_frame_ || scrolls != body_scrolled_)
+    {
+        // Centred when it opens and again when its height class changes.
         ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.5f),
                                 ImGuiCond_Always,
                                 ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowFocus();
-        first_frame_ = false;
+        if (first_frame_)
+            ImGui::SetNextWindowFocus();
+        first_frame_   = false;
+        body_scrolled_ = scrolls;
     }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::to_imvec4(c.bg_elevated));
     ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(c.border_default));
@@ -280,6 +387,12 @@ void ExportOptionsDialog::draw(Figure* figure)
     {
         const ExportDialogSettings before = settings_;
 
+        const float scrollbar_w = scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+        ImGui::BeginChild("##export_body",
+                          ImVec2(OPTIONS_WIDTH + 16.0f + PREVIEW_WIDTH + scrollbar_w, body_h),
+                          ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoBackground
+                              | (scrolls ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoScrollbar));
         ImGui::BeginGroup();
         // Fixed width, height follows the rows (pixel and inch modes differ).
         ImGui::BeginChild("##export_opts",
@@ -292,6 +405,8 @@ void ExportOptionsDialog::draw(Figure* figure)
 
         ImGui::SameLine(0.0f, 16.0f);
         draw_preview(*figure);
+        body_content_h_ = ImGui::GetCursorPosY();
+        ImGui::EndChild();
 
         if (!(settings_ == before))
         {
@@ -370,6 +485,7 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
             s.style = cur <= 0 ? std::string() : names[static_cast<size_t>(cur - 1)];
     }
 
+    const bool raster = s.format == ExportFormat::Png;
     ui::widgets::small_spacing();
     int unit = static_cast<int>(s.unit);
     if (ui::widgets::combo_field("Size in", unit, UNIT_LABELS, 2))
@@ -396,18 +512,25 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     {
         ui::widgets::drag_field("Width", s.width_in, 0.05f, 0.5f, 100.0f, "%.2f in");
         ui::widgets::drag_field("Height", s.height_in, 0.05f, 0.5f, 100.0f, "%.2f in");
+        // DPI only sets the pixel count of a PNG; a vector page has none.
+        ImGui::BeginDisabled(!raster);
         ui::widgets::drag_field("DPI", s.dpi, 1.0f, 36.0f, 1200.0f, "%.0f");
+        ImGui::EndDisabled();
     }
 
-    const bool raster = s.format == ExportFormat::Png;
-    ImGui::BeginDisabled(!raster);
-    int scale_idx = 0;
-    for (int i = 0; i < 4; ++i)
-        if (std::abs(s.scale - SCALES[i]) < 1e-3f)
-            scale_idx = i;
-    if (ui::widgets::combo_field("Scale", scale_idx, SCALE_LABELS, 4))
-        s.scale = SCALES[std::clamp(scale_idx, 0, 3)];
-    ImGui::EndDisabled();
+    // Scale multiplies a pixel size (HiDPI).  In inches the DPI is the one
+    // resolution control, so Scale is not shown (and not applied).
+    if (s.unit == ExportSizeUnit::Pixels)
+    {
+        ImGui::BeginDisabled(!raster);
+        int scale_idx = 0;
+        for (int i = 0; i < 4; ++i)
+            if (std::abs(s.scale - SCALES[i]) < 1e-3f)
+                scale_idx = i;
+        if (ui::widgets::combo_field("Scale", scale_idx, SCALE_LABELS, 4))
+            s.scale = SCALES[std::clamp(scale_idx, 0, 3)];
+        ImGui::EndDisabled();
+    }
 
     ui::widgets::checkbox_field("Transparent background", s.transparent);
 
@@ -417,7 +540,9 @@ void ExportOptionsDialog::draw_options(const Figure& figure)
     ui::widgets::small_spacing();
     const auto  r = ui::settings::resolve_export_size(s, figure.width(), figure.height());
     std::string summary;
-    if (raster)
+    if (raster && s.unit == ExportSizeUnit::Inches)
+        summary = std::format("{} x {} px at {:.0f} dpi", r.pixel_width, r.pixel_height, r.dpi);
+    else if (raster)
         summary = std::format("{} x {} px", r.pixel_width, r.pixel_height);
     else
         summary = std::format("{:.2f} x {:.2f} in page ({} x {} px)",

@@ -442,19 +442,27 @@ TEST(LayoutFile, BindingsWithJsonCharactersSurviveTheFile)
     EXPECT_EQ(loaded.dock_state, data.dock_state);
 }
 
-TEST(LayoutFile, PlainWorkspaceSaveHasNoLayoutKeys)
+// A plain workspace (File > Save, autosave) is not a layout, but it keeps the
+// split-pane arrangement so reopening or recovering brings the panes back.
+TEST(LayoutFile, PlainWorkspaceSaveKeepsDockState)
 {
     auto                 fig  = make_dashboard();
     std::vector<Figure*> figs = {fig.get()};
     auto                 data = Workspace::capture(figs, 0, "dark", true, 300.0f, false);
-    data.dock_state           = "{\"active\":3}";   // session ids: not saved in workspaces
-    const auto path           = temp_path("plain.spectra");
+    data.dock_state =
+        "{\"active\":0,\"root\":{\"id\":1,\"split\":\"h\",\"ratio\":0.5,\"children\":[1,2]}}";
+    const auto path = temp_path("plain.spectra");
     ASSERT_TRUE(Workspace::save(path.string(), data));
     const std::string text = read_file(path);
+    WorkspaceData     loaded;
+    ASSERT_TRUE(Workspace::load(path.string(), loaded));
     fs::remove(path);
     EXPECT_EQ(text.find("layout_only"), std::string::npos);
-    EXPECT_EQ(text.find("dock_state"), std::string::npos);
+    EXPECT_NE(text.find("dock_state"), std::string::npos);
     EXPECT_NE(text.find("\"point_count\": 3"), std::string::npos);
+    EXPECT_FALSE(loaded.layout_only);
+    EXPECT_EQ(loaded.dock_state, data.dock_state);
+    ASSERT_EQ(loaded.figures.size(), 1u);
 }
 
 // A v3 workspace written by an older build: no layout keys, no axes_index,
@@ -833,4 +841,52 @@ TEST(TopicRegistryPending, SubscriptionBeforeDeclareIsPromoted)
     reg.subscribe_or_defer("later", sub3, nullptr, nullptr);
     reg.on_series_removed(2, 1);
     EXPECT_EQ(reg.pending_count("later"), 0u);
+}
+
+// QA 2026-12: a layout saved away from its CSV opened empty (file names only).
+TEST(LayoutDataDirs, SavedAbsoluteAndRelativeAndSearchedInOrder)
+{
+    namespace fs        = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "spectra_layout_dirs_test";
+    fs::remove_all(root);
+    fs::create_directories(root / "project" / "data");
+    fs::create_directories(root / "project" / "layouts");
+    fs::create_directories(root / "moved" / "layouts");
+    const std::string data_dir = (root / "project" / "data").string();
+    const std::string layout   = (root / "project" / "layouts" / "dash.spectra").string();
+
+    WorkspaceData data;
+    Workspace::make_layout(data);
+    Workspace::set_layout_data_dirs(data, {data_dir, data_dir, ""}, layout);
+    ASSERT_EQ(data.data_dirs.size(), 1u);
+    EXPECT_EQ(data.data_dirs[0], data_dir);
+    ASSERT_EQ(data.data_dirs_rel.size(), 1u);
+    EXPECT_EQ(data.data_dirs_rel[0], "../data");
+
+    ASSERT_TRUE(Workspace::save(layout, data));
+    WorkspaceData back;
+    ASSERT_TRUE(Workspace::load(layout, back));
+    EXPECT_EQ(back.data_dirs, data.data_dirs);
+    EXPECT_EQ(back.data_dirs_rel, data.data_dirs_rel);
+
+    // Opened where it was saved: layout folder, then the data folder (once).
+    auto dirs = Workspace::layout_search_dirs(back, layout, {"/somewhere/recent", data_dir});
+    ASSERT_EQ(dirs.size(), 3u);
+    EXPECT_EQ(dirs[0], (root / "project" / "layouts").string());
+    EXPECT_EQ(dirs[1], data_dir);
+    // Search folders are normalised to the platform's separators.
+    EXPECT_EQ(fs::path(dirs[2]), fs::path("/somewhere/recent"));
+
+    // The project folder moved: the relative folder comes before the old absolute one.
+    const std::string moved = (root / "moved" / "layouts" / "dash.spectra").string();
+    dirs                    = Workspace::layout_search_dirs(back, moved, {});
+    ASSERT_EQ(dirs.size(), 3u);
+    EXPECT_EQ(dirs[1], (root / "moved" / "data").string());
+    EXPECT_EQ(dirs[2], data_dir);
+
+    // A plain workspace writes neither key.
+    WorkspaceData ws;
+    ws.data_dirs = {"/x"};
+    EXPECT_EQ(Workspace::serialize_json(ws).find("data_dirs"), std::string::npos);
+    fs::remove_all(root);
 }

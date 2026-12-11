@@ -537,12 +537,14 @@ namespace
 // time so double-precision timestamps matter.
 constexpr uint64_t T0_NS = 1'700'000'000'000'000'000ull;
 
-std::string write_mcap_fixture(const std::string& name, bool chunked)
+std::string write_mcap_fixture(const std::string& name,
+                               bool               chunked,
+                               mcap::Compression  compression = mcap::Compression::None)
 {
     const std::string       path = temp_path(name);
     mcap::McapWriter        writer;
     mcap::McapWriterOptions opts("spectra-test");
-    opts.compression = mcap::Compression::None;
+    opts.compression = compression;
     opts.noChunking  = !chunked;
     EXPECT_TRUE(writer.open(path, opts).ok());
 
@@ -653,6 +655,36 @@ TEST_P(McapLogReaderTest, JsonAndRos2CdrChannels)
 }
 
 INSTANTIATE_TEST_SUITE_P(Chunking, McapLogReaderTest, ::testing::Values(false, true));
+
+// Compressed chunks (what `ros2 bag record` and the Foxglove tools write by
+// default) read like uncompressed ones when the build has the codec.
+void expect_compressed_fixture_reads(mcap::Compression compression, const char* name)
+{
+    const std::string path = write_mcap_fixture(name, true, compression);
+    McapLogReader     reader;
+    ASSERT_TRUE(reader.open(path)) << reader.last_error();
+    LogSeries s;
+    ASSERT_TRUE(reader.read(field_index(reader, "/telemetry", "speed"), s));
+    ASSERT_EQ(s.values.size(), 5u);
+    EXPECT_FLOAT_EQ(s.values[4], 6.0f);
+    for (const auto& w : reader.warnings())
+        EXPECT_EQ(w.find("compression"), std::string::npos) << w;
+    std::filesystem::remove(path);
+}
+
+    #ifdef SPECTRA_MCAP_HAS_ZSTD
+TEST(McapLogReader, ReadsZstdChunks)
+{
+    expect_compressed_fixture_reads(mcap::Compression::Zstd, "zstd.mcap");
+}
+    #endif
+
+    #ifdef SPECTRA_MCAP_HAS_LZ4
+TEST(McapLogReader, ReadsLz4Chunks)
+{
+    expect_compressed_fixture_reads(mcap::Compression::Lz4, "lz4.mcap");
+}
+    #endif
 
 TEST(McapLogReader, RejectsNonMcapFiles)
 {

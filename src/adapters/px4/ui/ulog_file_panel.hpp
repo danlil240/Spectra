@@ -133,6 +133,7 @@ class ULogFilePanel
         uint8_t                  multi_id{0};
         std::string              label;
         std::vector<std::string> fields;
+        size_t                   samples{0};   // 0: declared in the log but never logged
     };
     struct TopicRows
     {
@@ -172,8 +173,11 @@ class ULogFilePanel
     std::string           primary_name_;
 
     // Topic tree filter.
-    char      topic_filter_buf_[128]{};
-    TopicRows topic_rows_[2];   // primary, comparison log
+    char topic_filter_buf_[128]{};
+    // Topics without a single sample ("(0)") are hidden unless asked for.
+    bool      show_empty_topics_{false};
+    size_t    hidden_empty_topics_{0};   // counted by the last draw_topic_tree()
+    TopicRows topic_rows_[2];            // primary, comparison log
 
     // Log tab: the filters, and the rows that pass them.
     LogSeverityFilter   log_severity_{LogSeverityFilter::All};

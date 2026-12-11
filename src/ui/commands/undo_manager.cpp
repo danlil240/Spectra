@@ -20,7 +20,7 @@ void UndoManager::push(UndoAction action)
 {
     std::lock_guard lock(mutex_);
 
-    if (grouping_)
+    if (group_depth_ > 0)
     {
         group_actions_.push_back(std::move(action));
         return;
@@ -133,7 +133,7 @@ void UndoManager::clear()
     undo_stack_.clear();
     redo_stack_.clear();
     ++revision_;
-    grouping_ = false;
+    group_depth_ = 0;
     group_actions_.clear();
 }
 
@@ -142,17 +142,22 @@ void UndoManager::clear()
 void UndoManager::begin_group(const std::string& description)
 {
     std::lock_guard lock(mutex_);
-    grouping_          = true;
-    group_description_ = description;
-    group_actions_.clear();
+    if (group_depth_ == 0)
+    {
+        group_description_ = description;
+        group_actions_.clear();
+    }
+    ++group_depth_;
 }
 
 void UndoManager::end_group()
 {
     std::lock_guard lock(mutex_);
-    if (!grouping_)
+    if (group_depth_ == 0)
         return;
-    grouping_ = false;
+    --group_depth_;
+    if (group_depth_ > 0)
+        return;
 
     if (group_actions_.empty())
         return;
@@ -227,7 +232,7 @@ size_t UndoManager::remove_owned(const void* owner)
 bool UndoManager::in_group() const
 {
     std::lock_guard lock(mutex_);
-    return grouping_;
+    return group_depth_ > 0;
 }
 
 }   // namespace spectra

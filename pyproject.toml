@@ -41,6 +41,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
     "Framework :: Jupyter",
+    "Typing :: Typed",
 ]
 
 [project.urls]
@@ -61,6 +62,10 @@ dev = ["pytest>=7.0", "numpy>=1.20", "tomli>=1.1; python_version < '3.11'"]
 
 [project.scripts]
 spectra-backend = "spectra._cli:backend_main"
+
+# pd.options.plotting.backend = "spectra"
+[project.entry-points."pandas_plotting_backends"]
+spectra = "spectra._pandas_backend"
 
 [tool.scikit-build]
 minimum-version = "0.10"

@@ -318,8 +318,15 @@ class SnapshotAxisState(object):
             return self._tab.Get(flatbuffers.number_types.Int32Flags, o + self._tab.Pos)
         return -1
 
+    # SnapshotAxisState
+    def ColorbarLabel(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(64))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def SnapshotAxisStateStart(builder):
-    builder.StartObject(30)
+    builder.StartObject(31)
 
 def Start(builder):
     SnapshotAxisStateStart(builder)
@@ -533,6 +540,12 @@ def SnapshotAxisStateAddTwinOf(builder, twinOf):
 
 def AddTwinOf(builder, twinOf):
     SnapshotAxisStateAddTwinOf(builder, twinOf)
+
+def SnapshotAxisStateAddColorbarLabel(builder, colorbarLabel):
+    builder.PrependUOffsetTRelativeSlot(30, flatbuffers.number_types.UOffsetTFlags.py_type(colorbarLabel), 0)
+
+def AddColorbarLabel(builder, colorbarLabel):
+    SnapshotAxisStateAddColorbarLabel(builder, colorbarLabel)
 
 def SnapshotAxisStateEnd(builder):
     return builder.EndObject()

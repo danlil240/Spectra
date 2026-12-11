@@ -20,6 +20,7 @@
     #include "ui/dialog_env_guard.hpp"
     #include "ui/export_dialog.hpp"
     #include "ui/native_dialog_policy.hpp"
+    #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/imgui/widgets.hpp"
@@ -126,27 +127,196 @@ std::string build_capture_shortcut(ImGuiKey key, bool ctrl, bool shift, bool alt
         s += "End";
         return s;
     }
+    if (key == ImGuiKey_Minus)
+    {
+        s += "-";
+        return s;
+    }
+    if (key == ImGuiKey_Equal)
+    {
+        s += "=";
+        return s;
+    }
+    if (key == ImGuiKey_LeftBracket)
+    {
+        s += "[";
+        return s;
+    }
+    if (key == ImGuiKey_RightBracket)
+    {
+        s += "]";
+        return s;
+    }
+    if (key == ImGuiKey_Backslash)
+    {
+        s += "\\";
+        return s;
+    }
+    if (key == ImGuiKey_Semicolon)
+    {
+        s += ";";
+        return s;
+    }
+    if (key == ImGuiKey_Apostrophe)
+    {
+        s += "'";
+        return s;
+    }
+    if (key == ImGuiKey_Comma)
+    {
+        s += ",";
+        return s;
+    }
+    if (key == ImGuiKey_Period)
+    {
+        s += ".";
+        return s;
+    }
+    if (key == ImGuiKey_Slash)
+    {
+        s += "/";
+        return s;
+    }
+    if (key == ImGuiKey_GraveAccent)
+    {
+        s += "`";
+        return s;
+    }
+    if (key >= ImGuiKey_Keypad0 && key <= ImGuiKey_Keypad9)
+    {
+        s += "KP" + std::to_string(key - ImGuiKey_Keypad0);
+        return s;
+    }
+    if (key == ImGuiKey_KeypadDecimal)
+    {
+        s += "KP.";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadDivide)
+    {
+        s += "KP/";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadMultiply)
+    {
+        s += "KP*";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadSubtract)
+    {
+        s += "KP-";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadAdd)
+    {
+        s += "KP+";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadEnter)
+    {
+        s += "KPEnter";
+        return s;
+    }
+    if (key == ImGuiKey_KeypadEqual)
+    {
+        s += "KP=";
+        return s;
+    }
 
     return {};
 }
 
 static const ImGuiKey k_capturable_keys[] = {
-    ImGuiKey_A,       ImGuiKey_B,         ImGuiKey_C,         ImGuiKey_D,
-    ImGuiKey_E,       ImGuiKey_F,         ImGuiKey_G,         ImGuiKey_H,
-    ImGuiKey_I,       ImGuiKey_J,         ImGuiKey_K,         ImGuiKey_L,
-    ImGuiKey_M,       ImGuiKey_N,         ImGuiKey_O,         ImGuiKey_P,
-    ImGuiKey_Q,       ImGuiKey_R,         ImGuiKey_S,         ImGuiKey_T,
-    ImGuiKey_U,       ImGuiKey_V,         ImGuiKey_W,         ImGuiKey_X,
-    ImGuiKey_Y,       ImGuiKey_Z,         ImGuiKey_0,         ImGuiKey_1,
-    ImGuiKey_2,       ImGuiKey_3,         ImGuiKey_4,         ImGuiKey_5,
-    ImGuiKey_6,       ImGuiKey_7,         ImGuiKey_8,         ImGuiKey_9,
-    ImGuiKey_F1,      ImGuiKey_F2,        ImGuiKey_F3,        ImGuiKey_F4,
-    ImGuiKey_F5,      ImGuiKey_F6,        ImGuiKey_F7,        ImGuiKey_F8,
-    ImGuiKey_F9,      ImGuiKey_F10,       ImGuiKey_F11,       ImGuiKey_F12,
-    ImGuiKey_Space,   ImGuiKey_Enter,     ImGuiKey_Tab,       ImGuiKey_Backspace,
-    ImGuiKey_Delete,  ImGuiKey_Insert,    ImGuiKey_LeftArrow, ImGuiKey_RightArrow,
-    ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_PageUp,    ImGuiKey_PageDown,
-    ImGuiKey_Home,    ImGuiKey_End,
+    ImGuiKey_A,
+    ImGuiKey_B,
+    ImGuiKey_C,
+    ImGuiKey_D,
+    ImGuiKey_E,
+    ImGuiKey_F,
+    ImGuiKey_G,
+    ImGuiKey_H,
+    ImGuiKey_I,
+    ImGuiKey_J,
+    ImGuiKey_K,
+    ImGuiKey_L,
+    ImGuiKey_M,
+    ImGuiKey_N,
+    ImGuiKey_O,
+    ImGuiKey_P,
+    ImGuiKey_Q,
+    ImGuiKey_R,
+    ImGuiKey_S,
+    ImGuiKey_T,
+    ImGuiKey_U,
+    ImGuiKey_V,
+    ImGuiKey_W,
+    ImGuiKey_X,
+    ImGuiKey_Y,
+    ImGuiKey_Z,
+    ImGuiKey_0,
+    ImGuiKey_1,
+    ImGuiKey_2,
+    ImGuiKey_3,
+    ImGuiKey_4,
+    ImGuiKey_5,
+    ImGuiKey_6,
+    ImGuiKey_7,
+    ImGuiKey_8,
+    ImGuiKey_9,
+    ImGuiKey_F1,
+    ImGuiKey_F2,
+    ImGuiKey_F3,
+    ImGuiKey_F4,
+    ImGuiKey_F5,
+    ImGuiKey_F6,
+    ImGuiKey_F7,
+    ImGuiKey_F8,
+    ImGuiKey_F9,
+    ImGuiKey_F10,
+    ImGuiKey_F11,
+    ImGuiKey_F12,
+    ImGuiKey_Space,
+    ImGuiKey_Enter,
+    ImGuiKey_Tab,
+    ImGuiKey_Backspace,
+    ImGuiKey_Delete,
+    ImGuiKey_Insert,
+    ImGuiKey_LeftArrow,
+    ImGuiKey_RightArrow,
+    ImGuiKey_UpArrow,
+    ImGuiKey_DownArrow,
+    ImGuiKey_PageUp,
+    ImGuiKey_PageDown,
+    ImGuiKey_Home,
+    ImGuiKey_End,
+    ImGuiKey_Minus,
+    ImGuiKey_Equal,
+    ImGuiKey_LeftBracket,
+    ImGuiKey_RightBracket,
+    ImGuiKey_Backslash,
+    ImGuiKey_Semicolon,
+    ImGuiKey_Apostrophe,
+    ImGuiKey_Comma,
+    ImGuiKey_Period,
+    ImGuiKey_Slash,
+    ImGuiKey_GraveAccent,
+    ImGuiKey_Keypad0,
+    ImGuiKey_Keypad1,
+    ImGuiKey_Keypad2,
+    ImGuiKey_Keypad3,
+    ImGuiKey_Keypad4,
+    ImGuiKey_Keypad5,
+    ImGuiKey_Keypad6,
+    ImGuiKey_Keypad7,
+    ImGuiKey_Keypad8,
+    ImGuiKey_Keypad9,
+    ImGuiKey_KeypadDecimal,
+    ImGuiKey_KeypadDivide,
+    ImGuiKey_KeypadMultiply,
+    ImGuiKey_KeypadSubtract,
+    ImGuiKey_KeypadAdd,
+    ImGuiKey_KeypadEnter,
+    ImGuiKey_KeypadEqual,
 };
 
 }   // namespace
@@ -224,6 +394,18 @@ void SettingsPanel::draw()
     if (!visible_)
     {
         // Hidden programmatically (command, automation) while open.
+        cancel_shortcut_capture();
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+
+    // Close Settings on Escape unless capturing a new shortcut or editing a text box.
+    if (!capturing_shortcut_ && !ImGui::GetIO().WantTextInput
+        && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        visible_ = false;
+        cancel_shortcut_capture();
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
@@ -272,6 +454,7 @@ void SettingsPanel::draw()
     // A programmatic switch (select_tab()) shows its body this frame; the tab
     // bar itself may only report the new selection on the next frame.
     const bool forced_tab = pending_tab_ >= 0 && pending_tab_ < 3;
+    const int  prev_tab   = active_tab_;
     if (forced_tab)
     {
         active_tab_ = pending_tab_;
@@ -306,6 +489,8 @@ void SettingsPanel::draw()
         }
         ImGui::EndTabBar();
     }
+    if (active_tab_ != prev_tab)
+        cancel_shortcut_capture();
 
     // Body slot: the active tab, or the search results (slot 3).
     const int   body_slot  = searching ? 3 : active_tab_;
@@ -463,9 +648,31 @@ bool SettingsPanel::shortcuts_match(const std::string& lowered_query) const
 {
     if (!shortcut_cfg_ || !shortcut_cfg_->shortcut_manager())
         return false;
-    for (const auto& b : shortcut_cfg_->shortcut_manager()->all_bindings())
+    auto* mgr = shortcut_cfg_->shortcut_manager();
+    if (auto* reg = mgr->command_registry())
+    {
+        for (const Command* cmd : reg->all_commands())
+        {
+            if (!cmd)
+                continue;
+            if (settings_lower(cmd->id).find(lowered_query) != std::string::npos
+                || settings_lower(cmd->label).find(lowered_query) != std::string::npos
+                || settings_lower(cmd->category).find(lowered_query) != std::string::npos)
+                return true;
+            const std::string sc_txt = menu_shortcut_text(mgr, reg, cmd->id);
+            if (!sc_txt.empty() && settings_lower(sc_txt).find(lowered_query) != std::string::npos)
+                return true;
+        }
+        return false;
+    }
+    for (const auto& b : mgr->all_bindings())
+    {
         if (settings_lower(b.command_id).find(lowered_query) != std::string::npos)
             return true;
+        if (b.shortcut.valid()
+            && settings_lower(b.shortcut.to_string()).find(lowered_query) != std::string::npos)
+            return true;
+    }
     return false;
 }
 
@@ -1135,15 +1342,97 @@ void SettingsPanel::draw_shortcuts_tab()
         ImGui::Spacing();
     }
 
-    const auto& colors   = ui::theme();
-    auto        bindings = mgr->all_bindings();
+    const auto& colors = ui::theme();
+    auto*       reg    = mgr->command_registry();
 
-    // Count shortcut strings to detect conflicts.
-    std::unordered_map<std::string, int> shortcut_count;
-    for (const auto& b : bindings)
+    // Build a deterministic, deduplicated row list from CommandRegistry when
+    // available so unbound and evicted commands stay visible and editable.
+    struct ShortcutRow
     {
-        if (b.shortcut.valid())
-            shortcut_count[b.shortcut.to_string()]++;
+        std::string command_id;
+        std::string label;
+        std::string category;
+        std::string shortcut_text;
+    };
+    std::vector<ShortcutRow> rows;
+    if (reg)
+    {
+        auto all_cmds = reg->all_commands();
+        rows.reserve(all_cmds.size());
+        for (const Command* cmd : all_cmds)
+        {
+            if (!cmd)
+                continue;
+            ShortcutRow row;
+            row.command_id    = cmd->id;
+            row.label         = cmd->label.empty() ? cmd->id : cmd->label;
+            row.category      = cmd->category;
+            row.shortcut_text = menu_shortcut_text(mgr, reg, cmd->id);
+            rows.push_back(std::move(row));
+        }
+        std::sort(rows.begin(),
+                  rows.end(),
+                  [](const ShortcutRow& a, const ShortcutRow& b)
+                  {
+                      if (a.category != b.category)
+                          return a.category < b.category;
+                      if (a.label != b.label)
+                          return a.label < b.label;
+                      return a.command_id < b.command_id;
+                  });
+    }
+    else
+    {
+        std::unordered_map<std::string, std::string> by_cmd;
+        for (const auto& b : mgr->all_bindings())
+        {
+            std::string txt = b.shortcut.valid() ? b.shortcut.to_string() : "";
+            auto        it  = by_cmd.find(b.command_id);
+            if (it == by_cmd.end() || (!txt.empty() && txt.size() < it->second.size()))
+                by_cmd[b.command_id] = std::move(txt);
+        }
+        rows.reserve(by_cmd.size());
+        for (auto& [id, txt] : by_cmd)
+            rows.push_back({id, id, "", std::move(txt)});
+        std::sort(rows.begin(),
+                  rows.end(),
+                  [](const ShortcutRow& a, const ShortcutRow& b)
+                  { return a.command_id < b.command_id; });
+    }
+
+    // Inline conflict resolution banner when a newly captured key is already taken.
+    if (!pending_conflict_cmd_.empty())
+    {
+        std::string existing_label = pending_conflict_existing_cmd_;
+        if (reg)
+        {
+            if (const Command* ec = reg->find(pending_conflict_existing_cmd_))
+                existing_label = ec->label;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(colors.warning.r, colors.warning.g, colors.warning.b, 1.0f));
+        ImGui::TextWrapped("[!] %s is currently assigned to \"%s\". Replace it?",
+                           pending_conflict_sc_.c_str(),
+                           existing_label.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::SmallButton("Replace##sc_conflict"))
+        {
+            shortcut_cfg_->set_override(pending_conflict_existing_cmd_, "");
+            shortcut_cfg_->set_override(pending_conflict_cmd_, pending_conflict_sc_);
+            shortcut_cfg_->apply_overrides();
+            shortcut_cfg_->save(ShortcutConfig::default_path());
+            pending_conflict_cmd_.clear();
+            pending_conflict_sc_.clear();
+            pending_conflict_existing_cmd_.clear();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel##sc_conflict"))
+        {
+            pending_conflict_cmd_.clear();
+            pending_conflict_sc_.clear();
+            pending_conflict_existing_cmd_.clear();
+        }
+        ImGui::Spacing();
     }
 
     std::string filter = settings_lower(filter_buf_);
@@ -1166,35 +1455,53 @@ void SettingsPanel::draw_shortcuts_tab()
     {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthFixed, 160.0f);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+        ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 118.0f);
         ImGui::TableHeadersRow();
 
         auto& io = ImGui::GetIO();
 
-        for (const auto& b : bindings)
+        for (size_t row_idx = 0; row_idx < rows.size(); ++row_idx)
         {
+            const auto& row = rows[row_idx];
             if (!filter.empty())
             {
-                std::string lower_id = b.command_id;
-                for (char& c : lower_id)
-                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (lower_id.find(filter) == std::string::npos)
+                const bool match_id =
+                    settings_lower(row.command_id).find(filter) != std::string::npos;
+                const bool match_label =
+                    settings_lower(row.label).find(filter) != std::string::npos;
+                const bool match_cat =
+                    settings_lower(row.category).find(filter) != std::string::npos;
+                const bool match_sc =
+                    settings_lower(row.shortcut_text).find(filter) != std::string::npos;
+                if (!match_id && !match_label && !match_cat && !match_sc)
                     continue;
             }
 
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(b.command_id.c_str());
+            if (!row.category.empty())
+            {
+                ImGui::TextColored(ImVec4(colors.text_tertiary.r,
+                                          colors.text_tertiary.g,
+                                          colors.text_tertiary.b,
+                                          1.0f),
+                                   "%s: ",
+                                   row.category.c_str());
+                ImGui::SameLine(0.0f, 0.0f);
+            }
+            ImGui::TextUnformatted(row.label.c_str());
+            if (ImGui::IsItemHovered() && row.label != row.command_id)
+                ImGui::SetTooltip("Command ID: %s", row.command_id.c_str());
 
             ImGui::TableSetColumnIndex(1);
 
-            bool is_capturing = capturing_shortcut_ && capturing_command_id_ == b.command_id;
+            bool is_capturing = capturing_shortcut_ && capturing_command_id_ == row.command_id;
             if (is_capturing)
             {
                 ImGui::TextColored(
                     ImVec4(colors.warning.r, colors.warning.g, colors.warning.b, 1.0f),
-                    "Press key...  (Esc = cancel)");
+                    "Press key... (Esc)");
 
                 // Detect any non-modifier key press.
                 for (ImGuiKey key : k_capturable_keys)
@@ -1206,59 +1513,84 @@ void SettingsPanel::draw_shortcuts_tab()
                         build_capture_shortcut(key, io.KeyCtrl, io.KeyShift, io.KeyAlt);
                     if (!new_sc.empty())
                     {
-                        shortcut_cfg_->set_override(b.command_id, new_sc);
-                        shortcut_cfg_->apply_overrides();
-                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                        const Shortcut    parsed   = Shortcut::from_string(new_sc);
+                        const std::string existing = mgr->command_for_shortcut(parsed);
+                        if (!existing.empty() && existing != row.command_id)
+                        {
+                            pending_conflict_cmd_          = row.command_id;
+                            pending_conflict_sc_           = new_sc;
+                            pending_conflict_existing_cmd_ = existing;
+                        }
+                        else
+                        {
+                            shortcut_cfg_->set_override(row.command_id, new_sc);
+                            shortcut_cfg_->apply_overrides();
+                            shortcut_cfg_->save(ShortcutConfig::default_path());
+                        }
                     }
                     capturing_shortcut_ = false;
+                    capturing_command_id_.clear();
                     break;
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                {
                     capturing_shortcut_ = false;
+                    capturing_command_id_.clear();
+                }
             }
             else
             {
-                std::string sc_str   = b.shortcut.valid() ? b.shortcut.to_string() : "(none)";
-                bool        conflict = b.shortcut.valid()
-                                && shortcut_count.contains(b.shortcut.to_string())
-                                && shortcut_count.at(b.shortcut.to_string()) > 1;
-
-                if (conflict)
+                const std::string sc_str = row.shortcut_text.empty() ? "(none)" : row.shortcut_text;
+                if (row.shortcut_text.empty())
                 {
-                    // Use theme error token (not hardcoded) and prepend "[!]" so
-                    // the conflict is communicated by shape as well as color (WCAG 1.4.1).
-                    ImGui::PushStyleColor(
-                        ImGuiCol_Text,
-                        ImVec4(colors.error.r, colors.error.g, colors.error.b, 1.0f));
-                    sc_str.insert(0, "[!] ");
+                    ImGui::TextColored(ImVec4(colors.text_tertiary.r,
+                                              colors.text_tertiary.g,
+                                              colors.text_tertiary.b,
+                                              1.0f),
+                                       "%s",
+                                       sc_str.c_str());
                 }
-                ImGui::TextUnformatted(sc_str.c_str());
-                if (conflict)
-                    ImGui::PopStyleColor();
+                else
+                {
+                    ImGui::TextUnformatted(sc_str.c_str());
+                }
             }
 
             ImGui::TableSetColumnIndex(2);
-            ImGui::PushID(b.command_id.c_str());
+            ImGui::PushID(static_cast<int>(row_idx));
 
             if (!capturing_shortcut_)
             {
                 if (ImGui::SmallButton("Edit"))
                 {
                     capturing_shortcut_   = true;
-                    capturing_command_id_ = b.command_id;
+                    capturing_command_id_ = row.command_id;
+                    pending_conflict_cmd_.clear();
                 }
-                if (shortcut_cfg_->has_override(b.command_id))
+                if (!row.shortcut_text.empty())
                 {
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("X"))
+                    if (ImGui::SmallButton("Clear"))
                     {
-                        shortcut_cfg_->remove_override(b.command_id);
+                        shortcut_cfg_->set_override(row.command_id, "");
                         shortcut_cfg_->apply_overrides();
                         shortcut_cfg_->save(ShortcutConfig::default_path());
                     }
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Remove custom shortcut override");
+                        ImGui::SetTooltip("Unbind shortcut");
+                }
+                if (shortcut_cfg_->has_override(row.command_id))
+                {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("X"))
+                    {
+                        shortcut_cfg_->remove_override(row.command_id);
+                        shortcut_cfg_->apply_overrides();
+                        shortcut_cfg_->save(ShortcutConfig::default_path());
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Revert to default shortcut");
                 }
             }
 

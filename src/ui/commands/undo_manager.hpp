@@ -108,8 +108,8 @@ class UndoManager
     std::vector<UndoAction> redo_stack_;
     uint64_t                revision_ = 0;
 
-    // Group state
-    bool                    grouping_ = false;
+    // Group state (depth counter supports nested begin_group/end_group)
+    size_t                  group_depth_ = 0;
     std::string             group_description_;
     std::vector<UndoAction> group_actions_;
 };

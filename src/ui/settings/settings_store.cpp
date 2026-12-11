@@ -73,6 +73,32 @@ std::string read_json_string(const std::string& json, const std::string& key)
     return json.substr(pos + 1, end - pos - 1);
 }
 
+// A string value with its JSON escapes resolved (paths: backslashes, quotes).
+std::string read_json_escaped_string(const std::string& json, const std::string& key)
+{
+    auto pos = json_find_key(json, key);
+    if (pos == std::string::npos)
+        return {};
+    pos = json.find(':', pos + key.size() + 2);
+    if (pos == std::string::npos)
+        return {};
+    pos = json.find_first_not_of(" \t\r\n", pos + 1);
+    if (pos == std::string::npos || json[pos] != '"')
+        return {};
+    std::string value;
+    for (++pos; pos < json.size() && json[pos] != '"'; ++pos)
+    {
+        char c = json[pos];
+        if (c == '\\' && pos + 1 < json.size())
+        {
+            const char e = json[++pos];
+            c            = e == 'n' ? '\n' : e == 'r' ? '\r' : e == 't' ? '\t' : e;
+        }
+        value += c;
+    }
+    return value;
+}
+
 bool read_json_bool(const std::string& json, const std::string& key, bool def)
 {
     std::string search = "\"" + key + "\"";
@@ -205,6 +231,7 @@ std::string serialize(const SettingsData& d)
         os << "    \"glass_blur_enabled\": " << (g.blur_enabled ? "true" : "false");
     }
     os << "\n  },\n";
+    os << R"(  "last_export_dir": ")" << escape_json(d.last_export_dir) << "\",\n";
     os << "  \"recent_files\": [";
     for (size_t i = 0; i < d.recent_files.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.recent_files[i]) << '"';
@@ -340,6 +367,8 @@ bool SettingsStore::load(const std::string& path)
             data_.glass_theme = glass_theme;
         }
     }
+
+    data_.last_export_dir = read_json_escaped_string(json, "last_export_dir");
 
     data_.recent_files.clear();
     for (const std::string& f : read_json_string_array(json, "recent_files"))

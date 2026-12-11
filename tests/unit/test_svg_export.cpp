@@ -1336,11 +1336,15 @@ TEST(SvgExport, ExportOptionsCarryThePerExportTheme)
     ASSERT_TRUE(fig.save_png((dir / "themed.png").string(), {.width = 64, .theme = "dark"}));
     EXPECT_EQ(fig.export_req_.png_theme, "dark");
     EXPECT_EQ(fig.export_req_.png_width, 64u);
-    // The original signatures keep working and use the app theme.
+    // The original signatures keep working and use the app theme.  A further
+    // request for another file queues behind the pending one.
     ASSERT_TRUE(fig.save_png((dir / "plain.png").string(), 32, 32));
-    EXPECT_TRUE(fig.export_req_.png_theme.empty());
+    ASSERT_EQ(fig.queued_exports_.size(), 1u);
+    EXPECT_TRUE(fig.queued_exports_[0].png_theme.empty());
+    EXPECT_EQ(fig.export_req_.png_theme, "dark");
     ASSERT_TRUE(fig.save_svg((dir / "plain.svg").string()));
-    EXPECT_TRUE(fig.export_req_.svg_theme.empty());
+    ASSERT_EQ(fig.queued_exports_.size(), 2u);
+    EXPECT_TRUE(fig.queued_exports_[1].svg_theme.empty());
 }
 
 // write_svg()/to_string() without an SvgStyle must still honour the figure's
@@ -1775,3 +1779,94 @@ TEST(SvgExport, MathtextBecomesTspans)
 }
 
 }   // namespace spectra
+
+namespace spectra
+{
+
+// QA 2026-12: colorbars were only drawn by the GPU overlay, so vector exports
+// (and the export dialog's PNG) lost them.  A 2x2 grid of colormapped plots
+// exports four colorbar groups, each with a gradient image and tick labels.
+TEST(SvgExport, ColorbarsOfEveryAxesAreExported)
+{
+    Figure             fig({1000, 800});
+    std::vector<float> values(16);
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<float>(i);
+    for (int i = 1; i <= 4; ++i)
+    {
+        auto& ax = fig.subplot(2, 2, i);
+        ax.imshow(values, 4, 4);
+        ax.show_colorbar(true);
+    }
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+
+    size_t groups = 0;
+    for (size_t pos = svg.find("class=\"colorbar\""); pos != std::string::npos;
+         pos        = svg.find("class=\"colorbar\"", pos + 1))
+        ++groups;
+    EXPECT_EQ(groups, 4u);
+
+    // No colorbar when it is switched off.
+    for (auto& ax : fig.axes_mut())
+        ax->show_colorbar(false);
+    fig.compute_layout();
+    EXPECT_EQ(SvgExporter::to_string(fig).find("class=\"colorbar\""), std::string::npos);
+}
+
+}   // namespace spectra
+
+// QA 2026-12: a 2M-point series exported as a multi-megabyte SVG.  Long
+// x-sorted lines are reduced per quarter pixel column (M4), keeping extremes.
+TEST(SvgExport, HugeSortedLineIsSimplified)
+{
+    using namespace spectra;
+    const size_t       n = 400000;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = std::sin(static_cast<float>(i) * 0.001f) + ((i % 7) == 0 ? 0.2f : 0.0f);
+    }
+    y[123456] = 9.0f;   // a one-sample spike must survive
+    Figure fig({.width = 800, .height = 600});
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(x, y);
+    ax.xlim(0.0f, static_cast<float>(n));
+    ax.ylim(-2.0f, 10.0f);
+    fig.compute_layout();
+    const std::string svg = SvgExporter::to_string(fig);
+    EXPECT_NE(svg.find("<path class=\"line\""), std::string::npos);
+    EXPECT_LT(svg.size(), 400u * 1024u);   // was ~6 MB
+
+    // The spike's pixel row is still reached: same y extent as a small figure
+    // that holds only the spike's neighbourhood would map to.
+    Figure ref({.width = 800, .height = 600});
+    auto&  rax = ref.subplot(1, 1, 1);
+    rax.line(std::vector<float>{123455.0f, 123456.0f, 123457.0f},
+             std::vector<float>{y[123455], 9.0f, y[123457]});
+    rax.xlim(0.0f, static_cast<float>(n));
+    rax.ylim(-2.0f, 10.0f);
+    ref.compute_layout();
+    const std::string ref_svg = SvgExporter::to_string(ref);
+    const size_t      at      = ref_svg.find("<path class=\"line\"");
+    ASSERT_NE(at, std::string::npos);
+    const size_t l1 = ref_svg.find('L', at);
+    const size_t l2 = ref_svg.find('L', l1 + 1);
+    ASSERT_NE(l2, std::string::npos);
+    const std::string spike_point = ref_svg.substr(l1, l2 - l1);   // "Lx y"
+    EXPECT_NE(svg.find(spike_point), std::string::npos) << spike_point;
+
+    // Unsorted x (a parametric curve) is written in full.
+    std::vector<float> cx(40000), cy(40000);
+    for (size_t i = 0; i < cx.size(); ++i)
+    {
+        cx[i] = std::cos(static_cast<float>(i) * 0.01f);
+        cy[i] = std::sin(static_cast<float>(i) * 0.01f);
+    }
+    Figure curve({.width = 800, .height = 600});
+    curve.subplot(1, 1, 1).line(cx, cy);
+    curve.compute_layout();
+    const std::string curve_svg = SvgExporter::to_string(curve);
+    EXPECT_GT(curve_svg.size(), 39000u * 6u);   // every point is still there
+}

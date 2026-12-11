@@ -258,7 +258,8 @@ struct Box
 // Place a w x h box next to an anchor point: preferably to the right
 // (offset_x) and above (gap_above), flipping to the left / below
 // (offset_below) when that side would leave the window, and finally clamping
-// all four edges to the window minus margin.
+// all four edges to the window minus margin.  top is the upper limit of the
+// usable area (e.g. the pane's plot area, so the box never covers a tab strip).
 inline Box place_near_anchor(float anchor_x,
                              float anchor_y,
                              float w,
@@ -268,15 +269,17 @@ inline Box place_near_anchor(float anchor_x,
                              float offset_below,
                              float window_w,
                              float window_h,
-                             float margin = WINDOW_MARGIN)
+                             float margin = WINDOW_MARGIN,
+                             float top    = 0.0f)
 {
-    Box b{anchor_x + offset_x, anchor_y - h - gap_above, w, h};
+    const float y_lo = std::max(margin, top);
+    Box         b{anchor_x + offset_x, anchor_y - h - gap_above, w, h};
     if (b.x + w > window_w - margin)
         b.x = anchor_x - w - offset_x;
-    if (b.y < margin)
+    if (b.y < y_lo)
         b.y = anchor_y + offset_below;
     b.x = clamp_span(b.x, w, margin, window_w - margin);
-    b.y = clamp_span(b.y, h, margin, window_h - margin);
+    b.y = clamp_span(b.y, h, y_lo, window_h - margin);
     return b;
 }
 

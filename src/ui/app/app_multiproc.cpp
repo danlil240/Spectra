@@ -157,10 +157,22 @@ void App::run_multiproc()
             return;
         }
 
+        // One pass per figure, plus one for each further queued save request.
+        std::vector<FigureId> export_passes;
         for (auto id : registry_.all_ids())
         {
-            Figure* fig = registry_.get(id);
+            const Figure* fig = registry_.get(id);
+            export_passes.insert(export_passes.end(),
+                                 1 + (fig ? fig->queued_exports_.size() : 0),
+                                 id);
+        }
+        for (size_t pass = 0; pass < export_passes.size(); ++pass)
+        {
+            const FigureId id  = export_passes[pass];
+            Figure*        fig = registry_.get(id);
             if (!fig)
+                continue;
+            if (pass > 0 && export_passes[pass - 1] == id && !fig->advance_export_queue())
                 continue;
             fig->compute_layout();
 
@@ -223,7 +235,8 @@ void App::run_multiproc()
                     if (!ImageExporter::write_png(fig->export_req_.png_path,
                                                   pixels.data(),
                                                   export_w,
-                                                  export_h))
+                                                  export_h,
+                                                  fig->export_req_.png_dpi))
                         SPECTRA_LOG_ERROR("app",
                                           "Failed to write PNG: {}",
                                           fig->export_req_.png_path);

@@ -44,6 +44,12 @@ using namespace spectra;
 namespace
 {
 
+// Menu text for a stored binding: "Ctrl+S" here, "Cmd+S" on macOS.
+[[maybe_unused]] std::string shown(const char* binding)
+{
+    return spectra::Shortcut::from_string(binding).display_string();
+}
+
 constexpr const char* kThemes[] = {"dark", "night", "light", "high_contrast"};
 
 // Backend that does nothing; enough to construct a Renderer / SessionRuntime.
@@ -198,7 +204,7 @@ TEST_F(UiShellFixture, ShellFileExitRunsAppQuit)
     const auto* exit_item = find_item(ui.app_shell->menu_bar(), "File", "Exit");
     ASSERT_NE(exit_item, nullptr);
     EXPECT_EQ(exit_item->command_id, "app.quit");
-    EXPECT_EQ(ui.app_shell->menu_bar().shortcut_resolver()("app.quit"), "Ctrl+Q");
+    EXPECT_EQ(ui.app_shell->menu_bar().shortcut_resolver()("app.quit"), shown("Ctrl+Q"));
 
     ASSERT_TRUE(exit_item->on_click);
     exit_item->on_click();

@@ -412,7 +412,32 @@ void DataInteraction::draw_overlays(float       window_width,
 
     // Draw tooltip last (on top); the compare readout already lists the series.
     if (!compare_drawn_)
+    {
+        // Keep the tooltip inside the pane's plot area: the top of the
+        // highest subplot is the limit, so it flips below the point instead
+        // of covering the tab strip.
+        float top = 0.0f;
+        if (overlay_figure)
+        {
+            bool any = false;
+            for (const auto& a : overlay_figure->all_axes())
+            {
+                if (!a || a->viewport().h <= 0.0f)
+                    continue;
+                top = any ? std::min(top, a->viewport().y) : a->viewport().y;
+                any = true;
+            }
+            for (const auto& a : overlay_figure->axes())
+            {
+                if (!a || a->viewport().h <= 0.0f)
+                    continue;
+                top = any ? std::min(top, a->viewport().y) : a->viewport().y;
+                any = true;
+            }
+        }
+        tooltip_.set_top_limit(top);
         tooltip_.draw(nearest_, window_width, window_height, dl);
+    }
 }
 
 bool DataInteraction::draw_spikes_3d(ImDrawList* dl)
@@ -851,7 +876,7 @@ void DataInteraction::cancel_marker_drag()
     drag_marker_ = -1;
 }
 
-bool DataInteraction::step_selected_markers(int delta)
+bool DataInteraction::step_selected_markers(int delta, bool to_extremum)
 {
     bool any = false;
     for (size_t i = 0; i < markers_.count(); ++i)
@@ -862,7 +887,9 @@ bool DataInteraction::step_selected_markers(int delta)
         if (last_figure_ && !marker_in_figure(*m, *last_figure_))
             continue;
         any = true;
-        if (auto next = measure::step_index(*m->series, m->point_index, delta))
+        if (auto next = to_extremum
+                            ? measure::next_local_extremum(*m->series, m->point_index, delta)
+                            : measure::step_index(*m->series, m->point_index, delta))
             markers_.move_to_point(i, *next);
     }
     return any;
@@ -1019,6 +1046,26 @@ void DataInteraction::update_region_drag(double screen_x, double screen_y)
 void DataInteraction::finish_region_select()
 {
     region_.finish(region_axes_ ? region_axes_ : active_axes_);
+}
+
+void DataInteraction::set_region_action_callback(RegionActionCallback cb)
+{
+    region_action_ = std::move(cb);
+    if (!region_action_)
+    {
+        region_.set_action_callback(nullptr);
+        return;
+    }
+    region_.set_action_callback(
+        [this](RegionSelect::Action action)
+        {
+            const Axes* axes = region_axes_ ? region_axes_ : active_axes_;
+            if (axes && region_action_)
+                region_action_(action == RegionSelect::Action::ExportCsv,
+                               axes,
+                               region_.data_x_min(),
+                               region_.data_x_max());
+        });
 }
 
 void DataInteraction::dismiss_region_select()
@@ -1317,13 +1364,10 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     // otherwise a point on a line / contour segment within the radius; only
     // then an area under the cursor (bar, histogram bin, image cell).  The
     // closest vertex is still reported beyond the radius (tooltip fades out).
-    const float snap_px    = tooltip_.snap_radius();
-    const float snap2      = snap_px * snap_px;
-    float       seg_dist2  = std::numeric_limits<float>::max();
-    bool        area_found = false;
-    // A segment beats a vertex inside the radius only when it is clearly
-    // closer, so hovering near a sample keeps reporting that exact sample.
-    constexpr float    SEGMENT_BIAS_PX = 3.0f;
+    const float        snap_px    = tooltip_.snap_radius();
+    const float        snap2      = snap_px * snap_px;
+    float              seg_dist2  = std::numeric_limits<float>::max();
+    bool               area_found = false;
     NearestPointResult seg_best;
     NearestPointResult area_best;
 
@@ -1678,7 +1722,40 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     {
         const float vd = best.found ? std::sqrt(best_dist2) : std::numeric_limits<float>::max();
         const float sd = std::sqrt(seg_dist2);
-        if (!(best.found && best_dist2 <= snap2) || sd + SEGMENT_BIAS_PX < vd)
+        // Inside the radius the sample wins when it is a peak / trough or
+        // when samples are far enough apart to tell them from the line, so a
+        // peak reads its true value instead of a point on the slope next to it.
+        bool sample_wins = false;
+        if (best.found && best_dist2 <= snap2)
+        {
+            bool  extremum = false;
+            float gap_px   = 0.0f;
+            if (best.series && best.axes && best.kind == HoverHitKind::Vertex)
+            {
+                extremum = measure::is_local_extremum(*best.series, best.point_index);
+                const AxisMapping vmap(*best.axes);
+                gap_px = std::numeric_limits<float>::max();
+                for (int d : {-1, 1})
+                {
+                    if (d < 0 && best.point_index == 0)
+                        continue;
+                    double nx = 0.0, ny = 0.0;
+                    if (!measure::point_at(*best.series,
+                                           d < 0 ? best.point_index - 1 : best.point_index + 1,
+                                           nx,
+                                           ny))
+                        continue;
+                    const auto dx = static_cast<float>(vmap.to_screen_x(nx)) - best.screen_x;
+                    const auto dy = static_cast<float>(vmap.to_screen_y(ny)) - best.screen_y;
+                    if (std::isfinite(dx) && std::isfinite(dy))
+                        gap_px = std::min(gap_px, std::sqrt(dx * dx + dy * dy));
+                }
+                if (gap_px == std::numeric_limits<float>::max())
+                    gap_px = 0.0f;
+            }
+            sample_wins = measure::hover_prefers_sample(extremum, gap_px, vd, sd);
+        }
+        if (!sample_wins)
         {
             best       = seg_best;
             best_dist2 = seg_dist2;
@@ -1856,6 +1933,16 @@ uint64_t DataInteraction::overlay_fingerprint(const Figure& figure) const
         h = fnv_mix(h, a.axes_index);
         h = fnv_mix(h, a.text.data(), a.text.size());
     }
+    // A dragged legend is a change to save.  LegendEntry::outside is not
+    // hashed: the layout decides it, not the user.
+    for (const auto& l : snap.legends)
+    {
+        if (l.dx == 0.0f && l.dy == 0.0f)
+            continue;
+        h = fnv_mix(h, l.axes_index);
+        h = fnv_mix(h, l.dx);
+        h = fnv_mix(h, l.dy);
+    }
     return h;
 }
 
@@ -1911,6 +1998,28 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         snap.annotations.push_back(std::move(ae));
     }
 
+    // Legends: drag offset and automatic outside placement, indexed as
+    // draw_legend_for_figure() does (2D axes, then all_axes()).
+    {
+        const auto fig_id      = reinterpret_cast<uintptr_t>(&figure);
+        const bool best        = figure.legend().position == LegendPosition::Best;
+        size_t     idx         = 0;
+        auto       capture_one = [&](const AxesBase* ax)
+        {
+            OverlaySnapshot::LegendEntry le;
+            le.axes_index    = idx;
+            const bool moved = legend_.drag_offset(fig_id, idx, le.dx, le.dy);
+            le.outside       = ax && best && ax->outside_legend_area().w > 0.0f;
+            if (moved || le.outside)
+                snap.legends.push_back(le);
+            ++idx;
+        };
+        for (const auto& ax : figure.axes())
+            capture_one(ax.get());
+        for (const auto& ax : figure.all_axes())
+            capture_one(ax.get());
+    }
+
     return snap;
 }
 
@@ -1926,6 +2035,29 @@ void DataInteraction::restore_overlay_snapshot(const OverlaySnapshot& snapshot, 
 
 void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, Figure& figure)
 {
+    // Legends first: they do not depend on markers or annotations.
+    {
+        const auto   fig_id = reinterpret_cast<uintptr_t>(&figure);
+        const size_t n2d    = figure.axes().size();
+        for (const auto& le : snapshot.legends)
+        {
+            AxesBase* ax = nullptr;
+            if (le.axes_index < n2d)
+                ax = figure.axes_mut()[le.axes_index].get();
+            else if (le.axes_index - n2d < figure.all_axes().size())
+                ax = figure.all_axes_mut()[le.axes_index - n2d].get();
+            if (!ax)
+                continue;
+            legend_.set_drag_offset(fig_id, le.axes_index, le.dx, le.dy);
+            // An automatic legend keeps the strip it has (legend_layout::
+            // auto_outside): reserve a token strip so the first layout puts
+            // it outside again whatever part of the data is in view.
+            if (le.outside && figure.legend().position == LegendPosition::Best
+                && !(ax->outside_legend_area().w > 0.0f))
+                ax->set_viewport(Rect{0.0f, 0.0f, 100.0f, 100.0f}, 1.0f);
+        }
+    }
+
     // Helper: resolve an axes index to a pointer
     auto resolve_axes_ptr = [&](size_t idx) -> const Axes*
     {

@@ -2,7 +2,11 @@
 
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 
+#include <spectra/axes.hpp>
+#include <spectra/series.hpp>
+
 #include <algorithm>
+#include <iterator>
 #include <cctype>
 #include <cstring>
 
@@ -105,6 +109,7 @@ void DataSidebarModel::refresh()
         sources_[i].clear();
         providers_[i]->list_sources(sources_[i]);
     }
+    drop_dead_series();
     rebuild_rows();
 }
 
@@ -467,14 +472,84 @@ PlotResult DataSidebarModel::plot_field(size_t            provider,
                                         const PlotTarget& target)
 {
     PlotResult result;
+    if (before_plot_)
+        before_plot_();
     if (provider >= providers_.size())
         result = {false, "Unknown data source"};
     else
         result = providers_[provider]->plot_field(source_key, field_key, target);
     if (result.message.empty())
         result.message = result.ok ? "Plotted" : "Could not plot that field";
+    if (after_plot_)
+        after_plot_(result);
     set_status(result.message, !result.ok);
+    if (result.ok && result.series && series_alive_)
+        plotted_.push_back({provider, source_key, field_key, result.series, target.axes});
     return result;
+}
+
+void DataSidebarModel::set_series_hooks(SeriesAliveFn alive, SeriesRemoveFn remove)
+{
+    series_alive_  = std::move(alive);
+    series_remove_ = std::move(remove);
+    if (!series_alive_)
+        plotted_.clear();
+}
+
+void DataSidebarModel::drop_dead_series()
+{
+    if (plotted_.empty())
+        return;
+    plotted_.erase(std::remove_if(plotted_.begin(),
+                                  plotted_.end(),
+                                  [&](const Plotted& p)
+                                  { return !series_alive_ || !series_alive_(p.series); }),
+                   plotted_.end());
+}
+
+const Series* DataSidebarModel::plotted_series(size_t   provider,
+                                               uint64_t source_key,
+                                               uint64_t field_key) const
+{
+    for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
+    {
+        if (it->provider == provider && it->source_key == source_key && it->field_key == field_key)
+            return it->series;
+    }
+    return nullptr;
+}
+
+const Series* DataSidebarModel::plotted_series(size_t row) const
+{
+    if (plotted_.empty() || row >= rows_.size() || rows_[row].kind != RowKind::Field)
+        return nullptr;
+    const DataRow&    r   = rows_[row];
+    const DataSource& src = sources_[r.provider][r.source];
+    return plotted_series(r.provider, src.key, src.fields[r.field].key);
+}
+
+PlotResult DataSidebarModel::toggle_row(size_t row)
+{
+    if (row >= rows_.size() || rows_[row].kind != RowKind::Field)
+        return {false, "Not a field"};
+    drop_dead_series();
+    const DataRow&    r     = rows_[row];
+    const DataSource& src   = sources_[r.provider][r.source];
+    const DataField&  field = src.fields[r.field];
+    for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
+    {
+        if (it->provider != r.provider || it->source_key != src.key || it->field_key != field.key)
+            continue;
+        if (!series_remove_)
+            break;
+        const Plotted gone = *it;
+        plotted_.erase(std::next(it).base());
+        series_remove_(gone.owner, gone.series);
+        PlotResult result{true, "Removed " + field.name + " from the plot"};
+        set_status(result.message, false);
+        return result;
+    }
+    return plot_row(row);
 }
 
 PlotResult DataSidebarModel::plot_payload(const DataFieldDragPayload& payload,

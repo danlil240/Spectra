@@ -1,6 +1,7 @@
 // render_geometry.cpp — Grid, border, tick marks, screen-space overlay, plot text.
 // Split from renderer.cpp for focused module ownership.
 
+#include "core/colorbar_layout.hpp"
 #include "renderer.hpp"
 
 #include <algorithm>
@@ -1088,10 +1089,21 @@ Rect Renderer::figure_background_region(const Figure& figure)
         {
             if (!ax)
                 continue;
-            scale          = std::max(scale, ax->text_scale());
-            const Rect& vp = ax->viewport();
-            if (!(vp.w > 0.0f) || !(vp.h > 0.0f))
+            scale            = std::max(scale, ax->text_scale());
+            const Rect& plot = ax->viewport();
+            if (!(plot.w > 0.0f) || !(plot.h > 0.0f))
                 continue;
+            // The axes' whole layout cell: the plot area plus the strips
+            // carved out of it for a colorbar and an outside legend.  Without
+            // them the legend / colorbar would sit on the theme canvas next to
+            // an overridden (e.g. white "paper") plot background.
+            Rect vp = plot;
+            if (colorbar_layout::wants_colorbar(*ax))
+                vp.w += std::min(colorbar_layout::RESERVED_WIDTH,
+                                 plot.w * colorbar_layout::MAX_RESERVED_FRACTION
+                                     / (1.0f - colorbar_layout::MAX_RESERVED_FRACTION));
+            if (const Rect& lg = ax->outside_legend_area(); lg.w > 0.0f && lg.h > 0.0f)
+                vp.w = std::max(vp.x + vp.w, lg.x + lg.w) - vp.x;
             if (!any)
             {
                 x0  = vp.x;

@@ -92,6 +92,7 @@ bool run_offscreen_export(const OffscreenExportJob& job, std::string* error)
         default:
             opts.width  = job.size.pixel_width;
             opts.height = job.size.pixel_height;
+            opts.dpi    = job.size.dpi;
             queued      = fig->save_png(job.out_path, opts);
             break;
     }

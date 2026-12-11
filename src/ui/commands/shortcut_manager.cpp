@@ -29,6 +29,7 @@ constexpr int KEY_Z             = 90;
 constexpr int KEY_LEFT_BRACKET  = 91;
 constexpr int KEY_BACKSLASH     = 92;
 constexpr int KEY_RIGHT_BRACKET = 93;
+constexpr int KEY_GRAVE_ACCENT  = 96;
 constexpr int KEY_ESCAPE        = 256;
 constexpr int KEY_ENTER         = 257;
 constexpr int KEY_TAB           = 258;
@@ -45,6 +46,15 @@ constexpr int KEY_HOME          = 268;
 constexpr int KEY_END           = 269;
 constexpr int KEY_F1            = 290;
 constexpr int KEY_F12           = 301;
+constexpr int KEY_KP_0          = 320;
+constexpr int KEY_KP_9          = 329;
+constexpr int KEY_KP_DECIMAL    = 330;
+constexpr int KEY_KP_DIVIDE     = 331;
+constexpr int KEY_KP_MULTIPLY   = 332;
+constexpr int KEY_KP_SUBTRACT   = 333;
+constexpr int KEY_KP_ADD        = 334;
+constexpr int KEY_KP_ENTER      = 335;
+constexpr int KEY_KP_EQUAL      = 336;
 
 // Named aliases for readability in register_defaults()
 constexpr int KEY_B = 66;
@@ -86,6 +96,10 @@ static std::string key_to_string(int key)
         std::string result("F");
         result += std::to_string(key - KEY_F1 + 1);
         return result;
+    }
+    if (key >= KEY_KP_0 && key <= KEY_KP_9)
+    {
+        return "KP" + std::to_string(key - KEY_KP_0);
     }
     switch (key)
     {
@@ -139,6 +153,22 @@ static std::string key_to_string(int key)
             return "/";
         case KEY_BACKSLASH:
             return "\\";
+        case KEY_GRAVE_ACCENT:
+            return "`";
+        case KEY_KP_DECIMAL:
+            return "KP.";
+        case KEY_KP_DIVIDE:
+            return "KP/";
+        case KEY_KP_MULTIPLY:
+            return "KP*";
+        case KEY_KP_SUBTRACT:
+            return "KP-";
+        case KEY_KP_ADD:
+            return "KP+";
+        case KEY_KP_ENTER:
+            return "KPEnter";
+        case KEY_KP_EQUAL:
+            return "KP=";
         default:
             return "Key" + std::to_string(key);
     }
@@ -176,6 +206,10 @@ static int string_to_key(const std::string& str)
                 return KEY_SLASH;
             case '\\':
                 return KEY_BACKSLASH;
+            case '`':
+                return KEY_GRAVE_ACCENT;
+            case '+':
+                return KEY_EQUAL;
         }
     }
 
@@ -214,6 +248,25 @@ static int string_to_key(const std::string& str)
         return KEY_HOME;
     if (lower == "end")
         return KEY_END;
+    if (lower == "plus")
+        return KEY_EQUAL;
+    if (lower == "kp." || lower == "kpdecimal")
+        return KEY_KP_DECIMAL;
+    if (lower == "kp/" || lower == "kpdivide")
+        return KEY_KP_DIVIDE;
+    if (lower == "kp*" || lower == "kpmultiply")
+        return KEY_KP_MULTIPLY;
+    if (lower == "kp-" || lower == "kpsubtract")
+        return KEY_KP_SUBTRACT;
+    if (lower == "kp+" || lower == "kpadd")
+        return KEY_KP_ADD;
+    if (lower == "kpenter")
+        return KEY_KP_ENTER;
+    if (lower == "kp=" || lower == "kpequal")
+        return KEY_KP_EQUAL;
+    if (lower.size() == 3 && lower[0] == 'k' && lower[1] == 'p' && lower[2] >= '0'
+        && lower[2] <= '9')
+        return KEY_KP_0 + (lower[2] - '0');
 
     // F-keys
     if (lower.size() >= 2 && lower[0] == 'f')
@@ -241,10 +294,85 @@ std::string Shortcut::to_string() const
     return result;
 }
 
+bool Shortcut::is_mac_platform()
+{
+#ifdef __APPLE__
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::string Shortcut::display_string(bool mac) const
+{
+    if (!mac)
+        return to_string();
+    // macOS order: Ctrl, Alt (Option), Shift, Cmd.
+    std::string result;
+    if (has_mod(mods, KeyMod::Super))
+        result += "Ctrl+";   // only reachable from a hand-written "Super+" binding
+    if (has_mod(mods, KeyMod::Alt))
+        result += "Option+";
+    if (has_mod(mods, KeyMod::Shift))
+        result += "Shift+";
+    if (has_mod(mods, KeyMod::Control))
+        result += "Cmd+";
+    result += key_to_string(key);
+    return result;
+}
+
+KeyMod Shortcut::platform_mods(int glfw_mods, bool mac)
+{
+    int mods = glfw_mods & 0x0F;   // our modifier bits
+    if (mac && (mods & static_cast<int>(KeyMod::Super)))
+    {
+        mods &= ~static_cast<int>(KeyMod::Super);
+        mods |= static_cast<int>(KeyMod::Control);
+    }
+    return static_cast<KeyMod>(mods);
+}
+
 Shortcut Shortcut::from_string(const std::string& str)
 {
-    Shortcut                 s;
-    std::istringstream       iss(str);
+    Shortcut s;
+
+    // Trim surrounding whitespace first so trailing "+" (e.g. "+" or "Ctrl++")
+    // or "KP+" is preserved as the key token instead of dropped by splitting on '+'.
+    size_t first = 0;
+    while (first < str.size() && std::isspace(static_cast<unsigned char>(str[first])))
+        ++first;
+    size_t last = str.size();
+    while (last > first && std::isspace(static_cast<unsigned char>(str[last - 1])))
+        --last;
+    std::string trimmed = str.substr(first, last - first);
+    if (trimmed.empty())
+        return s;
+
+    std::string key_override;
+    if (trimmed == "+")
+    {
+        key_override = "+";
+        trimmed.clear();
+    }
+    else if (trimmed.size() >= 2 && trimmed.back() == '+')
+    {
+        if (trimmed.size() >= 3
+            && (trimmed[trimmed.size() - 3] == 'K' || trimmed[trimmed.size() - 3] == 'k')
+            && (trimmed[trimmed.size() - 2] == 'P' || trimmed[trimmed.size() - 2] == 'p'))
+        {
+            key_override = "KP+";
+            trimmed.resize(trimmed.size() - 3);
+            if (!trimmed.empty() && trimmed.back() == '+')
+                trimmed.pop_back();
+        }
+        else if (trimmed[trimmed.size() - 2] == '+')
+        {
+            key_override = "+";
+            trimmed.resize(trimmed.size() - 2);
+        }
+    }
+
+    std::istringstream       iss(trimmed);
     std::string              token;
     std::vector<std::string> parts;
 
@@ -259,6 +387,9 @@ Shortcut Shortcut::from_string(const std::string& str)
         if (!token.empty())
             parts.push_back(token);
     }
+
+    if (!key_override.empty())
+        parts.push_back(key_override);
 
     if (parts.empty())
         return s;
@@ -343,16 +474,22 @@ void ShortcutManager::set_key_gate(KeyGate gate)
     key_gate_ = std::move(gate);
 }
 
+static bool is_repeatable_command(const std::string& cmd_id)
+{
+    return cmd_id.starts_with("view.pan_") || cmd_id == "view.zoom_in" || cmd_id == "view.zoom_out"
+           || cmd_id == "anim.step_back" || cmd_id == "anim.step_forward";
+}
+
 bool ShortcutManager::on_key(int key, int action, int mods)
 {
-    if (action != kGlfwPress)
+    if (action != kGlfwPress && action != kGlfwRepeat)
         return false;
     if (!registry_)
         return false;
 
     Shortcut sc;
     sc.key  = key;
-    sc.mods = static_cast<KeyMod>(mods & 0x0F);   // Mask to our modifier bits
+    sc.mods = Shortcut::platform_mods(mods, Shortcut::is_mac_platform());
 
     std::string cmd_id;
     KeyGate     gate;
@@ -364,6 +501,9 @@ bool ShortcutManager::on_key(int key, int action, int mods)
         cmd_id = it->second;
         gate   = key_gate_;
     }
+
+    if (action == kGlfwRepeat && !is_repeatable_command(cmd_id))
+        return false;
 
     if (gate && !gate(sc, cmd_id))
         return true;
@@ -386,14 +526,22 @@ void ShortcutManager::register_defaults()
     bind({KEY_HOME, KeyMod::None}, "view.home");
     bind({KEY_END, KeyMod::None}, "view.follow_live");
 
-    // Keyboard zoom (+/- keys) — accessible without mouse
+    // "?" (Shift+/ on a US layout) opens the shortcut sheet, like F1.
+    bind({KEY_SLASH, KeyMod::Shift}, "help.shortcuts");
+
+    // Keyboard zoom (+/- keys, including Shift+= and NumPad +/-) — accessible without mouse
     bind({KEY_EQUAL, KeyMod::None}, "view.zoom_in");
+    bind({KEY_EQUAL, KeyMod::Shift}, "view.zoom_in");
+    bind({KEY_KP_ADD, KeyMod::None}, "view.zoom_in");
     bind({KEY_MINUS, KeyMod::None}, "view.zoom_out");
+    bind({KEY_KP_SUBTRACT, KeyMod::None}, "view.zoom_out");
 
     // Keyboard pan (arrow keys) — accessible without mouse
     bind({KEY_LEFT, KeyMod::None}, "view.pan_left");
     bind({KEY_RIGHT, KeyMod::None}, "view.pan_right");
     bind({KEY_UP, KeyMod::None}, "view.pan_up");
+    bind({KEY_LEFT, KeyMod::Control}, "view.tip_prev_extremum");
+    bind({KEY_RIGHT, KeyMod::Control}, "view.tip_next_extremum");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
     // Command palette
@@ -403,8 +551,11 @@ void ShortcutManager::register_defaults()
     bind({KEY_O, KeyMod::Control}, "file.open");
     bind({KEY_S, KeyMod::Control}, "file.save");
     bind({KEY_S, KeyMod::Control | KeyMod::Shift}, "file.save_as");
-    bind({KEY_E, KeyMod::Control}, "file.export_png");
-    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_svg");
+    // Ctrl+Shift+E opens the Export Figure dialog, Ctrl+E repeats the last
+    // export (the dialog the first time), Ctrl+Alt+E goes straight to PDF.
+    bind({KEY_E, KeyMod::Control}, "file.export_again");
+    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_dialog");
+    bind({KEY_E, KeyMod::Control | KeyMod::Alt}, "file.export_pdf");
     bind({KEY_C, KeyMod::Control | KeyMod::Shift}, "file.copy_to_clipboard");
 
     // Figure management
@@ -466,6 +617,25 @@ void ShortcutManager::register_defaults()
 
     // Escape
     bind({KEY_ESCAPE, KeyMod::None}, "app.cancel");
+    bind({KEY_ESCAPE, KeyMod::Shift}, "view.clear_data_tips");
+
+    snapshot_defaults();
+}
+
+void ShortcutManager::snapshot_defaults()
+{
+    std::lock_guard lock(mutex_);
+    default_bindings_      = bindings_;
+    has_defaults_snapshot_ = true;
+}
+
+bool ShortcutManager::restore_defaults()
+{
+    std::lock_guard lock(mutex_);
+    if (!has_defaults_snapshot_)
+        return false;
+    bindings_ = default_bindings_;
+    return true;
 }
 
 size_t ShortcutManager::count() const
@@ -501,7 +671,7 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
     {
         const Shortcut sc = Shortcut::from_string(registered);
         if (sc.valid() && shortcuts->command_for_shortcut(sc) == command_id)
-            return sc.to_string();
+            return sc.display_string();
     }
 
     // Otherwise any live binding. Pick deterministically when a command has
@@ -511,7 +681,7 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
     {
         if (b.command_id != command_id)
             continue;
-        std::string text = b.shortcut.to_string();
+        std::string text = b.shortcut.display_string();
         if (best.empty() || text.size() < best.size()
             || (text.size() == best.size() && text < best))
             best = std::move(text);

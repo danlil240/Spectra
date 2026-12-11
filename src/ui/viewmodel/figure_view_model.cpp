@@ -129,6 +129,38 @@ void FigureViewModel::set_home_limit(Axes* ax, const InitialLimits& lim)
     notify_changed(ChangeField::HomeLimits);
 }
 
+void FigureViewModel::set_home_camera(const Axes3D* ax, const Camera& camera)
+{
+    if (ax)
+        home_cameras_[ax] = camera;
+}
+
+const Camera* FigureViewModel::home_camera(const Axes3D* ax) const
+{
+    const auto it = home_cameras_.find(ax);
+    return it != home_cameras_.end() ? &it->second : nullptr;
+}
+
+void FigureViewModel::restore_home_camera(Axes3D& ax) const
+{
+    Camera& cam = ax.camera();
+    if (const Camera* home = home_camera(&ax))
+    {
+        cam.azimuth         = home->azimuth;
+        cam.elevation       = home->elevation;
+        cam.projection_mode = home->projection_mode;
+        cam.fov             = home->fov;
+        cam.ortho_size      = home->ortho_size;
+    }
+    else
+    {
+        // The orientation every Axes3D starts with.
+        cam.azimuth   = 45.0f;
+        cam.elevation = 30.0f;
+    }
+    cam.update_position_from_orbit();
+}
+
 void FigureViewModel::set_zoom_cache(float data_min, float data_max, size_t series_count)
 {
     cached_data_min_          = data_min;

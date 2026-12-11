@@ -199,6 +199,13 @@ TEST(OverlayTextFit, PlaceNearAnchorClampsEveryEdgeAndCorner)
     const fit::Box b = fit::place_near_anchor(100, 200, 100, 50, 14, 8, 16, W, H);
     EXPECT_FLOAT_EQ(b.x, 114.0f);
     EXPECT_FLOAT_EQ(b.y, 142.0f);
+    // With a top limit (pane plot area below a tab strip) it flips below.
+    const fit::Box c =
+        fit::place_near_anchor(100, 200, 100, 50, 14, 8, 16, W, H, fit::WINDOW_MARGIN, 160.0f);
+    EXPECT_FLOAT_EQ(c.y, 216.0f);
+    const fit::Box d =
+        fit::place_near_anchor(100, 120, 100, 50, 14, 8, 16, W, H, fit::WINDOW_MARGIN, 160.0f);
+    EXPECT_GE(d.y, 160.0f);
 }
 
 // ─── Real ImGui draws ───────────────────────────────────────────────────────

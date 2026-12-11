@@ -38,6 +38,9 @@ inline constexpr float TICK_LENGTH    = 4.0f;
 inline constexpr float LABEL_GAP      = 4.0f;
 inline constexpr float LABEL_WIDTH    = 46.0f;
 inline constexpr float RESERVED_WIDTH = GAP + BAR_WIDTH + TICK_LENGTH + LABEL_GAP + LABEL_WIDTH;
+// Extra strip right of the tick labels for the colorbar label (rotated text,
+// AxesBase::colorbar_label), reserved only when a label is set.
+inline constexpr float TITLE_WIDTH = 20.0f;
 // Never give the colorbar more than this fraction of a (narrow) layout cell.
 inline constexpr float MAX_RESERVED_FRACTION = 0.3f;
 
@@ -111,17 +114,27 @@ inline bool wants_colorbar(const AxesBase& axes)
 }
 
 // Width taken from a layout cell of width cell_w for the colorbar strip.
-inline float reserved_width(float cell_w)
+inline float reserved_width(float cell_w, bool has_label = false)
 {
-    return std::clamp(cell_w * MAX_RESERVED_FRACTION, 0.0f, RESERVED_WIDTH);
+    return std::clamp(cell_w * MAX_RESERVED_FRACTION,
+                      0.0f,
+                      RESERVED_WIDTH + (has_label ? TITLE_WIDTH : 0.0f));
 }
 
 // The plot area left after carving the colorbar strip out of a layout cell.
-inline Rect shrink_cell(const Rect& cell)
+inline Rect shrink_cell(const Rect& cell, bool has_label = false)
 {
     Rect r = cell;
-    r.w    = std::max(0.0f, cell.w - reserved_width(cell.w));
+    r.w    = std::max(0.0f, cell.w - reserved_width(cell.w, has_label));
     return r;
+}
+
+// Centre of the colorbar label (text rotated by -90 degrees, reading upwards)
+// for a bar at bar: in the TITLE_WIDTH strip right of the tick labels.
+inline void label_center(const Rect& bar, float& cx, float& cy)
+{
+    cx = bar.x + bar.w + TICK_LENGTH + LABEL_GAP + LABEL_WIDTH + TITLE_WIDTH * 0.5f;
+    cy = bar.y + bar.h * 0.5f;
 }
 
 // Gradient bar rectangle for an axes whose (already shrunk) plot area is vp.

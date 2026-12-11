@@ -45,6 +45,7 @@ from ._errors import (
 from ._animation import ipc_sleep, FramePacer, BackendAnimator
 from ._log import set_log_level, get_log_level
 from .topic import Publisher
+from ._persistence import save_session, restore_session
 from . import style
 from ._inline import use_inline, use_window, display_mode
 
@@ -117,6 +118,13 @@ from ._easy import (
 # Old API used sp.line(x, y) — keep as alias for sp.plot(x, y)
 line = plot
 
+# matplotlib names are the canonical ones; these spell the same calls the way
+# the C++ / Rust APIs (or older Spectra versions) do.
+histogram = hist
+box_plot = boxplot
+violinplot = violin_plot
+violin = violin_plot
+
 # Old tests reference these module-level attributes
 _default_session = None
 _current_figure = None
@@ -145,6 +153,15 @@ def _resolve_version() -> str:
 
 
 __version__ = _resolve_version()
+
+
+def __getattr__(name: str):
+    # EmbedSurface loads the native embed library: import it on first use.
+    if name == "EmbedSurface":
+        from ._embed import EmbedSurface
+
+        return EmbedSurface
+    raise AttributeError(f"module 'spectra' has no attribute {name!r}")
 
 __all__ = [
     # Easy API — one-liners
@@ -213,6 +230,10 @@ __all__ = [
     "style",
     # Backward compat
     "line",
+    "histogram",
+    "box_plot",
+    "violinplot",
+    "violin",
     # Advanced API — full control
     "Session",
     "Figure",
@@ -231,6 +252,9 @@ __all__ = [
     "set_log_level",
     "get_log_level",
     "Publisher",
+    "save_session",
+    "restore_session",
+    "EmbedSurface",
     "use_inline",
     "use_window",
     "display_mode",

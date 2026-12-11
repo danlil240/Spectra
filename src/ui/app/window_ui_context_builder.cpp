@@ -38,6 +38,33 @@ WindowUIContextBuildMode resolve_build_mode(const WindowUIContextBuildOptions& o
     return options.mode;
 }
 
+#ifdef SPECTRA_USE_IMGUI
+// Tab rename (window tab bar and pane tabs) as one undo step.
+void rename_figure_undoable(FigureManager&     fig_mgr,
+                            UndoManager*       undo,
+                            FigureId           id,
+                            const std::string& title)
+{
+    if (!fig_mgr.get_figure(id))
+        return;
+    const std::string before = fig_mgr.get_title(id);
+    if (before == title)
+        return;
+    fig_mgr.set_title(id, title);
+    if (!undo)
+        return;
+    FigureManager* fm    = &fig_mgr;
+    auto           apply = [fm, id](const std::string& t)
+    {
+        if (fm->get_figure(id))
+            fm->set_title(id, t);
+    };
+    undo->push(UndoAction{"Rename figure",
+                          [apply, before]() { apply(before); },
+                          [apply, title]() { apply(title); }});
+}
+#endif
+
 }   // namespace
 
 bool init_window_imgui_integration(VulkanBackend&    backend,
@@ -222,11 +249,11 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 fig_mgr_ptr->close_to_right(ids[index]);
         });
     ui->figure_tabs->set_tab_rename_callback(
-        [fig_mgr_ptr](size_t index, const std::string& title)
+        [fig_mgr_ptr, undo = &ui->undo_mgr](size_t index, const std::string& title)
         {
             const auto& ids = fig_mgr_ptr->figure_ids();
             if (index < ids.size())
-                fig_mgr_ptr->set_title(ids[index], title);
+                rename_figure_undoable(*fig_mgr_ptr, undo, ids[index], title);
         });
 
     ui->figure_tabs->set_tab_drag_out_callback([dock_ptr](size_t index, float mx, float my)
@@ -261,6 +288,26 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_plugin_manager(ui->plugin_manager);
         ui->imgui_ui->set_export_format_registry(options.export_format_registry);
         ui->imgui_ui->set_series_clipboard(options.series_clipboard);
+        {
+            // Undoable series add / remove / move (see ui/commands/series_ops.hpp).
+            series_ops::Host host;
+            host.figure_ids = [fm = ui->fig_mgr]() { return fm->figure_ids(); };
+            host.figure     = [fm = ui->fig_mgr](FigureId id) { return fm->get_figure(id); };
+            host.remove     = [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
+            {
+                // The selection must not keep a series that is going away.
+                auto& sel = imgui->selection_context();
+                if (sel.series == series || sel.is_selected(series))
+                    sel.clear();
+                imgui->defer_series_removal(owner, series);
+            };
+            host.undo = &ui->undo_mgr;
+            ui->imgui_ui->set_series_ops_host(std::move(host));
+        }
+        // Right-click on a line or its legend entry: Hide, Solo, Rename,
+        // Duplicate, Move to / Copy to, Remove.  Adapters may narrow which
+        // series qualify by calling set_series_context_menu() again.
+        ui->imgui_ui->set_series_context_menu();
         ui->imgui_ui->set_topics_panel(&ui->topics_panel);
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);
@@ -301,7 +348,44 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr]() { return ui::data_sidebar::active_figure_target(*fm); });
+            // Plotted fields carry their series colour; activating one again
+            // removes the series (deferred, like every other removal).
+            ui->data_sidebar.model().set_series_hooks(
+                [fm = ui->fig_mgr](const Series* series)
+                {
+                    for (FigureId id : fm->figure_ids())
+                    {
+                        const Figure* fig = fm->registry().get(id);
+                        if (!fig)
+                            continue;
+                        for (const auto& ax : fig->axes())
+                        {
+                            if (!ax)
+                                continue;
+                            for (const auto& s : ax->series())
+                            {
+                                if (s.get() == series)
+                                    return true;
+                            }
+                        }
+                    }
+                    return false;
+                },
+                [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
+                { imgui->defer_series_removal(owner, series); });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
+            // Plotting a field (double-click, Enter, drop) is one undo step.
+            auto counts = std::make_shared<series_ops::SeriesCounts>();
+            ui->data_sidebar.model().set_plot_observer(
+                [imgui = ui->imgui_ui.get(), counts]()
+                { *counts = series_ops::count_series(imgui->series_ops_host()); },
+                [imgui = ui->imgui_ui.get(), counts](const ui::data_sidebar::PlotResult& r)
+                {
+                    if (r.ok)
+                        series_ops::record_added_since(imgui->series_ops_host(),
+                                                       *counts,
+                                                       "Plot from Data panel");
+                });
         }
         ui->app_shell = std::make_unique<ui::shell::SpectraAppShell>(ui->imgui_ui.get());
         ui->imgui_ui->set_app_shell(ui->app_shell.get());
@@ -319,7 +403,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_theme_manager(options.theme_mgr);
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     if (ui->imgui_ui)
+    {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        ui->data_interaction->set_region_action_callback(
+            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
+            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+    }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 
     ui->box_zoom_overlay.set_input_handler(&ui->input_handler);
@@ -419,8 +509,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     parent->first()->remove_figure(index);
                 dock_ptr->set_active_figure_index(index);
             });
-        ui->imgui_ui->set_pane_tab_rename_cb([fig_mgr_ptr](size_t index, const std::string& title)
-                                             { fig_mgr_ptr->set_title(index, title); });
+        ui->imgui_ui->set_pane_tab_rename_cb(
+            [fig_mgr_ptr, undo = &ui->undo_mgr](size_t index, const std::string& title)
+            { rename_figure_undoable(*fig_mgr_ptr, undo, index, title); });
         ui->imgui_ui->set_figure_title_callback(
             [fig_mgr_ptr](size_t fig_idx) -> std::string
             { return fig_mgr_ptr->get_title(static_cast<FigureId>(fig_idx)); });
@@ -432,8 +523,19 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
 
     auto* figure_tabs_raw = ui->figure_tabs.get();
     ui->dock_system.split_view().set_on_active_changed(
-        [figure_tabs_raw, fig_mgr_ptr, guard_ptr](FigureId figure_index)
+        [figure_tabs_raw, fig_mgr_ptr, guard_ptr, imgui_sel = ui->imgui_ui.get()](
+            FigureId figure_index)
         {
+            // A multi-selection belongs to the pane it was made in: moving to
+            // another figure drops it, so Cut / Delete never act on series
+            // the user is no longer looking at.
+            if (imgui_sel)
+            {
+                auto& sel = imgui_sel->selection_context();
+                if (sel.has_multi_selection()
+                    && sel.figure != fig_mgr_ptr->get_figure(figure_index))
+                    sel.clear();
+            }
             if (*guard_ptr)
                 return;
             *guard_ptr      = true;
@@ -487,7 +589,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     register_standard_commands(bindings);
     if (options.enable_autosave && !options.headless
         && options.mode == WindowUIContextBuildMode::Full)
+    {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
+        ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    }
 
     if (options.export_format_registry)
     {
@@ -515,6 +620,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
+        ui->imgui_ui->set_csv_export_dialog(&ui->csv_export_dialog);
     }
     if (ui->settings_store)
         ui::settings::apply_tick_label_settings(ui->settings_store->data().plot);

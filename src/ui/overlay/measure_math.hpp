@@ -37,6 +37,32 @@ bool point_at(const Series& series, size_t index, double& x, double& y);
 // false for scatter series, x reversals and non-finite results.
 bool point_derivative(const Series& series, size_t index, float& dy_dx);
 
+// True when sample @p index of a line series is a local maximum or minimum
+// (higher, or lower, than both neighbours; one side of a flat top counts).
+// False at the two ends, for other series types and around non-finite values.
+bool is_local_extremum(const Series& series, size_t index);
+
+// The next local extremum after @p index in direction @p dir (+1 / -1), or
+// nullopt when there is none before the end of the series.
+std::optional<size_t> next_local_extremum(const Series& series, size_t index, int dir);
+
+// Hover choice between the nearest sample and a nearer point on the line
+// between two samples, both inside the snap radius.  The sample wins when it
+// is a peak or trough (reading the exact extreme is the point of hovering
+// there) or when samples are far enough apart on screen to be told apart;
+// otherwise the line wins only when clearly closer.
+inline constexpr float SEGMENT_BIAS_PX        = 3.0f;
+inline constexpr float DISTINCT_SAMPLE_GAP_PX = 6.0f;
+inline bool            hover_prefers_sample(bool  sample_is_extremum,
+                                            float neighbour_gap_px,
+                                            float sample_dist_px,
+                                            float segment_dist_px)
+{
+    if (sample_is_extremum || neighbour_gap_px > DISTINCT_SAMPLE_GAP_PX)
+        return true;
+    return !(segment_dist_px + SEGMENT_BIAS_PX < sample_dist_px);
+}
+
 // ─── Snapping ───────────────────────────────────────────────────────────────
 
 struct SnapPoint

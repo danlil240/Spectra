@@ -16,33 +16,41 @@ namespace spectra
 
 void ShortcutConfig::set_override(const std::string& command_id, const std::string& shortcut_str)
 {
-    // Update existing or add new
-    for (auto& o : overrides_)
     {
-        if (o.command_id == command_id)
+        std::lock_guard lock(mutex_);
+        // Update existing or add new
+        for (auto& o : overrides_)
         {
-            o.shortcut_str = shortcut_str;
-            o.removed      = shortcut_str.empty();
-            notify_change();
-            return;
+            if (o.command_id == command_id)
+            {
+                o.shortcut_str = shortcut_str;
+                o.removed      = shortcut_str.empty();
+                goto changed;
+            }
         }
+        BindingOverride bo;
+        bo.command_id   = command_id;
+        bo.shortcut_str = shortcut_str;
+        bo.removed      = shortcut_str.empty();
+        overrides_.push_back(std::move(bo));
     }
-    BindingOverride bo;
-    bo.command_id   = command_id;
-    bo.shortcut_str = shortcut_str;
-    bo.removed      = shortcut_str.empty();
-    overrides_.push_back(std::move(bo));
+changed:
     notify_change();
 }
 
 void ShortcutConfig::remove_override(const std::string& command_id)
 {
-    std::erase_if(overrides_, [&](const BindingOverride& o) { return o.command_id == command_id; });
+    {
+        std::lock_guard lock(mutex_);
+        std::erase_if(overrides_,
+                      [&](const BindingOverride& o) { return o.command_id == command_id; });
+    }
     notify_change();
 }
 
 bool ShortcutConfig::has_override(const std::string& command_id) const
 {
+    std::lock_guard lock(mutex_);
     for (const auto& o : overrides_)
     {
         if (o.command_id == command_id)
@@ -53,41 +61,57 @@ bool ShortcutConfig::has_override(const std::string& command_id) const
 
 std::vector<ShortcutConfig::BindingOverride> ShortcutConfig::overrides() const
 {
+    std::lock_guard lock(mutex_);
     return overrides_;
 }
 
 size_t ShortcutConfig::override_count() const
 {
+    std::lock_guard lock(mutex_);
     return overrides_.size();
 }
 
 void ShortcutConfig::reset_all()
 {
-    overrides_.clear();
+    {
+        std::lock_guard lock(mutex_);
+        overrides_.clear();
+    }
     notify_change();
 }
 
 void ShortcutConfig::apply_overrides()
 {
-    if (!manager_)
+    ShortcutManager*             mgr = nullptr;
+    std::vector<BindingOverride> snapshot;
+    {
+        std::lock_guard lock(mutex_);
+        mgr      = manager_;
+        snapshot = overrides_;
+    }
+    if (!mgr)
         return;
 
-    for (const auto& o : overrides_)
+    // Restore snapshotted defaults first so removing/resetting an override
+    // immediately takes effect in-session without requiring a restart.
+    mgr->restore_defaults();
+
+    for (const auto& o : snapshot)
     {
         if (o.removed || o.shortcut_str.empty())
         {
             // Unbind the command's current shortcut
-            manager_->unbind_command(o.command_id);
+            mgr->unbind_command(o.command_id);
         }
         else
         {
             // Unbind old shortcut for this command first
-            manager_->unbind_command(o.command_id);
+            mgr->unbind_command(o.command_id);
             // Bind the new shortcut
             Shortcut sc = Shortcut::from_string(o.shortcut_str);
             if (sc.valid())
             {
-                manager_->bind(sc, o.command_id);
+                mgr->bind(sc, o.command_id);
             }
         }
     }
@@ -128,6 +152,7 @@ static std::string escape_json(const std::string& s)
 
 std::string ShortcutConfig::serialize() const
 {
+    std::lock_guard    lock(mutex_);
     std::ostringstream os;
     os << "{\n";
     os << "  \"version\": 1,\n";
@@ -162,14 +187,44 @@ static std::string read_json_string(const std::string& json, const std::string& 
     pos = json.find('"', pos + 1);
     if (pos == std::string::npos)
         return "";
-    size_t end = pos + 1;
-    while (end < json.size())
+    std::string out;
+    size_t      i = pos + 1;
+    while (i < json.size())
     {
-        if (json[end] == '"' && json[end - 1] != '\\')
+        char c = json[i];
+        if (c == '\\' && i + 1 < json.size())
+        {
+            char next = json[i + 1];
+            switch (next)
+            {
+                case '"':
+                    out += '"';
+                    break;
+                case '\\':
+                    out += '\\';
+                    break;
+                case 'n':
+                    out += '\n';
+                    break;
+                case 'r':
+                    out += '\r';
+                    break;
+                case 't':
+                    out += '\t';
+                    break;
+                default:
+                    out += next;
+                    break;
+            }
+            i += 2;
+            continue;
+        }
+        if (c == '"')
             break;
-        ++end;
+        out += c;
+        ++i;
     }
-    return json.substr(pos + 1, end - pos - 1);
+    return out;
 }
 
 static bool read_json_bool(const std::string& json, const std::string& key, bool def)
@@ -248,6 +303,7 @@ bool ShortcutConfig::deserialize(const std::string& json)
         }
     }
 
+    std::lock_guard lock(mutex_);
     overrides_.clear();
     auto objects = parse_binding_objects(json);
     for (const auto& obj : objects)
@@ -308,8 +364,13 @@ std::string ShortcutConfig::default_path()
 
 void ShortcutConfig::notify_change()
 {
-    if (on_change_)
-        on_change_();
+    ChangeCallback cb;
+    {
+        std::lock_guard lock(mutex_);
+        cb = on_change_;
+    }
+    if (cb)
+        cb();
 }
 
 }   // namespace spectra

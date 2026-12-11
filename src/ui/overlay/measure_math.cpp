@@ -98,6 +98,41 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx)
     return std::isfinite(dy_dx);
 }
 
+bool is_local_extremum(const Series& series, size_t index)
+{
+    if (dynamic_cast<const LineSeries*>(&series) == nullptr)
+        return false;
+    const SeriesSamples s = samples_of(series);
+    if (s.count < 3 || index == 0 || index + 1 >= s.count)
+        return false;
+    const float a = s.y[index - 1];
+    const float b = s.y[index];
+    const float c = s.y[index + 1];
+    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c))
+        return false;
+    return (b >= a && b >= c && (b > a || b > c)) || (b <= a && b <= c && (b < a || b < c));
+}
+
+std::optional<size_t> next_local_extremum(const Series& series, size_t index, int dir)
+{
+    const size_t n = point_count(series);
+    if (dir == 0 || n < 3)
+        return std::nullopt;
+    if (dir > 0)
+    {
+        for (size_t i = index + 1; i + 1 < n; ++i)
+            if (is_local_extremum(series, i))
+                return i;
+    }
+    else
+    {
+        for (size_t i = std::min(index, n - 1); i-- > 1;)
+            if (is_local_extremum(series, i))
+                return i;
+    }
+    return std::nullopt;
+}
+
 // ─── Snapping ───────────────────────────────────────────────────────────────
 
 SnapPoint snap_to_data(const Axes&        axes,

@@ -65,6 +65,8 @@ struct SettingsData
     // Data files (CSV, ULog, MCAP, ...) opened or dropped most recently, newest
     // first, absolute paths; shown on the start page.  See push_recent_file().
     std::vector<std::string> recent_files;
+    // Folder of the last export (figure image, CSV, window screenshot).
+    std::string last_export_dir;
 
     // Last choices of the Export options dialog (file.export_dialog).
     ExportDialogSettings export_dialog;

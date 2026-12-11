@@ -238,4 +238,28 @@ class AxisLinkManager
     SharedCursor shared_cursor_;
 };
 
+// ── Whole-set link actions (Axes menu, axes.link_* commands) ────────────────
+
+// True when `axes` (two or more) all sit in one group that links `axis`
+// (a Both group counts for X and for Y).
+bool axes_all_linked(const AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis);
+
+// Link every axes in `axes` on `axis` and copy the linked limits of `anchor`
+// (the first axes when null or not in the list) to the others, so they show
+// the same range from the moment they are linked.  Returns the number of
+// axes now linked (0 when fewer than two).
+size_t link_axes_synced(AxisLinkManager&          mgr,
+                        const std::vector<Axes*>& axes,
+                        LinkAxis                  axis,
+                        Axes*                     anchor = nullptr);
+
+// Remove the `axis` link between the given axes.  A group that also links
+// another dimension keeps that one (a Both group unlinked on X stays linked
+// on Y).  Returns the number of axes that were unlinked.
+size_t unlink_axes(AxisLinkManager& mgr, const std::vector<Axes*>& axes, LinkAxis axis);
+
+// Same for 3D axes: link all on `axis` (X, Y, Z or All) and copy the first
+// one's linked limits to the others.
+size_t link_axes3d_synced(AxisLinkManager& mgr, const std::vector<Axes3D*>& axes, LinkAxis axis);
+
 }   // namespace spectra

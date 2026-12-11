@@ -54,6 +54,16 @@ uint64_t ToastQueue::info_replacing(const std::string& key, std::string title, s
     return id;
 }
 
+bool ToastQueue::set_lifetime(uint64_t id, float seconds)
+{
+    auto it =
+        std::find_if(toasts_.begin(), toasts_.end(), [id](const Toast& t) { return t.id == id; });
+    if (it == toasts_.end())
+        return false;
+    it->lifetime = seconds;
+    return true;
+}
+
 bool ToastQueue::set_action(uint64_t id, std::string label, std::function<void()> action)
 {
     for (auto& t : toasts_)

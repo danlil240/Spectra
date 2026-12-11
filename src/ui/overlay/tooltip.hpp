@@ -113,6 +113,10 @@ class Tooltip
 
     void set_enabled(bool e) { enabled_ = e; }
     bool enabled() const { return enabled_; }
+
+    // Upper edge of the area the tooltip may cover (top of the pane's plot
+    // area); keeps it off the tab strip above the canvas.  0 = window top.
+    void set_top_limit(float y) { top_limit_ = y; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
 
    private:
@@ -122,6 +126,7 @@ class Tooltip
     float             snap_radius_px_    = 8.0f;
     float             snap_radius_3d_px_ = 16.0f;
     bool              enabled_           = true;
+    float             top_limit_         = 0.0f;
 
     void draw_3d(const NearestPointResult& nearest,
                  float                     window_width,

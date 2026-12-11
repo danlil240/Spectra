@@ -41,6 +41,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/overlay/export_options_dialog.hpp"
+    #include "ui/overlay/csv_export_dialog.hpp"
 #endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
@@ -60,6 +61,15 @@ class PluginManager;
 // One instance per WindowContext.
 struct WindowUIContext
 {
+    // Pointer position of the latest cursor event, in event order.  Button
+    // events use it instead of asking the window system where the pointer is
+    // now: when a press and its release are handled in one batch (slow
+    // frame) "now" is the release point for both, and a fast drag would look
+    // like a click.
+    double event_cursor_x     = 0.0;
+    double event_cursor_y     = 0.0;
+    bool   event_cursor_valid = false;
+
     // Injected ThemeManager (not owned).  Set by WindowManager::init_window_ui()
     // from the App-owned instance.  All commands and UI code that previously
     // called ThemeManager::instance() should use this pointer instead.
@@ -139,6 +149,8 @@ struct WindowUIContext
     // Export options dialog (file.export_dialog): format, theme, style, size /
     // DPI, transparency, preview.  Wired to settings_store and imgui_ui.
     ExportOptionsDialog export_dialog;
+    // Options for File > Export > CSV Data (file.export_csv).
+    CsvExportDialog csv_export_dialog;
 
     std::unique_ptr<ui::shell::SpectraAppShell> app_shell;
 
@@ -197,9 +209,25 @@ struct WindowUIContext
     // cursor moves again.
     void clear_figure_caches(Figure* fig)
     {
+        // Drop figure-scoped undo entries so Ctrl+Z cannot dereference freed
+        // Figure/Axes/Series pointers after a tab closes or reloads.
+        if (fig)
+            undo_mgr.remove_owned(fig);
+        else
+            undo_mgr.clear();
 #ifdef SPECTRA_USE_IMGUI
         if (data_interaction)
             data_interaction->clear_figure_cache(fig);
+        // Link groups hold raw axes pointers (also across figures).
+        if (fig)
+        {
+            for (auto& ax : fig->axes_mut())
+                if (ax)
+                    axis_link_mgr.remove_from_all(ax.get());
+            for (auto& ab : fig->all_axes_mut())
+                if (auto* a3 = dynamic_cast<Axes3D*>(ab.get()))
+                    axis_link_mgr.remove_from_all_3d(a3);
+        }
         if (imgui_ui)
             imgui_ui->clear_figure_cache(fig);
 #endif

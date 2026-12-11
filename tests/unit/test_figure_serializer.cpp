@@ -235,6 +235,38 @@ TEST_F(FigureSerializerTest, OverlaySpikes3DRoundTrip)
     EXPECT_TRUE(loaded_on.spikes3d_enabled);
 }
 
+// A dragged / automatically outside legend travels with the overlay state.
+TEST_F(FigureSerializerTest, OverlayLegendRoundTrip)
+{
+    Figure             src({.width = 400, .height = 300});
+    auto&              ax = src.subplot(1, 2, 1);
+    std::vector<float> xs = {0.0f, 1.0f}, ys = {0.0f, 1.0f};
+    ax.line(xs, ys);
+    src.subplot(1, 2, 2).line(xs, ys);
+
+    OverlaySnapshot snap;
+    snap.legends.push_back({.axes_index = 1, .outside = true, .dx = -42.5f, .dy = 17.0f});
+    snap.legends.push_back({.axes_index = 0, .outside = false, .dx = 3.0f, .dy = 0.0f});
+    ASSERT_TRUE(FigureSerializer::save(tmp_path_, src, &snap));
+
+    Figure          dst({.width = 400, .height = 300});
+    OverlaySnapshot loaded;
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, dst, &loaded));
+    ASSERT_EQ(loaded.legends.size(), 2u);
+    EXPECT_EQ(loaded.legends[0].axes_index, 1u);
+    EXPECT_TRUE(loaded.legends[0].outside);
+    EXPECT_FLOAT_EQ(loaded.legends[0].dx, -42.5f);
+    EXPECT_FLOAT_EQ(loaded.legends[0].dy, 17.0f);
+    EXPECT_EQ(loaded.legends[1].axes_index, 0u);
+    EXPECT_FALSE(loaded.legends[1].outside);
+    EXPECT_FLOAT_EQ(loaded.legends[1].dx, 3.0f);
+
+    // Loading without an overlay sink skips the chunks.
+    Figure plain({.width = 400, .height = 300});
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, plain));
+    EXPECT_EQ(plain.axes().size(), 2u);
+}
+
 TEST_F(FigureSerializerTest, SaveLoadRestoresTwinxAxes)
 {
     Figure             src({800, 600});
@@ -263,4 +295,25 @@ TEST_F(FigureSerializerTest, SaveLoadRestoresTwinxAxes)
     ASSERT_EQ(dst.axes()[1]->series().size(), 1u);
     EXPECT_EQ(dst.axes()[1]->series()[0]->label(), "other");
     EXPECT_EQ(dst.axes()[1]->twin(), nullptr);
+}
+
+// QA 2026-12: a saved figure lost its colorbars (show_colorbar was not written).
+TEST_F(FigureSerializerTest, SaveLoadKeepsColorbars)
+{
+    Figure             src({800, 600});
+    std::vector<float> values(16);
+    for (size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<float>(i);
+    auto& with = src.subplot(1, 2, 1);
+    with.imshow(values, 4, 4);
+    with.show_colorbar(true);
+    auto& without = src.subplot(1, 2, 2);
+    without.imshow(values, 4, 4);
+
+    ASSERT_TRUE(FigureSerializer::save(tmp_path_, src));
+    Figure dst({800, 600});
+    ASSERT_TRUE(FigureSerializer::load(tmp_path_, dst));
+    ASSERT_EQ(dst.axes().size(), 2u);
+    EXPECT_TRUE(dst.axes()[0]->colorbar_visible());
+    EXPECT_FALSE(dst.axes()[1]->colorbar_visible());
 }

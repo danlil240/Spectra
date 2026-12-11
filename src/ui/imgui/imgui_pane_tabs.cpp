@@ -54,40 +54,30 @@ void ImGuiIntegration::draw_pane_tab_headers()
         return default_figure_title(fig_idx + 1);
     };
 
-    // Tab widths of one pane header: the natural width (title + padding,
-    // clamped), compressed evenly when they would run past the header so
-    // every tab and the "+" button stay reachable.  The active tab keeps its
-    // natural width so its title stays readable; the others shorten to
-    // "Fig…12" or the bare number, with the full title in a tooltip.
-    constexpr float TAB_FIT_MIN_W = 44.0f;
-    auto            tab_widths    = [&](const auto& figs, float header_w, size_t active_li)
+    // Tab layout of one pane header.  Tabs take their natural width (title +
+    // padding, clamped) and are compressed evenly when they would run past
+    // the header; the active tab keeps its natural width so its title stays
+    // readable.  The "+" button always has room.  Once the tabs are
+    // compressed a "v" button at the right end lists every tab of the pane,
+    // and when they would get narrower than TAB_FIT_MIN_W only a run of tabs
+    // around the active one is shown (width 0 = hidden, reachable from the
+    // list).
+    constexpr float TAB_FIT_MIN_W  = 80.0f;
+    constexpr float OVERFLOW_BTN_W = 22.0f;
+    auto            tab_widths     = [&](const auto& figs, float header_w, size_t active_li)
     {
-        std::vector<float> w(figs.size());
-        float              total = 0.0f;
+        std::vector<float> natural(figs.size());
         for (size_t i = 0; i < figs.size(); ++i)
         {
             const ImVec2 tsz = ImGui::CalcTextSize(fig_title(figs[i]).c_str());
-            w[i]             = std::clamp(tsz.x + TAB_PAD * 2 + CLOSE_SZ, TAB_MIN_W, TAB_MAX_W);
-            total += w[i] + 1.0f;
+            natural[i]       = std::clamp(tsz.x + TAB_PAD * 2 + CLOSE_SZ, TAB_MIN_W, TAB_MAX_W);
         }
-        const float avail = header_w - 2.0f - (ADD_BTN_W + 8.0f);
-        if (figs.empty() || total <= avail)
-            return w;
-        const size_t n          = figs.size();
-        const bool   has_active = active_li < n && n > 1;
-        float        others     = avail;
-        if (has_active)
-        {
-            const float room = avail - static_cast<float>(n - 1) * (TAB_FIT_MIN_W + 1.0f) - 1.0f;
-            w[active_li]     = std::max(TAB_FIT_MIN_W, std::min(w[active_li], room));
-            others -= w[active_li] + 1.0f;
-        }
-        const float count = static_cast<float>(has_active ? n - 1 : n);
-        const float cap   = std::max(TAB_FIT_MIN_W, others / count - 1.0f);
-        for (size_t i = 0; i < n; ++i)
-            if (!has_active || i != active_li)
-                w[i] = std::min(w[i], cap);
-        return w;
+        const float avail = header_w - 2.0f - (ADD_BTN_W + 12.0f);
+        return ui::layout_tab_strip(std::move(natural),
+                                    active_li,
+                                    avail,
+                                    avail - (OVERFLOW_BTN_W + 4.0f),
+                                    TAB_FIT_MIN_W);
     };
 
     // Helper: ImU32 from theme color
@@ -117,6 +107,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
         std::vector<TabRect> tabs;
         Rect                 add_button_rect{};
         bool                 show_add_button = false;
+        Rect                 overflow_rect{};
+        bool                 show_overflow = false;
     };
 
     std::vector<PaneHeader> headers;
@@ -151,10 +143,12 @@ void ImGuiIntegration::draw_pane_tab_headers()
                     has_active_gap     = true;
                     gap_insert_after   = SIZE_MAX;   // Before first tab by default
                     const auto& figs   = pane->figure_indices();
-                    const auto  widths = tab_widths(figs, hr.w, pane->active_local_index());
+                    const auto  widths = tab_widths(figs, hr.w, pane->active_local_index()).widths;
                     float       cx     = hr.x + 2.0f;
                     for (size_t li = 0; li < figs.size(); ++li)
                     {
+                        if (widths[li] <= 0.0f)
+                            continue;   // hidden (overflow list only)
                         if (figs[li] == pane_tab_drag_.dragged_figure_index)
                         {
                             cx += 0;   // Skip the dragged tab's width
@@ -208,8 +202,15 @@ void ImGuiIntegration::draw_pane_tab_headers()
         ph.header_rect = hr;
 
         const auto& figs   = pane->figure_indices();
-        const auto  widths = tab_widths(figs, hr.w, pane->active_local_index());
+        const auto  layout = tab_widths(figs, hr.w, pane->active_local_index());
+        const auto& widths = layout.widths;
         float       cur_x  = hr.x + 2.0f;
+
+        // Tabs slide only while a tab is dragged (the gap opening).  Any
+        // other change of the layout (window or pane resized, tab closed) is
+        // applied at once: a tab still on its way would be drawn under the
+        // "+" button, which already sits at its final place.
+        const bool animate_tabs = pane_tab_drag_.dragging || insertion_gap_.current_gap > 0.0f;
 
         // Check if this pane has an active insertion gap
         bool pane_has_gap =
@@ -219,6 +220,8 @@ void ImGuiIntegration::draw_pane_tab_headers()
         {
             size_t      fig_idx = figs[li];
             const float tw      = widths[li];
+            if (tw <= 0.0f)
+                continue;   // hidden: listed in the overflow menu
 
             // Add insertion gap before this tab if needed
             bool insert_gap_here = pane_has_gap
@@ -234,9 +237,9 @@ void ImGuiIntegration::draw_pane_tab_headers()
             live_anims.insert(anim_key);
             auto& anim    = pane_tab_anims_[anim_key];
             anim.target_x = cur_x;
-            if (anim.current_x == 0.0f && anim.target_x != 0.0f)
+            if (!animate_tabs || (anim.current_x == 0.0f && anim.target_x != 0.0f))
             {
-                anim.current_x = anim.target_x;   // First frame: snap
+                anim.current_x = anim.target_x;   // First frame / no drag: snap
             }
             float lerp_t = std::min(1.0f, ANIM_SPEED * dt);
             anim.current_x += (anim.target_x - anim.current_x) * lerp_t;
@@ -262,9 +265,20 @@ void ImGuiIntegration::draw_pane_tab_headers()
             cur_x += tw + 1.0f;
         }
 
-        float add_x = figs.empty() ? (hr.x + 4.0f) : (cur_x + 4.0f);
-        float add_w = ADD_BTN_W;
-        if (add_x + add_w <= hr.x + hr.w - 4.0f)
+        if (layout.overflow)
+        {
+            ph.show_overflow = true;
+            ph.overflow_rect = Rect{hr.x + hr.w - OVERFLOW_BTN_W - 4.0f,
+                                    hr.y + 4.0f,
+                                    OVERFLOW_BTN_W,
+                                    TAB_H - 8.0f};
+        }
+        // "+" follows the last tab; the layout above keeps room for it.
+        const float add_w   = ADD_BTN_W;
+        const float add_max = (layout.overflow ? ph.overflow_rect.x : hr.x + hr.w) - 4.0f - add_w;
+        float       add_x   = figs.empty() ? (hr.x + 4.0f) : (cur_x + 4.0f);
+        add_x               = std::min(add_x, add_max);
+        if (add_x >= hr.x + 2.0f)
         {
             ph.show_add_button = true;
             ph.add_button_rect = Rect{add_x, hr.y + 4.0f, add_w, TAB_H - 8.0f};
@@ -601,6 +615,45 @@ void ImGuiIntegration::draw_pane_tab_headers()
             }
         }
 
+        if (ph.show_overflow)
+        {
+            const Rect& r = ph.overflow_rect;
+            const bool  hovered =
+                mouse.x >= r.x && mouse.x < r.x + r.w && mouse.y >= r.y && mouse.y < r.y + r.h;
+            if (hovered)
+                pane_tab_hovered_ = true;
+            draw_list->AddRectFilled(
+                ImVec2(r.x, r.y),
+                ImVec2(r.x + r.w, r.y + r.h),
+                hovered ? to_col(theme.bg_tertiary.lerp(theme.accent, 0.08f), 0.84f)
+                        : to_col(theme.bg_secondary.lerp(theme.bg_tertiary, 0.18f), 0.35f),
+                4.0f);
+            draw_list->AddRect(
+                ImVec2(r.x, r.y),
+                ImVec2(r.x + r.w, r.y + r.h),
+                hovered ? to_col(theme.border_default, 0.88f) : to_col(theme.border_subtle, 0.24f),
+                4.0f);
+            // Chevron pointing down.
+            const ImVec2 c(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+            const ImU32  col = hovered ? to_col(theme.accent) : to_col(theme.text_secondary);
+            draw_list->AddLine(ImVec2(c.x - 4.0f, c.y - 2.0f), ImVec2(c.x, c.y + 2.0f), col, 1.5f);
+            draw_list->AddLine(ImVec2(c.x, c.y + 2.0f), ImVec2(c.x + 4.0f, c.y - 2.0f), col, 1.5f);
+            if (hovered)
+            {
+                if (!ImGui::IsPopupOpen("",
+                                        ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+                    ImGui::SetTooltip("All tabs of this pane (%d)",
+                                      static_cast<int>(ph.pane->figure_count()));
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    pane_overflow_menu_pane_ = ph.pane->id();
+                    pane_overflow_menu_open_ = true;
+                    pane_overflow_menu_x_    = r.x + r.w;
+                    pane_overflow_menu_y_    = r.y + r.h + 2.0f;
+                }
+            }
+        }
+
         ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(3);
@@ -642,7 +695,32 @@ void ImGuiIntegration::draw_pane_tab_headers()
         // the user is still holding the button.  The grab may transfer
         // to the newly created preview window.
         bool mouse_held = tab_drag_controller_->check_mouse_held();
-        tab_drag_controller_->update(mouse.x, mouse.y, mouse_held, screen_mx, screen_my);
+
+        // Released over the tab strip of another pane: the tab moves there.
+        // (The controller itself only knows splits and other windows, so the
+        // tab used to snap back.)
+        bool moved_to_pane = false;
+        if (!mouse_held && tab_drag_controller_->is_dragging())
+        {
+            const FigureId dragged = tab_drag_controller_->dragged_figure();
+            for (auto& ph : headers)
+            {
+                const Rect hr = ph.header_rect;
+                if (mouse.x < hr.x || mouse.x >= hr.x + hr.w || mouse.y < hr.y - 10
+                    || mouse.y >= hr.y + hr.h + 10)
+                    continue;
+                if (dragged != INVALID_FIGURE_ID && !ph.pane->has_figure(dragged))
+                {
+                    const auto target = ph.pane->id();
+                    tab_drag_controller_->cancel();
+                    move_tab_to_pane(dragged, target);
+                    moved_to_pane = true;
+                }
+                break;
+            }
+        }
+        if (!moved_to_pane)
+            tab_drag_controller_->update(mouse.x, mouse.y, mouse_held, screen_mx, screen_my);
 
         // Sync controller state → legacy pane_tab_drag_ for rendering
         if (tab_drag_controller_->is_dragging())
@@ -995,7 +1073,37 @@ void ImGuiIntegration::draw_pane_tab_headers()
                         pane_tab_split_down_cb_(pane_ctx_menu_fig_);
                 }
 
-                if (menu_item("Detach to Window"))
+                // Every other pane, named by the tab it shows.
+                {
+                    std::vector<const SplitPane*> others;
+                    for (auto* p : dock_system_->split_view().all_panes())
+                        if (p && p->is_leaf() && !p->has_figure(pane_ctx_menu_fig_))
+                            others.push_back(p);
+                    // Same row height as the items above.
+                    if (!others.empty())
+                        ImGui::Dummy(ImVec2(0, 2));
+                    const bool open_sub = !others.empty() && ImGui::BeginMenu("Move to Pane");
+                    if (!others.empty())
+                        ImGui::Dummy(ImVec2(0, 2));
+                    if (open_sub)
+                    {
+                        for (size_t i = 0; i < others.size(); ++i)
+                        {
+                            const FigureId shown = others[i]->figure_index();
+                            std::string    label = shown != INVALID_FIGURE_ID
+                                                       ? fig_title(shown)
+                                                       : std::string("Empty pane");
+                            if (others[i]->figure_count() > 1)
+                                label += std::format(" (+{})", others[i]->figure_count() - 1);
+                            label += std::format("##pane{}", others[i]->id());
+                            if (ImGui::MenuItem(label.c_str()))
+                                move_tab_to_pane(pane_ctx_menu_fig_, others[i]->id());
+                        }
+                        ImGui::EndMenu();
+                    }
+                }
+
+                if (menu_item("Move to New Window"))
                 {
                     if (pane_tab_detach_cb_)
                     {
@@ -1059,6 +1167,39 @@ void ImGuiIntegration::draw_pane_tab_headers()
             pane_ctx_menu_fig_  = INVALID_FIGURE_ID;
         }
 
+        // ── "All tabs" list of a pane whose tabs do not all fit ──────────────
+        if (pane_overflow_menu_open_)
+        {
+            ImGui::SetNextWindowPos(ImVec2(pane_overflow_menu_x_, pane_overflow_menu_y_),
+                                    ImGuiCond_Always,
+                                    ImVec2(1.0f, 0.0f));
+            ImGui::OpenPopup("##pane_tab_overflow");
+            pane_overflow_menu_open_ = false;
+        }
+        if (ImGui::BeginPopup("##pane_tab_overflow"))
+        {
+            const SplitPane* pane = nullptr;
+            for (auto* p : dock_system_->split_view().all_panes())
+                if (p && p->is_leaf() && p->id() == pane_overflow_menu_pane_)
+                    pane = p;
+            if (!pane)
+            {
+                ImGui::CloseCurrentPopup();
+            }
+            else
+            {
+                const auto& figs = pane->figure_indices();
+                for (size_t li = 0; li < figs.size(); ++li)
+                {
+                    const std::string label =
+                        std::format("{}##ovf{}", fig_title(figs[li]), figs[li]);
+                    if (ImGui::MenuItem(label.c_str(), nullptr, li == pane->active_local_index()))
+                        dock_system_->activate_local_tab(pane->id(), li);
+                }
+            }
+            ImGui::EndPopup();
+        }
+
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(4);
 
@@ -1118,6 +1259,21 @@ void ImGuiIntegration::draw_pane_tab_headers()
 
         ImGui::End();   // ##pane_tab_popup_host
     }   // Phase 5 scope
+}
+
+void ImGuiIntegration::move_tab_to_pane(FigureId figure, uint32_t pane_id)
+{
+    if (!dock_system_)
+        return;
+    auto move = [this, figure, pane_id]()
+    {
+        if (dock_system_->move_figure_to_pane(figure, pane_id))
+            dock_system_->set_active_figure_index(figure);
+    };
+    if (dock_step_)
+        dock_step_("Move tab to pane", move);
+    else
+        move();
 }
 
 void ImGuiIntegration::draw_live_pill(Figure& figure, Axes& axes, size_t live_index)

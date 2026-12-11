@@ -31,8 +31,22 @@ class SettingsPanel
     void set_fonts(ImFont* section) { font_section_ = section; }
 
     bool is_visible() const { return visible_; }
-    void set_visible(bool v) { visible_ = v; }
+    void set_visible(bool v)
+    {
+        visible_ = v;
+        if (!v)
+            cancel_shortcut_capture();
+    }
     void open() { visible_ = true; }
+    bool is_capturing_shortcut() const { return capturing_shortcut_; }
+    void cancel_shortcut_capture()
+    {
+        capturing_shortcut_ = false;
+        capturing_command_id_.clear();
+        pending_conflict_cmd_.clear();
+        pending_conflict_sc_.clear();
+        pending_conflict_existing_cmd_.clear();
+    }
 
     // Programmatically select a tab: 0=Appearance, 1=Shortcuts, 2=UI Defaults.
     // Safe to call from automation — takes effect on the next draw() call.
@@ -102,6 +116,9 @@ class SettingsPanel
 
     bool        capturing_shortcut_ = false;
     std::string capturing_command_id_;
+    std::string pending_conflict_cmd_;
+    std::string pending_conflict_sc_;
+    std::string pending_conflict_existing_cmd_;
 };
 
 }   // namespace spectra::ui::settings

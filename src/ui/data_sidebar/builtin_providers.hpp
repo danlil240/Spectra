@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -110,10 +111,10 @@ class CsvProvider final : public DataProvider
    public:
     struct File
     {
-        uint64_t    id = 0;
-        std::string path;
-        std::string name;   // file name without directories
-        CsvData     data;
+        uint64_t                       id = 0;
+        std::string                    path;
+        std::string                    name;   // file name without directories
+        std::shared_ptr<const CsvData> data;
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
@@ -138,6 +139,9 @@ class CsvProvider final : public DataProvider
     // Add (or replace, by path) a parsed file.  Files with a parse error are
     // ignored.  Returns the file id, 0 if ignored.
     uint64_t add_file(const std::string& path, CsvData data);
+    // Same, sharing the parsed data with the caller (the Column Picker) so a
+    // large file is held in memory once.
+    uint64_t add_file(const std::string& path, std::shared_ptr<const CsvData> data);
     // Parse and add a file from disk.
     uint64_t open_file(const std::string& path);
 

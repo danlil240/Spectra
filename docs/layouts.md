@@ -8,9 +8,9 @@ their own live system.
 
 | Action | Where |
 |--------|-------|
-| Save the current window as a layout | **File > Save Layout...** |
-| Open a layout (adds its figures as tabs) | **File > Open Layout...** |
-| Reopen a recent layout | **File > Recent Layouts** |
+| Save the current window as a layout | **File > Export > Shareable Layout (no data)...** |
+| Open a layout (adds its figures as tabs) | **File > Open...** (or drop the file on the window) |
+| Reopen a recent layout | **File > Open Recent** |
 | Open a layout at startup | `spectra --layout dashboard.spectra` |
 | See / fix bindings | **File > Data Bindings** |
 
@@ -53,7 +53,18 @@ panes refer to figures by position in the file, not by this session's ids.
 | `csv://<file>?x=<column>#<column>` | Same, with an x column, e.g. `csv://flight.csv?x=time#alt` |
 | `ulog://<topic>.<field>` | PX4 ULog field, e.g. `ulog://vehicle_attitude.roll` — **reserved**: saved and shown, not resolved yet |
 
-CSV files are stored by file name only. `%`, `#`, `?`, `&`, `=` and control
+A layout is not a saved document: **File > Save** (`Ctrl+S`) writes a
+workspace that contains the data; a layout only says where the data comes
+from. Exporting a layout warns when a figure has no data source and would
+open empty. Both use the `.spectra` extension; **Open Recent** and the start
+page label each file as *Workspace* or *Layout*.
+
+CSV files are stored by file name only. The layout also records the folders
+those files were in, absolute and relative to the layout file (`data_dirs`,
+`data_dirs_rel`). When a layout is opened a CSV file is searched for next to
+the layout, in the relative folders, in the absolute folders, in the working
+directory and in the folders of recently opened data files; anything still
+missing can be picked in **File > Data Bindings**. `%`, `#`, `?`, `&`, `=` and control
 characters in names are percent-encoded (`%23` for `#`). Scheme names are
 case-insensitive.
 

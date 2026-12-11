@@ -170,7 +170,8 @@ class DataInteraction
     // Step every selected 2D tip of the current figure @p delta samples along
     // its series.  Returns true when any tip is selected (the key is consumed
     // even at the end of the series).
-    bool step_selected_markers(int delta);
+    // With @p to_extremum the tips jump to the next peak / trough instead.
+    bool step_selected_markers(int delta, bool to_extremum = false);
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }
@@ -193,6 +194,10 @@ class DataInteraction
     bool                    is_region_dragging() const { return region_.is_dragging(); }
     bool                    has_region_selection() const { return region_.has_selection(); }
     const RegionStatistics& region_statistics() const { return region_.statistics(); }
+    // Copy / Export CSV of the ROI: (export, axes, x_min, x_max) of the selection.
+    using RegionActionCallback =
+        std::function<void(bool export_csv, const Axes* axes, double x_min, double x_max)>;
+    void set_region_action_callback(RegionActionCallback cb);
 
     // Rectangle multi-select: select all series whose data intersects a screen-space rectangle.
     // Fires the on_rect_series_selected_ callback with all matching series.
@@ -355,19 +360,20 @@ class DataInteraction
         return AxisMapping(active_viewport_, {xlim_min_, xlim_max_}, {ylim_min_, ylim_max_});
     }
 
-    NearestPointResult nearest_;
-    Tooltip            tooltip_;
-    Crosshair          crosshair_;
-    CompareReadout     compare_;
-    bool               compare_drawn_      = false;
-    bool               compare_suppressed_ = false;
-    bool               hover_suppressed_   = false;
-    bool               spikes3d_enabled_   = true;
-    bool               spikes3d_drawn_     = false;
-    DataMarkerManager  markers_;
-    AnnotationManager  annotations_;
-    RegionSelect       region_;
-    LegendInteraction  legend_;
+    NearestPointResult   nearest_;
+    Tooltip              tooltip_;
+    Crosshair            crosshair_;
+    CompareReadout       compare_;
+    bool                 compare_drawn_      = false;
+    bool                 compare_suppressed_ = false;
+    bool                 hover_suppressed_   = false;
+    bool                 spikes3d_enabled_   = true;
+    bool                 spikes3d_drawn_     = false;
+    DataMarkerManager    markers_;
+    AnnotationManager    annotations_;
+    RegionSelect         region_;
+    RegionActionCallback region_action_;
+    LegendInteraction    legend_;
 
     // Axis link manager for shared cursor
     AxisLinkManager* axis_link_mgr_ = nullptr;

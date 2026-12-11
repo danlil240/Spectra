@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 
 #include "ui/commands/undo_manager.hpp"
@@ -215,6 +216,46 @@ TEST(FigureViewModelTest, ZoomCacheAccessors)
 
     vm.invalidate_zoom_cache();
     EXPECT_FALSE(vm.zoom_cache_valid());
+}
+
+TEST(FigureViewModelTest, HomeCameraRestoresOrientationAndProjection)
+{
+    Figure  fig;
+    Axes3D& ax                  = fig.subplot3d(1, 1, 1);
+    ax.camera().azimuth         = 120.0f;
+    ax.camera().elevation       = 10.0f;
+    ax.camera().projection_mode = Camera::ProjectionMode::Orthographic;
+
+    FigureViewModel vm(1, &fig);
+    vm.set_home_camera(&ax, ax.camera());
+
+    // The user orbits, zooms and switches projection.
+    ax.camera().azimuth         = -30.0f;
+    ax.camera().elevation       = 80.0f;
+    ax.camera().distance        = 42.0f;
+    ax.camera().projection_mode = Camera::ProjectionMode::Perspective;
+
+    vm.restore_home_camera(ax);
+    EXPECT_FLOAT_EQ(ax.camera().azimuth, 120.0f);
+    EXPECT_FLOAT_EQ(ax.camera().elevation, 10.0f);
+    EXPECT_EQ(ax.camera().projection_mode, Camera::ProjectionMode::Orthographic);
+    // Framing is not part of the stored orientation.
+    EXPECT_FLOAT_EQ(ax.camera().distance, 42.0f);
+}
+
+TEST(FigureViewModelTest, HomeCameraDefaultsToStartOrientation)
+{
+    Figure      fig;
+    Axes3D&     ax       = fig.subplot3d(1, 1, 1);
+    const float start_az = ax.camera().azimuth;
+    const float start_el = ax.camera().elevation;
+
+    FigureViewModel vm(1, &fig);
+    ax.camera().azimuth   = 200.0f;
+    ax.camera().elevation = -45.0f;
+    vm.restore_home_camera(ax);
+    EXPECT_FLOAT_EQ(ax.camera().azimuth, start_az);
+    EXPECT_FLOAT_EQ(ax.camera().elevation, start_el);
 }
 
 TEST(FigureViewModelTest, HomeLimitAccessor)

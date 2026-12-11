@@ -41,6 +41,8 @@ jobs:
             libxi-dev \
             libxkbcommon-dev \
             libgl1-mesa-dev \
+            libzstd-dev \
+            liblz4-dev \
             xvfb \
             glslang-tools
 

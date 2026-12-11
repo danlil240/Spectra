@@ -220,7 +220,7 @@ pip install "spectra-plot[notebook]"   # anywidget + Pillow
 ```
 
 ```python
-from spectra._embed import EmbedSurface
+from spectra import EmbedSurface
 import spectra.notebook as snb
 
 surface = EmbedSurface(900, 420)

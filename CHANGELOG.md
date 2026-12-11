@@ -11,6 +11,13 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- Input & shortcuts: prevent `Delete`, `Ctrl+C`/`X`/`V`/`Z`, and live shortcuts from firing while typing in text fields or capturing keybindings in Settings; fix SDL3 double-firing every shortcut and add NumPad key support; allow key-repeat for pan/zoom/frame-step navigation and bind `Shift+=` and NumPad `+`/`-`.
+- Input & overlays: release Select marquee and ROI drags cleanly when released outside plot bounds; prevent open Command Palette and completed Measure overlays from leaking mouse events to the canvas; cancel active drags and modifiers on window focus loss; clamp 1D box-zoom labels and stop triple-click firing double-click auto-fit twice.
+- Settings → Shortcuts & Command Palette: show all commands by human label/category, restore defaults immediately on Reset/Revert, warn before replacing conflicting bindings, support punctuation/NumPad capture and `Esc` to close Settings, keep Command Palette shortcuts live, fix scroll-into-view math, and add `PageUp`/`PageDown`/`Home`/`End`/wrap navigation.
+- Undo & commands: prune figure-scoped undo entries on figure close/reload to prevent use-after-free, preserve outer actions in nested undo groups, implement redo for `Delete series`, group 2D+3D grid/border toggles, wire `panel.toggle_data_editor` to the Data tab, make `F` toggle shell panels, have `Esc` deselect series and return to Pan mode, and expose accessible figure summary copy with NaN-safe visible-range sonification.
+
 ## [0.5.0] - 2026-12-05
 
 The ROS 2 and PX4 release. `spectra-ros` and `spectra-px4` were reworked after a review of both

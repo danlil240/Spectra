@@ -9,6 +9,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/data_sidebar/data_sidebar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
@@ -36,16 +37,20 @@ namespace
 {
 using spectra::ui::Icon;
 
+// command_id (optional) names the registry command the item stands for, so
+// the menu shows its shortcut.
 MenuAction make_toggle_action(const char*           label,
                               std::function<bool()> checked,
                               std::function<void()> on_click,
-                              Icon                  icon)
+                              Icon                  icon,
+                              const char*           command_id = "")
 {
     MenuAction action;
-    action.label    = label;
-    action.icon     = static_cast<uint16_t>(icon);
-    action.checked  = std::move(checked);
-    action.on_click = std::move(on_click);
+    action.command_id = command_id;
+    action.label      = label;
+    action.icon       = static_cast<uint16_t>(icon);
+    action.checked    = std::move(checked);
+    action.on_click   = std::move(on_click);
     return action;
 }
 }   // namespace
@@ -191,13 +196,13 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
     help.icon       = Icon::Help;
     help.label      = "Help";
     help.id         = "help";
-    help.tooltip    = with_key("Help", "help.show");
+    help.tooltip    = with_key("Shortcuts and help", "help.shortcuts");
     help.pin_bottom = true;
     help.is_active  = []() { return false; };
     help.on_click   = [imgui = imgui_]()
     {
         if (imgui->command_registry())
-            imgui->command_registry()->execute("help.show");
+            imgui->command_registry()->execute("help.shortcuts");
     };
     out.push_back(std::move(help));
 }
@@ -995,6 +1000,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("New Figure", "figure.new"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
+    file.add(command("Open Layout...", "file.open_layout"));
     {
         MenuAction recent;
         recent.label   = RECENT_LAYOUTS_MENU;   // filled by sync_recent_layouts_menu()
@@ -1011,12 +1017,18 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         exp.label   = EXPORT_MENU;
         exp.icon    = static_cast<uint16_t>(Icon::Export);
         exp.cascade = true;
+        // Export Figure... is the dialog with size / DPI / theme / style and a
+        // preview; the format items open it with that format selected, and
+        // Export Again repeats the last export of this figure.
+        exp.submenu.push_back(figure_command("Export Figure...", "file.export_dialog"));
+        exp.submenu.push_back(figure_command("Export Again", "file.export_again"));
+        exp.submenu.push_back({.separator = true});
         exp.submenu.push_back(figure_command("PNG Image...", "file.export_png"));
         exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
         exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
         exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
         exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(command("Layout (bindings only)...", "file.save_layout"));
+        exp.submenu.push_back(command("Shareable Layout (no data)...", "file.save_layout"));
         file.add(std::move(exp));
     }
     file.add(figure_command("Copy as Image", "file.copy_to_clipboard"));
@@ -1027,12 +1039,38 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("Exit", "app.quit"));
 
     auto& edit = bar.menu("Edit");
-    edit.add(command("Undo", "edit.undo"));
-    edit.add(command("Redo", "edit.redo"));
+    // "Undo Paste series" / "Redo Split right": name the step, grey out
+    // when there is none.
+    {
+        MenuAction undo    = command("Undo", "edit.undo");
+        undo.dynamic_label = [imgui]() -> std::string
+        {
+            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_undo())
+                return "Undo";
+            return "Undo " + imgui->undo_manager_->undo_description();
+        };
+        undo.enabled = [imgui]()
+        { return imgui->undo_manager_ && imgui->undo_manager_->can_undo(); };
+        edit.add(std::move(undo));
+
+        MenuAction redo    = command("Redo", "edit.redo");
+        redo.dynamic_label = [imgui]() -> std::string
+        {
+            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_redo())
+                return "Redo";
+            return "Redo " + imgui->undo_manager_->redo_description();
+        };
+        redo.enabled = [imgui]()
+        { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
+        edit.add(std::move(redo));
+    }
 
     auto& view = bar.menu("View");
-    view.add(command("Zoom to Fit", "view.autofit"));
-    view.add(command("Reset View", "view.reset"));
+    view.add(command("Fit Active Axes", "view.autofit"));
+    view.add(command("Fit All Axes", "view.reset"));
+    view.add(command("Original View", "view.home"));
+    view.add(command("Zoom In", "view.zoom_in"));
+    view.add(command("Zoom Out", "view.zoom_out"));
     view.add(command("Previous View", "view.back"));
     view.add(command("Next View", "view.forward"));
     view.add(command("Toggle Grid", "view.toggle_grid"));
@@ -1044,10 +1082,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         { return imgui->data_interaction_ && imgui->data_interaction_->crosshair_active(); },
         [imgui]()
         {
-            if (imgui->data_interaction_)
-                imgui->data_interaction_->toggle_crosshair();
+            // Through the command: undoable, same as the C key.
+            if (imgui->command_registry_)
+                imgui->command_registry_->execute("view.toggle_crosshair");
         },
-        Icon::Crosshair));
+        Icon::Crosshair,
+        "view.toggle_crosshair"));
     view.add(make_toggle_action(
         "3D Spike Lines",
         [imgui]()
@@ -1070,7 +1110,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             if (imgui->command_registry_)
                 imgui->command_registry_->execute("view.toggle_compare_at_x");
         },
-        Icon::ChartLine));
+        Icon::ChartLine,
+        "view.toggle_compare_at_x"));
     view.add(make_toggle_action(
         "Compare: Nearest Sample",
         [imgui]()
@@ -1100,15 +1141,13 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         },
         Icon::List));
     // Undoable, like "Clear all" in the nav rail's data-tip popover.
-    view.add({.label = "Remove All Data Tips",
+    view.add({.label      = "Remove All Data Tips",
+              .command_id = "view.clear_data_tips",
               .on_click =
                   [imgui]()
               {
-                  if (imgui->data_interaction_ && imgui->current_figure_)
-                      clear_figure_markers_undoable(*imgui->data_interaction_,
-                                                    *imgui->current_figure_,
-                                                    imgui->undo_manager_,
-                                                    [imgui]() { return imgui->current_figure_; });
+                  if (imgui->command_registry_)
+                      imgui->command_registry_->execute("view.clear_data_tips");
               },
               .enabled =
                   [imgui]()
@@ -1143,6 +1182,34 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
             cvd.submenu.push_back(std::move(item));
         }
         view.add(std::move(cvd));
+    }
+    view.add_separator();
+    // Panes: split the canvas, arrange the open figures, undo with Ctrl+Z.
+    {
+        auto split_only = [imgui](MenuAction action)
+        {
+            action.enabled = [imgui]()
+            { return imgui->dock_system_ && imgui->dock_system_->is_split(); };
+            action.tooltip = [imgui]() -> std::string
+            {
+                return imgui->dock_system_ && imgui->dock_system_->is_split()
+                           ? std::string()
+                           : std::string("The canvas is not split");
+            };
+            return action;
+        };
+        view.add(figure_command("Split Right", "view.split_right"));
+        view.add(figure_command("Split Down", "view.split_down"));
+        view.add(split_only(command("Close Pane", "view.close_split")));
+        MenuAction arrange;
+        arrange.label   = "Arrange Figures";
+        arrange.cascade = true;
+        arrange.submenu.push_back(command("Side by Side", "view.arrange_side_by_side"));
+        arrange.submenu.push_back(command("Stacked", "view.arrange_stacked"));
+        arrange.submenu.push_back(command("Grid", "view.arrange_grid"));
+        view.add(std::move(arrange));
+        view.add(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
+        view.add(split_only(command("Reset All Splits", "view.reset_splits")));
     }
     view.add_separator();
     // One checkable item per panel. The registry panels (Inspector, Timeline,
@@ -1192,7 +1259,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     }
 
     auto& tools = bar.menu("Tools");
-    tools.add(command("Screenshot (PNG)", "file.export_png"));
+    tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in

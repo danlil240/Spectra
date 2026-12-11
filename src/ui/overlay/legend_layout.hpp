@@ -619,6 +619,33 @@ inline LegendPosition choose_best_corner(const Axes&    axes,
     return best;
 }
 
+// Rate limit for the automatic ("Best") corner.  The first choice is taken
+// as is.  After that the legend stays where it is while `frozen` (the view is
+// following live data, or a mouse button is held: a drag must not make the
+// legend jump away under the pointer) and moves at most once per
+// BEST_CORNER_MIN_INTERVAL_S.  `last_move_s` is the caller's per-legend
+// timestamp of the last move.
+inline constexpr double BEST_CORNER_MIN_INTERVAL_S = 5.0;
+
+inline LegendPosition hold_best_corner(LegendPosition previous,
+                                       LegendPosition candidate,
+                                       bool           frozen,
+                                       double         now_s,
+                                       double&        last_move_s)
+{
+    if (previous == LegendPosition::None || previous == LegendPosition::Best)
+    {
+        last_move_s = now_s;
+        return candidate;
+    }
+    if (candidate == previous)
+        return previous;
+    if (frozen || now_s - last_move_s < BEST_CORNER_MIN_INTERVAL_S)
+        return previous;
+    last_move_s = now_s;
+    return candidate;
+}
+
 // Resolve a configured position to a concrete corner.  Best picks the corner
 // with the least data overlap (with hysteresis against `previous`); None is
 // returned unchanged (callers hide the legend).  Data overlap is only scored

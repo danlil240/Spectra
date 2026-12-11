@@ -2,6 +2,7 @@
 
 #include "log_browser_panel.hpp"
 
+#include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 
 #include <spectra/axes.hpp>
@@ -190,7 +191,9 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     }
 
     const bool first_series = ax->series().empty();
-    auto&      line         = ax->line();
+    // A view the user zoomed or panned stays (QA S1-04).
+    const bool keep_view = !first_series && view_differs_from_fit(*ax);
+    auto&      line      = ax->line();
     // Log time reads as seconds from the start of the recording (an MCAP log
     // time is a Unix timestamp); "X axis as date/time" switches to dates.
     const double time_shift = log_time_shift(*ax, data.time.front());
@@ -207,7 +210,8 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
         auto [topic, multi_id] = px4::Px4LogFields::split_topic_key(field.topic);
         file->px4->adopt(*ax, line, std::move(topic), field.path, multi_id);
     }
-    ax->auto_fit();
+    if (!keep_view)
+        ax->auto_fit();
 
     set_status(
         "Plotted " + field.full_name() + " (" + std::to_string(data.time.size()) + " samples)",

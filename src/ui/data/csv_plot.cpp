@@ -64,6 +64,19 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
 
 }   // namespace
 
+bool view_differs_from_fit(const Axes& ax)
+{
+    AxisLimits fx;
+    AxisLimits fy;
+    ax.fitted_limits(fx, fy);
+    auto same = [](const AxisLimits& a, const AxisLimits& b)
+    {
+        const double tol = 1e-9 * std::max({std::abs(b.max - b.min), std::abs(b.min), 1e-300});
+        return std::abs(a.min - b.min) <= tol && std::abs(a.max - b.max) <= tol;
+    };
+    return !same(ax.x_limits(), fx) || !same(ax.y_limits(), fy);
+}
+
 std::string csv_header_unit(std::string_view header)
 {
     while (!header.empty() && header.back() == ' ')
@@ -176,6 +189,9 @@ LineSeries* plot_csv_column(Axes&              ax,
     const size_t              n = std::min(x.size(), y.size());
 
     const bool  first_series = ax.series().empty();
+    // A view the user zoomed or panned stays: only an axes still showing its
+    // fitted (auto) view is fitted again to take in the new column.
+    const bool  keep_view = !first_series && view_differs_from_fit(ax);
     LineSeries& line =
         ax.line(std::span<const float>(x.data(), n), std::span<const float>(y.data(), n));
     line.label(data.header(y_col));
@@ -198,7 +214,8 @@ LineSeries* plot_csv_column(Axes&              ax,
     {
         ax.xlabel("row");
     }
-    ax.auto_fit();
+    if (!keep_view)
+        ax.auto_fit();
     return &line;
 }
 

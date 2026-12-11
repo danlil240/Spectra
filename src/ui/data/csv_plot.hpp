@@ -63,11 +63,16 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
 // axes the widest would flatten the others.
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
 
+// True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
+// panned or typed limits.  Adding data then keeps that view.
+bool view_differs_from_fit(const Axes& ax);
+
 // Add column `y_col` against `x_col` (CSV_ROW_INDEX: row number) to `ax` as a
 // line.  Applies both columns' base offsets, turns the datetime x axis on for
 // a datetime x column, labels the series, sets the x label on an unlabelled
 // axes, and records the layout binding.  Null (with `error`) when the column
-// cannot be plotted (text column, no rows, bad index).
+// cannot be plotted (text column, no rows, bad index).  The axes is fitted to
+// the new data unless the user zoomed it (view_differs_from_fit()).
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
                             const std::string& file_name,

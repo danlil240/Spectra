@@ -475,3 +475,37 @@ TEST(CsvPlot, DropPointPicksTheAxesUnderIt)
     EXPECT_TRUE(top.series().empty());
     EXPECT_EQ(bottom.series().size(), 1u);
 }
+
+// QA S1-04: plotting another column (Data sidebar, Column Picker) used to
+// auto-fit every time, throwing away the range the user had zoomed to.
+TEST(CsvPlot, AddingAColumnKeepsAZoomedView)
+{
+    const auto data = parse("t,a,b\n0,1,10\n100,2,20\n200,3,30\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 1), nullptr);
+    ax.xlim(50.0, 120.0);
+    ax.ylim(1.5, 2.5);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 2), nullptr);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 50.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 120.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 1.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 2.5);
+}
+
+TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
+{
+    const auto data = parse("t,a,b\n0,1,10\n100,2,20\n200,3,30\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 1), nullptr);
+    // Limits set to exactly the fitted view (as Home / an animated fit
+    // leaves them) still count as the auto view.
+    AxisLimits fx;
+    AxisLimits fy;
+    ax.fitted_limits(fx, fy);
+    ax.xlim(fx.min, fx.max);
+    ax.ylim(fy.min, fy.max);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 2), nullptr);
+    EXPECT_GE(ax.y_limits().max, 30.0);
+}

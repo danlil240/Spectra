@@ -472,7 +472,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     register_standard_commands(bindings);
     if (options.enable_autosave && !options.headless
         && options.mode == WindowUIContextBuildMode::Full)
+    {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
+        ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    }
 
     if (options.export_format_registry)
     {

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <filesystem>
 #include <random>
+#include <sstream>
 #include <system_error>
 
 #include "core/config_paths.hpp"
@@ -239,6 +240,13 @@ bool DocumentSession::save_to(const std::string& path)
     path_ = path;
     tracker_.mark_saved(snapshot());
     discard_autosave();
+    // The file holds the current view: an older stored one is obsolete.
+    if (!view_dir_.empty())
+    {
+        std::error_code ec;
+        fs::remove(view_state_path(view_dir_, path_), ec);
+    }
+    view_state_saved();
     SPECTRA_LOG_INFO("document", "Saved {}", path);
     if (toasts_)
         toasts_->success("Saved " + name, ui::ToastQueue::folder_detail(path));
@@ -252,6 +260,7 @@ void DocumentSession::adopt_opened(const std::string& path)
     path_ = path;
     tracker_.mark_saved(snapshot());
     discard_autosave();
+    view_state_saved();
 }
 
 void DocumentSession::detect_changes()
@@ -297,7 +306,10 @@ void DocumentSession::set_document_enabled(bool enabled)
 bool DocumentSession::confirm_close_window(std::function<void()> close_again)
 {
     if (!document_enabled_ || close_confirmed_ || !tracker_.is_modified())
+    {
+        flush_view_state();
         return true;
+    }
     prompt_.request(UnsavedChangesPrompt::Reason::Quit,
                     true,
                     [this, close_again = std::move(close_again)]()
@@ -391,6 +403,7 @@ void DocumentSession::enable_autosave(const std::string& dir)
 
 void DocumentSession::tick_autosave()
 {
+    tick_view_state();
     if (!document_enabled_ || !autosave_enabled_ || !tracker_.is_modified())
         return;
     autosave_.tick();
@@ -404,6 +417,123 @@ void DocumentSession::discard_autosave()
     std::error_code ec;
     fs::remove(autosave_.autosave_path(), ec);
     fs::remove(recovery_info_path(autosave_.autosave_path()), ec);
+}
+
+// ─── View state ──────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// "size mtime" of @p document: a stored view belongs to exactly these bytes.
+std::string document_stamp(const std::string& document)
+{
+    std::error_code ec;
+    const auto      size = fs::file_size(document, ec);
+    if (ec)
+        return {};
+    const auto mtime = fs::last_write_time(document, ec);
+    if (ec)
+        return {};
+    return std::to_string(size) + " "
+           + std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
+}
+
+}   // namespace
+
+std::string DocumentSession::default_view_state_dir()
+{
+    fs::path dir = user_config_dir();
+    if (dir.empty())
+        dir = fs::path(".") / ".config" / "spectra";
+    return (dir / "view_state").string();
+}
+
+std::string DocumentSession::view_state_path(const std::string& dir, const std::string& document)
+{
+    std::error_code ec;
+    fs::path        abs = fs::weakly_canonical(fs::absolute(document, ec), ec);
+    if (ec || abs.empty())
+        abs = document;
+    const std::string key = abs.generic_string();
+    uint64_t          h   = 1469598103934665603ULL;
+    for (unsigned char ch : key)
+        h = (h ^ ch) * 1099511628211ULL;
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.view", static_cast<unsigned long long>(h));
+    return (fs::path(dir) / name).string();
+}
+
+std::string DocumentSession::load_view_state(const std::string& document) const
+{
+    if (view_dir_.empty() || document.empty())
+        return {};
+    std::ifstream in(view_state_path(view_dir_, document), std::ios::binary);
+    if (!in)
+        return {};
+    std::string stamp;
+    if (!std::getline(in, stamp) || stamp.empty() || stamp != document_stamp(document))
+        return {};
+    std::ostringstream rest;
+    rest << in.rdbuf();
+    return rest.str();
+}
+
+void DocumentSession::view_state_saved()
+{
+    view_tracked_ = static_cast<bool>(view_hash_fn_);
+    if (view_tracked_)
+        view_saved_hash_ = view_last_hash_ = view_hash_fn_();
+}
+
+void DocumentSession::tick_view_state()
+{
+    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty())
+        return;
+    const uint64_t now_hash = view_hash_fn_();
+    const auto     now      = std::chrono::steady_clock::now();
+    if (now_hash != view_last_hash_)
+    {
+        // Still moving (drag, animated zoom, live data): wait until it rests.
+        view_last_hash_  = now_hash;
+        view_changed_at_ = now;
+        return;
+    }
+    if (now_hash != view_saved_hash_ && now - view_changed_at_ >= view_debounce_)
+        flush_view_state();
+}
+
+void DocumentSession::flush_view_state()
+{
+    if (!document_enabled_ || !view_tracked_ || view_dir_.empty() || path_.empty()
+        || !view_capture_fn_)
+        return;
+    const uint64_t now_hash = view_hash_fn_();
+    if (now_hash == view_saved_hash_)
+        return;
+    const std::string stamp = document_stamp(path_);
+    const std::string view  = view_capture_fn_();
+    if (stamp.empty() || view.empty())
+        return;
+    std::error_code ec;
+    fs::create_directories(view_dir_, ec);
+    const std::string file = view_state_path(view_dir_, path_);
+    const std::string tmp  = file + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << stamp << '\n' << view;
+        if (!out)
+        {
+            fs::remove(tmp, ec);
+            return;
+        }
+    }
+    fs::rename(tmp, file, ec);
+    if (ec)
+    {
+        fs::remove(tmp, ec);
+        return;
+    }
+    view_saved_hash_ = view_last_hash_ = now_hash;
 }
 
 // ─── Recovery info sidecar ───────────────────────────────────────────────────

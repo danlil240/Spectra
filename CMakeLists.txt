@@ -770,6 +770,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/workspace_autosave.cpp
         src/ui/workspace/workspace_document.cpp
         src/ui/workspace/document_tracker.cpp
+        src/ui/workspace/view_state.cpp
         src/ui/workspace/document_session.cpp
         src/ui/overlay/toast_queue.cpp
         src/ui/workspace/layout.cpp

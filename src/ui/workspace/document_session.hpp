@@ -168,6 +168,29 @@ class DocumentSession
     // Removes this window's autosave file (clean close, saved, discarded).
     void discard_autosave();
 
+    // ─── View state (pan / zoom / camera of a saved document) ────────────
+    // Changing the view is not an edit: it never marks the document modified
+    // and never asks to be saved.  For a document with a path the last view
+    // is kept in "<dir>/<hash of path>.view" instead (written a moment after
+    // the view settles and when the window closes), and load_view_state()
+    // gives it back when that same file is opened again.
+    using ViewHashFn    = std::function<uint64_t()>;
+    using ViewCaptureFn = std::function<std::string()>;
+    void set_view_state_fns(ViewHashFn hash, ViewCaptureFn capture)
+    {
+        view_hash_fn_    = std::move(hash);
+        view_capture_fn_ = std::move(capture);
+    }
+    void               enable_view_state(const std::string& dir) { view_dir_ = dir; }
+    static std::string default_view_state_dir();
+    static std::string view_state_path(const std::string& dir, const std::string& document);
+    // The stored view of @p document, or "" when there is none or the file
+    // was written again since (by a save here or by anything else).
+    std::string load_view_state(const std::string& document) const;
+    // Writes the view now if it differs from the saved one.
+    void flush_view_state();
+    void set_view_state_debounce(std::chrono::steady_clock::duration d) { view_debounce_ = d; }
+
     // Autosave files in @p dir left behind by processes that are no longer
     // running (crash / kill).  @p is_alive defaults to a process check.
     static std::vector<std::string> find_orphan_autosaves(
@@ -234,6 +257,17 @@ class DocumentSession
     OpenFn                                  open_fn_;
     ui::ToastQueue*                         toasts_ = nullptr;
     std::function<void(const std::string&)> on_saved_;
+
+    void                                  tick_view_state();
+    void                                  view_state_saved();
+    ViewHashFn                            view_hash_fn_;
+    ViewCaptureFn                         view_capture_fn_;
+    std::string                           view_dir_;
+    uint64_t                              view_saved_hash_ = 0;   // view in the file / the .view
+    uint64_t                              view_last_hash_  = 0;   // view at the last tick
+    bool                                  view_tracked_    = false;
+    std::chrono::steady_clock::time_point view_changed_at_{};
+    std::chrono::steady_clock::duration   view_debounce_ = std::chrono::seconds(2);
 };
 
 }   // namespace spectra

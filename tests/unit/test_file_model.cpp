@@ -38,6 +38,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/window/window_placement.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/document_tracker.hpp"
     #include "ui/workspace/figure_serializer.hpp"
@@ -389,6 +390,99 @@ TEST(DocumentSession, SaveWritesTheDocumentAndClearsModified)
     EXPECT_TRUE(doc.is_modified());
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Error);
     EXPECT_EQ(doc.path(), target + ".spectra");
+    fs::remove_all(dir);
+}
+
+// Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
+// saved document is kept beside it and comes back when the file is reopened.
+TEST(DocumentSession, ViewChangeIsKeptWithoutModifyingTheDocument)
+{
+    const fs::path dir  = fresh_dir("view_state");
+    const fs::path file = dir / "doc.spectra";
+    auto           fig  = figure_with_line();
+
+    auto make_doc = [&](DocumentSession& doc, Figure* f)
+    {
+        doc.set_snapshot_fn([f]() { return snapshot_of({{1, f}}); });
+        doc.set_encode_fn(
+            [f]()
+            {
+                WorkspaceDocumentContents c;
+                std::ostringstream        os(std::ios::binary);
+                FigureSerializer::save(os, *f);
+                c.figure_blobs.push_back(os.str());
+                return WorkspaceDocument::encode(c);
+            });
+        doc.set_view_state_fns([f]() { return view_fingerprint({f}); },
+                               [f]() { return capture_view_state({f}); });
+        doc.enable_view_state((dir / "views").string());
+        doc.set_view_state_debounce(std::chrono::milliseconds(0));
+    };
+
+    const double big = 1765432100.123456;   // epoch seconds: needs double precision
+    {
+        DocumentSession doc;
+        make_doc(doc, fig.get());
+        ASSERT_TRUE(doc.save_to(file.string()));
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+
+        fig->axes()[0]->xlim(big, big + 0.25);
+        fig->axes()[0]->ylim(-3.5, 7.25);
+        doc.detect_changes();
+        EXPECT_FALSE(doc.is_modified());
+        // Closing does not ask, and stores the view.
+        EXPECT_TRUE(doc.confirm_close_window({}));
+        EXPECT_FALSE(doc.prompt().is_open());
+        EXPECT_FALSE(doc.load_view_state(file.string()).empty());
+    }
+
+    // "Reopen": a figure with the file's limits gets the stored view.
+    auto reopened = figure_with_line();
+    {
+        DocumentSession doc;
+        make_doc(doc, reopened.get());
+        const std::string view = doc.load_view_state(file.string());
+        ASSERT_FALSE(view.empty());
+        ASSERT_TRUE(apply_view_state(view, {reopened.get()}));
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->x_limits().min, big);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->x_limits().max, big + 0.25);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().min, -3.5);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().max, 7.25);
+        doc.adopt_opened(file.string());
+        EXPECT_FALSE(doc.is_modified());
+
+        // The debounced tick writes a later view change too.
+        reopened->axes()[0]->ylim(0.0, 1.0);
+        doc.tick_autosave();   // sees the change
+        doc.tick_autosave();   // at rest: written
+        Figure probe({.width = 320, .height = 240});
+        probe.subplot(1, 1, 1);
+        ASSERT_TRUE(apply_view_state(doc.load_view_state(file.string()), {&probe}));
+        EXPECT_DOUBLE_EQ(probe.axes()[0]->y_limits().max, 1.0);
+
+        // A view of other figures (count / axes mismatch) is not applied.
+        Figure two({.width = 320, .height = 240});
+        two.subplot(1, 2, 1);
+        two.subplot(1, 2, 2);
+        EXPECT_FALSE(apply_view_state(doc.load_view_state(file.string()), {&two}));
+        EXPECT_FALSE(apply_view_state("garbage", {&probe}));
+
+        // Saving puts the view in the file: the stored one is dropped.
+        ASSERT_TRUE(doc.save_to(file.string()));
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+    }
+
+    // A stored view of an older version of the file is ignored.
+    {
+        DocumentSession doc;
+        make_doc(doc, fig.get());
+        doc.adopt_opened(file.string());
+        fig->axes()[0]->ylim(10.0, 20.0);
+        doc.flush_view_state();
+        ASSERT_FALSE(doc.load_view_state(file.string()).empty());
+        std::ofstream(file, std::ios::binary | std::ios::app) << "more";
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+    }
     fs::remove_all(dir);
 }
 

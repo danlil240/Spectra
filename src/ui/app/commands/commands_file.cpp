@@ -21,6 +21,7 @@
     #include "ui/workspace/figure_serializer.hpp"
     #include "ui/workspace/layout.hpp"
     #include "ui/workspace/layout_session.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/workspace_document.hpp"
     #include "ui/data/clipboard_export.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -566,6 +567,17 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             snap.structure = h;
             return snap;
         });
+    // Pan / zoom / camera: kept for a saved document without marking it
+    // modified (see DocumentSession, view state).
+    auto view_figures = [&]()
+    {
+        std::vector<const Figure*> figs;
+        for (FigureId id : fig_mgr.figure_ids())
+            figs.push_back(registry.get(id));
+        return figs;
+    };
+    document.set_view_state_fns([view_figures]() { return view_fingerprint(view_figures()); },
+                                [view_figures]() { return capture_view_state(view_figures()); });
     // Save As starts next to the file, else where layouts were last saved,
     // else in the folder the data came from.  Non-blocking.
     document.set_ask_save_path_async_fn(
@@ -883,6 +895,19 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 data_interaction->set_crosshair(data.interaction.crosshair_enabled);
                 data_interaction->set_tooltip(data.interaction.tooltip_enabled);
                 data_interaction->set_spikes3d(data.interaction.spikes3d_enabled);
+            }
+            // The view the file was last looked at with (pan / zoom after
+            // the last save), when every figure loaded.
+            if (new_ids.size() == contents.figure_blobs.size())
+            {
+                const std::string view = document.load_view_state(path);
+                if (!view.empty())
+                {
+                    std::vector<Figure*> figs;
+                    for (FigureId id : new_ids)
+                        figs.push_back(registry.get(id));
+                    apply_view_state(view, figs);
+                }
             }
         }
         const size_t active =

@@ -516,6 +516,22 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
     }
+    if (ui->settings_store && ui->fig_mgr)
+    {
+        ui->fig_mgr->set_new_figure_hook(
+            [store = ui->settings_store](Figure& fig)
+            { ui::settings::apply_plot_defaults(fig, store->data().plot); });
+    }
+    // Settings -> UI Defaults: which panels a new window starts with.
+    if (ui->settings_store && ui->imgui_ui)
+    {
+        const auto& d = ui->settings_store->data();
+        ui->imgui_ui->set_nav_rail_visible(d.nav_rail_visible);
+        // The app shell mirrors these into its panel registry every frame
+        // (sync_panel_state_from_imgui); its panels do not exist yet here.
+        ui->imgui_ui->set_startup_inspector_visible(d.inspector_visible);
+        ui->imgui_ui->set_timeline_visible(d.timeline_visible);
+    }
 #endif
 
     return ui;

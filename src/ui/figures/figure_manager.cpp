@@ -62,6 +62,9 @@ void FigureManager::set_tab_bar(TabBar* tab_bar)
 FigureId FigureManager::create_figure(const FigureConfig& config)
 {
     auto new_figure = std::make_unique<Figure>(config);
+    // The user's plot defaults (Settings), before the first axes exists.
+    if (new_figure_hook_)
+        new_figure_hook_(*new_figure);
     // UI-created figures should open directly on a plot canvas, not the
     // startup welcome state shown for a truly blank figure.
     new_figure->subplot(1, 1, 1);

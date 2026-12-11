@@ -160,6 +160,7 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
 
     glfw_window_    = window;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     // In ImGui 1.92.x with RendererHasTextures the atlas must be owned by
@@ -245,6 +246,7 @@ bool ImGuiIntegration::init_sdl3(VulkanBackend& backend, SDL_Window* window)
 
     glfw_window_    = window;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     imgui_context_ = ImGui::CreateContext(nullptr);
@@ -294,6 +296,7 @@ bool ImGuiIntegration::init_headless(VulkanBackend& backend, uint32_t width, uin
 
     headless_       = true;
     layout_manager_ = std::make_unique<LayoutManager>();
+    apply_startup_panels();
 
     IMGUI_CHECKVERSION();
     imgui_context_ = ImGui::CreateContext(nullptr);
@@ -509,6 +512,21 @@ void ImGuiIntegration::set_nav_rail_visible(bool v)
     show_nav_rail_ = v;
     if (layout_manager_)
         layout_manager_->set_nav_rail_visible(v);
+}
+
+void ImGuiIntegration::set_startup_inspector_visible(bool v)
+{
+    startup_inspector_visible_ = v;
+    apply_startup_panels();
+}
+
+void ImGuiIntegration::apply_startup_panels()
+{
+    if (!layout_manager_)
+        return;
+    layout_manager_->set_nav_rail_visible(show_nav_rail_);
+    layout_manager_->set_inspector_visible(startup_inspector_visible_);
+    panel_open_ = startup_inspector_visible_;
 }
 
 void ImGuiIntegration::new_frame()

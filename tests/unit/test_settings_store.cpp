@@ -1,6 +1,8 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
 #include <string>
 
 #include "ui/settings/settings_store.hpp"
@@ -196,4 +198,60 @@ TEST(RecentFiles, OldSettingsFilesHaveNoRecentFiles)
     ASSERT_TRUE(store.load(path.string()));
     EXPECT_TRUE(store.data().recent_files.empty());
     std::filesystem::remove(path);
+}
+
+// ─── Plot defaults ───────────────────────────────────────────────────────────
+
+TEST(PlotDefaults, RoundTripAndSanitize)
+{
+    using spectra::ui::settings::PlotDefaults;
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_plot_defaults_"
+           + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".json");
+    SettingsStore store;
+    store.data_mut().plot.line_width      = 3.5f;
+    store.data_mut().plot.marker_size     = 9.0f;
+    store.data_mut().plot.text_size       = 18.0f;
+    store.data_mut().plot.grid            = false;
+    store.data_mut().plot.legend_position = 1;
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    EXPECT_EQ(loaded.data().plot, store.data().plot);
+    std::filesystem::remove(path);
+
+    PlotDefaults bad;
+    bad.line_width           = 500.0f;
+    bad.text_size            = 1.0f;
+    bad.legend_position      = 4;   // None is not a default
+    const PlotDefaults fixed = spectra::ui::settings::sanitize_plot_defaults(bad);
+    EXPECT_EQ(fixed.line_width, 10.0f);
+    EXPECT_EQ(fixed.text_size, 8.0f);
+    EXPECT_EQ(fixed.legend_position, PlotDefaults{}.legend_position);
+}
+
+TEST(PlotDefaults, NewAxesAndSeriesStartWithThem)
+{
+    using spectra::ui::settings::PlotDefaults;
+    PlotDefaults p;
+    p.line_width      = 4.0f;
+    p.text_size       = 20.0f;
+    p.grid            = false;
+    p.legend_position = 1;
+    spectra::Figure fig;
+    spectra::ui::settings::apply_plot_defaults(fig, p);
+    auto&                    ax   = fig.subplot(1, 1, 1);
+    const std::vector<float> x    = {0.0f, 1.0f, 2.0f};
+    auto&                    line = ax.line(x, x);
+    EXPECT_EQ(line.width(), 4.0f);
+    EXPECT_FALSE(ax.grid_enabled());
+    EXPECT_EQ(ax.axis_style().label_size, 20.0f);
+    EXPECT_EQ(ax.axis_style().tick_size, 19.0f);
+    EXPECT_EQ(fig.legend().position, spectra::LegendPosition::TopLeft);
+
+    // Built-in values leave the figure untouched.
+    spectra::Figure plain;
+    spectra::ui::settings::apply_plot_defaults(plain, PlotDefaults{});
+    EXPECT_FALSE(plain.style_sheet().has_value());
 }

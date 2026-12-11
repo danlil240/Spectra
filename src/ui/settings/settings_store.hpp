@@ -9,11 +9,35 @@
 #include "ui/settings/export_settings.hpp"
 #include "ui/theme/theme.hpp"
 
+namespace spectra
+{
+class Figure;
+}
+
 namespace spectra::ui::settings
 {
 
+// Settings -> Plot defaults: how a plot created in the app starts out.  The
+// built-in values are the library defaults, so an untouched section changes
+// nothing.
+struct PlotDefaults
+{
+    float line_width      = 2.0f;    // px
+    float marker_size     = 6.0f;    // px
+    float text_size       = 14.0f;   // axis label px; ticks are 1 px smaller, titles 4 px larger
+    bool  grid            = true;
+    int   legend_position = 5;   // spectra::LegendPosition (5 = Best)
+
+    bool operator==(const PlotDefaults&) const = default;
+};
+
+// Clamp to what the plot text / line code accepts.
+PlotDefaults sanitize_plot_defaults(PlotDefaults p);
+
 struct SettingsData
 {
+    PlotDefaults plot;
+
     std::string default_theme        = "night";
     std::string default_data_palette = "default";
     // Last dark / light theme used, for "Toggle Dark/Light Theme".
@@ -75,6 +99,10 @@ inline bool reads_user_settings(bool headless, bool use_user_settings)
 }
 
 class SettingsStore;
+
+// Apply the plot defaults to a figure created in the app (before it gets
+// axes): later axes and series start with them.  No-op for built-in values.
+void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& p);
 
 // What Settings -> Appearance shows.  The combos display the *active* theme
 // and data palette (ThemeManager), which commands, undo/redo and automation

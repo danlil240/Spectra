@@ -433,7 +433,12 @@ const SettingsPanel::Section* SettingsPanel::sections(size_t& count)
         {2,
          "Startup Panels",
          "inspector navigation rail timeline default startup show panel",
-         &SettingsPanel::draw_ui_defaults_tab},
+         &SettingsPanel::draw_startup_section},
+        {2,
+         "Plot Defaults",
+         "line width thickness marker size plot text font label tick grid legend position new "
+         "figure default",
+         &SettingsPanel::draw_plot_defaults_section},
     };
     count = sizeof(k_sections) / sizeof(k_sections[0]);
     return k_sections;
@@ -1047,7 +1052,7 @@ void SettingsPanel::draw_glass_section()
         remember_glass(*theme_mgr_, *store_);
     }
 
-    if (ImGui::Button("Reset Theme Defaults"))
+    if (ImGui::Button("Reset glass"))
     {
         theme_mgr_->reset_glass_defaults();
         remember_glass(*theme_mgr_, *store_);
@@ -1060,8 +1065,33 @@ void SettingsPanel::draw_appearance_footer()
         return;
 
     auto& d = store_->data_mut();
-    if (ImGui::Button("Reset to Defaults"))
+    // Everything in Settings except the shortcuts (they have their own reset).
+    static constexpr const char* k_confirm_id = "Reset all settings?##spectra";
+    if (ImGui::Button("Reset all settings..."))
+        ImGui::OpenPopup(k_confirm_id);
+    bool do_reset = false;
+    if (ImGui::BeginPopupModal(k_confirm_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ImGui::TextUnformatted("Theme, palette, UI scale, glass, startup panels and plot defaults\n"
+                               "return to their built-in values. Shortcuts are kept.");
+        ImGui::Spacing();
+        if (ImGui::Button("Reset"))
+        {
+            do_reset = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (do_reset)
+    {
+        const SettingsData defaults;
+        d.inspector_visible    = defaults.inspector_visible;
+        d.nav_rail_visible     = defaults.nav_rail_visible;
+        d.timeline_visible     = defaults.timeline_visible;
+        d.plot                 = defaults.plot;
         d.default_theme        = "night";
         d.default_data_palette = "default";
         theme_mgr_->set_theme("night");
@@ -1258,10 +1288,89 @@ void SettingsPanel::draw_ui_defaults_tab()
 {
     if (!store_)
         return;
+    ImGui::Spacing();
+    draw_section_heading("Startup Panels");
+    draw_startup_section();
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    draw_section_heading("Plot Defaults");
+    draw_plot_defaults_section();
+}
+
+void SettingsPanel::draw_plot_defaults_section()
+{
+    if (!store_)
+        return;
+    const auto& c = ui::theme();
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 1.0f));
+    ImGui::TextWrapped("How a figure created in the app starts out. Existing figures keep their "
+                       "look.");
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
+    PlotDefaults p       = store_->data().plot;
+    bool         changed = false;
+    const float  field_w = 200.0f * ImGui::GetFontSize() / 16.0f;
+    auto         number  = [&](const char* label, float& v, float lo, float hi, float step)
+    {
+        ImGui::SetNextItemWidth(field_w);
+        if (ImGui::InputFloat(label, &v, step, step * 4.0f, "%.3g px"))
+        {
+            v       = std::clamp(v, lo, hi);
+            changed = true;
+        }
+    };
+    number("Line width", p.line_width, 0.5f, 10.0f, 0.5f);
+    number("Marker size", p.marker_size, 1.0f, 30.0f, 1.0f);
+    number("Plot text size", p.text_size, 8.0f, 32.0f, 1.0f);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Axis label size. Tick labels are 1 px smaller, titles 4 px larger.");
+
+    // Values are spectra::LegendPosition.
+    static constexpr const char* k_pos_names[]  = {"Best (least overlap)",
+                                                   "Top right",
+                                                   "Top left",
+                                                   "Bottom right",
+                                                   "Bottom left",
+                                                   "Outside right"};
+    static constexpr int         k_pos_values[] = {5, 0, 1, 2, 3, 6};
+    int                          pos_idx        = 0;
+    for (int i = 0; i < 6; ++i)
+        if (k_pos_values[i] == p.legend_position)
+            pos_idx = i;
+    ImGui::SetNextItemWidth(field_w);
+    if (ImGui::Combo("Legend position", &pos_idx, k_pos_names, 6))
+    {
+        p.legend_position = k_pos_values[pos_idx];
+        changed           = true;
+    }
+    if (widgets::checkbox_field("Show grid", p.grid))
+        changed = true;
+
+    const bool is_default = store_->data().plot == PlotDefaults{};
+    ImGui::BeginDisabled(is_default);
+    if (ImGui::Button("Reset plot defaults"))
+    {
+        p       = PlotDefaults{};
+        changed = true;
+    }
+    ImGui::EndDisabled();
+
+    if (changed)
+    {
+        store_->data_mut().plot = sanitize_plot_defaults(p);
+        store_->notify_change();
+    }
+}
+
+void SettingsPanel::draw_startup_section()
+{
+    if (!store_)
+        return;
 
     auto& d = store_->data_mut();
-
-    ImGui::Spacing();
 
     if (widgets::checkbox_field("Show Inspector by default", d.inspector_visible))
         store_->notify_change();

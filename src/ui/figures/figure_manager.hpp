@@ -35,6 +35,9 @@ class FigureManager
     using FigureChangeCallback       = std::function<void(FigureId new_id, Figure* fig)>;
     using FigureCloseCallback        = std::function<void(FigureId id)>;
     using WindowCloseRequestCallback = std::function<void()>;
+    // Called by create_figure() on the new, still empty figure.
+    using NewFigureHook = std::function<void(Figure&)>;
+    void set_new_figure_hook(NewFigureHook hook) { new_figure_hook_ = std::move(hook); }
 
     explicit FigureManager(FigureRegistry& registry);
     ~FigureManager() = default;
@@ -123,6 +126,7 @@ class FigureManager
 
    private:
     FigureRegistry&       registry_;
+    NewFigureHook         new_figure_hook_;
     std::vector<FigureId> ordered_ids_;   // Ordered list of registry IDs (tab order)
     std::unordered_map<FigureId, FigureViewModel> states_;
     FigureId                                      active_index_ = INVALID_FIGURE_ID;

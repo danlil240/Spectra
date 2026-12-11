@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <spectra/figure.hpp>
+#include <spectra/style.hpp>
 #include <sstream>
 
 #include "ui/theme/theme.hpp"
@@ -160,6 +162,13 @@ std::string serialize(const SettingsData& d)
     os << "    \"ui_scale\": " << d.ui_scale << ",\n";
     os << "    \"transform_overwrite\": " << (d.transform_overwrite ? "true" : "false") << "\n";
     os << "  },\n";
+    os << "  \"plot_defaults\": {\n";
+    os << "    \"plot_line_width\": " << d.plot.line_width << ",\n";
+    os << "    \"plot_marker_size\": " << d.plot.marker_size << ",\n";
+    os << "    \"plot_text_size\": " << d.plot.text_size << ",\n";
+    os << "    \"plot_grid\": " << (d.plot.grid ? "true" : "false") << ",\n";
+    os << "    \"plot_legend_position\": " << d.plot.legend_position << "\n";
+    os << "  },\n";
     // Keys are unique across the file (the reader looks them up by name).
     const ExportDialogSettings& e = d.export_dialog;
     os << "  \"export\": {\n";
@@ -263,6 +272,17 @@ bool SettingsStore::load(const std::string& path)
         static_cast<float>(read_json_number(json, "ui_scale", data_.ui_scale)));
     data_.transform_overwrite =
         read_json_bool(json, "transform_overwrite", data_.transform_overwrite);
+    {
+        PlotDefaults p;
+        p.line_width = static_cast<float>(read_json_number(json, "plot_line_width", p.line_width));
+        p.marker_size =
+            static_cast<float>(read_json_number(json, "plot_marker_size", p.marker_size));
+        p.text_size = static_cast<float>(read_json_number(json, "plot_text_size", p.text_size));
+        p.grid      = read_json_bool(json, "plot_grid", p.grid);
+        p.legend_position =
+            static_cast<int>(read_json_number(json, "plot_legend_position", p.legend_position));
+        data_.plot = sanitize_plot_defaults(p);
+    }
 
     {
         ExportDialogSettings& e   = data_.export_dialog;
@@ -373,6 +393,45 @@ bool SettingsStore::migrate_legacy_glass(const ui::ThemeManager& tm)
     data_.glass_theme = theme;
     notify_change();
     return true;
+}
+
+PlotDefaults sanitize_plot_defaults(PlotDefaults p)
+{
+    const PlotDefaults d;
+    auto               fix = [](float v, float lo, float hi, float def)
+    { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
+    p.line_width  = fix(p.line_width, 0.5f, 10.0f, d.line_width);
+    p.marker_size = fix(p.marker_size, 1.0f, 30.0f, d.marker_size);
+    p.text_size   = fix(p.text_size, 8.0f, 32.0f, d.text_size);
+    // LegendPosition: TopRight..OutsideRight without None (4): hiding the
+    // legend is a per-figure choice.
+    if (p.legend_position < 0 || p.legend_position > 6 || p.legend_position == 4)
+        p.legend_position = d.legend_position;
+    return p;
+}
+
+void apply_plot_defaults(spectra::Figure& fig, const PlotDefaults& raw)
+{
+    const PlotDefaults p = sanitize_plot_defaults(raw);
+    if (p == PlotDefaults{})
+        return;
+    // The built-in "default" style with the user's values: axes and series
+    // added later start from it (Figure::subplot, AxesBase::apply_style).
+    spectra::StyleSheet sheet;
+    if (const spectra::StyleSheet* base = spectra::style::find("default"))
+        sheet = *base;
+    sheet.line_width  = p.line_width;
+    sheet.marker_size = p.marker_size;
+    sheet.grid        = p.grid;
+    if (p.text_size != PlotDefaults{}.text_size)
+    {
+        sheet.label_size       = p.text_size;
+        sheet.tick_size        = p.text_size - 1.0f;
+        sheet.title_size       = p.text_size + 4.0f;
+        sheet.legend_font_size = p.text_size - 1.0f;
+    }
+    fig.apply_style(sheet);
+    fig.legend().position = static_cast<spectra::LegendPosition>(p.legend_position);
 }
 
 void apply_startup_appearance(ui::ThemeManager&   tm,

@@ -551,6 +551,9 @@ class ImGuiIntegration
     bool is_curve_editor_visible() const { return show_curve_editor_; }
     void set_curve_editor_visible(bool v) { show_curve_editor_ = v; }
     bool is_nav_rail_visible() const { return show_nav_rail_; }
+    // Settings -> Startup Panels.  init() replaces the LayoutManager, so the
+    // choice is kept here and applied to each new one.
+    void set_startup_inspector_visible(bool v);
     void set_nav_rail_visible(bool v);
 
     // Chrome visibility — set to false by adapters that provide their own UI
@@ -840,8 +843,10 @@ class ImGuiIntegration
     std::vector<PendingSeriesRemoval> pending_series_removals_;
 
     // Panel state
-    bool panel_open_    = false;
-    bool show_nav_rail_ = true;   // Nav rail toolbar visibility
+    bool panel_open_                = false;
+    bool show_nav_rail_             = true;   // Nav rail toolbar visibility
+    bool startup_inspector_visible_ = false;
+    void apply_startup_panels();
 
     // Adapter chrome suppression flags (all default true — safe for normal builds)
     bool command_bar_visible_ = true;    // Spectra command bar / menu

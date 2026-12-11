@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+#include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -20,6 +21,7 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include "../../third_party/inter_font.hpp"
     #include "ui/overlay/legend_interaction.hpp"
     #include "ui/theme/theme.hpp"
 #endif
@@ -635,6 +637,85 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     EXPECT_EQ(oc->first, 0);
 
     ImGui::DestroyContext();
+}
+
+// QA S1-R1 / S2-R2 / S5-R5: the strip the figure layout reserves for an
+// outside legend must hold short labels in full when the window draws them
+// with the body font (Inter 16 px).  It used to assume a 36 px swatch column
+// while the window's row needs 46 px (20 px line sample, gap, eye slot), so
+// "ch00" came out as "ch...", "volume" as "volu..." and "sig" as "...".
+TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
+{
+    for (const std::vector<std::string>& labels :
+         {std::vector<std::string>{"ch00", "ch01", "ch02", "ch03", "ch04", "ch05",
+                                   "ch06", "ch07", "ch08", "ch09", "ch10", "ch11"},
+          std::vector<std::string>{"volume"},
+          std::vector<std::string>{"sig"},
+          std::vector<std::string>{"temperature_c", "motor_rpm"}})
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1500.0f, 900.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        ImGui::GetStyle().AntiAliasedLinesUseTex = false;
+        ImFontConfig fcfg;
+        fcfg.FontDataOwnedByAtlas = false;
+        fcfg.PixelSnapH           = true;   // as the app bakes it
+        ImFont* inter = io.Fonts->AddFontFromMemoryCompressedTTF(InterFont_compressed_data,
+                                                                 InterFont_compressed_size,
+                                                                 16.0f,   // tokens::FONT_BODY
+                                                                 &fcfg);
+        ASSERT_NE(inter, nullptr);
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+        ui::ThemeManager  theme;
+        LegendInteraction legend;
+        legend.set_theme_manager(&theme);
+        legend.set_fonts(inter, nullptr);
+
+        Figure             fig({.width = 1500, .height = 900});
+        auto&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x  = {0.0f, 1.0f};
+        size_t             glyphs_expected = 0;
+        std::set<char>     chars;
+        for (const std::string& l : labels)
+        {
+            ax.line(x, x).label(l);
+            glyphs_expected += l.size();
+            chars.insert(l.begin(), l.end());
+        }
+        fig.legend().position = LegendPosition::OutsideRight;
+        fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};   // plain window
+        fig.compute_layout();
+        ASSERT_GT(ax.outside_legend_area().w, 0.0f);
+
+        ImGui::NewFrame();
+        ImGui::PushFont(inter);
+        legend.draw(ax, ax.viewport(), 0, fig.legend(), 1);
+        ImGui::PopFont();
+        ImGui::Render();
+
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        ASSERT_NE(win, nullptr);
+        // Every label drawn in full: one glyph quad per character, and only
+        // the glyphs of the labels (no '.' of an ellipsis: "sig" -> "...").
+        const ImVec2                    white  = io.Fonts->TexUvWhitePixel;
+        size_t                          glyphs = 0;
+        std::set<std::pair<float, float>> faces;   // first UV of each glyph quad
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+            if (v.uv.x != white.x || v.uv.y != white.y)
+                if (glyphs++ % 4 == 0)
+                    faces.insert({v.uv.x, v.uv.y});
+        EXPECT_EQ(glyphs, 4 * glyphs_expected) << labels.front();
+        EXPECT_EQ(faces.size(), chars.size()) << labels.front();
+        // ...inside the reserved strip.
+        const Rect strip = ax.outside_legend_area();
+        EXPECT_GE(win->Pos.x, strip.x);
+        EXPECT_LE(win->Pos.x + win->Size.x, strip.x + strip.w + 0.5f);
+        ImGui::DestroyContext();
+    }
 }
 
 // Legend ImGui windows are pooled: ImGui never frees a window, so a name per

@@ -35,9 +35,18 @@ inline constexpr float CLEARANCE   = 8.0f;    // "Best" also avoids data this cl
 // and the legend box, and the largest share of a layout cell it may take.
 inline constexpr float OUTSIDE_GAP          = 12.0f;
 inline constexpr float OUTSIDE_MAX_FRACTION = 0.4f;
-// Widest swatch column (+ visibility eye) of the three legend drawers, and the
-// label size assumed when LegendConfig::font_size is automatic (Label tier).
-inline constexpr float OUTSIDE_SWATCH_W     = 36.0f;
+// Row of the interactive (window) legend: the swatch column (a line sample
+// fits its dash pattern), the gap before the label, and the visibility-eye
+// slot at the right end of the row (icon + gap before it).
+inline constexpr float WINDOW_SWATCH_W   = 20.0f;
+inline constexpr float WINDOW_SWATCH_GAP = 6.0f;
+inline constexpr float WINDOW_EYE_W      = 16.0f;
+inline constexpr float WINDOW_EYE_GAP    = 4.0f;
+// Widest swatch column (+ visibility eye) of the three legend drawers (the
+// window legend's row), and the label size assumed when
+// LegendConfig::font_size is automatic (Label tier).
+inline constexpr float OUTSIDE_SWATCH_W =
+    WINDOW_SWATCH_W + WINDOW_SWATCH_GAP + WINDOW_EYE_W + WINDOW_EYE_GAP;
 inline constexpr float OUTSIDE_AUTO_FONT_PX = 14.0f;
 // "Best": one overlap point per this many pixels of line running under the legend.
 inline constexpr float SEGMENT_PX_PER_POINT = 4.0f;

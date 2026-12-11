@@ -31,10 +31,11 @@ namespace spectra
 
 namespace
 {
-constexpr float SWATCH_SIZE      = 20.0f;   // swatch column: a line sample fits its dash pattern
+// Row metrics shared with the figure layout's outside strip (OUTSIDE_SWATCH_W).
+constexpr float SWATCH_SIZE      = legend_layout::WINDOW_SWATCH_W;
 constexpr float FILL_SWATCH      = 10.0f;   // square of a fill-type series, centred in the column
-constexpr float SWATCH_GAP       = 6.0f;
-constexpr float EYE_WIDTH        = 16.0f;
+constexpr float SWATCH_GAP       = legend_layout::WINDOW_SWATCH_GAP;
+constexpr float EYE_WIDTH        = legend_layout::WINDOW_EYE_W;
 constexpr float MAX_LABEL_BUDGET = 300.0f;   // legend box label width before ellipsizing
 constexpr float MAX_POPUP_LABEL  = 420.0f;   // full legend popup label width
 constexpr int   MAX_POPUP_ROWS   = 18;       // visible rows before the popup list scrolls
@@ -536,17 +537,19 @@ bool LegendInteraction::draw(AxesBase&           axes,
     float max_label_w = widest_label();
 
     // The strip of an outside legend is reserved by the figure layout at the
-    // unscaled label size.  A UI-scaled automatic font that does not fit it
-    // shrinks back towards that size instead of ellipsizing every label.
+    // unscaled Label size (layout_font_px, 14 px), smaller than the body font
+    // (16 px) the window draws with.  An automatic font that does not fit the
+    // strip shrinks back towards that size instead of ellipsizing labels.
+    const float layout_px = legend_layout::layout_font_px(config);
     if (config.font_size <= 0.0f && requested == LegendPosition::OutsideRight
-        && font_size > font->LegacySize)
+        && font_size > layout_px)
     {
         const float strip_w = legend_layout::legend_area(axes, requested).w;
         const float fixed_w = row_reserved_width() + 2.0f * pad_x;
         if (max_label_w > 0.0f && fixed_w + max_label_w > strip_w)
         {
             const float fit = (strip_w - fixed_w) / max_label_w;
-            font_size       = std::max(font->LegacySize, std::floor(font_size * fit));
+            font_size       = std::max(layout_px, std::floor(font_size * fit));
             row_height      = font_size + 6.0f;
             max_label_w     = widest_label();
         }
@@ -863,7 +866,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
 
 float LegendInteraction::row_reserved_width() const
 {
-    return SWATCH_SIZE + SWATCH_GAP + (toggleable_ ? EYE_WIDTH + 4.0f : 0.0f);
+    return SWATCH_SIZE + SWATCH_GAP
+           + (toggleable_ ? EYE_WIDTH + legend_layout::WINDOW_EYE_GAP : 0.0f);
 }
 
 void LegendInteraction::toggle_series(Series& s)

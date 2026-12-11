@@ -158,6 +158,32 @@ void sort_by_time(LogSeries& s)
     s = std::move(sorted);
 }
 
+// A chunk codec this build cannot read ("unsupported compression: zstd"):
+// say so in plain words, with the way out.  Other problems pass through.
+std::string explain_problem(const std::string& message)
+{
+    static constexpr std::string_view MARKERS[] = {"unsupported compression",
+                                                   "unhandled compression",
+                                                   "unrecognized compression"};
+    for (std::string_view marker : MARKERS)
+    {
+        const size_t at = message.find(marker);
+        if (at == std::string::npos)
+            continue;
+        std::string codec = message.substr(at + marker.size());
+        codec.erase(std::remove_if(codec.begin(),
+                                   codec.end(),
+                                   [](char c) { return c == ':' || c == '"' || c == ' '; }),
+                    codec.end());
+        if (codec.empty())
+            codec = "a";
+        return "This MCAP uses " + codec
+               + " compression, which this build cannot read. Convert with `mcap convert "
+                 "--compression none in.mcap out.mcap`.";
+    }
+    return message;
+}
+
 }   // namespace
 
 bool McapLogReader::open(const std::string& path)
@@ -183,7 +209,7 @@ bool McapLogReader::open(const std::string& path)
     auto                     on_problem = [&](const mcap::Status& st)
     {
         if (problems.size() < 4 * MAX_WARNINGS)
-            problems.push_back(st.message);
+            problems.push_back(explain_problem(st.message));
     };
 
     // The summary is optional: without one, readMessages() scans the file.

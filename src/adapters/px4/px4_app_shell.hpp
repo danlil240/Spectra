@@ -58,7 +58,8 @@ namespace spectra::adapters::px4
 
 struct Px4AppConfig
 {
-    std::string ulog_file;   // optional: open this ULog on launch
+    std::string ulog_file;      // optional: open this ULog on launch
+    std::string compare_file;   // optional (--compare): second log shown against ulog_file
     std::string host{"127.0.0.1"};
     uint16_t    port{14540};
     bool        port_from_cli{false};   // --port was given: goes before the session's link
@@ -158,6 +159,16 @@ class Px4AppShell
     bool drop_field(const Px4FieldDragPayload& payload,
                     spectra::Figure*           figure     = nullptr,
                     int                        axes_index = -1);
+
+    // The subplot a double-clicked field joins: the one last clicked in the
+    // plot area.  `axes_index` < 0 clears it.
+    void select_subplot(spectra::Figure* figure, int axes_index);
+    // Selected subplot of the active figure, -1 when none (or it is gone).
+    int selected_subplot();
+    // A field double-clicked in the ULog / Live browser: it joins the selected
+    // subplot of the active figure; with none selected, or with `new_subplot`
+    // (Shift+double-click), it gets a subplot of its own.
+    bool activate_field(const Px4FieldDragPayload& payload, bool new_subplot = false);
 
     // Plots a user formula over the open log in a new subplot of the active
     // figure.  `expression` combines logged fields written topic.field with
@@ -515,6 +526,11 @@ class Px4AppShell
     // Plot set of `fig`, created for a figure the registry knows; else null.
     FigurePlots* plots_for(spectra::Figure* fig);
     void         draw_field_drop_target();
+    // Remembers the subplot a left click in the plot area lands on.
+    void track_subplot_click();
+    // Names the flight modes in a strip along the top of each figure's first
+    // time subplot (the bands themselves are kept out of the legend).
+    void draw_mode_strip();
 
     // A ULog being parsed on a worker thread.  The worker touches only
     // `reader`, `bytes_parsed` (through the reader's hooks), `cancel`, `ok`,
@@ -649,6 +665,8 @@ class Px4AppShell
     spectra::FigureRegistry*                       figure_registry_{nullptr};
     std::function<spectra::FigureId()>             active_figure_fn_;
     std::function<spectra::FigureId(float, float)> figure_at_fn_;
+    spectra::Figure*                               selected_figure_{nullptr};
+    int                                            selected_axes_{-1};
 
     std::unique_ptr<ULogFilePanel>       file_panel_;
     std::unique_ptr<LiveConnectionPanel> live_panel_;

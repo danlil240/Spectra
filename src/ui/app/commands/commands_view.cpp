@@ -13,6 +13,8 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/camera/view_presets.hpp"
 #include "ui/commands/undoable_property.hpp"
+#include "ui/data/time_axis.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/overlay/live_status.hpp"
 
@@ -129,6 +131,90 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                              std::move(before),
                                                              input_handler.capture_view(ax));
                         }
+                    }});
+
+    // The 2D axes a menu or palette command acts on: the hovered / right-
+    // clicked one, else the last one clicked, else the figure's first.
+    auto command_axes = [&]() -> Axes*
+    {
+        if (!active_figure)
+            return nullptr;
+        auto owned = [&](const Axes* ax)
+        {
+            if (!ax)
+                return false;
+            for (const auto& a : active_figure->axes())
+            {
+                if (a.get() == ax)
+                    return true;
+            }
+            return false;
+        };
+        if (owned(input_handler.active_axes()))
+            return input_handler.active_axes();
+        if (owned(input_handler.last_pressed_axes()))
+            return input_handler.last_pressed_axes();
+        for (auto& a : active_figure->axes_mut())
+        {
+            if (a)
+                return a.get();
+        }
+        return nullptr;
+    };
+
+    // ─── X axis as date/time ─────────────────────────────────────────────
+    cmds.push_back({"axes.toggle_x_datetime",
+                    "X Axis as Date/Time",
+                    "",
+                    "Axes",
+                    static_cast<uint16_t>(ui::Icon::Clock),
+                    [&, command_axes]()
+                    {
+                        Axes* target = command_axes();
+                        if (!target)
+                            return;
+                        // Subplots that share their x axis switch together.
+                        std::vector<Axes*> axes;
+                        if (active_figure->share_x() != ShareAxes::None)
+                        {
+                            for (auto& a : active_figure->axes_mut())
+                            {
+                                if (a)
+                                    axes.push_back(a.get());
+                            }
+                        }
+                        else
+                        {
+                            axes.push_back(target);
+                        }
+                        const bool on    = !target->xaxis_datetime();
+                        auto       apply = [axes](bool value) { set_x_axis_datetime(axes, value); };
+                        apply(on);
+                        undo_mgr.push(UndoAction{on ? "X axis as date/time" : "X axis as seconds",
+                                                 [apply, on]() { apply(!on); },
+                                                 [apply, on]() { apply(on); }});
+                    }});
+
+    // ─── Add subplot ─────────────────────────────────────────────────────
+    cmds.push_back({"figure.add_subplot_below",
+                    "Add Subplot Below",
+                    "",
+                    "Figure",
+                    static_cast<uint16_t>(ui::Icon::Plus),
+                    [&, command_axes]()
+                    {
+                        if (active_figure)
+                            add_subplot(*active_figure, command_axes(), false);
+                    }});
+    cmds.push_back({"figure.add_subplot_right",
+                    "Add Subplot Right",
+                    "",
+                    "Figure",
+                    static_cast<uint16_t>(ui::Icon::Plus),
+                    [&, command_axes]()
+                    {
+                        if (active_figure)
+                            add_subplot(*active_figure, command_axes(), true);
                     }});
 
     // ─── Toggle Grid ─────────────────────────────────────────────────────

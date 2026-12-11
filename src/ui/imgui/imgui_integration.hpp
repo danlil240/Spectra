@@ -6,9 +6,11 @@
     #include <cstdint>
     #include <deque>
     #include <functional>
+    #include <map>
     #include <memory>
     #include <spectra/fwd.hpp>
     #include <string>
+    #include <utility>
     #include <string_view>
     #include <unordered_map>
     #include <vector>
@@ -17,6 +19,7 @@
     #include "render/text_fit.hpp"
     #include "render/font_fallback.hpp"
     #include "ui/data/csv_loader.hpp"
+    #include "ui/data/csv_picker_model.hpp"
 
     #include "ui/docking/dock_system.hpp"
     #include "ui/input/input.hpp"
@@ -459,6 +462,12 @@ class ImGuiIntegration
     // layout.  Data files are added to the recent-files list.  Returns false
     // (and logs why) for unsupported or missing files.
     bool open_path(const std::string& path);
+    // The point a CSV was dropped at; its "same axes" plot goes to the axes
+    // under it.  Forgotten when the file is opened again another way.
+    void set_csv_drop_point(const std::string& path, float x, float y)
+    {
+        csv_drop_points_[path] = {x, y};
+    }
     // When set (by the window's File commands), open_path() hands existing
     // files to @p handler instead of routing them itself: it also opens
     // .spectra workspaces and figures and reports results as toasts.
@@ -528,35 +537,33 @@ class ImGuiIntegration
     void set_pane_tab_detach_cb(PaneTabDetachCallback cb) { pane_tab_detach_cb_ = std::move(cb); }
     void set_pane_tab_rename_cb(PaneTabRenameCallback cb) { pane_tab_rename_cb_ = std::move(cb); }
 
-    // CSV data load callback: called when user confirms column selection.
-    // Args: file path, x column data, y column data, x header, y header,
-    //       optional z column data, optional z header, x column base offset.
-    // x_offset is the double-precision base of the x column (non-zero for
-    // datetime/epoch-timestamp columns); absolute x = x_offset + x[i].
-    using CsvPlotCallback = std::function<void(const std::string&        path,
-                                               const std::vector<float>& x,
-                                               const std::vector<float>& y,
-                                               const std::string&        x_label,
-                                               const std::string&        y_label,
-                                               const std::vector<float>* z,
-                                               const std::string*        z_label,
-                                               double                    x_offset)>;
+    // CSV plot callback: called when the user confirms the column picker.
+    // The request names the file, the shared parsed data, the X / Y / Z
+    // columns and the layout (same axes, subplots, new figure); the host
+    // plots it with plot_csv_selection() (ui/data/csv_plot.hpp).
+    using CsvPlotCallback = std::function<void(const CsvPlotRequest& request)>;
     void set_csv_plot_callback(CsvPlotCallback cb) { csv_plot_cb_ = std::move(cb); }
 
     // Queue a CSV file for loading (e.g. from OS drag-and-drop).
     // The file is parsed and the column picker dialog is opened on the next build_ui() call.
     // Several files dropped at once are queued and opened one after another: the next
     // one is loaded once the column picker of the previous one is closed.
-    void request_csv_load(const std::string& path) { pending_csv_loads_.push_back(path); }
+    void request_csv_load(const std::string& path);
     // Show the "Open CSV" file dialog on the next build_ui() call.
     void request_open_csv_dialog() { pending_open_csv_ = true; }
 
     // CSV column picker state (read by tests and automation).
     bool               csv_dialog_open() const { return csv_dialog_open_; }
     const std::string& csv_file_path() const { return csv_file_path_; }
-    const CsvData&     csv_data() const { return csv_data_; }
+    const CsvData&     csv_data() const;
     const std::string& csv_error() const { return csv_error_; }
     size_t             pending_csv_load_count() const { return pending_csv_loads_.size(); }
+    // True while a large file is being parsed on the worker thread.
+    bool                  csv_loading() const { return csv_load_ != nullptr; }
+    CsvPickerModel&       csv_picker() { return csv_picker_; }
+    const CsvPickerModel& csv_picker() const { return csv_picker_; }
+    // Picker window title: "Plot columns from wide60.csv (1 of 3)".
+    std::string csv_dialog_title() const;
 
     // Plots the column picker's current selection through the CSV plot callback
     // and closes the picker, as its "Plot" button does.  Returns false (and
@@ -1230,7 +1237,8 @@ class ImGuiIntegration
     // Theme settings window state
 
     // CSV plot callback (set by App)
-    CsvPlotCallback csv_plot_cb_;
+    CsvPlotCallback                                csv_plot_cb_;
+    std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (set by spectra-ros or other adapters)
     ExtraDrawCallback                   extra_draw_cb_;
@@ -1253,16 +1261,24 @@ class ImGuiIntegration
     uint64_t                      next_canvas_drop_id_ = 1;
 
     // CSV column picker dialog state (file selected via native OS dialog)
-    bool                    pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    bool pending_open_csv_ = false;   // Set by welcome screen, handled in draw()
+    // A log file was opened into the Data sidebar while no figure exists: the
+    // welcome screen has no sidebar, so an empty figure is created for it.
+    bool                    pending_log_reveal_          = false;
+    bool                    log_reveal_figure_requested_ = false;
     std::deque<std::string> pending_csv_loads_;   // Set by OS drag-and-drop, handled in draw()
     bool                    csv_dialog_open_ = false;
     std::string             csv_file_path_;
-    CsvData                 csv_data_;
-    bool                    csv_data_loaded_ = false;
-    int                     csv_col_x_       = 0;
-    std::vector<int>        csv_selected_y_;   // selected Y column indices
-    int                     csv_col_z_ = -1;   // -1 = no Z column (2D plot)
-    std::string             csv_error_;
+    CsvPickerModel          csv_picker_;   // data + X / Y / Z selection, filter, layout
+    bool                    csv_data_loaded_      = false;
+    bool                    csv_dialog_appearing_ = false;   // focus filter, reset scroll
+    // "1 of 3": position in the batch of files queued together.
+    size_t csv_batch_total_ = 0;
+    size_t csv_batch_index_ = 0;
+    // Large files are parsed on a worker thread; the UI shows "Loading... N%".
+    struct CsvLoadJob;
+    std::unique_ptr<CsvLoadJob> csv_load_;
+    std::string                 csv_error_;
 
     // Menubar hover-switch state: tracks which menu popup is currently open
     // so hovering another menu button auto-opens it
@@ -1312,11 +1328,15 @@ class ImGuiIntegration
     void process_pending_opens();
 
     // Native "Open CSV" dialog; on success parses the file and opens the column picker.
-    // Shared by Data > Load from CSV, the canvas welcome button and the empty-app welcome.
+    // Shared by the canvas welcome button and the empty-app welcome.
     void open_csv_with_dialog();
-    // Parses `path` and opens the column picker (also on a parse error, so the
-    // error is shown instead of the load failing silently).
+    // Parses `path` and opens the column picker.  Files above a few MB are
+    // parsed on a worker thread (see csv_load_); a parse error is reported as
+    // a toast.
     void load_csv_into_dialog(const std::string& path);
+    void finish_csv_load(const std::string& path, std::shared_ptr<const CsvData> data);
+    void draw_csv_loading();
+    bool csv_target_has_other_data() const;
 };
 
 // Helper factory to construct an ImGuiIntegration instance from translation units

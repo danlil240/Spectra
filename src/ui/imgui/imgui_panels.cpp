@@ -252,7 +252,7 @@ void ImGuiIntegration::draw_canvas_content(Figure& figure)
             ImGui::PushStyleColor(ImGuiCol_Text,
                                   ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f));
 
-            // Open CSV button — triggers the native file dialog (same as menu Data > Load from CSV)
+            // Open CSV button — triggers the native file dialog (CSV filter)
             ImGui::SetCursorScreenPos(ImVec2(cx - total_w * 0.5f, btn_y));
             if (ImGui::Button("Open CSV", ImVec2(btn_w, btn_h)))
             {

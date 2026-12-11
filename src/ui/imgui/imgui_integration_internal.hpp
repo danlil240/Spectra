@@ -56,6 +56,17 @@
     #include "ui/app/ros2_adapter_state.hpp"
     #include "widgets.hpp"
 
+    #include <atomic>
+    #include <future>
+
+// A CSV file being parsed on a worker thread (ImGuiIntegration::csv_load_).
+struct spectra::ImGuiIntegration::CsvLoadJob
+{
+    std::string          path;
+    std::atomic<float>   progress{0.0f};
+    std::future<CsvData> result;
+};
+
 // Portable conversion: VkRenderPass is a pointer on 64-bit, uint64_t on 32-bit.
 // Must be a template so if-constexpr discards the invalid branch.
 template <typename H>

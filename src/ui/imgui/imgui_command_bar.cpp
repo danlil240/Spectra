@@ -1059,15 +1059,26 @@ void ImGuiIntegration::draw_command_bar()
 
         ImGui::SameLine();
 
-        // Data menu
-        draw_menubar_menu("Data",
-                          {MenuItem("Load from CSV...", [this]() { open_csv_with_dialog(); })});
-
-        ImGui::SameLine();
-
         // Axes menu — link/unlink axes across subplots (2D and 3D)
         {
             std::vector<MenuItem> axes_items;
+
+            // Commands that act on the current plot (the last one clicked).
+            auto run = [this](const char* id)
+            {
+                return [this, id]()
+                {
+                    if (command_registry_)
+                        command_registry_->execute(id);
+                };
+            };
+            if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
+            {
+                axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
+                axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
+                axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
+                axes_items.emplace_back("", nullptr);
+            }
 
             auto has_enough_axes = [this]() -> bool
             {

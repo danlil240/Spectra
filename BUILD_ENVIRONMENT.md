@@ -53,6 +53,8 @@ sudo apt-get install -y \
     libxi-dev \
     libxkbcommon-dev \
     libgl1-mesa-dev \
+    libzstd-dev \
+    liblz4-dev \
     \
     # Python (icon generation + Python bindings)
     python3 \
@@ -404,7 +406,7 @@ binaries.
 | `SPECTRA_ROS2_BAG` | ON* | `rosbag2_cpp`, `rosbag2_storage` | rosbag2 playback/recording |
 | `SPECTRA_BUILD_ROS_PLUGIN` | ON* | `SPECTRA_USE_ROS2`, Linux | The main app's ROS 2 plugin (`plugins/libspectra_ros.so`), see §4 |
 | `SPECTRA_USE_PX4` | ON | None (POSIX only) | PX4 ULog adapter + MAVLink (the ULog parser itself is always built, for the main app's log browser) |
-| `SPECTRA_USE_MCAP` | ON | None (foxglove/mcap fetched) | MCAP files in the log browser; no zstd/lz4, so compressed chunks are skipped |
+| `SPECTRA_USE_MCAP` | ON | foxglove/mcap (fetched); optional `libzstd-dev`, `liblz4-dev` | MCAP files in the log browser. zstd/lz4 chunks are read when the libraries are found at configure time; without them such a file is reported with a hint to convert it |
 | `SPECTRA_USE_WEBGPU` | OFF | Dawn or Emscripten | Experimental WebGPU backend |
 | `SPECTRA_BUILD_EXAMPLES` | ON | — | ~47 runnable example programs |
 | `SPECTRA_BUILD_QT_EXAMPLE` | OFF | `SPECTRA_USE_QT=ON` | Qt6 embed example |
@@ -527,7 +529,7 @@ update all three.
 ## 12. macOS Build
 
 ```bash
-brew install vulkan-headers vulkan-loader glslang molten-vk
+brew install vulkan-headers vulkan-loader glslang molten-vk zstd lz4
 
 python3 -m venv .venv && source .venv/bin/activate
 pip install Pillow

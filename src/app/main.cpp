@@ -289,24 +289,20 @@ int main(int argc, char* argv[])
     const std::vector<spectra::NativePluginManifest> native_plugins = loadable_native_plugins();
     const spectra::NativeFileTypes native_types = spectra::native_file_types(native_plugins);
 
-    // Positional files open as if dropped on the window.
+    // Positional files open as if dropped on the window.  A missing or
+    // unsupported one is still handed over, so the window says so in a toast:
+    // started from a file manager or launcher, nobody reads stderr.
     std::vector<std::string> open_files;
     for (const std::string& f : args.files)
     {
         std::error_code ec;
         if (!std::filesystem::exists(f, ec))
-        {
             std::cerr << "spectra: warning: file not found: " << f << "\n";
-            continue;
-        }
-        if (!spectra::accept_launch_path(f, native_types))
-        {
+        else if (!spectra::accept_launch_path(f, native_types))
             std::cerr << "spectra: warning: unsupported file type: " << f
                       << " (CSV, TSV, ULog, MCAP, .spectra layout"
                       << (native_types.any_loadable ? " or a type a plugin opens" : "")
                       << " expected)\n";
-            continue;
-        }
         open_files.push_back(f);
     }
 

@@ -205,7 +205,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             // open_log_file() also shows the panel and records a recent file.
             if (imgui_ui ? imgui_ui->open_log_file(path) : ui_ctx.log_browser_panel.open_file(path))
                 return true;
-            toasts.error("Could not open " + file_name_of(path), "See the Log Browser for details");
+            // The reader's own message (e.g. unsupported compression).
+            const std::string& why = ui_ctx.log_browser_panel.status();
+            toasts.error("Could not open " + file_name_of(path),
+                         why.empty() ? std::string("The file could not be read") : why);
             return false;
         }
         // .spectra / .json, or anything whose contents say it is one.

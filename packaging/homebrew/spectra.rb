@@ -18,8 +18,10 @@ class Spectra < Formula
   depends_on "glslang" => :build
   depends_on "vulkan-headers" => :build
   depends_on "glfw"
+  depends_on "lz4"
   depends_on "molten-vk"
   depends_on "vulkan-loader"
+  depends_on "zstd"
 
   def install
     args = %W[

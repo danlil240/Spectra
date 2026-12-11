@@ -23,6 +23,7 @@
     #include "../../ui/native_dialog_policy.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/canvas_overlay_layer.hpp"
+    #include "ui/overlay/crosshair_mapping.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/shell/app_shell.hpp"
 #endif
@@ -117,6 +118,7 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
     static const char* const kUsage =
         "Usage: spectra-px4 [options] [FILE.ulg]\n"
         "  --ulog FILE         Open ULog file on launch\n"
+        "  --compare FILE      Open a second ULog to compare with the first\n"
         "  --host HOST         Unused (kept for compatibility); the link listens on all "
         "interfaces\n"
         "  --port PORT         MAVLink UDP listen port (default 14540; 14550 = GCS link)\n"
@@ -167,6 +169,15 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         if (arg == "--ulog" && i + 1 < argc)
         {
             cfg.ulog_file = argv[++i];
+        }
+        else if (arg == "--compare")
+        {
+            if (i + 1 >= argc)
+            {
+                error_out = "--compare needs a ULog file";
+                return cfg;
+            }
+            cfg.compare_file = argv[++i];
         }
         else if (arg == "--host" && i + 1 < argc)
         {
@@ -271,6 +282,12 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out)
         }
     }
 
+    if (!cfg.compare_file.empty() && cfg.ulog_file.empty())
+    {
+        error_out = "--compare needs a log to compare with (FILE.ulg or --ulog FILE)";
+        return cfg;
+    }
+
     if (!cfg.export_csv_path.empty())
     {
         if (cfg.ulog_file.empty())
@@ -351,8 +368,14 @@ bool Px4AppShell::init()
                uint8_t            multi_id,
                uint8_t            log_id)
         {
-            // Same path as a drop: on an auto-plot it joins the first subplot.
-            drop_field(make_field_drag_payload(topic, field, array_idx, false, multi_id, log_id));
+            // Joins the selected subplot; Shift makes a new one.
+            bool new_subplot = false;
+#ifdef SPECTRA_USE_IMGUI
+            new_subplot = ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift;
+#endif
+            activate_field(
+                make_field_drag_payload(topic, field, array_idx, false, multi_id, log_id),
+                new_subplot);
         });
 
     // A click on a row of the Log tab centres the plots on that time.
@@ -371,6 +394,12 @@ bool Px4AppShell::init()
     // Open initial ULog file if specified.
     if (!cfg_.ulog_file.empty())
     {
+        // --compare: opened after the first log, like a restored comparison.
+        if (!cfg_.compare_file.empty())
+        {
+            pending_comparison_path_   = cfg_.compare_file;
+            pending_comparison_origin_ = TimeOrigin::Boot;
+        }
         // Blocking: the log must be there before the first frame.
         if (!open_ulog_blocking(cfg_.ulog_file))
         {
@@ -557,6 +586,8 @@ void Px4AppShell::draw()
     refresh_recent_menu();
     refresh_presets_menu();
     draw_frame();
+    track_subplot_click();
+    draw_mode_strip();
     draw_field_drop_target();
     draw_preset_popup();
     draw_formula_popup();
@@ -1967,7 +1998,31 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
     if (fresh.empty())
     {
         if (already_plotted)
-            toasts_->warning("Already plotted", topic + " is already in this figure.");
+        {
+            // Name the series that holds it: a field may be on the plot under
+            // another name ("altitude (-z)" is local position z, negated).
+            std::string as;
+            if (keys.size() == 1)
+            {
+                AutoPlotField probe;
+                probe.topic     = topic;
+                probe.field     = keys.front().name;
+                probe.array_idx = keys.front().array_idx;
+                probe.multi_id  = payload.multi_id;
+                probe.log_id    = log_id;
+                for (const auto& group : fp->groups)
+                    if (group.kind == SubplotKind::Time)
+                        for (const auto& f : group.fields)
+                            if (as.empty() && f.key() == probe.key())
+                                as = f.label;
+            }
+            if (!as.empty() && keys.size() == 1)
+                toasts_->warning(
+                    "Already plotted",
+                    topic + "." + keys.front().name + " is in this figure as \"" + as + "\".");
+            else
+                toasts_->warning("Already plotted", topic + " is already in this figure.");
+        }
         else
             toasts_->warning("Nothing to plot", topic + " has no plottable samples in this log.");
         return false;
@@ -2000,6 +2055,28 @@ bool Px4AppShell::drop_field(const Px4FieldDragPayload& payload,
     }
     sync_figure(*fp, true);
     return true;
+}
+
+void Px4AppShell::select_subplot(spectra::Figure* figure, int axes_index)
+{
+    selected_figure_ = axes_index >= 0 ? figure : nullptr;
+    selected_axes_   = axes_index >= 0 && figure ? axes_index : -1;
+}
+
+int Px4AppShell::selected_subplot()
+{
+    refresh_figure_targets();
+    const FigurePlots& fp = active_plots();
+    if (selected_axes_ < 0 || !fp.figure || fp.figure != selected_figure_
+        || static_cast<size_t>(selected_axes_) >= fp.groups.size())
+        return -1;
+    return selected_axes_;
+}
+
+bool Px4AppShell::activate_field(const Px4FieldDragPayload& payload, bool new_subplot)
+{
+    const int target = new_subplot ? -1 : selected_subplot();
+    return drop_field(payload, nullptr, target);
 }
 
 bool Px4AppShell::add_formula(const std::string& label,
@@ -3469,6 +3546,126 @@ bool Px4AppShell::center_plots_on(double t)
         }
     }
     return moved;
+}
+
+void Px4AppShell::track_subplot_click()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        return;
+    spectra::LayoutManager* lm = layout_manager();
+    if (!lm)
+        return;
+    const spectra::Rect bounds = lm->canvas_rect();
+    const ImVec2        mouse  = ImGui::GetIO().MousePos;
+    if (mouse.x < bounds.x || mouse.x >= bounds.x + bounds.w || mouse.y < bounds.y
+        || mouse.y >= bounds.y + bounds.h)
+        return;   // a click in a panel keeps the selection
+    spectra::Figure* figure = target_figure();
+    if (figure_at_fn_ && figure_registry_)
+    {
+        const spectra::FigureId id = figure_at_fn_(mouse.x, mouse.y);
+        if (id != spectra::INVALID_FIGURE_ID)
+            if (spectra::Figure* f = figure_registry_->get(id))
+                figure = f;
+    }
+    if (!figure)
+        return;
+    const auto& axes = figure->axes();
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        if (!axes[i])
+            continue;
+        const spectra::Rect& vp = axes[i]->viewport();
+        if (mouse.x >= vp.x && mouse.x < vp.x + vp.w && mouse.y >= vp.y && mouse.y < vp.y + vp.h)
+        {
+            select_subplot(figure, static_cast<int>(i));
+            return;
+        }
+    }
+#endif
+}
+
+void Px4AppShell::draw_mode_strip()
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (!show_modes_ || timeline_.spans.empty())
+        return;
+    spectra::LayoutManager* lm = layout_manager();
+    if (!lm)
+        return;
+    const spectra::Rect canvas = lm->canvas_rect();
+    ImDrawList*         dl     = spectra::ui::canvas_overlay_draw_list();
+    ImFont*             font   = ImGui::GetFont();
+    if (!dl || !font)
+        return;
+    const float font_size = ImGui::GetFontSize() * 0.85f;
+    const float strip_h   = std::floor(font_size + 4.0f);
+    const auto& th        = spectra::ui::theme();
+    const ImU32 text_col  = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(th.text_primary.r, th.text_primary.g, th.text_primary.b, 0.9f));
+
+    for (const auto& fpp : plots_)
+    {
+        const FigurePlots& fp = *fpp;
+        if (!fp.figure || fp.decor.empty())
+            continue;
+        // The first time subplot that carries the bands.
+        const FigurePlots::Decor* decor = nullptr;
+        for (size_t i = 0; i < fp.groups.size() && i < fp.figure->axes().size() && !decor; ++i)
+            for (const auto& d : fp.decor)
+                if (d.axes == fp.figure->axes()[i].get()
+                    && d.series.size() >= timeline_.spans.size())
+                    decor = &d;
+        if (!decor)
+            continue;
+        const spectra::Axes& ax = *decor->axes;
+        const spectra::Rect& vp = ax.viewport();
+        if (vp.w < 40.0f || vp.h < strip_h * 3.0f)
+            continue;
+        // Only a figure that is on screen where its viewport says it is.
+        const float cx = vp.x + vp.w * 0.5f;
+        const float cy = vp.y + vp.h * 0.5f;
+        if (cx < canvas.x || cx >= canvas.x + canvas.w || cy < canvas.y
+            || cy >= canvas.y + canvas.h)
+            continue;
+        if (figure_at_fn_)
+        {
+            if (figure_at_fn_(cx, cy) != fp.id)
+                continue;
+        }
+        else if (&fp != &active_plots())
+            continue;
+
+        const spectra::AxisLimits xl = ax.x_limits();
+        if (!(xl.max > xl.min))
+            continue;
+        dl->PushClipRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), true);
+        for (size_t i = 0; i < timeline_.spans.size(); ++i)
+        {
+            const Px4ModeSpan& span = timeline_.spans[i];
+            const float        x0   = static_cast<float>(
+                spectra::crosshair_mapping::data_to_screen_x(ax, span.t0 - origin_offset_));
+            const float x1 = static_cast<float>(
+                spectra::crosshair_mapping::data_to_screen_x(ax, span.t1 - origin_offset_));
+            const float l = std::max(x0, vp.x);
+            const float r = std::min(x1, vp.x + vp.w);
+            if (!(r - l >= 6.0f))
+                continue;
+            // The strip takes the band's own colour, a little stronger.
+            const spectra::Color c = decor->series[i]->color();
+            dl->AddRectFilled(ImVec2(l, vp.y),
+                              ImVec2(r, vp.y + strip_h),
+                              ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 0.38f)));
+            const char*  name = span.name.c_str();
+            const ImVec2 sz   = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, name);
+            if (sz.x + 8.0f > r - l)
+                continue;   // too narrow for its name; the colour still marks it
+            dl->AddText(font, font_size, ImVec2(l + 4.0f, vp.y + 2.0f), text_col, name);
+        }
+        dl->PopClipRect();
+    }
+#endif
 }
 
 void Px4AppShell::draw_field_drop_target()

@@ -319,6 +319,14 @@ class WindowManager
     // behave the same everywhere.  Returns false when no handler is set or
     // the path is null/empty.
     bool dispatch_file_drop(uint32_t window_id, const char* path);
+    // Cursor position (window coordinates) of the OS drop being dispatched;
+    // false outside a drop or when the backend does not report one.
+    bool drop_position(float& x, float& y) const
+    {
+        x = drop_x_;
+        y = drop_y_;
+        return drop_position_valid_;
+    }
     void set_figure_unregistering_handler(FigureUnregisteringHandler cb)
     {
         figure_unregistering_handler_ = std::move(cb);
@@ -433,6 +441,9 @@ class WindowManager
 
     // OS file drop handler
     FileDropHandler            file_drop_handler_;
+    bool                       drop_position_valid_ = false;
+    float                      drop_x_              = 0.0f;
+    float                      drop_y_              = 0.0f;
     FigureUnregisteringHandler figure_unregistering_handler_;
     WindowUIDestroyingHandler  window_ui_destroying_handler_;
     WindowUICreatedHandler     window_ui_created_handler_;

@@ -1,0 +1,90 @@
+#pragma once
+
+// csv_plot.hpp — the one place that turns CsvData columns into series.
+//
+// The CSV Column Picker and the Data sidebar both plot through these helpers,
+// so column base offsets, datetime axes, labels and layout bindings are
+// applied the same way whichever route the user takes.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ui/data/csv_loader.hpp"
+
+namespace spectra
+{
+
+class Axes;
+class Figure;
+class LineSeries;
+
+// X column value meaning "plot against the row number".
+inline constexpr int CSV_ROW_INDEX = -1;
+
+// Where the picker puts the selected columns.
+enum class CsvPlotLayout : uint8_t
+{
+    SameAxes,    // every column on the target axes
+    Subplots,    // one subplot per column, stacked, x shared and linked
+    NewFigure,   // a fresh figure (subplots there when the ranges differ)
+};
+
+// What the Column Picker hands to the host.
+struct CsvPlotRequest
+{
+    std::string                    path;
+    std::shared_ptr<const CsvData> data;
+    int                            x_col = 0;     // CSV_ROW_INDEX for row numbers
+    std::vector<int>               y_cols;        // in plot order
+    int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
+    CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
+    // Where the file was dropped (window coordinates), when it was: a
+    // SameAxes plot goes to the axes under that point.
+    bool  has_drop_point = false;
+    float drop_x         = 0.0f;
+    float drop_y         = 0.0f;
+};
+
+// The 2D axes of `fig` whose viewport holds (x, y); null when none does.
+Axes* csv_axes_at(Figure& fig, float x, float y);
+
+// Unit named in a header: "Voltage (V)" and "Time [ms]" give "V" and "ms",
+// "" when there is none.
+std::string csv_header_unit(std::string_view header);
+
+// Lowest / highest absolute value of a column (NaN cells ignored).  False
+// when it holds no finite value.
+bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi);
+
+// True when the value spans of the columns differ by more than 10x, so on one
+// axes the widest would flatten the others.
+bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
+
+// Add column `y_col` against `x_col` (CSV_ROW_INDEX: row number) to `ax` as a
+// line.  Applies both columns' base offsets, turns the datetime x axis on for
+// a datetime x column, labels the series, sets the x label on an unlabelled
+// axes, and records the layout binding.  Null (with `error`) when the column
+// cannot be plotted (text column, no rows, bad index).
+LineSeries* plot_csv_column(Axes&              ax,
+                            const CsvData&     data,
+                            const std::string& file_name,
+                            int                x_col,
+                            size_t             y_col,
+                            std::string*       error = nullptr);
+
+// Plot a picker selection into `fig`.
+//  - SameAxes: every column on `target` (the figure's first axes when null).
+//  - Subplots: the figure becomes a column of subplots with a shared x axis,
+//    one per selected column (existing subplots are kept above them).
+//  - z_col >= 0: 3D lines on a 3D axes of the figure.
+// Sets the y label when one column (or one common unit) goes on an axes.
+// Returns the number of series added.
+size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request);
+
+// True when `fig` already shows series that do not come from `file_name`.
+bool figure_has_other_data(const Figure& fig, std::string_view file_name);
+
+}   // namespace spectra

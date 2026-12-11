@@ -377,6 +377,10 @@ foreach(_ui_src
     src/ui/app/session_runtime.cpp
     src/ui/figures/figure_registry.cpp
     src/ui/data/csv_loader.cpp
+    src/ui/data/csv_plot.cpp
+    src/ui/data/csv_picker_model.cpp
+    src/ui/data/time_axis.cpp
+    src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
     src/ui/data/html_table_export.cpp
     src/ui/accessibility/sonification.cpp
@@ -416,9 +420,10 @@ foreach(_ui_src
 endforeach()
 
 # Foxglove MCAP C++ library (header-only, MIT) for the MCAP LogReader in
-# src/io/logs/.  zstd/lz4 are not in Spectra's dependency set, so chunk
-# compression is compiled out and compressed chunks are reported as
-# unsupported when a file is opened.
+# src/io/logs/.  Chunk compression (zstd, lz4: what `ros2 bag record` and the
+# Foxglove tools write by default) is read when the system libraries are
+# found (apt: libzstd-dev liblz4-dev); without one, that codec is compiled out
+# and a file that uses it is reported with a hint to convert it.
 if(SPECTRA_USE_MCAP)
     include(FetchContent)
     FetchContent_Declare(
@@ -429,9 +434,40 @@ if(SPECTRA_USE_MCAP)
     )
     FetchContent_MakeAvailable(mcap)
     set(SPECTRA_MCAP_INCLUDE_DIR ${mcap_SOURCE_DIR}/cpp/mcap/include)
-    set(SPECTRA_MCAP_DEFINITIONS
-        SPECTRA_HAS_MCAP MCAP_COMPRESSION_NO_ZSTD MCAP_COMPRESSION_NO_LZ4 MCAP_PUBLIC=)
-    message(STATUS "MCAP log reader: ON (foxglove/mcap v2.1.2, uncompressed chunks only)")
+    set(SPECTRA_MCAP_DEFINITIONS SPECTRA_HAS_MCAP MCAP_PUBLIC=)
+    # Plain library paths (not imported targets), so the exported spectra-core
+    # target does not name a target its consumers would have to find.
+    set(SPECTRA_MCAP_LIBRARIES)
+    set(SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS)
+    set(_spectra_mcap_codecs)
+    find_path(SPECTRA_ZSTD_INCLUDE_DIR zstd.h)
+    find_library(SPECTRA_ZSTD_LIBRARY NAMES zstd)
+    if(SPECTRA_ZSTD_INCLUDE_DIR AND SPECTRA_ZSTD_LIBRARY)
+        list(APPEND SPECTRA_MCAP_LIBRARIES ${SPECTRA_ZSTD_LIBRARY})
+        list(APPEND SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS ${SPECTRA_ZSTD_INCLUDE_DIR})
+        list(APPEND SPECTRA_MCAP_DEFINITIONS SPECTRA_MCAP_HAS_ZSTD)
+        list(APPEND _spectra_mcap_codecs zstd)
+    else()
+        list(APPEND SPECTRA_MCAP_DEFINITIONS MCAP_COMPRESSION_NO_ZSTD)
+    endif()
+    find_path(SPECTRA_LZ4_INCLUDE_DIR lz4frame.h)
+    find_library(SPECTRA_LZ4_LIBRARY NAMES lz4)
+    if(SPECTRA_LZ4_INCLUDE_DIR AND SPECTRA_LZ4_LIBRARY)
+        list(APPEND SPECTRA_MCAP_LIBRARIES ${SPECTRA_LZ4_LIBRARY})
+        list(APPEND SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS ${SPECTRA_LZ4_INCLUDE_DIR})
+        list(APPEND SPECTRA_MCAP_DEFINITIONS SPECTRA_MCAP_HAS_LZ4)
+        list(APPEND _spectra_mcap_codecs lz4)
+    else()
+        list(APPEND SPECTRA_MCAP_DEFINITIONS MCAP_COMPRESSION_NO_LZ4)
+    endif()
+    list(REMOVE_DUPLICATES SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS)
+    if(_spectra_mcap_codecs)
+        string(REPLACE ";" ", " _spectra_mcap_codecs_text "${_spectra_mcap_codecs}")
+        message(STATUS "MCAP log reader: ON (foxglove/mcap v2.1.2, chunk compression: ${_spectra_mcap_codecs_text})")
+    else()
+        message(STATUS "MCAP log reader: ON (foxglove/mcap v2.1.2, uncompressed chunks only; "
+                       "install libzstd-dev and liblz4-dev to read compressed files)")
+    endif()
 endif()
 
 # ─── spectra-core: headless data model library (no Vulkan, no GLFW, no ImGui) ─
@@ -471,8 +507,12 @@ target_include_directories(spectra-core SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (MCAP json messages)
 )
 if(SPECTRA_USE_MCAP)
-    target_include_directories(spectra-core SYSTEM PRIVATE ${SPECTRA_MCAP_INCLUDE_DIR})
+    target_include_directories(spectra-core SYSTEM PRIVATE
+        ${SPECTRA_MCAP_INCLUDE_DIR} ${SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS})
     target_compile_definitions(spectra-core PRIVATE ${SPECTRA_MCAP_DEFINITIONS})
+    if(SPECTRA_MCAP_LIBRARIES)
+        target_link_libraries(spectra-core PRIVATE ${SPECTRA_MCAP_LIBRARIES})
+    endif()
 endif()
 
 target_compile_definitions(spectra-core PUBLIC
@@ -1471,6 +1511,15 @@ if(SPECTRA_CONFIG_SYSTEM_GLFW)
 endif()
 if(SPECTRA_USE_EIGEN)
     list(APPEND _spectra_deb_recommends "libeigen3-dev")
+endif()
+# libspectra-core.a reads compressed MCAP chunks through the system zstd/lz4:
+# programs that link the static library need their development packages (the
+# executables' runtime libraries are found by SHLIBDEPS).
+if(SPECTRA_USE_MCAP AND SPECTRA_ZSTD_LIBRARY AND SPECTRA_ZSTD_INCLUDE_DIR)
+    list(APPEND _spectra_deb_recommends "libzstd-dev")
+endif()
+if(SPECTRA_USE_MCAP AND SPECTRA_LZ4_LIBRARY AND SPECTRA_LZ4_INCLUDE_DIR)
+    list(APPEND _spectra_deb_recommends "liblz4-dev")
 endif()
 string(REPLACE ";" ", " CPACK_DEBIAN_PACKAGE_RECOMMENDS "${_spectra_deb_recommends}")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "libvulkan-dev, pkg-config, cmake")

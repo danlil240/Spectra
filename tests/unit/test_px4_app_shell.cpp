@@ -151,6 +151,32 @@ TEST(Px4AppShellTest, ParseArgsAcceptsUlogAndConnectOptions)
     EXPECT_DOUBLE_EQ(cfg.time_window_s, 45.5);
 }
 
+TEST(Px4AppShellTest, ParseArgsCompare)
+{
+    {
+        std::string  err;
+        const char*  argv[] = {"spectra-px4", "/tmp/a.ulg", "--compare", "/tmp/b.ulg"};
+        Px4AppConfig cfg =
+            parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_TRUE(err.empty()) << err;
+        EXPECT_EQ(cfg.ulog_file, "/tmp/a.ulg");
+        EXPECT_EQ(cfg.compare_file, "/tmp/b.ulg");
+    }
+    {
+        // Nothing to compare with.
+        std::string err;
+        const char* argv[] = {"spectra-px4", "--compare", "/tmp/b.ulg"};
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_NE(err.find("--compare"), std::string::npos);
+    }
+    {
+        std::string err;
+        const char* argv[] = {"spectra-px4", "/tmp/a.ulg", "--compare"};
+        parse_px4_args(static_cast<int>(std::size(argv)), const_cast<char**>(argv), err);
+        EXPECT_NE(err.find("--compare"), std::string::npos);
+    }
+}
+
 TEST(Px4AppShellTest, ParseArgsLink)
 {
     std::string err;
@@ -1302,11 +1328,12 @@ TEST(Px4AppShellTest, DroppedFieldsAndTopicsArePlottedWhereTheyLand)
 {
     ULogBuilder builder;
     builder.add_format("vehicle_attitude:uint64_t timestamp;float roll;float pitch");
-    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format(
+        "battery_status:uint64_t timestamp;float voltage_v;float current_a;float spare");
     builder.add_subscription(0, 1, "vehicle_attitude");
     builder.add_subscription(0, 2, "battery_status");
     const float att[2] = {1.0f, 2.0f};
-    const float bat[2] = {16.0f, 3.0f};
+    const float bat[3] = {16.0f, 3.0f, 7.0f};
     builder.add_data(1, 1000000, reinterpret_cast<const uint8_t*>(att), sizeof(att));
     builder.add_data(1, 2000000, reinterpret_cast<const uint8_t*>(att), sizeof(att));
     builder.add_data(2, 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
@@ -1350,6 +1377,24 @@ TEST(Px4AppShellTest, DroppedFieldsAndTopicsArePlottedWhereTheyLand)
     shell.toasts().clear();
     EXPECT_FALSE(shell.drop_field(make_field_drag_payload("no_such_topic", ""), fig2, 0));
     EXPECT_EQ(shell.toasts().size(), 1u);
+
+    // A double-clicked field joins the subplot last clicked in the active
+    // figure; with none selected, or with Shift, it gets its own subplot.
+    EXPECT_EQ(shell.selected_subplot(), -1);
+    shell.select_subplot(fig1, 1);
+    EXPECT_EQ(shell.selected_subplot(), 1);
+    EXPECT_TRUE(shell.activate_field(make_field_drag_payload("vehicle_attitude", "pitch")));
+    shell.poll();
+    ASSERT_EQ(fig1->axes().size(), 2u) << "no new subplot, no reflow";
+    ASSERT_EQ(fig1->axes()[1]->series().size(), 2u);
+    EXPECT_EQ(fig1->axes()[1]->series()[1]->label(), "vehicle_attitude.pitch");
+    // A selection in another figure does not apply to the active one.
+    shell.select_subplot(fig2, 0);
+    EXPECT_EQ(shell.selected_subplot(), -1);
+    shell.select_subplot(fig1, 0);
+    EXPECT_TRUE(shell.activate_field(make_field_drag_payload("battery_status", "spare"), true));
+    shell.poll();
+    EXPECT_EQ(fig1->axes().size(), 3u) << "Shift makes a subplot of its own";
 
     std::remove(path.c_str());
 }

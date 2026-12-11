@@ -596,8 +596,17 @@ void WindowManager::glfw_drop_callback(GLFWwindow* window, int count, const char
     WindowContext* wctx = mgr->find_by_glfw_window(window);
     uint32_t       wid  = wctx ? wctx->id : 0;
 
+    // The drop lands where the cursor is: a CSV dropped on a subplot is
+    // plotted there, not on the first axes.
+    double cx = 0.0;
+    double cy = 0.0;
+    glfwGetCursorPos(window, &cx, &cy);
+    mgr->drop_x_              = static_cast<float>(cx);
+    mgr->drop_y_              = static_cast<float>(cy);
+    mgr->drop_position_valid_ = true;
     for (int i = 0; i < count; ++i)
         mgr->dispatch_file_drop(wid, paths[i]);
+    mgr->drop_position_valid_ = false;
 }
 
 #else

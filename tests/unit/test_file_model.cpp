@@ -55,6 +55,12 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// Menu text for a stored binding: "Ctrl+S" here, "Cmd+S" on macOS.
+[[maybe_unused]] std::string shown(const char* binding)
+{
+    return spectra::Shortcut::from_string(binding).display_string();
+}
+
 int64_t own_pid()
 {
     #ifdef _WIN32
@@ -980,11 +986,11 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     ASSERT_NE(exp_item, nullptr);
     ASSERT_GE(exp_item->children.size(), 4u);
     EXPECT_EQ(exp_item->children[0].label, "Export Figure...");
-    EXPECT_EQ(exp_item->children[0].shortcut, "Ctrl+Shift+E");
+    EXPECT_EQ(exp_item->children[0].shortcut, shown("Ctrl+Shift+E"));
     EXPECT_EQ(exp_item->children[1].label, "Export Again");
-    EXPECT_EQ(exp_item->children[1].shortcut, "Ctrl+E");
+    EXPECT_EQ(exp_item->children[1].shortcut, shown("Ctrl+E"));
     ASSERT_NE(save_item, nullptr);
-    EXPECT_EQ(save_item->shortcut, "Ctrl+S");
+    EXPECT_EQ(save_item->shortcut, shown("Ctrl+S"));
 
     // Open Recent lists saved files once there are some.
     const fs::path dir = fresh_dir("menu_recent");

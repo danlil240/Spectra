@@ -6,9 +6,11 @@
     #include <cstdint>
     #include <deque>
     #include <functional>
+    #include <map>
     #include <memory>
     #include <spectra/fwd.hpp>
     #include <string>
+    #include <utility>
     #include <string_view>
     #include <unordered_map>
     #include <vector>
@@ -435,6 +437,12 @@ class ImGuiIntegration
     // layout.  Data files are added to the recent-files list.  Returns false
     // (and logs why) for unsupported or missing files.
     bool open_path(const std::string& path);
+    // The point a CSV was dropped at; its "same axes" plot goes to the axes
+    // under it.  Forgotten when the file is opened again another way.
+    void set_csv_drop_point(const std::string& path, float x, float y)
+    {
+        csv_drop_points_[path] = {x, y};
+    }
     // When set (by the window's File commands), open_path() hands existing
     // files to @p handler instead of routing them itself: it also opens
     // .spectra workspaces and figures and reports results as toasts.
@@ -1165,7 +1173,8 @@ class ImGuiIntegration
     // Theme settings window state
 
     // CSV plot callback (set by App)
-    CsvPlotCallback csv_plot_cb_;
+    CsvPlotCallback                                csv_plot_cb_;
+    std::map<std::string, std::pair<float, float>> csv_drop_points_;
 
     // Extra draw callback (set by spectra-ros or other adapters)
     ExtraDrawCallback                   extra_draw_cb_;

@@ -476,7 +476,18 @@ bool ImGuiIntegration::plot_csv_selection()
     if (!csv_data_loaded_ || !csv_picker_.can_plot())
         return false;
     if (csv_plot_cb_)
-        csv_plot_cb_(csv_picker_.make_request(csv_file_path_, csv_target_has_other_data()));
+    {
+        CsvPlotRequest request =
+            csv_picker_.make_request(csv_file_path_, csv_target_has_other_data());
+        if (auto it = csv_drop_points_.find(csv_file_path_); it != csv_drop_points_.end())
+        {
+            request.has_drop_point = true;
+            request.drop_x         = it->second.first;
+            request.drop_y         = it->second.second;
+            csv_drop_points_.erase(it);
+        }
+        csv_plot_cb_(request);
+    }
     csv_dialog_open_ = false;
     return true;
 }

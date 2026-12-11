@@ -41,7 +41,15 @@ struct CsvPlotRequest
     std::vector<int>               y_cols;        // in plot order
     int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
     CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
+    // Where the file was dropped (window coordinates), when it was: a
+    // SameAxes plot goes to the axes under that point.
+    bool  has_drop_point = false;
+    float drop_x         = 0.0f;
+    float drop_y         = 0.0f;
 };
+
+// The 2D axes of `fig` whose viewport holds (x, y); null when none does.
+Axes* csv_axes_at(Figure& fig, float x, float y);
 
 // Unit named in a header: "Voltage (V)" and "Time [ms]" give "V" and "ms",
 // "" when there is none.

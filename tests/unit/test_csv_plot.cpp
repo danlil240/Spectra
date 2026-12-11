@@ -427,3 +427,26 @@ TEST(TimeAxis, SharedXSubplotsSwitchTogether)
     for (Axes* ax : axes)
         EXPECT_GT(ax->x_limits().min, EPOCH_SECONDS_MIN);
 }
+
+TEST(CsvPlot, DropPointPicksTheAxesUnderIt)
+{
+    Figure fig;
+    Axes&  top    = fig.subplot(2, 1, 1);
+    Axes&  bottom = fig.subplot(2, 1, 2);
+    top.set_viewport(Rect{50.0f, 20.0f, 400.0f, 200.0f});
+    bottom.set_viewport(Rect{50.0f, 260.0f, 400.0f, 200.0f});
+    EXPECT_EQ(csv_axes_at(fig, 100.0f, 100.0f), &top);
+    EXPECT_EQ(csv_axes_at(fig, 100.0f, 300.0f), &bottom);
+    EXPECT_EQ(csv_axes_at(fig, 100.0f, 240.0f), nullptr) << "between the subplots";
+    EXPECT_EQ(csv_axes_at(fig, 10.0f, 100.0f), nullptr) << "in the margin";
+
+    // A file dropped on the second subplot is plotted there.
+    CsvPlotRequest request;
+    request.path   = "f.csv";
+    request.data   = parse("t,a\n0,1\n1,2\n2,3\n");
+    request.x_col  = 0;
+    request.y_cols = {1};
+    ASSERT_EQ(plot_csv_selection(fig, csv_axes_at(fig, 100.0f, 300.0f), request), 1u);
+    EXPECT_TRUE(top.series().empty());
+    EXPECT_EQ(bottom.series().size(), 1u);
+}

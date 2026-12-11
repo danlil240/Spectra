@@ -1051,7 +1051,11 @@ void App::init_runtime()
                 }
                 // Same helper as the Data sidebar: column offsets, datetime
                 // axis, labels and layout bindings are applied in one place.
-                plot_csv_selection(*fig, nullptr, request);
+                // A file dropped on a subplot joins that subplot.
+                Axes* target = nullptr;
+                if (!fresh && request.has_drop_point && request.layout == CsvPlotLayout::SameAxes)
+                    target = csv_axes_at(*fig, request.drop_x, request.drop_y);
+                plot_csv_selection(*fig, target, request);
             });
 
         // Log browser: double-click / welcome-screen drops plot into the
@@ -1086,12 +1090,19 @@ void App::init_runtime()
                 [imgui_ui_ptr, wm](uint32_t window_id, const std::string& path)
                 {
                     WindowContext* target = wm->find_window(window_id);
+                    float          drop_x = 0.0f;
+                    float          drop_y = 0.0f;
+                    const bool     at     = wm->drop_position(drop_x, drop_y);
                     if (target && target->ui_ctx && target->ui_ctx->open_file_fn)
                     {
                         target->ui_ctx->open_file_fn(path);
+                        if (at && target->ui_ctx->imgui_ui)
+                            target->ui_ctx->imgui_ui->set_csv_drop_point(path, drop_x, drop_y);
                         return;
                     }
                     imgui_ui_ptr->open_path(path);
+                    if (at)
+                        imgui_ui_ptr->set_csv_drop_point(path, drop_x, drop_y);
                 });
         }
 

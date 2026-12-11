@@ -1669,6 +1669,7 @@ void ImGuiIntegration::open_file_with_dialog()
 
 bool ImGuiIntegration::open_path(const std::string& path)
 {
+    csv_drop_points_.erase(path);   // a drop sets its point after this call
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec))
     {

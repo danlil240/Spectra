@@ -202,6 +202,19 @@ LineSeries* plot_csv_column(Axes&              ax,
     return &line;
 }
 
+Axes* csv_axes_at(Figure& fig, float x, float y)
+{
+    for (const auto& ax : fig.axes())
+    {
+        if (!ax)
+            continue;
+        const Rect& vp = ax->viewport();
+        if (x >= vp.x && x < vp.x + vp.w && y >= vp.y && y < vp.y + vp.h)
+            return ax.get();
+    }
+    return nullptr;
+}
+
 size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request)
 {
     if (!request.data)

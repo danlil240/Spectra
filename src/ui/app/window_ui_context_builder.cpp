@@ -304,6 +304,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             host.undo = &ui->undo_mgr;
             ui->imgui_ui->set_series_ops_host(std::move(host));
         }
+        // Right-click on a line or its legend entry: Hide, Solo, Rename,
+        // Duplicate, Move to / Copy to, Remove.  Adapters may narrow which
+        // series qualify by calling set_series_context_menu() again.
+        ui->imgui_ui->set_series_context_menu();
         ui->imgui_ui->set_topics_panel(&ui->topics_panel);
         ui->imgui_ui->set_layout_session(&ui->layout_session);
         ui->imgui_ui->set_document_session(&ui->document);

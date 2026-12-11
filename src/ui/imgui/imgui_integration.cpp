@@ -734,6 +734,7 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_topic_drop_target(figure);
         draw_log_field_drop_target(figure);
         draw_data_field_drop_target(figure);
+        draw_series_drop_target();
     }
     if (canvas_visible_)
     {

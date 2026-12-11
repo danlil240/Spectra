@@ -1170,6 +1170,34 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         view.add(std::move(cvd));
     }
     view.add_separator();
+    // Panes: split the canvas, arrange the open figures, undo with Ctrl+Z.
+    {
+        auto split_only = [imgui](MenuAction action)
+        {
+            action.enabled = [imgui]()
+            { return imgui->dock_system_ && imgui->dock_system_->is_split(); };
+            action.tooltip = [imgui]() -> std::string
+            {
+                return imgui->dock_system_ && imgui->dock_system_->is_split()
+                           ? std::string()
+                           : std::string("The canvas is not split");
+            };
+            return action;
+        };
+        view.add(figure_command("Split Right", "view.split_right"));
+        view.add(figure_command("Split Down", "view.split_down"));
+        view.add(split_only(command("Close Pane", "view.close_split")));
+        MenuAction arrange;
+        arrange.label   = "Arrange Figures";
+        arrange.cascade = true;
+        arrange.submenu.push_back(command("Side by Side", "view.arrange_side_by_side"));
+        arrange.submenu.push_back(command("Stacked", "view.arrange_stacked"));
+        arrange.submenu.push_back(command("Grid", "view.arrange_grid"));
+        view.add(std::move(arrange));
+        view.add(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
+        view.add(split_only(command("Reset All Splits", "view.reset_splits")));
+    }
+    view.add_separator();
     // One checkable item per panel. The registry panels (Inspector, Timeline,
     // Curve Editor, Plugins, Topics, Settings) are appended after these by
     // MenuBar::bind_panel_registry (or add_core_panel_menu on the fallback path)

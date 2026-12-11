@@ -104,42 +104,40 @@ std::vector<CommandDescriptor> make_axes_commands(CommandContext& ctx)
 
     // Link X of every 2D subplot of every figure in this window, so split
     // panes showing different figures pan and zoom together in time.
-    cmds.push_back({"axes.link_x_all_figures",
-                    "Link X Across All Figures",
-                    "",
-                    "Axes",
-                    0,
-                    [&, axes2d_of]()
-                    {
-                        std::vector<Axes*> all;
-                        for (FigureId id : fig_mgr.figure_ids())
-                        {
-                            if (Figure* fig = fig_mgr.get_figure(id))
-                            {
-                                const auto a2 = axes2d_of(*fig);
-                                all.insert(all.end(), a2.begin(), a2.end());
-                            }
-                        }
-                        if (all.size() < 2)
-                        {
-                            toasts.info("Nothing to link",
-                                        "Linking needs two or more 2D plots in this window");
-                            return;
-                        }
-                        if (axes_all_linked(link_mgr, all, LinkAxis::X))
-                        {
-                            unlink_axes(link_mgr, all, LinkAxis::X);
-                            link_mgr.clear_shared_cursor();
-                            toasts.info("X axes unlinked across figures");
-                            return;
-                        }
-                        const size_t n = link_axes_synced(link_mgr,
-                                                          all,
-                                                          LinkAxis::X,
-                                                          input_handler.active_axes());
-                        toasts.success("X axes linked across all figures (" + std::to_string(n)
-                                       + " plots)");
-                    }});
+    cmds.push_back(
+        {"axes.link_x_all_figures",
+         "Link X Across All Figures",
+         "",
+         "Axes",
+         0,
+         [&, axes2d_of]()
+         {
+             std::vector<Axes*> all;
+             for (FigureId id : fig_mgr.figure_ids())
+             {
+                 if (Figure* fig = fig_mgr.get_figure(id))
+                 {
+                     const auto a2 = axes2d_of(*fig);
+                     all.insert(all.end(), a2.begin(), a2.end());
+                 }
+             }
+             if (all.size() < 2)
+             {
+                 toasts.info("Nothing to link",
+                             "Linking needs two or more 2D plots in this window");
+                 return;
+             }
+             if (axes_all_linked(link_mgr, all, LinkAxis::X))
+             {
+                 unlink_axes(link_mgr, all, LinkAxis::X);
+                 link_mgr.clear_shared_cursor();
+                 toasts.info("X axes unlinked across figures");
+                 return;
+             }
+             const size_t n =
+                 link_axes_synced(link_mgr, all, LinkAxis::X, input_handler.active_axes());
+             toasts.success("X axes linked across all figures (" + std::to_string(n) + " plots)");
+         }});
 
     cmds.push_back({"axes.unlink_all",
                     "Unlink All Axes",

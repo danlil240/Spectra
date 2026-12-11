@@ -701,6 +701,76 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 rename_series_    = target;
                 rename_requested_ = true;
             }
+            // Solo, Duplicate, Move to / Copy to another plot (undoable).
+            const series_ops::SeriesRef target_ref{
+                series_ops::find_axes(series_ops_host_, series_owner),
+                target};
+            if (data_interaction_ && series_owner && series_item("Solo", "solo", false))
+            {
+                ui::log_ui_action("axes_context_menu", "series_solo", "ok");
+                ui::change_visibility_refit(
+                    series_owner,
+                    [&]() { data_interaction_->legend().solo().toggle(*series_owner, *target); });
+            }
+            if (target_ref.owner.axes && series_ops::can_snapshot(*target))
+            {
+                if (series_item("Duplicate", "duplicate", false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_duplicate", "ok");
+                    series_ops::add_series(series_ops_host_,
+                                           target_ref.owner,
+                                           {SeriesClipboard::snapshot(*target)},
+                                           "Duplicate series");
+                }
+                const auto targets = series_ops::transfer_targets(series_ops_host_, target_ref);
+                auto       transfer_menu = [&](const char* label, bool copy)
+                {
+                    // Same row height as the Selectable items around it.
+                    const float pad = std::max(0.0f, (item_h - ImGui::GetTextLineHeight()) * 0.5f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                        ImVec2(ImGui::GetStyle().FramePadding.x, pad));
+                    ImGui::AlignTextToFramePadding();
+                    const bool open = ImGui::BeginMenu(label, !targets.empty());
+                    ImGui::PopStyleVar();
+                    if (!open)
+                    {
+                        if (targets.empty()
+                            && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("No other plot to %s", copy ? "copy to" : "move to");
+                        return;
+                    }
+                    for (size_t ti = 0; ti < targets.size(); ++ti)
+                    {
+                        const auto& t = targets[ti];
+                        std::string name =
+                            get_figure_title_ ? get_figure_title_(t.ref.figure) : std::string();
+                        if (name.empty())
+                            name = "Figure " + std::to_string(t.ref.figure);
+                        if (t.axes_count > 1)
+                            name += "  \xE2\x80\xBA  Subplot " + std::to_string(t.axes_index + 1);
+                        name += "##xfer" + std::to_string(ti);
+                        if (ImGui::MenuItem(name.c_str()))
+                        {
+                            ui::log_ui_action("axes_context_menu",
+                                              copy ? "series_copy_to" : "series_move_to",
+                                              "ok");
+                            if (!copy && selection_ctx_.type == ui::SelectionType::Series)
+                                selection_ctx_.clear();
+                            series_ops::transfer_series(series_ops_host_,
+                                                        {target_ref},
+                                                        t.ref,
+                                                        copy,
+                                                        copy ? "Copy series" : "Move series");
+                            if (!copy)
+                                context_menu_series_ = nullptr;
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                    ImGui::EndMenu();
+                };
+                transfer_menu("Move to", false);
+                transfer_menu("Copy to", true);
+            }
             for (size_t i = 0; i < series_context_actions_.size(); ++i)
             {
                 const std::string id = "action" + std::to_string(i);

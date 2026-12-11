@@ -797,6 +797,9 @@ class ImGuiIntegration
     void draw_log_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
+    // A legend entry dragged onto another plot, of any visible pane: the
+    // series moves there (Ctrl: is copied), as one undo step.
+    void draw_series_drop_target();
     // Invisible canvas-wide drop overlay shared by the topic and log-field
     // drop targets: highlights the axes under the mouse while a `payload_type`
     // payload is dragged and calls `on_drop(payload, axes_index)` on release

@@ -11,7 +11,7 @@ namespace
 
 std::shared_ptr<const Node> capture_node(const SplitPane& pane)
 {
-    auto n = std::make_shared<Node>();
+    auto n  = std::make_shared<Node>();
     n->leaf = pane.is_leaf();
     if (n->leaf)
     {
@@ -114,9 +114,9 @@ bool equalize_node(SplitPane& pane)
 {
     if (pane.is_leaf() || !pane.first() || !pane.second())
         return false;
-    const int   a     = cells(*pane.first(), pane.split_direction());
-    const int   b     = cells(*pane.second(), pane.split_direction());
-    const float ratio = static_cast<float>(a) / static_cast<float>(a + b);
+    const int   a       = cells(*pane.first(), pane.split_direction());
+    const int   b       = cells(*pane.second(), pane.split_direction());
+    const float ratio   = static_cast<float>(a) / static_cast<float>(a + b);
     bool        changed = std::abs(pane.split_ratio() - ratio) > 1e-4f;
     pane.set_split_ratio(ratio);
     changed = equalize_node(*pane.first()) || changed;
@@ -233,14 +233,15 @@ Snapshot make_layout(const std::vector<FigureId>& figures, Mode mode, FigureId a
         return snap;
 
     // One pane per figure up to the pane limit; the rest share the last pane.
-    const size_t                             panes = std::min(figures.size(),
-                                                              SplitViewManager::MAX_PANES);
+    const size_t panes = std::min(figures.size(), SplitViewManager::MAX_PANES);
     std::vector<std::shared_ptr<const Node>> cells_out;
     for (size_t i = 0; i < panes; ++i)
     {
         std::vector<FigureId> tabs{figures[i]};
         if (i + 1 == panes)
-            tabs.insert(tabs.end(), figures.begin() + static_cast<std::ptrdiff_t>(panes), figures.end());
+            tabs.insert(tabs.end(),
+                        figures.begin() + static_cast<std::ptrdiff_t>(panes),
+                        figures.end());
         cells_out.push_back(leaf_node(std::move(tabs), snap.active));
     }
 
@@ -298,10 +299,9 @@ bool close_pane_keep_tabs(DockSystem& dock, FigureId figure)
     SplitPane* pane = root->find_by_figure(figure);
     if (!pane || !pane->parent())
         return false;
-    const std::vector<FigureId> tabs    = pane->figure_indices();
-    SplitPane*                  parent  = pane->parent();
-    SplitPane*                  sibling = parent->first() == pane ? parent->second()
-                                                                  : parent->first();
+    const std::vector<FigureId> tabs   = pane->figure_indices();
+    SplitPane*                  parent = pane->parent();
+    SplitPane* sibling = parent->first() == pane ? parent->second() : parent->first();
     // The neighbour that takes the tabs: the sibling, or its nearest leaf.
     FigureId neighbour = INVALID_FIGURE_ID;
     if (sibling)

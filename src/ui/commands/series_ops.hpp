@@ -121,6 +121,24 @@ size_t transfer_series(const Host&                   host,
                        bool                          copy,
                        const std::string&            description);
 
+// Where a series can be moved or copied to: every axes of every open figure
+// that plots the same dimension (2D into 2D, 3D into 3D), except its owner.
+struct TransferTarget
+{
+    AxesRef ref;
+    size_t  axes_index = 0;   // position among the figure's axes of that dimension
+    size_t  axes_count = 1;   // how many such axes the figure has
+};
+std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series);
+
+// ImGui drag-and-drop payload of a legend entry dragged onto another plot.
+inline constexpr const char* SERIES_DRAG_TYPE = "SPECTRA_SERIES";
+struct SeriesDragPayload
+{
+    Series*   series = nullptr;
+    AxesBase* owner  = nullptr;
+};
+
 // Per-axes series counts of every open figure; added_since() lists the
 // series appended after the snapshot was taken (used around plot callbacks
 // that create series themselves).

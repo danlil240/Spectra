@@ -2,6 +2,7 @@
 
     #include "legend_interaction.hpp"
     #include "visibility_refit.hpp"
+    #include "ui/commands/series_ops.hpp"
 
     #include <algorithm>
     #include <cfloat>
@@ -660,6 +661,18 @@ bool LegendInteraction::draw_entry_row(Series&         s,
                 last_toggled_ = &s;
             }
             clicked = true;
+        }
+
+        // Drag the entry onto another plot (or pane) to move the series
+        // there; the canvas accepts it (ImGuiIntegration::draw_series_drop_target).
+        if (drawing_axes_ && series_ops::can_snapshot(s)
+            && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+        {
+            const series_ops::SeriesDragPayload payload{&s, drawing_axes_};
+            ImGui::SetDragDropPayload(series_ops::SERIES_DRAG_TYPE, &payload, sizeof(payload));
+            ImGui::TextUnformatted(full.empty() ? "Series" : full.c_str());
+            ImGui::TextDisabled("Drop on a plot to move it there (Ctrl: copy)");
+            ImGui::EndDragDropSource();
         }
 
         // Hover highlight

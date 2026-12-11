@@ -1,11 +1,13 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "imgui_integration_internal.hpp"
+    #include "ui/ui_interaction_log.hpp"
 
     #include <array>
     #include <algorithm>
     #include <cstdint>
     #include <format>
+    #include <unordered_map>
 
     #include "../data_sidebar/data_sidebar.hpp"
     #include "../logs/log_browser_panel.hpp"
@@ -111,14 +113,24 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
     const bool        has_open_cmd = command_registry_ && command_registry_->find("file.open");
     const std::string shortcut =
         welcome_command_shortcut(command_registry_, shortcut_manager_, "file.open");
-    std::string subtitle = "Drop a file here or open one from File";
+    const std::string data_shortcut =
+        welcome_command_shortcut(command_registry_, shortcut_manager_, "panel.toggle_data");
+    // Every way to get data into the plot, in one sentence.
+    std::string subtitle = "Drag a field from the Data panel";
+    if (!data_shortcut.empty())
+        subtitle += " (" + data_shortcut + ")";
+    subtitle += ", drop a file, or open one";
     if (!shortcut.empty())
         subtitle += " (" + shortcut + ")";
 
-    const ImGuiWindowFlags flags =
+    ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
         | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus
         | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoScrollWithMouse;
+    // While something is dragged the hint must not take the drop: the canvas
+    // drop target underneath covers the whole axes, hint included.
+    if (ImGui::IsDragDropActive())
+        flags |= ImGuiWindowFlags_NoInputs;
     const std::array<ui::widgets::EmptyStateAction, 1> actions{{
         {.label = "Open file\xE2\x80\xA6", .id = "open_file", .primary = false},
     }};
@@ -138,13 +150,26 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
         const float block_w =
             std::min({ui::tokens::EMPTY_STATE_MAX_WIDTH, vp.w - 32.0f, std::max(220.0f, text_w)});
         const float line_h = ImGui::GetTextLineHeightWithSpacing();
-        const float full_h = ui::tokens::EMPTY_STATE_ICON_SIZE + 3.0f * line_h
-                             + ImGui::GetFrameHeight() + 4.0f * ui::tokens::SPACE_2;
-        // A short axes (e.g. a split pane) drops the button rather than
-        // drawing it cut off; the subtitle still says how to add data.
-        const bool  with_button = full_h <= vp.h - 16.0f;
-        const float block_h =
-            std::min(vp.h - 16.0f, with_button ? full_h : full_h - ImGui::GetFrameHeight());
+        // The subtitle wraps in a narrow pane: measure it at the block width
+        // so the button is dropped instead of drawn cut off.
+        const float subtitle_h =
+            ImGui::CalcTextSize(subtitle.c_str(), nullptr, false, std::max(block_w, 1.0f)).y;
+        // Height of empty_state() with its button: measured when it was last
+        // drawn at this width (an estimate for the first frame).
+        thread_local std::unordered_map<int, float> measured_h;
+        const int                                   width_key = static_cast<int>(block_w);
+        const float                                 button_h =
+            ImGui::GetFrameHeight() + ui::tokens::SPACE_2 + 2.0f * ImGui::GetStyle().ItemSpacing.y;
+        const auto  known  = measured_h.find(width_key);
+        const float full_h = known != measured_h.end()
+                                 ? known->second
+                                 : ui::tokens::EMPTY_STATE_ICON_SIZE + 2.0f * line_h + subtitle_h
+                                       + button_h + 3.0f * ui::tokens::SPACE_2;
+        // A short or narrow axes (e.g. a split pane) drops the button rather
+        // than drawing it cut off; the subtitle still says how to add data.
+        const float button_w = ImGui::CalcTextSize(actions[0].label).x + 2.0f * ui::tokens::SPACE_4;
+        const bool  with_button = full_h <= vp.h - 16.0f && button_w <= block_w;
+        const float block_h     = std::min(vp.h - 16.0f, with_button ? full_h : full_h - button_h);
         ImGui::SetNextWindowPos(
             ImVec2(std::floor(mid_x - block_w * 0.5f), std::floor(mid_y - block_h * 0.5f)));
         ImGui::SetNextWindowSize(ImVec2(block_w, block_h));
@@ -162,6 +187,7 @@ void ImGuiIntegration::draw_empty_axes_hints(Figure& figure)
                 subtitle.c_str(),
                 with_button ? std::span<const ui::widgets::EmptyStateAction>(actions)
                             : std::span<const ui::widgets::EmptyStateAction>());
+        measured_h[width_key] = ImGui::GetCursorPosY() + (with_button ? 0.0f : button_h);
         ImGui::End();
         ImGui::PopStyleVar(2);
         if (clicked == 0)
@@ -1341,7 +1367,18 @@ void ImGuiIntegration::draw_split_view_splitters()
         ImGui::SetMouseCursor(dir == SplitDirection::Horizontal ? ImGuiMouseCursor_ResizeEW
                                                                 : ImGuiMouseCursor_ResizeNS);
 
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            // Double-click: both sides get half.
+            dock_system_->end_splitter_drag();
+            if (SplitPane* sp = dock_system_->split_view().splitter_at_point(mouse.x, mouse.y))
+            {
+                sp->set_split_ratio(0.5f);
+                dock_system_->update_layout(dock_system_->split_view().canvas_bounds());
+                dock_system_->notify_layout_changed();
+            }
+        }
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
             dock_system_->begin_splitter_drag(mouse.x, mouse.y);
         }
@@ -1563,6 +1600,97 @@ void ImGuiIntegration::draw_data_field_drop_target(Figure& figure)
             }
             model.plot_payload(dp, target);
         });
+}
+
+void ImGuiIntegration::draw_series_drop_target()
+{
+    if (!layout_manager_)
+        return;
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    if (!payload || !payload->IsDataType(series_ops::SERIES_DRAG_TYPE)
+        || payload->DataSize != static_cast<int>(sizeof(series_ops::SeriesDragPayload)))
+        return;
+    const Rect bounds = layout_manager_->canvas_rect();
+    if (bounds.w < 1.0f || bounds.h < 1.0f)
+        return;
+    const auto dragged = *static_cast<const series_ops::SeriesDragPayload*>(payload->Data);
+    const series_ops::SeriesRef source{series_ops::find_axes(series_ops_host_, dragged.owner),
+                                       dragged.series};
+
+    // The plot under the pointer among the figures on screen (every pane).
+    std::vector<FigureId> shown;
+    if (dock_system_ && dock_system_->is_split())
+    {
+        for (const SplitPane* pane : dock_system_->split_view().all_panes())
+            if (pane && pane->figure_index() != INVALID_FIGURE_ID)
+                shown.push_back(pane->figure_index());
+    }
+    else if (series_ops_host_.figure_ids && series_ops_host_.figure)
+    {
+        for (FigureId id : series_ops_host_.figure_ids())
+            if (series_ops_host_.figure(id) == current_figure_)
+                shown.push_back(id);
+    }
+    const ImVec2        mouse = ImGui::GetIO().MousePos;
+    series_ops::AxesRef target;
+    for (const auto& cand : series_ops::transfer_targets(series_ops_host_, source))
+    {
+        if (std::find(shown.begin(), shown.end(), cand.ref.figure) == shown.end())
+            continue;
+        const Rect& vp = cand.ref.axes->viewport();
+        if (mouse.x >= vp.x && mouse.x <= vp.x + vp.w && mouse.y >= vp.y && mouse.y <= vp.y + vp.h)
+        {
+            target = cand.ref;
+            break;
+        }
+    }
+
+    if (target.axes)
+    {
+        const Rect& vp     = target.axes->viewport();
+        ImDrawList* dl     = ui::canvas_overlay_draw_list();
+        const auto& th     = theme_colors();
+        const ImU32 fill   = IM_COL32(static_cast<int>(th.accent.r * 255),
+                                    static_cast<int>(th.accent.g * 255),
+                                    static_cast<int>(th.accent.b * 255),
+                                    40);
+        const ImU32 border = IM_COL32(static_cast<int>(th.accent.r * 255),
+                                      static_cast<int>(th.accent.g * 255),
+                                      static_cast<int>(th.accent.b * 255),
+                                      220);
+        dl->AddRectFilled(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), fill, 4.0f);
+        dl->AddRect(ImVec2(vp.x, vp.y), ImVec2(vp.x + vp.w, vp.y + vp.h), border, 4.0f, 0, 2.0f);
+    }
+
+    ImGui::SetNextWindowPos(ImVec2(bounds.x, bounds.y));
+    ImGui::SetNextWindowSize(ImVec2(bounds.w, bounds.h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+        | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
+        | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        | ImGuiWindowFlags_NoBackground;
+    if (ImGui::Begin("##series_drop_overlay", nullptr, flags))
+    {
+        ImGui::InvisibleButton("##drop_btn", ImVec2(bounds.w, bounds.h));
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (ImGui::AcceptDragDropPayload(series_ops::SERIES_DRAG_TYPE) && target.axes)
+            {
+                const bool   copy = ImGui::GetIO().KeyCtrl;
+                const size_t n    = series_ops::transfer_series(series_ops_host_,
+                                                                {source},
+                                                             target,
+                                                             copy,
+                                                             copy ? "Copy series" : "Move series");
+                ui::log_ui_action("legend", copy ? "drag_copy" : "drag_move", n ? "ok" : "none");
+            }
+            ImGui::EndDragDropTarget();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
 }
 
 void ImGuiIntegration::draw_canvas_drop_overlay(

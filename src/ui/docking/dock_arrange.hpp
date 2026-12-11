@@ -19,8 +19,8 @@ namespace spectra::dock_arrange
 struct Node
 {
     bool                        leaf = true;
-    std::vector<FigureId>       figures;                     // leaf: tabs in order
-    FigureId                    active = INVALID_FIGURE_ID;   // leaf: shown tab
+    std::vector<FigureId>       figures;                         // leaf: tabs in order
+    FigureId                    active    = INVALID_FIGURE_ID;   // leaf: shown tab
     SplitDirection              direction = SplitDirection::Horizontal;
     float                       ratio     = 0.5f;
     std::shared_ptr<const Node> first;

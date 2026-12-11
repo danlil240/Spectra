@@ -340,6 +340,38 @@ size_t transfer_series(const Host&                   host,
     return added->items.size();
 }
 
+std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series)
+{
+    std::vector<TransferTarget> out;
+    if (!host.figure_ids || !host.figure || !series.series)
+        return out;
+    const bool want_3d = dynamic_cast<const LineSeries3D*>(series.series)
+                         || dynamic_cast<const ScatterSeries3D*>(series.series);
+    for (FigureId id : host.figure_ids())
+    {
+        Figure* fig = host.figure(id);
+        if (!fig)
+            continue;
+        std::vector<AxesBase*> list;
+        if (want_3d)
+        {
+            for (auto& ab : fig->all_axes_mut())
+                if (dynamic_cast<Axes3D*>(ab.get()))
+                    list.push_back(ab.get());
+        }
+        else
+        {
+            for (auto& ax : fig->axes_mut())
+                if (ax)
+                    list.push_back(ax.get());
+        }
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i] != series.owner.axes)
+                out.push_back({{id, list[i]}, i, list.size()});
+    }
+    return out;
+}
+
 SeriesCounts count_series(const Host& host)
 {
     SeriesCounts out;

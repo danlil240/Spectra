@@ -404,7 +404,10 @@ def ensure_backend(
         except OSError:
             pre_existing = set()
 
-    argv = [binary]
+    # --idle-exit: the daemon we start ends itself once the last window is
+    # closed and no Python client is connected, so nothing outlives a script
+    # that only saved files.  A daemon started by hand stays up as a broker.
+    argv = [binary, "--idle-exit"]
     if socket_path:
         argv += ["--socket", socket_path]
     try:

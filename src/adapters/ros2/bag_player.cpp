@@ -228,10 +228,14 @@ void BagPlayer::toggle_play()
         return;
 
     if (state_ == PlayerState::Playing)
+    {
         set_state(PlayerState::Paused);
-    else
-        set_state(PlayerState::Playing);   // also covers Stopped → Playing
-    dispatch_events(lk);
+        dispatch_events(lk);
+        return;
+    }
+    // Play the way play() does, so Play at the end of the bag starts over.
+    lk.unlock();
+    play();
 }
 
 PlayerState BagPlayer::state() const noexcept

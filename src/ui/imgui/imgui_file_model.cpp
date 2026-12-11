@@ -182,7 +182,21 @@ void ImGuiIntegration::draw_toasts()
     for (const auto& card : cards)
         total_h += card.h + ui::tokens::SPACE_2;
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - width - margin, bottom - total_h));
+    float anchor_right  = io.DisplaySize.x - margin;
+    float anchor_bottom = bottom;
+    if (layout_manager_)
+    {
+        const Rect cr = layout_manager_->canvas_rect();
+        if (cr.w > 120.0f && cr.h > 80.0f)
+        {
+            anchor_right  = cr.x + cr.w - margin;
+            anchor_bottom = std::min(bottom, cr.y + cr.h - margin);
+        }
+    }
+    const float win_x = std::max(margin, anchor_right - width);
+    const float win_y = std::max(margin, anchor_bottom - total_h);
+
+    ImGui::SetNextWindowPos(ImVec2(win_x, win_y));
     ImGui::SetNextWindowSize(ImVec2(width, total_h));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -212,12 +226,14 @@ void ImGuiIntegration::draw_toasts()
             const ImVec2     p1(x + width, y + h);
             const ui::Color& kc = toast_color(c, t.kind);
 
+            // Allow child buttons (action + close) inside the card to receive clicks.
             ImGui::SetCursorScreenPos(p0);
             ImGui::PushID(static_cast<int>(t.id));
+            ImGui::SetNextItemAllowOverlap();
             ImGui::InvisibleButton("##toast", ImVec2(width, h));
-            const bool hovered = ImGui::IsItemHovered();
-            if (ImGui::IsItemClicked())
-                dismiss = t.id;
+            const bool card_hovered = ImGui::IsMouseHoveringRect(p0, p1, false);
+            toasts_->set_paused(t.id, card_hovered);
+            const bool card_clicked = ImGui::IsItemClicked();
 
             for (int s = 1; s <= 3; ++s)
             {
@@ -227,11 +243,15 @@ void ImGuiIntegration::draw_toasts()
                                   IM_COL32(0, 0, 0, static_cast<int>(18 * alpha)),
                                   ui::tokens::RADIUS_MD + off);
             }
-            dl->AddRectFilled(p0,
-                              p1,
-                              ui::to_imu32(hovered ? c.bg_tertiary : c.bg_elevated, 0.98f * alpha),
-                              ui::tokens::RADIUS_MD);
-            dl->AddRect(p0, p1, ui::to_imu32(c.border_subtle, 0.5f * alpha), ui::tokens::RADIUS_MD);
+            dl->AddRectFilled(
+                p0,
+                p1,
+                ui::to_imu32(card_hovered ? c.bg_tertiary : c.bg_elevated, 0.98f * alpha),
+                ui::tokens::RADIUS_MD);
+            dl->AddRect(p0,
+                        p1,
+                        ui::to_imu32(c.border_default, 0.65f * alpha),
+                        ui::tokens::RADIUS_MD);
             dl->AddRectFilled(p0,
                               ImVec2(p0.x + accent_w, p1.y),
                               ui::to_imu32(kc, alpha),
@@ -248,16 +268,27 @@ void ImGuiIntegration::draw_toasts()
                             ui::to_imu32(kc, alpha),
                             ui::icon_str(toast_icon(t.kind)));
             }
-            const float text_x = tx + icon_sz + ui::tokens::SPACE_2;
+            const float text_x    = tx + icon_sz + ui::tokens::SPACE_2;
+            const float close_sz  = 18.0f;
+            const float title_max = std::max(40.0f, (p1.x - pad - close_sz - 4.0f) - text_x);
+            dl->PushClipRect(ImVec2(text_x, ty - 1.0f),
+                             ImVec2(text_x + title_max, ty + ImGui::GetTextLineHeight() + 2.0f),
+                             true);
             dl->AddText(ImVec2(text_x, ty), ui::to_imu32(c.text_primary, alpha), t.title.c_str());
-            if (t.lifetime <= 0.0f && hovered)
+            dl->PopClipRect();
+
+            // Dedicated close 'x' button (never collides with title text)
+            bool child_clicked = false;
+            ImGui::SetCursorScreenPos(ImVec2(p1.x - pad - close_sz, ty - 2.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_secondary, alpha));
+            if (ImGui::SmallButton("x##dismiss_toast"))
             {
-                const char* hint = "click to dismiss";
-                const float hw   = ImGui::CalcTextSize(hint).x;
-                dl->AddText(ImVec2(p1.x - pad - hw, ty),
-                            ui::to_imu32(c.text_tertiary, alpha),
-                            hint);
+                dismiss       = t.id;
+                child_clicked = true;
             }
+            ImGui::PopStyleColor(2);
+
             ty += ImGui::GetTextLineHeight() + 2.0f;
             if (!t.detail.empty())
             {
@@ -274,8 +305,13 @@ void ImGuiIntegration::draw_toasts()
             {
                 ImGui::SetCursorScreenPos(ImVec2(text_x, ty + ui::tokens::SPACE_1));
                 if (modal_button(c, t.action_label.c_str(), ButtonRole::Secondary, 0.0f))
-                    activate = t.id;
+                {
+                    activate      = t.id;
+                    child_clicked = true;
+                }
             }
+            if (card_clicked && !child_clicked && t.action_label.empty())
+                dismiss = t.id;
             ImGui::PopID();
             y += h + ui::tokens::SPACE_2;
         }

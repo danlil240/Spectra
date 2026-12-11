@@ -39,6 +39,7 @@ void LayoutSession::poll()
 
 void LayoutSession::adopt(LayoutOpenResult result)
 {
+    prune();
     for (auto& slot : result.slots)
         slots_.push_back(std::move(slot));
     if (unresolved_count() > 0)
@@ -68,8 +69,6 @@ size_t LayoutSession::use_csv_file(const std::string& file_name, const std::stri
     size_t bound = 0;
     for (auto& slot : slots_)
     {
-        if (slot.result.status != BindingStatus::Unresolved)
-            continue;
         const auto b = parse_data_binding(slot.uri);
         if (!b || b->scheme != BindingScheme::Csv || b->source != file_name)
             continue;
@@ -130,9 +129,11 @@ void LayoutSession::pick_csv_for_selected()
     if (start.empty())
     {
         const char* home = std::getenv("HOME");
-        start            = home ? home : "/";
+        if (!home || !*home)
+            home = std::getenv("USERPROFILE");
+        start = (home && *home) ? home : "/";
     }
-    if (start.back() != '/')
+    if (!start.empty() && start.back() != '/' && start.back() != '\\')
         start += '/';
     const std::string title  = "Locate " + b->source;
     const char*       result = tinyfd_openFileDialog(title.c_str(),
@@ -165,7 +166,7 @@ void LayoutSession::draw()
 
     const size_t unresolved = unresolved_count();
     if (slots_.empty())
-        ImGui::TextDisabled("No layout is open. Use File > Open Layout...");
+        ImGui::TextDisabled("No layout is open. Use File > Open...");
     else if (unresolved == 0)
         ImGui::TextUnformatted("All data bindings are resolved.");
     else
@@ -252,7 +253,9 @@ void LayoutSession::draw()
         if (b && b->scheme == BindingScheme::Csv)
         {
             ImGui::SameLine();
-            if (ImGui::Button("Locate file..."))
+            const char* btn_lbl =
+                (slot.result.status == BindingStatus::Bound) ? "Replace file..." : "Locate file...";
+            if (ImGui::Button(btn_lbl))
                 pick_csv_for_selected();
         }
         if (topic_names_fn)

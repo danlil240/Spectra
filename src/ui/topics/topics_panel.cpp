@@ -3,6 +3,7 @@
 #include "topics_panel.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 
@@ -128,6 +129,8 @@ void TopicsPanel::draw_data_sources()
             ImGui::BeginDisabled();
             ImGui::SmallButton("Faulted");
             ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("This plugin data source threw an error and was quarantined.");
         }
         else if (ImGui::SmallButton(src.running ? "Stop" : "Start"))
         {
@@ -183,7 +186,12 @@ bool TopicsPanel::draw()
         snapshot = topics_;
     }
 
-    const std::string filter = filter_buf_;
+    std::string filter_lower = filter_buf_;
+    std::transform(filter_lower.begin(),
+                   filter_lower.end(),
+                   filter_lower.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    size_t matched_count = 0;
     if (snapshot.empty())
     {
         ImGui::TextDisabled("(no topics published)");
@@ -202,8 +210,18 @@ bool TopicsPanel::draw()
 
         for (const auto& t : snapshot)
         {
-            if (!filter.empty() && t.name.find(filter) == std::string::npos)
-                continue;
+            if (!filter_lower.empty())
+            {
+                std::string name_lower = t.name;
+                std::transform(name_lower.begin(),
+                               name_lower.end(),
+                               name_lower.begin(),
+                               [](unsigned char ch)
+                               { return static_cast<char>(std::tolower(ch)); });
+                if (name_lower.find(filter_lower) == std::string::npos)
+                    continue;
+            }
+            ++matched_count;
 
             ImGui::PushID(t.name.c_str());
             ImGui::TableNextRow();
@@ -218,9 +236,15 @@ bool TopicsPanel::draw()
                 4.0f,
                 dot);
 
-            // Name (drag source)
+            // Name (drag source + double-click to plot)
+            const bool can_sub = t.publisher_online && target_figure_id_ != 0 && subscribe_cb_;
             ImGui::TableSetColumnIndex(1);
-            ImGui::Selectable(t.name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+            if (ImGui::Selectable(t.name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)
+                && ImGui::IsMouseDoubleClicked(0) && can_sub)
+            {
+                if (submit_subscribe(t.name, target_figure_id_, 0))
+                    committed_subscribe = true;
+            }
             if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoDisableHover))
             {
                 TopicDragPayload pl = make_payload(t);
@@ -239,7 +263,6 @@ bool TopicsPanel::draw()
 
             // Subscribe button (targets active figure, axes 0)
             ImGui::TableSetColumnIndex(4);
-            const bool can_sub = t.publisher_online && target_figure_id_ != 0 && subscribe_cb_;
             if (!can_sub)
                 ImGui::BeginDisabled();
             if (ImGui::SmallButton("Plot"))
@@ -248,11 +271,20 @@ bool TopicsPanel::draw()
                     committed_subscribe = true;
             }
             if (!can_sub)
+            {
                 ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                {
+                    ImGui::SetTooltip(!t.publisher_online ? "Publisher is offline"
+                                                          : "Open a figure to plot");
+                }
+            }
 
             ImGui::PopID();
         }
         ImGui::EndTable();
+        if (matched_count == 0 && !filter_lower.empty())
+            ImGui::TextDisabled("No topics match \"%s\"", filter_buf_);
     }
 
     ImGui::End();

@@ -563,7 +563,12 @@ void ExpressionEditor::draw_help_tooltip()
 {
     if (ImGui::BeginPopup("##expr_help"))
     {
+        ImGui::TextUnformatted("Variables:  $topic.field.path  (e.g. $/imu.linear_acceleration.x)\n"
+                               "            $/joint_states.position[3]  (array element)");
         ImGui::TextUnformatted(ExpressionEngine::syntax_help());
+        ImGui::TextUnformatted("One point per message of the first $variable; the other variables\n"
+                               "hold their latest value.\n"
+                               "Example:  sqrt($/imu.acc.x^2 + $/imu.acc.y^2 + $/imu.acc.z^2)");
         ImGui::EndPopup();
     }
 }

@@ -16,6 +16,7 @@
 #include "ui/input/view_history.hpp"
 
 #include <limits>
+#include <vector>
 
 #ifdef SPECTRA_USE_GLFW
     #define GLFW_INCLUDE_NONE
@@ -986,15 +987,58 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 #endif
 }
 
-void WindowRuntime::background_tick(WindowUIContext& ui_ctx)
+std::vector<Figure*> WindowRuntime::shown_figures(WindowUIContext& ui_ctx, Figure* active_figure)
 {
+    std::vector<Figure*> shown;
+    if (active_figure)
+        shown.push_back(active_figure);
+#ifdef SPECTRA_USE_IMGUI
+    if (ui_ctx.fig_mgr && ui_ctx.dock_system.is_split())
+        for (const auto& pane : ui_ctx.dock_system.get_pane_infos())
+        {
+            Figure* f = ui_ctx.fig_mgr->registry().get(pane.figure_index);
+            if (f && std::find(shown.begin(), shown.end(), f) == shown.end())
+                shown.push_back(f);
+        }
+#else
+    (void)ui_ctx;
+#endif
+    return shown;
+}
+
+bool WindowRuntime::background_tick(WindowUIContext& ui_ctx, Figure* active_figure)
+{
+    bool redraw = false;
 #ifdef SPECTRA_USE_IMGUI
     // The idle loop skips update() but still wakes at least every 100 ms, so
     // the autosave debounce fires after the last edit.
     ui_ctx.document.tick_autosave();
+    #ifdef SPECTRA_HAS_MAVLINK
+    // Live MAVLink plots pull their samples here, so new data wakes an idle
+    // window instead of waiting for input.  Every figure of the window is fed
+    // (one in a hidden tab keeps its history); only shown ones ask for a draw.
+    if (!ui_ctx.mavlink_live.connections().empty() || ui_ctx.mavlink_live.feed_count() > 0)
+    {
+        std::vector<Figure*> all;
+        if (ui_ctx.fig_mgr)
+            for (const FigureId id : ui_ctx.fig_mgr->figure_ids())
+                if (Figure* fig = ui_ctx.fig_mgr->get_figure(id))
+                    all.push_back(fig);
+        const std::vector<Figure*> shown = shown_figures(ui_ctx, active_figure);
+        for (Figure* fig : shown)   // without a figure manager
+            if (std::find(all.begin(), all.end(), fig) == all.end())
+                all.push_back(fig);
+        redraw = ui_ctx.mavlink_live.tick(all, shown);
+    }
+    #else
+    (void)active_figure;
+    #endif
 #else
-    (void)ui_ctx;
+    (void)active_figure;
 #endif
+    if (ui_ctx.run_background_ticks())
+        redraw = true;
+    return redraw;
 }
 
 // ─── render ───────────────────────────────────────────────────────────────────
@@ -1212,9 +1256,8 @@ bool WindowRuntime::render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfile
 #ifdef SPECTRA_USE_IMGUI
         if (ui_ctx.imgui_ui)
         {
-            const auto& scene_cb = ui_ctx.imgui_ui->scene_render_callback();
-            if (scene_cb)
-                scene_cb(renderer_);
+            ui_ctx.imgui_ui->for_each_scene_render_callback(
+                [this](const ImGuiIntegration::SceneRenderCallback& cb) { cb(renderer_); });
         }
 #endif
 

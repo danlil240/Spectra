@@ -1,0 +1,89 @@
+#pragma once
+
+// RosBagPlots — fields of the open bag as line series in one window's
+// figures.
+//
+// While a bag is open, a field of one of its topics is plotted from the
+// recording, not from live DDS data: the line is added empty, a
+// BagSeriesLoader reads the whole field on its worker thread, and tick()
+// fills the line once it is read (X = seconds from the bag start), shows the
+// whole recording and stops the axes following live data.  The line does not
+// follow the playhead, and keeps its data when the bag is closed.
+//
+// Lines are found again by Series::instance_id() in the figures tick() is
+// given; one that is gone by then is skipped.  A bag closed or replaced
+// before its data arrives drops what was asked of it.
+//
+// Threading: app thread.  The loader's worker only reads the bag.
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "bag_series_loader.hpp"
+
+namespace spectra
+{
+class Axes;
+class Figure;
+class LineSeries;
+}   // namespace spectra
+
+namespace spectra::adapters::ros2
+{
+
+class RosCore;
+class RosPluginBag;
+
+class RosBagPlots
+{
+   public:
+    // Both must outlive this.
+    RosBagPlots(RosCore& core, RosPluginBag& bag);
+    ~RosBagPlots();   // stops and joins the loader
+
+    RosBagPlots(const RosBagPlots&)            = delete;
+    RosBagPlots& operator=(const RosBagPlots&) = delete;
+
+    // The type of `topic` in the open bag; empty when no bag is open or the
+    // bag does not have it.
+    std::string topic_type(const std::string& topic) const;
+
+    // Adds field `field` of the open bag's `topic` to `ax` as an empty line
+    // and queues reading it.  Null with `error` set when the bag does not
+    // have the topic or its type has no such numeric field.
+    LineSeries* plot(const std::string& topic,
+                     const std::string& field,
+                     Axes&              ax,
+                     std::string&       error);
+
+    // Once per main-loop pass: fills the lines whose field was read, in
+    // `figures`.  True when a line was filled (it needs a redraw).  A field
+    // the loader could not read is reported in `error` when given.
+    bool tick(std::span<Figure* const> figures, std::string* error = nullptr);
+
+    // Lines waiting for their data, and whether the loader is still reading.
+    size_t pending_count() const { return pending_.size(); }
+    bool   busy() const;
+
+   private:
+    struct Pending
+    {
+        uint64_t         instance = 0;   // Series::instance_id()
+        BagSeriesRequest request;
+    };
+
+    // Drops what was asked of a bag that is no longer the open one.
+    void forget_old_bag();
+
+    RosCore&                         core_;
+    RosPluginBag&                    bag_;
+    std::unique_ptr<BagSeriesLoader> loader_;   // made on the first plot
+    std::vector<Pending>             pending_;
+    uint64_t                         bag_generation_ = 0;
+};
+
+}   // namespace spectra::adapters::ros2

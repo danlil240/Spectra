@@ -16,6 +16,7 @@
 #include "spectra/logger.hpp"
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
+#include "ui/workspace/plugin_ui_registry.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/overlay_registry.hpp"
 #include "ui/theme/theme.hpp"
@@ -201,6 +202,28 @@ extern "C"
         }
         undo->push(std::move(action));
         return 0;
+    }
+
+    int spectra_register_panel(SpectraPanelRegistry registry, const SpectraPanelDesc* desc)
+    {
+        if (!registry || !desc)
+            return -1;
+        return static_cast<PluginUiRegistry*>(registry)->add_panel(desc,
+                                                                   module_owner_of(desc->draw));
+    }
+
+    int spectra_register_menu_item(SpectraMenuRegistry registry,
+                                   const char*         menu_path,
+                                   const char*         command_id)
+    {
+        if (!registry)
+            return -1;
+        // The plugin's own string literal places it; a path built at run time
+        // does not, so fall back to the module of the command it runs.
+        return static_cast<PluginUiRegistry*>(registry)->add_menu_item(
+            menu_path,
+            command_id,
+            module_owner_of_address(menu_path));
     }
 
     // ─── Transform registration (API v1.1) ───────────────────────────────────
@@ -961,6 +984,7 @@ void PluginManager::detach_host()
     data_source_reg_   = nullptr;
     series_type_reg_   = nullptr;
     backend_           = nullptr;
+    ui_reg_            = nullptr;
 }
 
 SpectraPluginContext PluginManager::make_context(uint32_t minor_version) const
@@ -977,6 +1001,8 @@ SpectraPluginContext PluginManager::make_context(uint32_t minor_version) const
     ctx.data_source_registry   = static_cast<SpectraDataSourceRegistry>(data_source_reg_);
     ctx.series_type_registry   = static_cast<SpectraSeriesTypeRegistry>(series_type_reg_);
     ctx.backend_handle         = static_cast<void*>(backend_);
+    ctx.panel_registry         = static_cast<SpectraPanelRegistry>(ui_reg_);
+    ctx.menu_registry          = static_cast<SpectraMenuRegistry>(ui_reg_);
     return ctx;
 }
 
@@ -1159,6 +1185,8 @@ void PluginManager::release_registrations(const std::vector<std::string>& comman
         data_source_reg_->unregister_owner(owner);   // stops running sources first
     if (undo_mgr_)
         undo_mgr_->remove_owned(owner);
+    if (ui_reg_)
+        ui_reg_->remove_owner(owner);
 }
 
 void PluginManager::close_plugin(PluginEntry& p)
@@ -1284,6 +1312,8 @@ void PluginManager::set_plugin_enabled(const std::string& name, bool enabled)
                 export_format_reg_->set_owner_enabled(p.owner, enabled);
             if (data_source_reg_)
                 data_source_reg_->set_owner_enabled(p.owner, enabled);   // stops running sources
+            if (ui_reg_)
+                ui_reg_->set_owner_enabled(p.owner, enabled);
             break;
         }
     }

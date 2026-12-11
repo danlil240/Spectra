@@ -9,6 +9,7 @@
 #include "ulog_builder.hpp"
 #include "ulog_reader.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -490,6 +491,33 @@ TEST(Px4PlotManagerLive, FieldAddedLaterBackfillsAndFieldsShareOneDrain)
     ASSERT_TRUE(rig.mgr.live_x_extent(lo, hi));
     EXPECT_NEAR(lo, 0.0, 1e-9);
     EXPECT_NEAR(hi, 0.349, 1e-6);
+}
+
+TEST(Px4PlotManagerLive, ALostLinkBreaksTheLine)
+{
+    LiveRig      rig;
+    const size_t idx = rig.mgr.add_live_field("ATTITUDE", "roll");
+    rig.run(500);
+    rig.next += 2000;   // 2 s without frames
+    rig.run(500);
+
+    const auto& f = rig.mgr.fields()[idx];
+    ASSERT_EQ(f.times.size(), 1001u);   // the samples and one break
+    std::vector<size_t> breaks;
+    for (size_t i = 0; i < f.values.size(); ++i)
+        if (std::isnan(f.values[i]))
+            breaks.push_back(i);
+    ASSERT_EQ(breaks, std::vector<size_t>{500u});
+    const size_t nan_at = breaks.front();
+    EXPECT_GT(f.times[nan_at], f.times[nan_at - 1]);
+    EXPECT_LT(f.times[nan_at], f.times[nan_at + 1]);
+    EXPECT_NEAR(f.times[nan_at + 1] - f.times[nan_at - 1], 2.001, 1e-6);
+
+    // The consumer gets the break too.
+    LiveDelta d;
+    ASSERT_TRUE(rig.mgr.take_live_delta(idx, d));
+    ASSERT_EQ(d.values.size(), 1001u);
+    EXPECT_TRUE(std::isnan(d.values[500]));
 }
 
 TEST(Px4PlotManagerLive, PollWithoutABridgeIsANoOp)

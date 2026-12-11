@@ -25,6 +25,17 @@ Panel* PanelRegistry::add(std::unique_ptr<Panel> p)
     return raw;
 }
 
+bool PanelRegistry::remove(std::string_view id)
+{
+    const auto it = by_id_.find(std::string(id));
+    if (it == by_id_.end())
+        return false;
+    Panel* raw = it->second;
+    by_id_.erase(it);
+    std::erase_if(panels_, [raw](const std::unique_ptr<Panel>& p) { return p.get() == raw; });
+    return true;
+}
+
 Panel* PanelRegistry::find(std::string_view id) const
 {
     const auto it = by_id_.find(std::string(id));

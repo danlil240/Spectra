@@ -1037,11 +1037,37 @@ TEST_F(FileModelFixture, AutosaveRunsWhileTheWindowIsIdle)
     ui.document.detect_changes();
     const std::string path = ui.document.autosave().autosave_path();
     EXPECT_FALSE(fs::exists(path));
-    WindowRuntime::background_tick(ui);
+    WindowRuntime::background_tick(ui, nullptr);
     EXPECT_TRUE(fs::exists(path));
 
     ui.document.discard_autosave();
     fs::remove_all(dir);
+}
+
+// Plugins add their own background ticks; any of them asking for a redraw
+// wakes the window.
+TEST_F(FileModelFixture, BackgroundTicksAskForRedraw)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+
+    EXPECT_FALSE(WindowRuntime::background_tick(ui, nullptr));
+    int        quiet_calls = 0;
+    const auto quiet       = ui.add_background_tick(
+        [&]
+        {
+            ++quiet_calls;
+            return false;
+        });
+    const auto busy = ui.add_background_tick([] { return true; });
+    EXPECT_NE(quiet, busy);
+    EXPECT_TRUE(WindowRuntime::background_tick(ui, nullptr));
+    EXPECT_EQ(quiet_calls, 1);
+
+    EXPECT_TRUE(ui.remove_background_tick(busy));
+    EXPECT_FALSE(ui.remove_background_tick(busy));
+    EXPECT_FALSE(WindowRuntime::background_tick(ui, nullptr));
+    EXPECT_EQ(quiet_calls, 2);
 }
 
 TEST_F(FileModelFixture, PaneTabCloseAsksForModifiedFigures)

@@ -150,6 +150,23 @@ TEST(ShellPanelRegistry, ApplyVisibilityIgnoresUnknownAndLeavesUnmentioned)
     EXPECT_FALSE(reg.find("keep")->visible());
     EXPECT_FALSE(reg.find("touch")->visible());
 }
+TEST(ShellPanelRegistry, RemoveDropsPanelAndId)
+{
+    PanelRegistry reg;
+    reg.add(make_panel("panel.a", "General"));
+    Panel* b = reg.add(make_panel("panel.b", "General"));
+
+    EXPECT_TRUE(reg.remove("panel.a"));
+    EXPECT_EQ(reg.find("panel.a"), nullptr);
+    ASSERT_EQ(reg.all().size(), 1u);
+    EXPECT_EQ(reg.all()[0], b);
+    EXPECT_EQ(reg.find("panel.b"), b);
+    EXPECT_FALSE(reg.remove("panel.a"));
+
+    // The id is free again.
+    EXPECT_NE(reg.add(make_panel("panel.a", "General")), nullptr);
+}
+
 #else
     #include <gtest/gtest.h>
 TEST(ShellPanelRegistry, SkippedWithoutImGui)

@@ -1,8 +1,8 @@
 #include "live_connection_panel.hpp"
 
-#include "px4_panel_helpers.hpp"
+#include "io/logs/px4/px4_log_helpers.hpp"
 
-#include "../mavlink_dialect.hpp"
+#include "io/mavlink/mavlink_dialect.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>

@@ -39,6 +39,18 @@ void WindowManager::poll_events()
 #endif
 }
 
+void WindowManager::wake_from_any_thread()
+{
+    // Both calls are documented as safe from any thread.
+#ifdef SPECTRA_USE_GLFW
+    glfwPostEmptyEvent();
+#elif defined(SPECTRA_USE_SDL3)
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_USER;
+    SDL_PushEvent(&ev);
+#endif
+}
+
 void WindowManager::wait_events_timeout(double timeout_seconds)
 {
 #ifdef SPECTRA_USE_GLFW

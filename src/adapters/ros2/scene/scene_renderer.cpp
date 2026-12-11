@@ -445,6 +445,39 @@ void SceneRenderer::render(Renderer&                   renderer,
     text_renderer.flush_depth(backend, width, height);
 }
 
+void SceneRenderer::release(Backend& backend)
+{
+    buffers_.release_all(backend);
+    packed_points_    = {};
+    packed_instances_ = {};
+    packed_vertices_  = {};
+    packed_indices_   = {};
+    bound_            = {};
+    idle_frames_      = 0;
+    if (!pipelines_ready_)
+        return;
+    for (PipelineHandle* pipeline : {&marker_pipeline_,
+                                     &marker_transparent_pipeline_,
+                                     &points_pipeline_,
+                                     &points_transparent_pipeline_,
+                                     &line_pipeline_,
+                                     &line_transparent_pipeline_,
+                                     &image_pipeline_,
+                                     &overlay_pipeline_})
+    {
+        backend.destroy_pipeline(*pipeline);
+        *pipeline = {};
+    }
+    for (BufferHandle* buffer :
+         {&frame_ubo_, &background_vbo_, &image_quad_vbo_, &builtin_vbo_, &builtin_ibo_})
+    {
+        if (*buffer)
+            backend.destroy_buffer(*buffer);
+        *buffer = {};
+    }
+    pipelines_ready_ = false;
+}
+
 void SceneRenderer::idle(Backend& backend)
 {
     if (idle_frames_ >= kIdleFramesBeforeRelease)

@@ -1,5 +1,6 @@
 #include "ui/log_viewer_panel.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <format>
@@ -64,10 +65,10 @@ static spectra::ui::Color severity_colour(LogSeverity s)
 // Construction
 // ---------------------------------------------------------------------------
 
-LogViewerPanel::LogViewerPanel(RosLogViewer& viewer) : viewer_(viewer)
+LogViewerPanel::LogViewerPanel(RosLogViewer& viewer) : viewer_(viewer), filter_(viewer.filter())
 {
     // Mirror initial filter state into UI buffers.
-    const LogFilter& f = viewer_.filter();
+    const LogFilter& f = filter_;
     std::strncpy(node_filter_buf_, f.node_filter.c_str(), sizeof(node_filter_buf_) - 1);
     std::strncpy(regex_filter_buf_, f.message_regex_str.c_str(), sizeof(regex_filter_buf_) - 1);
 
@@ -131,7 +132,7 @@ void LogViewerPanel::maybe_refresh()
         return;
     last_refresh_time_s_ = now;
 
-    cached_entries_ = viewer_.filtered_snapshot();
+    cached_entries_ = shown_entries();
     visible_count_  = cached_entries_.size();
 
     // Clamp to max_display_rows_ (show newest).
@@ -144,6 +145,96 @@ void LogViewerPanel::maybe_refresh()
     // Clamp selected row.
     if (selected_row_ >= static_cast<int>(cached_entries_.size()))
         selected_row_ = -1;
+}
+
+// ---------------------------------------------------------------------------
+// This panel's view: pause, clear, filter
+// ---------------------------------------------------------------------------
+
+int LogViewerPanel::pill_index(LogSeverity sev)
+{
+    const int idx = static_cast<int>(sev) / 10;   // Unset 0, Debug 10 … Fatal 50
+    return idx < 0 ? 0 : (idx > 5 ? 5 : idx);
+}
+
+void LogViewerPanel::set_paused(bool paused)
+{
+    if (paused == paused_)
+        return;
+    paused_ = paused;
+    if (paused)
+    {
+        // The count first: an entry that arrives in between is kept, not
+        // taken for one received before a clear.
+        frozen_total_ = viewer_.total_received();
+        frozen_       = viewer_.snapshot();
+    }
+    else
+    {
+        frozen_.clear();
+    }
+    last_refresh_time_s_ = 0.0;
+}
+
+void LogViewerPanel::clear_view()
+{
+    cleared_      = true;
+    clear_total_  = viewer_.total_received();
+    frozen_total_ = clear_total_;
+    frozen_.clear();
+    cached_entries_.clear();
+    visible_count_       = 0;
+    selected_row_        = -1;
+    last_refresh_time_s_ = 0.0;
+}
+
+void LogViewerPanel::set_filter(const LogFilter& f)
+{
+    filter_              = f;
+    filter_re_dirty_     = true;
+    last_refresh_time_s_ = 0.0;
+}
+
+std::vector<LogEntry> LogViewerPanel::shown_entries()
+{
+    std::vector<LogEntry> source;
+    uint64_t              total = 0;
+    if (paused_)
+    {
+        source = frozen_;
+        total  = frozen_total_;
+    }
+    else
+    {
+        total  = viewer_.total_received();
+        source = viewer_.snapshot();
+    }
+
+    // The newest (total - clear_total_) entries were received after the clear.
+    if (cleared_)
+    {
+        const uint64_t after = total > clear_total_ ? total - clear_total_ : 0;
+        if (source.size() > after)
+            source.erase(source.begin(),
+                         source.begin() + static_cast<ptrdiff_t>(source.size() - after));
+    }
+
+    if (filter_re_dirty_)
+    {
+        filter_re_valid_ = filter_.compile_regex(filter_re_);
+        filter_re_dirty_ = false;
+    }
+    const std::regex* re =
+        filter_re_valid_ && !filter_.message_regex_str.empty() ? &filter_re_ : nullptr;
+
+    std::vector<LogEntry> out;
+    out.reserve(source.size());
+    for (LogEntry& e : source)
+    {
+        if (severity_visible(e.severity) && filter_.passes_compiled(e, re))
+            out.push_back(std::move(e));
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,32 +289,25 @@ void LogViewerPanel::draw(bool* p_open)
 void LogViewerPanel::draw_toolbar()
 {
 #ifdef SPECTRA_USE_IMGUI
-    const bool paused = viewer_.is_paused();
-
-    // Pause / Resume
-    if (paused)
+    // Pause / Resume: this panel only; the log keeps recording.
+    if (paused_)
     {
         ImGui::PushStyleColor(ImGuiCol_Button,
                               spectra::ui::to_imvec4(spectra::ui::theme().warning, 0.35f));
         if (ImGui::Button("Resume"))
-            viewer_.resume();
+            set_paused(false);
         ImGui::PopStyleColor();
     }
     else
     {
         if (ImGui::Button("Pause"))
-            viewer_.pause();
+            set_paused(true);
     }
     ImGui::SameLine();
 
-    // Clear
+    // Clear: this panel only.
     if (ImGui::Button("Clear"))
-    {
-        viewer_.clear();
-        cached_entries_.clear();
-        visible_count_ = 0;
-        selected_row_  = -1;
-    }
+        clear_view();
     ImGui::SameLine();
 
     // Copy all visible rows
@@ -264,9 +348,11 @@ void LogViewerPanel::draw_toolbar()
     if (ImGui::Button(show_detail_ ? "Hide Detail" : "Show Detail"))
         show_detail_ = !show_detail_;
 
-    // Severity badge counts on the right side.
-    const auto counts = viewer_.severity_counts();
+    // Severity badge counts on the right side: what this panel shows.
     // indices: Debug=1, Info=2, Warn=3, Error=4, Fatal=5
+    std::array<uint32_t, 6> counts{};
+    for (const LogEntry& e : cached_entries_)
+        ++counts[static_cast<size_t>(pill_index(e.severity))];
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 280.0f + ImGui::GetCursorPosX());
 
     ImGui::PushStyleColor(ImGuiCol_Text,
@@ -325,9 +411,8 @@ void LogViewerPanel::draw_filter_bar()
     };
     for (int pi = 0; pi < 5; ++pi)
     {
-        const int   idx = static_cast<int>(kPills[pi].sev);
-        const bool  on  = (idx >= 0 && idx < 6) ? severity_pill_visible_[idx] : true;
-        const auto& th  = spectra::ui::theme();
+        const bool  on = severity_visible(kPills[pi].sev);
+        const auto& th = spectra::ui::theme();
         // On: tinted pill in the severity colour. Off: muted text, faint fill.
         const spectra::ui::Color col = on ? severity_colour(kPills[pi].sev) : th.text_tertiary;
         ImGui::PushStyleColor(ImGuiCol_Button, spectra::ui::to_imvec4(col, on ? 0.18f : 0.06f));
@@ -337,8 +422,7 @@ void LogViewerPanel::draw_filter_bar()
         const std::string btn_id = std::format("{}##pill", kPills[pi].label);
         if (ImGui::SmallButton(btn_id.c_str()))
         {
-            if (idx >= 0 && idx < 6)
-                severity_pill_visible_[idx] = !severity_pill_visible_[idx];
+            set_severity_visible(kPills[pi].sev, !on);
             filter_changed = true;
         }
         ImGui::PopStyleColor(3);
@@ -352,8 +436,8 @@ void LogViewerPanel::draw_filter_bar()
     ImGui::PushStyleColor(ImGuiCol_FrameBg, spectra::ui::to_imvec4(spectra::ui::theme().input_bg));
     if (ImGui::InputText("##node", node_filter_buf_, sizeof(node_filter_buf_)))
     {
-        viewer_.set_node_filter(node_filter_buf_);
-        filter_changed = true;
+        filter_.node_filter = node_filter_buf_;
+        filter_changed      = true;
     }
     ImGui::PopStyleColor();
     ImGui::SameLine();
@@ -361,7 +445,7 @@ void LogViewerPanel::draw_filter_bar()
     ImGui::SameLine();
 
     // Regex filter.
-    const bool has_regex_error = !viewer_.regex_error().empty();
+    const bool has_regex_error = !filter_.regex_error.empty();
     if (has_regex_error)
         ImGui::PushStyleColor(ImGuiCol_FrameBg,
                               spectra::ui::to_imvec4(spectra::ui::theme().error, 0.25f));
@@ -372,8 +456,9 @@ void LogViewerPanel::draw_filter_bar()
     ImGui::SetNextItemWidth(200.0f);
     if (ImGui::InputText("##regex", regex_filter_buf_, sizeof(regex_filter_buf_)))
     {
-        viewer_.set_message_regex(regex_filter_buf_);
-        filter_changed = true;
+        filter_.message_regex_str = regex_filter_buf_;
+        filter_re_dirty_          = true;
+        filter_changed            = true;
     }
     ImGui::PopStyleColor();
     ImGui::SameLine();
@@ -385,7 +470,7 @@ void LogViewerPanel::draw_filter_bar()
         ImGui::PushStyleColor(ImGuiCol_Text, spectra::ui::to_imvec4(spectra::ui::theme().error));
         ImGui::TextUnformatted("[bad regex]");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", viewer_.regex_error().c_str());
+            ImGui::SetTooltip("%s", filter_.regex_error.c_str());
         ImGui::PopStyleColor();
     }
 
@@ -396,10 +481,11 @@ void LogViewerPanel::draw_filter_bar()
         node_filter_buf_[0]  = '\0';
         regex_filter_buf_[0] = '\0';
         severity_combo_idx_  = 0;
-        viewer_.set_node_filter("");
-        viewer_.set_message_regex("");
-        viewer_.set_min_severity(LogSeverity::Unset);
-        filter_changed = true;
+        filter_.node_filter.clear();
+        filter_.message_regex_str.clear();
+        filter_.min_severity = LogSeverity::Unset;
+        filter_re_dirty_     = true;
+        filter_changed       = true;
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Clear all filters");
@@ -455,13 +541,6 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
     for (int i = 0; i < n; ++i)
     {
         const LogEntry& e = entries[i];
-
-        // Pill filter: skip entries whose severity is toggled off.
-        {
-            const int sev_idx = static_cast<int>(e.severity);
-            if (sev_idx >= 0 && sev_idx < 6 && !severity_pill_visible_[sev_idx])
-                continue;
-        }
 
         ImGui::TableNextRow();
 
@@ -603,17 +682,13 @@ void LogViewerPanel::draw_status_bar(const std::vector<LogEntry>& entries)
 
 void LogViewerPanel::set_severity_visible(LogSeverity sev, bool visible)
 {
-    const int idx = static_cast<int>(sev);
-    if (idx >= 0 && idx < 6)
-        severity_pill_visible_[idx] = visible;
+    severity_pill_visible_[pill_index(sev)] = visible;
+    last_refresh_time_s_                    = 0.0;
 }
 
 bool LogViewerPanel::severity_visible(LogSeverity sev) const
 {
-    const int idx = static_cast<int>(sev);
-    if (idx >= 0 && idx < 6)
-        return severity_pill_visible_[idx];
-    return true;
+    return severity_pill_visible_[pill_index(sev)];
 }
 
 }   // namespace spectra::adapters::ros2

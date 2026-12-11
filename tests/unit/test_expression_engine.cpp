@@ -1,7 +1,5 @@
-// Unit tests for ExpressionEngine (C5 — computed topic fields).
-//
-// No ROS2 runtime required — pure expression parser/evaluator logic.
-// Registered in tests/CMakeLists.txt under SPECTRA_USE_ROS2 with gtest_main.
+// Unit tests for ExpressionEngine (src/math): the $variable syntax of spectra-ros
+// computed topics, presets and the arithmetic every user of the engine shares.
 
 #include <gtest/gtest.h>
 
@@ -11,11 +9,11 @@
 #include <string>
 #include <vector>
 
-#include "expression_engine.hpp"
+#include "math/expression_engine.hpp"
 
-using spectra::adapters::ros2::CompileResult;
-using spectra::adapters::ros2::ExpressionEngine;
-using spectra::adapters::ros2::ExpressionPreset;
+using spectra::CompileResult;
+using spectra::ExpressionEngine;
+using spectra::ExpressionPreset;
 
 // ---------------------------------------------------------------------------
 // Helpers

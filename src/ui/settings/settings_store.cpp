@@ -195,6 +195,10 @@ std::string serialize(const SettingsData& d)
     os << "  \"recent_files\": [";
     for (size_t i = 0; i < d.recent_files.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.recent_files[i]) << '"';
+    os << "],\n";
+    os << "  \"disabled_native_plugins\": [";
+    for (size_t i = 0; i < d.disabled_native_plugins.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.disabled_native_plugins[i]) << '"';
     os << "]\n";
     os << "}\n";
     return os.str();
@@ -320,6 +324,17 @@ bool SettingsStore::load(const std::string& path)
                    == data_.recent_files.end()
             && data_.recent_files.size() < MAX_RECENT_FILES)
             data_.recent_files.push_back(f);
+    }
+
+    data_.disabled_native_plugins.clear();
+    for (const std::string& name : read_json_string_array(json, "disabled_native_plugins"))
+    {
+        if (!name.empty()
+            && std::find(data_.disabled_native_plugins.begin(),
+                         data_.disabled_native_plugins.end(),
+                         name)
+                   == data_.disabled_native_plugins.end())
+            data_.disabled_native_plugins.push_back(name);
     }
 
     loaded_path_ = path;

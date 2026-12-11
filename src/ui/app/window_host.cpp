@@ -1,0 +1,80 @@
+#include "ui/app/window_host.hpp"
+
+#include "ui/app/window_runtime.hpp"
+#include "ui/app/window_ui_context.hpp"
+#include "ui/imgui/imgui_integration.hpp"
+#include "ui/shell/spectra_app_shell.hpp"
+
+namespace spectra
+{
+
+namespace
+{
+class WindowHostImpl final : public WindowHost
+{
+   public:
+    WindowHostImpl(uint32_t id, WindowUIContext& ui, Backend& backend)
+        : id_(id), ui_(ui), backend_(backend)
+    {
+    }
+
+    uint32_t                            window_id() const override { return id_; }
+    ui::shell::PanelRegistry&           panels() override { return ui_.app_shell->panels(); }
+    ui::shell::MenuBar&                 menu_bar() override { return ui_.app_shell->menu_bar(); }
+    ui::shell::NavRail&                 nav_rail() override { return ui_.app_shell->nav_rail(); }
+    CommandRegistry&                    commands() override { return ui_.cmd_registry; }
+    ShortcutManager&                    shortcuts() override { return ui_.shortcut_mgr; }
+    ui::data_sidebar::DataSidebarModel& data_sidebar() override { return ui_.data_sidebar.model(); }
+    FigureManager&                      figures() override { return *ui_.fig_mgr; }
+    Backend&                            backend() override { return backend_; }
+
+    uint64_t add_scene_render_callback(SceneRenderFn fn) override
+    {
+        return ui_.imgui_ui->add_scene_render_callback(std::move(fn));
+    }
+    void remove_scene_render_callback(uint64_t id) override
+    {
+        ui_.imgui_ui->remove_scene_render_callback(id);
+    }
+    uint64_t add_background_tick(BackgroundTickFn fn) override
+    {
+        return ui_.add_background_tick(std::move(fn));
+    }
+    void remove_background_tick(uint64_t id) override { ui_.remove_background_tick(id); }
+
+    uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn) override
+    {
+        return ui_.imgui_ui->add_canvas_drop_target(std::move(payload_type), std::move(fn));
+    }
+    void remove_canvas_drop_target(uint64_t id) override
+    {
+        ui_.imgui_ui->remove_canvas_drop_target(id);
+    }
+    bool open_path(const std::string& path) override
+    {
+        return ui_.open_file_fn ? ui_.open_file_fn(path) : false;
+    }
+    std::vector<Figure*> shown_figures() override
+    {
+        return WindowRuntime::shown_figures(ui_, ui_.fig_mgr->active_figure());
+    }
+
+   private:
+    uint32_t         id_;
+    WindowUIContext& ui_;
+    Backend&         backend_;
+};
+}   // namespace
+
+std::unique_ptr<WindowHost> make_window_host(uint32_t         window_id,
+                                             WindowUIContext& ui,
+                                             Backend&         backend)
+{
+    if (!ui.app_shell || !ui.imgui_ui || !ui.fig_mgr)
+        return nullptr;
+    // Core menus and panels first, so a plugin's menus come after them.
+    ui.app_shell->ensure_initialized();
+    return std::make_unique<WindowHostImpl>(window_id, ui, backend);
+}
+
+}   // namespace spectra

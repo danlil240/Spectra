@@ -1,0 +1,191 @@
+{
+ "version": 1,
+ "name": "Flight Overview",
+ "description": "The default Auto Plot: attitude, rates, altitude, velocity, acceleration, battery, motors, airspeed.",
+ "groups": [
+  {
+   "title": "Attitude setpoint (deg)",
+   "ylabel": "deg",
+   "fields": [
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "roll_body",
+     "label": "roll sp",
+     "scale": 57.29577951308232
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "pitch_body",
+     "label": "pitch sp",
+     "scale": 57.29577951308232
+    },
+    {
+     "topic": "vehicle_attitude_setpoint",
+     "field": "yaw_body",
+     "label": "yaw sp",
+     "scale": 57.29577951308232
+    }
+   ]
+  },
+  {
+   "title": "Angular Velocity (rad/s)",
+   "ylabel": "rad/s",
+   "fields": [
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[0]",
+     "label": "roll rate"
+    },
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[1]",
+     "label": "pitch rate"
+    },
+    {
+     "topic": "vehicle_angular_velocity",
+     "field": "xyz[2]",
+     "label": "yaw rate"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "roll",
+     "label": "roll rate sp"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "pitch",
+     "label": "pitch rate sp"
+    },
+    {
+     "topic": "vehicle_rates_setpoint",
+     "field": "yaw",
+     "label": "yaw rate sp"
+    }
+   ]
+  },
+  {
+   "title": "Altitude (m)",
+   "ylabel": "m",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "z",
+     "label": "altitude (\u2212z)",
+     "scale": -1.0
+    },
+    {
+     "topic": "vehicle_local_position_setpoint",
+     "field": "z",
+     "label": "altitude sp (\u2212z)",
+     "scale": -1.0
+    }
+   ]
+  },
+  {
+   "title": "Velocity (m/s)",
+   "ylabel": "m/s",
+   "fields": [
+    {
+     "topic": "vehicle_local_position",
+     "field": "vx",
+     "label": "vx"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "vy",
+     "label": "vy"
+    },
+    {
+     "topic": "vehicle_local_position",
+     "field": "vz",
+     "label": "vz"
+    }
+   ]
+  },
+  {
+   "title": "Acceleration (m/s\u00b2)",
+   "ylabel": "m/s\u00b2",
+   "fields": [
+    {
+     "topic": "sensor_combined",
+     "field": "accelerometer_m_s2[0]",
+     "label": "ax"
+    },
+    {
+     "topic": "sensor_combined",
+     "field": "accelerometer_m_s2[1]",
+     "label": "ay"
+    },
+    {
+     "topic": "sensor_combined",
+     "field": "accelerometer_m_s2[2]",
+     "label": "az"
+    }
+   ]
+  },
+  {
+   "title": "Battery voltage (V)",
+   "ylabel": "V",
+   "fields": [
+    {
+     "topic": "battery_status",
+     "field": "voltage_v",
+     "label": "voltage (V)"
+    }
+   ]
+  },
+  {
+   "title": "Battery current (A)",
+   "ylabel": "A",
+   "fields": [
+    {
+     "topic": "battery_status",
+     "field": "current_a",
+     "label": "current (A)"
+    }
+   ]
+  },
+  {
+   "title": "Actuator Outputs",
+   "ylabel": "output",
+   "fields": [
+    {
+     "topic": "actuator_outputs",
+     "field": "output[0]",
+     "label": "motor 1"
+    },
+    {
+     "topic": "actuator_outputs",
+     "field": "output[1]",
+     "label": "motor 2"
+    },
+    {
+     "topic": "actuator_outputs",
+     "field": "output[2]",
+     "label": "motor 3"
+    },
+    {
+     "topic": "actuator_outputs",
+     "field": "output[3]",
+     "label": "motor 4"
+    }
+   ]
+  },
+  {
+   "title": "Airspeed (m/s)",
+   "ylabel": "m/s",
+   "fields": [
+    {
+     "topic": "airspeed",
+     "field": "indicated_airspeed_m_s",
+     "label": "IAS"
+    },
+    {
+     "topic": "airspeed",
+     "field": "true_airspeed_m_s",
+     "label": "TAS"
+    }
+   ]
+  }
+ ]
+}

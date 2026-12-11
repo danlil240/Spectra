@@ -42,6 +42,7 @@
 
 #include "callback_gate.hpp"
 #include "generic_subscription_compat.hpp"
+#include "ros_error.hpp"
 #include "subscription_qos.hpp"
 
 namespace spectra::adapters::ros2
@@ -274,6 +275,11 @@ class TopicSubscriptionHub
     // for replayed ones), before the consumers.  Pass null to remove it: no call is running
     // after that returns.  Not to be called from the observer.
     void set_arrival_observer(ArrivalObserver observer);
+
+    // Exceptions thrown by consumers, by the arrival observer or on the hub
+    // thread are logged and passed here (on the hub thread).  A consumer that
+    // throws keeps its subscription.
+    void set_error_handler(RosErrorFn fn);
 
     // Compare each subscription with the QoS its publishers offer now, and make it again if
     // it does not match (a publisher appeared later, or restarted with another QoS).  It

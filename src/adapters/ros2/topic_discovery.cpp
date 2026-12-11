@@ -159,7 +159,7 @@ void TopicDiscovery::start()
                 if (requested)
                 {
                     // Explicit refresh(): full pass now, ignoring any cooldown.
-                    do_refresh(/*full_enrich=*/true);
+                    errors_.guard("ROS discovery", [this] { do_refresh(/*full_enrich=*/true); });
                 }
                 // Full-query cooldown: skip ALL DDS graph queries when the
                 // topology recently changed, letting rmw_fastrtps finish
@@ -170,7 +170,7 @@ void TopicDiscovery::start()
                 }
                 else
                 {
-                    do_refresh(/*full_enrich=*/false);
+                    errors_.guard("ROS discovery", [this] { do_refresh(/*full_enrich=*/false); });
                 }
 
                 // Sleep for interval_, but wake early on stop or refresh().
@@ -202,6 +202,11 @@ void TopicDiscovery::stop()
 
     if (refresh_thread_.joinable())
         refresh_thread_.join();
+}
+
+void TopicDiscovery::set_error_handler(RosErrorFn fn)
+{
+    errors_.set(std::move(fn));
 }
 
 void TopicDiscovery::refresh()
@@ -359,6 +364,12 @@ void TopicDiscovery::do_refresh(bool full_enrich)
     bool expected = false;
     if (!refresh_in_progress_.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
         return;
+    // Cleared also when a graph query or a callback throws.
+    struct ClearInProgress
+    {
+        std::atomic<bool>& flag;
+        ~ClearInProgress() { flag.store(false, std::memory_order_release); }
+    } clear_in_progress{refresh_in_progress_};
 
     auto fresh_topics   = query_topics();
     auto fresh_services = query_services();
@@ -542,8 +553,6 @@ void TopicDiscovery::do_refresh(bool full_enrich)
         else
             enrich_batch();
     }
-
-    refresh_in_progress_.store(false, std::memory_order_release);
 }
 
 // ---------------------------------------------------------------------------

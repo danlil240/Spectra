@@ -259,7 +259,7 @@ void Inspector::draw_figure_properties(Figure& fig)
     widgets::section_spacing();
     widgets::begin_group("fig_suptitle");
     std::string suptitle = fig.suptitle();
-    if (widgets::text_field("Suptitle", suptitle))
+    if (widgets::text_field("Figure Title", suptitle))
         fig.suptitle(suptitle);
     widgets::end_group();
 
@@ -438,8 +438,25 @@ void Inspector::draw_figure_properties(Figure& fig)
             widgets::begin_group("quick");
             if (widgets::button_field("Reset to Defaults"))
             {
-                sty = FigureStyle{};
-                leg = LegendConfig{};
+                const FigureStyle  old_sty = sty;
+                const LegendConfig old_leg = leg;
+                sty                        = FigureStyle{};
+                leg                        = LegendConfig{};
+                if (undo_mgr_)
+                {
+                    Figure* fig_ptr = &fig;
+                    undo_mgr_->push(UndoAction{"Reset figure style to defaults",
+                                               [fig_ptr, old_sty, old_leg]()
+                                               {
+                                                   fig_ptr->style()  = old_sty;
+                                                   fig_ptr->legend() = old_leg;
+                                               },
+                                               [fig_ptr]()
+                                               {
+                                                   fig_ptr->style()  = FigureStyle{};
+                                                   fig_ptr->legend() = LegendConfig{};
+                                               }});
+                }
             }
             widgets::end_group();
             widgets::end_animated_section();
@@ -957,18 +974,23 @@ void Inspector::draw_series_browser(Figure& fig)
                 }
             }
 
-            // Draw name text
+            // Draw name text clipped strictly before the action button cluster
             {
                 ImVec4 text_col =
                     is_selected ? ImVec4(c.accent.r, c.accent.g, c.accent.b, 1.0f)
                     : unnamed
                         ? ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 0.7f)
                         : ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 1.0f);
-                ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),
-                                                    ImGui::GetFontSize(),
-                                                    ImVec2(x_name, cy - text_h * 0.5f),
-                                                    ImGui::ColorConvertFloat4ToU32(text_col),
-                                                    name);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->PushClipRect(ImVec2(x_name, row_min.y),
+                                 ImVec2(std::max(x_name, x_name + name_w), row_max.y),
+                                 true);
+                dl->AddText(ImGui::GetFont(),
+                            ImGui::GetFontSize(),
+                            ImVec2(x_name, cy - text_h * 0.5f),
+                            ImGui::ColorConvertFloat4ToU32(text_col),
+                            name);
+                dl->PopClipRect();
             }
 
             // Drag source: start dragging this series row
@@ -1049,26 +1071,51 @@ void Inspector::draw_series_browser(Figure& fig)
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Copy");
 
-                // Cut (scissors)
+                // Cut (scissors) — undoable
                 const std::string cut_id = std::format("##ct{}_{}", ax_idx, s_idx);
                 if (icon_btn(cut_id.c_str(),
                              icon_str(Icon::Scissors),
                              ImVec2(x_btns + btn_w + btn_gap, btn_y),
                              muted))
                 {
-                    clipboard_->cut(*s);
+                    Series* deleted = s.get();
+                    auto    snap    = SeriesClipboard::snapshot(*deleted);
+                    clipboard_->cut(*deleted);
                     if (defer_removal_)
-                        defer_removal_(ax_base, s.get());
+                        defer_removal_(ax_base, deleted);
                     else
                         ax_base->remove_series(static_cast<size_t>(s_idx));
+                    if (undo_mgr_)
+                    {
+                        auto cur = std::make_shared<Series*>(nullptr);
+                        undo_mgr_->push(
+                            UndoAction{"Cut series",
+                                       [ax_base, snap, cur]()
+                                       { *cur = SeriesClipboard::paste_to(*ax_base, snap); },
+                                       [ax_base, cur]()
+                                       {
+                                           if (!*cur)
+                                               return;
+                                           const auto& sv = ax_base->series();
+                                           for (size_t k = 0; k < sv.size(); ++k)
+                                           {
+                                               if (sv[k].get() == *cur)
+                                               {
+                                                   ax_base->remove_series(k);
+                                                   *cur = nullptr;
+                                                   break;
+                                               }
+                                           }
+                                       }});
+                    }
                     ctx_.clear();
                     ImGui::PopID();
                     break;
                 }
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Cut");
+                    ImGui::SetTooltip("Cut (Ctrl+Z undoes)");
 
-                // Delete
+                // Delete — undoable
                 const std::string del_id = std::format("##dl{}_{}", ax_idx, s_idx);
                 if (icon_btn(del_id.c_str(),
                              icon_str(Icon::Trash),
@@ -1076,17 +1123,41 @@ void Inspector::draw_series_browser(Figure& fig)
                              red))
                 {
                     Series* deleted = s.get();
+                    auto    snap    = SeriesClipboard::snapshot(*deleted);
                     if (defer_removal_)
                         defer_removal_(ax_base, deleted);
                     else
                         ax_base->remove_series(static_cast<size_t>(s_idx));
+                    if (undo_mgr_)
+                    {
+                        auto cur = std::make_shared<Series*>(nullptr);
+                        undo_mgr_->push(
+                            UndoAction{"Delete series",
+                                       [ax_base, snap, cur]()
+                                       { *cur = SeriesClipboard::paste_to(*ax_base, snap); },
+                                       [ax_base, cur]()
+                                       {
+                                           if (!*cur)
+                                               return;
+                                           const auto& sv = ax_base->series();
+                                           for (size_t k = 0; k < sv.size(); ++k)
+                                           {
+                                               if (sv[k].get() == *cur)
+                                               {
+                                                   ax_base->remove_series(k);
+                                                   *cur = nullptr;
+                                                   break;
+                                               }
+                                           }
+                                       }});
+                    }
                     if (ctx_.series == deleted)
                         ctx_.clear();
                     ImGui::PopID();
                     break;
                 }
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Delete");
+                    ImGui::SetTooltip("Delete (Ctrl+Z undoes)");
             }
 
             // Advance cursor to next row
@@ -1098,15 +1169,32 @@ void Inspector::draw_series_browser(Figure& fig)
         }
     };
 
-    // Iterate all axes (2D + 3D) via the unified all_axes list.
-    // If the figure has no all_axes entries, fall back to the 2D-only list.
-    int ax_idx = 0;
+    // Iterate all axes (2D + 3D + twinx() secondary Y axes) with subplot headers when > 1 axes.
+    int        ax_idx         = 0;
+    const bool multi_axes     = (fig.all_axes().size() > 1) || (fig.axes().size() > 1);
+    auto       draw_with_twin = [&](AxesBase* ax_base, int idx)
+    {
+        if (!ax_base)
+            return;
+        if (multi_axes && !ax_base->series().empty())
+        {
+            const std::string hdr = std::format("Axes {}", idx + 1);
+            widgets::separator_label(hdr.c_str(), font_heading_);
+        }
+        draw_axes_series(ax_base, idx);
+        if (auto* ax2d = dynamic_cast<Axes*>(ax_base);
+            ax2d && ax2d->twin() && !ax2d->twin()->series().empty())
+        {
+            const std::string thdr = std::format("Axes {} [Right Y]", idx + 1);
+            widgets::separator_label(thdr.c_str(), font_heading_);
+            draw_axes_series(ax2d->twin(), idx + 100);
+        }
+    };
     if (!fig.all_axes().empty())
     {
         for (auto& ax_base : fig.all_axes_mut())
         {
-            if (ax_base)
-                draw_axes_series(ax_base.get(), ax_idx);
+            draw_with_twin(ax_base.get(), ax_idx);
             ax_idx++;
         }
     }
@@ -1114,8 +1202,7 @@ void Inspector::draw_series_browser(Figure& fig)
     {
         for (auto& ax : fig.axes_mut())
         {
-            if (ax)
-                draw_axes_series(ax.get(), ax_idx);
+            draw_with_twin(ax.get(), ax_idx);
             ax_idx++;
         }
     }
@@ -1188,11 +1275,9 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
                 if (figure_vm_)
-                    figure_vm_->get_or_create_axes_vm(&ax).set_visual_xlim(
-                        static_cast<double>(xmin_f),
-                        static_cast<double>(xmax_f));
+                    figure_vm_->get_or_create_axes_vm(&ax).set_visual_xlim(xmin_d, xmax_d);
                 else
-                    ax.xlim(static_cast<double>(xmin_f), static_cast<double>(xmax_f));
+                    ax.xlim(xmin_d, xmax_d);
                 if (!xlim_edit_active_)
                     ++limits_edit_serial_;
                 xlim_edit_active_ = true;
@@ -1205,6 +1290,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             if (!xrange_active)
                 xlim_edit_active_ = false;
             draw_scale_field(ax, true);
+            {
+                bool dt = ax.xaxis_datetime();
+                if (widgets::checkbox_field("Datetime Ticks", dt))
+                    ax.xaxis_datetime(dt);
+            }
             std::string xlabel = ax.get_xlabel();
             if (widgets::text_field("Label", xlabel))
             {
@@ -1232,11 +1322,9 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                 const AxisLimits old_x = ax.x_limits();
                 const AxisLimits old_y = ax.y_limits();
                 if (figure_vm_)
-                    figure_vm_->get_or_create_axes_vm(&ax).set_visual_ylim(
-                        static_cast<double>(ymin_f),
-                        static_cast<double>(ymax_f));
+                    figure_vm_->get_or_create_axes_vm(&ax).set_visual_ylim(ymin_d, ymax_d);
                 else
-                    ax.ylim(static_cast<double>(ymin_f), static_cast<double>(ymax_f));
+                    ax.ylim(ymin_d, ymax_d);
                 if (!ylim_edit_active_)
                     ++limits_edit_serial_;
                 ylim_edit_active_ = true;
@@ -1249,6 +1337,11 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             if (!yrange_active)
                 ylim_edit_active_ = false;
             draw_scale_field(ax, false);
+            {
+                bool dt = ax.yaxis_datetime();
+                if (widgets::checkbox_field("Datetime Ticks", dt))
+                    ax.yaxis_datetime(dt);
+            }
             std::string ylabel = ax.get_ylabel();
             if (widgets::text_field("Label", ylabel))
             {
@@ -1556,11 +1649,11 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             continue;
         widgets::begin_group(row.group);
         const AxisLimits lim  = (ax.*row.limits)();
-        auto             lo_f = static_cast<float>(lim.min);
-        auto             hi_f = static_cast<float>(lim.max);
-        if (widgets::drag_field2("Range", lo_f, hi_f, 0.01f, "%.3f") && lo_f < hi_f)
+        double           lo_d = lim.min;
+        double           hi_d = lim.max;
+        if (widgets::drag_field2("Range", lo_d, hi_d, 0.0f, "%.8g") && lo_d < hi_d)
         {
-            (ax.*row.set_limits)(static_cast<double>(lo_f), static_cast<double>(hi_f));
+            (ax.*row.set_limits)(lo_d, hi_d);
         }
         std::string label = (ax.*row.label)();
         if (widgets::text_field("Label", label))
@@ -1944,16 +2037,42 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         ImGuiCol_Text,
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
 
-    // Determine type name
+    // Determine concrete series type name and capabilities
+    auto* const line2d    = dynamic_cast<LineSeries*>(&s);
+    auto* const scatter2d = dynamic_cast<ScatterSeries*>(&s);
+    auto* const bar_s     = dynamic_cast<BarSeries*>(&s);
+    auto* const hist_s    = dynamic_cast<HistogramSeries*>(&s);
+    auto* const box_s     = dynamic_cast<BoxPlotSeries*>(&s);
+    auto* const violin_s  = dynamic_cast<ViolinSeries*>(&s);
+    auto* const band_s    = dynamic_cast<BandSeries*>(&s);
+    auto* const stem_s    = dynamic_cast<StemSeries*>(&s);
+    auto* const image_s   = dynamic_cast<ImageSeries*>(&s);
+    auto* const contour_s = dynamic_cast<ContourSeries*>(&s);
     auto* const line3d    = dynamic_cast<LineSeries3D*>(&s);
     auto* const scatter3d = dynamic_cast<ScatterSeries3D*>(&s);
     auto* const surface   = dynamic_cast<SurfaceSeries*>(&s);
     auto* const mesh      = dynamic_cast<MeshSeries*>(&s);
     const char* type_name = "Series";
-    if (dynamic_cast<LineSeries*>(&s))
+    if (line2d)
         type_name = "Line Series";
-    else if (dynamic_cast<ScatterSeries*>(&s))
+    else if (scatter2d)
         type_name = "Scatter Series";
+    else if (bar_s)
+        type_name = "Bar Series";
+    else if (hist_s)
+        type_name = "Histogram";
+    else if (box_s)
+        type_name = "Box Plot";
+    else if (violin_s)
+        type_name = "Violin Plot";
+    else if (band_s)
+        type_name = "Band / Fill";
+    else if (stem_s)
+        type_name = "Stem Plot";
+    else if (image_s)
+        type_name = "Image / Heatmap";
+    else if (contour_s)
+        type_name = "Contour";
     else if (line3d)
         type_name = "3D Line";
     else if (scatter3d)
@@ -1962,9 +2081,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         type_name = "Surface";
     else if (mesh)
         type_name = "Mesh";
-    // 3D series draw no dashes; surfaces, meshes and 3D lines no markers.
-    const bool is_3d       = line3d || scatter3d || surface || mesh;
-    const bool has_markers = !(line3d || surface || mesh);
+    const bool has_line_style = (line2d || band_s || stem_s || contour_s);
+    const bool has_markers    = (line2d || scatter2d || stem_s || scatter3d);
 
     const char*       name  = s.label().empty() ? "Unnamed" : s.label().c_str();
     const std::string title = std::format("{}: {}", type_name, name);
@@ -2019,8 +2137,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                     s.visible(vis);
             }
 
-            // Line style dropdown (2D series)
-            if (!is_3d)
+            // Line style dropdown (only for series that actually draw lines)
+            if (has_line_style)
             {
                 static const char* line_style_names[] =
                     {"None", "Solid", "Dashed", "Dotted", "Dash-Dot", "Dash-Dot-Dot"};
@@ -2029,6 +2147,26 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 {
                     s.line_style(static_cast<spectra::LineStyle>(ls_idx));
                 }
+            }
+            if (bar_s)
+            {
+                float bw = bar_s->bar_width();
+                if (widgets::slider_field("Bar Width", bw, 0.05f, 1.0f, "%.2f"))
+                    bar_s->bar_width(bw);
+            }
+            else if (hist_s)
+            {
+                widgets::info_row("Bins", std::format("{}", hist_s->bin_counts().size()).c_str());
+            }
+            else if (image_s)
+            {
+                widgets::info_row("Grid",
+                                  std::format("{} x {}", image_s->rows(), image_s->cols()).c_str());
+            }
+            else if (contour_s)
+            {
+                widgets::info_row("Levels",
+                                  std::format("{}", contour_s->level_values().size()).c_str());
             }
 
             // Marker style dropdown (series that draw markers)
@@ -2248,6 +2386,50 @@ static void get_series_data(const Series&           s,
         x_data = scatter->x_data();
         y_data = scatter->y_data();
         count  = scatter->point_count();
+    }
+    else if (const auto* bar = dynamic_cast<const BarSeries*>(&s))
+    {
+        x_data = bar->bar_positions();
+        y_data = bar->bar_heights();
+        count  = std::min(x_data.size(), y_data.size());
+    }
+    else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+    {
+        y_data = hist->bin_counts();
+        count  = y_data.size();
+    }
+    else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
+    {
+        x_data = stem->x_data();
+        y_data = stem->y_data();
+        count  = std::min(x_data.size(), y_data.size());
+    }
+    else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
+    {
+        x_data = line3d->x_data();
+        y_data = line3d->y_data();
+        count  = line3d->point_count();
+    }
+    else if (const auto* scatter3d = dynamic_cast<const ScatterSeries3D*>(&s))
+    {
+        x_data = scatter3d->x_data();
+        y_data = scatter3d->y_data();
+        count  = scatter3d->point_count();
+    }
+    else if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
+    {
+        y_data = surface->z_values();
+        count  = y_data.size();
+    }
+    else if (const auto* img = dynamic_cast<const ImageSeries*>(&s))
+    {
+        y_data = img->data();
+        count  = y_data.size();
+    }
+    else if (const auto* cont = dynamic_cast<const ContourSeries*>(&s))
+    {
+        y_data = cont->z_data();
+        count  = y_data.size();
     }
 }
 

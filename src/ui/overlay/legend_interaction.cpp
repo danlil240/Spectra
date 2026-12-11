@@ -38,7 +38,7 @@ constexpr float EYE_WIDTH        = 16.0f;
 constexpr float MAX_LABEL_BUDGET = 300.0f;   // legend box label width before ellipsizing
 constexpr float MAX_POPUP_LABEL  = 420.0f;   // full legend popup label width
 constexpr int   MAX_POPUP_ROWS   = 18;       // visible rows before the popup list scrolls
-constexpr float HIDDEN_OPACITY   = 0.15f;    // dimming of a hidden series' row
+constexpr float HIDDEN_OPACITY   = 0.50f;    // readable dimming of a hidden series' row
 
 // spectra::Color or ui::Color (theme tokens).
 template <typename C>
@@ -370,15 +370,34 @@ std::vector<const Series*> LegendInteraction::dimmed_series(const Figure& figure
         if (!axes)
             return false;
         const Series* owner = nullptr;
-        for (const auto& s : axes->series())
-            if (s.get() == hot)
-                owner = s.get();
+        auto          scan  = [&](const AxesBase* a)
+        {
+            if (!a)
+                return;
+            for (const auto& s : a->series())
+                if (s.get() == hot)
+                    owner = s.get();
+        };
+        scan(axes);
+        const Axes* twin = nullptr;
+        if (const auto* ax2d = dynamic_cast<const Axes*>(axes))
+            twin = ax2d->twin();
+        scan(twin);
         if (!owner)
             return false;
-        if (owner->visible())
-            for (const auto& s : axes->series())
+        auto add_dimmed = [&](const AxesBase* a)
+        {
+            if (!a)
+                return;
+            for (const auto& s : a->series())
                 if (s && s.get() != owner && s->visible())
                     dimmed.push_back(s.get());
+        };
+        if (owner->visible())
+        {
+            add_dimmed(axes);
+            add_dimmed(twin);
+        }
         return true;
     };
     for (const auto& ax : figure.all_axes())
@@ -704,35 +723,39 @@ bool LegendInteraction::draw(AxesBase&           axes,
             wdl->PopClipRect();
         }
 
-        // Handle legend dragging
+        // Handle legend dragging (anywhere on the legend card after a 4px drag threshold)
         if (draggable_)
         {
-            // ImVec2 win_pos = ImGui::GetWindowPos();  // Currently unused
-            if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)
-                && !ImGui::IsAnyItemHovered())
+            if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
             {
-                dragging_        = true;
-                drag_axes_index_ = axes_index;
-                drag_start_mx_   = ImGui::GetIO().MousePos.x;
-                drag_start_my_   = ImGui::GetIO().MousePos.y;
-                drag_start_ox_   = offset.dx;
-                drag_start_oy_   = offset.dy;
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    drag_axes_index_ = axes_index;
+                    drag_start_mx_   = ImGui::GetIO().MousePos.x;
+                    drag_start_my_   = ImGui::GetIO().MousePos.y;
+                    drag_start_ox_   = offset.dx;
+                    drag_start_oy_   = offset.dy;
+                }
+                if (!ImGui::IsAnyItemHovered() || dragging_)
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             }
 
-            if (dragging_ && drag_axes_index_ == axes_index)
+            if (drag_axes_index_ == axes_index && ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
-                if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                const float dmx = ImGui::GetIO().MousePos.x - drag_start_mx_;
+                const float dmy = ImGui::GetIO().MousePos.y - drag_start_my_;
+                if (!dragging_ && (dmx * dmx + dmy * dmy) >= 16.0f)
+                    dragging_ = true;
+                if (dragging_)
                 {
-                    float dmx = ImGui::GetIO().MousePos.x - drag_start_mx_;
-                    float dmy = ImGui::GetIO().MousePos.y - drag_start_my_;
                     offset.dx = drag_start_ox_ + dmx;
                     offset.dy = drag_start_oy_ + dmy;
                     consumed  = true;
                 }
-                else
-                {
-                    dragging_ = false;
-                }
+            }
+            else if (dragging_ && drag_axes_index_ == axes_index)
+            {
+                dragging_ = false;
             }
         }
 

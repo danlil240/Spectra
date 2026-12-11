@@ -817,6 +817,58 @@ bool range_field(const char* label, double& v0, double& v1, bool* active)
     return false;
 }
 
+bool drag_field2(const char* label, double& v0, double& v1, float speed, const char* fmt)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+
+    field_label(label);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+
+    ImGuiID wid = ImGui::GetID("##drag2d");
+    float   ht  = widget_hover_t(wid);
+    float   hr  = c.bg_tertiary.r + 0.03f * ht;
+    float   hg  = c.bg_tertiary.g + 0.03f * ht;
+    float   hb  = c.bg_tertiary.b + 0.03f * ht;
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushItemWidth(-1);
+
+    float eff_speed = speed;
+    if (eff_speed <= 0.0f)
+    {
+        const double span = std::abs(v1 - v0);
+        eff_speed         = (span > 0.0 && std::isfinite(span))
+                                ? static_cast<float>(std::max(span * 0.005, 1e-9))
+                                : 0.01f;
+    }
+
+    double v[2]    = {v0, v1};
+    bool   changed = ImGui::DragScalarN("##drag2d",
+                                      ImGuiDataType_Double,
+                                      v,
+                                      2,
+                                      eff_speed,
+                                      nullptr,
+                                      nullptr,
+                                      fmt);
+    if (changed)
+    {
+        v0 = v[0];
+        v1 = v[1];
+    }
+
+    update_widget_hover(wid, ImGui::IsItemHovered());
+    draw_focus_ring_if_needed();
+
+    ImGui::PopItemWidth();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    return changed;
+}
+
 // ─── Checkbox Field ─────────────────────────────────────────────────────────
 
 bool checkbox_field(const char* label, bool& value)

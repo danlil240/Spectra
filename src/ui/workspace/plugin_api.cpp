@@ -1088,9 +1088,16 @@ bool PluginManager::load_plugin(const std::string& path)
     SpectraPluginContext ctx = make_context(SPECTRA_PLUGIN_API_VERSION_MINOR);
     SpectraPluginInfo    info{};
     auto                 t0     = std::chrono::steady_clock::now();
-    int                  result = init_fn(&ctx, &info);
-    auto                 t1     = std::chrono::steady_clock::now();
-    size_t               init_us =
+    int                  result = -1;
+    PluginDiagnostics    init_diag{};
+    const auto           guard_res = plugin_guard_invoke(
+        "spectra_plugin_init",
+        [&]() { result = init_fn(&ctx, &info); },
+        &init_diag);
+    if (guard_res != PluginCallResult::Success)
+        result = -1;
+    auto   t1 = std::chrono::steady_clock::now();
+    size_t init_us =
         static_cast<size_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
 
     // Track which custom series types this plugin registered during init.

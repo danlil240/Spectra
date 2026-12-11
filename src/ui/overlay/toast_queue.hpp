@@ -36,6 +36,7 @@ struct Toast
     // Non-empty: a later toast with the same key replaces this one in place
     // ("UI scale 110%" then "UI scale 125%" is one toast, not a stack).
     std::string replace_key;
+    bool        paused = false;   // true while hovered so toast doesn't vanish mid-read
     // Optional action button ("Show", "Undo"); runs then dismisses the toast.
     std::string           action_label;
     std::function<void()> action;
@@ -77,6 +78,8 @@ class ToastQueue
 
     // Ages every toast by @p dt seconds and drops expired ones.
     void update(float dt);
+    // Pause/resume auto-dismiss countdown while user hovers toast @p id.
+    void set_paused(uint64_t id, bool paused);
     // Removes toast @p id (click on it).  False if it is gone.
     bool dismiss(uint64_t id);
     // Runs toast @p id's action, then dismisses it.

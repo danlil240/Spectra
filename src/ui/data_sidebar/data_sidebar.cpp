@@ -183,7 +183,10 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 ImGui::SetKeyboardFocusHere();
                 focus_search_ = false;
             }
-            ImGui::SetNextItemWidth(-FLT_MIN);
+            const bool  has_query = search_buf_[0] != '\0';
+            const float clear_w =
+                has_query ? (ImGui::GetFrameHeight() + ui::tokens::SPACE_1) : 0.0f;
+            ImGui::SetNextItemWidth(has_query ? -clear_w : -FLT_MIN);
             if (ImGui::InputTextWithHint("##data_search",
                                          "Search sources and fields",
                                          search_buf_,
@@ -194,6 +197,18 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
                 scroll_to_sel_ = true;
             }
             search_active = ImGui::IsItemActive();
+            if (has_query)
+            {
+                ImGui::SameLine(0.0f, ui::tokens::SPACE_1);
+                if (ImGui::Button("x##clear_data_search", ImVec2(ImGui::GetFrameHeight(), 0.0f)))
+                {
+                    search_buf_[0] = '\0';
+                    model_.set_query("");
+                    scroll_to_sel_ = true;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Clear search");
+            }
         }
 
         // ── Summary + status ──
@@ -334,8 +349,13 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                 r.label.c_str(),
                 nullptr,
                 wrap_w);
-            if (hovered && !open.empty())
-                ImGui::SetTooltip("Click to %s", open.c_str());
+            if (hovered && !r.label.empty())
+            {
+                if (open.empty())
+                    ImGui::SetTooltip("%s", r.label.c_str());
+                else
+                    ImGui::SetTooltip("%s\nClick to %s", r.label.c_str(), open.c_str());
+            }
             if (clicked && !open.empty())
             {
                 pending_     = Pending::OpenProvider;

@@ -3,6 +3,7 @@
 #ifdef SPECTRA_ROS2_BAG
 
     #include <filesystem>
+    #include <mutex>
     #include <stdexcept>
     #include <unordered_map>
 
@@ -19,11 +20,39 @@ namespace spectra::adapters::ros2
 // BagReader — construction / destruction
 // ---------------------------------------------------------------------------
 
-BagReader::BagReader() : reader_(std::make_unique<rosbag2_cpp::Reader>()) {}
+namespace
+{
+// rosbag2 loads its storage plugin (sqlite3, mcap) through class_loader when a
+// reader opens and unloads it when the reader goes away.  The UI, the series
+// loader and the player's scan thread each open bags, and two of those at
+// once failed with "Unable to load plugin 'sqlite3'".  Every create, open and
+// destroy of a rosbag2 reader takes this lock.
+std::mutex& rosbag2_plugin_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+
+std::unique_ptr<rosbag2_cpp::Reader> make_rosbag2_reader()
+{
+    std::lock_guard lock(rosbag2_plugin_mutex());
+    return std::make_unique<rosbag2_cpp::Reader>();
+}
+
+void reset_rosbag2_reader(std::unique_ptr<rosbag2_cpp::Reader>& reader)
+{
+    std::lock_guard lock(rosbag2_plugin_mutex());
+    reader = std::make_unique<rosbag2_cpp::Reader>();
+}
+}   // namespace
+
+BagReader::BagReader() : reader_(make_rosbag2_reader()) {}
 
 BagReader::~BagReader()
 {
     close();
+    std::lock_guard lock(rosbag2_plugin_mutex());
+    reader_.reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -52,18 +81,19 @@ bool BagReader::open(const std::string& bag_path)
 
     try
     {
+        std::lock_guard lock(rosbag2_plugin_mutex());
         reader_->open(opts);
     }
     catch (const std::exception& ex)
     {
         last_error_ = std::string("BagReader::open failed: ") + ex.what();
-        reader_     = std::make_unique<rosbag2_cpp::Reader>();   // reset to clean state
+        reset_rosbag2_reader(reader_);   // reset to clean state
         return false;
     }
     catch (...)
     {
         last_error_ = "BagReader::open failed: unknown exception";
-        reader_     = std::make_unique<rosbag2_cpp::Reader>();
+        reset_rosbag2_reader(reader_);
         return false;
     }
 
@@ -86,7 +116,7 @@ void BagReader::close()
         try
         {
             // rosbag2_cpp::Reader destructor handles actual close; re-create to reset.
-            reader_ = std::make_unique<rosbag2_cpp::Reader>();
+            reset_rosbag2_reader(reader_);
         }
         catch (...)
         {

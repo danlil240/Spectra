@@ -10,6 +10,7 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/layout/layout_manager.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
@@ -456,6 +457,23 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     const DataField&  f    = src->fields[r.field];
                     const std::string full = f.group.empty() ? f.name : f.group + "/" + f.name;
                     ImGui::SetClipboardText(full.c_str());
+                }
+                // CSV: choose the column the file's other columns are plotted
+                // against (the Column Picker's X choice is kept here too).
+                if (src && csv_ && prov == csv_)
+                {
+                    const int  col  = static_cast<int>(src->fields[r.field].key);
+                    const bool is_x = csv_->file_x_column(src->key) == col;
+                    if (!is_x && ImGui::MenuItem("Use as X", nullptr, false, !disabled))
+                    {
+                        csv_->set_x_column(src->key, col);
+                        last_refresh_time_ = -1.0;
+                    }
+                    if (is_x && ImGui::MenuItem("Plot Against Row Number"))
+                    {
+                        csv_->set_x_column(src->key, -1);
+                        last_refresh_time_ = -1.0;
+                    }
                 }
             }
             if (r.kind == RowKind::Source && src)

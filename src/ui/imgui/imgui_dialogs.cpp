@@ -11,6 +11,8 @@
     #include "ui/theme/theme_imgui.hpp"
 
     #include "../../../third_party/tinyfiledialogs.h"
+    #include "../data_sidebar/builtin_providers.hpp"
+    #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -500,6 +502,12 @@ bool ImGuiIntegration::plot_csv_selection()
             request.drop_x         = it->second.first;
             request.drop_y         = it->second.second;
             csv_drop_points_.erase(it);
+        }
+        // The Data sidebar plots more columns of this file against the same X.
+        if (data_sidebar_ && data_sidebar_->csv_provider())
+        {
+            auto* csv = data_sidebar_->csv_provider();
+            csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
         csv_plot_cb_(request);
     }

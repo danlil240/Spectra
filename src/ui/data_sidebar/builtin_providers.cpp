@@ -282,9 +282,40 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
     f.id   = next_id_++;
     f.path = path;
     f.name = std::filesystem::path(path).filename().string();
-    f.data = std::move(data);
+    f.x_col = x_column(*data);
+    f.data  = std::move(data);
     files_.push_back(std::move(f));
     return files_.back().id;
+}
+
+uint64_t CsvProvider::file_id(const std::string& path) const
+{
+    for (const auto& f : files_)
+        if (f.path == path)
+            return f.id;
+    return 0;
+}
+
+int CsvProvider::file_x_column(uint64_t file) const
+{
+    for (const auto& f : files_)
+        if (f.id == file)
+            return f.x_col;
+    return -1;
+}
+
+bool CsvProvider::set_x_column(uint64_t file, int column)
+{
+    const auto it =
+        std::find_if(files_.begin(), files_.end(), [&](const File& f) { return f.id == file; });
+    if (it == files_.end())
+        return false;
+    if (column < 0)
+        column = -1;
+    else if (!it->data->plottable(static_cast<size_t>(column)))
+        return false;
+    it->x_col = column;
+    return true;
 }
 
 uint64_t CsvProvider::add_file(const std::string& path, CsvData data)
@@ -306,7 +337,7 @@ void CsvProvider::list_sources(std::vector<DataSource>& out)
         src.name     = file.name;
         src.key      = file.id;
         src.detail   = count_text(d.num_rows, "row", "rows");
-        const int xc = x_column(d);
+        const int xc = file.x_col;
         for (size_t c = 0; c < d.num_cols; ++c)
         {
             DataField f;
@@ -341,7 +372,7 @@ PlotResult CsvProvider::plot_field(uint64_t source_key, uint64_t field_key, cons
     // Same helper as the Column Picker: offsets, datetime axis, labels.
     std::string error;
     LineSeries* line =
-        plot_csv_column(*t.axes, d, it->name, x_column(d), static_cast<size_t>(field_key), &error);
+        plot_csv_column(*t.axes, d, it->name, it->x_col, static_cast<size_t>(field_key), &error);
     if (!line)
         return {false, error};
     return {true,

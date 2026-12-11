@@ -276,15 +276,35 @@ static void trim_to_capacity(SpectraSeries* s)
 // entry point runs its body through one of these guards and reports failure
 // through its documented return value instead.
 
+static thread_local std::string g_last_error;
+
+static void set_last_error(std::string msg) noexcept
+{
+    try
+    {
+        g_last_error = std::move(msg);
+    }
+    catch (...)
+    {
+    }
+}
+
 template <typename R, typename F>
 static R c_guard(R fail, F&& body) noexcept
 {
+    g_last_error.clear();
     try
     {
         return body();
     }
+    catch (const std::exception& e)
+    {
+        set_last_error(e.what() ? e.what() : "std::exception");
+        return fail;
+    }
     catch (...)
     {
+        set_last_error("unknown C++ exception");
         return fail;
     }
 }
@@ -292,12 +312,18 @@ static R c_guard(R fail, F&& body) noexcept
 template <typename F>
 static void c_guard_void(F&& body) noexcept
 {
+    g_last_error.clear();
     try
     {
         body();
     }
+    catch (const std::exception& e)
+    {
+        set_last_error(e.what() ? e.what() : "std::exception");
+    }
     catch (...)
     {
+        set_last_error("unknown C++ exception");
     }
 }
 
@@ -500,12 +526,14 @@ extern "C"
     {
         auto body = [&]() -> SpectraSeries*
         {
-            if (!ax || !ax->axes_2d || !x || !y || count == 0)
+            if (!ax || !ax->axes_2d || (count > 0 && (!x || !y)))
                 return nullptr;
 
-            std::span<const float> xs(x, count);
-            std::span<const float> ys(y, count);
-            auto&                  series = ax->axes_2d->line(xs, ys);
+            std::span<const float> xs =
+                count > 0 ? std::span<const float>(x, count) : std::span<const float>{};
+            std::span<const float> ys =
+                count > 0 ? std::span<const float>(y, count) : std::span<const float>{};
+            auto& series = ax->axes_2d->line(xs, ys);
             if (label && label[0] != '\0')
                 series.label(label);
 
@@ -522,12 +550,14 @@ extern "C"
     {
         auto body = [&]() -> SpectraSeries*
         {
-            if (!ax || !ax->axes_2d || !x || !y || count == 0)
+            if (!ax || !ax->axes_2d || (count > 0 && (!x || !y)))
                 return nullptr;
 
-            std::span<const float> xs(x, count);
-            std::span<const float> ys(y, count);
-            auto&                  series = ax->axes_2d->scatter(xs, ys);
+            std::span<const float> xs =
+                count > 0 ? std::span<const float>(x, count) : std::span<const float>{};
+            std::span<const float> ys =
+                count > 0 ? std::span<const float>(y, count) : std::span<const float>{};
+            auto& series = ax->axes_2d->scatter(xs, ys);
             if (label && label[0] != '\0')
                 series.label(label);
 
@@ -542,12 +572,14 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!s || !s->ptr || !x || count == 0)
+            if (!s || !s->ptr || (count > 0 && !x))
                 return;
+            std::span<const float> xs =
+                count > 0 ? std::span<const float>(x, count) : std::span<const float>{};
             if (auto* line = dynamic_cast<spectra::LineSeries*>(s->ptr))
-                line->set_x({x, count});
+                line->set_x(xs);
             else if (auto* sc = dynamic_cast<spectra::ScatterSeries*>(s->ptr))
-                sc->set_x({x, count});
+                sc->set_x(xs);
         };
         c_guard_void(body);
     }
@@ -556,12 +588,14 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!s || !s->ptr || !y || count == 0)
+            if (!s || !s->ptr || (count > 0 && !y))
                 return;
+            std::span<const float> ys =
+                count > 0 ? std::span<const float>(y, count) : std::span<const float>{};
             if (auto* line = dynamic_cast<spectra::LineSeries*>(s->ptr))
-                line->set_y({y, count});
+                line->set_y(ys);
             else if (auto* sc = dynamic_cast<spectra::ScatterSeries*>(s->ptr))
-                sc->set_y({y, count});
+                sc->set_y(ys);
         };
         c_guard_void(body);
     }
@@ -570,17 +604,21 @@ extern "C"
     {
         auto body = [&]()
         {
-            if (!s || !s->ptr || !x || !y || count == 0)
+            if (!s || !s->ptr || (count > 0 && (!x || !y)))
                 return;
+            std::span<const float> xs =
+                count > 0 ? std::span<const float>(x, count) : std::span<const float>{};
+            std::span<const float> ys =
+                count > 0 ? std::span<const float>(y, count) : std::span<const float>{};
             if (auto* line = dynamic_cast<spectra::LineSeries*>(s->ptr))
             {
-                line->set_x({x, count});
-                line->set_y({y, count});
+                line->set_x(xs);
+                line->set_y(ys);
             }
             else if (auto* sc = dynamic_cast<spectra::ScatterSeries*>(s->ptr))
             {
-                sc->set_x({x, count});
-                sc->set_y({y, count});
+                sc->set_x(xs);
+                sc->set_y(ys);
             }
         };
         c_guard_void(body);
@@ -1044,6 +1082,26 @@ extern "C"
                 s->surface.inject_key(key, action, mods);
         };
         c_guard_void(body);
+    }
+
+    void spectra_embed_char(SpectraEmbed* s, unsigned int codepoint)
+    {
+        auto body = [&]()
+        {
+            if (s)
+                s->surface.inject_char(codepoint);
+        };
+        c_guard_void(body);
+    }
+
+    const char* spectra_last_error(void)
+    {
+        return g_last_error.c_str();
+    }
+
+    void spectra_clear_last_error(void)
+    {
+        g_last_error.clear();
     }
 
     void spectra_embed_update(SpectraEmbed* s, float dt)
@@ -1541,6 +1599,38 @@ extern "C"
         c_guard_void(body);
     }
 
+    int spectra_axes_get_xlim(const SpectraAxes* ax, double* out_min, double* out_max)
+    {
+        auto body = [&]() -> int
+        {
+            if (!ax || !ax->axes_2d)
+                return 0;
+            const auto lim = ax->axes_2d->x_limits();
+            if (out_min)
+                *out_min = lim.min;
+            if (out_max)
+                *out_max = lim.max;
+            return 1;
+        };
+        return c_guard<int>(0, body);
+    }
+
+    int spectra_axes_get_ylim(const SpectraAxes* ax, double* out_min, double* out_max)
+    {
+        auto body = [&]() -> int
+        {
+            if (!ax || !ax->axes_2d)
+                return 0;
+            const auto lim = ax->axes_2d->y_limits();
+            if (out_min)
+                *out_min = lim.min;
+            if (out_max)
+                *out_max = lim.max;
+            return 1;
+        };
+        return c_guard<int>(0, body);
+    }
+
     void spectra_axes_set_grid(SpectraAxes* ax, int enabled)
     {
         auto body = [&]()
@@ -1758,8 +1848,7 @@ extern "C"
         {
             if (!fig || !fig->ptr || !title)
                 return;
-            // Figure doesn't have a public set_title; set the first axes title instead.
-            // This is a convenience for single-subplot figures.
+            fig->ptr->suptitle(title);
             if (!fig->ptr->axes().empty() && fig->ptr->axes()[0])
                 fig->ptr->axes()[0]->title(title);
         };

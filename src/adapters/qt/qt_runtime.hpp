@@ -112,6 +112,14 @@ class QtRuntime
     void set_input_handler(QWindow* window, InputHandler* input);
     void set_input_handler(InputHandler* input);
 
+    // Per-window event forwarding into ImGui (prevents global cursor bleed across
+    // multiple QWindow canvases and delivers wheel, key, and text input).
+    void forward_mouse_move(QWindow* window, const QPointF& window_pos);
+    void forward_mouse_button(QWindow* window, int button, bool down, const QPointF& window_pos);
+    void forward_wheel(QWindow* window, float dx, float dy);
+    void forward_key(QWindow* window, int glfw_key, bool down, int mods = 0);
+    void forward_char(QWindow* window, unsigned int codepoint);
+
     // Map a position in `window` coordinates (device-independent pixels, as in
     // QMouseEvent::position() / QWheelEvent::position()) to the figure layout
     // coordinates InputHandler works in.  Do not multiply by devicePixelRatio:
@@ -164,6 +172,14 @@ class QtRuntime
         // window moved to a screen with another scale.
         double       device_pixel_ratio = 0.0;
         SurfaceScale surface_scale{};
+        bool         resize_timer_scheduled = false;
+
+        // Per-window forwarded input state for ImGui.
+        bool    has_forwarded_mouse = false;
+        QPointF mouse_pos{};
+        bool    mouse_down[5] = {};
+        float   wheel_x       = 0.0f;
+        float   wheel_y       = 0.0f;
     };
 
     WindowState*       find_window_state(QWindow* window);

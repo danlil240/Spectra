@@ -579,6 +579,91 @@ void ImGuiIntegration::new_frame_headless(const HeadlessFrameInput& input)
     update_layout(input.display_w, input.display_h, io.DeltaTime);
 }
 
+void ImGuiIntegration::add_headless_key_event(int key, bool down, int mods)
+{
+    if (!initialized_ || !imgui_context_)
+        return;
+
+    ImGui::SetCurrentContext(imgui_context_);
+    ImGuiIO& io = ImGui::GetIO();
+
+    // Sync modifier flags (GLFW_MOD_SHIFT=1, CTRL=2, ALT=4, SUPER=8).
+    io.AddKeyEvent(ImGuiMod_Shift, (mods & 1) != 0);
+    io.AddKeyEvent(ImGuiMod_Ctrl, (mods & 2) != 0);
+    io.AddKeyEvent(ImGuiMod_Alt, (mods & 4) != 0);
+    io.AddKeyEvent(ImGuiMod_Super, (mods & 8) != 0);
+
+    ImGuiKey ik = ImGuiKey_None;
+    if (key >= 'A' && key <= 'Z')
+        ik = static_cast<ImGuiKey>(ImGuiKey_A + (key - 'A'));
+    else if (key >= '0' && key <= '9')
+        ik = static_cast<ImGuiKey>(ImGuiKey_0 + (key - '0'));
+    else
+    {
+        switch (key)
+        {
+            case 256:
+                ik = ImGuiKey_Escape;
+                break;
+            case 257:
+                ik = ImGuiKey_Enter;
+                break;
+            case 258:
+                ik = ImGuiKey_Tab;
+                break;
+            case 259:
+                ik = ImGuiKey_Backspace;
+                break;
+            case 260:
+                ik = ImGuiKey_Insert;
+                break;
+            case 261:
+                ik = ImGuiKey_Delete;
+                break;
+            case 262:
+                ik = ImGuiKey_RightArrow;
+                break;
+            case 263:
+                ik = ImGuiKey_LeftArrow;
+                break;
+            case 264:
+                ik = ImGuiKey_DownArrow;
+                break;
+            case 265:
+                ik = ImGuiKey_UpArrow;
+                break;
+            case 266:
+                ik = ImGuiKey_PageUp;
+                break;
+            case 267:
+                ik = ImGuiKey_PageDown;
+                break;
+            case 268:
+                ik = ImGuiKey_Home;
+                break;
+            case 269:
+                ik = ImGuiKey_End;
+                break;
+            case 32:
+                ik = ImGuiKey_Space;
+                break;
+            default:
+                break;
+        }
+    }
+    if (ik != ImGuiKey_None)
+        io.AddKeyEvent(ik, down);
+}
+
+void ImGuiIntegration::add_headless_char(unsigned int codepoint)
+{
+    if (!initialized_ || !imgui_context_ || codepoint == 0)
+        return;
+
+    ImGui::SetCurrentContext(imgui_context_);
+    ImGui::GetIO().AddInputCharacter(codepoint);
+}
+
 namespace
 {
 

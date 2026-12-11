@@ -186,11 +186,27 @@ std::string locate_spectra_window()
 //     find us, and the user sees the welcome screen.
 bool maybe_attach_to_running_daemon()
 {
+    if (const char* sock_env = std::getenv("SPECTRA_SOCKET"); sock_env && *sock_env)
+    {
+        // Explicit SPECTRA_SOCKET on an empty `spectra` launch: attach as a window
+        // agent directly instead of letting App::run() exit immediately with 0 figures.
+        auto window_bin = locate_spectra_window();
+        SPECTRA_LOG_INFO("app", "Attaching to explicit SPECTRA_SOCKET={}", sock_env);
+        ::execlp(window_bin.c_str(),
+                 window_bin.c_str(),
+                 "--socket",
+                 sock_env,
+                 static_cast<const char*>(nullptr));
+        SPECTRA_LOG_WARN("app",
+                         "Failed to exec {} for SPECTRA_SOCKET={} — continuing in-process",
+                         window_bin,
+                         sock_env);
+        return false;
+    }
+
     const char* off = std::getenv("SPECTRA_NO_DAEMON_DISCOVERY");
     if (off && off[0] != '\0' && off[0] != '0')
         return false;
-    if (const char* sock_env = std::getenv("SPECTRA_SOCKET"); sock_env && *sock_env)
-        return false;   // user explicitly configured a socket; let App::run() handle it
 
     std::string sock = discover_live_daemon_socket();
     if (sock.empty())
@@ -297,12 +313,18 @@ int main(int argc, char* argv[])
     {
         std::error_code ec;
         if (!std::filesystem::exists(f, ec))
-            std::cerr << "spectra: warning: file not found: " << f << "\n";
-        else if (!spectra::accept_launch_path(f, native_types))
-            std::cerr << "spectra: warning: unsupported file type: " << f
+        {
+            std::cerr << "spectra: file not found: " << f << "\n";
+            return 1;
+        }
+        if (!spectra::accept_launch_path(f, native_types))
+        {
+            std::cerr << "spectra: unsupported file type: " << f
                       << " (CSV, TSV, ULog, MCAP, .spectra layout"
                       << (native_types.any_loadable ? " or a type a plugin opens" : "")
                       << " expected)\n";
+            return 1;
+        }
         open_files.push_back(f);
     }
 

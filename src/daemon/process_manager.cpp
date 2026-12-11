@@ -47,17 +47,17 @@ pid_t ProcessManager::spawn_agent()
     char** env = environ;
     #endif
 
-    int ret = posix_spawn(&pid,
-                          agent_path_.c_str(),
-                          &actions,
-                          nullptr,
-                          const_cast<char* const*>(argv),
-                          env);
+    int ret = posix_spawnp(&pid,
+                           agent_path_.c_str(),
+                           &actions,
+                           nullptr,
+                           const_cast<char* const*>(argv),
+                           env);
     posix_spawn_file_actions_destroy(&actions);
 
     if (ret != 0)
     {
-        SPECTRA_LOG_ERROR("daemon", "posix_spawn failed: {}", ret);
+        SPECTRA_LOG_ERROR("daemon", "posix_spawnp({}) failed: {}", agent_path_, ret);
         return -1;
     }
 

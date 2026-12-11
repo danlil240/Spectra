@@ -245,20 +245,52 @@ size_t parse_json_value_end(const std::string& text, size_t pos)
     return end;
 }
 
+std::string json_unquote(const std::string& raw);
+
+// Depth-1 JSON object member extractor: scans only top-level keys of the JSON
+// object `json` (respecting string escapes and nested `{}`/`[]`) so keys inside
+// nested objects such as `"arguments":{"name":"..."}` never shadow top-level
+// keys like `"name"` regardless of key ordering.
 std::string json_extract_raw(const std::string& json, const std::string& key)
 {
-    const std::string quoted_key = "\"" + key + "\"";
-    size_t            pos        = json.find(quoted_key);
-    if (pos == std::string::npos)
+    size_t pos = skip_ws(json, 0);
+    if (pos >= json.size() || json[pos] != '{')
         return "";
-    pos = json.find(':', pos + quoted_key.size());
-    if (pos == std::string::npos)
-        return "";
-    pos              = skip_ws(json, pos + 1);
-    const size_t end = parse_json_value_end(json, pos);
-    if (end <= pos)
-        return "";
-    return json.substr(pos, end - pos);
+    ++pos;   // consume '{'
+
+    while (pos < json.size())
+    {
+        pos = skip_ws(json, pos);
+        if (pos >= json.size() || json[pos] == '}')
+            return "";
+        if (json[pos] == ',')
+        {
+            ++pos;
+            continue;
+        }
+        if (json[pos] != '"')
+            return "";
+
+        const size_t key_end = parse_json_value_end(json, pos);
+        if (key_end <= pos + 1 || key_end > json.size())
+            return "";
+        const std::string member_key = json_unquote(json.substr(pos, key_end - pos));
+
+        pos = skip_ws(json, key_end);
+        if (pos >= json.size() || json[pos] != ':')
+            return "";
+        pos = skip_ws(json, pos + 1);
+
+        const size_t val_end = parse_json_value_end(json, pos);
+        if (val_end < pos)
+            return "";
+
+        if (member_key == key)
+            return json.substr(pos, val_end - pos);
+
+        pos = val_end;
+    }
+    return "";
 }
 
 std::string json_unquote(const std::string& raw)
@@ -775,6 +807,69 @@ void McpServer::handle_client(int client_fd)
     char        chunk[4096];
     size_t      content_length = 0;
     size_t      header_end     = std::string::npos;
+    bool        is_chunked     = false;
+
+    auto try_decode_chunked = [](const std::string& raw, std::string& out, bool& bad_syntax) -> bool
+    {
+        out.clear();
+        bad_syntax = false;
+        size_t pos = 0;
+        while (true)
+        {
+            const size_t crlf = raw.find("\r\n", pos);
+            if (crlf == std::string::npos)
+                return false;
+            std::string size_str = raw.substr(pos, crlf - pos);
+            if (const size_t semi = size_str.find(';'); semi != std::string::npos)
+                size_str = size_str.substr(0, semi);
+            size_str = trim(size_str);
+            if (size_str.empty())
+            {
+                bad_syntax = true;
+                return false;
+            }
+            size_t chunk_len = 0;
+            try
+            {
+                size_t parsed = 0;
+                chunk_len     = std::stoull(size_str, &parsed, 16);
+                if (parsed != size_str.size())
+                {
+                    bad_syntax = true;
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                bad_syntax = true;
+                return false;
+            }
+            pos = crlf + 2;
+            if (chunk_len == 0)
+            {
+                // Need trailing CRLF (or trailers ending in CRLFCRLF).
+                if (raw.size() < pos + 2)
+                    return false;
+                if (raw.compare(pos, 2, "\r\n") == 0)
+                    return true;
+                return raw.find("\r\n\r\n", pos) != std::string::npos;
+            }
+            if (out.size() + chunk_len > kMaxBodyBytes)
+            {
+                bad_syntax = true;
+                return false;
+            }
+            if (raw.size() < pos + chunk_len + 2)
+                return false;
+            out.append(raw, pos, chunk_len);
+            if (raw.compare(pos + chunk_len, 2, "\r\n") != 0)
+            {
+                bad_syntax = true;
+                return false;
+            }
+            pos += chunk_len + 2;
+        }
+    };
 
     while (running_.load(std::memory_order_relaxed))
     {
@@ -798,25 +893,73 @@ void McpServer::handle_client(int client_fd)
                 continue;
             }
 
-            const std::string headers               = request.substr(0, header_end + 4);
-            const auto        parsed_content_length = parse_content_length(headers);
-            if (!parsed_content_length.has_value())
+            const std::string headers    = request.substr(0, header_end + 4);
+            const size_t      first_crlf = headers.find("\r\n");
+            std::string       method;
+            if (first_crlf != std::string::npos)
             {
-                response =
-                    make_http_response(400,
-                                       jsonrpc_error("null", -32700, "Missing Content-Length"));
-                break;
+                std::istringstream iss(headers.substr(0, first_crlf));
+                iss >> method;
             }
-            content_length = *parsed_content_length;
-            if (content_length > kMaxBodyBytes)
+
+            const auto te = find_header(headers, "Transfer-Encoding");
+            if (te && to_lower(*te).find("chunked") != std::string::npos)
+            {
+                is_chunked = true;
+            }
+            else
+            {
+                const auto parsed_content_length = parse_content_length(headers);
+                if (parsed_content_length.has_value())
+                {
+                    content_length = *parsed_content_length;
+                }
+                else if (method == "GET" || method == "HEAD" || method == "OPTIONS")
+                {
+                    // Body-less HTTP methods do not require Content-Length.
+                    content_length = 0;
+                }
+                else
+                {
+                    response =
+                        make_http_response(400,
+                                           jsonrpc_error("null", -32700, "Missing Content-Length"));
+                    break;
+                }
+                if (content_length > kMaxBodyBytes)
+                {
+                    response =
+                        make_http_response(413, jsonrpc_error("null", -32600, "Request too large"));
+                    break;
+                }
+            }
+        }
+
+        if (is_chunked)
+        {
+            if (request.size() > header_end + 4 + kMaxBodyBytes + 65536)
             {
                 response =
                     make_http_response(413, jsonrpc_error("null", -32600, "Request too large"));
                 break;
             }
+            std::string decoded_body;
+            bool        bad_chunk = false;
+            if (try_decode_chunked(request.substr(header_end + 4), decoded_body, bad_chunk))
+            {
+                const std::string headers = request.substr(0, header_end + 4);
+                response                  = handle_http_request(headers, decoded_body);
+                break;
+            }
+            if (bad_chunk)
+            {
+                response = make_http_response(
+                    400,
+                    jsonrpc_error("null", -32700, "Invalid chunked transfer encoding"));
+                break;
+            }
         }
-
-        if (request.size() >= header_end + 4 + content_length)
+        else if (request.size() >= header_end + 4 + content_length)
         {
             const std::string headers = request.substr(0, header_end + 4);
             const std::string body    = request.substr(header_end + 4, content_length);

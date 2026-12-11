@@ -505,17 +505,46 @@ int main(int argc, char* argv[])
     // Parse --socket <path> and --cascade-index <n> arguments
     std::string socket_path;
     int         cascade_index = 0;
-    for (int i = 1; i < argc - 1; ++i)
+    for (int i = 1; i < argc; ++i)
     {
-        if (std::string(argv[i]) == "--socket")
-            socket_path = argv[i + 1];
-        else if (std::string(argv[i]) == "--cascade-index")
-            cascade_index = std::max(0, std::atoi(argv[i + 1]));
+        const std::string arg = argv[i];
+        if (arg == "--socket")
+        {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0')
+            {
+                std::cerr << "[spectra-window] --socket requires a path argument\n";
+                return 2;
+            }
+            socket_path = argv[++i];
+        }
+        else if (arg == "--cascade-index")
+        {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0')
+            {
+                std::cerr << "[spectra-window] --cascade-index requires an integer argument\n";
+                return 2;
+            }
+            try
+            {
+                cascade_index = std::max(0, std::stoi(argv[++i]));
+            }
+            catch (...)
+            {
+                std::cerr << "[spectra-window] invalid --cascade-index value: " << argv[i] << "\n";
+                return 2;
+            }
+        }
+        else
+        {
+            std::cerr << "[spectra-window] Unknown option: " << arg
+                      << " (see spectra-window --help)\n";
+            return 2;
+        }
     }
     if (socket_path.empty())
     {
         SPECTRA_LOG_ERROR("window", "--socket <path> required");
-        return 1;
+        return 2;
     }
 
     std::signal(SIGINT, signal_handler);

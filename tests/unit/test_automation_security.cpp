@@ -532,4 +532,83 @@ TEST(McpServerLive, StopWaitsForConnectedClients)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     std::filesystem::remove_all(tmp);
 }
+
+TEST(McpServerLive, GetHealthAndChunkedAndSortedKeysWork)
+{
+    const auto tmp = make_temp_dir("mcp_dx15_16");
+    ScopedEnv  xdg("XDG_RUNTIME_DIR", tmp.c_str());
+    ScopedEnv  tok("SPECTRA_MCP_TOKEN", "dx-test-token");
+
+    AutomationServer automation;
+    McpServer        mcp;
+    ASSERT_TRUE(mcp.start(automation, "127.0.0.1", 0));
+
+    auto send_raw = [&](const std::string& raw) -> std::string
+    {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0)
+            return {};
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port   = htons(mcp.port());
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0)
+        {
+            ::close(fd);
+            return {};
+        }
+        if (::write(fd, raw.data(), raw.size()) < 0)
+        {
+            ::close(fd);
+            return {};
+        }
+        std::string resp;
+        char        buf[1024];
+        for (;;)
+        {
+            ssize_t n = ::read(fd, buf, sizeof(buf));
+            if (n <= 0)
+                break;
+            resp.append(buf, static_cast<size_t>(n));
+        }
+        ::close(fd);
+        return resp;
+    };
+
+    const std::string host = "Host: 127.0.0.1:" + std::to_string(mcp.port()) + "\r\n";
+
+    // DX-15: GET health check without Content-Length succeeds with 200 OK.
+    const std::string get_req =
+        "GET /mcp HTTP/1.1\r\n" + host + "Authorization: Bearer dx-test-token\r\n\r\n";
+    const std::string get_resp = send_raw(get_req);
+    EXPECT_EQ(status_of(get_resp), 200) << get_resp;
+    EXPECT_NE(get_resp.find("\"status\":\"ok\""), std::string::npos);
+
+    // DX-15: Chunked POST works cleanly.
+    const std::string  body = kBody;
+    std::ostringstream chunked;
+    chunked << "POST /mcp HTTP/1.1\r\n"
+            << host << "Content-Type: application/json\r\n"
+            << "Authorization: Bearer dx-test-token\r\n"
+            << "Transfer-Encoding: chunked\r\n\r\n"
+            << std::hex << body.size() << "\r\n"
+            << body << "\r\n0\r\n\r\n";
+    const std::string chunked_resp = send_raw(chunked.str());
+    EXPECT_EQ(status_of(chunked_resp), 200) << chunked_resp;
+    EXPECT_NE(chunked_resp.find("\"tools\""), std::string::npos);
+
+    // DX-16: Sorted-key JSON where nested arguments.name appears before top-level name.
+    const std::string sorted_body =
+        R"({"id":7,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"name":"not_a_tool"},"name":"list_commands"}})";
+    const std::string sorted_req =
+        "POST /mcp HTTP/1.1\r\n" + host
+        + "Content-Type: application/json\r\nAuthorization: Bearer dx-test-token\r\n"
+        + "Content-Length: " + std::to_string(sorted_body.size()) + "\r\n\r\n" + sorted_body;
+    const std::string sorted_resp = send_raw(sorted_req);
+    EXPECT_EQ(status_of(sorted_resp), 200) << sorted_resp;
+    EXPECT_EQ(sorted_resp.find("Unknown tool"), std::string::npos) << sorted_resp;
+
+    mcp.stop();
+    std::filesystem::remove_all(tmp);
+}
 #endif

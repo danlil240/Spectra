@@ -156,9 +156,12 @@ impl Transport {
         )
     }
 
-    /// Whether the peer still looks connected (send/receive errors detect drops).
+    /// Whether the peer still looks connected (socket error/peer check on Windows).
     #[cfg(windows)]
     pub fn is_alive(&mut self) -> bool {
-        true
+        if matches!(self.stream.take_error(), Ok(Some(_)) | Err(_)) {
+            return false;
+        }
+        self.stream.peer_addr().is_ok()
     }
 }

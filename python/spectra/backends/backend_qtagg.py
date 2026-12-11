@@ -288,12 +288,12 @@ class FigureCanvasSpectra(QWidget):
         # Animation timer — this is the ONLY place that triggers rendering.
         # Input events mark _dirty but do NOT render directly (prevents stutter).
         self._fps = max(1, fps)
+        self._animating = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._on_tick)
         self._last_tick = time.monotonic()
-        # Always start the timer for responsive input — even without animation.
-        # At idle (no dirty flag), the tick is a no-op.
-        self._timer.start(max(1, int(1000 / self._fps)))
+        # Start at an idle poll rate; only renders when _dirty or _animating is True.
+        self._timer.start(max(1, int(1000 / 30)))
 
     # ── Public API ────────────────────────────────────────────────────────
 
@@ -367,18 +367,19 @@ class FigureCanvasSpectra(QWidget):
         """Start the animation timer at a specific FPS."""
         if fps is not None:
             self._fps = max(1, fps)
+        self._animating = True
         interval = max(1, int(1000 / self._fps))
         self._last_tick = time.monotonic()
         self._timer.start(interval)
 
     def stop_animation(self) -> None:
-        """Stop the animation timer (input still renders via idle timer)."""
-        # Restart at a lower idle rate so input events still get painted
-        self._timer.start(max(1, int(1000 / 30)))  # 30 FPS idle
+        """Stop continuous animation rendering (input still renders on demand)."""
+        self._animating = False
+        self._timer.start(max(1, int(1000 / 30)))  # 30 FPS idle check
 
     @property
     def is_animating(self) -> bool:
-        return self._timer.isActive()
+        return self._animating and self._timer.isActive()
 
     def _update_dpr(self) -> None:
         """Detect and apply device pixel ratio for HiDPI rendering."""
@@ -409,19 +410,44 @@ class FigureCanvasSpectra(QWidget):
         else:
             self.setCursor(QCursor(Qt.ArrowCursor))
 
+    def _record_view_state(self) -> None:
+        if self._axes_cache is None:
+            return
+        xmin, xmax = self._axes_cache.get_xlim()
+        ymin, ymax = self._axes_cache.get_ylim()
+        state = (xmin, xmax, ymin, ymax)
+        if self._view_index >= 0 and self._view_history[self._view_index] == state:
+            return
+        del self._view_history[self._view_index + 1 :]
+        self._view_history.append(state)
+        self._view_index = len(self._view_history) - 1
+
     def home(self) -> None:
         """Reset view to auto-fit (sends 'A' key to surface)."""
+        self._record_view_state()
         self._surface.key(KEY_A, ACTION_PRESS, 0)
         self._surface.key(KEY_A, ACTION_RELEASE, 0)
         self.draw()
 
     def nav_back(self) -> None:
-        """Go to the previous view in history (placeholder — requires axes limit API)."""
-        pass
+        """Go to the previous view in history."""
+        if self._axes_cache is None or self._view_index <= 0:
+            return
+        self._view_index -= 1
+        xmin, xmax, ymin, ymax = self._view_history[self._view_index]
+        self._axes_cache.set_xlim(xmin, xmax)
+        self._axes_cache.set_ylim(ymin, ymax)
+        self.draw()
 
     def nav_forward(self) -> None:
-        """Go to the next view in history (placeholder — requires axes limit API)."""
-        pass
+        """Go to the next view in history."""
+        if self._axes_cache is None or self._view_index + 1 >= len(self._view_history):
+            return
+        self._view_index += 1
+        xmin, xmax, ymin, ymax = self._view_history[self._view_index]
+        self._axes_cache.set_xlim(xmin, xmax)
+        self._axes_cache.set_ylim(ymin, ymax)
+        self.draw()
 
     # ── Internal rendering ────────────────────────────────────────────────
 
@@ -446,17 +472,14 @@ class FigureCanvasSpectra(QWidget):
 
     @Slot()
     def _on_tick(self) -> None:
-        """Timer callback — advance animations and render if dirty."""
+        """Timer callback — advance animations and render only when dirty or animating."""
+        if not self._dirty and not self._animating:
+            return
         now = time.monotonic()
         dt = now - self._last_tick
         self._last_tick = now
-        # Always advance animations (pan inertia, zoom easing, etc.)
         self._surface.update(float(dt))
-        # During active animation (high FPS timer), always render so that
-        # frame_rendered callbacks can drive data updates.  At idle rate
-        # (≤30 FPS), only render when dirty to save GPU cycles.
-        if self._dirty or self._fps > 30:
-            self._render_frame()
+        self._render_frame()
 
     # ── Qt event handlers ─────────────────────────────────────────────────
 
@@ -516,6 +539,7 @@ class FigureCanvasSpectra(QWidget):
             btn, ACTION_RELEASE, mods,
             pos.x() * self._dpr, pos.y() * self._dpr,
         )
+        self._record_view_state()
         self._dirty = True
 
     def wheelEvent(self, event: QWheelEvent) -> None:
@@ -524,13 +548,21 @@ class FigureCanvasSpectra(QWidget):
         dy = delta.y() / 120.0
         dx = delta.x() / 120.0
         self._surface.scroll(dx, dy, pos.x() * self._dpr, pos.y() * self._dpr)
+        self._record_view_state()
         self._dirty = True
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = _qt_key(event.key())
         mods = _qt_mods(event.modifiers())
+        handled = False
         if key:
             self._surface.key(key, ACTION_PRESS, mods)
+            handled = True
+        text = event.text()
+        if text and len(text) == 1 and ord(text) >= 32:
+            self._surface.char(ord(text))
+            handled = True
+        if handled:
             self._dirty = True
         else:
             super().keyPressEvent(event)

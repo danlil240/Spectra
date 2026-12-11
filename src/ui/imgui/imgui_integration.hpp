@@ -175,6 +175,8 @@ class ImGuiIntegration
         float dpi_scale     = 1.0f;
     };
     void new_frame_headless(const HeadlessFrameInput& input);
+    void add_headless_key_event(int key, bool down, int mods = 0);
+    void add_headless_char(unsigned int codepoint);
 
     void build_ui(Figure& figure, FigureViewModel* vm = nullptr);
     void build_empty_ui();   // Render menu bar only (no figure)

@@ -365,13 +365,25 @@ def ensure_backend(
         if sock_dir:
             os.makedirs(sock_dir, mode=0o700, exist_ok=True)
 
-        # Remove stale socket file
-        if os.path.exists(socket_path):
+        # Remove stale socket file — NEVER unlink a regular file, symlink, or directory.
+        if os.path.lexists(socket_path):
+            import stat as _stat
+
             try:
-                log.debug("launcher removing stale socket: %s", socket_path)
-                os.unlink(socket_path)
+                st = os.lstat(socket_path)
             except OSError:
-                pass
+                st = None
+            if st is not None:
+                if not _IS_WINDOWS and not _stat.S_ISSOCK(st.st_mode):
+                    raise RuntimeError(
+                        f"Refusing to overwrite non-socket path {socket_path!r}; "
+                        "check SPECTRA_SOCKET."
+                    )
+                try:
+                    log.debug("launcher removing stale socket: %s", socket_path)
+                    os.unlink(socket_path)
+                except OSError:
+                    pass
 
     # Launch backend. Its stderr goes to a file (never an unread PIPE: a
     # long-lived daemon would block once the pipe buffer fills) so that a

@@ -290,6 +290,10 @@ def _load_lib() -> ctypes.CDLL:
     ]
     _lib.spectra_embed_key.restype = None
 
+    if hasattr(_lib, "spectra_embed_char"):
+        _lib.spectra_embed_char.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        _lib.spectra_embed_char.restype = None
+
     _lib.spectra_embed_update.argtypes = [ctypes.c_void_p, ctypes.c_float]
     _lib.spectra_embed_update.restype = None
 
@@ -405,6 +409,21 @@ def _load_lib() -> ctypes.CDLL:
         ctypes.c_float,
     ]
     _lib.spectra_axes_set_ylim.restype = None
+
+    if hasattr(_lib, "spectra_axes_get_xlim"):
+        _lib.spectra_axes_get_xlim.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        _lib.spectra_axes_get_xlim.restype = ctypes.c_int
+    if hasattr(_lib, "spectra_axes_get_ylim"):
+        _lib.spectra_axes_get_ylim.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        _lib.spectra_axes_get_ylim.restype = ctypes.c_int
 
     _lib.spectra_axes_set_grid.argtypes = [ctypes.c_void_p, ctypes.c_int]
     _lib.spectra_axes_set_grid.restype = None
@@ -1176,6 +1195,24 @@ class EmbedAxes:
         """Set Y-axis limits."""
         self._lib.spectra_axes_set_ylim(self._handle, min_val, max_val)
 
+    def get_xlim(self) -> tuple[float, float]:
+        """Get current X-axis limits (xmin, xmax)."""
+        if not hasattr(self._lib, "spectra_axes_get_xlim"):
+            return (0.0, 1.0)
+        lo = ctypes.c_double(0.0)
+        hi = ctypes.c_double(1.0)
+        self._lib.spectra_axes_get_xlim(self._handle, ctypes.byref(lo), ctypes.byref(hi))
+        return (lo.value, hi.value)
+
+    def get_ylim(self) -> tuple[float, float]:
+        """Get current Y-axis limits (ymin, ymax)."""
+        if not hasattr(self._lib, "spectra_axes_get_ylim"):
+            return (0.0, 1.0)
+        lo = ctypes.c_double(0.0)
+        hi = ctypes.c_double(1.0)
+        self._lib.spectra_axes_get_ylim(self._handle, ctypes.byref(lo), ctypes.byref(hi))
+        return (lo.value, hi.value)
+
     def set_grid(self, enabled: bool = True) -> None:
         """Enable or disable grid lines."""
         self._lib.spectra_axes_set_grid(self._handle, 1 if enabled else 0)
@@ -1634,6 +1671,10 @@ class EmbedSurface:
 
     def key(self, key: int, action: int, mods: int) -> None:
         self._lib.spectra_embed_key(self._handle, key, action, mods)
+
+    def char(self, codepoint: int) -> None:
+        if hasattr(self._lib, "spectra_embed_char"):
+            self._lib.spectra_embed_char(self._handle, codepoint)
 
     def update(self, dt: float) -> None:
         """Advance internal animations by dt seconds."""

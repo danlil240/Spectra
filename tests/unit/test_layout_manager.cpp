@@ -594,3 +594,41 @@ TEST(LayoutManager, NarrowWindowAnimationStaysOnScreen)
     EXPECT_FALSE(lm.is_animating());
     EXPECT_FLOAT_EQ(lm.inspector_open_amount(), 1.0f);
 }
+
+// UI scale (Settings -> Appearance): the chrome that holds text grows with it;
+// the saved inspector width stays unscaled.
+TEST(LayoutManagerUiScale, ChromeFollowsTheScale)
+{
+    LayoutManager lm;
+    lm.set_inspector_visible(true);
+    lm.update(2400.0f, 1400.0f, 0.0f);
+    for (int i = 0; i < 200; ++i)
+        lm.update(2400.0f, 1400.0f, 0.05f);
+    const float nav_w  = lm.nav_rail_rect().w;
+    const float insp_w = lm.inspector_rect().w;
+    const float saved  = lm.inspector_width();
+    EXPECT_FLOAT_EQ(lm.command_bar_rect().h, LayoutManager::COMMAND_BAR_HEIGHT);
+    EXPECT_FLOAT_EQ(lm.status_bar_rect().h, LayoutManager::STATUS_BAR_HEIGHT);
+
+    lm.set_ui_scale(1.5f);
+    lm.update(2400.0f, 1400.0f, 0.0f);
+    EXPECT_FLOAT_EQ(lm.command_bar_rect().h, LayoutManager::COMMAND_BAR_HEIGHT * 1.5f);
+    EXPECT_FLOAT_EQ(lm.status_bar_rect().h, LayoutManager::STATUS_BAR_HEIGHT * 1.5f);
+    EXPECT_FLOAT_EQ(lm.status_bar_rect().y, 1400.0f - LayoutManager::STATUS_BAR_HEIGHT * 1.5f);
+    // Snapped, not animated: a restyle is not a panel sliding open.
+    EXPECT_FLOAT_EQ(lm.nav_rail_rect().w, nav_w * 1.5f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, insp_w * 1.5f);
+    EXPECT_FLOAT_EQ(lm.inspector_width(), saved);
+    // Panels start below the taller command bar.
+    EXPECT_FLOAT_EQ(lm.nav_rail_rect().y, lm.command_bar_rect().h);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().y, lm.command_bar_rect().h);
+    EXPECT_GE(lm.canvas_rect().y, lm.command_bar_rect().h);
+
+    // Invalid scales are ignored.
+    lm.set_ui_scale(0.0f);
+    EXPECT_FLOAT_EQ(lm.ui_scale(), 1.5f);
+    lm.set_ui_scale(1.0f);
+    lm.update(2400.0f, 1400.0f, 0.0f);
+    EXPECT_FLOAT_EQ(lm.nav_rail_rect().w, nav_w);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, insp_w);
+}

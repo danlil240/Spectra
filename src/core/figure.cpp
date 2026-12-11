@@ -307,11 +307,15 @@ bool Figure::save_png(const std::string& path, const ExportOptions& options)
 {
     if (!export_path_is_writable(path, "PNG") || !export_extension_matches(path, "png", "save_png"))
         return false;
-    export_req_.png_path        = path;
-    export_req_.png_width       = options.width;
-    export_req_.png_height      = options.height;
-    export_req_.png_theme       = options.theme;
-    export_req_.png_transparent = options.transparent;
+    // A second save_png() before the first was written must not replace it.
+    FigureExportRequest* req = &export_req_;
+    if (!export_req_.png_path.empty() && export_req_.png_path != path)
+        req = &queued_exports_.emplace_back();
+    req->png_path        = path;
+    req->png_width       = options.width;
+    req->png_height      = options.height;
+    req->png_theme       = options.theme;
+    req->png_transparent = options.transparent;
     compute_layout();
     return true;
 }
@@ -325,9 +329,12 @@ bool Figure::save_svg(const std::string& path, const ExportOptions& options)
 {
     if (!export_path_is_writable(path, "SVG") || !export_extension_matches(path, "svg", "save_svg"))
         return false;
-    export_req_.svg_path        = path;
-    export_req_.svg_theme       = options.theme;
-    export_req_.svg_transparent = options.transparent;
+    FigureExportRequest* req = &export_req_;
+    if (!export_req_.svg_path.empty() && export_req_.svg_path != path)
+        req = &queued_exports_.emplace_back();
+    req->svg_path        = path;
+    req->svg_theme       = options.theme;
+    req->svg_transparent = options.transparent;
     compute_layout();
     return true;
 }
@@ -341,11 +348,36 @@ bool Figure::save_pdf(const std::string& path, const ExportOptions& options)
 {
     if (!export_path_is_writable(path, "PDF") || !export_extension_matches(path, "pdf", "save_pdf"))
         return false;
-    export_req_.pdf_path        = path;
-    export_req_.pdf_theme       = options.theme;
-    export_req_.pdf_transparent = options.transparent;
+    FigureExportRequest* req = &export_req_;
+    if (!export_req_.pdf_path.empty() && export_req_.pdf_path != path)
+        req = &queued_exports_.emplace_back();
+    req->pdf_path        = path;
+    req->pdf_theme       = options.theme;
+    req->pdf_transparent = options.transparent;
     compute_layout();
     return true;
+}
+
+bool Figure::promote_queued_export()
+{
+    if (queued_exports_.empty() || !export_req_.png_path.empty() || !export_req_.svg_path.empty()
+        || !export_req_.pdf_path.empty())
+        return false;
+    FigureExportRequest next = std::move(queued_exports_.front());
+    queued_exports_.erase(queued_exports_.begin());
+    // The clipboard and video requests are not file requests: keep them.
+    next.copy_to_clipboard = export_req_.copy_to_clipboard;
+    next.video_path        = std::move(export_req_.video_path);
+    export_req_            = std::move(next);
+    return true;
+}
+
+bool Figure::advance_export_queue()
+{
+    export_req_.png_path.clear();
+    export_req_.svg_path.clear();
+    export_req_.pdf_path.clear();
+    return promote_queued_export();
 }
 
 void Figure::copy_to_clipboard()

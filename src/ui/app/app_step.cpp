@@ -1265,29 +1265,36 @@ void App::write_pending_exports_offscreen()
         Figure* fig = registry_.get(id);
         if (!fig)
             continue;
-        FigureExportRequest req = std::move(fig->export_req_);
-        fig->export_req_        = FigureExportRequest{};
-        auto theme              = [&](const std::string& t) { return t.empty() ? app_theme : t; };
-        if (!req.png_path.empty())
+        std::vector<FigureExportRequest> requests;
+        requests.push_back(std::move(fig->export_req_));
+        for (auto& queued : fig->queued_exports_)
+            requests.push_back(std::move(queued));
+        fig->export_req_ = FigureExportRequest{};
+        fig->queued_exports_.clear();
+        auto theme = [&](const std::string& t) { return t.empty() ? app_theme : t; };
+        for (const FigureExportRequest& req : requests)
         {
-            ExportOptions o{req.png_width,
-                            req.png_height,
-                            theme(req.png_theme),
-                            req.png_transparent};
-            render_figure_copy(*fig, req.png_path, "png", o);
+            if (!req.png_path.empty())
+            {
+                ExportOptions o{req.png_width,
+                                req.png_height,
+                                theme(req.png_theme),
+                                req.png_transparent};
+                render_figure_copy(*fig, req.png_path, "png", o);
+            }
+            if (!req.svg_path.empty())
+            {
+                ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
+                render_figure_copy(*fig, req.svg_path, "svg", o);
+            }
+            if (!req.pdf_path.empty())
+            {
+                ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
+                render_figure_copy(*fig, req.pdf_path, "pdf", o);
+            }
+            if (!req.video_path.empty())
+                SPECTRA_LOG_ERROR("app", "Video '{}' was not recorded (no window)", req.video_path);
         }
-        if (!req.svg_path.empty())
-        {
-            ExportOptions o{0, 0, theme(req.svg_theme), req.svg_transparent};
-            render_figure_copy(*fig, req.svg_path, "svg", o);
-        }
-        if (!req.pdf_path.empty())
-        {
-            ExportOptions o{0, 0, theme(req.pdf_theme), req.pdf_transparent};
-            render_figure_copy(*fig, req.pdf_path, "pdf", o);
-        }
-        if (!req.video_path.empty())
-            SPECTRA_LOG_ERROR("app", "Video '{}' was not recorded (no window)", req.video_path);
     }
 }
 
@@ -1545,12 +1552,22 @@ void App::shutdown_runtime()
         [&rt](const CustomSeries& cs, const float* rgba, float opacity, CustomVectorSink& sink)
     { return rt.series_type_registry.export_vector(cs, rgba, opacity, sink); };
     bool framebuffer_holds_active = true;
+    // One pass per figure, plus one for each further queued save request.
+    std::vector<FigureId> export_passes;
     for (auto id : registry_.all_ids())
     {
-        Figure* fig_ptr = registry_.get(id);
+        const Figure* fig = registry_.get(id);
+        export_passes.insert(export_passes.end(), 1 + (fig ? fig->queued_exports_.size() : 0), id);
+    }
+    for (size_t pass = 0; pass < export_passes.size(); ++pass)
+    {
+        const FigureId id      = export_passes[pass];
+        Figure*        fig_ptr = registry_.get(id);
         if (!fig_ptr)
             continue;
         auto& f = *fig_ptr;
+        if (pass > 0 && export_passes[pass - 1] == id && !f.advance_export_queue())
+            continue;
 
         if (config_.headless && !f.export_req_.png_path.empty())
         {

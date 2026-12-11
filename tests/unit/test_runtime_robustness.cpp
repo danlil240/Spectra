@@ -105,6 +105,31 @@ TEST(FigureExport, SaveRejectsNameOfAnotherFormat)
     EXPECT_TRUE(fig.save_png(dir + "/spectra_ext_test.tmp"));
 }
 
+TEST(FigureExport, SecondSaveIsQueuedNotDropped)
+{
+    const std::string dir = fs::temp_directory_path().string();
+    spectra::Figure   fig;
+    ASSERT_TRUE(fig.save_png(dir + "/spectra_q_a.png"));
+    ASSERT_TRUE(fig.save_png(dir + "/spectra_q_b.png", 320, 200));
+    ASSERT_TRUE(fig.save_svg(dir + "/spectra_q_a.svg"));
+    ASSERT_TRUE(fig.save_png(dir + "/spectra_q_a.png"));   // same file again: no new request
+    EXPECT_EQ(fig.export_req_.png_path, dir + "/spectra_q_a.png");
+    EXPECT_EQ(fig.export_req_.svg_path, dir + "/spectra_q_a.svg");
+    ASSERT_EQ(fig.queued_exports_.size(), 1u);
+    EXPECT_EQ(fig.queued_exports_[0].png_path, dir + "/spectra_q_b.png");
+    EXPECT_EQ(fig.queued_exports_[0].png_width, 320u);
+
+    // Nothing is promoted while a request is still waiting.
+    EXPECT_FALSE(fig.promote_queued_export());
+    // Written: the next one takes its place.
+    EXPECT_TRUE(fig.advance_export_queue());
+    EXPECT_EQ(fig.export_req_.png_path, dir + "/spectra_q_b.png");
+    EXPECT_TRUE(fig.export_req_.svg_path.empty());
+    EXPECT_TRUE(fig.queued_exports_.empty());
+    EXPECT_FALSE(fig.advance_export_queue());
+    EXPECT_TRUE(fig.export_req_.png_path.empty());
+}
+
 TEST(FigureExport, SaveSvgRejectsMissingDirectory)
 {
     spectra::Figure fig;

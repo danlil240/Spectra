@@ -40,7 +40,7 @@ bool render_copy(const std::string&   figure_data,
         return false;
     }
 
-    auto fig = std::make_unique<Figure>();
+    auto               fig = std::make_unique<Figure>();
     std::istringstream in(figure_data, std::ios::binary);
     if (!FigureSerializer::load(in, *fig))
     {

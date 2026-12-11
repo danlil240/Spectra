@@ -187,3 +187,39 @@ TEST_F(FigureExportGpu, RenderToFileWritesNow)
     EXPECT_FALSE(render_to_file(fig, jpg.string()));
     EXPECT_FALSE(fs::exists(jpg));
 }
+
+// Several save requests on one figure are all written by a headless run.
+TEST_F(FigureExportGpu, HeadlessRunWritesEveryQueuedRequest)
+{
+    AppConfig cfg;
+    cfg.headless = true;
+    App app(cfg);
+    if (!app.ok())
+        GTEST_SKIP() << "no Vulkan device";
+    FigureConfig fcfg;
+    fcfg.width             = 400;
+    fcfg.height            = 300;
+    auto&              fig = app.figure(fcfg);
+    std::vector<float> x   = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y   = {1.0f, 0.0f, 1.0f};
+    fig.subplot(1, 1, 1).line(x, y);
+
+    const fs::path a = dir_ / "a.png", b = dir_ / "b.png", c = dir_ / "c.svg", d = dir_ / "d.svg";
+    ASSERT_TRUE(fig.save_png(a.string()));
+    ASSERT_TRUE(fig.save_png(b.string(), 200, 150));
+    ASSERT_TRUE(fig.save_svg(c.string()));
+    ASSERT_TRUE(fig.save_svg(d.string()));
+    app.run();
+
+    for (const auto& p : {a, b, c, d})
+    {
+        std::error_code ec;
+        EXPECT_TRUE(fs::exists(p, ec)) << p;
+        EXPECT_GT(fs::file_size(p, ec), 0u) << p;
+    }
+    // b.png has its own size: bytes 16..23 of a PNG are width and height.
+    const auto h = head(b, 24);
+    ASSERT_EQ(h.size(), 24u);
+    EXPECT_EQ((h[18] << 8) | h[19], 200);
+    EXPECT_EQ((h[22] << 8) | h[23], 150);
+}

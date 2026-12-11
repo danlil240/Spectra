@@ -364,6 +364,17 @@ class Figure
     /// consume pending requests without requiring friend access).
     FigureExportRequest export_req_;
     FigureAnimState     anim_;
+    /// Further save_png() / save_svg() / save_pdf() requests of a kind whose
+    /// slot in export_req_ was already taken, in call order.
+    std::vector<FigureExportRequest> queued_exports_;
+
+    /// @brief Move the next queued request into export_req_ once the file
+    /// requests there are done (all three paths empty).  Returns true if a
+    /// request was moved.
+    bool promote_queued_export();
+    /// @brief Drop the file requests in export_req_ (they have been written)
+    /// and move the next queued request in.  Returns false when none is left.
+    bool advance_export_queue();
 
    private:
     // Re-group the 2D axes for share_x_ / share_y_ (called when a mode is set

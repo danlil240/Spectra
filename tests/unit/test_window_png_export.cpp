@@ -211,30 +211,17 @@ TEST_F(ServiceWindowExports, WritesPdfRequestsImmediately)
     EXPECT_TRUE(registry.get(a)->export_req_.pdf_path.empty());
 }
 
-TEST_F(ServiceWindowExports, PngRequestOfActiveFigureOnlyIsConsumed)
-{
-    spectra::FigureRegistry registry;
-    const auto              active = add_figure(registry, "active");
-    const auto              other  = add_figure(registry, "other");
-    ASSERT_TRUE(registry.get(active)->save_png((dir_ / "active.png").string()));
-    ASSERT_TRUE(registry.get(other)->save_png((dir_ / "other.png").string()));
+// PNG requests are served by the offscreen figure render, which needs a
+// render device: see test_window_png_export_gpu.cpp.
 
-    // Without a Vulkan backend nothing can be captured: the active figure's
-    // request is consumed (and logged), never left pending or written blank.
-    spectra::WindowPngExport png;
-    EXPECT_FALSE(spectra::service_window_exports(png, registry, active, nullptr, nullptr, nullptr));
-    EXPECT_FALSE(png.active());
-    EXPECT_TRUE(registry.get(active)->export_req_.png_path.empty());
-    EXPECT_FALSE(fs::exists(dir_ / "active.png"));
-    // A figure that is not shown keeps its request until it becomes active.
-    EXPECT_FALSE(registry.get(other)->export_req_.png_path.empty());
-}
-
-TEST_F(ServiceWindowExports, UnknownActiveIdSchedulesNothing)
+// A request for a window screenshot (Tools > Screenshot (Window)) is never
+// served by the figure render: it waits until its figure is on screen.
+TEST_F(ServiceWindowExports, WindowScreenshotRequestWaitsForItsWindow)
 {
     spectra::FigureRegistry registry;
     const auto              id = add_figure(registry, "fig");
     ASSERT_TRUE(registry.get(id)->save_png((dir_ / "fig.png").string()));
+    registry.get(id)->export_req_.png_window_capture = true;
 
     spectra::WindowPngExport png;
     EXPECT_FALSE(spectra::service_window_exports(png,
@@ -244,4 +231,5 @@ TEST_F(ServiceWindowExports, UnknownActiveIdSchedulesNothing)
                                                  nullptr,
                                                  nullptr));
     EXPECT_FALSE(registry.get(id)->export_req_.png_path.empty());
+    EXPECT_FALSE(fs::exists(dir_ / "fig.png"));
 }

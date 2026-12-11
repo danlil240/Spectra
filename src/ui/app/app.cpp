@@ -10,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 
+#include "ui/app/window_png_export.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/figures/figure_manager.hpp"
 
@@ -99,6 +100,27 @@ std::vector<std::vector<FigureId>> App::compute_window_groups() const
         }
     }
     return groups;
+}
+
+size_t App::flush_exports()
+{
+    if (config_.headless || !initialized_)
+        return 0;
+    size_t written = 0;
+    for (auto id : registry_.all_ids())
+    {
+        Figure* fig = registry_.get(id);
+        if (!fig)
+            continue;
+        if (!fig->export_req_.png_path.empty()
+            && service_offscreen_png_request(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.svg_path.empty() && write_pending_svg(*fig, theme_mgr_.get()))
+            ++written;
+        if (!fig->export_req_.pdf_path.empty() && write_pending_pdf(*fig, theme_mgr_.get()))
+            ++written;
+    }
+    return written;
 }
 
 void App::run()

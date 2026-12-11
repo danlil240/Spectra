@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 #include "command_registry.hpp"
 #include "shortcut_manager.hpp"
@@ -122,6 +123,25 @@ std::string build_welcome_hint(const std::vector<WelcomeAction>& actions)
     return hint;
 }
 
+std::string spectra_file_kind_label(const std::string& path, const std::string& fallback)
+{
+    std::ifstream in(path, std::ios::binary);
+    char          buf[512];
+    in.read(buf, sizeof(buf));
+    const std::string head(buf, static_cast<size_t>(std::max<std::streamsize>(0, in.gcount())));
+    if (head.size() < 4)
+        return fallback;   // missing or unreadable: keep what the list says
+    if (head.compare(0, 4, "SPWS") == 0)
+        return "Workspace";
+    if (head.compare(0, 4, "SPCF") == 0)
+        return "Figure";
+    // JSON: a layout writes "layout_only": true right after "version".
+    const size_t key = head.find("\"layout_only\"");
+    if (key != std::string::npos && head.find("true", key) < key + 24)
+        return "Layout";
+    return head.find('{') != std::string::npos ? "Workspace" : fallback;
+}
+
 std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string> files,
                                                     std::span<const std::string> layouts,
                                                     size_t                       max_files,
@@ -142,6 +162,10 @@ std::vector<WelcomeRecentItem> build_welcome_recent(std::span<const std::string>
         item.name   = p.filename().string();
         item.folder = p.parent_path().filename().string();
         item.kind   = layout ? std::string("Layout") : open_file_kind_label(path);
+        // A .spectra file is a workspace (document with data) or a layout
+        // (no data): say which, whichever list it came from.
+        if (p.extension() == ".spectra")
+            item.kind = spectra_file_kind_label(path, item.kind);
         item.layout = layout;
         out.push_back(std::move(item));
         --budget;

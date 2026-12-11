@@ -294,6 +294,44 @@ std::string Shortcut::to_string() const
     return result;
 }
 
+bool Shortcut::is_mac_platform()
+{
+#ifdef __APPLE__
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::string Shortcut::display_string(bool mac) const
+{
+    if (!mac)
+        return to_string();
+    // macOS order: Ctrl, Alt (Option), Shift, Cmd.
+    std::string result;
+    if (has_mod(mods, KeyMod::Super))
+        result += "Ctrl+";   // only reachable from a hand-written "Super+" binding
+    if (has_mod(mods, KeyMod::Alt))
+        result += "Option+";
+    if (has_mod(mods, KeyMod::Shift))
+        result += "Shift+";
+    if (has_mod(mods, KeyMod::Control))
+        result += "Cmd+";
+    result += key_to_string(key);
+    return result;
+}
+
+KeyMod Shortcut::platform_mods(int glfw_mods, bool mac)
+{
+    int mods = glfw_mods & 0x0F;   // our modifier bits
+    if (mac && (mods & static_cast<int>(KeyMod::Super)))
+    {
+        mods &= ~static_cast<int>(KeyMod::Super);
+        mods |= static_cast<int>(KeyMod::Control);
+    }
+    return static_cast<KeyMod>(mods);
+}
+
 Shortcut Shortcut::from_string(const std::string& str)
 {
     Shortcut s;
@@ -451,7 +489,7 @@ bool ShortcutManager::on_key(int key, int action, int mods)
 
     Shortcut sc;
     sc.key  = key;
-    sc.mods = static_cast<KeyMod>(mods & 0x0F);   // Mask to our modifier bits
+    sc.mods = Shortcut::platform_mods(mods, Shortcut::is_mac_platform());
 
     std::string cmd_id;
     KeyGate     gate;
@@ -508,8 +546,11 @@ void ShortcutManager::register_defaults()
     bind({KEY_O, KeyMod::Control}, "file.open");
     bind({KEY_S, KeyMod::Control}, "file.save");
     bind({KEY_S, KeyMod::Control | KeyMod::Shift}, "file.save_as");
-    bind({KEY_E, KeyMod::Control}, "file.export_png");
-    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_svg");
+    // Ctrl+Shift+E opens the Export Figure dialog, Ctrl+E repeats the last
+    // export (the dialog the first time), Ctrl+Alt+E goes straight to PDF.
+    bind({KEY_E, KeyMod::Control}, "file.export_again");
+    bind({KEY_E, KeyMod::Control | KeyMod::Shift}, "file.export_dialog");
+    bind({KEY_E, KeyMod::Control | KeyMod::Alt}, "file.export_pdf");
     bind({KEY_C, KeyMod::Control | KeyMod::Shift}, "file.copy_to_clipboard");
 
     // Figure management
@@ -624,7 +665,7 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
     {
         const Shortcut sc = Shortcut::from_string(registered);
         if (sc.valid() && shortcuts->command_for_shortcut(sc) == command_id)
-            return sc.to_string();
+            return sc.display_string();
     }
 
     // Otherwise any live binding. Pick deterministically when a command has
@@ -634,7 +675,7 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
     {
         if (b.command_id != command_id)
             continue;
-        std::string text = b.shortcut.to_string();
+        std::string text = b.shortcut.display_string();
         if (best.empty() || text.size() < best.size()
             || (text.size() == best.size() && text < best))
             best = std::move(text);

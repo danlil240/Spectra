@@ -887,7 +887,8 @@ TEST(FullPhase3WorkspaceIntegration, ComprehensiveRoundTrip)
     EXPECT_FLOAT_EQ(loaded.figures[0].series[0].opacity, 0.9f);
     EXPECT_EQ(loaded.figures[0].series[0].dash_pattern.size(), 4u);
 
-    // dock_state is not serialized by Workspace save/load
+    // The split-pane arrangement is part of every workspace.
+    EXPECT_EQ(loaded.dock_state, data.dock_state);
     ASSERT_EQ(loaded.transforms.size(), 1u);
     ASSERT_EQ(loaded.shortcut_overrides.size(), 1u);
     EXPECT_EQ(loaded.shortcut_overrides[0].command_id, "view.split_right");

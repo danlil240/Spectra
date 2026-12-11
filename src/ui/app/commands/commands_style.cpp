@@ -51,8 +51,8 @@ std::vector<CommandDescriptor> make_style_commands(CommandContext& ctx)
 
     // Standalone so menus (File > Export) and the palette can open it.
     cmds.push_back({"file.export_dialog",
-                    "Export...",
-                    "",
+                    "Export Figure...",
+                    "Ctrl+Shift+E",
                     "File",
                     static_cast<uint16_t>(ui::Icon::Export),
                     [&]()

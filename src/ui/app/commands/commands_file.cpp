@@ -21,21 +21,26 @@
     #include "ui/workspace/figure_serializer.hpp"
     #include "ui/workspace/layout.hpp"
     #include "ui/workspace/layout_session.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/workspace_document.hpp"
     #include "ui/data/clipboard_export.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "io/logs/log_reader_registry.hpp"
 
+    #include "ui/app/window_png_export.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
+    #include "ui/settings/settings_store.hpp"
+    #include "ui/workspace/data_binding.hpp"
+
     #include <algorithm>
+    #include <cctype>
     #include <cstdlib>
     #include <filesystem>
     #include <fstream>
     #include <iterator>
+    #include <memory>
     #include <sstream>
-
-    #include "../../../../third_party/tinyfiledialogs.h"
-    #include "ui/dialog_env_guard.hpp"
-    #include "ui/native_dialog_policy.hpp"
+    #include <unordered_map>
 #endif
 
 namespace spectra
@@ -61,57 +66,109 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     auto  file_name_of = [](const std::string& path)
     { return std::filesystem::path(path).filename().string(); };
 
-    // Exports are written a frame later (PNG readback, SVG/PDF on the render
-    // loop): a refused request fails now, otherwise the toast waits for the file.
-    auto report_export =
-        [&toasts, file_name_of](bool queued, const std::string& path, const char* kind)
+    // Remember the export folder for this window and, through settings.json,
+    // for the next session.
+    auto remember_export_dir = [&ui_ctx](const std::string& path)
     {
-        const std::string fail = std::string("Could not export ") + kind;
-        if (!queued)
-        {
-            toasts.error(fail, "Cannot write " + path);
+        const std::string dir = std::filesystem::path(path).parent_path().string();
+        if (dir.empty())
             return;
+        ui_ctx.last_export_dir = dir;
+        if (ui_ctx.settings_store && ui_ctx.settings_store->data().last_export_dir != dir)
+        {
+            ui_ctx.settings_store->data_mut().last_export_dir = dir;
+            ui_ctx.settings_store->notify_change();
         }
-        toasts.watch_file_write(path, "Exported " + file_name_of(path), fail);
+    };
+    if (ui_ctx.last_export_dir.empty() && ui_ctx.settings_store)
+        ui_ctx.last_export_dir = ui_ctx.settings_store->data().last_export_dir;
+
+    // Folder the data on screen came from: Open and Save As start there.
+    auto data_folder = [&]() -> std::string
+    { return imgui_ui ? imgui_ui->data_folder() : std::string(); };
+
+    // File name (no extension) for an export of the active figure: its tab
+    // title, or for a generic "Figure N" tab the data file its first bound
+    // series came from, then the workspace file.
+    auto default_export_stem = [&]() -> std::string
+    {
+        if (!active_figure)
+            return {};
+        std::string title   = fig_mgr.get_title(registry.find_id(active_figure));
+        const bool  generic = title.empty()
+                             || (title.rfind("Figure ", 0) == 0
+                                 && title.find_first_not_of("0123456789", 7) == std::string::npos);
+        if (generic)
+        {
+            title.clear();
+            auto from_bindings = [&](const auto& axes_list)
+            {
+                for (const auto& ax : axes_list)
+                {
+                    if (!ax)
+                        continue;
+                    for (const auto& sp : ax->series())
+                    {
+                        if (!sp || sp->data_binding().empty() || !title.empty())
+                            continue;
+                        const auto b = parse_data_binding(sp->data_binding());
+                        if (b && b->scheme == BindingScheme::Csv && !b->source.empty())
+                            title = std::filesystem::path(b->source).stem().string();
+                    }
+                }
+            };
+            from_bindings(active_figure->axes());
+            from_bindings(active_figure->all_axes());
+            if (title.empty() && !document.path().empty())
+                title = std::filesystem::path(document.path()).stem().string();
+        }
+        std::string stem;
+        for (char ch : title)
+        {
+            const auto u = static_cast<unsigned char>(ch);
+            if (std::isalnum(u) || ch == '-' || ch == '_' || ch == '.' || u >= 0x80)
+                stem += ch;
+            else if (!stem.empty() && stem.back() != '_')
+                stem += '_';
+        }
+        while (!stem.empty() && (stem.back() == '_' || stem.back() == '.'))
+            stem.pop_back();
+        return stem;
     };
 
-    // File > Export > PNG / SVG / PDF.  Ctrl+S is Save now; PNG moved to Ctrl+E.
+    // ─── File > Export ───────────────────────────────────────────────────
+    // Every image export goes through the Export Figure dialog's offscreen
+    // render (the figure alone, at the chosen size / DPI / theme / style):
+    //   file.export_dialog        Export Figure...   Ctrl+Shift+E
+    //   file.export_again         Export Again       Ctrl+E  (same file and
+    //                             settings; opens the dialog the first time)
+    //   file.export_png/svg/pdf   the dialog with that format selected
+    // A screenshot of the whole window is Tools > Screenshot (Window).
+    // Last export target per figure (this session), for Export Again.
+    auto last_targets = std::make_shared<std::unordered_map<FigureId, std::string>>();
+    ui_ctx.export_dialog.set_default_name_fn(default_export_stem);
+    ui_ctx.export_dialog.set_on_exported(
+        [&, last_targets, remember_export_dir, file_name_of](const std::string& path)
+        {
+            remember_export_dir(path);
+            if (active_figure)
+                (*last_targets)[registry.find_id(active_figure)] = path;
+            toasts.success("Exported " + file_name_of(path), ui::ToastQueue::folder_detail(path));
+        });
+    ui_ctx.export_dialog.set_on_error([&toasts](const std::string& title, const std::string& detail)
+                                      { toasts.error(title, detail); });
+
     struct ImageExport
     {
-        const char* id;
-        const char* label;
-        const char* shortcut;
-        const char* kind;
-        const char* pattern;
-        const char* default_name;
-        const char* description;
-        bool (Figure::*save)(const std::string&);
+        const char*                id;
+        const char*                label;
+        const char*                shortcut;
+        ui::settings::ExportFormat format;
     };
     static const ImageExport image_exports[] = {
-        {"file.export_png",
-         "Export PNG...",
-         "Ctrl+E",
-         "PNG",
-         "*.png",
-         "spectra_export.png",
-         "PNG Image",
-         &Figure::save_png},
-        {"file.export_svg",
-         "Export SVG...",
-         "Ctrl+Shift+E",
-         "SVG",
-         "*.svg",
-         "spectra_export.svg",
-         "SVG Image",
-         &Figure::save_svg},
-        {"file.export_pdf",
-         "Export PDF...",
-         "",
-         "PDF",
-         "*.pdf",
-         "spectra_export.pdf",
-         "PDF Document",
-         &Figure::save_pdf},
+        {"file.export_png", "Export PNG...", "", ui::settings::ExportFormat::Png},
+        {"file.export_svg", "Export SVG...", "", ui::settings::ExportFormat::Svg},
+        {"file.export_pdf", "Export PDF...", "Ctrl+Alt+E", ui::settings::ExportFormat::Pdf},
     };
     for (const ImageExport& ex : image_exports)
     {
@@ -120,23 +177,92 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                         ex.shortcut,
                         "File",
                         static_cast<uint16_t>(ui::Icon::Export),
-                        [&, ex, report_export]()
+                        [&, ex]()
                         {
-                            if (!active_figure)
-                                return;
-                            const char* patterns[] = {ex.pattern};
-                            auto        path       = spectra::ask_export_path(ex.label,
-                                                                 ex.default_name,
-                                                                 1,
-                                                                 patterns,
-                                                                 ex.description,
-                                                                 ui_ctx.last_export_dir);
-                            if (!path)
-                                return;
-                            ui_ctx.last_export_dir =
-                                std::filesystem::path(*path).parent_path().string();
-                            report_export((active_figure->*ex.save)(*path), *path, ex.kind);
+                            if (active_figure)
+                                ui_ctx.export_dialog.open(ex.format);
                         }});
+    }
+
+    cmds.push_back({"file.export_again",
+                    "Export Again",
+                    "Ctrl+E",
+                    "File",
+                    static_cast<uint16_t>(ui::Icon::Export),
+                    [&, last_targets]()
+                    {
+                        if (!active_figure)
+                            return;
+                        const auto it = last_targets->find(registry.find_id(active_figure));
+                        if (it == last_targets->end())
+                        {
+                            // Nothing exported from this figure yet: choose where and how.
+                            ui_ctx.export_dialog.open();
+                            return;
+                        }
+                        auto              settings = ui_ctx.export_dialog.stored_settings();
+                        const std::string ext      = logs::lowercase_extension(it->second);
+                        settings.format            = ui::settings::export_format_from_string(ext);
+                        const std::string target   = it->second;   // on_exported rewrites the map
+                        ui_ctx.export_dialog.export_with(*active_figure, settings, target);
+                    }});
+
+    // The window as it is on screen (panels, legends where they are drawn).
+    cmds.push_back({"tools.screenshot_window",
+                    "Screenshot (Window)...",
+                    "",
+                    "Tools",
+                    static_cast<uint16_t>(ui::Icon::Export),
+                    [&, default_export_stem, remember_export_dir, file_name_of]()
+                    {
+                        if (!active_figure)
+                            return;
+                        std::string stem = default_export_stem();
+                        ask_save_path_async(
+                            "Save Window Screenshot",
+                            (stem.empty() ? std::string("spectra") : stem) + "_window.png",
+                            {"*.png"},
+                            "PNG Image",
+                            ui_ctx.last_export_dir,
+                            [&, remember_export_dir, file_name_of](const std::string& chosen)
+                            {
+                                if (!active_figure)
+                                    return;
+                                std::string path = chosen;
+                                if (std::filesystem::path(path).extension().empty())
+                                    path += ".png";
+                                remember_export_dir(path);
+                                const std::string fail = "Could not save the screenshot";
+                                if (!active_figure->save_png(path))
+                                {
+                                    toasts.error(fail, "Cannot write " + path);
+                                    return;
+                                }
+                                // Read back from the window a moment later (toasts and the
+                                // FPS readout are left out of that frame).
+                                active_figure->export_req_.png_window_capture = true;
+                                toasts.watch_file_write(path, "Saved " + file_name_of(path), fail);
+                            });
+                    }});
+
+    {
+        CsvExportDialog::Host host;
+        host.default_stem    = default_export_stem;
+        host.start_dir       = [&ui_ctx]() { return ui_ctx.last_export_dir; };
+        host.on_exported     = remember_export_dir;
+        host.selected_series = [&]() -> std::vector<const Series*>
+        {
+            std::vector<const Series*> out;
+            if (imgui_ui)
+            {
+                for (const auto& e : imgui_ui->selection_context().selected_series)
+                    if (e.series)
+                        out.push_back(e.series);
+            }
+            return out;
+        };
+        ui_ctx.csv_export_dialog.set_host(std::move(host));
+        ui_ctx.csv_export_dialog.set_toasts(&toasts);
     }
 
     cmds.push_back({"file.export_csv",
@@ -144,27 +270,10 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     "",
                     "File",
                     static_cast<uint16_t>(ui::Icon::FileText),
-                    [&, file_name_of]()
+                    [&]()
                     {
-                        if (!active_figure)
-                            return;
-                        const char* patterns[] = {"*.csv"};
-                        auto        path       = spectra::ask_export_path("Export CSV Data",
-                                                             "spectra_data.csv",
-                                                             1,
-                                                             patterns,
-                                                             "CSV file",
-                                                             ui_ctx.last_export_dir);
-                        if (!path)
-                            return;
-                        ui_ctx.last_export_dir =
-                            std::filesystem::path(*path).parent_path().string();
-                        std::string error;
-                        if (export_figure_csv(*active_figure, *path, &error))
-                            toasts.success("Exported " + file_name_of(*path),
-                                           ui::ToastQueue::folder_detail(*path));
-                        else
-                            toasts.error("Could not export CSV", error);
+                        if (active_figure && imgui_ui)
+                            imgui_ui->open_csv_export_options();
                     }});
 
     cmds.push_back({"file.copy_to_clipboard",
@@ -176,7 +285,27 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     {
                         if (!active_figure || !registry.get(registry.find_id(active_figure)))
                             return;
-                        active_figure->copy_to_clipboard();
+                        if (figure_has_plugin_series(*active_figure))
+                        {
+                            // Plugin series only exist in this window's renderer.
+                            active_figure->copy_to_clipboard();
+                            toasts.info("Copying the figure as shown in the window");
+                            return;
+                        }
+                        // The figure alone, with the Export dialog's remembered choices.
+                        uint32_t    w = 0;
+                        uint32_t    h = 0;
+                        std::string error;
+                        if (ui_ctx.export_dialog.copy_image(*active_figure,
+                                                            ui_ctx.export_dialog.stored_settings(),
+                                                            &w,
+                                                            &h,
+                                                            &error))
+                            toasts.success(
+                                "Copied figure image",
+                                std::to_string(w) + " \xc3\x97 " + std::to_string(h) + " px");
+                        else
+                            toasts.error("Could not copy the figure", error);
                     }});
 
     // File > Open... (Ctrl+O): .spectra workspaces / figures / layouts and
@@ -360,12 +489,26 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // Window state into the default location (no data, no file name).  Kept
     // for the command palette and scripts; File > Save is the user-facing save.
     cmds.push_back({"file.save_workspace",
-                    "Save Session State",
+                    "Legacy: Save Session State (window state, no data)",
                     "",
                     "File",
                     static_cast<uint16_t>(ui::Icon::Save),
-                    [capture_workspace]()
-                    { Workspace::save(Workspace::default_path(), capture_workspace()); }});
+                    [&, capture_workspace]()
+                    {
+                        WorkspaceData data = capture_workspace();
+                        // Figure positions, not this session's figure ids.
+                        const auto& ids = fig_mgr.figure_ids();
+                        data.dock_state =
+                            remap_dock_figures(data.dock_state,
+                                               [&ids](FigureId id) -> std::optional<FigureId>
+                                               {
+                                                   auto it = std::find(ids.begin(), ids.end(), id);
+                                                   if (it == ids.end())
+                                                       return std::nullopt;
+                                                   return static_cast<FigureId>(it - ids.begin());
+                                               });
+                        Workspace::save(Workspace::default_path(), data);
+                    }});
 
     // ─── File > Save / Save As: the whole window, data included ──────────
     auto encode_document = [&, capture_workspace]() -> std::string
@@ -430,22 +573,41 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
             snap.structure = h;
             return snap;
         });
-    document.set_ask_save_path_fn(
-        [&](const std::string& suggested) -> std::optional<std::string>
+    // Pan / zoom / camera: kept for a saved document without marking it
+    // modified (see DocumentSession, view state).
+    auto view_figures = [&]()
+    {
+        std::vector<const Figure*> figs;
+        for (FigureId id : fig_mgr.figure_ids())
+            figs.push_back(registry.get(id));
+        return figs;
+    };
+    document.set_view_state_fns([view_figures]() { return view_fingerprint(view_figures()); },
+                                [view_figures]() { return capture_view_state(view_figures()); });
+    // Save As starts next to the file, else where layouts were last saved,
+    // else in the folder the data came from.  Non-blocking.
+    document.set_ask_save_path_async_fn(
+        [&, data_folder](const std::string& suggested, std::function<void(const std::string&)> done)
         {
-            const char* patterns[] = {"*.spectra"};
-            std::string dir        = document.path().empty()
-                                         ? layout_session.last_dir
-                                         : std::filesystem::path(document.path()).parent_path().string();
-            auto        path       = spectra::ask_export_path("Save As",
-                                                 suggested.c_str(),
-                                                 1,
-                                                 patterns,
-                                                 "Spectra workspace",
-                                                 dir);
-            if (path)
-                layout_session.last_dir = std::filesystem::path(*path).parent_path().string();
-            return path;
+            std::string dir;
+            if (!document.path().empty())
+                dir = std::filesystem::path(document.path()).parent_path().string();
+            else if (!layout_session.last_dir.empty())
+                dir = layout_session.last_dir;
+            else
+                dir = data_folder();
+            ask_save_path_async("Save As",
+                                suggested,
+                                {"*.spectra"},
+                                "Spectra workspace",
+                                dir,
+                                [&, done = std::move(done)](const std::string& path)
+                                {
+                                    layout_session.last_dir =
+                                        std::filesystem::path(path).parent_path().string();
+                                    if (done)
+                                        done(path);
+                                });
         });
     document.set_on_saved([&](const std::string& path) { layout_session.recent().push(path); });
 
@@ -462,7 +624,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     [&]() { document.save_as(); }});
 
     // Save the window as a shareable layout: data bindings, no data.
-    auto save_layout_to = [&, capture_workspace](const std::string& path) -> bool
+    auto save_layout_to = [&, capture_workspace, file_name_of](const std::string& path) -> bool
     {
         WorkspaceData data;
         // Unresolved series show "[unresolved: ...]" in the legend; save their real labels.
@@ -482,17 +644,63 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         data.active_figure_index = position_of(fig_mgr.active_index()).value_or(0);
         data.dock_state          = remap_dock_figures(data.dock_state, position_of);
 
+        // CSV bindings hold file names only: remember the folders those files
+        // are in (absolute and relative to the layout) so the layout finds
+        // them when it is saved somewhere else than next to its data.
+        {
+            std::vector<std::string> dirs;
+            for (const auto& f : data.figures)
+                for (const auto& ss : f.series)
+                {
+                    const auto binding = parse_data_binding(ss.binding);
+                    if (!binding || binding->scheme != BindingScheme::Csv)
+                        continue;
+                    std::string found = layout_session.csv_provider().locate(binding->source);
+                    if (found.empty() && ui_ctx.settings_store)
+                        for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                            if (std::filesystem::path(recent).filename().string()
+                                == binding->source)
+                            {
+                                found = recent;
+                                break;
+                            }
+                    if (!found.empty())
+                        dirs.push_back(std::filesystem::path(found).parent_path().string());
+                }
+            Workspace::set_layout_data_dirs(data, dirs, path);
+        }
+
         if (!Workspace::save(path, data))
         {
             SPECTRA_LOG_WARN("layout", "Could not write layout {}", path);
+            toasts.error("Could not export " + file_name_of(path), "Cannot write " + path);
             return false;
         }
-        size_t bindings = 0;
+        size_t bindings      = 0;
+        size_t empty_figures = 0;   // have series, but none can be re-bound
         for (const auto& f : data.figures)
         {
+            size_t bound = 0;
             for (const auto& ss : f.series)
-                bindings += ss.binding.empty() ? 0 : 1;
+                bound += ss.binding.empty() ? 0 : 1;
+            bindings += bound;
+            if (bound == 0 && !f.series.empty())
+                ++empty_figures;
         }
+        // A layout holds no data: say so, and warn about figures whose series
+        // have no data source to re-bind (they will open empty).
+        const std::string summary = std::to_string(data.figures.size()) + " figure"
+                                    + (data.figures.size() == 1 ? "" : "s") + ", "
+                                    + std::to_string(bindings) + " data binding"
+                                    + (bindings == 1 ? "" : "s") + ", no data";
+        if (empty_figures > 0)
+            toasts.warning("Exported layout " + file_name_of(path),
+                           std::to_string(empty_figures) + " of "
+                               + std::to_string(data.figures.size())
+                               + " figures have no data source and will open empty. "
+                                 "Use File > Save to keep the data.");
+        else
+            toasts.success("Exported layout " + file_name_of(path), summary);
         SPECTRA_LOG_INFO("layout",
                          "Saved layout {} ({} figure(s), {} data binding(s))",
                          path,
@@ -503,21 +711,27 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     };
 
     cmds.push_back({"file.save_layout",
-                    "Export Layout (bindings only)...",
+                    "Export Shareable Layout (no data)...",
                     "",
                     "File",
                     static_cast<uint16_t>(ui::Icon::Save),
                     [&, save_layout_to]()
                     {
-                        const char* patterns[] = {"*.spectra"};
-                        auto        path       = spectra::ask_export_path("Save Layout",
-                                                             "layout.spectra",
-                                                             1,
-                                                             patterns,
-                                                             "Spectra layout",
-                                                             layout_session.last_dir);
-                        if (path)
-                            save_layout_to(*path);
+                        ask_save_path_async(
+                            "Export Shareable Layout",
+                            "layout.spectra",
+                            {"*.spectra"},
+                            "Spectra layout",
+                            layout_session.last_dir,
+                            [&, save_layout_to](const std::string& chosen)
+                            {
+                                std::string path = chosen;
+                                if (!std::filesystem::path(path).has_extension())
+                                    path += ".spectra";
+                                layout_session.last_dir =
+                                    std::filesystem::path(path).parent_path().string();
+                                save_layout_to(path);
+                            });
                     }});
 
     // Open a layout: new figures (tabs) whose series re-resolve their bindings.
@@ -539,9 +753,17 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
         namespace fs = std::filesystem;
         std::error_code ec;
         const fs::path  abs_path = fs::absolute(path, ec);
-        // CSV files are looked up next to the layout, then in the working directory.
-        layout_session.csv_provider().add_search_dir(abs_path.parent_path().string());
-        layout_session.csv_provider().add_search_dir(fs::current_path(ec).string());
+        // CSV files are looked up next to the layout, in the data folders the
+        // layout recorded (relative, then absolute), in the working directory
+        // and in the folders of recently opened data files.
+        {
+            std::vector<std::string> extra{fs::current_path(ec).string()};
+            if (ui_ctx.settings_store)
+                for (const std::string& recent : ui_ctx.settings_store->data().recent_files)
+                    extra.push_back(fs::path(recent).parent_path().string());
+            for (const std::string& dir : Workspace::layout_search_dirs(data, path, extra))
+                layout_session.csv_provider().add_search_dir(dir);
+        }
         layout_session.last_dir = abs_path.parent_path().string();
 
         const bool fresh  = fig_mgr.count() == 0;
@@ -680,6 +902,19 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                 data_interaction->set_tooltip(data.interaction.tooltip_enabled);
                 data_interaction->set_spikes3d(data.interaction.spikes3d_enabled);
             }
+            // The view the file was last looked at with (pan / zoom after
+            // the last save), when every figure loaded.
+            if (new_ids.size() == contents.figure_blobs.size())
+            {
+                const std::string view = document.load_view_state(path);
+                if (!view.empty())
+                {
+                    std::vector<Figure*> figs;
+                    for (FigureId id : new_ids)
+                        figs.push_back(registry.get(id));
+                    apply_view_state(view, figs);
+                }
+            }
         }
         const size_t active =
             std::min(static_cast<size_t>(data.active_figure_index), new_ids.size() - 1);
@@ -763,26 +998,12 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::FolderOpen),
                     [&]()
                     {
-                        if (!native_dialogs_enabled())
-                            return;
-                        DialogEnvGuard env_guard;
-                        char const*    filters[1] = {"*.spectra"};
-                        std::string    start      = layout_session.last_dir;
-                        if (start.empty())
-                        {
-                            const char* home = std::getenv("HOME");
-                            start            = home ? home : "/";
-                        }
-                        if (start.back() != '/')
-                            start += '/';
-                        const char* result = tinyfd_openFileDialog("Open Layout",
-                                                                   start.c_str(),
-                                                                   1,
-                                                                   filters,
-                                                                   "Spectra layout (*.spectra)",
-                                                                   0);
-                        if (result)
-                            layout_session.open(result);
+                        ask_open_path_async("Open Layout",
+                                            {"*.spectra"},
+                                            "Spectra layout",
+                                            layout_session.last_dir,
+                                            [&](const std::string& path)
+                                            { layout_session.open(path); });
                     }});
 
     cmds.push_back({"file.data_bindings",
@@ -794,7 +1015,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
 
     cmds.push_back(
         {"file.load_workspace",
-         "Restore Session State",
+         "Legacy: Restore Session State",
          "",
          "File",
          static_cast<uint16_t>(ui::Icon::FolderOpen),
@@ -929,7 +1150,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                  }
                  if (!data.dock_state.empty())
                  {
-                     dock_system.deserialize(data.dock_state);
+                     const auto ids = fig_mgr.figure_ids();
+                     dock_system.deserialize(
+                         remap_dock_figures(data.dock_state,
+                                            [&ids](FigureId pos) -> std::optional<FigureId>
+                                            {
+                                                if (pos < ids.size())
+                                                    return ids[static_cast<size_t>(pos)];
+                                                return std::nullopt;
+                                            }));
                  }
                  if (ui_ctx.plugin_manager && !data.plugin_state.empty())
                      ui_ctx.plugin_manager->deserialize_state(data.plugin_state);
@@ -938,59 +1167,103 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
              }
          }});
 
-    cmds.push_back({"file.save_figure",
-                    "Save Active Figure As...",
-                    "",
-                    "File",
-                    static_cast<uint16_t>(ui::Icon::Save),
-                    [&]()
-                    {
-                        if (!active_figure)
-                            return;
-                        if (data_interaction)
-                        {
-                            auto snap = data_interaction->capture_overlay_snapshot(*active_figure);
-                            FigureSerializer::save_with_dialog(*active_figure, &snap);
-                        }
-                        else
-                        {
-                            FigureSerializer::save_with_dialog(*active_figure);
-                        }
-                    }});
+    cmds.push_back(
+        {"file.save_figure",
+         "Save Active Figure As...",
+         "",
+         "File",
+         static_cast<uint16_t>(ui::Icon::Save),
+         [&, default_export_stem, data_folder, file_name_of]()
+         {
+             if (!active_figure)
+                 return;
+             std::string stem = default_export_stem();
+             ask_save_path_async(
+                 "Save Figure",
+                 (stem.empty() ? std::string("figure") : stem) + ".spectra",
+                 {"*.spectra"},
+                 "Spectra Figure",
+                 layout_session.last_dir.empty() ? data_folder() : layout_session.last_dir,
+                 [&, file_name_of](const std::string& chosen)
+                 {
+                     if (!active_figure)
+                         return;
+                     std::string path = chosen;
+                     if (!std::filesystem::path(path).has_extension())
+                         path += ".spectra";
+                     bool ok = false;
+                     if (data_interaction)
+                     {
+                         auto snap = data_interaction->capture_overlay_snapshot(*active_figure);
+                         ok        = FigureSerializer::save(path, *active_figure, &snap);
+                     }
+                     else
+                     {
+                         ok = FigureSerializer::save(path, *active_figure);
+                     }
+                     if (ok)
+                         toasts.success("Saved " + file_name_of(path),
+                                        ui::ToastQueue::folder_detail(path));
+                     else
+                         toasts.error("Could not save " + file_name_of(path),
+                                      "Cannot write " + path);
+                 });
+         }});
 
-    cmds.push_back({"file.load_figure",
-                    "Replace Active Figure from File...",
-                    "",
-                    "File",
-                    static_cast<uint16_t>(ui::Icon::FolderOpen),
-                    [&]()
-                    {
-                        if (!active_figure)
-                            return;
-                        // Loading replaces the figure's axes; drop UI pointers
-                        // to the old ones first.
-                        ui_ctx.clear_figure_caches(active_figure);
-                        if (data_interaction)
-                        {
-                            OverlaySnapshot snap;
-                            FigureSerializer::load_with_dialog(*active_figure, &snap);
-                            data_interaction->restore_overlay_snapshot(snap, *active_figure);
-                        }
-                        else
-                        {
-                            FigureSerializer::load_with_dialog(*active_figure);
-                        }
-                        for (auto& ax : active_figure->all_axes_mut())
-                        {
-                            if (!ax)
-                                continue;
-                            for (auto& s : ax->series_mut())
-                            {
-                                if (s)
-                                    s->mark_dirty();
-                            }
-                        }
-                    }});
+    cmds.push_back(
+        {"file.load_figure",
+         "Replace Active Figure from File...",
+         "",
+         "File",
+         static_cast<uint16_t>(ui::Icon::FolderOpen),
+         [&, data_folder, file_name_of]()
+         {
+             if (!active_figure)
+                 return;
+             ask_open_path_async(
+                 "Open Figure",
+                 {"*.spectra"},
+                 "Spectra Figure",
+                 layout_session.last_dir.empty() ? data_folder() : layout_session.last_dir,
+                 [&, file_name_of](const std::string& path)
+                 {
+                     if (!active_figure)
+                         return;
+                     if (WorkspaceDocument::sniff_file(path) != SpectraFileKind::Figure)
+                     {
+                         toasts.error("Could not open " + file_name_of(path),
+                                      "Not a single-figure .spectra file");
+                         return;
+                     }
+                     // Loading replaces the figure's axes; drop UI pointers
+                     // to the old ones first.
+                     ui_ctx.clear_figure_caches(active_figure);
+                     bool ok = false;
+                     if (data_interaction)
+                     {
+                         OverlaySnapshot snap;
+                         ok = FigureSerializer::load(path, *active_figure, &snap);
+                         data_interaction->restore_overlay_snapshot(snap, *active_figure);
+                     }
+                     else
+                     {
+                         ok = FigureSerializer::load(path, *active_figure);
+                     }
+                     if (!ok)
+                         toasts.error("Could not open " + file_name_of(path),
+                                      "The figure file is damaged");
+                     for (auto& ax : active_figure->all_axes_mut())
+                     {
+                         if (!ax)
+                             continue;
+                         for (auto& s : ax->series_mut())
+                         {
+                             if (s)
+                                 s->mark_dirty();
+                         }
+                     }
+                 });
+         }});
 #else
     (void)ctx;
 #endif

@@ -63,6 +63,8 @@ class ToastQueue
         return push(ToastKind::Error, std::move(title), std::move(detail));
     }
 
+    // Changes how long toast @p id stays (0 = until dismissed).  False if it is gone.
+    bool set_lifetime(uint64_t id, float seconds);
     // Adds an action button to toast @p id.  False if it is gone.
     bool set_action(uint64_t id, std::string label, std::function<void()> action);
 

@@ -340,7 +340,13 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->data_interaction->set_axis_link_manager(&ui->axis_link_mgr);
     ui->data_interaction->set_undo_manager(&ui->undo_mgr);
     if (ui->imgui_ui)
+    {
         ui->imgui_ui->set_data_interaction(ui->data_interaction.get());
+        // ROI mini-toolbar: Copy / Export CSV of the selected x-range.
+        ui->data_interaction->set_region_action_callback(
+            [imgui = ui->imgui_ui.get()](bool export_csv, const Axes* axes, double lo, double hi)
+            { imgui->region_csv_action(export_csv, axes, lo, hi); });
+    }
     ui->input_handler.set_data_interaction(ui->data_interaction.get());
 
     ui->box_zoom_overlay.set_input_handler(&ui->input_handler);
@@ -512,7 +518,10 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     register_standard_commands(bindings);
     if (options.enable_autosave && !options.headless
         && options.mode == WindowUIContextBuildMode::Full)
+    {
         ui->document.enable_autosave(DocumentSession::default_autosave_dir());
+        ui->document.enable_view_state(DocumentSession::default_view_state_dir());
+    }
 
     if (options.export_format_registry)
     {
@@ -540,6 +549,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);
         ui->imgui_ui->set_settings_store(ui->settings_store);
         ui->imgui_ui->set_export_dialog(&ui->export_dialog);
+        ui->imgui_ui->set_csv_export_dialog(&ui->csv_export_dialog);
     }
 #endif
 

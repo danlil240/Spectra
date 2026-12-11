@@ -68,6 +68,28 @@ LegendInteraction::LegendOffset& LegendInteraction::get_offset(uintptr_t figure_
     return legend_offsets_[make_offset_key(figure_id, axes_index)];
 }
 
+bool LegendInteraction::drag_offset(uintptr_t figure_id,
+                                    size_t    axes_index,
+                                    float&    dx,
+                                    float&    dy) const
+{
+    dx      = 0.0f;
+    dy      = 0.0f;
+    auto it = legend_offsets_.find(make_offset_key(figure_id, axes_index));
+    if (it == legend_offsets_.end() || (it->second.dx == 0.0f && it->second.dy == 0.0f))
+        return false;
+    dx = it->second.dx;
+    dy = it->second.dy;
+    return true;
+}
+
+void LegendInteraction::set_drag_offset(uintptr_t figure_id, size_t axes_index, float dx, float dy)
+{
+    auto& offset = get_offset(figure_id, axes_index);
+    offset.dx    = dx;
+    offset.dy    = dy;
+}
+
 size_t LegendInteraction::window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh)
 {
     const OffsetKey key = make_offset_key(figure_id, axes_index);

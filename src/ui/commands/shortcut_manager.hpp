@@ -50,6 +50,17 @@ struct Shortcut
     // Parse from human-readable string. Returns empty shortcut on failure.
     static Shortcut from_string(const std::string& str);
 
+    // Text for menus and tooltips.  to_string() is the stored, portable form
+    // ("Ctrl+K" everywhere); on macOS the Control modifier is the Command key,
+    // so it reads "Cmd+K" there.
+    std::string display_string() const { return display_string(is_mac_platform()); }
+    std::string display_string(bool mac) const;
+    static bool is_mac_platform();
+    // GLFW modifier bits -> the modifiers bindings are matched against.  On
+    // macOS Command (GLFW Super) acts as Control, so every "Ctrl+" binding is
+    // reached with Cmd; the physical Control key keeps working too.
+    static KeyMod platform_mods(int glfw_mods, bool mac);
+
     // Check if this shortcut is valid (has a key)
     bool valid() const { return key != 0; }
 };

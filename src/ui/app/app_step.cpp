@@ -1274,6 +1274,10 @@ void App::init_runtime()
                 });
         }
 
+        // Files or a layout on the command line: crash recovery must not pop a
+        // modal over them (it is offered as a notification instead).
+        if (!config_.open_files.empty() || !config_.open_layout.empty())
+            imgui_ui_ptr->set_recovery_quiet(true);
         // `spectra data.csv flight.ulg`: opened like a drop on the first window.
         for (const std::string& path : config_.open_files)
             imgui_ui_ptr->open_path(path);
@@ -1832,7 +1836,8 @@ void App::shutdown_runtime()
                 if (!ImageExporter::write_png(f.export_req_.png_path,
                                               pixels.data(),
                                               export_w,
-                                              export_h))
+                                              export_h,
+                                              f.export_req_.png_dpi))
                 {
                     SPECTRA_LOG_ERROR("app", "Failed to write PNG: {}", f.export_req_.png_path);
                 }

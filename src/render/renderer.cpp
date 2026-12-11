@@ -923,7 +923,13 @@ void Renderer::render_figure(Figure& figure)
     const bool pointer        = pointer_valid_;
     legend_overlay_active_    = false;
     pointer_valid_            = false;
-    begin_render_pass();
+    // The figure is the whole image here: a background override fills all of
+    // it, not just the axes-plus-margins region render_figure_background()
+    // paints (the rest would keep the theme canvas: a two-tone export).
+    if (figure.style().background_override && !transparent_background_)
+        begin_render_pass(series_view_color(figure.style().background));
+    else
+        begin_render_pass();
     render_figure_content(figure);
     render_text(static_cast<float>(figure.width()), static_cast<float>(figure.height()));
     end_render_pass();

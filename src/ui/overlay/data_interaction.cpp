@@ -1203,6 +1203,26 @@ void DataInteraction::finish_region_select()
     region_.finish(region_axes_ ? region_axes_ : active_axes_);
 }
 
+void DataInteraction::set_region_action_callback(RegionActionCallback cb)
+{
+    region_action_ = std::move(cb);
+    if (!region_action_)
+    {
+        region_.set_action_callback(nullptr);
+        return;
+    }
+    region_.set_action_callback(
+        [this](RegionSelect::Action action)
+        {
+            const Axes* axes = region_axes_ ? region_axes_ : active_axes_;
+            if (axes && region_action_)
+                region_action_(action == RegionSelect::Action::ExportCsv,
+                               axes,
+                               region_.data_x_min(),
+                               region_.data_x_max());
+        });
+}
+
 void DataInteraction::dismiss_region_select()
 {
     region_.dismiss();
@@ -2057,6 +2077,16 @@ uint64_t DataInteraction::overlay_fingerprint(const Figure& figure) const
         h = fnv_mix(h, a.axes_index);
         h = fnv_mix(h, a.text.data(), a.text.size());
     }
+    // A dragged legend is a change to save.  LegendEntry::outside is not
+    // hashed: the layout decides it, not the user.
+    for (const auto& l : snap.legends)
+    {
+        if (l.dx == 0.0f && l.dy == 0.0f)
+            continue;
+        h = fnv_mix(h, l.axes_index);
+        h = fnv_mix(h, l.dx);
+        h = fnv_mix(h, l.dy);
+    }
     return h;
 }
 
@@ -2150,6 +2180,28 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
         snap.annotations.push_back(std::move(ae));
     }
 
+    // Legends: drag offset and automatic outside placement, indexed as
+    // draw_legend_for_figure() does (2D axes, then all_axes()).
+    {
+        const auto fig_id      = reinterpret_cast<uintptr_t>(&figure);
+        const bool best        = figure.legend().position == LegendPosition::Best;
+        size_t     idx         = 0;
+        auto       capture_one = [&](const AxesBase* ax)
+        {
+            OverlaySnapshot::LegendEntry le;
+            le.axes_index    = idx;
+            const bool moved = legend_.drag_offset(fig_id, idx, le.dx, le.dy);
+            le.outside       = ax && best && ax->outside_legend_area().w > 0.0f;
+            if (moved || le.outside)
+                snap.legends.push_back(le);
+            ++idx;
+        };
+        for (const auto& ax : figure.axes())
+            capture_one(ax.get());
+        for (const auto& ax : figure.all_axes())
+            capture_one(ax.get());
+    }
+
     return snap;
 }
 
@@ -2165,6 +2217,29 @@ void DataInteraction::restore_overlay_snapshot(const OverlaySnapshot& snapshot, 
 
 void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, Figure& figure)
 {
+    // Legends first: they do not depend on markers or annotations.
+    {
+        const auto   fig_id = reinterpret_cast<uintptr_t>(&figure);
+        const size_t n2d    = figure.axes().size();
+        for (const auto& le : snapshot.legends)
+        {
+            AxesBase* ax = nullptr;
+            if (le.axes_index < n2d)
+                ax = figure.axes_mut()[le.axes_index].get();
+            else if (le.axes_index - n2d < figure.all_axes().size())
+                ax = figure.all_axes_mut()[le.axes_index - n2d].get();
+            if (!ax)
+                continue;
+            legend_.set_drag_offset(fig_id, le.axes_index, le.dx, le.dy);
+            // An automatic legend keeps the strip it has (legend_layout::
+            // auto_outside): reserve a token strip so the first layout puts
+            // it outside again whatever part of the data is in view.
+            if (le.outside && figure.legend().position == LegendPosition::Best
+                && !(ax->outside_legend_area().w > 0.0f))
+                ax->set_viewport(Rect{0.0f, 0.0f, 100.0f, 100.0f}, 1.0f);
+        }
+    }
+
     // Helper: resolve an axes index to a pointer
     auto resolve_axes_ptr = [&](size_t idx) -> const Axes*
     {

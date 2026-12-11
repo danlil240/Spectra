@@ -95,6 +95,7 @@ class DataInteraction;
 class DockSystem;
 class ExportFormatRegistry;
 class ExportOptionsDialog;
+class CsvExportDialog;
 class KeyframeInterpolator;
 class ModeTransition;
 class OverlayRegistry;
@@ -456,6 +457,8 @@ class ImGuiIntegration
     // Native "Open File" dialog (File > Open File..., start page): CSV/TSV,
     // ULog, MCAP and .spectra layouts, routed by open_path().
     void open_file_with_dialog();
+    // Folder of the most recently opened data file ("" = home).
+    std::string data_folder() const;
 
     // Opens @p path as if it were dropped on the window (classify_open_file()):
     // CSV/TSV -> column picker, ULog/MCAP -> log browser, .spectra/.json ->
@@ -494,6 +497,11 @@ class ImGuiIntegration
     // preview texture upload to this window's Vulkan backend.
     void                 set_export_dialog(ExportOptionsDialog* d);
     ExportOptionsDialog* export_dialog() const { return export_dialog_; }
+    void                 set_csv_export_dialog(CsvExportDialog* d) { csv_export_dialog_ = d; }
+    // Opens the CSV export options (File > Export > CSV Data) for the active figure.
+    void open_csv_export_options();
+    // ROI tool: copy (or export to a .csv) the rows of @p axes in [x_min, x_max].
+    void region_csv_action(bool export_csv, const Axes* axes, double x_min, double x_max);
 
     // Tab bar (owned externally by App)
     void    set_tab_bar(TabBar* tb) { tab_bar_ = tb; }
@@ -1060,7 +1068,8 @@ class ImGuiIntegration
     ui::settings::SettingsPanel* settings_panel_ = nullptr;
 
     // Export options dialog — not owned.
-    ExportOptionsDialog* export_dialog_ = nullptr;
+    ExportOptionsDialog* export_dialog_     = nullptr;
+    CsvExportDialog*     csv_export_dialog_ = nullptr;
 
     // Settings store — not owned.
     ui::settings::SettingsStore*            settings_store_ = nullptr;
@@ -1216,6 +1225,7 @@ class ImGuiIntegration
     void             set_document_session(DocumentSession* doc) { document_ = doc; }
     void             set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
     DocumentSession* document_session() const { return document_; }
+    void             set_recovery_quiet(bool quiet) { recovery_quiet_ = quiet; }
     ui::ToastQueue*  toast_queue() const { return toasts_; }
     // Draws the toast stack, the Save / Don't Save / Cancel prompt and the
     // crash-recovery prompt.  Called at the end of build_ui()/build_empty_ui().
@@ -1226,10 +1236,14 @@ class ImGuiIntegration
     void             draw_unsaved_changes_prompt();
     void             draw_recovery_prompt();
     DocumentSession* document_ = nullptr;
-    ui::ToastQueue*  toasts_   = nullptr;
-    std::string      open_submenu_label_;    // cascading submenu open in the command bar
-    Rect             open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
-    bool             submenu_item_clicked_ = false;
+    // Recovery is offered once per window; quietly (a notification, no modal)
+    // when the launch already opens files or a layout.
+    bool            recovery_offered_ = false;
+    bool            recovery_quiet_   = false;
+    ui::ToastQueue* toasts_           = nullptr;
+    std::string     open_submenu_label_;    // cascading submenu open in the command bar
+    Rect            open_submenu_rect_{};   // its popup rect last frame (menu auto-close)
+    bool            submenu_item_clicked_ = false;
 
     // Draws the rows of a command-bar menu (and cascading submenus) in the
     // current popup.  Returns true when an item ran and the menu should close.

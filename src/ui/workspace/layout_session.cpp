@@ -10,9 +10,7 @@
 #include <spectra/series.hpp>
 
 #include "data_binding.hpp"
-#include "../dialog_env_guard.hpp"
-#include "../native_dialog_policy.hpp"
-#include "../../../third_party/tinyfiledialogs.h"
+#include "../dialogs/file_dialog.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include "imgui.h"
@@ -121,11 +119,9 @@ void LayoutSession::pick_csv_for_selected()
     const auto b = parse_data_binding(slots_[selected_].uri);
     if (!b || b->scheme != BindingScheme::Csv)
         return;
-    if (!native_dialogs_enabled())
-        return;
-    DialogEnvGuard env_guard;
-    char const*    filters[3] = {"*.csv", "*.tsv", "*.txt"};
-    std::string    start      = last_dir;
+    const std::string source = b->source;
+    // Start in the last used folder, else the home folder.
+    std::string start = last_dir;
     if (start.empty())
     {
         const char* home = std::getenv("HOME");
@@ -133,21 +129,16 @@ void LayoutSession::pick_csv_for_selected()
             home = std::getenv("USERPROFILE");
         start = (home && *home) ? home : "/";
     }
-    if (!start.empty() && start.back() != '/' && start.back() != '\\')
-        start += '/';
-    const std::string title  = "Locate " + b->source;
-    const char*       result = tinyfd_openFileDialog(title.c_str(),
-                                               (start + b->source).c_str(),
-                                               3,
-                                               filters,
-                                               "CSV files",
-                                               0);
-    if (!result)
-        return;
-    const std::string path = result;
-    const size_t      n    = use_csv_file(b->source, path);
-    status_                = n > 0 ? "Bound " + std::to_string(n) + " series to " + path
-                                   : "Could not bind " + b->source + " to " + path;
+    ask_open_path_async("Locate " + source,
+                        {"*.csv", "*.tsv", "*.txt"},
+                        "CSV files",
+                        start,
+                        [this, source](const std::string& path)
+                        {
+                            const size_t n = use_csv_file(source, path);
+                            status_ = n > 0 ? "Bound " + std::to_string(n) + " series to " + path
+                                            : "Could not bind " + source + " to " + path;
+                        });
 }
 
 void LayoutSession::draw()

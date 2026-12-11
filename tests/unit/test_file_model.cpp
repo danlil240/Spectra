@@ -38,6 +38,7 @@
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/window/window_placement.hpp"
+    #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/document_tracker.hpp"
     #include "ui/workspace/figure_serializer.hpp"
@@ -54,6 +55,12 @@ namespace fs = std::filesystem;
 
 namespace
 {
+
+// Menu text for a stored binding: "Ctrl+S" here, "Cmd+S" on macOS.
+[[maybe_unused]] std::string shown(const char* binding)
+{
+    return spectra::Shortcut::from_string(binding).display_string();
+}
 
 int64_t own_pid()
 {
@@ -386,6 +393,99 @@ TEST(DocumentSession, SaveWritesTheDocumentAndClearsModified)
     fs::remove_all(dir);
 }
 
+// Pan / zoom is not an edit: no modified flag, no prompt.  The view of a
+// saved document is kept beside it and comes back when the file is reopened.
+TEST(DocumentSession, ViewChangeIsKeptWithoutModifyingTheDocument)
+{
+    const fs::path dir  = fresh_dir("view_state");
+    const fs::path file = dir / "doc.spectra";
+    auto           fig  = figure_with_line();
+
+    auto make_doc = [&](DocumentSession& doc, Figure* f)
+    {
+        doc.set_snapshot_fn([f]() { return snapshot_of({{1, f}}); });
+        doc.set_encode_fn(
+            [f]()
+            {
+                WorkspaceDocumentContents c;
+                std::ostringstream        os(std::ios::binary);
+                FigureSerializer::save(os, *f);
+                c.figure_blobs.push_back(os.str());
+                return WorkspaceDocument::encode(c);
+            });
+        doc.set_view_state_fns([f]() { return view_fingerprint({f}); },
+                               [f]() { return capture_view_state({f}); });
+        doc.enable_view_state((dir / "views").string());
+        doc.set_view_state_debounce(std::chrono::milliseconds(0));
+    };
+
+    const double big = 1765432100.123456;   // epoch seconds: needs double precision
+    {
+        DocumentSession doc;
+        make_doc(doc, fig.get());
+        ASSERT_TRUE(doc.save_to(file.string()));
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+
+        fig->axes()[0]->xlim(big, big + 0.25);
+        fig->axes()[0]->ylim(-3.5, 7.25);
+        doc.detect_changes();
+        EXPECT_FALSE(doc.is_modified());
+        // Closing does not ask, and stores the view.
+        EXPECT_TRUE(doc.confirm_close_window({}));
+        EXPECT_FALSE(doc.prompt().is_open());
+        EXPECT_FALSE(doc.load_view_state(file.string()).empty());
+    }
+
+    // "Reopen": a figure with the file's limits gets the stored view.
+    auto reopened = figure_with_line();
+    {
+        DocumentSession doc;
+        make_doc(doc, reopened.get());
+        const std::string view = doc.load_view_state(file.string());
+        ASSERT_FALSE(view.empty());
+        ASSERT_TRUE(apply_view_state(view, {reopened.get()}));
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->x_limits().min, big);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->x_limits().max, big + 0.25);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().min, -3.5);
+        EXPECT_DOUBLE_EQ(reopened->axes()[0]->y_limits().max, 7.25);
+        doc.adopt_opened(file.string());
+        EXPECT_FALSE(doc.is_modified());
+
+        // The debounced tick writes a later view change too.
+        reopened->axes()[0]->ylim(0.0, 1.0);
+        doc.tick_autosave();   // sees the change
+        doc.tick_autosave();   // at rest: written
+        Figure probe({.width = 320, .height = 240});
+        probe.subplot(1, 1, 1);
+        ASSERT_TRUE(apply_view_state(doc.load_view_state(file.string()), {&probe}));
+        EXPECT_DOUBLE_EQ(probe.axes()[0]->y_limits().max, 1.0);
+
+        // A view of other figures (count / axes mismatch) is not applied.
+        Figure two({.width = 320, .height = 240});
+        two.subplot(1, 2, 1);
+        two.subplot(1, 2, 2);
+        EXPECT_FALSE(apply_view_state(doc.load_view_state(file.string()), {&two}));
+        EXPECT_FALSE(apply_view_state("garbage", {&probe}));
+
+        // Saving puts the view in the file: the stored one is dropped.
+        ASSERT_TRUE(doc.save_to(file.string()));
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+    }
+
+    // A stored view of an older version of the file is ignored.
+    {
+        DocumentSession doc;
+        make_doc(doc, fig.get());
+        doc.adopt_opened(file.string());
+        fig->axes()[0]->ylim(10.0, 20.0);
+        doc.flush_view_state();
+        ASSERT_FALSE(doc.load_view_state(file.string()).empty());
+        std::ofstream(file, std::ios::binary | std::ios::app) << "more";
+        EXPECT_TRUE(doc.load_view_state(file.string()).empty());
+    }
+    fs::remove_all(dir);
+}
+
 TEST(DocumentSession, CloseWindowAsksOnlyWhenModified)
 {
     auto            fig = figure_with_line();
@@ -529,11 +629,12 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
         clean.enable_autosave(dir.string());
         clean.detect_changes();
     }
-    // A clean close leaves only the earlier orphan.
+    // A clean close leaves only the earlier orphan and its info sidecar.
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
         files += e.is_regular_file() ? 1 : 0;
-    EXPECT_EQ(files, 1u);
+    EXPECT_EQ(files, 2u);
+    EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(autosave_path)));
     fs::remove_all(dir);
 }
 
@@ -592,6 +693,59 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
         EXPECT_FALSE(fs::exists(f));
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
     EXPECT_TRUE(fs::exists(dir / alive_name));
+    fs::remove_all(dir);
+}
+
+// QA 2026-12: a recovered workspace forgot which file it was and the prompt
+// could not say what it would restore.
+TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
+{
+    const fs::path dir = fresh_dir("recovery_info");
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    const std::string orphan = (dir / "autosave-999999-aaaa.spectra").string();
+    std::ofstream(orphan, std::ios::binary) << WorkspaceDocument::encode({"{}", {}});
+    DocumentSession::RecoveryInfo info;
+    info.original_path = (dir / "session 1.spectra").string();
+    info.figures       = 2;
+    ASSERT_TRUE(DocumentSession::write_recovery_info(orphan, info));
+    // The sidecar is not itself an autosave.
+    EXPECT_EQ(DocumentSession::find_orphan_autosaves(dir.string()).size(), 1u);
+
+    const auto back = DocumentSession::read_recovery_info(orphan);
+    EXPECT_EQ(back.original_path, info.original_path);
+    EXPECT_EQ(back.figures, 2u);
+    EXPECT_GT(back.saved_unix, 0);
+
+    ui::ToastQueue  toasts;
+    DocumentSession doc;
+    doc.set_toasts(&toasts);
+    doc.set_open_fn([](const std::string&) { return true; });
+    doc.enable_autosave(dir.string());
+    ASSERT_TRUE(doc.check_recovery());
+    ASSERT_EQ(doc.recovery_infos().size(), 1u);
+    const std::string q = doc.recovery_question();
+    EXPECT_EQ(q.rfind("Restore unsaved changes to session 1.spectra (2 figures, autosaved ", 0), 0u)
+        << q;
+    EXPECT_EQ(q.back(), '?');
+
+    // Restored into an empty window it is that file again, with unsaved changes.
+    EXPECT_EQ(doc.restore_recovery(), 1u);
+    EXPECT_EQ(doc.path(), info.original_path);
+    EXPECT_TRUE(doc.is_modified());
+    size_t files = 0;
+    for (const auto& e : fs::directory_iterator(dir))
+        files += e.is_regular_file() ? 1 : 0;
+    EXPECT_EQ(files, 0u);   // autosave and sidecar are gone
+
+    // Wording for the other cases.
+    EXPECT_EQ(DocumentSession::recovery_question({}), "Restore unsaved changes?");
+    DocumentSession::RecoveryInfo untitled;
+    untitled.figures = 1;
+    EXPECT_EQ(DocumentSession::recovery_question({untitled}),
+              "Restore unsaved changes to an untitled workspace (1 figure)?");
+    EXPECT_EQ(DocumentSession::recovery_question({untitled, untitled}),
+              "Restore unsaved changes to 2 workspaces?");
     fs::remove_all(dir);
 }
 
@@ -716,6 +870,40 @@ TEST(ExportFigureCsv, WritesLineSeriesAndRefusesEmptyFigures)
     empty.subplot(1, 1, 1);
     EXPECT_FALSE(export_figure_csv(empty, (dir / "e.csv").string(), &error));
     EXPECT_FALSE(error.empty());
+    fs::remove_all(dir);
+}
+
+// The ROI tool copies / exports one subplot's rows inside the rectangle's x-range.
+TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    std::vector<float> ya = {10.0f, 11.0f, 12.0f, 13.0f, 14.0f};
+    std::vector<float> yb = {20.0f, 21.0f, 22.0f, 23.0f, 24.0f};
+    fig.subplot(1, 2, 1).line(xs, ya).label("a");
+    fig.subplot(1, 2, 2).line(xs, yb).label("b");
+
+    CsvExportOptions o;
+    o.only_axes   = fig.axes()[1].get();
+    o.x_range_set = true;
+    o.x_min       = 2.5;   // given in either order
+    o.x_max       = 0.5;
+    SeriesTableStats  stats;
+    const std::string csv = figure_series_table(fig, o, ',', &stats);
+    EXPECT_EQ(stats.series, 1u);
+    EXPECT_EQ(stats.rows, 2u);
+    EXPECT_NE(csv.find("1,21"), std::string::npos) << csv;
+    EXPECT_NE(csv.find("2,22"), std::string::npos) << csv;
+    EXPECT_EQ(csv.find("23"), std::string::npos) << csv;
+    EXPECT_EQ(csv.find("11"), std::string::npos) << csv;   // the other subplot
+
+    // Nothing inside the range: refused with the reason.
+    o.x_min = 100.0;
+    o.x_max = 200.0;
+    std::string    error;
+    const fs::path dir = fresh_dir("csv_roi");
+    EXPECT_FALSE(export_figure_csv(fig, (dir / "r.csv").string(), o, nullptr, &error));
+    EXPECT_NE(error.find("selected x-range"), std::string::npos) << error;
     fs::remove_all(dir);
 }
 
@@ -851,9 +1039,11 @@ TEST_F(FileModelFixture, FileCommandsAndShortcuts)
         {"file.open", "Ctrl+O"},
         {"file.save", "Ctrl+S"},
         {"file.save_as", "Ctrl+Shift+S"},
-        {"file.export_png", "Ctrl+E"},
-        {"file.export_svg", "Ctrl+Shift+E"},
-        {"file.export_pdf", ""},
+        {"file.export_again", "Ctrl+E"},
+        {"file.export_dialog", "Ctrl+Shift+E"},
+        {"file.export_png", ""},
+        {"file.export_svg", ""},
+        {"file.export_pdf", "Ctrl+Alt+E"},
         {"file.export_csv", ""},
         {"figure.close", "Ctrl+W"},
     };
@@ -912,9 +1102,16 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     std::vector<std::string> export_ids;
     for (const auto& sub : exp->submenu)
         export_ids.push_back(sub.command_id);
-    for (const char* id :
-         {"file.export_png", "file.export_svg", "file.export_pdf", "file.export_csv"})
+    for (const char* id : {"file.export_dialog",
+                           "file.export_again",
+                           "file.export_png",
+                           "file.export_svg",
+                           "file.export_pdf",
+                           "file.export_csv"})
         EXPECT_NE(std::find(export_ids.begin(), export_ids.end(), id), export_ids.end()) << id;
+    // The dialog with size / DPI / theme / style comes first.
+    ASSERT_FALSE(exp->submenu.empty());
+    EXPECT_EQ(exp->submenu.front().command_id, "file.export_dialog");
 
     // The command bar draws Export as a cascading submenu with shortcuts.
     const auto items =
@@ -930,10 +1127,12 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     }
     ASSERT_NE(exp_item, nullptr);
     ASSERT_GE(exp_item->children.size(), 4u);
-    EXPECT_EQ(exp_item->children[0].label, "PNG Image...");
-    EXPECT_EQ(exp_item->children[0].shortcut, "Ctrl+E");
+    EXPECT_EQ(exp_item->children[0].label, "Export Figure...");
+    EXPECT_EQ(exp_item->children[0].shortcut, shown("Ctrl+Shift+E"));
+    EXPECT_EQ(exp_item->children[1].label, "Export Again");
+    EXPECT_EQ(exp_item->children[1].shortcut, shown("Ctrl+E"));
     ASSERT_NE(save_item, nullptr);
-    EXPECT_EQ(save_item->shortcut, "Ctrl+S");
+    EXPECT_EQ(save_item->shortcut, shown("Ctrl+S"));
 
     // Open Recent lists saved files once there are some.
     const fs::path dir = fresh_dir("menu_recent");

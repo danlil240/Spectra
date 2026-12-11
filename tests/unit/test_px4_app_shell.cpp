@@ -44,6 +44,12 @@ using namespace spectra::adapters::px4;
 namespace
 {
 
+// Menu text for a stored binding: "Ctrl+S" here, "Cmd+S" on macOS.
+[[maybe_unused]] std::string shown(const char* binding)
+{
+    return spectra::Shortcut::from_string(binding).display_string();
+}
+
 class ULogBuilder
 {
    public:
@@ -1201,9 +1207,9 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
 
     register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
     shell.register_commands(registry, shortcuts);
-    EXPECT_EQ(resolve(open->command_id), "Ctrl+O");
+    EXPECT_EQ(resolve(open->command_id), shown("Ctrl+O"));
     EXPECT_EQ(quit->command_id, "app.quit");
-    EXPECT_EQ(resolve(quit->command_id), "Ctrl+Q");
+    EXPECT_EQ(resolve(quit->command_id), shown("Ctrl+Q"));
     EXPECT_EQ(registry.find("px4.app.quit"), nullptr);
 
     EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));

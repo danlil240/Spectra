@@ -3,6 +3,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cstddef>
+    #include <functional>
     #include <spectra/color.hpp>
     #include <spectra/series.hpp>
     #include <string>
@@ -120,6 +121,14 @@ class RegionSelect
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
     void set_target_axes(Axes* ax) { target_axes_ = ax; }
 
+    // Copy / Export CSV buttons of the mini-toolbar (shown when set).
+    enum class Action
+    {
+        Copy,
+        ExportCsv,
+    };
+    void set_action_callback(std::function<void(Action)> cb) { on_action_ = std::move(cb); }
+
    private:
     // Draw the floating mini-toolbar with statistics
     void draw_mini_toolbar(float rx0,
@@ -134,6 +143,8 @@ class RegionSelect
 
     // Compute statistics from selected_points_
     void compute_statistics();
+
+    std::function<void(Action)> on_action_;
 
     bool dragging_      = false;
     bool has_selection_ = false;

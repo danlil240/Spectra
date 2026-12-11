@@ -235,7 +235,8 @@ void App::run_multiproc()
                     if (!ImageExporter::write_png(fig->export_req_.png_path,
                                                   pixels.data(),
                                                   export_w,
-                                                  export_h))
+                                                  export_h,
+                                                  fig->export_req_.png_dpi))
                         SPECTRA_LOG_ERROR("app",
                                           "Failed to write PNG: {}",
                                           fig->export_req_.png_path);

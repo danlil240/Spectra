@@ -126,6 +126,16 @@ class App
     /// @brief Style applied to new figures, or nullopt for the built-in look.
     const std::optional<StyleSheet>& default_style() const { return default_style_; }
 
+    /// @brief Write the pending Figure::save_png() / save_svg() / save_pdf()
+    /// requests of every figure now, without waiting for run().
+    ///
+    /// A windowed app renders each figure alone, offscreen (no window is needed
+    /// and no window chrome ends up in the image).  Does nothing for a headless
+    /// app, which writes its exports in run().  A request that cannot be served
+    /// yet (no render device) stays queued for run().  Returns the number of
+    /// files written.
+    size_t flush_exports();
+
     /// @brief Run the application until all windows close (blocking).
     ///
     /// Runs in-process, or in multi-process mode when a backend socket is configured.

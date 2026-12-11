@@ -15,10 +15,12 @@ class Figure;
 class ImageExporter
 {
    public:
+    /// @p dpi > 0 stores the resolution (pixels per inch) in a pHYs chunk.
     static bool write_png(const std::string& path,
                           const uint8_t*     rgba_data,
                           uint32_t           width,
-                          uint32_t           height);
+                          uint32_t           height,
+                          float              dpi = 0.0f);
 
     static std::vector<uint8_t> write_png_to_memory(const uint8_t* rgba_data,
                                                     uint32_t       width,

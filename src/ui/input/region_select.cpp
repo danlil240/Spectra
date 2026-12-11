@@ -410,6 +410,9 @@ void RegionSelect::draw_mini_toolbar(float rx0,
     for (const auto& r : rows)
         content_w = std::max(content_w, font->CalcTextSizeA(font_size, 520.0f, 0.0f, r.c_str()).x);
 
+    // Room for the button row when it also has Copy Data and Export CSV.
+    if (on_action_)
+        content_w = std::max(content_w, 400.0f);
     const float toolbar_w = content_w + pad * 2.0f;
     const float toolbar_h = pad * 2.0f + row_h * static_cast<float>(rows.size()) + btn_row_h + 6.0f;
 
@@ -486,6 +489,16 @@ void RegionSelect::draw_mini_toolbar(float rx0,
                 target_axes_->ylim(y_lo, y_hi);
                 dismiss();
             }
+        }
+        if (on_action_)
+        {
+            // The rows of this subplot inside the rectangle's x-range.
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy Data"))
+                on_action_(Action::Copy);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Export CSV..."))
+                on_action_(Action::ExportCsv);
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Dismiss"))

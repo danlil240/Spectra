@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdio>
 #include <gtest/gtest.h>
 #include <spectra/easy.hpp>
 #include <vector>
@@ -382,9 +383,18 @@ TEST_F(EasyAPITest, SavePdfSetsPath)
 {
     std::vector<float> x = {0, 1}, y = {0, 1};
     spectra::plot(x, y);
+    std::remove("/tmp/test_easy_api.pdf");
     EXPECT_TRUE(spectra::save_pdf("/tmp/test_easy_api.pdf"));
-    EXPECT_EQ(spectra::detail::easy_state().ensure_figure().export_req_.pdf_path,
-              "/tmp/test_easy_api.pdf");
+    // The easy API writes the file before returning (not only when show()
+    // ends), so the request is already served.
+    EXPECT_TRUE(spectra::detail::easy_state().ensure_figure().export_req_.pdf_path.empty());
+    std::FILE* f = std::fopen("/tmp/test_easy_api.pdf", "rb");
+    ASSERT_NE(f, nullptr);
+    char head[5] = {};
+    EXPECT_EQ(std::fread(head, 1, 4, f), 4u);
+    std::fclose(f);
+    EXPECT_STREQ(head, "%PDF");
+    std::remove("/tmp/test_easy_api.pdf");
 }
 
 // ─── On Update ──────────────────────────────────────────────────────────────

@@ -48,6 +48,8 @@
     #include "../workspace/layout_session.hpp"
     #include "../settings/settings_panel.hpp"
     #include "../overlay/export_options_dialog.hpp"
+    #include "../overlay/csv_export_dialog.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
@@ -496,6 +498,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // picked up on a frame, so keep frames coming until the preview lands.
     if (export_dialog_ && export_dialog_->wants_frames())
         return true;
+    // A native file dialog runs as a child process polled once per frame.
+    if (FileDialogService::instance().active())
+        return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
     if (const ImGuiContext* g = ImGui::GetCurrentContext();
@@ -805,6 +810,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_status_bar();
     if (export_dialog_)
         export_dialog_->draw(&figure);
+    if (csv_export_dialog_)
+        csv_export_dialog_->draw(&figure);
     if (is_pane_chrome_visible())
     {
         draw_pane_tab_headers();   // Must run before splitters so pane_tab_hovered_ is set
@@ -1631,6 +1638,25 @@ void ImGuiIntegration::load_logo_textures(VulkanBackend& backend)
                           corner_logo_height_);
 }
 
+void ImGuiIntegration::region_csv_action(bool        export_csv,
+                                         const Axes* axes,
+                                         double      x_min,
+                                         double      x_max)
+{
+    if (!csv_export_dialog_ || !current_figure_ || !axes)
+        return;
+    if (export_csv)
+        csv_export_dialog_->export_region(axes, x_min, x_max);
+    else
+        csv_export_dialog_->copy_region(*current_figure_, axes, x_min, x_max);
+}
+
+void ImGuiIntegration::open_csv_export_options()
+{
+    if (csv_export_dialog_ && current_figure_)
+        csv_export_dialog_->open(*current_figure_);
+}
+
 void ImGuiIntegration::set_export_dialog(ExportOptionsDialog* d)
 {
     export_dialog_ = d;
@@ -1688,46 +1714,46 @@ void ImGuiIntegration::destroy_logo_textures()
     welcome_logo_height_ = 0;
 }
 
+// Folder the Open dialogs start in: where the most recent data file came from
+// (the start page's recent list), else the home folder.
+std::string ImGuiIntegration::data_folder() const
+{
+    if (settings_store_)
+    {
+        for (const auto& recent : settings_store_->data().recent_files)
+        {
+            std::error_code ec;
+            const auto      dir = std::filesystem::path(recent).parent_path();
+            if (!dir.empty() && std::filesystem::is_directory(dir, ec))
+                return dir.string();
+        }
+    }
+    return {};
+}
+
 void ImGuiIntegration::open_csv_with_dialog()
 {
-    if (!native_dialogs_enabled())
-        return;
-    DialogEnvGuard env_guard;
-    char const*    filters[3] = {"*.csv", "*.tsv", "*.txt"};
-    const char*    home_env   = std::getenv("HOME");
-    std::string    home_dir   = home_env ? std::string(home_env) + "/" : "/";
-    char const*    result =
-        tinyfd_openFileDialog("Open CSV File", home_dir.c_str(), 3, filters, "CSV files", 0);
-    if (!result)
-        return;
-    load_csv_into_dialog(result);
+    ask_open_path_async("Open CSV File",
+                        {"*.csv", "*.tsv", "*.txt"},
+                        "CSV files",
+                        data_folder(),
+                        [this](const std::string& path) { load_csv_into_dialog(path); });
 }
 
 void ImGuiIntegration::open_log_with_dialog()
 {
-    if (!log_browser_panel_ || !native_dialogs_enabled())
+    if (!log_browser_panel_)
         return;
 
     // Filters from the registry, e.g. {"*.ulg", "*.mcap"}.
     std::vector<std::string> patterns;
     for (const auto& ext : log_browser_panel_->registry().extensions())
         patterns.push_back("*." + ext);
-    std::vector<const char*> filters;
-    for (const auto& pat : patterns)
-        filters.push_back(pat.c_str());
-
-    DialogEnvGuard env_guard;
-    const char*    home_env = std::getenv("HOME");
-    std::string    home_dir = home_env ? std::string(home_env) + "/" : "/";
-    char const*    result   = tinyfd_openFileDialog("Open Log File",
-                                               home_dir.c_str(),
-                                               static_cast<int>(filters.size()),
-                                               filters.empty() ? nullptr : filters.data(),
-                                               "Log files",
-                                               0);
-    if (!result)
-        return;
-    open_log_file(result);
+    ask_open_path_async("Open Log File",
+                        std::move(patterns),
+                        "Log files",
+                        data_folder(),
+                        [this](const std::string& path) { open_log_file(path); });
 }
 
 bool ImGuiIntegration::open_log_file(const std::string& path)
@@ -1759,8 +1785,6 @@ bool ImGuiIntegration::open_log_file(const std::string& path)
 
 void ImGuiIntegration::open_file_with_dialog()
 {
-    if (!native_dialogs_enabled())
-        return;
     std::vector<std::string> patterns = {"*.csv", "*.tsv", "*.txt"};
     if (log_browser_panel_)
     {
@@ -1768,22 +1792,13 @@ void ImGuiIntegration::open_file_with_dialog()
             patterns.push_back("*." + ext);
     }
     patterns.push_back("*.spectra");
-    std::vector<const char*> filters;
-    for (const auto& pat : patterns)
-        filters.push_back(pat.c_str());
-
-    DialogEnvGuard env_guard;
-    const char*    home_env = std::getenv("HOME");
-    std::string    home_dir = home_env ? std::string(home_env) + "/" : "/";
-    char const*    result   = tinyfd_openFileDialog("Open File",
-                                               home_dir.c_str(),
-                                               static_cast<int>(filters.size()),
-                                               filters.data(),
-                                               "Data, logs and layouts",
-                                               0);
-    if (!result)
-        return;
-    open_path(result);
+    // Non-blocking: zenity / kdialog in a child process, or the in-app path
+    // prompt (also under automation).  A failed open toasts in open_path().
+    ask_open_path_async("Open File",
+                        std::move(patterns),
+                        "Data, logs and layouts",
+                        data_folder(),
+                        [this](const std::string& path) { open_path(path); });
 }
 
 bool ImGuiIntegration::open_path(const std::string& path)

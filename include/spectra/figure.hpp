@@ -146,7 +146,11 @@ struct FigureExportRequest
     uint32_t    png_height = 0;
     std::string png_theme;   ///< empty = active app theme
     bool        png_transparent   = false;
+    float       png_dpi           = 0.0f;   ///< pixels per inch for pHYs (0 = none)
     bool        copy_to_clipboard = false;
+    /// Windowed apps only: read the PNG / clipboard image back from the window
+    /// (a screenshot, UI chrome included) instead of rendering the figure alone.
+    bool        png_window_capture = false;
     std::string svg_path;
     std::string svg_theme;   ///< empty = active app theme
     bool        svg_transparent = false;
@@ -169,6 +173,9 @@ struct ExportOptions
     /// (offscreen / headless rendering only; a capture of an on-screen window
     /// stays opaque), an SVG / PDF no background rectangle.
     bool transparent = false;
+    /// PNG resolution in pixels per inch, stored in the file (pHYs chunk) so
+    /// print and layout tools place it at its physical size.  0 = not written.
+    float dpi = 0.0f;
 };
 
 /// @brief Animation state set by AnimationBuilder, driven by WindowRuntime.

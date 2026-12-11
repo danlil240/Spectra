@@ -306,7 +306,7 @@ bool Figure::save_png(const std::string& path)
 
 bool Figure::save_png(const std::string& path, uint32_t export_width, uint32_t export_height)
 {
-    return save_png(path, ExportOptions{export_width, export_height, {}, false});
+    return save_png(path, ExportOptions{export_width, export_height, {}, false, 0.0f});
 }
 
 bool Figure::save_png(const std::string& path, const ExportOptions& options)
@@ -322,6 +322,7 @@ bool Figure::save_png(const std::string& path, const ExportOptions& options)
     req->png_height      = options.height;
     req->png_theme       = options.theme;
     req->png_transparent = options.transparent;
+    req->png_dpi         = options.dpi;
     compute_layout();
     return true;
 }

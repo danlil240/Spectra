@@ -211,55 +211,8 @@ TEST_F(ServiceWindowExports, WritesPdfRequestsImmediately)
     EXPECT_TRUE(registry.get(a)->export_req_.pdf_path.empty());
 }
 
-// PNG requests are written by the offscreen figure render, for every figure
-// (shown or not), before service_window_exports() returns.  Where no render
-// device exists the request is turned into a window screenshot instead.
-namespace
-{
-// True when the request of @p fig was written to @p path by the figure render.
-bool written_offscreen(const spectra::Figure& fig, const fs::path& path)
-{
-    return fs::exists(path) && fs::file_size(path) > 0 && fig.export_req_.png_path.empty();
-}
-}   // namespace
-
-TEST_F(ServiceWindowExports, PngRequestsOfEveryFigureAreWrittenOffscreen)
-{
-    spectra::FigureRegistry registry;
-    const auto              active = add_figure(registry, "active");
-    const auto              other  = add_figure(registry, "other");
-    ASSERT_TRUE(registry.get(active)->save_png((dir_ / "active.png").string()));
-    ASSERT_TRUE(registry.get(other)->save_png((dir_ / "other.png").string(), 320, 240));
-
-    spectra::WindowPngExport png;
-    EXPECT_FALSE(spectra::service_window_exports(png, registry, active, nullptr, nullptr, nullptr));
-    EXPECT_FALSE(png.active());
-    // The active figure's request never stays pending.
-    EXPECT_TRUE(registry.get(active)->export_req_.png_path.empty());
-    if (written_offscreen(*registry.get(other), dir_ / "other.png"))
-    {
-        EXPECT_TRUE(written_offscreen(*registry.get(active), dir_ / "active.png"));
-        const std::string bytes = slurp(dir_ / "other.png");
-        ASSERT_GT(bytes.size(), 24u);
-        EXPECT_EQ(bytes.compare(1, 3, "PNG"), 0);
-        // IHDR width / height: the requested size, not a window's.
-        auto be32 = [&](size_t at)
-        {
-            return (static_cast<uint32_t>(static_cast<unsigned char>(bytes[at])) << 24)
-                   | (static_cast<uint32_t>(static_cast<unsigned char>(bytes[at + 1])) << 16)
-                   | (static_cast<uint32_t>(static_cast<unsigned char>(bytes[at + 2])) << 8)
-                   | static_cast<uint32_t>(static_cast<unsigned char>(bytes[at + 3]));
-        };
-        EXPECT_EQ(be32(16), 320u);
-        EXPECT_EQ(be32(20), 240u);
-    }
-    else
-    {
-        // No render device: the hidden figure waits for a window screenshot.
-        EXPECT_FALSE(registry.get(other)->export_req_.png_path.empty());
-        EXPECT_TRUE(registry.get(other)->export_req_.png_window_capture);
-    }
-}
+// PNG requests are served by the offscreen figure render, which needs a
+// render device: see test_window_png_export_gpu.cpp.
 
 // A request for a window screenshot (Tools > Screenshot (Window)) is never
 // served by the figure render: it waits until its figure is on screen.

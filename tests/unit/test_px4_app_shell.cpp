@@ -12,6 +12,7 @@
 #include <spectra/series_stats.hpp>
 
 #include "core/layout.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "io/logs/px4/px4_recent_files.hpp"
 #include "io/logs/px4/px4_session.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
@@ -1537,6 +1538,41 @@ TEST(Px4AppShellTest, AutoPlotAltitudeIsNegatedNedZ)
     ASSERT_EQ(alt->y_data().size(), 3u);
     EXPECT_NEAR(alt->y_offset() + alt->y_data()[0], 10.0, 1e-4);
     EXPECT_NEAR(alt->y_offset() + alt->y_data()[2], 12.0, 1e-4);
+    std::remove(path.c_str());
+}
+
+// Close All Plots wiped the layout and Ctrl+Z could not bring it back (QA S7-17).
+TEST(Px4AppShellTest, CloseAllPlotsIsUndoneAndRedone)
+{
+    const std::string    path = write_units_ulog("close_all_undo");
+    spectra::UndoManager undo;
+    Px4AppShell          shell(Px4AppConfig{});
+    spectra::Figure      fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    shell.set_undo_manager(&undo);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));   // auto plot
+
+    std::vector<std::string> titles;
+    for (const auto& g : shell.capture_session().groups)
+        titles.push_back(g.title);
+    ASSERT_GE(titles.size(), 2u);
+
+    shell.close_all_plots();
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+    ASSERT_TRUE(undo.can_undo());
+    EXPECT_EQ(undo.undo_description(), "Close All Plots");
+
+    ASSERT_TRUE(undo.undo());
+    std::vector<std::string> back;
+    for (const auto& g : shell.capture_session().groups)
+        back.push_back(g.title);
+    EXPECT_EQ(back, titles);
+    EXPECT_EQ(fig.axes().size(), titles.size());
+
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+    EXPECT_FALSE(undo.can_redo());
+    shell.set_undo_manager(nullptr);
     std::remove(path.c_str());
 }
 

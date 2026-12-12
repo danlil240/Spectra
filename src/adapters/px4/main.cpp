@@ -209,6 +209,7 @@ int main(int argc, char** argv)
         // Layouts opened here resolve ulog:// bindings against the open log.
         ui_ctx->layout_session.set_ulog_provider(&shell.ulog_binding_provider());
         shell.set_axis_link_manager(&ui_ctx->axis_link_mgr);
+        shell.set_undo_manager(&ui_ctx->undo_mgr);
         ui_ctx->imgui_ui->set_extra_draw_callback(
             [&shell, ui_ctx]()
             {
@@ -259,6 +260,10 @@ int main(int argc, char** argv)
         // The window's toasts / link manager die with its context.
         shell.set_toast_queue(nullptr);
         shell.set_axis_link_manager(nullptr);
+        if (ctx && ctx == commands_ctx)
+            shell.set_undo_manager(nullptr);
+        else
+            shell.forget_undo_manager();
     }
 #endif
 

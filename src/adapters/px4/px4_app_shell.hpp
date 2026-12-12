@@ -46,6 +46,7 @@ class CommandRegistry;
 class Figure;
 class LayoutManager;
 class ShortcutManager;
+class UndoManager;
 class WindowManager;
 }   // namespace spectra
 
@@ -272,6 +273,11 @@ class Px4AppShell
     void                      set_axis_link_manager(spectra::AxisLinkManager* mgr);
     spectra::AxisLinkManager& axis_link_manager() { return *link_mgr_; }
 
+    // Close All Plots is an undo step of `mgr`, normally the window's (null: none).
+    void set_undo_manager(spectra::UndoManager* mgr);
+    // Drop the pointer without touching it: its window is already gone.
+    void forget_undo_manager() { undo_mgr_ = nullptr; }
+
     // Plots > Link X Axes: auto-plot subplots share one X range (default on).
     bool link_x() const { return link_x_; }
     void set_link_x(bool on);
@@ -364,7 +370,8 @@ class Px4AppShell
     void auto_plot_ulog();
 
     // Remove every group (auto-generated and manually added) from the active
-    // figure.  Series the shell did not create are left alone.
+    // figure.  Series the shell did not create are left alone.  Undoable when an
+    // undo manager is set: Ctrl+Z brings the subplots back.
     void close_all_plots();
 
     // ---- Session and layout presets -------------------------------------
@@ -693,6 +700,7 @@ class Px4AppShell
     spectra::ui::ToastQueue*  toasts_{&own_toasts_};
     spectra::AxisLinkManager  own_link_mgr_;
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
+    spectra::UndoManager*     undo_mgr_{nullptr};
     bool                      link_x_{true};
     bool                      follow_live_{true};
     bool                      live_paused_{false};

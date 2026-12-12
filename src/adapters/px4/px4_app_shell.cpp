@@ -1,5 +1,7 @@
 #include "px4_app_shell.hpp"
 
+#include "ui/commands/undo_manager.hpp"
+
 #include "io/logs/px4/px4_plot_kinds.hpp"
 #include "io/logs/px4/px4_presets.hpp"
 #include "io/logs/px4/px4_session.hpp"
@@ -39,6 +41,7 @@
 #include <filesystem>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <system_error>
 
 namespace spectra::adapters::px4
@@ -344,7 +347,15 @@ Px4AppShell::Px4AppShell(const Px4AppConfig& cfg)
 
 Px4AppShell::~Px4AppShell()
 {
+    set_undo_manager(nullptr);   // its steps call back into this shell
     shutdown();
+}
+
+void Px4AppShell::set_undo_manager(spectra::UndoManager* mgr)
+{
+    if (undo_mgr_ && undo_mgr_ != mgr)
+        undo_mgr_->remove_owned(this);
+    undo_mgr_ = mgr;
 }
 
 // ---------------------------------------------------------------------------
@@ -1882,6 +1893,37 @@ void Px4AppShell::close_all_plots()
 {
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
+    // An undo step brings the layout back (QA S7-17: it was lost for good).
+    if (undo_mgr_ && !fp.groups.empty())
+    {
+        std::vector<SubplotGroup> before = capture_session().groups;
+        spectra::Figure*          fig    = fp.figure;
+        spectra::UndoAction       step;
+        step.description = "Close All Plots";
+        step.owner       = this;
+        step.undo_fn     = [this, fig, before]()
+        {
+            refresh_figure_targets();
+            if (active_plots().figure != fig)
+            {
+                toasts_->warning("Close All Plots was not undone",
+                                 "Its figure is no longer the active one.");
+                return;
+            }
+            pending_layout_.reset();
+            report_layout(apply_groups(before));
+        };
+        step.redo_fn = [this, fig]()
+        {
+            refresh_figure_targets();
+            if (active_plots().figure != fig)
+                return;
+            spectra::UndoManager* mgr = std::exchange(undo_mgr_, nullptr);   // no new step
+            close_all_plots();
+            undo_mgr_ = mgr;
+        };
+        undo_mgr_->push(std::move(step));
+    }
     fp.groups.clear();
     unlink_axes(fp);
     fp.mgr.clear();

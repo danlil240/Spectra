@@ -594,6 +594,7 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     const int hidden = oc->hidden;
     EXPECT_EQ(shown + hidden, 50);
     EXPECT_EQ(oc->first, 0);
+    EXPECT_EQ(oc->text, "+" + std::to_string(hidden) + " more");
 
     // Wheel over the plot but outside the legend: no scroll.
     frame(vp.x + 10.0f, vp.y + vp.h - 10.0f, -1.0f);
@@ -611,6 +612,12 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     EXPECT_EQ(oc->first, static_cast<int>(legend_layout::SCROLL_ENTRIES_PER_NOTCH));
     EXPECT_EQ(oc->shown, shown);
     EXPECT_EQ(oc->hidden, hidden);
+    // The cell counts the entries above and below the run, not all hidden
+    // ones as "more" (S2-40).
+    const int above = static_cast<int>(legend_layout::SCROLL_ENTRIES_PER_NOTCH);
+    EXPECT_EQ(oc->text,
+              "\xE2\x86\x91" + std::to_string(above) + " \xE2\x86\x93"
+                  + std::to_string(hidden - above));
 
     // Far down: clamped to the last full page.
     for (int i = 0; i < 30; ++i)
@@ -618,6 +625,7 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     oc = legend.overflow_cell(1, 0);
     ASSERT_NE(oc, nullptr);
     EXPECT_EQ(oc->first, 50 - shown);
+    EXPECT_EQ(oc->text, "\xE2\x86\x91" + std::to_string(50 - shown));
 
     // Hovering "+N more" now lists the entries before the run first.
     const float cx = oc->cell.x + 4.0f;

@@ -155,6 +155,7 @@ class LegendInteraction
         int         shown  = 0;           // entries drawn in the legend box
         int         hidden = 0;           // entries summarised by the cell
         int         first  = 0;           // first entry drawn (mouse-wheel scroll offset)
+        std::string text;                 // what the cell reads ("+24 more", up/down counts)
         std::string tooltip_first;        // first hidden label listed by the hover tooltip
         bool        hovered    = false;   // tooltip shown this frame
         bool        popup_open = false;   // full legend popup shown this frame

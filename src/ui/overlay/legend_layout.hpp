@@ -821,6 +821,23 @@ inline int scroll_first(float offset, int n, int shown)
     return std::clamp(first, 0, max_scroll(n, shown));
 }
 
+// Text of the window legend's overflow cell while entries [first, first +
+// shown) of n are visible: "+N more" when the run starts at the first entry,
+// else the entries above and below it (up arrow 15, down arrow 9), so the ones
+// scrolled past are not counted as "more".  Never wider than
+// overflow_text(n), which the cell is sized for.
+inline std::string scrolled_overflow_text(int n, int first, int shown)
+{
+    first           = std::clamp(first, 0, max_scroll(n, shown));
+    const int below = std::max(0, n - first - std::max(0, shown));
+    if (first == 0)
+        return overflow_text(below);
+    std::string out = "\xE2\x86\x91" + std::to_string(first);   // U+2191 up arrow
+    if (below > 0)
+        out += " \xE2\x86\x93" + std::to_string(below);   // U+2193 down arrow
+    return out;
+}
+
 // Indices of the entries a "+N more" cell summarises when entries
 // [first, first + shown) are visible: those before the run, then those after.
 inline std::vector<int> hidden_entry_indices(int n, int first, int shown)

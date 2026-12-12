@@ -1054,7 +1054,8 @@ bool LegendInteraction::draw_overflow_cell(std::span<Series* const> entries,
     // Entries the cell summarises: those before and after the visible run.
     const std::vector<int> hidden_idx = legend_layout::hidden_entry_indices(n, first, shown);
 
-    const std::string text     = legend_layout::overflow_text(hidden);
+    const std::string text     = legend_layout::scrolled_overflow_text(n, first, shown);
+    oc.text                    = text;
     const std::string popup_id = std::format("##legend_full_{:x}", key);
     const std::string cell_id  = std::format("##legend_more_{:x}", key);
 

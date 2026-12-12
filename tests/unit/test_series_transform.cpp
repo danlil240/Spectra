@@ -96,14 +96,59 @@ TEST(SeriesTransformTargets, NoSelectionUsesVisibleSeriesOfActiveAxesOnly)
     ASSERT_EQ(t.targets.size(), 1u);   // accel hidden, bottom plot untouched
     EXPECT_FALSE(t.from_selection);
     EXPECT_EQ(t.targets[0].series, p.speed);
-    EXPECT_EQ(describe_transform_targets(t), "Applies to: all series in current plot");
+    EXPECT_FALSE(t.needs_selection());
+    EXPECT_EQ(describe_transform_targets(t), "Applies to: the only series in current plot");
 
     p.bottom->title("Pressure");
     t = resolve_transform_targets(sel, &p.fig, p.bottom);
     ASSERT_EQ(t.targets.size(), 1u);
     EXPECT_EQ(t.targets[0].series, p.temp);
     EXPECT_EQ(t.plot, p.bottom);
-    EXPECT_EQ(describe_transform_targets(t), "Applies to: all series in current plot (Pressure)");
+    EXPECT_EQ(describe_transform_targets(t),
+              "Applies to: the only series in current plot (Pressure)");
+}
+
+// S2-08: with nothing selected and several series in the plot, the menu does
+// not apply to all of them; it asks for a selection.
+TEST(SeriesTransformTargets, SeveralSeriesWithoutSelectionNeedASelection)
+{
+    TwoPlots             p;
+    ui::SelectionContext sel;
+    auto                 t = resolve_transform_targets(sel, &p.fig, p.top);
+    EXPECT_EQ(t.targets.size(), 2u);
+    EXPECT_TRUE(t.needs_selection());
+    EXPECT_EQ(describe_transform_targets(t),
+              "Applies to: nothing selected - click a series first");
+
+    sel.add_series(&p.fig, p.top, p.top, 0, p.speed, 0);
+    sel.add_series(&p.fig, p.top, p.top, 0, p.accel, 1);
+    t = resolve_transform_targets(sel, &p.fig, p.top);
+    EXPECT_FALSE(t.needs_selection());   // both selected on purpose
+    EXPECT_EQ(t.targets.size(), 2u);
+}
+
+// S5-18: PX4 flight-mode / event markers (reference lines) and empty series
+// are never transformed, selected or not.
+TEST(SeriesTransformTargets, ReferenceLinesAndEmptySeriesAreSkipped)
+{
+    TwoPlots p;
+    auto&    marker = p.bottom->vline(1.5, "--");
+    marker.label("Armed");
+    marker.set_reference_line(true);
+    auto& empty = p.bottom->line();
+    empty.label("Altitude");
+
+    ui::SelectionContext sel;
+    auto                 t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_EQ(t.targets[0].series, p.temp);
+    EXPECT_FALSE(t.needs_selection());
+
+    sel.select_series(&p.fig, p.bottom, 1, &marker, 1);
+    t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    ASSERT_EQ(t.targets.size(), 1u);   // the marker is no target: falls back to the plot
+    EXPECT_FALSE(t.from_selection);
+    EXPECT_EQ(t.targets[0].series, p.temp);
 }
 
 TEST(SeriesTransformTargets, FallsBackToFirstAxesAndIgnoresForeignSelection)

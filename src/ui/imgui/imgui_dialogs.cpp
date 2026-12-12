@@ -674,8 +674,10 @@ void ImGuiIntegration::draw_transform_params_dialog()
             params.fft_sample_rate = xform_param_fft_fs_;
         }
 
-        const auto targets =
+        auto targets =
             resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
+        if (targets.needs_selection())
+            targets.targets.clear();   // never guess which series (S2-08)
         DataTransform xform(type, params);
 
         if (type == TransformType::FFT && xform_param_fft_subplot_ && !targets.targets.empty())

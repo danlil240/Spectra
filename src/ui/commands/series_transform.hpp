@@ -40,19 +40,26 @@ struct SeriesTransformTargets
     std::vector<SeriesTransformTarget> targets;
     bool                               from_selection = false;
     Axes*                              plot           = nullptr;   // current plot (no selection)
+
+    // Nothing is selected and the current plot has several series: the
+    // Transforms menu does not guess which (S2-08) and asks for a selection.
+    bool needs_selection() const;
 };
 
 // Target rule: the selected line/scatter series of `figure` (inspector or
 // legend selection, hidden ones included) when the selection holds any;
 // otherwise every visible line/scatter series of the current plot.  The
 // current plot is the selected axes, else `active` when it belongs to
-// `figure`, else the figure's first 2D axes.
+// `figure`, else the figure's first 2D axes.  Reference lines (hline /
+// vline, PX4 flight-mode and event markers) and empty series are never
+// targets.
 SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel,
                                                  Figure*                     figure,
                                                  Axes*                       active);
 
-// Menu caption, e.g. "Applies to: 2 selected series" or
-// "Applies to: all series in current plot (Pressure)" (plot title when set).
+// Menu caption, e.g. "Applies to: 2 selected series",
+// "Applies to: the only series in current plot (Pressure)" (plot title when
+// set) or "Applies to: nothing selected - click a series first".
 std::string describe_transform_targets(const SeriesTransformTargets& targets);
 
 struct SeriesTransformSpec

@@ -88,10 +88,37 @@
         </div>
       </section>
 
-      <section class="section">
+      <section class="section" id="install">
         <div class="container">
-          <h2>Build &amp; Install</h2>
-          <p>The PX4 adapter is enabled by default when its dependencies are present.</p>
+          <h2>Install</h2>
+          <p>
+            Spectra PX4 is an add-on with its own package. It runs on its own, so you do not need
+            to install Spectra first, and there is nothing to build. Get the files from the
+            <a href="https://github.com/danlil240/Spectra/releases/latest">latest release</a>.
+            Separate packages start with version 0.5.2; in 0.5.1 <code>spectra-px4</code> came
+            inside the main Spectra download.
+          </p>
+          <p><strong>Windows</strong>: run <code>spectra-px4-X.Y.Z-win64.exe</code>. It adds
+            <em>Spectra PX4</em> to the Start menu, and double-clicking a <code>.ulg</code> log
+            opens it there. Vulkan comes with your NVIDIA, AMD or Intel graphics driver.</p>
+          <p><strong>Ubuntu 22.04, 24.04, 26.04</strong>: add the APT repository once and install
+            <code>spectra-px4</code>. <em>Spectra PX4</em> is then in the app menu and
+            <code>spectra-px4</code> on the command line.</p>
+          <pre><code>curl -fsSL https://danlil240.github.io/Spectra/apt/spectra-archive-keyring.asc \
+  | sudo gpg --dearmor -o /etc/apt/keyrings/spectra.gpg
+echo "deb [signed-by=/etc/apt/keyrings/spectra.gpg] https://danlil240.github.io/Spectra/apt $(lsb_release -cs) main" \
+  | sudo tee /etc/apt/sources.list.d/spectra.list
+sudo apt update &amp;&amp; sudo apt install spectra-px4
+spectra-px4 flight.ulg</code></pre>
+          <p><strong>macOS (Apple Silicon, experimental)</strong>: install the Vulkan
+            runtime, unpack <code>spectra-px4-X.Y.Z-Darwin.tar.gz</code> and run it from a terminal.
+            The program is not signed yet, so clear the download flag once.</p>
+          <pre><code>brew install vulkan-loader molten-vk
+tar -xzf spectra-px4-*-Darwin.tar.gz
+xattr -dr com.apple.quarantine spectra-px4-*-Darwin
+./spectra-px4-*-Darwin/bin/spectra-px4 flight.ulg</code></pre>
+          <p>The main <code>spectra</code> app opens ULog files too, with the same log panel.</p>
+          <h3>Build from source</h3>
           <pre><code>cmake -B build -DSPECTRA_USE_PX4=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target spectra-px4 -j$(nproc)
 ./build/spectra-px4 --help</code></pre>

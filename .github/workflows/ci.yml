@@ -196,7 +196,13 @@ jobs:
           cpack -G TGZ
           cpack -G DEB
           cpack -G RPM
+          # The PX4 viewer ships as its own add-on package (spectra-px4).
+          cpack -G DEB -D SPECTRA_CPACK_FLAVOR=px4
           ls -la ./*.tar.gz ./*.deb ./*.rpm
+          # Spectra's own package must not carry the add-ons.
+          if dpkg-deb -c spectra_*.deb | grep -E "spectra-(px4|ros)"; then
+            echo "::error::spectra .deb contains add-on files"; exit 1
+          fi
 
       - name: Smoke-test DEB install (clean container)
         if: matrix.package
@@ -210,7 +216,7 @@ jobs:
             apt-get install -y --no-install-recommends /pkgs/*.deb
             spectra --version
             spectra-backend --version
-            for b in spectra spectra-backend; do
+            for b in spectra spectra-backend spectra-px4; do
               if ldd "$(command -v "$b")" | grep "not found"; then exit 1; fi
             done
           '
@@ -580,6 +586,21 @@ jobs:
         run: |
           cd build
           ctest --output-on-failure -LE gpu -C ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
+
+      # The release ships these installers (Spectra, and the PX4 add-on); build
+      # them and install each silently so a broken Start menu entry or .ulg
+      # association shows up before a release.
+      - name: Build and test the Windows installers
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH = "${env:ProgramFiles(x86)}\NSIS;$env:PATH"
+          }
+          cd build
+          cpack -G NSIS -C ${{ env.BUILD_TYPE }}
+          cpack -G NSIS -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
+          & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 
   # ─── Golden Image Tests (lavapipe software Vulkan) ───────────────────────
   golden-tests:

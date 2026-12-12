@@ -61,8 +61,8 @@ apps, Jupyter notebooks or your own tools.
 - **C++, Python and Rust** — a native C++20 library, plus Python and Rust clients that start the
   Spectra backend for you.
 - **Headless export** — render PNG, SVG, PDF, GIF or MP4 without a window, for CI and batch jobs.
-- **Open your data** — drop a CSV file, a PX4 ULog or an MCAP log on the window and drag fields
-  onto plots; save the dashboard as a layout file and reopen it on new data.
+- **Open your data** — drop a CSV, MCAP or ULog file on the window and drag fields onto plots;
+  save the dashboard as a layout file and reopen it on new data.
 
 ## Why Spectra?
 
@@ -77,7 +77,7 @@ Rust. Pick something else when you need a mature ecosystem or a pure-Python inst
 | Live streaming | Yes | Limited | Yes | Yes | Yes | Yes |
 | 3D | Yes (surfaces, meshes, lighting) | Basic (mplot3d) | Separate project (ImPlot3D) | Yes | Yes (OpenGL) | No |
 | Ready-made app UI | Yes (inspector, timeline, workspaces) | No | No (you build it) | No | No | Yes |
-| ROS2 / PX4 | Built-in adapters (preview) | No | No | No | No | Yes, mature |
+| ROS2 / PX4 | Optional add-ons (preview) | No | No | No | No | Yes, mature |
 | Publication output | PNG, SVG, PDF, GIF, MP4 | Excellent (PDF, SVG, PGF, ...) | Screenshots | PNG | PNG, SVG | Limited |
 | Maturity and ecosystem | New (0.x) | Decades, huge | Mature | Mature | Mature | Mature in robotics |
 | Install | pip wheel or apt, needs a Vulkan driver | Pure pip | Compile into your app | pip + OpenGL | pip + Qt | apt / snap / AppImage |
@@ -199,8 +199,8 @@ build it). Add it with
 |---|---|---|
 | Linux x86_64 — Ubuntu 22.04 / 24.04 / 26.04 | **Supported** | X11 and Wayland. GCC 13+ or Clang 17+ to build from source. |
 | macOS (Apple Silicon, via MoltenVK) | Experimental | Builds and runs in CI; expect rough edges. |
-| Windows x64 | Experimental | C++ library and app, in-process only (no backend daemon, so no Python package; use WSL2). |
-| ROS2, PX4/ULog, Qt embed | Preview | Optional adapters, enabled at build time. |
+| Windows x64 | Experimental | Installer or .zip with the app and the C++ library, in-process only (no backend daemon, so no Python package; use WSL2). |
+| Add-ons (PX4, ROS2), Qt embed | Preview | Separate packages or build options; see [Add-ons and integrations](#add-ons-and-integrations-preview). |
 | WebGPU / WebAssembly | Preview | 2D only. |
 
 Every platform needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or MoltenVK on
@@ -282,7 +282,7 @@ target_link_libraries(my_app PRIVATE spectra::spectra)
 | **Data interaction** | Tooltips, crosshair, markers, linked axes, shared cursor, compare at x, data transforms |
 | **Animation** | Timeline editor, keyframe interpolation, camera animator |
 | **Export** | Headless PNG/SVG/PDF/GIF/MP4 with an export dialog (size, DPI, theme), plugin API, CMake `find_package` |
-| **Integrations** (preview) | ROS2 app (topic monitor, bag player, TF tree), PX4 app (ULog, live MAVLink), Qt6 widgets and PyQt/PySide, WebGPU (2D) |
+| **Add-ons and integrations** (preview) | Spectra ROS (topic monitor, bag player, TF tree) and Spectra PX4 (ULog, live MAVLink) as separate add-ons, Qt6 widgets and PyQt/PySide, WebGPU (2D) |
 
 > **Full breakdown →** [Feature Guide](https://danlil240.github.io/Spectra/features.html)
 
@@ -314,16 +314,23 @@ and headless export.
 
 ---
 
-## ROS2, PX4, Qt and WebGPU (preview)
+## Add-ons and integrations (preview)
 
-Optional integrations, enabled at build time:
+Spectra itself is a general plotting library. Tools for specific fields come as add-ons, each with
+its own package, so you only install what you use:
 
-- **ROS2** — `spectra-ros`, one native app for live topic plotting, bag playback and recording,
-  TF tree and node graph. Build with `-DSPECTRA_USE_ROS2=ON`; see the
-  [ROS2 adapter docs](https://danlil240.github.io/Spectra/ros2-adapter.html).
-- **PX4** — `spectra-px4` for ULog flight logs and live MAVLink telemetry
-  ([PX4 docs](https://danlil240.github.io/Spectra/px4-adapter.html)). The main `spectra` app
-  opens ULog and MCAP files too.
+- **Spectra PX4** — `spectra-px4` for PX4 ULog flight logs and live MAVLink telemetry. Install the
+  `spectra-px4` package: `spectra-px4-<version>-win64.exe` from the
+  [releases](https://github.com/danlil240/Spectra/releases/latest) on Windows,
+  `sudo apt install spectra-px4` on Ubuntu (with the APT repo above), or the `spectra-px4` macOS
+  archive. It runs on its own
+  ([PX4 docs](https://danlil240.github.io/Spectra/px4-adapter.html)).
+- **Spectra ROS** — `spectra-ros`, one native app for live ROS 2 topic plotting, bag playback and
+  recording, TF tree and node graph. Build it in a sourced ROS 2 workspace with
+  `-DSPECTRA_USE_ROS2=ON`; see the [ROS2 adapter docs](https://danlil240.github.io/Spectra/ros2-adapter.html).
+
+Other integrations, enabled at build time:
+
 - **Qt** — a Spectra canvas inside Qt6 widgets from C++, PyQt or PySide
   ([Qt embedding](https://danlil240.github.io/Spectra/qt-embed.html)).
 - **WebGPU** — the same 2D C++ code built for the browser with Emscripten, or natively with

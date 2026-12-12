@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Spectra PX4
+GenericName=PX4 Flight Log Viewer
+Comment=Plot PX4 ULog flight logs and live MAVLink telemetry
+Icon=spectra-px4
+Exec=spectra-px4 %f
+Terminal=false
+Categories=Science;DataVisualization;Engineering;
+MimeType=application/x-ulog;
+Keywords=PX4;ULog;MAVLink;drone;flight log;telemetry;

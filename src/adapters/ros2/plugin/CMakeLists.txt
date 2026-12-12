@@ -52,10 +52,11 @@ file(CONFIGURE OUTPUT ${_ros_plugin_manifest}
 "
     @ONLY)
 
+# Part of the spectra-ros add-on package, not of spectra itself.
 install(TARGETS spectra_ros_plugin
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra/plugins)
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra/plugins COMPONENT ros)
 install(FILES ${_ros_plugin_manifest}
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra/plugins)
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/spectra/plugins COMPONENT ros)
 
 set(SPECTRA_ROS_PLUGIN_DIR ${CMAKE_BINARY_DIR}/plugins PARENT_SCOPE)
 set(SPECTRA_ROS_PLUGIN_DISTRO ${_ros_distro} PARENT_SCOPE)

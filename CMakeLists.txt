@@ -1308,25 +1308,31 @@ if(SPECTRA_RUNTIME_MODE STREQUAL "multiproc" AND NOT SPECTRA_PYTHON_WHEEL)
     endif()
 endif()
 
+# ROS 2 and PX4 are add-ons: their files go into the "ros" and "px4" install
+# components, which become separate packages (spectra-ros, spectra-px4; see
+# cmake/CPackFlavors.cmake.in). A plain `cmake --install` still installs them.
+
 # ROS2 adapter deployment (only when built with SPECTRA_USE_ROS2=ON)
 if(TARGET spectra_ros2_adapter)
     install(TARGETS spectra_ros2_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros
     )
 endif()
 if(TARGET spectra-ros)
-    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros)
     if(EXISTS ${PROJECT_SOURCE_DIR}/sessions/presets)
         install(DIRECTORY sessions/presets/
             DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/sessions/presets
+            COMPONENT ros
             FILES_MATCHING PATTERN "*.spectra-ros-session"
         )
     endif()
     if(EXISTS ${PROJECT_SOURCE_DIR}/examples/ros2_launch)
         install(DIRECTORY examples/ros2_launch/
             DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/launch
+            COMPONENT ros
             FILES_MATCHING PATTERN "*.launch.py"
         )
     endif()
@@ -1335,13 +1341,26 @@ endif()
 # PX4 adapter deployment (only when built with SPECTRA_USE_PX4=ON)
 if(TARGET spectra_px4_adapter)
     install(TARGETS spectra_px4_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4
     )
 endif()
 if(TARGET spectra-px4)
-    install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4)
+    # Its own menu entry and icon name, so the add-on does not share files
+    # with the spectra package.
+    if(UNIX AND NOT APPLE)
+        install(FILES icons/spectra-px4.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+            COMPONENT px4
+        )
+        install(FILES icons/spectra_icon.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps
+            RENAME spectra-px4.png
+            COMPONENT px4
+        )
+    endif()
 endif()
 
 endif() # SPECTRA_INSTALL
@@ -1595,6 +1614,18 @@ set(CPACK_RPM_PACKAGE_REQUIRES "vulkan-loader >= 1.2")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Science")
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+
+# Windows installer basics; cmake/CPackFlavors.cmake.in sets the names, Start
+# menu entries and file associations of each package (Spectra or an add-on).
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra")
+set(CPACK_NSIS_URL_INFO_ABOUT "https://github.com/danlil240/Spectra")
+set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+
+# `cpack` builds the Spectra package; `cpack -D SPECTRA_CPACK_FLAVOR=px4` (or
+# ros) builds that add-on from the same build tree.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPackFlavors.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/CPackFlavors.cmake @ONLY)
+set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_BINARY_DIR}/CPackFlavors.cmake)
 
 # Only a top-level build owns packaging; a parent project keeps its own CPack.
 if(SPECTRA_IS_TOP_LEVEL)

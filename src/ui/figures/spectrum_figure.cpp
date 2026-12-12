@@ -182,6 +182,17 @@ bool spectrum_source(const Series&    series,
     out = SpectrumSource{};
     if (!series_samples(series, spectrum_seconds_per_unit(unit), out.t, out.v, error))
         return false;
+    // Values in another order than time (an x-y curve, unsorted rows) have no
+    // spectrum: the FFT would read them as a time series.
+    for (size_t i = 1; i < out.t.size(); ++i)
+    {
+        if (out.t[i] < out.t[i - 1])
+        {
+            error = "x is not in time order (it goes back at point " + std::to_string(i)
+                    + "); a spectrum needs the samples sorted by time";
+            return false;
+        }
+    }
     out.name = series_name(series);
     out.view = view;
     out.unit = unit;

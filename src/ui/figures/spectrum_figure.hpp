@@ -70,7 +70,8 @@ struct SpectrumSource
 };
 
 // The samples of `series` (a line or scatter series) with x read in `unit`.
-// False with `error` set for another series type.
+// False with `error` set for another series type, or when x goes back in time
+// somewhere: a spectrum needs samples in time order (S5-09).
 bool spectrum_source(const Series&    series,
                      SpectrumView     view,
                      SpectrumTimeUnit unit,
@@ -87,7 +88,8 @@ bool build_spectrum_figure(Figure&                 figure,
 
 // Draws the spectrum or spectrogram of `series` (a line or scatter series) into
 // an empty `figure`, with x read in `unit` (Auto counts as seconds).  False with
-// `error` set when the series has another type or too few samples (at least 64).
+// `error` set when the series has another type, x out of time order or too few
+// samples (at least 64).
 bool build_spectrum_figure(Figure&                 figure,
                            const Series&           series,
                            SpectrumView            view,

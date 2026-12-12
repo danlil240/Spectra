@@ -188,6 +188,35 @@ TEST(SpectrumFigure, OtherSeriesTypesAreAnError)
     EXPECT_FALSE(error.empty());
 }
 
+// S5-09: x that goes back in time (unsorted rows, an x-y curve) has no
+// spectrum; the samples would be read as a time series in the wrong order.
+TEST(SpectrumFigure, XOutOfTimeOrderIsAnError)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    std::swap(x[100], x[2000]);
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+
+    for (SpectrumView view : {SpectrumView::Spectrum, SpectrumView::Spectrogram})
+    {
+        Figure      out;
+        std::string error;
+        EXPECT_FALSE(build_spectrum_figure(out, series, view, error));
+        EXPECT_NE(error.find("not in time order"), std::string::npos) << error;
+        EXPECT_NE(error.find("point 101"), std::string::npos) << error;
+    }
+
+    // Repeated time stamps are no reason to refuse.
+    std::vector<float> xs, ys;
+    sine(xs, ys, 400, 100.0, 5.0);
+    xs[11] = xs[10];
+    auto&       steps = source.subplot(1, 1, 1).line(xs, ys);
+    Figure      out;
+    std::string error;
+    EXPECT_TRUE(build_spectrum_figure(out, steps, SpectrumView::Spectrum, error)) << error;
+}
+
 // S5-10: window, segment length, overlap and scale are options.
 TEST(SpectrumFigure, SettingsChangeTheSpectrum)
 {

@@ -588,6 +588,28 @@ TEST(SeriesTransformDialog, SeriesAreNamedByLabel)
     EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{50, 68, 86}));
 }
 
+// A saved cross-series preset applied from the Transforms menu matched s0 by
+// time but without the target's x offset, so on a datetime series (offset in
+// the 1e9 range) every sample was out of range and the result was NaN.
+TEST(SeriesTransformDialog, SavedCrossSeriesPresetKeepsTheTimeOrigin)
+{
+    const std::string name = "CrossPresetOrigin_test";
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 1, 1);
+    auto&             s  = add_line(ax, "alt", {0, 1, 2}, {10, 20, 30});
+    s.x_offset(1.7e9);
+    ASSERT_TRUE(ui::register_formula_preset(name, "s0_y * 2", false, &fig));
+
+    apply_series_transform({{&ax, &s}}, registry_spec(name), SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(ax.series().size(), 2u);
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[1].get());
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{20, 40, 60}));
+
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
+}
+
 // S5-33: Save Preset keeps the preset in the settings (so it is back after a
 // restart), Delete removes it, and a saved preset is registered again from the
 // settings.

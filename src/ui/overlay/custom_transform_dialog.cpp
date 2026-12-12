@@ -12,6 +12,7 @@
     #include <cmath>
     #include <cstring>
     #include <memory>
+    #include <optional>
 
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
@@ -152,35 +153,53 @@ bool register_formula_preset(const std::string& name,
     }
     auto snapped = formula_reads_series(formula) ? snapshot_series(series_from)
                                                  : std::make_shared<std::vector<OwnedSeriesData>>();
+    // x_origin: the target's x offset, so s<k>_y is matched by absolute time
+    // as in Apply (nullopt: x is taken as the time, for registry callers
+    // that have no offset to give).
+    auto evaluate = [formula, to_x, snapped](std::optional<double>  x_origin,
+                                             std::span<const float> x_in,
+                                             std::span<const float> y_in,
+                                             std::vector<float>&    x_out,
+                                             std::vector<float>&    y_out)
+    {
+        ExpressionEngine engine;
+        if (!compile_formula(engine, formula).ok)
+            return;
+
+        const size_t n = std::min(x_in.size(), y_in.size());
+        x_out.resize(n);
+        y_out.resize(n);
+
+        std::vector<ExpressionSeriesData> refs;
+        refs.reserve(snapped->size());
+        for (const auto& od : *snapped)
+            refs.push_back(ExpressionSeriesData{od.x, od.y, od.x_offset, od.label});
+
+        ExpressionPoints points(engine, std::move(refs));
+        if (x_origin)
+            points.set_target(x_in, *x_origin);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const float result = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
+            x_out[i]           = to_x ? result : x_in[i];
+            y_out[i]           = to_x ? y_in[i] : result;
+        }
+    };
     TransformRegistry::instance().register_xy_transform(
         name,
-        [formula, to_x, snapped](std::span<const float> x_in,
-                                 std::span<const float> y_in,
-                                 std::vector<float>&    x_out,
-                                 std::vector<float>&    y_out)
-        {
-            ExpressionEngine engine;
-            if (!compile_formula(engine, formula).ok)
-                return;
-
-            const size_t n = std::min(x_in.size(), y_in.size());
-            x_out.resize(n);
-            y_out.resize(n);
-
-            std::vector<ExpressionSeriesData> refs;
-            refs.reserve(snapped->size());
-            for (const auto& od : *snapped)
-                refs.push_back(ExpressionSeriesData{od.x, od.y, od.x_offset, od.label});
-
-            ExpressionPoints points(engine, std::move(refs));
-            for (size_t i = 0; i < n; ++i)
-            {
-                const float result = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
-                x_out[i]           = to_x ? result : x_in[i];
-                y_out[i]           = to_x ? y_in[i] : result;
-            }
-        },
+        [evaluate](std::span<const float> x_in,
+                   std::span<const float> y_in,
+                   std::vector<float>&    x_out,
+                   std::vector<float>&    y_out)
+        { evaluate(std::nullopt, x_in, y_in, x_out, y_out); },
         "Custom: " + formula);
+    set_origin_transform(name,
+                         [evaluate](double                 x_origin,
+                                    std::span<const float> x_in,
+                                    std::span<const float> y_in,
+                                    std::vector<float>&    x_out,
+                                    std::vector<float>&    y_out)
+                         { evaluate(x_origin, x_in, y_in, x_out, y_out); });
     return true;
 }
 
@@ -224,6 +243,7 @@ void CustomTransformDialog::save_preset()
 void CustomTransformDialog::delete_preset(const std::string& name)
 {
     TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
     if (settings_)
     {
         auto& list = settings_->data_mut().formula_presets;

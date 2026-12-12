@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -396,6 +398,32 @@ std::string transformed_series_name(const std::string& name,
     return base + " \xC2\xB7 " + suffix;   // U+00B7 middle dot
 }
 
+namespace
+{
+std::mutex&                                       origin_transforms_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::map<std::string, SeriesTransformSpec::FnAt>& origin_transforms()
+{
+    static std::map<std::string, SeriesTransformSpec::FnAt> map;
+    return map;
+}
+}   // namespace
+
+void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn)
+{
+    std::lock_guard lock(origin_transforms_mutex());
+    origin_transforms()[name] = std::move(fn);
+}
+
+void clear_origin_transform(const std::string& name)
+{
+    std::lock_guard lock(origin_transforms_mutex());
+    origin_transforms().erase(name);
+}
+
 bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& out)
 {
     DataTransform xform;
@@ -412,6 +440,11 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     out.changes_units = t == TransformType::Derivative || t == TransformType::FFT
                         || t == TransformType::Log10 || t == TransformType::Ln;
     out.x_absolute = t == TransformType::FFT;
+    {
+        std::lock_guard lock(origin_transforms_mutex());
+        const auto      it = origin_transforms().find(name);
+        out.fn_at          = it != origin_transforms().end() ? it->second : nullptr;
+    }
     return true;
 }
 
@@ -481,7 +514,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         Pending p;
         p.target = t;
         p.index  = *idx;
-        spec.fn(xs, y_in, p.x, p.y);
+        if (spec.fn_at)
+            spec.fn_at(t.series->x_offset(), xs, y_in, p.x, p.y);
+        else
+            spec.fn(xs, y_in, p.x, p.y);
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);

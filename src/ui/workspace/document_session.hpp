@@ -212,9 +212,12 @@ class DocumentSession
     bool                            check_recovery();
     const std::vector<std::string>& recovery_files() const { return recovery_files_; }
     bool                            recovery_pending() const { return !recovery_files_.empty(); }
-    // Opens every recovery file (as unsaved changes) and deletes it.  A single
-    // recovered workspace keeps the file it was saved as: path() is restored
-    // and the document is modified, so Ctrl+S writes back to that file.
+    // Opens every recovery file (as unsaved changes).  A single recovered
+    // workspace keeps the file it was saved as: path() is restored and the
+    // document is modified, so Ctrl+S writes back to that file.  The files
+    // stay on disk until this window's own autosave holds the restored work
+    // (or it is saved or discarded), so a second crash right after Restore
+    // offers them again.
     size_t restore_recovery();
     void   discard_recovery();
 
@@ -249,6 +252,10 @@ class DocumentSession
     bool                      recovery_checked_ = false;
     std::vector<std::string>  recovery_files_;
     std::vector<RecoveryInfo> recovery_infos_;
+    // Restored recovery files, removed once the autosave has caught up.
+    std::vector<std::string>              restored_files_;
+    WorkspaceAutosave::Clock::time_point restored_at_{};
+    void                                  remove_restored_files();
 
     SnapshotFn                              snapshot_fn_;
     EncodeFn                                encode_fn_;

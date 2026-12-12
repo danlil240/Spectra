@@ -407,11 +407,28 @@ void DocumentSession::tick_autosave()
     if (!document_enabled_ || !autosave_enabled_ || !tracker_.is_modified())
         return;
     autosave_.tick();
+    // The restored work is in this window's autosave now.
+    if (!restored_files_.empty()
+        && autosave_.time_since_last_save() <= WorkspaceAutosave::Clock::now() - restored_at_)
+        remove_restored_files();
+}
+
+void DocumentSession::remove_restored_files()
+{
+    for (const auto& file : restored_files_)
+    {
+        std::error_code ec;
+        fs::remove(file, ec);
+        fs::remove(recovery_info_path(file), ec);
+    }
+    restored_files_.clear();
 }
 
 void DocumentSession::discard_autosave()
 {
     autosave_.clear_dirty();
+    // Saved or discarded: the restored work needs no other copy.
+    remove_restored_files();
     if (!autosave_enabled_ || autosave_.autosave_path().empty())
         return;
     std::error_code ec;
@@ -757,16 +774,18 @@ size_t DocumentSession::restore_recovery()
             ++restored;
             if (into_empty && recovery_files_.size() == 1 && i < recovery_infos_.size())
                 original = recovery_infos_[i].original_path;
+            // Kept until the autosave holds it: a crash before then must not
+            // lose the work the user just restored.
+            restored_files_.push_back(file);
+            continue;
         }
-        else
-        {
-            toast_error("Could not restore autosave", file);
-        }
-        // Opened or unreadable: either way it must not be offered again.
+        toast_error("Could not restore autosave", file);
+        // Unreadable: it must not be offered again.
         std::error_code ec;
         fs::remove(file, ec);
         fs::remove(recovery_info_path(file), ec);
     }
+    restored_at_ = WorkspaceAutosave::Clock::now();
     recovery_files_.clear();
     recovery_infos_.clear();
     if (restored > 0)

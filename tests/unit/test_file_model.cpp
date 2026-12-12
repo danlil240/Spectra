@@ -689,10 +689,79 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     EXPECT_EQ(opened.size(), 2u);
     EXPECT_FALSE(doc.recovery_pending());
     EXPECT_TRUE(doc.is_modified());
-    for (const auto& f : opened)
-        EXPECT_FALSE(fs::exists(f));
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
     EXPECT_TRUE(fs::exists(dir / alive_name));
+    // Saved (or Don't Save): the restored files are not offered again.
+    doc.discard_autosave();
+    for (const auto& f : opened)
+        EXPECT_FALSE(fs::exists(f));
+    fs::remove_all(dir);
+}
+
+// QA S6-11: Restore deleted the recovery file at once, so a crash or SIGTERM
+// before the next autosave (5 s later) lost the restored work for good.
+TEST(DocumentSession, RestoredWorkSurvivesACrashBeforeTheNextAutosave)
+{
+    const fs::path dir = fresh_dir("recovery_kept");
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    std::ofstream(dir / "autosave-999999-aaaa.spectra", std::ios::binary)
+        << WorkspaceDocument::encode({"{}", {}});
+    auto                     fig = figure_with_line();
+    std::vector<std::string> opened;
+    std::string              autosave_path;
+    {
+        DocumentSession doc;
+        doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+        doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+        doc.set_open_fn(
+            [&](const std::string& p)
+            {
+                opened.push_back(p);
+                return true;
+            });
+        doc.enable_autosave(dir.string());
+        autosave_path = doc.autosave().autosave_path();
+        ASSERT_TRUE(doc.check_recovery());
+        ASSERT_EQ(doc.restore_recovery(), 1u);
+        ASSERT_EQ(opened.size(), 1u);
+        // Until this window's autosave holds the work, the restored file stays.
+        doc.tick_autosave();   // still inside the debounce
+        EXPECT_TRUE(fs::exists(opened.front()));
+        EXPECT_FALSE(fs::exists(autosave_path));
+    }
+    // Gone without a prompt (crash, SIGTERM): the work is still on disk, as a
+    // file the next launch offers once this process is gone.
+    EXPECT_TRUE(fs::exists(opened.front()));
+    EXPECT_EQ(DocumentSession::autosave_pid(fs::path(opened.front()).filename().string()),
+              own_pid());
+
+    // Once the autosave is written, the restored file is no longer needed.
+    const fs::path kept = opened.front();
+    opened.clear();
+    {
+        DocumentSession doc;
+        doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+        doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+        doc.set_open_fn(
+            [&](const std::string& p)
+            {
+                opened.push_back(p);
+                return true;
+            });
+        doc.enable_autosave(dir.string());
+        doc.autosave().set_debounce(std::chrono::seconds(0));
+        doc.autosave().set_interval(std::chrono::seconds(0));
+        // The previous file carries this test's (live) pid: claim it as the
+        // next launch would.
+        fs::rename(kept, dir / "autosave-999999-bbbb.spectra");
+        ASSERT_TRUE(doc.check_recovery());
+        ASSERT_EQ(doc.restore_recovery(), 1u);
+        doc.tick_autosave();
+        EXPECT_TRUE(fs::exists(doc.autosave().autosave_path()));
+        EXPECT_FALSE(fs::exists(opened.front()));
+        doc.discard_autosave();
+    }
     fs::remove_all(dir);
 }
 
@@ -733,6 +802,7 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
     EXPECT_EQ(doc.restore_recovery(), 1u);
     EXPECT_EQ(doc.path(), info.original_path);
     EXPECT_TRUE(doc.is_modified());
+    doc.discard_autosave();   // saved / Don't Save
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
         files += e.is_regular_file() ? 1 : 0;

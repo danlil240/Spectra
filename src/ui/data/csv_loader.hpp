@@ -10,7 +10,8 @@ namespace spectra
 {
 
 // Lightweight CSV parser for numeric data.
-//  - Separator: comma, semicolon, tab or pipe, voted over the first 20 lines.
+//  - Separator: comma, semicolon, tab or pipe, voted over the first 20 lines;
+//    runs of spaces when no line holds any of them (delimiter ' ').
 //  - Leading '#' / '//' comment lines and blank lines are skipped.
 //  - The first remaining row is a header if it contains a non-numeric field.
 //  - Missing or unreadable cells are NaN (drawn as gaps), never 0.

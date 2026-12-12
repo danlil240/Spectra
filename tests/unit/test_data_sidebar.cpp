@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "ui/commands/undo_manager.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/data_sidebar/data_sidebar.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
@@ -626,6 +628,153 @@ TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
         EXPECT_FALSE(model.toggle_row(label_row).ok);
         EXPECT_TRUE(model.status_is_error());
     }
+    std::filesystem::remove(path);
+}
+
+TEST(DataSidebarModel, FieldPlottedByTheColumnPickerCountsAsPlotted)
+{
+    // QA S1-05: a column plotted from the Column Picker had no dot in the
+    // sidebar, and Enter on it added a second, identical series.
+    const std::string path = temp_path("picker.csv");
+    {
+        std::ofstream f(path);
+        f << "t,a,b\n0,1,5\n1,2,6\n2,3,7\n";
+    }
+    DataSidebarModel     model;
+    BuiltinProviderHooks hooks;
+    CsvProvider*         csv = install_builtin_providers(model, hooks);
+    ASSERT_NE(csv, nullptr);
+    const uint64_t id = csv->open_file(path);
+    ASSERT_NE(id, 0u);
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &ax;
+            return t;
+        });
+    std::vector<spectra::Series*> removed;
+    model.set_series_hooks(
+        [&](const spectra::Series* s)
+        {
+            return std::any_of(ax.series().begin(),
+                               ax.series().end(),
+                               [s](const auto& own) { return own.get() == s; });
+        },
+        [&](spectra::AxesBase*, spectra::Series* s) { removed.push_back(s); });
+    model.set_series_finder(
+        [&](const std::string& binding) -> std::pair<spectra::AxesBase*, spectra::Series*>
+        {
+            for (const auto& s : ax.series())
+            {
+                if (s->data_binding() == binding)
+                    return {&ax, s.get()};
+            }
+            return {nullptr, nullptr};
+        });
+
+    // The picker plots a against t, and b against the row number.
+    spectra::CsvPlotRequest request;
+    request.path   = path;
+    request.data   = csv->files().front().data;
+    request.x_col  = 0;
+    request.y_cols = {1};
+    ASSERT_EQ(spectra::plot_csv_selection(fig, &ax, request), 1u);
+    model.refresh();
+    model.set_query("a");
+    size_t a_row = model.rows().size();
+    for (size_t i = 0; i < model.rows().size(); ++i)
+    {
+        if (model.rows()[i].kind == RowKind::Field && model.rows()[i].label == "a")
+            a_row = i;
+    }
+    ASSERT_LT(a_row, model.rows().size());
+    EXPECT_EQ(model.plotted_series(a_row), ax.series()[0].get()) << "marked with its dot";
+
+    // Enter takes it off the plot instead of adding a duplicate.
+    EXPECT_TRUE(model.toggle_row(a_row).ok);
+    EXPECT_EQ(ax.series().size(), 1u);
+    ASSERT_EQ(removed.size(), 1u);
+    EXPECT_EQ(removed[0], ax.series()[0].get());
+
+    // Same for a column the picker plotted against the row number.
+    ax.clear_series();
+    csv->set_x_column(id, spectra::CSV_ROW_INDEX);
+    request.x_col  = spectra::CSV_ROW_INDEX;
+    request.y_cols = {2};
+    ASSERT_EQ(spectra::plot_csv_selection(fig, &ax, request), 1u);
+    model.set_query("b");
+    size_t b_row = model.rows().size();
+    for (size_t i = 0; i < model.rows().size(); ++i)
+    {
+        if (model.rows()[i].kind == RowKind::Field && model.rows()[i].label == "b")
+            b_row = i;
+    }
+    ASSERT_LT(b_row, model.rows().size());
+    EXPECT_TRUE(model.toggle_row(b_row).ok);
+    EXPECT_EQ(ax.series().size(), 1u);
+    EXPECT_EQ(removed.size(), 2u);
+    std::filesystem::remove(path);
+}
+
+TEST(DataSidebar, ClosingACsvFileCanBeUndone)
+{
+    // QA S2-15: Data panel > right-click a CSV > Close removed it at once,
+    // and Ctrl+Z undid the step before it instead of bringing it back.
+    const std::string path = temp_path("close_undo.csv");
+    {
+        std::ofstream f(path);
+        f << "t,a,b\n0,1,5\n1,2,6\n";
+    }
+    DataSidebar          sidebar;
+    BuiltinProviderHooks hooks;
+    CsvProvider*         csv = install_builtin_providers(sidebar.model(), hooks);
+    ASSERT_NE(csv, nullptr);
+    sidebar.set_csv_provider(csv);
+    spectra::UndoManager undo;
+    sidebar.set_undo_manager(&undo);
+    const uint64_t id = csv->open_file(path);
+    ASSERT_NE(id, 0u);
+    ASSERT_TRUE(csv->set_x_column(id, 1));
+    sidebar.model().refresh();
+
+    auto source_row = [&]() -> size_t
+    {
+        const auto& rows = sidebar.model().rows();
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            if (rows[i].kind == RowKind::Source)
+                return i;
+        }
+        return rows.size();
+    };
+    ASSERT_LT(source_row(), sidebar.model().rows().size());
+    EXPECT_FALSE(sidebar.close_source_row(0)) << "the provider row is not a source";
+
+    ASSERT_TRUE(sidebar.close_source_row(source_row()));
+    EXPECT_TRUE(csv->files().empty());
+    EXPECT_EQ(sidebar.model().source_count(), 0u);
+    EXPECT_NE(sidebar.model().status().find("Ctrl+Z"), std::string::npos)
+        << sidebar.model().status();
+    ASSERT_TRUE(undo.can_undo());
+    EXPECT_EQ(undo.undo_description(), "Close spectra_data_sidebar_close_undo.csv");
+
+    // Undo brings the same file back (same id, same x column); redo closes it.
+    ASSERT_TRUE(undo.undo());
+    ASSERT_EQ(csv->files().size(), 1u);
+    EXPECT_EQ(csv->files()[0].id, id);
+    EXPECT_EQ(csv->file_x_column(id), 1);
+    EXPECT_EQ(sidebar.model().source_count(), 1u);
+    EXPECT_EQ(sidebar.model().status(), "Reopened spectra_data_sidebar_close_undo.csv");
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(csv->files().empty());
+
+    // Opened again meanwhile: undo does not add a second copy.
+    ASSERT_NE(csv->open_file(path), 0u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(csv->files().size(), 1u);
     std::filesystem::remove(path);
 }
 

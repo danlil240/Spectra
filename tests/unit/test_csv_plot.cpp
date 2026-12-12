@@ -16,6 +16,7 @@
 #include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 #include "ui/figures/subplot_ops.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 using namespace spectra;
 
@@ -108,7 +109,11 @@ TEST(CsvPlot, RefusesTextColumnsAndPlotsSelfAgainstRowIndex)
     LineSeries* self = plot_csv_column(ax, *data, "f.csv", 0, 0);
     ASSERT_NE(self, nullptr);
     EXPECT_FLOAT_EQ(self->x_data()[2], 2.0f);
-    EXPECT_TRUE(self->data_binding().empty());
+    // Bound to the column against the row number (x column "").
+    const auto binding = parse_data_binding(self->data_binding());
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_EQ(binding->field, "t");
+    EXPECT_EQ(binding->x_field, "");
 }
 
 TEST(CsvPlot, MissingCellsStayGapsThroughAutofit)
@@ -474,4 +479,118 @@ TEST(CsvPlot, DropPointPicksTheAxesUnderIt)
     ASSERT_EQ(plot_csv_selection(fig, csv_axes_at(fig, 100.0f, 300.0f), request), 1u);
     EXPECT_TRUE(top.series().empty());
     EXPECT_EQ(bottom.series().size(), 1u);
+}
+
+// QA S1-04: plotting another column (Data sidebar, Column Picker) used to
+// auto-fit every time, throwing away the range the user had zoomed to.
+TEST(CsvPlot, AddingAColumnKeepsAZoomedView)
+{
+    const auto data = parse("t,a,b\n0,1,10\n100,2,20\n200,3,30\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 1), nullptr);
+    ax.xlim(50.0, 120.0);
+    ax.ylim(1.5, 2.5);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 2), nullptr);
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 50.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 120.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, 1.5);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 2.5);
+}
+
+TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
+{
+    const auto data = parse("t,a,b\n0,1,10\n100,2,20\n200,3,30\n");
+    Figure     fig;
+    Axes&      ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 1), nullptr);
+    // Limits set to exactly the fitted view (as Home / an animated fit
+    // leaves them) still count as the auto view.
+    AxisLimits fx;
+    AxisLimits fy;
+    ax.fitted_limits(fx, fy);
+    ax.xlim(fx.min, fx.max);
+    ax.ylim(fy.min, fy.max);
+    ASSERT_NE(plot_csv_column(ax, *data, "f.csv", 0, 2), nullptr);
+    EXPECT_GE(ax.y_limits().max, 30.0);
+}
+
+// QA S1-36 / S5-19: the same column name from two files was shown as "alt"
+// twice in the legend, with nothing to tell which file each came from.
+TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
+{
+    const auto  a = parse("t,alt,speed\n0,1,5\n1,2,6\n");
+    const auto  b = parse("t,alt\n0,3\n1,4\n");
+    const auto  c = parse("t,alt\n0,7\n1,8\n");
+    Figure      fig;
+    Axes&       ax      = fig.subplot(1, 1, 1);
+    LineSeries* a_alt   = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 1);
+    LineSeries* a_speed = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 2);
+    ASSERT_NE(a_alt, nullptr);
+    EXPECT_EQ(a_alt->label(), "alt") << "no clash yet";
+
+    LineSeries* b_alt = plot_csv_column(ax, *b, "logB_50hz.csv", 0, 1);
+    ASSERT_NE(b_alt, nullptr);
+    EXPECT_EQ(a_alt->label(), "alt (logA_200hz)");
+    EXPECT_EQ(b_alt->label(), "alt (logB_50hz)");
+    EXPECT_EQ(a_speed->label(), "speed");
+
+    LineSeries* c_alt = plot_csv_column(ax, *c, "logC.csv", 0, 1);
+    ASSERT_NE(c_alt, nullptr);
+    EXPECT_EQ(c_alt->label(), "alt (logC)");
+
+    // A name the user gave is kept; the new series is still named by file.
+    Figure fig2;
+    Axes&  ax2 = fig2.subplot(1, 1, 1);
+    plot_csv_column(ax2, *a, "logA_200hz.csv", 0, 1)->label("altitude");
+    LineSeries* other = plot_csv_column(ax2, *b, "logB_50hz.csv", 0, 1);
+    EXPECT_EQ(ax2.series()[0]->label(), "altitude");
+    EXPECT_EQ(other->label(), "alt");
+
+    // On separate axes nothing clashes.
+    Figure fig3;
+    Axes&  top    = fig3.subplot(2, 1, 1);
+    Axes&  bottom = fig3.subplot(2, 1, 2);
+    EXPECT_EQ(plot_csv_column(top, *a, "logA_200hz.csv", 0, 1)->label(), "alt");
+    EXPECT_EQ(plot_csv_column(bottom, *b, "logB_50hz.csv", 0, 1)->label(), "alt");
+}
+
+// QA S1-10: an x column out of order (unsorted_x.csv) was drawn as a line
+// zig-zagging across the plot, with no warning and no way to sort it.
+TEST(CsvPickerModel, OffersToSortAnXColumnOutOfOrder)
+{
+    const auto data = parse("x,y\n2,4\n0,0\n3,9\n,7\n1,1\n");
+    ASSERT_TRUE(data->error.empty());
+    EXPECT_FALSE(csv_column_increasing(*data, 0));
+    EXPECT_TRUE(csv_column_increasing(*parse("t,v\n0,5\n1,\n,3\n2,1\n"), 0)) << "gaps skipped";
+
+    CsvPickerModel picker;
+    picker.reset(data);
+    EXPECT_EQ(picker.x_col(), 0);
+    EXPECT_FALSE(picker.x_in_order());
+    EXPECT_FALSE(picker.make_request("u.csv", false).sort_by_x) << "file order by default";
+    picker.set_sort_by_x(true);
+    CsvPlotRequest request = picker.make_request("u.csv", false);
+    EXPECT_TRUE(request.sort_by_x);
+    // Against the row number there is nothing to sort.
+    picker.set_x_col(CSV_ROW_INDEX);
+    EXPECT_TRUE(picker.x_in_order());
+    EXPECT_FALSE(picker.make_request("u.csv", false).sort_by_x);
+
+    Figure fig;
+    ASSERT_EQ(plot_csv_selection(fig, nullptr, request), 1u);
+    const auto* line = dynamic_cast<const LineSeries*>(fig.axes()[0]->series()[0].get());
+    ASSERT_NE(line, nullptr);
+    ASSERT_EQ(line->point_count(), 5u);
+    const float want_x[] = {0.0f, 1.0f, 2.0f, 3.0f};
+    const float want_y[] = {0.0f, 1.0f, 4.0f, 9.0f};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        EXPECT_FLOAT_EQ(line->x_data()[i], want_x[i]);
+        EXPECT_FLOAT_EQ(line->y_data()[i], want_y[i]);
+    }
+    EXPECT_TRUE(std::isnan(line->x_data()[4])) << "the row without x goes last";
+    EXPECT_FLOAT_EQ(line->y_data()[4], 7.0f);
+    // The picker's data is not changed.
+    EXPECT_FLOAT_EQ(data->columns[0][0], 2.0f);
 }

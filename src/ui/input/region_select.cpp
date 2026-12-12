@@ -63,6 +63,76 @@ std::string format_region_value(double value, double spread)
     return std::format("{:.{}g}", value, std::clamp(digits, 4, 15));
 }
 
+std::vector<std::string> region_stats_rows(const RegionStatistics& stats,
+                                           double                  box_x0,
+                                           double                  box_x1,
+                                           double                  box_y0,
+                                           double                  box_y1)
+{
+    std::vector<std::string> rows;
+    if (stats.point_count == 0)
+    {
+        const double xs = box_x1 - box_x0;
+        const double ys = box_y1 - box_y0;
+        rows.push_back("0 points in region");
+        rows.push_back(std::format("Box X: [{}, {}]  Y: [{}, {}]",
+                                   format_region_value(box_x0, xs),
+                                   format_region_value(box_x1, xs),
+                                   format_region_value(box_y0, ys),
+                                   format_region_value(box_y1, ys)));
+        return rows;
+    }
+
+    const double xs = stats.x_max - stats.x_min;
+    // "Min: v at X = x   Max: v at X = x": the value and where it is.
+    auto extremes = [xs](double y_min, double x_min, double y_max, double x_max)
+    {
+        const double ys = y_max - y_min;
+        return std::format("Min: {} at X = {}   Max: {} at X = {}",
+                           format_region_value(y_min, ys),
+                           format_region_value(x_min, xs),
+                           format_region_value(y_max, ys),
+                           format_region_value(x_max, xs));
+    };
+
+    if (stats.per_series.size() <= 1)
+    {
+        const std::string label =
+            stats.per_series.empty() ? std::string{} : stats.per_series.front().label + ": ";
+        rows.push_back(std::format("{}{} points", label, stats.point_count));
+        rows.push_back(std::format("Mean: {}   Std: {:.4g}   RMS: {:.4g}",
+                                   format_region_value(stats.y_mean, stats.y_max - stats.y_min),
+                                   stats.y_std,
+                                   stats.y_rms));
+        rows.push_back(extremes(stats.y_min, stats.x_at_y_min, stats.y_max, stats.x_at_y_max));
+        rows.push_back(std::format("X: [{}, {}]",
+                                   format_region_value(stats.x_min, xs),
+                                   format_region_value(stats.x_max, xs)));
+        return rows;
+    }
+
+    rows.push_back(std::format("{} points ({} series)   X: [{}, {}]",
+                               stats.point_count,
+                               stats.per_series.size(),
+                               format_region_value(stats.x_min, xs),
+                               format_region_value(stats.x_max, xs)));
+    const size_t max_show = std::min<size_t>(stats.per_series.size(), 6);
+    for (size_t i = 0; i < max_show; ++i)
+    {
+        const auto& ps = stats.per_series[i];
+        rows.push_back(std::format("{}: n={}  mean={}  std={:.4g}  rms={:.4g}",
+                                   ps.label,
+                                   ps.count,
+                                   format_region_value(ps.y_mean, ps.y_max - ps.y_min),
+                                   ps.y_std,
+                                   ps.y_rms));
+        rows.push_back("    " + extremes(ps.y_min, ps.x_at_y_min, ps.y_max, ps.x_at_y_max));
+    }
+    if (stats.per_series.size() > max_show)
+        rows.push_back(std::format("... +{} more series", stats.per_series.size() - max_show));
+    return rows;
+}
+
 // ─── Selection lifecycle ────────────────────────────────────────────────────
 
 void RegionSelect::begin(double screen_x, double screen_y, const AxisMapping& map)
@@ -193,6 +263,8 @@ void RegionSelect::compute_statistics()
     stats_.x_max       = selected_points_[0].data_x;
     stats_.y_min       = selected_points_[0].data_y;
     stats_.y_max       = selected_points_[0].data_y;
+    stats_.x_at_y_min  = selected_points_[0].data_x;
+    stats_.x_at_y_max  = selected_points_[0].data_x;
 
     double sum_y    = 0.0;
     double sum_sq_y = 0.0;
@@ -202,8 +274,16 @@ void RegionSelect::compute_statistics()
             continue;
         stats_.x_min = std::min(stats_.x_min, pt.data_x);
         stats_.x_max = std::max(stats_.x_max, pt.data_x);
-        stats_.y_min = std::min(stats_.y_min, pt.data_y);
-        stats_.y_max = std::max(stats_.y_max, pt.data_y);
+        if (pt.data_y < stats_.y_min)
+        {
+            stats_.y_min      = pt.data_y;
+            stats_.x_at_y_min = pt.data_x;
+        }
+        if (pt.data_y > stats_.y_max)
+        {
+            stats_.y_max      = pt.data_y;
+            stats_.x_at_y_max = pt.data_x;
+        }
         sum_y += pt.data_y;
         sum_sq_y += pt.data_y * pt.data_y;
     }
@@ -241,16 +321,17 @@ void RegionSelect::compute_statistics()
         {
             if (pt.series != sp || !std::isfinite(pt.data_y))
                 continue;
-            if (first)
+            if (first || pt.data_y < ps.y_min)
             {
-                ps.y_min = ps.y_max = pt.data_y;
-                first               = false;
+                ps.y_min      = pt.data_y;
+                ps.x_at_y_min = pt.data_x;
             }
-            else
+            if (first || pt.data_y > ps.y_max)
             {
-                ps.y_min = std::min(ps.y_min, pt.data_y);
-                ps.y_max = std::max(ps.y_max, pt.data_y);
+                ps.y_max      = pt.data_y;
+                ps.x_at_y_max = pt.data_x;
             }
+            first = false;
             sy += pt.data_y;
             ssq += pt.data_y * pt.data_y;
             ++ps.count;
@@ -381,54 +462,12 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
     const auto& colors = theme_mgr_->colors();
 
     // Format statistics (handles 0 points gracefully, plus per-series breakdown)
-    const double x_lo     = data_x_min();
-    const double x_hi     = data_x_max();
-    const double y_lo     = data_y_min();
-    const double y_hi     = data_y_max();
-    const double x_spread = stats_.point_count > 0 ? (stats_.x_max - stats_.x_min) : (x_hi - x_lo);
-    const double y_spread = stats_.point_count > 0 ? (stats_.y_max - stats_.y_min) : (y_hi - y_lo);
+    const double x_lo = data_x_min();
+    const double x_hi = data_x_max();
+    const double y_lo = data_y_min();
+    const double y_hi = data_y_max();
 
-    std::vector<std::string> rows;
-    if (stats_.point_count == 0)
-    {
-        rows.push_back("0 points in region");
-        rows.push_back(std::format("X: [{}, {}]  Y: [{}, {}]",
-                                   format_region_value(x_lo, x_spread),
-                                   format_region_value(x_hi, x_spread),
-                                   format_region_value(y_lo, y_spread),
-                                   format_region_value(y_hi, y_spread)));
-    }
-    else if (stats_.per_series.size() <= 1)
-    {
-        rows.push_back(std::format("{} points", stats_.point_count));
-        rows.push_back(std::format("Mean: {}   Std: {:.4g}   RMS: {:.4g}",
-                                   format_region_value(stats_.y_mean, y_spread),
-                                   stats_.y_std,
-                                   stats_.y_rms));
-        rows.push_back(std::format("X: [{}, {}]  Y: [{}, {}]",
-                                   format_region_value(stats_.x_min, x_spread),
-                                   format_region_value(stats_.x_max, x_spread),
-                                   format_region_value(stats_.y_min, y_spread),
-                                   format_region_value(stats_.y_max, y_spread)));
-    }
-    else
-    {
-        rows.push_back(
-            std::format("{} points ({} series)", stats_.point_count, stats_.per_series.size()));
-        const size_t max_show = std::min<size_t>(stats_.per_series.size(), 6);
-        for (size_t i = 0; i < max_show; ++i)
-        {
-            const auto& ps = stats_.per_series[i];
-            rows.push_back(std::format("{}: n={}  mean={}  std={:.4g}  rms={:.4g}",
-                                       ps.label,
-                                       ps.count,
-                                       format_region_value(ps.y_mean, ps.y_max - ps.y_min),
-                                       ps.y_std,
-                                       ps.y_rms));
-        }
-        if (stats_.per_series.size() > max_show)
-            rows.push_back(std::format("... +{} more series", stats_.per_series.size() - max_show));
-    }
+    const std::vector<std::string> rows = region_stats_rows(stats_, x_lo, x_hi, y_lo, y_hi);
 
     // Sized from what is drawn: the rows and the button row in the current
     // font (the font the window draws with), so no button is cut off.
@@ -491,7 +530,10 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
         | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing
         | ImGuiWindowFlags_AlwaysAutoResize;
 
-    if (ImGui::Begin("##region_stats", nullptr, flags))
+    const bool open = ImGui::Begin("##region_stats", nullptr, flags);
+    // Above the data tips and other canvas overlays (S3-04).
+    ui::raise_current_window_to_canvas_overlay();
+    if (open)
     {
         for (size_t i = 0; i < rows.size(); ++i)
         {

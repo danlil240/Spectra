@@ -63,6 +63,12 @@ ImDrawList* canvas_overlay_draw_list()
     return layer->DrawList;
 }
 
+void raise_current_window_to_canvas_overlay()
+{
+    if (ImGuiWindow* w = ImGui::GetCurrentWindow())
+        place_layer(w);
+}
+
 }   // namespace spectra::ui
 
 #endif   // SPECTRA_USE_IMGUI

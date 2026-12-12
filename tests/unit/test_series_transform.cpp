@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "math/data_transform.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
@@ -96,14 +97,58 @@ TEST(SeriesTransformTargets, NoSelectionUsesVisibleSeriesOfActiveAxesOnly)
     ASSERT_EQ(t.targets.size(), 1u);   // accel hidden, bottom plot untouched
     EXPECT_FALSE(t.from_selection);
     EXPECT_EQ(t.targets[0].series, p.speed);
-    EXPECT_EQ(describe_transform_targets(t), "Applies to: all series in current plot");
+    EXPECT_FALSE(t.needs_selection());
+    EXPECT_EQ(describe_transform_targets(t), "Applies to: the only series in current plot");
 
     p.bottom->title("Pressure");
     t = resolve_transform_targets(sel, &p.fig, p.bottom);
     ASSERT_EQ(t.targets.size(), 1u);
     EXPECT_EQ(t.targets[0].series, p.temp);
     EXPECT_EQ(t.plot, p.bottom);
-    EXPECT_EQ(describe_transform_targets(t), "Applies to: all series in current plot (Pressure)");
+    EXPECT_EQ(describe_transform_targets(t),
+              "Applies to: the only series in current plot (Pressure)");
+}
+
+// S2-08: with nothing selected and several series in the plot, the menu does
+// not apply to all of them; it asks for a selection.
+TEST(SeriesTransformTargets, SeveralSeriesWithoutSelectionNeedASelection)
+{
+    TwoPlots             p;
+    ui::SelectionContext sel;
+    auto                 t = resolve_transform_targets(sel, &p.fig, p.top);
+    EXPECT_EQ(t.targets.size(), 2u);
+    EXPECT_TRUE(t.needs_selection());
+    EXPECT_EQ(describe_transform_targets(t), "Applies to: nothing selected - click a series first");
+
+    sel.add_series(&p.fig, p.top, p.top, 0, p.speed, 0);
+    sel.add_series(&p.fig, p.top, p.top, 0, p.accel, 1);
+    t = resolve_transform_targets(sel, &p.fig, p.top);
+    EXPECT_FALSE(t.needs_selection());   // both selected on purpose
+    EXPECT_EQ(t.targets.size(), 2u);
+}
+
+// S5-18: PX4 flight-mode / event markers (reference lines) and empty series
+// are never transformed, selected or not.
+TEST(SeriesTransformTargets, ReferenceLinesAndEmptySeriesAreSkipped)
+{
+    TwoPlots p;
+    auto&    marker = p.bottom->vline(1.5, "--");
+    marker.label("Armed");
+    marker.set_reference_line(true);
+    auto& empty = p.bottom->line();
+    empty.label("Altitude");
+
+    ui::SelectionContext sel;
+    auto                 t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_EQ(t.targets[0].series, p.temp);
+    EXPECT_FALSE(t.needs_selection());
+
+    sel.select_series(&p.fig, p.bottom, 1, &marker, 1);
+    t = resolve_transform_targets(sel, &p.fig, p.bottom);
+    ASSERT_EQ(t.targets.size(), 1u);   // the marker is no target: falls back to the plot
+    EXPECT_FALSE(t.from_selection);
+    EXPECT_EQ(t.targets[0].series, p.temp);
 }
 
 TEST(SeriesTransformTargets, FallsBackToFirstAxesAndIgnoresForeignSelection)
@@ -149,8 +194,11 @@ TEST(SeriesTransformApply, CopyAddsSeriesNextToSourceAndKeepsSource)
     EXPECT_EQ(p.top->series()[2].get(), p.accel);
 
     EXPECT_EQ(copy->label(), "speed" + kDot + "d/dt");
-    EXPECT_EQ(copy->auto_color_index(), slot);          // same colour family...
-    EXPECT_EQ(copy->line_style(), LineStyle::Dashed);   // ...but dashed
+    // S5-04: a palette colour no series of the plot has, and dashed.
+    EXPECT_NE(copy->auto_color_index(), slot);
+    EXPECT_NE(copy->auto_color_index(), p.accel->auto_color_index());
+    EXPECT_GE(copy->auto_color_index(), 0);
+    EXPECT_EQ(copy->line_style(), LineStyle::Dashed);
     for (float v : copy->y_data())
         EXPECT_FLOAT_EQ(v, 2.0f);
 
@@ -432,11 +480,9 @@ TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
     EXPECT_FALSE(dlg.apply());
     EXPECT_EQ(p.bottom->series().size(), 1u);
 
-    // A series name used as a variable: the error says which s<k>_y it is.
+    // S5-16: a series name is a variable too.
     dlg.set_formula("temp * 2");
-    EXPECT_FALSE(dlg.formula_valid());
-    EXPECT_NE(dlg.validation_error().find("write s2_y"), std::string::npos)
-        << dlg.validation_error();
+    EXPECT_TRUE(dlg.formula_valid()) << dlg.validation_error();
 
     // Past the last series.
     dlg.set_formula("s3_y");
@@ -519,5 +565,130 @@ TEST(SeriesTransformDialog, PreselectAxesWhenNoSelection)
     auto targets = dlg.current_targets();
     ASSERT_EQ(targets.size(), 1u);
     EXPECT_EQ(targets[0].series, p.temp);
+}
+
+// S5-16: a formula names series by their labels, spaces and units included.
+TEST(SeriesTransformDialog, SeriesAreNamedByLabel)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    add_line(ax, "Temp [degC]", {0, 1, 2}, {10, 20, 30});
+    auto&                     rate = add_line(ax, "rate", {0, 1, 2}, {1, 1, 1});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    ui::SelectionContext sel;
+    sel.select_series(&fig, &ax, 0, &rate, 1);
+    dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
+    dlg.set_formula("Temp_degC * 1.8 + 32");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{50, 68, 86}));
+}
+
+// A saved cross-series preset applied from the Transforms menu matched s0 by
+// time but without the target's x offset, so on a datetime series (offset in
+// the 1e9 range) every sample was out of range and the result was NaN.
+TEST(SeriesTransformDialog, SavedCrossSeriesPresetKeepsTheTimeOrigin)
+{
+    const std::string name = "CrossPresetOrigin_test";
+    Figure            fig;
+    Axes&             ax = fig.subplot(1, 1, 1);
+    auto&             s  = add_line(ax, "alt", {0, 1, 2}, {10, 20, 30});
+    s.x_offset(1.7e9);
+    ASSERT_TRUE(ui::register_formula_preset(name, "s0_y * 2", false, &fig));
+
+    apply_series_transform({{&ax, &s}}, registry_spec(name), SeriesTransformMode::Copy, nullptr);
+    ASSERT_EQ(ax.series().size(), 2u);
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[1].get());
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{20, 40, 60}));
+
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
+}
+
+// S5-33: Save Preset keeps the preset in the settings (so it is back after a
+// restart), Delete removes it, and a saved preset is registered again from the
+// settings.
+TEST(SeriesTransformDialog, PresetsAreSavedAndDeleted)
+{
+    using ui::settings::SettingsStore;
+    const std::string name = "ToFahrenheit_test_s5_33";
+    TwoPlots          p;
+    SettingsStore     store;
+    int               saves = 0;
+    store.set_on_change([&]() { ++saves; });
+
+    ui::CustomTransformDialog dlg;
+    dlg.set_settings_store(&store);
+    dlg.open(&p.fig);
+    dlg.set_name(name);
+    dlg.set_formula("y * 1.8 + 32");
+    ASSERT_TRUE(dlg.formula_valid());
+    dlg.save_preset();
+    ASSERT_EQ(store.data().formula_presets.size(), 1u);
+    EXPECT_EQ(store.data().formula_presets[0].name, name);
+    EXPECT_EQ(store.data().formula_presets[0].formula, "y * 1.8 + 32");
+    EXPECT_EQ(saves, 1);
+    EXPECT_NE(dlg.preset_status().find("Transforms menu"), std::string::npos);
+
+    // Saving under the same name replaces it (edit).
+    dlg.set_formula("(y - 32) / 1.8");
+    dlg.save_preset();
+    ASSERT_EQ(store.data().formula_presets.size(), 1u);
+    EXPECT_EQ(store.data().formula_presets[0].formula, "(y - 32) / 1.8");
+
+    // A preset that reads other series is for this session only.
+    dlg.set_name(name + "_cross");
+    dlg.set_formula("y - s0_y");
+    dlg.save_preset();
+    EXPECT_EQ(store.data().formula_presets.size(), 1u);
+    TransformRegistry::instance().unregister_transform(name + "_cross");
+
+    // Round trip through the settings file, then register it as at start-up.
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_formula_presets_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    ASSERT_EQ(loaded.data().formula_presets, store.data().formula_presets);
+
+    dlg.delete_preset(name);
+    EXPECT_TRUE(store.data().formula_presets.empty());
+    DataTransform xform;
+    EXPECT_FALSE(TransformRegistry::instance().get_transform(name, xform));
+
+    const auto& preset = loaded.data().formula_presets[0];
+    ASSERT_TRUE(ui::register_formula_preset(preset.name, preset.formula, preset.to_x));
+    ASSERT_TRUE(TransformRegistry::instance().get_transform(name, xform));
+    std::vector<float> xs{0.0f}, ys{212.0f}, rx, ry;
+    xform.apply_y(xs, ys, rx, ry);
+    ASSERT_EQ(ry.size(), 1u);
+    EXPECT_NEAR(ry[0], 100.0f, 1e-4f);
+    TransformRegistry::instance().unregister_transform(name);
+}
+
+TEST(SeriesTransformSetting, PluginScanDirsRoundTrip)
+{
+    using ui::settings::SettingsStore;
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_plugin_dirs_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    {
+        SettingsStore store;
+        store.data_mut().plugin_scan_dirs = {"/opt/my plugins", "C:\\plugins"};
+        ASSERT_TRUE(store.save(path.string()));
+    }
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    EXPECT_EQ(loaded.data().plugin_scan_dirs,
+              (std::vector<std::string>{"/opt/my plugins", "C:\\plugins"}));
 }
 #endif

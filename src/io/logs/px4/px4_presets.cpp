@@ -168,7 +168,9 @@ size_t resolve_preset_fields(std::vector<SubplotGroup>& groups,
                     f.field     = alt.field;
                     f.array_idx = -1;
                     f.multi_id  = id;
-                    found       = true;
+                    if (alt.scale)
+                        f.scale = *alt.scale;
+                    found = true;
                     break;
                 }
             }

@@ -18,7 +18,8 @@ struct ImFont;
 namespace spectra
 {
 class LayoutManager;
-}
+class UndoManager;
+}   // namespace spectra
 
 namespace spectra::ui::data_sidebar
 {
@@ -44,6 +45,14 @@ class DataSidebar
     void         set_csv_provider(CsvProvider* p) { csv_ = p; }
     CsvProvider* csv_provider() const { return csv_; }
 
+    // Window undo stack: closing a CSV file is one undo step.  Not owned.
+    void set_undo_manager(UndoManager* undo) { undo_ = undo; }
+
+    // Context menu > Close on a source row: close it, and for a CSV file
+    // push an undo step that brings it back.  The series already plotted
+    // from it stay.  False when nothing was closed.
+    bool close_source_row(size_t row);
+
     // Give the search box keyboard focus on the next draw (on open).
     void focus_search() { focus_search_ = true; }
 
@@ -58,6 +67,7 @@ class DataSidebar
     DataSidebarModel model_;
     LayoutManager*   layout_ = nullptr;
     CsvProvider*     csv_    = nullptr;
+    UndoManager*     undo_   = nullptr;
 
     char   search_buf_[128]   = {};
     bool   focus_search_      = false;

@@ -60,9 +60,8 @@ void InputHandler::animate_axes3d_camera(Axes3D*       axes3d,
                                          const char*   undo_label,
                                          bool          target_auto_ortho)
 {
-    Camera&      cam         = axes3d->camera();
-    const Camera before      = cam;
-    const bool   before_auto = axes3d_auto_ortho(axes3d);
+    Camera&   cam    = axes3d->camera();
+    ViewState before = capture_view_3d(axes3d);
     set_axes3d_auto_ortho(axes3d, target_auto_ortho);
 
     // Going to perspective switches now, so the move itself is seen in
@@ -86,26 +85,17 @@ void InputHandler::animate_axes3d_camera(Axes3D*       axes3d,
         cam.update_position_from_orbit();
     }
 
-    // Undo / redo restore the automatic-orthographic mark with the camera,
-    // so a restored preset view still returns to perspective on orbit.
-    if (undo_mgr_)
+    // One view-history entry (Back / Forward, and undo) to the target view;
+    // it restores the automatic-orthographic mark with the camera, so a
+    // restored preset view still returns to perspective on orbit.
+    ViewState after = capture_view_3d(axes3d);
+    if (!after.empty())
     {
-        Axes3D* ax = axes3d;
-        undo_mgr_->push(UndoAction{undo_label,
-                                   [this, ax, before, before_auto]()
-                                   {
-                                       ax->camera() = before;
-                                       ax->camera().update_position_from_orbit();
-                                       set_axes3d_auto_ortho(ax, before_auto);
-                                   },
-                                   [this, ax, target, target_auto_ortho]()
-                                   {
-                                       ax->camera() = target;
-                                       ax->camera().update_position_from_orbit();
-                                       set_axes3d_auto_ortho(ax, target_auto_ortho);
-                                   },
-                                   figure_});
+        after.front().camera = target;
+        after.front().camera.update_position_from_orbit();
+        after.front().auto_ortho = target_auto_ortho;
     }
+    record_view_change_3d(axes3d, undo_label, std::move(before), std::move(after));
 }
 
 void InputHandler::snap_axes3d_axis_view(Axes3D* axes3d, Camera::AxisView axis_view)
@@ -217,43 +207,15 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag3d_start_ylim_   = axes3d->y_limits();
         drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
+        drag3d_start_view_   = capture_view_3d(axes3d);
     };
 
     auto end_3d_pan = [&]()
     {
         is_3d_pan_drag_ = false;
         mode_           = InteractionMode::Idle;
-        if (undo_mgr_ && drag3d_axes_ == axes3d)
-        {
-            auto       before_xlim = drag3d_start_xlim_;
-            auto       before_ylim = drag3d_start_ylim_;
-            auto       before_zlim = drag3d_start_zlim_;
-            auto       after_xlim  = axes3d->x_limits();
-            auto       after_ylim  = axes3d->y_limits();
-            auto       after_zlim  = axes3d->z_limits();
-            const bool changed =
-                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
-                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
-                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
-            Axes3D* ax = axes3d;
-            if (changed)
-            {
-                undo_mgr_->push(UndoAction{"Pan 3D",
-                                           [ax, before_xlim, before_ylim, before_zlim]()
-                                           {
-                                               ax->xlim(before_xlim.min, before_xlim.max);
-                                               ax->ylim(before_ylim.min, before_ylim.max);
-                                               ax->zlim(before_zlim.min, before_zlim.max);
-                                           },
-                                           [ax, after_xlim, after_ylim, after_zlim]()
-                                           {
-                                               ax->xlim(after_xlim.min, after_xlim.max);
-                                               ax->ylim(after_ylim.min, after_ylim.max);
-                                               ax->zlim(after_zlim.min, after_zlim.max);
-                                           },
-                                           figure_});
-            }
-        }
+        if (drag3d_axes_ == axes3d)
+            record_view_change_3d(axes3d, "Pan 3D", std::move(drag3d_start_view_));
         drag3d_axes_ = nullptr;
     };
 
@@ -304,38 +266,11 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             }
 
             SPECTRA_LOG_DEBUG("input", "Double-click on 3D axes — auto-fit");
-            auto   before_x   = axes3d->x_limits();
-            auto   before_y   = axes3d->y_limits();
-            auto   before_z   = axes3d->z_limits();
-            Camera before_cam = axes3d->camera();
+            ViewState before = capture_view_3d(axes3d);
             axes3d->auto_fit();
             if (axis_link_mgr_)
                 axis_link_mgr_->propagate_from_3d(axes3d);
-            if (undo_mgr_)
-            {
-                auto    after_x   = axes3d->x_limits();
-                auto    after_y   = axes3d->y_limits();
-                auto    after_z   = axes3d->z_limits();
-                Camera  after_cam = axes3d->camera();
-                Axes3D* ax        = axes3d;
-                undo_mgr_->push(UndoAction{"Auto-fit 3D",
-                                           [ax, before_x, before_y, before_z, before_cam]()
-                                           {
-                                               ax->xlim(before_x.min, before_x.max);
-                                               ax->ylim(before_y.min, before_y.max);
-                                               ax->zlim(before_z.min, before_z.max);
-                                               ax->camera() = before_cam;
-                                               ax->camera().update_position_from_orbit();
-                                           },
-                                           [ax, after_x, after_y, after_z, after_cam]()
-                                           {
-                                               ax->xlim(after_x.min, after_x.max);
-                                               ax->ylim(after_y.min, after_y.max);
-                                               ax->zlim(after_z.min, after_z.max);
-                                               ax->camera() = after_cam;
-                                               ax->camera().update_position_from_orbit();
-                                           }});
-            }
+            record_view_change_3d(axes3d, "Auto-fit 3D", std::move(before));
             return;
         }
 
@@ -356,6 +291,7 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag3d_start_ylim_   = axes3d->y_limits();
         drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
+        drag3d_start_view_   = capture_view_3d(axes3d);
         return;
     }
     if (button == MOUSE_BUTTON_LEFT && action == ACTION_RELEASE && is_3d_pan_drag_
@@ -412,31 +348,9 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
             return;
         }
 
-        // Push undo for orbit drag
-        if (undo_mgr_ && drag3d_axes_ == axes3d)
-        {
-            auto    before_xlim   = drag3d_start_xlim_;
-            auto    before_ylim   = drag3d_start_ylim_;
-            auto    before_zlim   = drag3d_start_zlim_;
-            auto    before_camera = drag3d_start_camera_;
-            auto    after_camera  = axes3d->camera();
-            Axes3D* ax            = axes3d;
-            undo_mgr_->push(UndoAction{"Orbit 3D",
-                                       [ax, before_xlim, before_ylim, before_zlim, before_camera]()
-                                       {
-                                           ax->xlim(before_xlim.min, before_xlim.max);
-                                           ax->ylim(before_ylim.min, before_ylim.max);
-                                           ax->zlim(before_zlim.min, before_zlim.max);
-                                           ax->camera() = before_camera;
-                                           ax->camera().update_position_from_orbit();
-                                       },
-                                       [ax, after_camera]()
-                                       {
-                                           ax->camera() = after_camera;
-                                           ax->camera().update_position_from_orbit();
-                                       },
-                                       figure_});
-        }
+        // One view-history entry (and undo step) for the orbit drag
+        if (drag3d_axes_ == axes3d)
+            record_view_change_3d(axes3d, "Orbit 3D", std::move(drag3d_start_view_));
         drag3d_axes_ = nullptr;
         return;
     }
@@ -462,6 +376,7 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         drag3d_start_ylim_   = axes3d->y_limits();
         drag3d_start_zlim_   = axes3d->z_limits();
         drag3d_start_camera_ = axes3d->camera();
+        drag3d_start_view_   = capture_view_3d(axes3d);
         // Project normalized-cube unit axes via proj * view (NOT proj * view * model,
         // which breaks whenever the data limits do not bracket 0).
         {
@@ -540,37 +455,8 @@ void InputHandler::handle_mouse_button_3d(Axes3D* axes3d,
         mode_                 = InteractionMode::Idle;
         // Only push Undo when an axis actually zoomed (plain context-menu right-clicks
         // must not pollute Undo or wipe the Redo stack).
-        if (did_zoom && undo_mgr_ && drag3d_axes_ == axes3d)
-        {
-            auto       before_xlim = drag3d_start_xlim_;
-            auto       before_ylim = drag3d_start_ylim_;
-            auto       before_zlim = drag3d_start_zlim_;
-            auto       after_xlim  = axes3d->x_limits();
-            auto       after_ylim  = axes3d->y_limits();
-            auto       after_zlim  = axes3d->z_limits();
-            const bool changed =
-                before_xlim.min != after_xlim.min || before_xlim.max != after_xlim.max
-                || before_ylim.min != after_ylim.min || before_ylim.max != after_ylim.max
-                || before_zlim.min != after_zlim.min || before_zlim.max != after_zlim.max;
-            Axes3D* ax = axes3d;
-            if (changed)
-            {
-                undo_mgr_->push(UndoAction{"Zoom 1D 3D",
-                                           [ax, before_xlim, before_ylim, before_zlim]()
-                                           {
-                                               ax->xlim(before_xlim.min, before_xlim.max);
-                                               ax->ylim(before_ylim.min, before_ylim.max);
-                                               ax->zlim(before_zlim.min, before_zlim.max);
-                                           },
-                                           [ax, after_xlim, after_ylim, after_zlim]()
-                                           {
-                                               ax->xlim(after_xlim.min, after_xlim.max);
-                                               ax->ylim(after_ylim.min, after_ylim.max);
-                                               ax->zlim(after_zlim.min, after_zlim.max);
-                                           },
-                                           figure_});
-            }
-        }
+        if (did_zoom && drag3d_axes_ == axes3d)
+            record_view_change_3d(axes3d, "Zoom 1D 3D", std::move(drag3d_start_view_));
         drag3d_axes_ = nullptr;
         return;
     }
@@ -1227,69 +1113,61 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
 
 // ─── Scroll: 3D zoom ───────────────────────────────────────────────────────
 
-void InputHandler::handle_scroll_3d(Axes3D* axes3d, double y_offset)
+void InputHandler::handle_scroll_3d(Axes3D* axes3d,
+                                    double  y_offset,
+                                    double  cursor_x,
+                                    double  cursor_y,
+                                    bool    zoom_ranges)
 {
     if (!axes3d || y_offset == 0.0)
         return;
 
-    const auto  before_xlim = axes3d->x_limits();
-    const auto  before_ylim = axes3d->y_limits();
-    const auto  before_zlim = axes3d->z_limits();
-    const float clamped_y   = static_cast<float>(std::clamp(y_offset, -10.0, 10.0));
+    ViewState   before    = capture_view_3d(axes3d);
+    const float clamped_y = static_cast<float>(std::clamp(y_offset, -10.0, 10.0));
     // Symmetric exponential zoom: +1 and -1 are exact inverses, and fractional
     // trackpad deltas scale proportionally instead of jumping by +-10%.
     const float factor = std::pow(1.0f / (1.0f + ZOOM_3D_FACTOR), clamped_y);
-    axes3d->zoom_limits(factor);
-    if (axis_link_mgr_)
-        axis_link_mgr_->propagate_from_3d(axes3d);
-    if (undo_mgr_)
+    if (zoom_ranges)
     {
-        const auto now        = Clock::now();
-        const auto after_xlim = axes3d->x_limits();
-        const auto after_ylim = axes3d->y_limits();
-        const auto after_zlim = axes3d->z_limits();
-
-        const bool can_coalesce = zoom3d_burst_ && zoom3d_burst_->axes == axes3d
-                                  && (now - zoom3d_burst_->last_time) <= WHEEL_COALESCE_WINDOW
-                                  && undo_mgr_->revision() == zoom3d_burst_->undo_revision;
-
-        if (can_coalesce)
+        // Shift+wheel: scale the axis ranges about their centres (the box
+        // keeps its size, the data inside it grows or shrinks).
+        axes3d->zoom_limits(factor);
+        if (axis_link_mgr_)
+            axis_link_mgr_->propagate_from_3d(axes3d);
+    }
+    else
+    {
+        // Move the camera (perspective distance / orthographic size) toward
+        // the point under the cursor: the ranges stay, so nothing is clipped
+        // at the box faces, and the point under the cursor stays put.
+        if (transition_engine_)
+            transition_engine_->cancel_for_camera(&axes3d->camera());
+        if (anim_ctrl_)
+            anim_ctrl_->cancel_for_camera(&axes3d->camera());
+        Camera&     cam      = axes3d->camera();
+        const bool  persp    = cam.projection_mode == Camera::ProjectionMode::Perspective;
+        const float size_old = persp ? cam.distance : cam.ortho_size;
+        cam.zoom(factor);
+        const float size_new = persp ? cam.distance : cam.ortho_size;
+        const float f        = size_old > 0.0f ? size_new / size_old : 1.0f;
+        const auto& vp       = axes3d->viewport();
+        if (f > 0.0f && f != 1.0f && vp.w > 1.0f && vp.h > 1.0f)
         {
-            zoom3d_burst_->after_x   = after_xlim;
-            zoom3d_burst_->after_y   = after_ylim;
-            zoom3d_burst_->after_z   = after_zlim;
-            zoom3d_burst_->last_time = now;
-        }
-        else
-        {
-            auto burst       = std::make_shared<Zoom3DBurst>();
-            burst->axes      = axes3d;
-            burst->before_x  = before_xlim;
-            burst->before_y  = before_ylim;
-            burst->before_z  = before_zlim;
-            burst->after_x   = after_xlim;
-            burst->after_y   = after_ylim;
-            burst->after_z   = after_zlim;
-            burst->last_time = now;
-            undo_mgr_->push(
-                UndoAction{"Zoom 3D",
-                           [burst]()
-                           {
-                               burst->axes->xlim(burst->before_x.min, burst->before_x.max);
-                               burst->axes->ylim(burst->before_y.min, burst->before_y.max);
-                               burst->axes->zlim(burst->before_z.min, burst->before_z.max);
-                           },
-                           [burst]()
-                           {
-                               burst->axes->xlim(burst->after_x.min, burst->after_x.max);
-                               burst->axes->ylim(burst->after_y.min, burst->after_y.max);
-                               burst->axes->zlim(burst->after_z.min, burst->after_z.max);
-                           },
-                           figure_});
-            burst->undo_revision = undo_mgr_->revision();
-            zoom3d_burst_        = std::move(burst);
+            // Pixels from the viewport centre; Camera::pan() moves the
+            // content by (dx, dy) pixels at the target's depth.
+            const float cx = static_cast<float>(cursor_x) - (vp.x + vp.w * 0.5f);
+            const float cy = static_cast<float>(cursor_y) - (vp.y + vp.h * 0.5f);
+            const float k  = (1.0f - f) / f;
+            cam.pan(-cx * k, -cy * k, vp.w, vp.h);
         }
     }
+    // One view-history entry (and undo step) per wheel burst.
+    record_view_change_3d(axes3d,
+                          zoom_ranges ? "Zoom 3D ranges" : "Zoom 3D",
+                          std::move(before),
+                          {},
+                          zoom_ranges ? "wheel3d_ranges" : "wheel3d",
+                          WHEEL_COALESCE_WINDOW);
 }
 
 // ─── Scroll: 2D zoom / horizontal pan ───────────────────────────────────────
@@ -1437,6 +1315,41 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
     return state;
 }
 
+ViewState InputHandler::capture_view_3d(Axes3D* ax) const
+{
+    ViewState state;
+    if (!ax)
+        return state;
+    AxesView v;
+    v.axes3d     = ax;
+    v.x          = ax->x_limits();
+    v.y          = ax->y_limits();
+    v.z          = ax->z_limits();
+    v.camera     = ax->camera();
+    v.auto_ortho = axes3d_auto_ortho(ax);
+    state.push_back(v);
+    return state;
+}
+
+void InputHandler::record_view_change_3d(Axes3D*                             ax,
+                                         std::string                         label,
+                                         ViewState                           before,
+                                         ViewState                           after,
+                                         std::string                         coalesce_key,
+                                         std::chrono::steady_clock::duration coalesce_window)
+{
+    if (!ax || !figure_)
+        return;
+    if (after.empty())
+        after = capture_view_3d(ax);
+    record_view_change(figure_,
+                       std::move(label),
+                       std::move(before),
+                       std::move(after),
+                       std::move(coalesce_key),
+                       coalesce_window);
+}
+
 void InputHandler::cancel_view_animations(Axes* ax)
 {
     if (!ax)
@@ -1453,11 +1366,37 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
         return;
     for (const auto& v : state)
     {
+        if (v.axes3d)
+        {
+            const auto& all3d = fig->all_axes();
+            if (std::none_of(all3d.begin(),
+                             all3d.end(),
+                             [&](const auto& p) { return p.get() == v.axes3d; }))
+                continue;
+            if (transition_engine_)
+                transition_engine_->cancel_for_camera(&v.axes3d->camera());
+            if (anim_ctrl_)
+                anim_ctrl_->cancel_for_camera(&v.axes3d->camera());
+            set_axes3d_auto_ortho(v.axes3d, v.auto_ortho);
+            continue;
+        }
         const auto& all = fig->axes();
         if (std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; }))
             cancel_view_animations(v.axes);
     }
     apply_view_state(*fig, state);
+    // Axes linked since the state was recorded (a subplot added meanwhile)
+    // take the restored range too, so linked axes stay in step.
+    if (!axis_link_mgr_)
+        return;
+    const auto& all = fig->axes();
+    for (const auto& v : state)
+    {
+        const bool live =
+            std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; });
+        if (live && axis_link_mgr_->is_linked(v.axes))
+            axis_link_mgr_->propagate_limits(v.axes, v.axes->x_limits(), v.axes->y_limits());
+    }
 }
 
 void InputHandler::record_view_change(Figure*                             fig,
@@ -1479,6 +1418,8 @@ void InputHandler::record_view_change(Figure*                             fig,
             {
                 for (const auto& v : st)
                 {
+                    if (!v.axes)
+                        continue;
                     v.axes->xlim(v.x.min, v.x.max);
                     v.axes->ylim(v.y.min, v.y.max);
                 }
@@ -1519,26 +1460,45 @@ void InputHandler::record_view_change(Figure*                             fig,
     if (result.coalesced || !undo_mgr_)
         return;
 
-    std::weak_ptr<ViewHistory> weak  = history;
-    auto                       entry = result.entry;
+    // Consecutive view changes are one undo step (S3-35): Ctrl+Z after a
+    // run of pans / zooms goes back to the view before them in one press,
+    // also after Back / Forward inside the run, never forward.
+    auto entry = result.entry;
+    if (auto run = view_undo_run_.lock();
+        run && run->figure == fig && run->history.lock() == history && !undo_mgr_->in_group()
+        && undo_mgr_->revision() == view_undo_revision_)
+    {
+        run->entries.push_back(entry);
+        undo_mgr_->rename_last(std::to_string(run->entries.size()) + " view changes");
+        view_undo_entry_ = entry;
+        return;
+    }
+
+    auto run     = std::make_shared<ViewUndoRun>();
+    run->figure  = fig;
+    run->history = history;
+    run->entries.push_back(entry);
     undo_mgr_->push(UndoAction{entry->label,
-                               [this, weak, entry, fig]()
+                               [this, run, fig]()
                                {
-                                   auto h = weak.lock();
+                                   auto h = run->history.lock();
                                    if (!h)
                                        return;   // figure closed
                                    finalize_pending_view();
-                                   apply_view(fig, h->undo_entry(entry));
+                                   if (const ViewState* st = h->undo_run(run->entries))
+                                       apply_view(fig, *st);
                                },
-                               [this, weak, entry, fig]()
+                               [this, run, fig]()
                                {
-                                   auto h = weak.lock();
+                                   auto h = run->history.lock();
                                    if (!h)
                                        return;
                                    finalize_pending_view();
-                                   apply_view(fig, h->redo_entry(entry));
+                                   if (const ViewState* st = h->redo_run(run->entries))
+                                       apply_view(fig, *st);
                                },
                                fig});
+    view_undo_run_      = run;
     view_undo_entry_    = entry;
     view_undo_revision_ = undo_mgr_->revision();
 }

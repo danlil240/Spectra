@@ -291,7 +291,7 @@ void ExportOptionsDialog::do_export(Figure& figure)
                         default_file_name(fmt),
                         {std::string("*.") + ext},
                         descriptions[static_cast<int>(fmt)],
-                        last_dir_ ? *last_dir_ : std::string(),
+                        start_dir_fn_ ? start_dir_fn_() : std::string(),
                         [this, fmt](const std::string& path)
                         {
                             std::string target = path;

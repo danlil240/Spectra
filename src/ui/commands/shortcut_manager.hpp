@@ -161,4 +161,11 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
                                const CommandRegistry* registry,
                                const std::string&     command_id);
 
+// Every key bound to a command, for the Settings shortcut list: the menu
+// shortcut (menu_shortcut_text) first, then the other bindings, shortest
+// first, joined by ", " ("Ctrl+W, Q").  Empty = no shortcut.
+std::string shortcut_list_text(const ShortcutManager* shortcuts,
+                               const CommandRegistry* registry,
+                               const std::string&     command_id);
+
 }   // namespace spectra

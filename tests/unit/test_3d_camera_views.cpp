@@ -17,6 +17,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
+#include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/legend_layout.hpp"
 #include "ui/overlay/view_cube.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -335,10 +336,13 @@ TEST_F(Cube3DFixture, OrbitDragIsUndoableAndRegrabOrbitsAgain)
         handler.on_mouse_move(sx + 12.0 * s, sy + 6.0 * s);
     handler.on_mouse_button(0, 0, 0, sx + 60.0, sy + 30.0);
     EXPECT_GT(std::abs(ax->camera().azimuth - az1), 1.0f);
-    EXPECT_EQ(undo.undo_count(), 2u);
+    // Two orbits in a row: two view-history entries, one undo step.
+    EXPECT_EQ(undo.undo_count(), 1u);
 
-    undo.undo();
+    ASSERT_TRUE(handler.view_back());
     EXPECT_NEAR(ax->camera().azimuth, az1, 1e-3f);
+    undo.undo();
+    EXPECT_NEAR(ax->camera().azimuth, az0, 1e-3f);
 }
 
 TEST_F(Cube3DFixture, ExplicitOrthoSurvivesOrbitAndPresets)
@@ -357,6 +361,117 @@ TEST_F(Cube3DFixture, ExplicitOrthoSurvivesOrbitAndPresets)
     undo.undo();   // preset
     undo.undo();   // toggle
     EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Perspective);
+}
+
+// QA S3-23: Back / Forward (Alt+Left / Alt+Right) walk 3D camera moves
+// like 2D view changes.
+TEST_F(Cube3DFixture, BackAndForwardWalkCameraMoves)
+{
+    InputHandler handler;
+    UndoManager  undo;
+    handler.set_undo_manager(&undo);
+    handler.set_figure(fig.get());
+    const Camera start = ax->camera();
+
+    handler.apply_axes3d_view_preset(ax, Camera::ViewPreset::Top);
+    handler.apply_axes3d_view_preset(ax, Camera::ViewPreset::Isometric);
+    ASSERT_TRUE(handler.can_view_back());
+
+    ASSERT_TRUE(handler.view_back());   // Top again, orthographic
+    expect_dir(ax->camera(), {0, 0, 1});
+    EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Orthographic);
+    EXPECT_TRUE(handler.axes3d_auto_ortho(ax));
+    ASSERT_TRUE(handler.view_back());   // where it started
+    EXPECT_NEAR(ax->camera().azimuth, start.azimuth, 1e-4f);
+    EXPECT_NEAR(ax->camera().elevation, start.elevation, 1e-4f);
+    EXPECT_FALSE(handler.view_back());
+
+    ASSERT_TRUE(handler.view_forward());
+    ASSERT_TRUE(handler.view_forward());
+    EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Perspective);
+    EXPECT_FALSE(handler.axes3d_auto_ortho(ax));
+
+    // An orbit drag is an entry too.
+    const auto& vp = ax->viewport();
+    handler.set_viewport(vp.x, vp.y, vp.w, vp.h);
+    const float  az = ax->camera().azimuth;
+    const double sx = vp.x + vp.w * 0.4;
+    const double sy = vp.y + vp.h * 0.6;
+    handler.on_mouse_button(0, 1, 0, sx, sy);
+    handler.on_mouse_move(sx + 40.0, sy + 20.0);
+    handler.on_mouse_button(0, 0, 0, sx + 40.0, sy + 20.0);
+    ASSERT_GT(std::abs(ax->camera().azimuth - az), 1.0f);
+    ASSERT_TRUE(handler.view_back());
+    EXPECT_NEAR(ax->camera().azimuth, az, 1e-3f);
+}
+
+namespace
+{
+// Box-space (world) <-> data mapping of a 3D axes (per-axis scale + shift).
+vec3 box_from_data(const Axes3D& a, vec3 d)
+{
+    const AxisLimits l[3] = {a.x_limits(), a.y_limits(), a.z_limits()};
+    const double     hs   = Axes3D::box_half_size();
+    const double     v[3] = {d.x, d.y, d.z};
+    double           w[3];
+    for (int i = 0; i < 3; ++i)
+        w[i] = (v[i] - (l[i].min + l[i].max) * 0.5) * 2.0 * hs / (l[i].max - l[i].min);
+    return {static_cast<float>(w[0]), static_cast<float>(w[1]), static_cast<float>(w[2])};
+}
+vec3 data_from_box(const Axes3D& a, vec3 w)
+{
+    const AxisLimits l[3] = {a.x_limits(), a.y_limits(), a.z_limits()};
+    const double     hs   = Axes3D::box_half_size();
+    const double     v[3] = {w.x, w.y, w.z};
+    double           d[3];
+    for (int i = 0; i < 3; ++i)
+        d[i] = (l[i].min + l[i].max) * 0.5 + v[i] * (l[i].max - l[i].min) / (2.0 * hs);
+    return {static_cast<float>(d[0]), static_cast<float>(d[1]), static_cast<float>(d[2])};
+}
+}   // namespace
+
+// QA S3-24: the wheel moves the camera toward the point under the cursor; the
+// axis ranges stay (nothing is clipped at the box).  Shift+wheel scales the
+// ranges as before.
+TEST_F(Cube3DFixture, WheelZoomsTheCameraTowardTheCursor)
+{
+    InputHandler handler;
+    UndoManager  undo;
+    handler.set_undo_manager(&undo);
+    handler.set_figure(fig.get());
+    const auto&      vp = ax->viewport();
+    const AxisLimits x0 = ax->x_limits();
+    const float      d0 = ax->camera().distance;
+    const double     cx = vp.x + vp.w * 0.3;
+    const double     cy = vp.y + vp.h * 0.4;
+
+    // The point under the cursor on the plane through the camera target.
+    vec3 o, dir;
+    ASSERT_TRUE(axes3d_cursor_ray(*ax, static_cast<float>(cx), static_cast<float>(cy), o, dir));
+    const Camera& cam = ax->camera();
+    const vec3    fwd = vec3_normalize(cam.target - cam.position);
+    const vec3    bo  = box_from_data(*ax, o);
+    const vec3    bd  = box_from_data(*ax, o + dir) - bo;
+    const double  t   = vec3_dot(cam.target - bo, fwd) / vec3_dot(bd, fwd);
+    const vec3    p   = data_from_box(*ax, bo + bd * t);
+
+    for (int i = 0; i < 3; ++i)
+        handler.on_scroll(0.0, 1.0, cx, cy, 0);
+    EXPECT_DOUBLE_EQ(ax->x_limits().min, x0.min);
+    EXPECT_DOUBLE_EQ(ax->x_limits().max, x0.max);
+    EXPECT_LT(ax->camera().distance, d0 * 0.8f);
+    const Projected3DPoint s = project_axes3d_data_point(*ax, p);
+    ASSERT_TRUE(s.visible);
+    EXPECT_NEAR(s.screen_x, cx, 1.5);
+    EXPECT_NEAR(s.screen_y, cy, 1.5);
+
+    // One burst: one Back entry.
+    ASSERT_TRUE(handler.view_back());
+    EXPECT_FLOAT_EQ(ax->camera().distance, d0);
+
+    handler.on_scroll(0.0, 1.0, cx, cy, 0x0001);   // Shift
+    EXPECT_LT(ax->x_limits().max - ax->x_limits().min, x0.max - x0.min);
+    EXPECT_FLOAT_EQ(ax->camera().distance, d0);
 }
 
 TEST_F(Cube3DFixture, ClickOnCubeFaceSnapsInsteadOfOrbiting)
@@ -564,7 +679,7 @@ TEST_F(Cube3DFixture, UndoRestoresAutoOrthoMark)
     EXPECT_FALSE(handler.axes3d_auto_ortho(ax));
     EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Perspective);
 
-    undo.undo();   // back to the automatic ortho Top view
+    ASSERT_TRUE(handler.view_back());   // back to the automatic ortho Top view
     EXPECT_EQ(ax->camera().projection_mode, Camera::ProjectionMode::Orthographic);
     EXPECT_TRUE(handler.axes3d_auto_ortho(ax));
     // ... so Isometric returns to perspective again.
@@ -573,11 +688,11 @@ TEST_F(Cube3DFixture, UndoRestoresAutoOrthoMark)
                                  handler.axes3d_auto_ortho(ax));
     EXPECT_EQ(plan.target.projection_mode, Camera::ProjectionMode::Perspective);
 
-    undo.redo();
+    ASSERT_TRUE(handler.view_forward());
     EXPECT_FALSE(handler.axes3d_auto_ortho(ax));
 
     // Projection toggle: undo restores the mark, redo clears it.
-    undo.undo();
+    ASSERT_TRUE(handler.view_back());
     ASSERT_TRUE(handler.axes3d_auto_ortho(ax));
     handler.toggle_axes3d_projection(ax);   // explicit -> perspective
     EXPECT_FALSE(handler.axes3d_auto_ortho(ax));

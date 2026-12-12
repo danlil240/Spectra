@@ -42,15 +42,21 @@ class ULogFilePanel
     ULogFilePanel(const ULogFilePanel&)            = delete;
     ULogFilePanel& operator=(const ULogFilePanel&) = delete;
 
-    // Set callback for when a field is double-clicked (add to plot).
+    // Set callback for when a field is double-clicked, activated with Enter or
+    // added from its context menu (add to plot).
     // `field` is the full field path ("q[2]", "pos.x"); array_idx is -1.
     // `log_id` is 0 for the primary log, 1 for the comparison log.
+    // `new_subplot`: Shift was held, or the menu's "Add to New Subplot" was picked.
     using FieldCallback = std::function<void(const std::string& topic,
                                              const std::string& field,
                                              int                array_idx,
                                              uint8_t            multi_id,
-                                             uint8_t            log_id)>;
+                                             uint8_t            log_id,
+                                             bool               new_subplot)>;
     void set_field_callback(FieldCallback cb) { field_cb_ = std::move(cb); }
+    // The host can put a field into a subplot of its own: the field menu then
+    // offers "Add to New Subplot".
+    void set_new_subplot_supported(bool on) { new_subplot_supported_ = on; }
 
     // Set callback for file open requests.
     using FileCallback = std::function<void(const std::string& path)>;
@@ -68,6 +74,13 @@ class ULogFilePanel
     // File name of the primary log, shown as the first root while a
     // comparison log is open.
     void set_primary_name(std::string name) { primary_name_ = std::move(name); }
+    // A host with a search box of its own (the main app's Log Browser): the
+    // topic tree follows `text` (which must outlive the panel or be reset to
+    // null) and draws no filter box of its own.
+    void set_external_filter(const char* text) { external_filter_ = text; }
+    // Why the last open failed, shown while no log is loaded; empty clears it.
+    void               set_load_error(std::string text) { load_error_ = std::move(text); }
+    const std::string& load_error() const { return load_error_; }
 
     // Called with the log time (seconds) of a clicked Log-tab row that has a
     // timestamp; the shell centres its plots on it.
@@ -180,6 +193,8 @@ class ULogFilePanel
     const Px4TopicLister* comparison_mgr_{nullptr};
     std::string           comparison_name_;
     std::string           primary_name_;
+    std::string           load_error_;
+    const char*           external_filter_{nullptr};
 
     // Topic tree filter.
     char topic_filter_buf_[128]{};
@@ -218,6 +233,7 @@ class ULogFilePanel
     std::string           param_export_dir_;
 
     FieldCallback field_cb_;
+    bool          new_subplot_supported_{false};
     FileCallback  file_cb_;
     SeekCallback  seek_cb_;
     double        time_offset_s_{0.0};

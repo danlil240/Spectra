@@ -35,6 +35,13 @@ bool same_rgb(const Color& a, const spectra::ui::Color& b)
     return a.r == b.r && a.g == b.g && a.b == b.b;
 }
 
+// Palette colour `c` on pass `pass` through the palette (series past its
+// end get shades of it, S2-40), resolved without a canvas on a dark background.
+Color pass_shade(const spectra::ui::Color& c, size_t pass)
+{
+    return spectra::ui::palette_pass_shade(Color{c.r, c.g, c.b, c.a}, pass, false);
+}
+
 DataPalette make_palette(std::vector<spectra::ui::Color> colors)
 {
     DataPalette p;
@@ -124,12 +131,13 @@ TEST(PaletteResolution, ResolveRecolorsOnlyAutoSeries)
     EXPECT_TRUE(same_rgb(auto2.color(), pal.colors[2]));
     EXPECT_TRUE(auto0.has_auto_color());   // still follows the palette
 
-    // Switching palette recolours existing auto series; slots wrap around.
+    // Switching palette recolours existing auto series; past the palette's
+    // end a slot takes a shade of the colour it wraps around to.
     auto pal2 =
         make_palette({spectra::ui::Color(1.0f, 0.0f, 0.0f), spectra::ui::Color(0.0f, 1.0f, 0.0f)});
     spectra::ui::resolve_auto_series_colors(fig, pal2);
     EXPECT_TRUE(same_rgb(auto0.color(), pal2.colors[0]));
-    EXPECT_TRUE(same_rgb(auto2.color(), pal2.colors[0]));   // slot 2 % 2
+    EXPECT_TRUE(same_rgb(auto2.color(), pass_shade(pal2.colors[0], 1)));   // slot 2: 0, pass 1
     EXPECT_TRUE(same_rgb(explicit1.color(), spectra::colors::red));
 }
 
@@ -182,15 +190,15 @@ TEST(PaletteResolution, Axes3DSeriesAreAutoColoredNotBlue)
     spectra::ui::resolve_auto_series_colors(fig, pal);
     EXPECT_TRUE(same_rgb(sc.color(), pal.colors[0]));
     EXPECT_TRUE(same_rgb(ln.color(), pal.colors[1]));
-    EXPECT_TRUE(same_rgb(sh0.color(), pal.colors[1]));   // slot 4 % 3
-    EXPECT_TRUE(same_rgb(sh1.color(), pal.colors[2]));   // slot 5 % 3
+    EXPECT_TRUE(same_rgb(sh0.color(), pass_shade(pal.colors[1], 1)));   // slot 4: 1, pass 1
+    EXPECT_TRUE(same_rgb(sh1.color(), pass_shade(pal.colors[2], 1)));   // slot 5: 2, pass 1
 
     // A palette/theme change recolours the shapes again.
     auto pal2 =
         make_palette({spectra::ui::Color(1.0f, 0.0f, 0.0f), spectra::ui::Color(0.0f, 1.0f, 0.0f)});
     spectra::ui::resolve_auto_series_colors(fig, pal2);
-    EXPECT_TRUE(same_rgb(sh0.color(), pal2.colors[0]));   // slot 4 % 2
-    EXPECT_TRUE(same_rgb(sh1.color(), pal2.colors[1]));   // slot 5 % 2
+    EXPECT_TRUE(same_rgb(sh0.color(), pass_shade(pal2.colors[0], 2)));   // slot 4: 0, pass 2
+    EXPECT_TRUE(same_rgb(sh1.color(), pass_shade(pal2.colors[1], 2)));   // slot 5: 1, pass 2
 
     // Explicit colours stay stable across palette changes.
     ln.color(spectra::colors::red);
@@ -199,7 +207,7 @@ TEST(PaletteResolution, Axes3DSeriesAreAutoColoredNotBlue)
     EXPECT_TRUE(same_rgb(ln.color(), spectra::colors::red));
     EXPECT_TRUE(same_rgb(sh1.color(), spectra::colors::cyan));
     EXPECT_FALSE(sh1.has_auto_color());
-    EXPECT_TRUE(same_rgb(sh0.color(), pal.colors[1]));
+    EXPECT_TRUE(same_rgb(sh0.color(), pass_shade(pal.colors[1], 1)));
 }
 
 // S18 + S19 + S20: an auto-coloured ShapeSeries3D (Axes3D::shapes3d()) with a

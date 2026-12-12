@@ -77,19 +77,47 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
            != types.extensions.end();
 }
 
+bool is_ros2_sqlite_bag(const std::string& path)
+{
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec))
+        return open_file_extension(path) == "db3";
+    if (!std::filesystem::is_directory(path, ec))
+        return false;
+    if (std::filesystem::is_regular_file(std::filesystem::path(path) / "metadata.yaml", ec))
+        return true;
+    for (const auto& entry : std::filesystem::directory_iterator(path, ec))
+    {
+        if (entry.is_regular_file(ec) && open_file_extension(entry.path().string()) == "db3")
+            return true;
+    }
+    return false;
+}
+
 LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
                                      const NativeFileTypes&          types)
 {
-    LaunchFileRouting out;
+    LaunchFileRouting                  out;
+    std::vector<std::filesystem::path> seen;
     for (const std::string& f : files)
     {
         std::error_code ec;
+        // The same file named twice ("spectra a.csv a.csv", or ./a.csv and
+        // a.csv) opens once: a second Column Picker would plot every column
+        // again under the same names.
+        std::filesystem::path key = std::filesystem::weakly_canonical(f, ec);
+        if (ec)
+            key = std::filesystem::path(f).lexically_normal();
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+            continue;
+        seen.push_back(std::move(key));
         if (!std::filesystem::exists(f, ec))
             out.warnings.push_back("file not found: " + f);
         else if (!accept_launch_path(f, types))
             out.warnings.push_back(
                 "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
-                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)");
+                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)"
+                + (is_ros2_sqlite_bag(f) ? std::string(". ") + ROS2_BAG_HINT : std::string()));
         out.open.push_back(f);
     }
     return out;
@@ -179,8 +207,9 @@ std::string launch_usage()
            "file types and folders (see SPECTRA_PLUGIN_PATH).\n"
            "\n"
            "Options:\n"
-           "  --layout FILE    Open a layout file (File > Save Layout) and\n"
-           "                   re-resolve its data bindings (topics, CSV files).\n"
+           "  --layout FILE    Open a layout file (saved with File > Export >\n"
+           "                   Shareable Layout) and re-resolve its data\n"
+           "                   bindings (topics, CSV files).\n"
            "  --no-native-dialogs\n"
            "                   Suppress native OS file dialogs (automation / fuzz).\n"
            "  --version, -v    Print version and exit\n"

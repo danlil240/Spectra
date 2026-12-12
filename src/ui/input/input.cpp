@@ -319,6 +319,37 @@ AxesBase* InputHandler::hit_test_all_axes(double screen_x, double screen_y) cons
     return nullptr;
 }
 
+AxesBase* InputHandler::keyboard_axes_base() const
+{
+    if (active_axes_base_)
+        return active_axes_base_;
+    if (!figure_)
+        return nullptr;
+    auto owned = [this](const AxesBase* ax)
+    {
+        if (!ax)
+            return false;
+        for (const auto& a : figure_->axes())
+            if (a.get() == ax)
+                return true;
+        for (const auto& a : figure_->all_axes())
+            if (a.get() == ax)
+                return true;
+        return false;
+    };
+    if (owned(last_hover_axes_))
+        return last_hover_axes_;
+    if (owned(last_pressed_axes_))
+        return last_pressed_axes_;
+    for (const auto& a : figure_->axes())
+        if (a)
+            return a.get();
+    for (const auto& a : figure_->all_axes())
+        if (a)
+            return a.get();
+    return nullptr;
+}
+
 // ─── Constructor / Destructor ────────────────────────────────────────────────
 
 InputHandler::InputHandler()  = default;
@@ -406,8 +437,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
                 if (transition_engine_)
                     transition_engine_->cancel_for_camera(&ax3d->camera());
                 set_axes3d_auto_ortho(ax3d, false);
-                if (zoom3d_burst_ && zoom3d_burst_->axes == ax3d)
-                    zoom3d_burst_.reset();
             }
         }
     }
@@ -418,7 +447,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
         if (transition_engine_)
             transition_engine_->cancel_all();
         auto_ortho_axes_.clear();
-        zoom3d_burst_.reset();
     }
 
     if (!fig || figure_ == fig)
@@ -537,6 +565,8 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
         active_axes_       = dynamic_cast<Axes*>(hit_base);
         if (action == ACTION_PRESS && active_axes_)
             last_pressed_axes_ = active_axes_;
+        if (hit_base)
+            last_hover_axes_ = hit_base;
         if (hit_base)
         {
             const auto& vp = hit_base->viewport();
@@ -660,6 +690,15 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
 
 // ─── Mouse move ─────────────────────────────────────────────────────────────
 
+void InputHandler::refresh_cursor_readout()
+{
+    if (cursor_readout_.valid && !cursor_readout_.over_3d && active_axes_)
+        screen_to_data(cursor_readout_.screen_x,
+                       cursor_readout_.screen_y,
+                       cursor_readout_.data_x,
+                       cursor_readout_.data_y);
+}
+
 void InputHandler::clear_cursor_readout()
 {
     cursor_readout_.valid     = false;
@@ -745,10 +784,12 @@ void InputHandler::on_mouse_move(double x, double y)
             // In idle mode, update active axes to hovered one
             active_axes_base_ = hit_base;
             active_axes_      = hit2d;
-            vp_x_             = vp.x;
-            vp_y_             = vp.y;
-            vp_w_             = vp.w;
-            vp_h_             = vp.h;
+            if (hit_base)
+                last_hover_axes_ = hit_base;
+            vp_x_ = vp.x;
+            vp_y_ = vp.y;
+            vp_w_ = vp.w;
+            vp_h_ = vp.h;
         }
     }
     else
@@ -940,11 +981,11 @@ void InputHandler::on_scroll(double x_offset,
         return;
     }
 
-    // Handle 3D zoom by scaling axis limits (box stays fixed visual size)
+    // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.
     if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
     {
         if (y_offset != 0.0)   // a horizontal step must not zoom out
-            handle_scroll_3d(axes3d, y_offset);
+            handle_scroll_3d(axes3d, y_offset, cursor_x, cursor_y, (mods & VIEW_MOD_SHIFT) != 0);
         return;
     }
 

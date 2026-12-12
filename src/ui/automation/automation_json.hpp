@@ -5,6 +5,7 @@
 #pragma once
 
 #include "core/json_key.hpp"
+#include "core/utf8.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -18,13 +19,27 @@ namespace spectra
 
 // Escape a UTF-8 string for embedding inside a JSON string literal. Multi-byte
 // UTF-8 is passed through unchanged (valid JSON); every control character below
-// U+0020 is escaped so the output is always a valid JSON string body.
+// U+0020 is escaped, and each byte that is not valid UTF-8 (a Latin-1 label)
+// becomes \ufffd, so the output is always a valid JSON string body.
 inline std::string json_escape(const std::string& s)
 {
     std::string out;
     out.reserve(s.size() + 8);
-    for (char c : s)
+    for (size_t i = 0; i < s.size(); ++i)
     {
+        const char c = s[i];
+        if (static_cast<unsigned char>(c) >= 0x80)
+        {
+            const size_t n = utf8_sequence_length(s, i);
+            if (n == 0)
+            {
+                out += "\\ufffd";
+                continue;
+            }
+            out.append(s, i, n);
+            i += n - 1;
+            continue;
+        }
         switch (c)
         {
             case '"':

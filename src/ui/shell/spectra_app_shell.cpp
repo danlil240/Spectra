@@ -9,6 +9,7 @@
     #include "imgui_internal.h"
     #include "io/export_registry.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/undo_manager.hpp"
@@ -1183,6 +1184,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     // writes another format lives under Export.
     auto& file = bar.menu("File");
     file.add(command("New Figure", "figure.new"));
+    // Only where the app can open windows (the GLFW app registers these).
+    auto window_command = [imgui](const char* command_id)
+    { return imgui->command_registry_ && imgui->command_registry_->find(command_id); };
+    if (window_command("app.new_window"))
+        file.add(figure_command("New Window", "app.new_window"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
     file.add(command("Open Layout...", "file.open_layout"));
@@ -1212,6 +1218,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
         exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
         exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
+        exp.submenu.push_back(figure_command("Accessible HTML Table...", "data.export_html_table"));
         exp.submenu.push_back({.separator = true});
         exp.submenu.push_back(command("Shareable Layout (no data)...", "file.save_layout"));
         file.add(std::move(exp));
@@ -1221,6 +1228,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("Data Bindings", "file.data_bindings"));
     file.add_separator();
     file.add(figure_command("Close Figure", "figure.close"));
+    file.add(command("Close Window", "app.close_window"));
     file.add(command("Exit", "app.quit"));
 
     auto& edit = bar.menu("Edit");
@@ -1248,6 +1256,39 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         redo.enabled = [imgui]()
         { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
         edit.add(std::move(redo));
+    }
+    // The series clipboard (Ctrl+X / C / V, Delete), greyed out while there
+    // is nothing selected or nothing to paste.  Adapter apps without these
+    // commands get no items.
+    {
+        auto has_selection = [imgui]()
+        {
+            return imgui->selection_ctx_.type == ui::SelectionType::Series
+                   && !imgui->selection_ctx_.selected_series.empty();
+        };
+        auto series_command = [imgui, &command, &edit](const char*           label,
+                                                       const char*           command_id,
+                                                       std::function<bool()> enabled)
+        {
+            if (!imgui->command_registry_ || !imgui->command_registry_->find(command_id))
+                return;
+            MenuAction action = command(label, command_id);
+            action.enabled    = [imgui, id = std::string(command_id), enabled]()
+            { return imgui->command_registry_->find(id) && enabled(); };
+            edit.add(std::move(action));
+        };
+        if (imgui->command_registry_ && imgui->command_registry_->find("series.copy"))
+            edit.add_separator();
+        series_command("Cut Series", "series.cut", has_selection);
+        series_command("Copy Series", "series.copy", has_selection);
+        series_command("Paste Series",
+                       "series.paste",
+                       [imgui]()
+                       {
+                           return imgui->current_figure_ && imgui->series_clipboard_
+                                  && imgui->series_clipboard_->has_data();
+                       });
+        series_command("Delete Series", "series.delete", has_selection);
     }
 
     auto& view = bar.menu("View");
@@ -1290,16 +1331,29 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         },
         Icon::Crosshair,
         "view.toggle_crosshair"));
-    view.add(make_toggle_action(
-        "3D Spike Lines",
-        [imgui]()
-        { return imgui->data_interaction_ && imgui->data_interaction_->spikes3d_active(); },
-        [imgui]()
+    {
+        MenuAction spikes = make_toggle_action(
+            "3D Spike Lines",
+            [imgui]()
+            { return imgui->data_interaction_ && imgui->data_interaction_->spikes3d_active(); },
+            [imgui]()
+            {
+                if (imgui->command_registry_)
+                    imgui->command_registry_->execute("view.toggle_spikes_3d");
+            },
+            Icon::Crosshair);
+        // Greyed out on a figure without 3D axes, where it shows nothing.
+        spikes.enabled = [imgui]()
         {
-            if (imgui->command_registry_)
-                imgui->command_registry_->execute("view.toggle_spikes_3d");
-        },
-        Icon::Crosshair));
+            if (!imgui->current_figure_)
+                return false;
+            for (const auto& ax : imgui->current_figure_->all_axes())
+                if (dynamic_cast<const Axes3D*>(ax.get()))
+                    return true;
+            return false;
+        };
+        view.add(std::move(spikes));
+    }
     view.add(make_toggle_action(
         "Compare at X",
         [imgui]()
@@ -1362,8 +1416,9 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     {
         // Colour vision deficiency preview: view only, never exported.
         MenuAction cvd;
-        cvd.label = "Color Vision Preview";
-        cvd.icon  = static_cast<uint16_t>(Icon::Eye);
+        cvd.label   = "Color Vision Preview";
+        cvd.icon    = static_cast<uint16_t>(Icon::Eye);
+        cvd.cascade = true;   // one row, not five
         for (ui::CVDType type : {ui::CVDType::None,
                                  ui::CVDType::Protanopia,
                                  ui::CVDType::Deuteranopia,
@@ -1410,6 +1465,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         arrange.submenu.push_back(command("Stacked", "view.arrange_stacked"));
         arrange.submenu.push_back(command("Grid", "view.arrange_grid"));
         view.add(std::move(arrange));
+        if (window_command("figure.move_to_window"))
+            view.add(figure_command("Move Figure to Window", "figure.move_to_window"));
         view.add(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
         view.add(split_only(command("Reset All Splits", "view.reset_splits")));
     }

@@ -15,10 +15,10 @@ namespace
 
 bool is_automation_side_effect_command(const std::string& id)
 {
+    // (Export Accessible HTML Table and Sonify ask for a path like every
+    // other export, so they run here too.)
     static constexpr const char* kBlocked[] = {
         "help.show",
-        "accessibility.sonify_series",
-        "data.export_html_table",
     };
     for (const char* blocked : kBlocked)
     {
@@ -156,6 +156,8 @@ constexpr Synonym k_synonyms[] = {
     {"logarithmic", "log"},
     {"dark mode", "theme"},
     {"light mode", "theme"},
+    {"fft", "show spectrum"},   // the plot, not Spectrum Options
+    {"frequency", "spectrum"},
     {"screenshot", "export"},
     {"save image", "export"},
     {"quit", "exit"},

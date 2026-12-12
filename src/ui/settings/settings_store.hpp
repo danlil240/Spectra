@@ -42,6 +42,16 @@ PlotDefaults sanitize_plot_defaults(PlotDefaults p);
 // label style (spectra::set_tick_label_style).
 void apply_tick_label_settings(const PlotDefaults& p);
 
+// A Custom Formula saved with Save Preset: listed in the Transforms menu.
+struct FormulaPreset
+{
+    std::string name;
+    std::string formula;
+    bool        to_x = false;   // the formula computes x (default: y)
+
+    bool operator==(const FormulaPreset&) const = default;
+};
+
 struct SettingsData
 {
     PlotDefaults plot;
@@ -80,6 +90,10 @@ struct SettingsData
     // Native plugins switched off in the Plugins panel (manifest names): not
     // loaded at start.
     std::vector<std::string> disabled_native_plugins;
+    // Plugins panel: custom folders scanned for plugins, also at start.
+    std::vector<std::string> plugin_scan_dirs;
+    // Custom Formula presets (Save Preset), in the order they were saved.
+    std::vector<FormulaPreset> formula_presets;
 };
 
 // Longest SettingsData::recent_files list.

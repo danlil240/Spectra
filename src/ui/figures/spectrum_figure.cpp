@@ -5,7 +5,9 @@
 #include <spectra/series.hpp>
 #include <spectra/series_image.hpp>
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -156,56 +158,119 @@ SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label)
     return SpectrumTimeUnit::Seconds;
 }
 
-bool build_spectrum_figure(Figure&          figure,
-                           const Series&    series,
-                           SpectrumView     view,
-                           std::string&     error,
-                           SpectrumTimeUnit unit)
+const char* spectral_window_name(SpectralWindow window)
+{
+    switch (window)
+    {
+        case SpectralWindow::Hann:
+            return "Hann";
+        case SpectralWindow::Hamming:
+            return "Hamming";
+        case SpectralWindow::Rectangular:
+            return "Rectangular";
+    }
+    return "Hann";
+}
+
+bool spectrum_source(const Series&    series,
+                     SpectrumView     view,
+                     SpectrumTimeUnit unit,
+                     SpectrumSource&  out,
+                     std::string&     error)
 {
     error.clear();
-    std::vector<double> t;
-    std::vector<float>  v;
-    if (!series_samples(series, spectrum_seconds_per_unit(unit), t, v, error))
+    out = SpectrumSource{};
+    if (!series_samples(series, spectrum_seconds_per_unit(unit), out.t, out.v, error))
         return false;
-
-    const std::string name = series_name(series);
-    if (view == SpectrumView::Spectrum)
+    // Values in another order than time (an x-y curve, unsorted rows) have no
+    // spectrum: the FFT would read them as a time series.
+    for (size_t i = 1; i < out.t.size(); ++i)
     {
-        const SpectrumSeries sp = spectrum_series(t, v);
+        if (out.t[i] < out.t[i - 1])
+        {
+            error = "x is not in time order (it goes back at point " + std::to_string(i)
+                    + "); a spectrum needs the samples sorted by time";
+            return false;
+        }
+    }
+    out.name = series_name(series);
+    out.view = view;
+    out.unit = unit;
+    return true;
+}
+
+bool build_spectrum_figure(Figure&                 figure,
+                           const SpectrumSource&   source,
+                           std::string&            error,
+                           const SpectrumSettings& settings)
+{
+    error.clear();
+    SpectrumOptions opts;
+    opts.window  = settings.window;
+    opts.overlap = std::clamp(settings.overlap, 0.0, 0.9);
+    opts.nperseg = settings.nperseg;
+    // A segment longer than the series: the longest power of two that fits.
+    if (opts.nperseg > source.v.size())
+    {
+        size_t p = 1;
+        while (p * 2 <= source.v.size())
+            p *= 2;
+        opts.nperseg = p;
+    }
+
+    // " (Hann, 1024 samples, 50 % overlap)" when not the defaults.
+    auto settings_note = [&](size_t nperseg)
+    {
+        if (settings == SpectrumSettings{})
+            return std::string();
+        return std::string(" (") + spectral_window_name(opts.window) + ", "
+               + std::to_string(nperseg) + "-sample segments, "
+               + std::to_string(static_cast<int>(std::lround(opts.overlap * 100.0)))
+               + " % overlap)";
+    };
+
+    const std::string& name = source.name;
+    Axes&              ax   = figure.subplot(1, 1, 1);
+    if (source.view == SpectrumView::Spectrum)
+    {
+        const SpectrumSeries sp = spectrum_series(source.t, source.v, opts);
         if (!sp.ok())
         {
             error = sp.error;
             return false;
         }
-        Axes& ax   = figure.subplot(1, 1, 1);
+        ax.clear_series();
         auto& line = ax.line();
         line.set_x(std::span<const double>(sp.frequency_hz));
-        line.set_y(std::span<const float>(sp.db));
+        if (settings.linear)
+            line.set_y(std::span<const double>(sp.psd));
+        else
+            line.set_y(std::span<const float>(sp.db));
         line.label(name);
         ax.title(
-            "Spectrum of " + name + unit_note(unit)
+            "Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
             + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : ""));
         ax.xlabel("Frequency [Hz]");
-        ax.ylabel("PSD [dB]");
+        ax.ylabel(settings.linear ? "PSD [units\xC2\xB2/Hz]" : "PSD [dB]");
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
         return true;
     }
 
-    const SpectrogramImage img = spectrogram_image(t, v);
+    const SpectrogramImage img = spectrogram_image(source.t, source.v, opts);
     if (!img.ok())
     {
         error = img.error;
         return false;
     }
-    Axes& ax    = figure.subplot(1, 1, 1);
+    ax.clear_series();
     auto& image = ax.imshow(img.db, img.cols, img.rows);
     image.extent(img.t0, img.t1, img.f0, img.f1);
     image.colormap_range(img.db_min, img.db_max);
     image.label(name + " [dB]");
     image.set_show_in_legend(false);   // the colorbar says what the colours mean
     ax.show_colorbar(true);
-    ax.title("Spectrogram of " + name + unit_note(unit));
+    ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");
     ax.auto_fit();
@@ -213,12 +278,30 @@ bool build_spectrum_figure(Figure&          figure,
     return true;
 }
 
-FigureId open_spectrum_figure(FigureManager&   figures,
-                              const Series&    series,
-                              SpectrumView     view,
-                              std::string&     error,
-                              SpectrumTimeUnit unit)
+bool build_spectrum_figure(Figure&                 figure,
+                           const Series&           series,
+                           SpectrumView            view,
+                           std::string&            error,
+                           SpectrumTimeUnit        unit,
+                           const SpectrumSettings& settings)
 {
+    SpectrumSource source;
+    if (!spectrum_source(series, view, unit, source, error))
+        return false;
+    return build_spectrum_figure(figure, source, error, settings);
+}
+
+FigureId open_spectrum_figure(FigureManager&          figures,
+                              const Series&           series,
+                              SpectrumView            view,
+                              std::string&            error,
+                              SpectrumTimeUnit        unit,
+                              const SpectrumSettings& settings,
+                              SpectrumSource*         source_out)
+{
+    SpectrumSource source;
+    if (!spectrum_source(series, view, unit, source, error))
+        return INVALID_FIGURE_ID;   // nothing created yet
     const FigureId previous = figures.active_index();
     const FigureId id       = figures.create_figure(FigureConfig{});
     Figure*        figure   = figures.get_figure(id);
@@ -227,7 +310,7 @@ FigureId open_spectrum_figure(FigureManager&   figures,
         error = "could not create a figure";
         return INVALID_FIGURE_ID;
     }
-    if (!build_spectrum_figure(*figure, series, view, error, unit))
+    if (!build_spectrum_figure(*figure, source, error, settings))
     {
         // No empty tab is left behind, and the user stays on the figure they were on.
         figures.close_figure(id, true);
@@ -238,6 +321,8 @@ FigureId open_spectrum_figure(FigureManager&   figures,
     // create_figure() named the tab "Figure N", which wins over the figure's own title.
     figures.set_title(id, figure->tab_title());
     figures.switch_to(id);
+    if (source_out)
+        *source_out = std::move(source);
     return id;
 }
 

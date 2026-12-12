@@ -55,8 +55,10 @@ size_t default_spectrum_segment(size_t n);
 struct SpectrumSeries
 {
     std::vector<double> frequency_hz;
-    std::vector<float>  db;      // 10 * log10(PSD), floored at kSpectrumFloorDb
-    std::string         error;   // empty on success
+    std::vector<float>  db;           // 10 * log10(PSD), floored at kSpectrumFloorDb
+    std::vector<double> psd;          // the PSD itself, units^2/Hz
+    size_t              nperseg{0};   // segment length used
+    std::string         error;        // empty on success
     bool                irregular_sampling{false};
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
@@ -67,7 +69,8 @@ inline constexpr float kSpectrumFloorDb = -200.0f;
 // Welch PSD of `values` sampled at `t_seconds`, in dB.  Too-short input gives
 // an error and no data.
 [[nodiscard]] SpectrumSeries spectrum_series(std::span<const double> t_seconds,
-                                             std::span<const float>  values);
+                                             std::span<const float>  values,
+                                             const SpectrumOptions&  opts = {});
 
 // ---------------------------------------------------------------------------
 // Spectrogram
@@ -85,7 +88,8 @@ struct SpectrogramImage
     double             f1{0.0};
     float              db_min{0.0f};   // colour range
     float              db_max{0.0f};
-    std::string        error;   // empty on success
+    size_t             nperseg{0};   // segment length used
+    std::string        error;        // empty on success
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }
 };
@@ -106,7 +110,9 @@ std::pair<std::vector<double>, std::vector<float>> mark_gaps(std::span<const dou
                                                              std::span<const float>  v,
                                                              double                  samples);
 
+// `opts.nperseg` 0 picks spectrogram_nperseg().
 [[nodiscard]] SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
-                                                 std::span<const float>  values);
+                                                 std::span<const float>  values,
+                                                 const SpectrumOptions&  opts = {});
 
 }   // namespace spectra

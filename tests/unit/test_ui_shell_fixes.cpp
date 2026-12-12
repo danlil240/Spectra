@@ -27,6 +27,7 @@
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/nav_request.hpp"
@@ -308,6 +309,165 @@ TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
     EXPECT_FALSE(plugins->checked());
     ui.imgui_ui->set_plugins_panel_visible(true);
     EXPECT_TRUE(plugins->checked());
+}
+
+// QA S2-10: Edit holds the series clipboard next to Undo / Redo, greyed out
+// while nothing is selected.
+TEST_F(UiShellFixture, EditMenuHasSeriesClipboardItems)
+{
+    auto    fig     = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    auto&   ax      = fig->subplot(1, 1, 1);
+    auto&   line    = ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    Figure* fig_ptr = fig.get();
+    initial_id_     = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const struct
+    {
+        const char* label;
+        const char* command;
+    } items[] = {{"Cut Series", "series.cut"},
+                 {"Copy Series", "series.copy"},
+                 {"Paste Series", "series.paste"},
+                 {"Delete Series", "series.delete"}};
+    for (const auto& want : items)
+    {
+        SCOPED_TRACE(want.label);
+        ASSERT_NE(ui.cmd_registry.find(want.command), nullptr);
+        const auto* item = find_item(bar, "Edit", want.label);
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(item->command_id, want.command);
+        ASSERT_TRUE(item->enabled);
+        EXPECT_FALSE(item->enabled());   // nothing selected, nothing copied
+    }
+    // Undo / Redo stay first.
+    auto& edit = const_cast<ui::shell::MenuBar&>(bar).menu("Edit");
+    ASSERT_GE(edit.items().size(), 2u);
+    EXPECT_EQ(edit.items()[0].command_id, "edit.undo");
+    EXPECT_EQ(edit.items()[1].command_id, "edit.redo");
+
+    ui.imgui_ui->select_series(fig_ptr, &ax, 0, &line, 0);
+    EXPECT_TRUE(find_item(bar, "Edit", "Cut Series")->enabled());
+    EXPECT_TRUE(find_item(bar, "Edit", "Copy Series")->enabled());
+    EXPECT_TRUE(find_item(bar, "Edit", "Delete Series")->enabled());
+    // No series clipboard content: still nothing to paste.
+    EXPECT_FALSE(find_item(bar, "Edit", "Paste Series")->enabled());
+}
+
+// QA S2-22: New Window and Move Figure to Window are in the menu bar, and the
+// colour vision choices are one cascading row.
+TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const bool  has_windows = ui.cmd_registry.find("app.new_window") != nullptr;
+    const auto* new_window  = find_item(bar, "File", "New Window");
+    EXPECT_EQ(new_window != nullptr, has_windows);
+    if (new_window)
+    {
+        EXPECT_EQ(new_window->command_id, "app.new_window");
+    }
+    const auto* move = find_item(bar, "View", "Move Figure to Window");
+    EXPECT_EQ(move != nullptr, ui.cmd_registry.find("figure.move_to_window") != nullptr);
+    if (move)
+    {
+        EXPECT_EQ(move->command_id, "figure.move_to_window");
+    }
+
+    const auto* cvd = find_item(bar, "View", "Color Vision Preview");
+    ASSERT_NE(cvd, nullptr);
+    EXPECT_TRUE(cvd->cascade);
+    EXPECT_EQ(cvd->submenu.size(), 5u);
+}
+
+// QA S2-20 / S6-21: F hides the side panels and the nav rail (it never opens
+// the inspector), shows only the active pane of a split canvas, F again puts
+// everything back, and neither press goes on the undo stack.
+TEST_F(UiShellFixture, FullscreenMaximizesThePaneAndRestoresTheLayout)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1);
+    initial_id_ = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+    auto& shell = *ui.app_shell;
+
+    // Default layout: no side panel open.
+    shell.set_panel_visible("core.inspector", false);
+    ASSERT_FALSE(shell.panel_visible("core.inspector"));
+    ASSERT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+    const size_t undo_before = ui.undo_mgr.undo_count();
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_FALSE(ui.imgui_ui->is_nav_rail_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+
+    // Inspector open, canvas split in two panes.
+    shell.set_panel_visible("core.inspector", true);
+    ASSERT_NE(ui.fig_mgr, nullptr);
+    const FigureId second = ui.fig_mgr->create_figure();
+    ASSERT_TRUE(dock_arrange::arrange(ui.dock_system,
+                                      ui.fig_mgr->figure_ids(),
+                                      dock_arrange::Mode::SideBySide,
+                                      second));
+    ASSERT_EQ(ui.dock_system.pane_count(), 2u);
+    const auto layout = dock_arrange::capture(ui.dock_system);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_EQ(ui.dock_system.pane_count(), 1u);
+    EXPECT_EQ(ui.dock_system.active_figure_index(), second);
+    ASSERT_NE(ui.dock_system.split_view().root(), nullptr);
+    EXPECT_EQ(ui.dock_system.split_view().root()->figure_count(), 2u);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_TRUE(shell.panel_visible("core.inspector"));
+    EXPECT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+    EXPECT_EQ(ui.dock_system.pane_count(), 2u);
+    EXPECT_TRUE(dock_arrange::capture(ui.dock_system) == layout);
+    EXPECT_EQ(ui.undo_mgr.undo_count(), undo_before);
+}
+
+// QA S4-23: the palette finds the property edits and the spectrum by the
+// words people type.
+TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
+{
+    auto& ui = build(true);
+    const struct
+    {
+        const char* query;
+        const char* first;
+    } cases[] = {{"line width", "series.edit_style"},
+                 {"marker", "series.edit_style"},
+                 {"title", "axes.edit_properties"},
+                 {"axis label", "axes.edit_properties"},
+                 {"fft", "data.show_spectrum"}};
+    for (const auto& c : cases)
+    {
+        SCOPED_TRACE(c.query);
+        const auto results = ui.cmd_registry.search(c.query, 5);
+        ASSERT_FALSE(results.empty());
+        EXPECT_EQ(results.front().command->id, c.first);
+    }
+    // "label": the series label and the axis labels come first.
+    const auto label = ui.cmd_registry.search("label", 5);
+    ASSERT_GE(label.size(), 2u);
+    std::vector<std::string> top = {label[0].command->id, label[1].command->id};
+    std::sort(top.begin(), top.end());
+    EXPECT_EQ(top, (std::vector<std::string>{"axes.edit_properties", "series.edit_style"}));
 }
 
 // ─── file.load_workspace with no figure open ─────────────────────────────────

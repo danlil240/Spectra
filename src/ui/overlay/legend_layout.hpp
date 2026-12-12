@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <span>
 #include <string>
 #include <spectra/axes.hpp>
@@ -35,6 +37,11 @@ inline constexpr float CLEARANCE   = 8.0f;    // "Best" also avoids data this cl
 // and the legend box, and the largest share of a layout cell it may take.
 inline constexpr float OUTSIDE_GAP          = 12.0f;
 inline constexpr float OUTSIDE_MAX_FRACTION = 0.4f;
+// Labels that do not fit that share may widen the strip up to this share of
+// the cell, as long as the plot keeps OUTSIDE_MIN_PLOT_W: "altitude sp (-z)"
+// is then shown in full instead of as "alti...p (-z)".
+inline constexpr float OUTSIDE_LONG_MAX_FRACTION = 0.55f;
+inline constexpr float OUTSIDE_MIN_PLOT_W        = 160.0f;
 // Row of the interactive (window) legend: the swatch column (a line sample
 // fits its dash pattern), the gap before the label, and the visibility-eye
 // slot at the right end of the row (icon + gap before it).
@@ -655,6 +662,73 @@ inline LegendPosition hold_best_corner(LegendPosition previous,
     return candidate;
 }
 
+// Fingerprint of what the Best corner is computed from: the plot rect, the
+// legend size, the view limits and each series' data / visibility (also of
+// a twinx() twin).  Selection, hover and other UI state are not part of it.
+inline std::uint64_t best_corner_inputs(const AxesBase& axes, const Rect& vp, float w, float h)
+{
+    std::uint64_t hash = 1469598103934665603ull;   // FNV-1a
+    auto          mix  = [&](std::uint64_t v)
+    {
+        hash ^= v;
+        hash *= 1099511628211ull;
+    };
+    auto mix_f = [&](double v)
+    {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        mix(bits);
+    };
+    for (float v : {vp.x, vp.y, vp.w, vp.h, w, h})
+        mix_f(v);
+    auto mix_axes = [&](const AxesBase& a)
+    {
+        if (const auto* a2 = dynamic_cast<const Axes*>(&a))
+        {
+            const AxisLimits xl = a2->x_limits();
+            const AxisLimits yl = a2->y_limits();
+            for (double v : {xl.min, xl.max, yl.min, yl.max})
+                mix_f(v);
+        }
+        for (const auto& sp : a.series())
+        {
+            if (!sp)
+                continue;
+            mix(reinterpret_cast<std::uintptr_t>(sp.get()));
+            mix(sp->change_generation());
+            mix(sp->visible() ? 1u : 0u);
+        }
+    };
+    mix_axes(axes);
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+        mix_axes(*a2->twin());
+    return hash;
+}
+
+// hold_best_corner(), and in addition the corner stays while nothing it is
+// computed from changed since the last decision (`inputs`, see
+// best_corner_inputs(); `last_inputs` is the caller's per-legend copy).  So
+// once the rate limit has run out, a click in the Inspector, a selection or
+// a hover does not move the legend: it moves only right after a change of
+// view, plot size, legend size or data.  A frozen decision is not recorded,
+// so the corner is looked at again when the drag ends.
+inline LegendPosition hold_best_corner(LegendPosition previous,
+                                       LegendPosition candidate,
+                                       bool           frozen,
+                                       double         now_s,
+                                       double&        last_move_s,
+                                       std::uint64_t  inputs,
+                                       std::uint64_t& last_inputs)
+{
+    const bool placed = previous != LegendPosition::None && previous != LegendPosition::Best;
+    if (placed && inputs == last_inputs)
+        return previous;
+    const LegendPosition out = hold_best_corner(previous, candidate, frozen, now_s, last_move_s);
+    if (!frozen)
+        last_inputs = inputs;
+    return out;
+}
+
 // Resolve a configured position to a concrete corner.  Best picks the corner
 // with the least data overlap (with hysteresis against `previous`); None is
 // returned unchanged (callers hide the legend).  Data overlap is only scored
@@ -821,6 +895,23 @@ inline int scroll_first(float offset, int n, int shown)
     return std::clamp(first, 0, max_scroll(n, shown));
 }
 
+// Text of the window legend's overflow cell while entries [first, first +
+// shown) of n are visible: "+N more" when the run starts at the first entry,
+// else the entries above and below it (up arrow 15, down arrow 9), so the ones
+// scrolled past are not counted as "more".  Never wider than
+// overflow_text(n), which the cell is sized for.
+inline std::string scrolled_overflow_text(int n, int first, int shown)
+{
+    first           = std::clamp(first, 0, max_scroll(n, shown));
+    const int below = std::max(0, n - first - std::max(0, shown));
+    if (first == 0)
+        return overflow_text(below);
+    std::string out = "\xE2\x86\x91" + std::to_string(first);   // U+2191 up arrow
+    if (below > 0)
+        out += " \xE2\x86\x93" + std::to_string(below);   // U+2193 down arrow
+    return out;
+}
+
 // Indices of the entries a "+N more" cell summarises when entries
 // [first, first + shown) are visible: those before the run, then those after.
 inline std::vector<int> hidden_entry_indices(int n, int first, int shown)
@@ -910,12 +1001,25 @@ inline float outside_strip_width(const LegendConfig& cfg, float label_w)
     const float box_w = 2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W + label_w + 2.0f;
     return OUTSIDE_GAP + box_w + CLAMP_INSET;
 }
+
+// Strip width @p want limited to its share of a cell @p cell_w wide (see
+// OUTSIDE_LONG_MAX_FRACTION).
+inline float capped_strip_width(float want, float cell_w)
+{
+    const float cap = cell_w * OUTSIDE_MAX_FRACTION;
+    if (want <= cap)
+        return want;
+    const float long_cap =
+        std::min(cell_w * OUTSIDE_LONG_MAX_FRACTION, cell_w - OUTSIDE_MIN_PLOT_W);
+    return std::min(want, std::max(cap, long_cap));
+}
 }   // namespace detail
 
 // Width the figure layout reserves on the right of a layout cell of width
 // @p cell_w for an OutsideRight legend of @p axes: the gap plus a one-column
 // legend box sized from the labels (Inter metrics, so window, PNG and SVG
-// share one layout), capped at OUTSIDE_MAX_FRACTION of the cell.  0 when the
+// share one layout), capped at OUTSIDE_MAX_FRACTION of the cell (more for long
+// labels, see capped_strip_width).  0 when the
 // legend is hidden, not OutsideRight, or the axes has no legend entries.
 inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cfg, float cell_w)
 {
@@ -925,7 +1029,7 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
     if (entries.empty())
         return 0.0f;
     const float label_w = max_label_width(entries, layout_font_px(cfg));
-    return std::min(detail::outside_strip_width(cfg, label_w), cell_w * OUTSIDE_MAX_FRACTION);
+    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w), cell_w);
 }
 
 // ── Automatic outside placement for LegendPosition::Best ────────────────────
@@ -1040,6 +1144,8 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
     if (!large && !crowded)
         return false;
     const float label_w = max_label_width(entries, layout_font_px(cfg));
+    // Decided at the plain cap, so long labels (which may widen the strip
+    // afterwards, see capped_strip_width) do not send the legend inside.
     const float strip =
         std::min(detail::outside_strip_width(cfg, label_w), cell.w * OUTSIDE_MAX_FRACTION);
     const float min_strip =

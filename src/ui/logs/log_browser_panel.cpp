@@ -2,6 +2,7 @@
 
 #include "log_browser_panel.hpp"
 
+#include "ui/data/csv_plot.hpp"
 #include "ui/data/time_axis.hpp"
 
 #include <spectra/axes.hpp>
@@ -110,12 +111,15 @@ void LogBrowserPanel::wire_px4_panel(OpenFile& file)
     const uint32_t      id    = file.id;
     panel.set_drag_source_id(id);
     panel.set_primary_name(file.name);
+    // One search box: the browser's own filters the log's topic tree too.
+    panel.set_external_filter(filter_buf_);
     panel.set_field_callback(
         [this, id](const std::string& topic,
                    const std::string& field,
                    int                array_idx,
                    uint8_t            multi_id,
-                   uint8_t            log_id)
+                   uint8_t            log_id,
+                   bool /*new_subplot*/)
         {
             if (log_id != 0)   // no comparison log here
                 return;
@@ -190,7 +194,9 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     }
 
     const bool first_series = ax->series().empty();
-    auto&      line         = ax->line();
+    // A view the user zoomed or panned stays (QA S1-04).
+    const bool keep_view = !first_series && view_differs_from_fit(*ax);
+    auto&      line      = ax->line();
     // Log time reads as seconds from the start of the recording (an MCAP log
     // time is a Unix timestamp); "X axis as date/time" switches to dates.
     const double time_shift = log_time_shift(*ax, data.time.front());
@@ -207,7 +213,8 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
         auto [topic, multi_id] = px4::Px4LogFields::split_topic_key(field.topic);
         file->px4->adopt(*ax, line, std::move(topic), field.path, multi_id);
     }
-    ax->auto_fit();
+    if (!keep_view)
+        ax->auto_fit();
 
     set_status(
         "Plotted " + field.full_name() + " (" + std::to_string(data.time.size()) + " samples)",
@@ -450,7 +457,15 @@ void LogBrowserPanel::draw(Figure* figure)
         ~ClearFigure() { f = nullptr; }
     } clear_figure{draw_figure_};
 
-    ImGui::SetNextWindowSize(ImVec2(380.0f, 480.0f), ImGuiCond_FirstUseEver);
+    // Room for the ULog tabs (Topics .. Log) and a tree of ~20 rows, at the
+    // left of the window, clear of most of the plot.
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float          h  = std::min(720.0f, vp->WorkSize.y * 0.8f);
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 80.0f, vp->WorkPos.y + 60.0f),
+                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, h), ImGuiCond_FirstUseEver);
+    }
     if (!ImGui::Begin("Log Browser", &visible_))
     {
         ImGui::End();

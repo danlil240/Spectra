@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "ui/commands/undo_manager.hpp"
+#include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/overlay/visibility_refit.hpp"
 
@@ -338,6 +339,24 @@ size_t transfer_series(const Host&                   host,
     make_present(*added);
     push(host, description, source, added);
     return added->items.size();
+}
+
+Axes* transfer_to_new_subplot(const Host&        host,
+                              const SeriesRef&   series,
+                              bool               copy,
+                              const std::string& description)
+{
+    auto* owner = dynamic_cast<Axes*>(resolve(host, series.owner));
+    if (!owner || !axes_owns_series(*owner, series.series) || !can_snapshot(*series.series))
+        return nullptr;
+    Figure* fig = host.figure ? host.figure(series.owner.figure) : nullptr;
+    if (!fig)
+        return nullptr;
+    Axes* made = add_subplot(*fig, owner, false);
+    if (!made)
+        return nullptr;
+    transfer_series(host, {series}, {series.owner.figure, made}, copy, description);
+    return made;
 }
 
 std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series)

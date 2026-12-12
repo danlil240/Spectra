@@ -31,6 +31,7 @@
     #include "ui/data/clipboard_export.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -713,10 +714,79 @@ TEST(DocumentSession, RecoveryOffersOrphansOfDeadProcessesOnly)
     EXPECT_EQ(opened.size(), 2u);
     EXPECT_FALSE(doc.recovery_pending());
     EXPECT_TRUE(doc.is_modified());
-    for (const auto& f : opened)
-        EXPECT_FALSE(fs::exists(f));
     EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
     EXPECT_TRUE(fs::exists(dir / alive_name));
+    // Saved (or Don't Save): the restored files are not offered again.
+    doc.discard_autosave();
+    for (const auto& f : opened)
+        EXPECT_FALSE(fs::exists(f));
+    fs::remove_all(dir);
+}
+
+// QA S6-11: Restore deleted the recovery file at once, so a crash or SIGTERM
+// before the next autosave (5 s later) lost the restored work for good.
+TEST(DocumentSession, RestoredWorkSurvivesACrashBeforeTheNextAutosave)
+{
+    const fs::path dir = fresh_dir("recovery_kept");
+    if (DocumentSession::process_alive(999999))
+        GTEST_SKIP() << "test pid is in use";
+    std::ofstream(dir / "autosave-999999-aaaa.spectra", std::ios::binary)
+        << WorkspaceDocument::encode({"{}", {}});
+    auto                     fig = figure_with_line();
+    std::vector<std::string> opened;
+    std::string              autosave_path;
+    {
+        DocumentSession doc;
+        doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+        doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+        doc.set_open_fn(
+            [&](const std::string& p)
+            {
+                opened.push_back(p);
+                return true;
+            });
+        doc.enable_autosave(dir.string());
+        autosave_path = doc.autosave().autosave_path();
+        ASSERT_TRUE(doc.check_recovery());
+        ASSERT_EQ(doc.restore_recovery(), 1u);
+        ASSERT_EQ(opened.size(), 1u);
+        // Until this window's autosave holds the work, the restored file stays.
+        doc.tick_autosave();   // still inside the debounce
+        EXPECT_TRUE(fs::exists(opened.front()));
+        EXPECT_FALSE(fs::exists(autosave_path));
+    }
+    // Gone without a prompt (crash, SIGTERM): the work is still on disk, as a
+    // file the next launch offers once this process is gone.
+    EXPECT_TRUE(fs::exists(opened.front()));
+    EXPECT_EQ(DocumentSession::autosave_pid(fs::path(opened.front()).filename().string()),
+              own_pid());
+
+    // Once the autosave is written, the restored file is no longer needed.
+    const fs::path kept = opened.front();
+    opened.clear();
+    {
+        DocumentSession doc;
+        doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+        doc.set_encode_fn([]() { return WorkspaceDocument::encode({"{}", {}}); });
+        doc.set_open_fn(
+            [&](const std::string& p)
+            {
+                opened.push_back(p);
+                return true;
+            });
+        doc.enable_autosave(dir.string());
+        doc.autosave().set_debounce(std::chrono::seconds(0));
+        doc.autosave().set_interval(std::chrono::seconds(0));
+        // The previous file carries this test's (live) pid: claim it as the
+        // next launch would.
+        fs::rename(kept, dir / "autosave-999999-bbbb.spectra");
+        ASSERT_TRUE(doc.check_recovery());
+        ASSERT_EQ(doc.restore_recovery(), 1u);
+        doc.tick_autosave();
+        EXPECT_TRUE(fs::exists(doc.autosave().autosave_path()));
+        EXPECT_FALSE(fs::exists(opened.front()));
+        doc.discard_autosave();
+    }
     fs::remove_all(dir);
 }
 
@@ -757,6 +827,7 @@ TEST(DocumentSession, RecoveryRemembersTheFileAndNamesIt)
     EXPECT_EQ(doc.restore_recovery(), 1u);
     EXPECT_EQ(doc.path(), info.original_path);
     EXPECT_TRUE(doc.is_modified());
+    doc.discard_autosave();   // saved / Don't Save
     size_t files = 0;
     for (const auto& e : fs::directory_iterator(dir))
         files += e.is_regular_file() ? 1 : 0;
@@ -895,6 +966,31 @@ TEST(ToastQueue, WatchedFileWriteBecomesSuccessOrError)
 
 // ─── CSV export and window title ─────────────────────────────────────────────
 
+TEST(ToastQueue, StackStaysOffAnOpenDialog)
+{
+    // 1500 px wide window, picker centred (450..1050 x 170..730), a 340 x 140
+    // stack wanted at the bottom right of a narrow canvas (over the
+    // picker's buttons, S4-20).
+    const float margin = 16.0f;
+    auto        o = ui::toast_stack_clear_of(744, 690, 340, 140, 450, 170, 1050, 730, 1500, margin);
+    EXPECT_FLOAT_EQ(o.x, 1050.0f + margin);   // beside the picker, same height
+    EXPECT_FLOAT_EQ(o.y, 690.0f);
+
+    // No room on the right: on the left.
+    o = ui::toast_stack_clear_of(744, 690, 340, 140, 450, 170, 1250, 730, 1300, margin);
+    EXPECT_FLOAT_EQ(o.x, 450.0f - margin - 340.0f);
+
+    // No room either side: above the picker.
+    o = ui::toast_stack_clear_of(300, 690, 340, 140, 100, 300, 900, 730, 1000, margin);
+    EXPECT_FLOAT_EQ(o.x, 300.0f);
+    EXPECT_FLOAT_EQ(o.y, 300.0f - margin - 140.0f);
+
+    // Clear of the picker: unchanged.
+    o = ui::toast_stack_clear_of(1144, 900, 340, 140, 450, 170, 1050, 730, 1500, margin);
+    EXPECT_FLOAT_EQ(o.x, 1144.0f);
+    EXPECT_FLOAT_EQ(o.y, 900.0f);
+}
+
 TEST(ExportFigureCsv, WritesLineSeriesAndRefusesEmptyFigures)
 {
     const fs::path dir = fresh_dir("csv");
@@ -952,6 +1048,45 @@ TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
     EXPECT_FALSE(export_figure_csv(fig, (dir / "r.csv").string(), o, nullptr, &error));
     EXPECT_NE(error.find("selected x-range"), std::string::npos) << error;
     fs::remove_all(dir);
+}
+
+// On X11 the clipboard hands over a large copy in one piece, which apps such
+// as Tk cannot read (S6-17): a large copy says so and names the export.
+TEST(CopyTable, LargeCopyPointsToTheCsvExport)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs(40000);
+    std::vector<float> ys(40000);
+    for (size_t i = 0; i < xs.size(); ++i)
+    {
+        xs[i] = static_cast<float>(i) * 0.001f;
+        ys[i] = 1000.0f + static_cast<float>(i) * 0.123f;
+    }
+    fig.subplot(1, 1, 1).line(xs, ys).label("big");
+
+    ui::ToastQueue toasts;
+    std::string    copied;
+    const auto     set_clip = [&copied](const char* text) { copied = text; };
+    ASSERT_TRUE(CsvExportDialog::copy_table(fig, CsvExportOptions{}, &toasts, set_clip));
+    ASSERT_GT(copied.size(), CsvExportDialog::LARGE_PASTE_BYTES);
+    ASSERT_FALSE(toasts.empty());
+    const std::string detail = toasts.toasts().back().detail;
+    if (CsvExportDialog::large_paste_may_fail())
+    {
+        EXPECT_NE(detail.find("File > Export > CSV Data"), std::string::npos) << detail;
+    }
+    else
+    {
+        EXPECT_EQ(detail.find("File > Export"), std::string::npos) << detail;
+    }
+
+    // A small copy keeps the short message.
+    Figure             small({.width = 320, .height = 240});
+    std::vector<float> sx = {0.0f, 1.0f};
+    std::vector<float> sy = {2.0f, 3.0f};
+    small.subplot(1, 1, 1).line(sx, sy).label("s");
+    ASSERT_TRUE(CsvExportDialog::copy_table(small, CsvExportOptions{}, &toasts, set_clip));
+    EXPECT_EQ(toasts.toasts().back().detail.find("File > Export"), std::string::npos);
 }
 
 TEST(WindowTitle, ShowsDocumentAndModifiedMarker)

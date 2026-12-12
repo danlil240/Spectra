@@ -212,17 +212,21 @@ void wire_window_ui_runtime(const WindowUIContextRuntimeWireOptions& options)
                                    float /*screen_x*/,
                                    float /*screen_y*/)
             {
-                int   zone = 0;
-                float lx   = 0.0f;
-                float ly   = 0.0f;
+                int      zone   = 0;
+                float    lx     = 0.0f;
+                float    ly     = 0.0f;
+                FigureId anchor = INVALID_FIGURE_ID;
                 if (window_mgr)
                 {
                     const auto info = window_mgr->cross_window_drop_info();
                     zone            = info.zone;
                     lx              = info.hx;
                     ly              = info.hy;
+                    anchor          = info.target_figure_id;
                 }
-                session.queue_move({index, target_window_id, zone, lx, ly});
+                // The figure under the cursor anchors the drop (its pane gets
+                // the tab or the split), not the target's active figure.
+                session.queue_move({index, target_window_id, zone, lx, ly, anchor});
             });
     }
     #endif

@@ -6,8 +6,13 @@
 // math/spectrum_view.hpp, shared with spectra-px4.
 
 #include <spectra/fwd.hpp>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "math/data_transform.hpp"
 
 namespace spectra
 {
@@ -40,21 +45,67 @@ double spectrum_seconds_per_unit(SpectrumTimeUnit unit);
 // "stamp_ns" ...  Seconds when it names none.
 SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label);
 
+// Spectrum Options (S5-10): how the Welch PSD / STFT is computed and shown.
+struct SpectrumSettings
+{
+    SpectralWindow window{SpectralWindow::Hann};
+    size_t         nperseg{0};      // samples per segment; 0 = automatic
+    double         overlap{0.5};    // fraction of a segment, 0 .. 0.9
+    bool           linear{false};   // Spectrum: PSD in units^2/Hz instead of dB
+
+    bool operator==(const SpectrumSettings&) const = default;
+};
+
+// "Hann", "Hamming", "Rectangular".
+const char* spectral_window_name(SpectralWindow window);
+
+// The samples a spectrum is made from: time in seconds and values.
+struct SpectrumSource
+{
+    std::vector<double> t;
+    std::vector<float>  v;
+    std::string         name;
+    SpectrumView        view{SpectrumView::Spectrum};
+    SpectrumTimeUnit    unit{SpectrumTimeUnit::Seconds};
+};
+
+// The samples of `series` (a line or scatter series) with x read in `unit`.
+// False with `error` set for another series type, or when x goes back in time
+// somewhere: a spectrum needs samples in time order (S5-09).
+bool spectrum_source(const Series&    series,
+                     SpectrumView     view,
+                     SpectrumTimeUnit unit,
+                     SpectrumSource&  out,
+                     std::string&     error);
+
+// Draws the spectrum or spectrogram of `source` into `figure`, replacing what
+// its first axes held.  False with `error` set when there are too few samples
+// (at least 64).
+bool build_spectrum_figure(Figure&                 figure,
+                           const SpectrumSource&   source,
+                           std::string&            error,
+                           const SpectrumSettings& settings = {});
+
 // Draws the spectrum or spectrogram of `series` (a line or scatter series) into
 // an empty `figure`, with x read in `unit` (Auto counts as seconds).  False with
-// `error` set when the series has another type or too few samples (at least 64).
-bool build_spectrum_figure(Figure&          figure,
-                           const Series&    series,
-                           SpectrumView     view,
-                           std::string&     error,
-                           SpectrumTimeUnit unit = SpectrumTimeUnit::Seconds);
+// `error` set when the series has another type, x out of time order or too few
+// samples (at least 64).
+bool build_spectrum_figure(Figure&                 figure,
+                           const Series&           series,
+                           SpectrumView            view,
+                           std::string&            error,
+                           SpectrumTimeUnit        unit     = SpectrumTimeUnit::Seconds,
+                           const SpectrumSettings& settings = {});
 
 // Opens a new figure with build_spectrum_figure() and switches to it.  On
 // failure no figure is left behind: returns INVALID_FIGURE_ID with `error` set.
-FigureId open_spectrum_figure(FigureManager&   figures,
-                              const Series&    series,
-                              SpectrumView     view,
-                              std::string&     error,
-                              SpectrumTimeUnit unit = SpectrumTimeUnit::Seconds);
+// `source_out`, when given, receives the samples (to redraw with other settings).
+FigureId open_spectrum_figure(FigureManager&          figures,
+                              const Series&           series,
+                              SpectrumView            view,
+                              std::string&            error,
+                              SpectrumTimeUnit        unit       = SpectrumTimeUnit::Seconds,
+                              const SpectrumSettings& settings   = {},
+                              SpectrumSource*         source_out = nullptr);
 
 }   // namespace spectra

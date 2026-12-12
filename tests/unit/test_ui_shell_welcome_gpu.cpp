@@ -2,6 +2,7 @@
 // Tools > Command Palette is drawn, and the no-shell menus come from the shared
 // menu model (issue #107). Needs a Vulkan device for ImGuiIntegration.
 
+#include <cmath>
 #include <gtest/gtest.h>
 
 #ifdef SPECTRA_USE_IMGUI
@@ -72,6 +73,220 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         const auto names = ui.fallback_menu_bar().menu_names();
         ASSERT_FALSE(names.empty());
         EXPECT_EQ(names.front(), "File");
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Transforms > FFT... puts the spectrum in a new subplot with a Frequency
+// axis.  Its dialog had a "Plot in new subplot" box; unticked, the FFT copy
+// went onto the time axes (x 0..100 Hz drawn over 0..20 s).  The box is gone:
+// if it is there, the test unticks it as a user would (QA S5-21).
+TEST(UiShellWelcomeGpu, FftNeverGoesOnTheTimeAxes)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure             fig(FigureConfig{.width = 800, .height = 600});
+        Axes&              ax = fig.subplot(1, 1, 1);
+        std::vector<float> x(256), y(256);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            x[i] = 0.01f * static_cast<float>(i);
+            y[i] = std::sin(2.0f * 3.14159265f * 10.0f * x[i]);
+        }
+        ax.line(x, y);
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        ImGuiWindow* dialog = nullptr;
+        auto         frame  = [&](float mx, float my, bool down)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = mx;
+            fi.mouse_y       = my;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            dialog = ImGui::FindWindowByName("FFT Parameters##xform_params");
+            ImGui::EndFrame();
+        };
+        // Where the dialog item with `label` is, by hovering over the dialog.
+        auto find = [&](const char* label, float& fx, float& fy)
+        {
+            const ImGuiID id   = ImHashStr(label, 0, dialog->ID);
+            const float   step = ImGui::GetFontSize() * 0.5f;
+            const ImRect  r    = dialog->InnerRect;
+            for (float yy = r.Min.y + 2.0f; yy < r.Max.y; yy += step)
+                for (float xx = r.Min.x + 4.0f; xx < r.Max.x; xx += step)
+                {
+                    frame(xx, yy, false);
+                    frame(xx, yy, false);
+                    if (ImGui::GetCurrentContext()->HoveredIdPreviousFrame == id)
+                    {
+                        fx = xx;
+                        fy = yy;
+                        return true;
+                    }
+                }
+            return false;
+        };
+        auto click = [&](float cx, float cy)
+        {
+            frame(cx, cy, true);
+            frame(cx, cy, false);
+            frame(cx, cy, false);
+        };
+
+        frame(-1.0f, -1.0f, false);
+        ui.apply_menu_transform("FFT");
+        frame(-1.0f, -1.0f, false);
+        frame(-1.0f, -1.0f, false);
+        ASSERT_TRUE(dialog != nullptr && dialog->Active);
+
+        float bx = 0.0f;
+        float by = 0.0f;
+        if (find("Plot in new subplot (Frequency axis)", bx, by))
+            click(bx, by);
+        ASSERT_TRUE(find("Apply", bx, by)) << "the Apply button was not found";
+        click(bx, by);
+
+        EXPECT_EQ(ax.series().size(), 1u) << "the FFT went onto the time axes";
+        ASSERT_EQ(fig.axes().size(), 2u);
+        EXPECT_EQ(fig.axes()[1]->xlabel(), "Frequency (Hz)");
+        EXPECT_EQ(fig.axes()[1]->series().size(), 1u);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// With nothing selected and two series in the plot, a Transforms menu item
+// does not transform both; with one selected it transforms that one (QA S2-08).
+TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure  fig(FigureConfig{.width = 800, .height = 600});
+        Axes&   ax = fig.subplot(1, 1, 1);
+        Series& a =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        auto frame = [&]()
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+
+        frame();
+        ui.apply_menu_transform("Negate");
+        frame();
+        EXPECT_EQ(ax.series().size(), 2u) << "nothing selected: no series may be transformed";
+
+        ui.select_series(&fig, &ax, 0, &a, 0);
+        frame();
+        ui.apply_menu_transform("Negate");
+        frame();
+        EXPECT_EQ(ax.series().size(), 3u) << "the selected series gets one copy";
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Show Spectrum / Show Spectrogram are in the Transforms menu, enabled only
+// with exactly one series selected, and run the command (S5-14).
+TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure  fig(FigureConfig{.width = 800, .height = 600});
+        Axes&   ax = fig.subplot(1, 1, 1);
+        Series& a =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
+
+        CommandRegistry reg;
+        int             spectra_run = 0;
+        reg.register_command("data.show_spectrum", "Show Spectrum", [&]() { ++spectra_run; });
+        reg.register_command("data.show_spectrogram", "Show Spectrogram", []() {});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_command_registry(&reg);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        auto frame = [&]()
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        auto find =
+            [](const std::vector<ImGuiIntegration::MenuItem>& items, const std::string& label)
+        {
+            const ImGuiIntegration::MenuItem* found = nullptr;
+            for (const auto& it : items)
+                if (it.label == label)
+                    found = &it;
+            return found;
+        };
+
+        frame();
+        auto        items    = ui.transforms_menu_items();
+        const auto* spectrum = find(items, "Show Spectrum");
+        ASSERT_NE(spectrum, nullptr);
+        EXPECT_FALSE(spectrum->callback) << "nothing selected: the item is disabled";
+        ASSERT_TRUE(spectrum->tooltip);
+        EXPECT_NE(spectrum->tooltip().find("Select one"), std::string::npos);
+        EXPECT_NE(find(items, "Show Spectrogram"), nullptr);
+
+        ui.select_series(&fig, &ax, 0, &a, 0);
+        frame();
+        items    = ui.transforms_menu_items();
+        spectrum = find(items, "Show Spectrum");
+        ASSERT_NE(spectrum, nullptr);
+        ASSERT_TRUE(spectrum->callback);
+        spectrum->callback();
+        EXPECT_EQ(spectra_run, 1);
     }
 
     ui::ThemeManager::set_current(nullptr);

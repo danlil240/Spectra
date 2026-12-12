@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectra::px4
@@ -113,6 +114,7 @@ struct Px4SubplotX
     bool   fitted{false};     // was auto-fitted in this pass (a series was just built)
     double lo{0.0};           // its X range now
     double hi{1.0};
+    bool   primary{false};   // holds samples of the primary log, not only a comparison log
 };
 
 struct Px4XRange
@@ -126,7 +128,9 @@ struct Px4XRange
 //  - Subplots with data that were not fitted keep the view the user has (first one is the
 //    anchor); fitted subplots and subplots without data take it.
 //  - With no such subplot, the fitted subplots with data share the union of their ranges, and
-//    the subplots without data take it as well.
+//    the subplots without data take it as well.  Only the subplots holding the primary log
+//    count when there are any, so a comparison log of another length does not squash the
+//    primary flight (QA S7-06).
 //  - Without any subplot holding data nothing changes (an empty plot keeps its range).
 std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4SubplotX>& subplots);
 
@@ -155,6 +159,11 @@ std::string px4_nav_state_name(int nav_state);
 // The renderer resolves it against the active theme, so no colour is stored.
 int px4_mode_color_slot(int nav_state);
 int px4_event_color_slot(Px4EventKind kind);
+
+// Label of a logged message event: "<LEVEL>: <message>" with the message trimmed,
+// tabs and line breaks shown as spaces, and a level the message already starts
+// with ("WARN  [ekf2] ...") not repeated.
+std::string px4_message_event_text(std::string_view level, std::string_view message);
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
 // arming and failsafe changes from vehicle_status, parameter changes and a

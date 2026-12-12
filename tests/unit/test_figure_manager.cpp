@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <memory>
+#include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <string>
 #include <vector>
@@ -715,6 +716,55 @@ TEST_F(FigureManagerTest, RemoveLastFigureSetsInvalidActive)
     FigureState state = mgr.remove_figure(first_id_);
     EXPECT_EQ(mgr.count(), 0u);
     EXPECT_EQ(mgr.active_index(), INVALID_FIGURE_ID);
+}
+
+// ─── Reopen Closed Figure (QA S2-19) ─────────────────────────────────────────
+
+TEST_F(FigureManagerTest, ReopenClosedFigureBringsBackItsDataAndName)
+{
+    FigureManager  mgr(registry_);
+    const FigureId plot = mgr.create_figure();
+    mgr.get_figure(plot)->axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f},
+                                              std::vector<float>{2.0f, 3.0f});
+    mgr.set_title(plot, "Sensors");
+    const FigureId empty = mgr.create_figure();
+    EXPECT_EQ(mgr.reopenable_count(), 0u);
+
+    ASSERT_TRUE(mgr.close_figure(plot));
+    ASSERT_TRUE(mgr.close_figure(empty));   // nothing in it: not kept
+    EXPECT_EQ(mgr.count(), 1u);
+    EXPECT_EQ(mgr.reopenable_count(), 1u);
+    EXPECT_EQ(registry_.get(plot), nullptr);
+
+    const FigureId back = mgr.reopen_closed();
+    ASSERT_NE(back, INVALID_FIGURE_ID);
+    EXPECT_EQ(mgr.count(), 2u);
+    EXPECT_EQ(mgr.active_index(), back);
+    EXPECT_EQ(mgr.get_title(back), "Sensors");
+    ASSERT_NE(mgr.get_figure(back), nullptr);
+    ASSERT_EQ(mgr.get_figure(back)->axes()[0]->series().size(), 1u);
+    EXPECT_EQ(mgr.reopenable_count(), 0u);
+    EXPECT_EQ(mgr.reopen_closed(), INVALID_FIGURE_ID);
+}
+
+TEST_F(FigureManagerTest, CloseOthersCanBeReopenedNewestFirst)
+{
+    FigureManager         mgr(registry_);
+    std::vector<FigureId> ids;
+    for (const char* name : {"A", "B", "C"})
+    {
+        const FigureId id = mgr.create_figure();
+        mgr.get_figure(id)->axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f},
+                                                std::vector<float>{0.0f, 1.0f});
+        mgr.set_title(id, name);
+        ids.push_back(id);
+    }
+    ASSERT_TRUE(mgr.close_all_except(first_id_));
+    EXPECT_EQ(mgr.count(), 1u);
+    EXPECT_EQ(mgr.reopenable_count(), 3u);
+    EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "C");
+    EXPECT_EQ(mgr.get_title(mgr.reopen_closed()), "B");
+    EXPECT_EQ(mgr.count(), 3u);
 }
 
 }   // namespace spectra

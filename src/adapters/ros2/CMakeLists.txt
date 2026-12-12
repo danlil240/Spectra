@@ -351,6 +351,16 @@ target_link_libraries(spectra_ros2_adapter PUBLIC spectra spectra_ros_deps)
 target_compile_features(spectra_ros2_adapter PRIVATE cxx_std_20)
 target_include_directories(spectra_ros2_adapter PRIVATE ${SPECTRA_ROS_PRIVATE_INCLUDES})
 
+# A ROS environment that was already sourced when configuring is captured too,
+# so the wrappers below are generated in that case as well: the binaries then
+# start from a shell without it instead of failing in the loader (the ROS
+# libraries they need are found through LD_LIBRARY_PATH only).
+if(NOT _spectra_ros_ld_library_path AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL ""
+   AND NOT "$ENV{AMENT_PREFIX_PATH}" STREQUAL "")
+    set(_spectra_ros_ld_library_path "$ENV{LD_LIBRARY_PATH}")
+    set(_spectra_ros_ament_prefix_path "$ENV{AMENT_PREFIX_PATH}")
+endif()
+
 # spectra-ros standalone executable
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
     add_executable(spectra-ros
@@ -369,7 +379,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
         )
         file(WRITE "${spectra_BINARY_DIR}/spectra-ros" "#!/bin/bash
 # Auto-generated wrapper: sources the captured ROS2 environment and re-execs
-# the real binary. Generated because ROS2 was auto-sourced at configure time.
+# the real binary, so it starts without a sourced ROS 2 shell.
 export LD_LIBRARY_PATH=\"${_spectra_ros_ld_library_path}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"
 export AMENT_PREFIX_PATH=\"${_spectra_ros_ament_prefix_path}\${AMENT_PREFIX_PATH:+:\$AMENT_PREFIX_PATH}\"
 exec \"\$(dirname \"\$0\")/.spectra-ros-real/spectra-ros\" \"\$@\"
@@ -398,7 +408,7 @@ if(SPECTRA_ROS2_BAG AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/ros_bag_analyze
         )
         file(WRITE "${spectra_BINARY_DIR}/spectra-ros-analyze" "#!/bin/bash
 # Auto-generated wrapper: sources the captured ROS2 environment and re-execs
-# the real binary. Generated because ROS2 was auto-sourced at configure time.
+# the real binary, so it starts without a sourced ROS 2 shell.
 export LD_LIBRARY_PATH=\"${_spectra_ros_ld_library_path}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"
 export AMENT_PREFIX_PATH=\"${_spectra_ros_ament_prefix_path}\${AMENT_PREFIX_PATH:+:\$AMENT_PREFIX_PATH}\"
 exec \"\$(dirname \"\$0\")/.spectra-ros-real/spectra-ros-analyze\" \"\$@\"

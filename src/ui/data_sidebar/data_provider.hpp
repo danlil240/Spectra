@@ -111,6 +111,15 @@ class DataProvider
                                   uint64_t          field_key,
                                   const PlotTarget& target) = 0;
 
+    // Data binding URI (ui/workspace/data_binding.hpp) a series plotted from
+    // this field carries, "" when fields are not bound.  The sidebar uses it to
+    // find a field's series that was plotted some other way (e.g. by the CSV
+    // Column Picker).
+    virtual std::string field_binding(uint64_t /*source_key*/, uint64_t /*field_key*/) const
+    {
+        return {};
+    }
+
     // Native drag payload for a field (see DragPayload).
     virtual DragPayload drag_payload(uint64_t /*source_key*/, uint64_t /*field_key*/) const
     {

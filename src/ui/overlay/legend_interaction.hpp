@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <algorithm>
     #include <cstddef>
     #include <cstdint>
     #include <spectra/color.hpp>
@@ -103,6 +104,23 @@ class LegendInteraction
     LegendSolo&       solo() { return solo_; }
     const LegendSolo& solo() const { return solo_; }
 
+    // ─── Selection ──────────────────────────────────────────────────────
+
+    // Series selected on the canvas; their rows are drawn highlighted (a
+    // tinted row and an accent bar at its left edge).  Set before draw().
+    void set_selected_series(std::vector<const Series*> selected)
+    {
+        selected_series_ = std::move(selected);
+    }
+    bool is_selected(const Series* s) const
+    {
+        return std::find(selected_series_.begin(), selected_series_.end(), s)
+               != selected_series_.end();
+    }
+    // Fill of a selected row and its left accent bar, from the theme.
+    static Color selected_row_fill(const ui::ThemeColors& tc);
+    static Color selected_row_bar(const ui::ThemeColors& tc);
+
     // ─── Right-click on a row ───────────────────────────────────────────
 
     // The legend row right-clicked since the last call (series == nullptr when
@@ -155,6 +173,7 @@ class LegendInteraction
         int         shown  = 0;           // entries drawn in the legend box
         int         hidden = 0;           // entries summarised by the cell
         int         first  = 0;           // first entry drawn (mouse-wheel scroll offset)
+        std::string text;                 // what the cell reads ("+24 more", up/down counts)
         std::string tooltip_first;        // first hidden label listed by the hover tooltip
         bool        hovered    = false;   // tooltip shown this frame
         bool        popup_open = false;   // full legend popup shown this frame
@@ -230,6 +249,8 @@ class LegendInteraction
     std::unordered_map<OffsetKey, LegendPosition> best_corner_;
     // When that corner last changed (ImGui time), for the move rate limit.
     std::unordered_map<OffsetKey, double> best_corner_moved_at_;
+    // What that corner was decided from (legend_layout::best_corner_inputs).
+    std::unordered_map<OffsetKey, uint64_t> best_corner_inputs_;
 
     // "+N more" cell per (figure, axes), as drawn by the last draw().
     std::unordered_map<OffsetKey, OverflowCell> overflow_cells_;
@@ -253,14 +274,15 @@ class LegendInteraction
     size_t window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh);
 
     // Hover emphasis and double-click solo
-    const Series*  hovered_this_frame_ = nullptr;   // set while drawing rows
-    const Series*  hovered_series_     = nullptr;   // last complete frame
-    const Series*  last_toggled_       = nullptr;   // first click of a possible double-click
-    const Series*  suppress_click_     = nullptr;   // second release of a double-click
-    AxesBase*      drawing_axes_       = nullptr;   // axes of the legend being drawn
-    LegendSolo     solo_;
-    ContextRequest context_request_;
-    bool           elide_middle_ = false;
+    const Series*              hovered_this_frame_ = nullptr;   // set while drawing rows
+    const Series*              hovered_series_     = nullptr;   // last complete frame
+    const Series*              last_toggled_ = nullptr;   // first click of a possible double-click
+    const Series*              suppress_click_ = nullptr;   // second release of a double-click
+    AxesBase*                  drawing_axes_   = nullptr;   // axes of the legend being drawn
+    LegendSolo                 solo_;
+    ContextRequest             context_request_;
+    bool                       elide_middle_ = false;
+    std::vector<const Series*> selected_series_;
 
     // Drag state
     bool   dragging_        = false;

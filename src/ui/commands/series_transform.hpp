@@ -40,19 +40,26 @@ struct SeriesTransformTargets
     std::vector<SeriesTransformTarget> targets;
     bool                               from_selection = false;
     Axes*                              plot           = nullptr;   // current plot (no selection)
+
+    // Nothing is selected and the current plot has several series: the
+    // Transforms menu does not guess which (S2-08) and asks for a selection.
+    bool needs_selection() const;
 };
 
 // Target rule: the selected line/scatter series of `figure` (inspector or
 // legend selection, hidden ones included) when the selection holds any;
 // otherwise every visible line/scatter series of the current plot.  The
 // current plot is the selected axes, else `active` when it belongs to
-// `figure`, else the figure's first 2D axes.
+// `figure`, else the figure's first 2D axes.  Reference lines (hline /
+// vline, PX4 flight-mode and event markers) and empty series are never
+// targets.
 SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel,
                                                  Figure*                     figure,
                                                  Axes*                       active);
 
-// Menu caption, e.g. "Applies to: 2 selected series" or
-// "Applies to: all series in current plot (Pressure)" (plot title when set).
+// Menu caption, e.g. "Applies to: 2 selected series",
+// "Applies to: the only series in current plot (Pressure)" (plot title when
+// set) or "Applies to: nothing selected - click a series first".
 std::string describe_transform_targets(const SeriesTransformTargets& targets);
 
 struct SeriesTransformSpec
@@ -64,7 +71,16 @@ struct SeriesTransformSpec
                                   std::span<const float> y_in,
                                   std::vector<float>&    x_out,
                                   std::vector<float>&    y_out)>;
-    Fn          fn;
+    Fn fn;
+    // When set, called instead of `fn` with the source's x offset as
+    // `x_origin`: the absolute time of stored x == 0.  For transforms that
+    // match other series by time (formula presets reading s<k>_y).
+    using FnAt = std::function<void(double                 x_origin,
+                                    std::span<const float> x_in,
+                                    std::span<const float> y_in,
+                                    std::vector<float>&    x_out,
+                                    std::vector<float>&    y_out)>;
+    FnAt        fn_at;
     std::string suffix;        // appended to series names: "<name> · <suffix>"
     std::string description;   // undo/redo menu text
     // Output is in different units (derivative, FFT, log): in overwrite mode,
@@ -78,6 +94,12 @@ struct SeriesTransformSpec
 // Spec for a TransformRegistry entry (built-in or registered by name).
 // Returns false when `name` is not available.
 bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& out);
+
+// A TransformRegistry entry registered by the host that also has an
+// origin-aware form (SeriesTransformSpec::fn_at): make_registry_transform_spec()
+// uses it for `name`.  The registry's own callback has no x offset to give.
+void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn);
+void clear_origin_transform(const std::string& name);
 
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").
 std::string transform_suffix(const std::string& registry_name);

@@ -26,6 +26,9 @@
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        #include "ui/window/window_manager.hpp"
+    #endif
 #endif
 
 namespace spectra
@@ -383,7 +386,28 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 },
                 [imgui = ui->imgui_ui.get()](AxesBase* owner, Series* series)
                 { imgui->defer_series_removal(owner, series); });
+            // Fields plotted by the Column Picker are found by their binding
+            // on the active figure, so they are marked and toggled too.
+            ui->data_sidebar.model().set_series_finder(
+                [fm = ui->fig_mgr](const std::string& binding) -> std::pair<AxesBase*, Series*>
+                {
+                    Figure* fig = fm->registry().get(fm->active_index());
+                    if (!fig)
+                        return {nullptr, nullptr};
+                    for (const auto& ax : fig->axes())
+                    {
+                        if (!ax)
+                            continue;
+                        for (const auto& s : ax->series())
+                        {
+                            if (s && s->data_binding() == binding)
+                                return {ax.get(), s.get()};
+                        }
+                    }
+                    return {nullptr, nullptr};
+                });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
+            ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_observer(
@@ -465,9 +489,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                 { fig_mgr_ptr->duplicate_figure(index); });
         // Close button, middle click and "Close" in the tab menu: same
         // unsaved-changes prompt as Ctrl+W.
+        std::function<bool()> close_window;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (WindowManager* wm = options.window_manager)
+            close_window = [wm, ui_raw = ui.get()]()
+            { return wm->close_window_with_last_figure(ui_raw); };
+    #endif
         ui->imgui_ui->set_pane_tab_close_cb(
-            [fig_mgr_ptr, doc_ptr = &ui->document](FigureId index)
-            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index); });
+            [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
+            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
         ui->imgui_ui->set_pane_tab_close_others_cb([fig_mgr_ptr](FigureId keep_id)
                                                    { fig_mgr_ptr->close_all_except(keep_id); });
         ui->imgui_ui->set_pane_tab_close_right_cb([fig_mgr_ptr](FigureId from_id)
@@ -530,6 +560,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_figure_title_callback(
             [fig_mgr_ptr](size_t fig_idx) -> std::string
             { return fig_mgr_ptr->get_title(static_cast<FigureId>(fig_idx)); });
+        ui->imgui_ui->set_new_figure_callback(
+            [fig_mgr_ptr](std::function<void(FigureId)> on_created)
+            { fig_mgr_ptr->queue_create(std::move(on_created)); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId
@@ -629,7 +662,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->settings_panel.set_shortcut_config(&ui->settings_cfg);
     ui->export_dialog.set_settings_store(ui->settings_store);
     ui->export_dialog.set_theme_manager(options.theme_mgr);
-    ui->export_dialog.set_last_export_dir(&ui->last_export_dir);
+    ui->export_dialog.set_start_dir_fn([ui_raw = ui.get()]()
+                                       { return ui_raw->export_start_dir(); });
     if (ui->imgui_ui)
     {
         ui->imgui_ui->set_settings_panel(&ui->settings_panel);

@@ -1,24 +1,29 @@
 #pragma once
 
-// View history: the Back / Forward list of 2D view states of a figure.
+// View history: the Back / Forward list of view states of a figure.
 //
 // Every completed view change (drag pan, a wheel-zoom burst, box zoom,
 // auto-fit / home, keyboard pan / zoom, axis-range edits in the Inspector)
 // is one entry holding the limits of every axes it moved (the axes and its
-// linked peers) before and after.  Back restores an entry's "before" state,
+// linked peers) before and after.  3D camera moves (orbit, pan, zoom, view
+// presets and the view cube, fit) are entries too, holding the camera and
+// the three ranges of the 3D axes.  Back restores an entry's "before" state,
 // Forward re-applies its "after" state, and a new change drops the entries
 // ahead of the cursor, like a browser history.
 //
-// Relation to Ctrl+Z: InputHandler also pushes each new entry onto the undo
-// stack, so Ctrl+Z / Ctrl+Y undo and redo view changes in order with other
-// edits (one step per drag or wheel burst) and keep this cursor in step.
-// Back / Forward only walk view states: they are navigation, not edits, and
-// push nothing onto the undo stack.
+// Relation to Ctrl+Z: InputHandler also puts the entries on the undo stack,
+// consecutive ones (nothing else pushed, undone or redone in between) as one
+// step: Ctrl+Z returns to the view from before that run of navigation, even
+// after Back / Forward inside it, and the next Ctrl+Z undoes the edit before
+// it; Ctrl+Y re-applies the run's last view.  The cursor is kept in step.
+// Back / Forward walk the entries one at a time: they are navigation, not
+// edits, and push nothing onto the undo stack.
 
 #include <chrono>
 #include <cstddef>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/camera.hpp>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <unordered_map>
@@ -27,12 +32,20 @@
 namespace spectra
 {
 
-// Limits of one 2D axes.
+// Limits of one 2D axes, or (axes3d set, axes nullptr) the camera and
+// ranges of one 3D axes.
 struct AxesView
 {
     Axes*      axes = nullptr;
     AxisLimits x{};
     AxisLimits y{};
+
+    Axes3D*    axes3d = nullptr;
+    AxisLimits z{};
+    Camera     camera{};
+    // InputHandler's automatic-orthographic mark (a preset view that returns
+    // to perspective on orbit).
+    bool auto_ortho = false;
 };
 
 // Limits of a set of axes (no duplicates).
@@ -40,6 +53,7 @@ using ViewState = std::vector<AxesView>;
 
 // The entry for @p ax, or nullptr.
 const AxesView* find_axes_view(const ViewState& state, const Axes* ax);
+const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax);
 
 // Set (or add) @p ax's limits in @p state.
 void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
@@ -47,8 +61,9 @@ void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
 // True when both states hold the same axes with identical limits.
 bool same_view(const ViewState& a, const ViewState& b);
 
-// Set every axes of @p state that still belongs to @p fig to its limits
-// (stale pointers of removed axes are skipped).  Returns the count applied.
+// Set every axes of @p state that still belongs to @p fig to its limits, and
+// every 3D axes to its camera and ranges (stale pointers of removed axes are
+// skipped).  Returns the count applied.
 size_t apply_view_state(Figure& fig, const ViewState& state);
 
 struct ViewHistoryEntry
@@ -97,6 +112,15 @@ class ViewHistory
     // and moves the cursor across the entry when it is the adjacent one.
     const ViewState& undo_entry(const std::shared_ptr<ViewHistoryEntry>& entry);
     const ViewState& redo_entry(const std::shared_ptr<ViewHistoryEntry>& entry);
+
+    // Undo / redo of @p run, consecutive entries pushed as one undo step.
+    // Undo returns the state from before the run's first entry and moves the
+    // cursor there; nullptr when the cursor is already at or before it (the
+    // view is already older: Ctrl+Z never moves the view forward).  Redo
+    // returns the state after the run's last entry, the cursor just after it.
+    using EntryRun = std::vector<std::shared_ptr<ViewHistoryEntry>>;
+    const ViewState* undo_run(const EntryRun& run);
+    const ViewState* redo_run(const EntryRun& run);
 
     // Labels of the entries Back / Forward would cross ("" at an end).
     std::string back_label() const;

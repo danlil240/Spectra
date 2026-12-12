@@ -46,6 +46,7 @@ class CommandRegistry;
 class Figure;
 class LayoutManager;
 class ShortcutManager;
+class UndoManager;
 class WindowManager;
 }   // namespace spectra
 
@@ -272,6 +273,11 @@ class Px4AppShell
     void                      set_axis_link_manager(spectra::AxisLinkManager* mgr);
     spectra::AxisLinkManager& axis_link_manager() { return *link_mgr_; }
 
+    // Close All Plots is an undo step of `mgr`, normally the window's (null: none).
+    void set_undo_manager(spectra::UndoManager* mgr);
+    // Drop the pointer without touching it: its window is already gone.
+    void forget_undo_manager() { undo_mgr_ = nullptr; }
+
     // Plots > Link X Axes: auto-plot subplots share one X range (default on).
     bool link_x() const { return link_x_; }
     void set_link_x(bool on);
@@ -364,7 +370,8 @@ class Px4AppShell
     void auto_plot_ulog();
 
     // Remove every group (auto-generated and manually added) from the active
-    // figure.  Series the shell did not create are left alone.
+    // figure.  Series the shell did not create are left alone.  Undoable when an
+    // undo manager is set: Ctrl+Z brings the subplots back.
     void close_all_plots();
 
     // ---- Session and layout presets -------------------------------------
@@ -459,6 +466,7 @@ class Px4AppShell
     Px4Bridge&  bridge() { return bridge_; }
     // Null before init().
     LiveConnectionPanel* live_panel() { return live_panel_.get(); }
+    ULogFilePanel*       file_panel() { return file_panel_.get(); }
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }
@@ -631,9 +639,13 @@ class Px4AppShell
     std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
         const Px4PlotManager& mgr) const;
     // The groups of built-in preset `name`, settled against the open log.
-    bool        resolve_builtin(FigurePlots&               fp,
-                                const std::string&         name,
-                                std::vector<SubplotGroup>& groups) const;
+    bool resolve_builtin(FigurePlots&               fp,
+                         const std::string&         name,
+                         std::vector<SubplotGroup>& groups) const;
+    // With a comparison log open, adds the comparison log's copy of every logged
+    // field of `groups` over time (next to the primary's, drawn dashed) unless the
+    // layout already names comparison fields.
+    void        add_comparison_fields(std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
@@ -662,6 +674,9 @@ class Px4AppShell
     // From a restored session: opened once the primary log is in.
     std::string pending_comparison_path_;
     TimeOrigin  pending_comparison_origin_{TimeOrigin::Boot};
+    // The first Auto Plot waits for a comparison log opened with the primary
+    // (--compare), so it overlays it.
+    bool auto_plot_after_comparison_{false};
     // A restored comparison file that was not there; reported once when its
     // series are skipped.
     std::string missing_comparison_path_;
@@ -692,6 +707,7 @@ class Px4AppShell
     spectra::ui::ToastQueue*  toasts_{&own_toasts_};
     spectra::AxisLinkManager  own_link_mgr_;
     spectra::AxisLinkManager* link_mgr_{&own_link_mgr_};
+    spectra::UndoManager*     undo_mgr_{nullptr};
     bool                      link_x_{true};
     bool                      follow_live_{true};
     bool                      live_paused_{false};

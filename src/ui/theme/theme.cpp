@@ -2953,12 +2953,49 @@ DataPalette visible_data_palette(const DataPalette&    palette,
     return out;
 }
 
+namespace
+{
+void resolve_auto_series_colors_impl(Figure&               figure,
+                                     const DataPalette&    palette,
+                                     bool                  light_background,
+                                     const spectra::Color* canvas);
+}   // namespace
+
 void resolve_auto_series_colors(Figure&               figure,
                                 const DataPalette&    palette,
                                 bool                  light_background,
                                 const spectra::Color& canvas)
 {
-    resolve_auto_series_colors(figure, visible_data_palette(palette, canvas), light_background);
+    resolve_auto_series_colors_impl(figure,
+                                    visible_data_palette(palette, canvas),
+                                    light_background,
+                                    &canvas);
+}
+
+spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool light_background)
+{
+    if (pass == 0)
+        return base;
+    // Each pass mixes further away from the canvas (toward white on a dark
+    // canvas, black on a light one), which only adds contrast: a shade toward
+    // the canvas could fall under AUTO_SERIES_MIN_CONTRAST and be pushed back
+    // onto the palette colour.  Repeats after the last shade.
+    // A colour already near that end (the light grey of the dark palette)
+    // has no room there and goes the other way, by less.
+    static constexpr float SHADES[] = {0.30f, 0.55f, 0.80f};
+    float                  t        = SHADES[(pass - 1) % std::size(SHADES)];
+    float                  to       = light_background ? 0.0f : 1.0f;
+    const float            room =
+        std::max({std::abs(to - base.r), std::abs(to - base.g), std::abs(to - base.b)});
+    if (room < 0.35f)
+    {
+        to = 1.0f - to;
+        t *= 0.5f;
+    }
+    return spectra::Color{base.r + (to - base.r) * t,
+                          base.g + (to - base.g) * t,
+                          base.b + (to - base.b) * t,
+                          base.a};
 }
 
 size_t sequential_palette_slot(size_t rank, size_t count, size_t palette_size)
@@ -2976,6 +3013,16 @@ size_t sequential_palette_slot(size_t rank, size_t count, size_t palette_size)
 }
 
 void resolve_auto_series_colors(Figure& figure, const DataPalette& palette, bool light_background)
+{
+    resolve_auto_series_colors_impl(figure, palette, light_background, nullptr);
+}
+
+namespace
+{
+void resolve_auto_series_colors_impl(Figure&               figure,
+                                     const DataPalette&    palette,
+                                     bool                  light_background,
+                                     const spectra::Color* canvas)
 {
     // Sequential palettes: rank of each auto-coloured series' palette slot
     // among the distinct slots of the auto-coloured series of its axes.
@@ -3026,16 +3073,36 @@ void resolve_auto_series_colors(Figure& figure, const DataPalette& palette, bool
                 continue;
             auto           slot = static_cast<size_t>(s->auto_color_index());
             spectra::Color c;
+            size_t         n_colors = 0;
             if (!palette.colors.empty())
             {
                 if (sampled)
                     slot = sequential_palette_slot(rank_of[pos], n_distinct, palette.colors.size());
-                const auto& pc = palette.colors[slot % palette.colors.size()];
+                n_colors       = palette.colors.size();
+                const auto& pc = palette.colors[slot % n_colors];
                 c              = spectra::Color{pc.r, pc.g, pc.b, pc.a};
             }
             else
             {
-                c = spectra::palette::default_cycle[slot % spectra::palette::default_cycle_size];
+                n_colors = spectra::palette::default_cycle_size;
+                c        = spectra::palette::default_cycle[slot % n_colors];
+            }
+            // Past the end of a categorical palette, later passes use shades
+            // of its colours: series 11 is not drawn like series 1.  Black /
+            // white ink slots stay ink.
+            const size_t pass = sampled ? 0 : slot / std::max<size_t>(1, n_colors);
+            const bool   grey = c.r == c.g && c.g == c.b;
+            const bool   ink  = grey && (light_background ? c.r == 1.0f : c.r == 0.0f);
+            if (pass > 0 && !ink)
+            {
+                c = palette_pass_shade(c, pass, light_background);
+                if (canvas)
+                {
+                    const Color v = ensure_contrast(Color(c.r, c.g, c.b, 1.0f),
+                                                    Color(canvas->r, canvas->g, canvas->b, 1.0f),
+                                                    AUTO_SERIES_MIN_CONTRAST);
+                    c             = spectra::Color{v.r, v.g, v.b, c.a};
+                }
             }
             s->resolve_auto_color(c);
         }
@@ -3052,6 +3119,7 @@ void resolve_auto_series_colors(Figure& figure, const DataPalette& palette, bool
         if (ax)
             resolve_axes(*ax);
 }
+}   // namespace
 
 // ─── CVD Simulation ──────────────────────────────────────────────────────────
 // Dichromacy uses the Machado, Oliveira & Fernandes (2009) matrices at
@@ -3328,6 +3396,20 @@ StatusPerfColors status_perf_colors(const ThemeColors& c, bool fps_live, float g
     out.gpu_text =
         ensure_contrast(glow ? glass_palette::kStatusGpuText : c.text_tertiary, c.bg_primary, 4.5f);
     return out;
+}
+
+Color checkbox_border_color(const ThemeColors& c)
+{
+    const Color surfaces[] = {c.bg_secondary.with_alpha(1.0f),
+                              c.bg_elevated.with_alpha(1.0f),
+                              c.bg_tertiary.with_alpha(1.0f)};
+    Color       out        = c.border_strong.composite_over(surfaces[0]);
+    // The surfaces are all dark or all light, so each step moves the same way
+    // and a second pass only confirms the first.
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Color& s : surfaces)
+            out = ensure_contrast(out, s, 3.0f);
+    return out.with_alpha(1.0f);
 }
 
 ActionButtonColors action_button_colors(const ThemeColors& c, bool primary, const Color& backdrop)

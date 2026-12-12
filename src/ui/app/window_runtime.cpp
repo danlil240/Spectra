@@ -637,7 +637,9 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // step with it.
         input_handler.set_tool_mode(imgui_ui->get_interaction_mode());
 
-        // Feed cursor data to status bar
+        // Feed cursor data to status bar (current limits: live data scrolls
+        // under a still pointer)
+        input_handler.refresh_cursor_readout();
         auto readout = input_handler.cursor_readout();
         imgui_ui->set_cursor_data(readout.data_x, readout.data_y, readout.valid);
 

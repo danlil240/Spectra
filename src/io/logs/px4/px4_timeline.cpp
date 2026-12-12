@@ -6,6 +6,7 @@
 #include <spectra/color.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -63,7 +64,7 @@ void add_message_events(const ULogReader& reader, Px4Timeline& tl)
         ev.t     = static_cast<double>(m.timestamp_us) * 1e-6;
         ev.t1    = ev.t;
         ev.kind  = Px4EventKind::Message;
-        ev.text  = std::string(m.level_name()) + ": " + m.message;
+        ev.text  = px4_message_event_text(m.level_name(), m.message);
         ev.level = level;
         all.push_back(std::move(ev));
     }
@@ -183,6 +184,33 @@ int px4_mode_color_slot(int nav_state)
     return ((nav_state % n) + n) % n;
 }
 
+std::string px4_message_event_text(std::string_view level, std::string_view message)
+{
+    std::string text(message);
+    for (char& ch : text)
+        if (ch == '\t' || ch == '\n' || ch == '\r')
+            ch = ' ';
+    const auto first = text.find_first_not_of(' ');
+    if (first == std::string::npos)
+        return std::string(level);
+    text = text.substr(first, text.find_last_not_of(' ') - first + 1);
+    // PX4 prefixes some messages with their level already ("WARN  [ekf2] ...").
+    const auto same_char = [](char a, char b)
+    {
+        return std::toupper(static_cast<unsigned char>(a))
+               == std::toupper(static_cast<unsigned char>(b));
+    };
+    if (!level.empty() && text.size() > level.size()
+        && std::equal(level.begin(), level.end(), text.begin(), same_char)
+        && (text[level.size()] == ' ' || text[level.size()] == ':'))
+    {
+        const auto rest = text.find_first_not_of(" :", level.size());
+        if (rest != std::string::npos)
+            text.erase(0, rest);
+    }
+    return std::string(level) + ": " + text;
+}
+
 int px4_event_color_slot(Px4EventKind kind)
 {
     switch (kind)
@@ -291,11 +319,15 @@ std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4S
             anchor = Px4XRange{sp.lo, sp.hi};
             break;
         }
+    const bool any_primary =
+        std::any_of(subplots.begin(),
+                    subplots.end(),
+                    [](const Px4SubplotX& sp) { return sp.has_data && sp.fitted && sp.primary; });
     if (!anchor)
     {
         for (const Px4SubplotX& sp : subplots)
         {
-            if (!sp.has_data || !sp.fitted)
+            if (!sp.has_data || !sp.fitted || (any_primary && !sp.primary))
                 continue;
             if (!anchor)
                 anchor = Px4XRange{sp.lo, sp.hi};

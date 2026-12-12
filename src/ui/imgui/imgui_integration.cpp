@@ -1183,6 +1183,12 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         // Measure turns the crosshair on for its own readout: no compare tooltip.
         data_interaction_->set_compare_suppressed(
             input_handler_ && input_handler_->tool_mode() == ToolMode::Measure);
+        // The legend marks the rows of the series selected on the canvas.
+        std::vector<const Series*> selected;
+        if (selection_ctx_.type == ui::SelectionType::Series)
+            for (const auto& entry : selection_ctx_.selected_series)
+                selected.push_back(entry.series);
+        data_interaction_->legend().set_selected_series(std::move(selected));
         data_interaction_->draw_overlays(io.DisplaySize.x, io.DisplaySize.y, &figure, overlay_dl);
         const float cube_scale = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
         draw_view_cubes(figure, overlay_dl, font_heading_, cube_scale);
@@ -1284,6 +1290,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_transform_params_dialog();
     }
+
+    if (spectrum_options_open_)
+        draw_spectrum_options_dialog();
 
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();

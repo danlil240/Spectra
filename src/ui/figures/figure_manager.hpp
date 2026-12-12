@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <spectra/figure.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>
@@ -58,6 +59,14 @@ class FigureManager
     bool     close_all_except(FigureId index);
     bool     close_to_right(FigureId index);
     FigureId duplicate_figure(FigureId index);
+
+    // Reopen Closed Figure: the figures closed last (with their data, newest
+    // first, at most MAX_REOPENABLE; empty figures are not kept) come back
+    // one at a time as new tabs.  Returns the reopened figure, or
+    // INVALID_FIGURE_ID when there is none.
+    static constexpr size_t MAX_REOPENABLE = 10;
+    FigureId                reopen_closed();
+    size_t                  reopenable_count() const { return closed_.size(); }
 
     // Cross-window figure transfer (does NOT unregister from FigureRegistry)
     // remove_figure: removes from this manager's ordered list and tab bar,
@@ -148,6 +157,17 @@ class FigureManager
     FigureChangeCallback       on_figure_changed_;
     FigureCloseCallback        on_figure_closed_;
     WindowCloseRequestCallback on_window_close_request_;
+
+    // Recently closed figures (Reopen Closed Figure), oldest first.
+    struct ClosedFigure
+    {
+        std::unique_ptr<Figure> figure;
+        std::string             title;
+    };
+    std::vector<ClosedFigure> closed_;
+    // Removes @p id from the registry: kept for reopen_closed() when it has
+    // data, destroyed otherwise.
+    void discard_figure(FigureId id);
 
     // Internal helpers
     void   sync_tab_bar();

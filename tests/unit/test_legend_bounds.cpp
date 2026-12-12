@@ -458,6 +458,82 @@ TEST(LegendBoundsImGui, InteractiveLegendStaysInsideNarrowAxes)
     ImGui::DestroyContext();
 }
 
+// QA S2-13: the row of the series selected on the canvas is highlighted (a
+// tinted row with an accent bar); other rows are not.
+TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager theme;
+    theme.ensure_initialized();
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    auto&              a = ax.line(x, x).label("alpha");
+    auto&              b = ax.line(x, x).label("beta");
+    const Rect         vp{20.0f, 30.0f, 500.0f, 400.0f};
+    LegendConfig       cfg;
+    cfg.position = LegendPosition::TopLeft;
+
+    const ui::ThemeColors& tc   = theme.colors();
+    const Color            fill = LegendInteraction::selected_row_fill(tc);
+    const Color            bar  = LegendInteraction::selected_row_bar(tc);
+    const ImU32 fill_u32 = ImGui::ColorConvertFloat4ToU32(ImVec4(fill.r, fill.g, fill.b, fill.a));
+    const ImU32 bar_u32  = ImGui::ColorConvertFloat4ToU32(ImVec4(bar.r, bar.g, bar.b, bar.a));
+
+    // Lowest / highest y of the vertices in the selection colours.
+    auto highlight = [&](float& lo, float& hi)
+    {
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        lo               = 1e9f;
+        hi               = -1e9f;
+        int n            = 0;
+        if (!win)
+            return 0;
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+        {
+            if (v.col != fill_u32 && v.col != bar_u32)
+                continue;
+            ++n;
+            lo = std::min(lo, v.pos.y);
+            hi = std::max(hi, v.pos.y);
+        }
+        return n;
+    };
+    auto frame = [&]()
+    {
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+    };
+
+    float lo = 0.0f, hi = 0.0f;
+    frame();
+    EXPECT_EQ(highlight(lo, hi), 0);   // nothing selected
+
+    legend.set_selected_series({&b});
+    EXPECT_TRUE(legend.is_selected(&b));
+    EXPECT_FALSE(legend.is_selected(&a));
+    frame();
+    ASSERT_GT(highlight(lo, hi), 0);
+    // Only beta's (second) row: the highlight starts below the first row.
+    const float row_h = hi - lo;
+    EXPECT_GT(row_h, 0.0f);
+    ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+    ASSERT_NE(win, nullptr);
+    EXPECT_GT(lo, win->Pos.y + row_h * 0.5f);
+    ImGui::DestroyContext();
+}
+
 // A summarised interactive legend: the "+N more" cell lists the hidden
 // entries on hover, and clicking it opens the full (scrollable) legend whose
 // rows toggle series visibility like the legend's own rows.
@@ -541,6 +617,71 @@ TEST(LegendBoundsImGui, OverflowCellIsDiscoverable)
     ImGui::DestroyContext();
 }
 
+// S4-R5: a Best legend that was held by the rate limit after a pan must not
+// jump later, on a frame where nothing it depends on changed (a click in the
+// Inspector, a selection): it is re-decided only after a change.
+TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000.0f, 700.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager  theme;
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    // A flat line at y = 1 across the plot.
+    Axes               ax;
+    std::vector<float> x, y;
+    for (int i = 0; i <= 200; ++i)
+    {
+        x.push_back(static_cast<float>(i) / 200.0f);
+        y.push_back(1.0f);
+    }
+    ax.line(x, y).label("alpha");
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.1);   // line along the top: legend at the bottom
+    const Rect vp{20.0f, 30.0f, 600.0f, 400.0f};
+    ax.set_viewport(vp);
+
+    LegendConfig cfg;
+    cfg.position = LegendPosition::Best;
+
+    auto legend_y = [&](float dt)
+    {
+        io.DeltaTime = dt;
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        return win ? win->Pos.y : -1.0f;
+    };
+
+    legend_y(1.0f / 60.0f);
+    const float bottom = legend_y(1.0f / 60.0f);
+    ASSERT_GT(bottom, vp.y + vp.h * 0.5f);
+
+    // Pan: the line is now along the bottom.  The corner just moved, so the
+    // rate limit holds it at the bottom.
+    ax.ylim(0.95, 2.0);
+    EXPECT_FLOAT_EQ(legend_y(0.5f), bottom);
+
+    // Seconds later, frames where nothing changed: still at the bottom.
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FLOAT_EQ(legend_y(1.0f), bottom) << "frame " << i;
+
+    // The next change of the view lets it move, to the top.
+    ax.ylim(0.9, 2.0);
+    EXPECT_LT(legend_y(1.0f), vp.y + vp.h * 0.5f);
+
+    ImGui::DestroyContext();
+}
+
 // S4-U01: the summarised interactive legend scrolls its entries with the
 // mouse wheel while hovered; the "+N more" cell then summarises the entries
 // before and after the visible run (same total), and wheel-up returns.
@@ -594,6 +735,7 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     const int hidden = oc->hidden;
     EXPECT_EQ(shown + hidden, 50);
     EXPECT_EQ(oc->first, 0);
+    EXPECT_EQ(oc->text, "+" + std::to_string(hidden) + " more");
 
     // Wheel over the plot but outside the legend: no scroll.
     frame(vp.x + 10.0f, vp.y + vp.h - 10.0f, -1.0f);
@@ -611,6 +753,12 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     EXPECT_EQ(oc->first, static_cast<int>(legend_layout::SCROLL_ENTRIES_PER_NOTCH));
     EXPECT_EQ(oc->shown, shown);
     EXPECT_EQ(oc->hidden, hidden);
+    // The cell counts the entries above and below the run, not all hidden
+    // ones as "more" (S2-40).
+    const int above = static_cast<int>(legend_layout::SCROLL_ENTRIES_PER_NOTCH);
+    EXPECT_EQ(
+        oc->text,
+        "\xE2\x86\x91" + std::to_string(above) + " \xE2\x86\x93" + std::to_string(hidden - above));
 
     // Far down: clamped to the last full page.
     for (int i = 0; i < 30; ++i)
@@ -618,6 +766,7 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     oc = legend.overflow_cell(1, 0);
     ASSERT_NE(oc, nullptr);
     EXPECT_EQ(oc->first, 50 - shown);
+    EXPECT_EQ(oc->text, "\xE2\x86\x91" + std::to_string(50 - shown));
 
     // Hovering "+N more" now lists the entries before the run first.
     const float cx = oc->cell.x + 4.0f;
@@ -724,6 +873,81 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
         const Rect strip = ax.outside_legend_area();
         EXPECT_GE(win->Pos.x, strip.x);
         EXPECT_LE(win->Pos.x + win->Size.x, strip.x + strip.w + 0.5f);
+        ImGui::DestroyContext();
+    }
+}
+
+// QA S7-04: spectra-px4 shows two columns of subplots in an ~840 px canvas.
+// The outside strip was capped at 40 % of the cell, so "altitude sp (-z)" and
+// "eph (horizontal)" were cut to "alti...p (-z)" / "eph...ntal" although the
+// plot kept room.  Labels that need it may now take up to 55 % of the cell
+// while the plot keeps OUTSIDE_MIN_PLOT_W.
+TEST(LegendBoundsImGui, OutsideStripShowsLabelsOfAboutTwentyCharactersInATwoColumnGrid)
+{
+    for (const std::vector<std::string>& labels :
+         {std::vector<std::string>{"altitude (-z)", "altitude sp (-z)"},
+          std::vector<std::string>{"eph (horizontal)", "epv (vertical)"}})
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io                              = ImGui::GetIO();
+        io.DisplaySize                           = ImVec2(1500.0f, 900.0f);
+        io.DeltaTime                             = 1.0f / 60.0f;
+        ImGui::GetStyle().AntiAliasedLinesUseTex = false;
+        ImFontConfig fcfg;
+        fcfg.FontDataOwnedByAtlas = false;
+        fcfg.PixelSnapH           = true;   // as the app bakes it
+        ImFont* inter = io.Fonts->AddFontFromMemoryCompressedTTF(InterFont_compressed_data,
+                                                                 InterFont_compressed_size,
+                                                                 16.0f,   // tokens::FONT_BODY
+                                                                 &fcfg);
+        ASSERT_NE(inter, nullptr);
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+        ui::ThemeManager  theme;
+        LegendInteraction legend;
+        legend.set_theme_manager(&theme);
+        legend.set_fonts(inter, nullptr);
+
+        Figure             fig({.width = 840, .height = 700});
+        auto&              ax              = fig.subplot(3, 2, 3);
+        std::vector<float> x               = {0.0f, 1.0f};
+        size_t             glyphs_expected = 0;
+        std::set<char>     chars;
+        for (const std::string& l : labels)
+        {
+            ax.line(x, x).label(l);
+            for (char ch : l)
+                if (ch != ' ')   // a space draws no quad
+                {
+                    ++glyphs_expected;
+                    chars.insert(ch);
+                }
+        }
+        fig.legend().position = LegendPosition::OutsideRight;
+        fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};   // plain window
+        fig.compute_layout();
+        ASSERT_GT(ax.outside_legend_area().w, 0.0f);
+        EXPECT_GE(ax.viewport().w, 120.0f) << "the plot keeps a usable width";
+
+        ImGui::NewFrame();
+        ImGui::PushFont(inter);
+        legend.draw(ax, ax.viewport(), 0, fig.legend(), 1);
+        ImGui::PopFont();
+        ImGui::Render();
+
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        ASSERT_NE(win, nullptr);
+        const ImVec2                      white  = io.Fonts->TexUvWhitePixel;
+        size_t                            glyphs = 0;
+        std::set<std::pair<float, float>> faces;   // first UV of each glyph quad
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+            if (v.uv.x != white.x || v.uv.y != white.y)
+                if (glyphs++ % 4 == 0)
+                    faces.insert({v.uv.x, v.uv.y});
+        EXPECT_EQ(glyphs, 4 * glyphs_expected) << labels.front();
+        EXPECT_EQ(faces.size(), chars.size()) << labels.front();
         ImGui::DestroyContext();
     }
 }

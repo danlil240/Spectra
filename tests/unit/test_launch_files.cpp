@@ -90,6 +90,15 @@ TEST(LaunchArgs, HelpDocumentsMcpEnvironmentVariables)
     EXPECT_NE(help.find("SPECTRA_AUTO_SOCKET"), std::string::npos);
 }
 
+// QA S6-13: --help named "File > Save Layout", which is not a menu item.
+TEST(LaunchArgs, HelpNamesTheMenuItemsThatExist)
+{
+    const std::string help = launch_usage();
+    EXPECT_EQ(help.find("File > Save Layout"), std::string::npos);
+    EXPECT_NE(help.find("File > Export >\n                   Shareable Layout"), std::string::npos);
+    EXPECT_NE(help.find("File > Open Layout"), std::string::npos);
+}
+
 TEST(LaunchArgs, KnownDialogFlagIsAccepted)
 {
     EXPECT_TRUE(parse({"--no-native-dialogs"}).warnings.empty());
@@ -247,6 +256,43 @@ TEST(LaunchFiles, BadPathsAreReportedButDoNotStopTheOthers)
     // A folder a plugin opens is fine.
     EXPECT_TRUE(
         route_launch_files({folder}, native_file_types({ros_manifest(true)})).warnings.empty());
+
+    // QA S1-36: "spectra a.csv a.csv" opened two Column Pickers and plotted
+    // every column twice under the same names.  A path named twice opens once.
+    const std::string again =
+        (std::filesystem::path(good).parent_path() / "." / std::filesystem::path(good).filename())
+            .string();
+    const auto twice = route_launch_files({good, docx, again, good}, native_file_types({}));
+    ASSERT_EQ(twice.open.size(), 2u);
+    EXPECT_EQ(twice.open[0], good);
+    EXPECT_EQ(twice.open[1], docx);
+}
+
+// QA S1-20: a ROS 2 .db3 bag folder on the command line failed with a
+// generic "unsupported" line; nothing said which tool opens it.
+TEST(LaunchFiles, Ros2SqliteBagsGetAHint)
+{
+    LaunchTempDir     dir;
+    const std::string bag = (dir.root / "imu_snippet").string();
+    std::filesystem::create_directories(bag);
+    std::ofstream(std::filesystem::path(bag) / "imu_snippet_0.db3") << "x";
+    const std::string with_metadata = (dir.root / "meta_only").string();
+    std::filesystem::create_directories(with_metadata);
+    std::ofstream(std::filesystem::path(with_metadata) / "metadata.yaml") << "x";
+    const std::string plain = (dir.root / "plain").string();
+    std::filesystem::create_directories(plain);
+
+    EXPECT_TRUE(is_ros2_sqlite_bag(bag));
+    EXPECT_TRUE(is_ros2_sqlite_bag(with_metadata));
+    EXPECT_TRUE(is_ros2_sqlite_bag((std::filesystem::path(bag) / "imu_snippet_0.db3").string()));
+    EXPECT_FALSE(is_ros2_sqlite_bag(plain));
+    EXPECT_FALSE(is_ros2_sqlite_bag(dir.file("data.csv")));
+    EXPECT_FALSE(is_ros2_sqlite_bag((dir.root / "missing").string()));
+
+    const auto r = route_launch_files({bag, plain}, native_file_types({}));
+    ASSERT_EQ(r.warnings.size(), 2u);
+    EXPECT_NE(r.warnings[0].find("spectra-ros"), std::string::npos) << r.warnings[0];
+    EXPECT_EQ(r.warnings[1].find("spectra-ros"), std::string::npos) << r.warnings[1];
 }
 
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)

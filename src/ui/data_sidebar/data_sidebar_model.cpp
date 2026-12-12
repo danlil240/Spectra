@@ -134,6 +134,7 @@ void DataSidebarModel::refresh()
         providers_[i]->list_sources(sources_[i]);
     }
     drop_dead_series();
+    adopt_found_series();
     rebuild_rows();
 }
 
@@ -531,6 +532,43 @@ void DataSidebarModel::drop_dead_series()
                    plotted_.end());
 }
 
+bool DataSidebarModel::is_tracked(const Series* series) const
+{
+    return std::any_of(plotted_.begin(),
+                       plotted_.end(),
+                       [series](const Plotted& p) { return p.series == series; });
+}
+
+void DataSidebarModel::adopt_found_series(size_t provider, uint64_t source_key, uint64_t field_key)
+{
+    if (!series_find_ || !series_alive_ || provider >= providers_.size()
+        || plotted_series(provider, source_key, field_key))
+        return;
+    const std::string binding = providers_[provider]->field_binding(source_key, field_key);
+    if (binding.empty())
+        return;
+    const auto [owner, series] = series_find_(binding);
+    if (series && !is_tracked(series))
+        plotted_.push_back({provider, source_key, field_key, series, owner});
+}
+
+void DataSidebarModel::adopt_found_series()
+{
+    if (!series_find_ || !series_alive_)
+        return;
+    for (size_t p = 0; p < providers_.size() && p < sources_.size(); ++p)
+    {
+        for (const DataSource& src : sources_[p])
+        {
+            for (const DataField& f : src.fields)
+            {
+                if (!f.disabled)
+                    adopt_found_series(p, src.key, f.key);
+            }
+        }
+    }
+}
+
 const Series* DataSidebarModel::plotted_series(size_t   provider,
                                                uint64_t source_key,
                                                uint64_t field_key) const
@@ -560,6 +598,8 @@ PlotResult DataSidebarModel::toggle_row(size_t row)
     const DataRow&    r     = rows_[row];
     const DataSource& src   = sources_[r.provider][r.source];
     const DataField&  field = src.fields[r.field];
+    // A series plotted another way (the Column Picker) counts as plotted.
+    adopt_found_series(r.provider, src.key, field.key);
     for (auto it = plotted_.rbegin(); it != plotted_.rend(); ++it)
     {
         if (it->provider != r.provider || it->source_key != src.key || it->field_key != field.key)

@@ -480,3 +480,84 @@ TEST(ExprEval, ConstantsInfAndNan)
     EXPECT_TRUE(std::isnan(eval("nan")));
     EXPECT_TRUE(std::isnan(eval("log(0)")));
 }
+
+// S5-03: the formula dialog's function list is the engine's own table.  It
+// names every function the engine knows, and each entry compiles.
+TEST(ExprEval, FunctionReferenceListsEveryFunction)
+{
+    const auto refs = ExpressionEngine::function_reference();
+    ASSERT_FALSE(refs.empty());
+    auto listed = [&](const std::string& fn)
+    {
+        for (const auto& r : refs)
+        {
+            if (std::string(r.insert).rfind(fn + "(", 0) == 0)
+                return true;
+        }
+        return false;
+    };
+    static const char* const ALL[] = {
+        "sqrt",  "cbrt",  "abs",   "sign", "sin",   "cos",   "tan",    "asin",  "acos", "atan",
+        "atan2", "sinh",  "cosh",  "tanh", "log",   "ln",    "log2",   "log10", "exp",  "floor",
+        "ceil",  "round", "deg",   "rad",  "pow",   "mod",   "fmod",   "min",   "max",  "clamp",
+        "norm",  "roll",  "pitch", "yaw",  "deriv", "integ", "lowpass"};
+    for (const char* fn : ALL)
+        EXPECT_TRUE(listed(fn)) << fn << " is missing from the function reference";
+
+    for (const auto& r : refs)
+    {
+        ExpressionEngine engine;
+        EXPECT_TRUE(compile_plain(engine, r.insert).ok) << r.insert;
+        EXPECT_NE(std::string(r.group), "");
+    }
+}
+
+// S5-16: a series is also named by its label, made into a name.
+TEST(ExprEval, SeriesFormulaNames)
+{
+    EXPECT_EQ(series_formula_name("temp_c"), "temp_c");
+    EXPECT_EQ(series_formula_name("Temp [degC]"), "Temp_degC");
+    EXPECT_EQ(series_formula_name("  a - b  "), "a_b");
+    EXPECT_EQ(series_formula_name("vehicle/xyz[0]"), "vehicle_xyz_0");
+    EXPECT_EQ(series_formula_name("2nd"), "_2nd");
+    EXPECT_EQ(series_formula_name("[%]"), "");
+    EXPECT_EQ(series_formula_name(""), "");
+}
+
+TEST(ExprEval, SeriesAreReadByName)
+{
+    const std::vector<float>          x{0.0f, 1.0f, 2.0f};
+    const std::vector<float>          temp{20.0f, 21.0f, 22.0f};
+    const std::vector<float>          rate{1.0f, 2.0f, 3.0f};
+    std::vector<ExpressionSeriesData> series;
+    series.push_back({x, temp, 0.0, "Temp [degC]"});
+    series.push_back({x, rate, 0.0, "rate"});
+
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "Temp_degC * 1.8 + 32 + rate - s1_y").ok);
+    ExpressionPoints points(engine, series);
+    EXPECT_TRUE(points.unknown_names().empty());
+    points.set_target(x);
+    EXPECT_NEAR(points.evaluate(1.0, 0.0, 1, 3), 21.0 * 1.8 + 32.0, 1e-9);
+
+    // The raw label as a $variable, when it is one.
+    std::vector<ExpressionSeriesData> px4;
+    px4.push_back({x, rate, 0.0, "vehicle/xyz[0]"});
+    ExpressionEngine dollar;
+    ASSERT_TRUE(compile_plain(dollar, "$vehicle/xyz[0] * 2").ok);
+    ExpressionPoints dp(dollar, px4);
+    EXPECT_TRUE(dp.unknown_names().empty());
+    EXPECT_NEAR(dp.evaluate(2.0, 0.0, 2, 3), 6.0, 1e-9);
+
+    // Built-in names win over a series called "y"; an unknown name says what to use.
+    std::vector<ExpressionSeriesData> named_y;
+    named_y.push_back({x, rate, 0.0, "y"});
+    named_y.push_back({x, temp, 0.0, "rate"});
+    ExpressionEngine e2;
+    ASSERT_TRUE(compile_plain(e2, "y + temp").ok);
+    ExpressionPoints p2(e2, named_y);
+    ASSERT_EQ(p2.unknown_names().size(), 1u);
+    EXPECT_EQ(p2.unknown_names()[0], "temp");
+    EXPECT_NE(p2.unknown_names_error().find("or a series name such as rate"), std::string::npos)
+        << p2.unknown_names_error();
+}

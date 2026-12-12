@@ -1,5 +1,7 @@
 #include "px4_app_shell.hpp"
 
+#include "ui/commands/undo_manager.hpp"
+
 #include "io/logs/px4/px4_plot_kinds.hpp"
 #include "io/logs/px4/px4_presets.hpp"
 #include "io/logs/px4/px4_session.hpp"
@@ -37,8 +39,11 @@
 #include <cstring>
 #include <map>
 #include <filesystem>
+#include <iterator>
+#include <limits>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <system_error>
 
 namespace spectra::adapters::px4
@@ -92,6 +97,21 @@ std::string display_name(const std::string& path)
 {
     const std::string name = std::filesystem::path(path).filename().string();
     return name.empty() ? path : name;
+}
+
+// Why `path` could not be opened, for a person: a missing file is named by the
+// absolute path that was tried (a relative path resolves against the working
+// directory, which the user may not know); otherwise the reader's reason.
+std::string open_failure_reason(const std::string& path, const std::string& error)
+{
+    std::error_code             ec;
+    const std::filesystem::path abs = std::filesystem::absolute(path, ec);
+    if (!ec && !std::filesystem::exists(abs, ec) && !ec)
+        return "No such file: " + abs.string();
+    constexpr std::string_view prefix = "ULogReader: ";
+    if (error.starts_with(prefix))
+        return error.substr(prefix.size());
+    return error;
 }
 
 void scale_values(std::vector<float>& v, float scale)
@@ -329,7 +349,15 @@ Px4AppShell::Px4AppShell(const Px4AppConfig& cfg)
 
 Px4AppShell::~Px4AppShell()
 {
+    set_undo_manager(nullptr);   // its steps call back into this shell
     shutdown();
+}
+
+void Px4AppShell::set_undo_manager(spectra::UndoManager* mgr)
+{
+    if (undo_mgr_ && undo_mgr_ != mgr)
+        undo_mgr_->remove_owned(this);
+    undo_mgr_ = mgr;
 }
 
 // ---------------------------------------------------------------------------
@@ -374,17 +402,15 @@ bool Px4AppShell::init()
                const std::string& field,
                int                array_idx,
                uint8_t            multi_id,
-               uint8_t            log_id)
+               uint8_t            log_id,
+               bool               new_subplot)
         {
-            // Joins the selected subplot; Shift makes a new one.
-            bool new_subplot = false;
-#ifdef SPECTRA_USE_IMGUI
-            new_subplot = ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift;
-#endif
+            // Joins the selected subplot; Shift (or the field menu) makes a new one.
             activate_field(
                 make_field_drag_payload(topic, field, array_idx, false, multi_id, log_id),
                 new_subplot);
         });
+    file_panel_->set_new_subplot_supported(true);
 
     // A click on a row of the Log tab centres the plots on that time.
     file_panel_->set_seek_callback([this](double t) { center_plots_on(t); });
@@ -843,7 +869,10 @@ void Px4AppShell::finish_load(LoadJob& job)
         last_load_ok_    = false;
         last_load_error_ = job.error;
         set_panel_visible("px4.ulog_file", true);
-        toasts_->error("Could not open " + display_name(path) + ": " + job.error);
+        const std::string reason = open_failure_reason(path, job.error);
+        toasts_->error("Could not open " + display_name(path), reason);
+        if (file_panel_)
+            file_panel_->set_load_error("Could not open " + display_name(path) + ". " + reason);
         last_open_error_.clear();
         return;
     }
@@ -874,7 +903,10 @@ void Px4AppShell::finish_load(LoadJob& job)
         }
     }
     if (file_panel_)
+    {
         file_panel_->set_primary_name(display_name(path));
+        file_panel_->set_load_error({});
+    }
     set_panel_visible("px4.ulog_file", true);
     last_open_error_.clear();
     toasts_->success("Opened " + display_name(path) + ": " + std::to_string(reader_.topic_count())
@@ -902,6 +934,11 @@ void Px4AppShell::finish_load(LoadJob& job)
     }
     if (comparison_started && pending_layout_)
         return;   // finish_comparison_load() applies it
+    if (comparison_started && active_plots().groups.empty())
+    {
+        auto_plot_after_comparison_ = true;   // so the Auto Plot overlays it
+        return;
+    }
     apply_pending_layout();
 }
 
@@ -936,8 +973,9 @@ void Px4AppShell::finish_comparison_load(LoadJob& job)
         // The comparison log that was open (if any) stays.
         last_load_ok_    = false;
         last_load_error_ = job.error;
-        toasts_->error("Could not open comparison log " + display_name(path) + ": " + job.error);
-        if (pending_layout_)
+        toasts_->error("Could not open comparison log " + display_name(path),
+                       open_failure_reason(path, job.error));
+        if (pending_layout_ || std::exchange(auto_plot_after_comparison_, false))
             apply_pending_layout();   // its comparison series are skipped
         return;
     }
@@ -979,7 +1017,7 @@ void Px4AppShell::finish_comparison_load(LoadJob& job)
         }
     toasts_->success("Opened comparison log " + display_name(path) + ": "
                      + std::to_string(comparison_reader_.topic_count()) + " topics");
-    if (pending_layout_)
+    if (pending_layout_ || std::exchange(auto_plot_after_comparison_, false))
         apply_pending_layout();
 }
 
@@ -1124,7 +1162,42 @@ bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
                           {},
                           [&mgr = fp.mgr](const std::string& topic)
                           { return mgr.best_instance(topic); });
+    add_comparison_fields(groups);
     return true;
+}
+
+void Px4AppShell::add_comparison_fields(std::vector<SubplotGroup>& groups) const
+{
+    if (!comparison_open())
+        return;
+    for (const auto& g : groups)
+        for (const auto& f : g.fields)
+            if (!f.live && f.log_id == 1)
+                return;   // the layout says where the comparison log goes
+    const auto has_b = log_field_lookup(comparison_mgr_);
+    for (auto& g : groups)
+    {
+        if (g.kind != SubplotKind::Time)
+            continue;
+        std::vector<AutoPlotField> copies;
+        for (const auto& f : g.fields)
+        {
+            if (f.live || f.log_id != 0)
+                continue;
+            AutoPlotField b = f;
+            b.log_id        = 1;
+            b.multi_id      = comparison_mgr_.best_instance(f.topic);
+            if (!has_b(b.topic, b.multi_id, b.key().path()))
+                continue;
+            b.label = cfg_.comparison_label_prefix + f.label;
+            b.times.clear();
+            b.values.clear();
+            copies.push_back(std::move(b));
+        }
+        g.fields.insert(g.fields.end(),
+                        std::make_move_iterator(copies.begin()),
+                        std::make_move_iterator(copies.end()));
+    }
 }
 
 void Px4AppShell::auto_plot_ulog()
@@ -1160,12 +1233,7 @@ void Px4AppShell::auto_plot_ulog()
             // Extract the field; skip it when the log does not have it.
             std::vector<double> times;
             std::vector<float>  values;
-            if (!fp.mgr.extract_ulog_field(apf.topic,
-                                           apf.field,
-                                           apf.array_idx,
-                                           apf.multi_id,
-                                           times,
-                                           values))
+            if (!extract_group_field(fp, apf, times, values))
                 continue;
             scale_values(values, apf.scale);
             apf.times  = std::move(times);
@@ -1809,6 +1877,7 @@ bool Px4AppShell::apply_preset(const std::string& name)
                              "None of its signals are in the open log; the plots are unchanged.");
             return false;
         }
+        add_comparison_fields(s.groups);
     }
     pending_layout_.reset();   // a preset the user picked beats a layout still waiting
     set_link_x(s.link_x);
@@ -1862,6 +1931,37 @@ void Px4AppShell::close_all_plots()
 {
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
+    // An undo step brings the layout back (QA S7-17: it was lost for good).
+    if (undo_mgr_ && !fp.groups.empty())
+    {
+        std::vector<SubplotGroup> before = capture_session().groups;
+        spectra::Figure*          fig    = fp.figure;
+        spectra::UndoAction       step;
+        step.description = "Close All Plots";
+        step.owner       = this;
+        step.undo_fn     = [this, fig, before]()
+        {
+            refresh_figure_targets();
+            if (active_plots().figure != fig)
+            {
+                toasts_->warning("Close All Plots was not undone",
+                                 "Its figure is no longer the active one.");
+                return;
+            }
+            pending_layout_.reset();
+            report_layout(apply_groups(before));
+        };
+        step.redo_fn = [this, fig]()
+        {
+            refresh_figure_targets();
+            if (active_plots().figure != fig)
+                return;
+            spectra::UndoManager* mgr = std::exchange(undo_mgr_, nullptr);   // no new step
+            close_all_plots();
+            undo_mgr_ = mgr;
+        };
+        undo_mgr_->push(std::move(step));
+    }
     fp.groups.clear();
     unlink_axes(fp);
     fp.mgr.clear();
@@ -2971,6 +3071,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     // Logged subplots as the shared X range logic sees them (see px4_shared_x_ranges).
     std::vector<Px4SubplotX> x_views;
     std::vector<size_t>      x_view_axes;
+    std::vector<bool>        x_view_forced;   // its range is not the axes' own fit
     bool                     any_fitted = false;
 
     // Take a series whose field moved to another subplot off its old axes before anything is
@@ -3209,11 +3310,46 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                                         group.fields.end(),
                                         [](const AutoPlotField& f) { return !f.times.empty(); });
             view.fitted                  = changed;
+            view.primary                 = std::any_of(group.fields.begin(),
+                                       group.fields.end(),
+                                       [](const AutoPlotField& f)
+                                       { return f.log_id == 0 && !f.times.empty(); });
             const spectra::AxisLimits xl = ax.x_limits();
             view.lo                      = xl.min;
             view.hi                      = xl.max;
+            // A fitted subplot that also holds the comparison log shows the primary
+            // log's span (with the usual 5 % margin), not the union of both (QA S7-06).
+            bool forced = false;
+            if (changed && view.primary)
+            {
+                const double off   = offset_for_log(0);
+                double       lo    = std::numeric_limits<double>::infinity();
+                double       hi    = -lo;
+                bool         mixed = false;
+                for (const auto& f : group.fields)
+                {
+                    if (f.times.empty())
+                        continue;
+                    if (f.log_id != 0)
+                    {
+                        mixed = true;
+                        continue;
+                    }
+                    const auto [mn, mx] = std::minmax_element(f.times.begin(), f.times.end());
+                    lo                  = std::min(lo, *mn - off);
+                    hi                  = std::max(hi, *mx - off);
+                }
+                if (mixed && hi > lo)
+                {
+                    const double pad = (hi - lo) * 0.05;
+                    view.lo          = lo - pad;
+                    view.hi          = hi + pad;
+                    forced           = true;
+                }
+            }
             x_views.push_back(view);
             x_view_axes.push_back(i);
+            x_view_forced.push_back(forced);
             any_fitted = any_fitted || changed;
         }
     }
@@ -3227,6 +3363,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         for (size_t k = 0; k < shared.size(); ++k)
             if (shared[k])
                 axes_vec[x_view_axes[k]]->xlim(shared[k]->lo, shared[k]->hi);
+            else if (x_view_forced[k])
+                axes_vec[x_view_axes[k]]->xlim(x_views[k].lo, x_views[k].hi);
     }
 
     // Follow the newest sample: the live axes show the last time window (less

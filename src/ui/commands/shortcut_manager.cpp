@@ -1,5 +1,6 @@
 #include "shortcut_manager.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <spectra/logger.hpp>
 #include <sstream>
@@ -541,6 +542,10 @@ void ShortcutManager::register_defaults()
     bind({KEY_UP, KeyMod::None}, "view.pan_up");
     bind({KEY_LEFT, KeyMod::Control}, "view.tip_prev_extremum");
     bind({KEY_RIGHT, KeyMod::Control}, "view.tip_next_extremum");
+    // Shift+Left / Shift+Right: a selected data tip steps 10 samples.
+    bind({KEY_LEFT, KeyMod::Shift}, "view.pan_left");
+    bind({KEY_RIGHT, KeyMod::Shift}, "view.pan_right");
+    bind({KEY_D, KeyMod::None}, "view.add_data_tip");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
     // Command palette
@@ -685,6 +690,33 @@ std::string menu_shortcut_text(const ShortcutManager* shortcuts,
             best = std::move(text);
     }
     return best;
+}
+
+std::string shortcut_list_text(const ShortcutManager* shortcuts,
+                               const CommandRegistry* registry,
+                               const std::string&     command_id)
+{
+    const std::string first = menu_shortcut_text(shortcuts, registry, command_id);
+    if (!shortcuts)
+        return first;
+    std::vector<std::string> others;
+    for (const ShortcutBinding& b : shortcuts->all_bindings())
+    {
+        if (b.command_id != command_id)
+            continue;
+        std::string text = b.shortcut.display_string();
+        if (!text.empty() && text != first
+            && std::find(others.begin(), others.end(), text) == others.end())
+            others.push_back(std::move(text));
+    }
+    std::sort(others.begin(),
+              others.end(),
+              [](const std::string& a, const std::string& b)
+              { return a.size() != b.size() ? a.size() < b.size() : a < b; });
+    std::string out = first;
+    for (const std::string& text : others)
+        out += (out.empty() ? "" : ", ") + text;
+    return out;
 }
 
 }   // namespace spectra

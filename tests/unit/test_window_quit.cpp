@@ -17,6 +17,7 @@
 #include "ui/app/session_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/command_registry.hpp"
+#include "ui/docking/split_view.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/window/window_manager.hpp"
 #include "ui/workspace/document_session.hpp"
@@ -123,6 +124,117 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     ui.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
     app_->step();
     EXPECT_EQ(wm->window_count(), 0u);
+}
+
+// QA S2-24: New Window copied the active figure (all its series) into the
+// new window.  It now opens an empty figure.
+TEST_F(WindowQuit, NewWindowOpensAnEmptyFigure)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   shown    = ui.fig_mgr->active_index();
+    ASSERT_NE(ui.fig_mgr->get_figure(shown), nullptr);
+    ASSERT_EQ(ui.fig_mgr->get_figure(shown)->axes()[0]->series().size(), 1u);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    ASSERT_TRUE(second != main_win && second->ui_ctx && second->ui_ctx->fig_mgr);
+    FigureManager& fm2 = *second->ui_ctx->fig_mgr;
+    ASSERT_EQ(fm2.count(), 1u);
+    Figure* fresh = fm2.get_figure(fm2.figure_ids().front());
+    ASSERT_NE(fresh, nullptr);
+    size_t series = 0;
+    for (const auto& ax : fresh->axes())
+        series += ax ? ax->series().size() : 0;
+    EXPECT_EQ(series, 0u) << "the new window holds a copy of the active figure";
+    // The first window is unchanged.
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_EQ(ui.fig_mgr->active_index(), shown);
+}
+
+// QA S2-25: a second window could not be closed from its UI, and Ctrl+W on
+// its last figure left an empty start-page window behind.
+TEST_F(WindowQuit, SecondWindowClosesWithItsLastFigureOrCloseWindow)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext& ui2 = *wm->windows().back()->ui_ctx;
+    ASSERT_TRUE(ui2.cmd_registry.execute("figure.close"));
+    steps(3);
+    EXPECT_FALSE(ui2.document.prompt().is_open()) << "an empty figure asked to be saved";
+    EXPECT_EQ(wm->window_count(), 1u) << "the second window stayed open without figures";
+    EXPECT_EQ(wm->windows().front(), main_win);
+
+    // File > Close Window (Ctrl+Shift+W) closes a second window with its figures.
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext& ui3 = *wm->windows().back()->ui_ctx;
+    ASSERT_TRUE(ui3.cmd_registry.execute("figure.new"));
+    steps(3);
+    ASSERT_TRUE(ui3.cmd_registry.execute("app.close_window"));
+    steps(3);
+    // Unsaved changes (the new tab) ask first, like the title-bar close.
+    if (ui3.document.prompt().is_open())
+    {
+        EXPECT_EQ(wm->window_count(), 2u);
+        ui3.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+        steps(3);
+    }
+    EXPECT_EQ(wm->window_count(), 1u);
+
+    // The only window keeps its start page when its last figure closes.
+    ui.document.absorb_external_changes();
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.close"));
+    steps(3);
+    EXPECT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(ui.fig_mgr->count(), 0u);
+}
+
+// QA S2-26: a tab dropped on another window's tab strip split that pane
+// (the strip is inside the pane's top edge zone) instead of joining its tabs.
+TEST_F(WindowQuit, TabDroppedOnAnotherWindowsTabStripJoinsItsTabs)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   first    = ui.fig_mgr->active_index();
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    const FigureId moved  = second->ui_ctx->fig_mgr->figure_ids().front();
+
+    auto panes = ui.dock_system.split_view().all_panes();
+    ASSERT_EQ(panes.size(), 1u);
+    const Rect b = panes.front()->bounds();
+    ASSERT_GT(b.h, 4.0f * SplitPane::PANE_TAB_HEIGHT);
+
+    // On the tab strip: join the tabs.  Just below it: still a split.
+    const float on_tabs = b.y + SplitPane::PANE_TAB_HEIGHT * 0.5f;
+    EXPECT_EQ(wm->compute_cross_window_drop_zone(main_win->id, b.x + b.w * 0.5f, b.y + 30.0f), 3);
+    const int zone = wm->compute_cross_window_drop_zone(main_win->id, b.x + b.w * 0.5f, on_tabs);
+    EXPECT_EQ(zone, 5);
+    const auto info = wm->cross_window_drop_info();
+    EXPECT_EQ(info.target_figure_id, first);
+
+    app_->session()->queue_move(
+        {moved, main_win->id, info.zone, info.hx, info.hy, info.target_figure_id});
+    steps(4);
+    EXPECT_FALSE(ui.dock_system.is_split()) << "the drop split the pane";
+    EXPECT_EQ(ui.fig_mgr->count(), 2u);
+    auto* pane = ui.dock_system.split_view().all_panes().front();
+    EXPECT_TRUE(pane->has_figure(first));
+    EXPECT_TRUE(pane->has_figure(moved));
 }
 
 // Don't Save in one window, then Cancel in the other: Exit is cancelled and

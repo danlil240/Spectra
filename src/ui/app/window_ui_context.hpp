@@ -15,6 +15,7 @@
 
     #include "ui/animation/animation_curve_editor.hpp"
     #include "ui/animation/camera_animator.hpp"
+    #include "ui/app/commands/export_paths.hpp"
     #include "ui/app/commands/plugin_export_commands.hpp"
     #include "ui/data/axis_link.hpp"
     #include "ui/input/box_zoom_overlay.hpp"
@@ -209,7 +210,36 @@ struct WindowUIContext
 #endif
 
     // Runtime copy of last export directory. Synced to WorkspaceData on save/load.
+    // Empty until something is exported from this window (or a workspace
+    // that remembers one is opened).
     std::string last_export_dir;
+
+#ifdef SPECTRA_USE_IMGUI
+    // Folder an export's save dialog starts in: the last export from this
+    // window, else next to the data on screen (see choose_export_start_dir).
+    std::string export_start_dir() const
+    {
+        return choose_export_start_dir(
+            last_export_dir,
+            imgui_ui ? imgui_ui->data_folder() : std::string(),
+            document.path(),
+            settings_store ? settings_store->data().last_export_dir : std::string());
+    }
+    // An export was written to @p path: its folder is where the next export
+    // from this window starts, and (settings.json) the next session's fallback.
+    void remember_export_dir(const std::string& path)
+    {
+        const std::string dir = std::filesystem::path(path).parent_path().string();
+        if (dir.empty())
+            return;
+        last_export_dir = dir;
+        if (settings_store && settings_store->data().last_export_dir != dir)
+        {
+            settings_store->data_mut().last_export_dir = dir;
+            settings_store->notify_change();
+        }
+    }
+#endif
 
 #ifdef SPECTRA_USE_IMGUI
     // "file.export_plugin.<name>" commands mirroring the shared export format

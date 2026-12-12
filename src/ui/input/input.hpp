@@ -103,6 +103,12 @@ class InputHandler
     // which the hover-driven active_axes() no longer points at).  May be stale:
     // check that it still belongs to the figure before using it.
     Axes* last_pressed_axes() const { return last_pressed_axes_; }
+    // The axes keyboard view commands (arrow pan, = / - zoom, A fit) act on:
+    // the one under the pointer, else the last one hovered or clicked in the
+    // current figure, else the figure's first.  So the keys still work with
+    // the pointer on the menu bar, the status bar or a panel.
+    AxesBase* keyboard_axes_base() const;
+    Axes*     keyboard_axes() const { return dynamic_cast<Axes*>(keyboard_axes_base()); }
 
     // Animate the 3D axes' camera to a standard view (front, top, iso, ...)
     // with one undo entry.  The six axis views switch to an orthographic
@@ -123,6 +129,11 @@ class InputHandler
 
     // Clear cursor readout when the pointer leaves the window.
     void clear_cursor_readout();
+
+    // Map the last pointer position to data again with the current limits:
+    // call once a frame, so the readout follows live data or an animated view
+    // under a still pointer (it was only updated on a mouse move).
+    void refresh_cursor_readout();
 
     // Scroll event: zoom around the cursor.  @p mods (GLFW bits) pick the
     // axes: Shift zooms X only, Ctrl or Alt Y only.  Over an axis gutter only
@@ -276,6 +287,18 @@ class InputHandler
     ViewState capture_view(Axes* ax) const;
     // Limits of every 2D axes of @p fig.
     static ViewState capture_figure_view(const Figure& fig);
+    // Camera, ranges and automatic-orthographic mark of a 3D axes.
+    ViewState capture_view_3d(Axes3D* ax) const;
+    // Record a completed 3D camera / range change of @p ax (from @p before
+    // to its current state, or to @p after when given: an animation target)
+    // in the current figure's view history, like record_view_change.
+    void record_view_change_3d(Axes3D*                             ax,
+                               std::string                         label,
+                               ViewState                           before,
+                               ViewState                           after        = {},
+                               std::string                         coalesce_key = {},
+                               std::chrono::steady_clock::duration coalesce_window =
+                                   std::chrono::steady_clock::duration::zero());
 
     // Record one completed view change of @p fig (nullptr: the current
     // figure): one Back/Forward entry and one undo step.  @p after holds the
@@ -340,7 +363,13 @@ class InputHandler
     void handle_mouse_move_3d_drag(double x, double y);
     void handle_mouse_move_rclick_zoom(double x, double y);
     void handle_mouse_move_pan_drag(double x, double y);
-    void handle_scroll_3d(Axes3D* axes3d, double y_offset);
+    // Wheel over a 3D axes: the camera moves toward the point under the
+    // cursor; with @p zoom_ranges (Shift) the axis ranges scale instead.
+    void handle_scroll_3d(Axes3D* axes3d,
+                          double  y_offset,
+                          double  cursor_x,
+                          double  cursor_y,
+                          bool    zoom_ranges);
     void handle_scroll_2d(double   x_offset,
                           double   y_offset,
                           double   cursor_x,
@@ -392,6 +421,7 @@ class InputHandler
     Axes*            active_axes_       = nullptr;
     AxesBase*        active_axes_base_  = nullptr;
     Axes*            last_pressed_axes_ = nullptr;
+    AxesBase*        last_hover_axes_   = nullptr;   // may be stale: check before use
 
     // 3D orbit drag state
     bool                   is_3d_orbit_drag_       = false;
@@ -492,6 +522,15 @@ class InputHandler
     // undo step is still the newest one with nothing undone / redone since.
     std::weak_ptr<ViewHistoryEntry> view_undo_entry_;
     uint64_t                        view_undo_revision_ = 0;
+    // The run of consecutive view changes that undo step covers (owned by
+    // the step): a new change extends it while the step is still the newest.
+    struct ViewUndoRun
+    {
+        Figure*                    figure = nullptr;
+        std::weak_ptr<ViewHistory> history;
+        ViewHistory::EntryRun      entries;
+    };
+    std::weak_ptr<ViewUndoRun> view_undo_run_;
 
     // Wheel steps closer together than this form one history entry
     static constexpr std::chrono::milliseconds WHEEL_COALESCE_WINDOW{600};
@@ -501,22 +540,8 @@ class InputHandler
     AxisLimits drag3d_start_ylim_{};
     AxisLimits drag3d_start_zlim_{};
     Camera     drag3d_start_camera_{};
+    ViewState  drag3d_start_view_;   // for the view history entry of the drag
     Axes3D*    drag3d_axes_ = nullptr;
-
-    // 3D wheel zoom undo burst coalescing
-    struct Zoom3DBurst
-    {
-        Axes3D*                               axes = nullptr;
-        AxisLimits                            before_x{};
-        AxisLimits                            before_y{};
-        AxisLimits                            before_z{};
-        AxisLimits                            after_x{};
-        AxisLimits                            after_y{};
-        AxisLimits                            after_z{};
-        std::chrono::steady_clock::time_point last_time{};
-        uint64_t                              undo_revision = 0;
-    };
-    std::shared_ptr<Zoom3DBurst> zoom3d_burst_;
 
     // Modifier key tracking (updated from on_key)
     int mods_ = 0;

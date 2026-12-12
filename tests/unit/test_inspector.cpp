@@ -16,8 +16,17 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <algorithm>
+    #include <array>
+    #include <cmath>
+    #include <utility>
+    #include <vector>
+
+    #include "ui/commands/series_clipboard.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/inspector.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -42,6 +51,22 @@ TEST(FigureCounts, Include3DAxesAndTheirSeries)
     only3d.subplot3d(1, 1, 1).scatter3d(v, v, v);
     EXPECT_EQ(figure_counts(only3d).axes, 1);
     EXPECT_EQ(figure_counts(only3d).series, 1);
+}
+
+// A ULog field brings one band per flight mode and one line per event: those
+// are reference lines, not series of the figure (QA S1-17).
+TEST(FigureCounts, ReferenceLinesAreCountedApartFromSeries)
+{
+    Figure             fig;
+    std::vector<float> v  = {0.0f, 1.0f};
+    auto&              ax = fig.subplot(1, 1, 1);
+    ax.line(v, v);
+    ax.vline(0.5, "--");
+    ax.hline(0.25);
+    const FigureCounts c = figure_counts(fig);
+    EXPECT_EQ(c.axes, 1);
+    EXPECT_EQ(c.series, 1);
+    EXPECT_EQ(c.reference_lines, 2);
 }
 
 // ─── SelectionContext Tests ─────────────────────────────────────────────────
@@ -459,6 +484,136 @@ TEST_F(InspectorImGui, 2DAxesPageHasNo3DControls)
     EXPECT_EQ(insp.context().axes, &a2);
 }
 
+// QA S2-29: the series' Label is the first row of its properties, above
+// Color, so renaming needs no scrolling.
+TEST_F(InspectorImGui, SeriesLabelIsTheFirstAppearanceRow)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+
+    const size_t appearance = out.find("APPEARANCE");
+    const size_t label      = out.find("Label", appearance);
+    const size_t color      = out.find("Color", appearance);
+    ASSERT_NE(appearance, std::string::npos) << out;
+    ASSERT_NE(label, std::string::npos) << out;
+    ASSERT_NE(color, std::string::npos) << out;
+    EXPECT_LT(label, color) << out;
+}
+
+// QA S4-32: the series list's trash icon deletes with a toast that offers
+// Undo, a second click without moving the pointer does not delete the row
+// that moved up under it, and undo puts the series back in its place.
+TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x).label("alpha");
+    ax.line(x, x).label("beta");
+    ax.line(x, x).label("gamma");
+
+    SeriesClipboard  clipboard;
+    UndoManager      undo;
+    ToastQueue       toasts;
+    SelectionContext ctx;
+    ctx.select_series_browser(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    insp.set_series_clipboard(&clipboard);
+    insp.set_undo_manager(&undo);
+    insp.set_toast_queue(&toasts);
+
+    ImGuiIO& io    = ImGui::GetIO();
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // Centres of the red trash glyphs, top to bottom (pointer away from them).
+    auto trash_centres = [&]()
+    {
+        io.AddMousePosEvent(-100.0f, -100.0f);
+        frame();
+        const ImVec4 red  = ImVec4(theme().error.r, theme().error.g, theme().error.b, 0.75f);
+        const ImU32  want = ImGui::ColorConvertFloat4ToU32(red);
+        std::vector<std::pair<float, float>> centres;   // (y, x)
+        std::vector<std::array<float, 4>>    boxes;
+        ImGuiWindow*                         win = ImGui::FindWindowByName("inspector_test");
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+        {
+            if (v.col != want)
+                continue;
+            bool merged = false;
+            for (auto& b : boxes)
+            {
+                if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
+                {
+                    b      = {std::min(b[0], v.pos.x),
+                              std::min(b[1], v.pos.y),
+                              std::max(b[2], v.pos.x),
+                              std::max(b[3], v.pos.y)};
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged)
+                boxes.push_back({v.pos.x, v.pos.y, v.pos.x, v.pos.y});
+        }
+        for (const auto& b : boxes)
+            centres.emplace_back((b[1] + b[3]) * 0.5f, (b[0] + b[2]) * 0.5f);
+        std::sort(centres.begin(), centres.end());
+        return centres;
+    };
+    auto click = [&](float px, float py)
+    {
+        io.AddMousePosEvent(px, py);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+    };
+
+    for (int i = 0; i < 30; ++i)
+        frame();   // sections animate open
+    auto rows = trash_centres();
+    ASSERT_EQ(rows.size(), 3u);
+
+    // Delete beta.
+    click(rows[1].second, rows[1].first);
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(ax.series()[0]->label(), "alpha");
+    EXPECT_EQ(ax.series()[1]->label(), "gamma");
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_NE(toasts.toasts().front().title.find("beta"), std::string::npos);
+    EXPECT_EQ(toasts.toasts().front().action_label, "Undo");
+
+    // gamma's trash is now under the pointer: a second click there does nothing.
+    click(rows[1].second, rows[1].first);
+    EXPECT_EQ(ax.series().size(), 2u);
+
+    // The toast's Undo puts beta back between alpha and gamma.
+    ASSERT_TRUE(toasts.toasts().front().action);
+    toasts.toasts().front().action();
+    ASSERT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[0]->label(), "alpha");
+    EXPECT_EQ(ax.series()[1]->label(), "beta");
+    EXPECT_EQ(ax.series()[2]->label(), "gamma");
+}
+
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
 {
     // Lay out one slider row in a window of the given width; return the
@@ -495,6 +650,115 @@ TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
     const auto narrow = slider_row(180.0f);
     EXPECT_TRUE(narrow.below) << "label and slider must not share a squeezed row";
     EXPECT_NEAR(narrow.dx, 0.0f, 1.0f) << "stacked slider takes the full width";
+}
+
+// Types `text` into a drag field (Ctrl+click turns it into a text box, the
+// same text box a double-click opens) and presses Enter.  `draw_field` draws
+// the field once per frame.
+template <typename DrawField>
+static void type_into_drag_field(DrawField&& draw_field, const char* text)
+{
+    ImGuiIO& io    = ImGui::GetIO();
+    ImVec2   field = ImVec2(0.0f, 0.0f);
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 200));
+        ImGui::Begin("drag_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        draw_field();
+        const ImVec2 lo = ImGui::GetItemRectMin();
+        const ImVec2 hi = ImGui::GetItemRectMax();
+        field           = ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    io.AddMousePosEvent(field.x, field.y);
+    frame();
+    // On macOS ImGui swaps the two: Cmd is its Ctrl, and physical Ctrl+click
+    // is a right-click.  Send what a user of each platform presses.
+    const ImGuiKey ctrl = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    io.AddKeyEvent(ctrl, true);
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    io.AddKeyEvent(ctrl, false);
+    frame();
+    // The text box opens with its text selected: typing replaces it.
+    io.AddInputCharactersUTF8(text);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame();
+    frame();
+}
+
+TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
+{
+    // Figure > Layout: H Gap is 0..200 px, Min Row H 0..1000 px (S4-02).
+    float gap   = 12.0f;
+    auto  h_gap = [&]() { widgets::drag_field("H Gap", gap, 0.5f, 0.0f, 200.0f, "%.0f px"); };
+    type_into_drag_field(h_gap, "-80");
+    EXPECT_FLOAT_EQ(gap, 0.0f);
+
+    float row_h = 100.0f;
+    type_into_drag_field(
+        [&]() { widgets::drag_field("Min Row H", row_h, 1.0f, 0.0f, 1000.0f, "%.0f px"); },
+        "5000");
+    EXPECT_FLOAT_EQ(row_h, 1000.0f);
+
+    // In range: taken as typed.
+    type_into_drag_field(h_gap, "37");
+    EXPECT_FLOAT_EQ(gap, 37.0f);
+
+    int width = 800;
+    type_into_drag_field([&]() { widgets::int_drag_field("Width", width, 4, 16, 16384, "%d px"); },
+                         "99999");
+    EXPECT_EQ(width, 16384);
+}
+
+TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
+{
+    // An unchecked Inspector checkbox (Minor Ticks, Hide Top/Right Spines)
+    // showed no box: its fill is ~1.1:1 on the panel and the Inspector
+    // window clears ImGuiCol_Border (S4-10).  Something in the box must
+    // reach 3:1 against the panel in every theme.
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        SCOPED_TRACE(name);
+        tm_.set_theme(name);
+        const ui::Color panel = tm_.colors().bg_secondary.with_alpha(1.0f);
+        float           best  = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+            // NoNav: no keyboard focus ring (accent) around the box.
+            ImGui::Begin("checkbox_test",
+                         nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            bool        v     = false;
+            widgets::checkbox_field("##minor_ticks", v);
+            best = 0.0f;
+            for (int k = first; k < dl->VtxBuffer.Size; ++k)
+            {
+                const ImVec4    f = ImGui::ColorConvertU32ToFloat4(dl->VtxBuffer[k].col);
+                const ui::Color col(f.x, f.y, f.z, f.w);
+                best = std::max(best, col.composite_over(panel).contrast_ratio(panel));
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::Render();
+        }
+        EXPECT_GE(best, 3.0f);
+    }
 }
 
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

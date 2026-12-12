@@ -82,6 +82,11 @@ class UndoManager
     // action is still the newest one with nothing undone / redone since.
     uint64_t revision() const;
 
+    // Rename the newest undo action without counting as a change (the
+    // revision stays): for an action that grows in place, such as a run of
+    // view changes.  No-op when the stack is empty or a group is open.
+    void rename_last(std::string description);
+
     // Number of items in undo/redo stacks.
     size_t undo_count() const;
     size_t redo_count() const;

@@ -33,17 +33,15 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
          static_cast<uint16_t>(ui::Icon::Play),
          [&timeline_editor, &ui_ctx, &active_figure]()
          {
-             // Always allow pausing/stopping if already playing.
-             if (timeline_editor.is_playing())
-             {
-                 timeline_editor.pause();
-                 return;
-             }
-             // A figure with live data and no animation: Space
-             // pauses / resumes following the newest samples
-             // (same as the status bar pill; End also resumes).
+             // A figure with live data and no keyframe or camera
+             // animation: Space pauses / resumes following the newest
+             // samples (same as the live pill; End also resumes).  This
+             // comes first: the clock of a figure fed by on_update()
+             // keeps the timeline playing, and pausing that clock froze
+             // the data with the pill still saying "Following" (and the
+             // next Space only toggled the follow, never the clock).
              Figure* fig = active_figure;
-             if (fig && timeline_editor.track_count() == 0 && !timeline_editor.is_playing())
+             if (fig && timeline_editor.track_count() == 0 && ui_ctx.camera_animator.empty())
              {
                  bool any_live   = false;
                  bool all_follow = true;
@@ -67,6 +65,12 @@ std::vector<CommandDescriptor> make_animation_commands(CommandContext& ctx)
                      }
                      return;
                  }
+             }
+             // Always allow pausing/stopping if already playing.
+             if (timeline_editor.is_playing())
+             {
+                 timeline_editor.pause();
+                 return;
              }
              // Guard against Space silently spinning a closed, empty
              // timeline at 60 FPS on static plots.

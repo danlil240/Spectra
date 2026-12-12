@@ -29,7 +29,7 @@ Output columns: `timestamp_sec`, `timestamp_nsec`, `bag_time_sec`, then one colu
 ## Example: threshold check in CI
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/<distro>/setup.bash   # the ROS 2 distro Spectra is built with, e.g. jazzy or lyrical
 python3 scripts/generate_ros_reference_bags.py
 
 ./build/spectra-ros-analyze \

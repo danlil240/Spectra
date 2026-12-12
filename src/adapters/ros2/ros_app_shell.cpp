@@ -1221,16 +1221,22 @@ void RosAppShell::unregister_commands()
 //   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
 //   Ctrl+Shift+S  ros.screenshot         file.save_as
 //   Ctrl+C        ros.export.copy_tsv    series.copy        (plot data as TSV; Plot Area only)
-//   Ctrl+Shift+W  ros.session.save       (none)
+//   Ctrl+Shift+W  ros.session.save       app.close_window (hidden below)
 //   Ctrl+K        (core command)         app.command_palette (kept)
 void RosAppShell::hide_core_commands(spectra::CommandRegistry& registry,
                                      spectra::ShortcutManager& shortcuts)
 {
-    // The app has no inspector: the first two would open an empty panel beside
-    // its own.  The ROS panels live in the first window only, so a new window,
-    // or a figure moved to one, would be a plain Spectra window.
-    for (const char* id :
-         {"view.fullscreen", "panel.toggle_inspector", "app.new_window", "figure.move_to_window"})
+    // The app has no inspector: the first four would open an empty panel
+    // beside its own.  The ROS panels live in the first window only, so a new
+    // window, or a figure moved to one, would be a plain Spectra window, and
+    // closing the window is File > Exit (its Ctrl+Shift+W saves the session).
+    for (const char* id : {"view.fullscreen",
+                           "panel.toggle_inspector",
+                           "series.edit_style",
+                           "axes.edit_properties",
+                           "app.new_window",
+                           "figure.move_to_window",
+                           "app.close_window"})
     {
         shortcuts.unbind_command(id);
         registry.unregister_command(id);

@@ -547,6 +547,52 @@ TEST_F(ViewInputFixture, PanDragIsOneEntryUndoneByCtrlZ)
     EXPECT_TRUE(handler_.can_view_back());
 }
 
+// QA S3-35: a run of pans / zooms is one undo step, so the edit before it
+// is one Ctrl+Z further away, and Ctrl+Z after Back never moves the view
+// forward.
+TEST_F(ViewInputFixture, NavigationRunIsOneUndoStepAndCtrlZNeverGoesForward)
+{
+    bool edited = false;
+    undo_.push(UndoAction{"Edit", [&edited]() { edited = false; }, [&edited]() { edited = true; }});
+    edited = true;
+
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));           // zoom
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);   // zoom X
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kCtrl);    // zoom Y
+    handler_.set_tool_mode(ToolMode::Pan);
+    drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.5));   // pan
+    const auto last_x = axes().x_limits();
+    ASSERT_NE(history(), nullptr);
+    EXPECT_EQ(history()->size(), 4u);
+    EXPECT_EQ(undo_.undo_count(), 2u);
+    EXPECT_EQ(undo_.undo_description(), "4 view changes");
+
+    // Back twice, then Ctrl+Z: the view from before the run, not forward.
+    ASSERT_TRUE(handler_.view_back());
+    ASSERT_TRUE(handler_.view_back());
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 10.0);
+    EXPECT_FALSE(handler_.can_view_back());
+    EXPECT_TRUE(edited);
+    ASSERT_TRUE(undo_.undo());   // the edit
+    EXPECT_FALSE(edited);
+
+    ASSERT_TRUE(undo_.redo());
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, last_x.min);
+    EXPECT_FALSE(handler_.can_view_forward());
+
+    // Back to the start of the run, then Ctrl+Z: the view stays.
+    while (handler_.view_back())
+    {
+    }
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+}
+
 TEST_F(ViewInputFixture, ClickWithoutDragRecordsNothing)
 {
     handler_.set_tool_mode(ToolMode::Pan);
@@ -601,6 +647,40 @@ TEST_F(ViewInputFixture, LinkedAxesGoBackTogether)
     ASSERT_TRUE(handler_.view_back());
     EXPECT_DOUBLE_EQ(top.x_limits().max, 10.0);
     EXPECT_DOUBLE_EQ(bot.x_limits().max, 10.0);
+}
+
+// A subplot linked after a zoom (Add Formula in spectra-px4) was left behind
+// when the zoom was undone, so linked time axes no longer lined up (QA S7-18).
+TEST_F(ViewInputFixture, AnAxesLinkedAfterAZoomFollowsItsUndo)
+{
+    fig_       = std::make_unique<Figure>(FigureConfig{800, 600});
+    auto& top  = fig_->subplot(3, 1, 1);
+    auto& mid  = fig_->subplot(3, 1, 2);
+    auto& late = fig_->subplot(3, 1, 3);
+    for (Axes* ax : {&top, &mid, &late})
+    {
+        ax->xlim(0.0, 10.0);
+        ax->ylim(0.0, 10.0);
+    }
+    fig_->compute_layout();
+    handler_.set_figure(fig_.get());
+    links_.link(&top, &mid, LinkAxis::X);
+
+    const Rect& v = top.viewport();
+    handler_.on_scroll(0.0, 2.0, v.x + v.w * 0.5, v.y + v.h * 0.5, kShift);
+    ASSERT_LT(top.x_limits().max, 10.0);
+
+    // The new subplot joins the link with a range of its own.
+    late.xlim(-5.0, 20.0);
+    links_.link(&top, &late, LinkAxis::X);
+
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(top.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(top.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(mid.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(late.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(late.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(late.y_limits().max, 10.0);   // only X is linked
 }
 
 TEST_F(ViewInputFixture, InspectorEditsCoalescePerEditAndMoveLinkedAxes)
@@ -674,6 +754,20 @@ TEST_F(ViewInputFixture, UndoOfAnInspectorRangeEditIsDrawn)
     EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
     EXPECT_DOUBLE_EQ(avm.visual_xlim().min, 0.0);
     EXPECT_DOUBLE_EQ(avm.visual_xlim().max, 10.0);
+}
+
+// QA S3-27: live data scrolls the limits under a still pointer; the status
+// bar readout follows the limits, not only mouse moves.
+TEST_F(ViewInputFixture, CursorReadoutFollowsTheLimitsUnderAStillPointer)
+{
+    handler_.on_mouse_move(px(0.5), py(0.5));
+    ASSERT_TRUE(handler_.cursor_readout().valid);
+    EXPECT_NEAR(handler_.cursor_readout().data_x, 5.0, 1e-6);
+    axes().xlim(10.0, 20.0);   // the view follows newer samples
+    axes().ylim(-10.0, 0.0);
+    handler_.refresh_cursor_readout();
+    EXPECT_NEAR(handler_.cursor_readout().data_x, 15.0, 1e-6);
+    EXPECT_NEAR(handler_.cursor_readout().data_y, -5.0, 1e-6);
 }
 
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
@@ -794,6 +888,7 @@ class ViewUiFixture : public ::testing::Test
 constexpr int kKeyLeft  = 263;
 constexpr int kKeyRight = 262;
 constexpr int kKeyZ     = 90;
+constexpr int kKeyY     = 89;
 
 }   // namespace
 
@@ -832,12 +927,15 @@ TEST_F(ViewUiFixture, PaletteCommandsAndCtrlZUndoViewChangesInOrder)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     EXPECT_NEAR(ax()->y_limits().min, 1.0, 1e-9);
 
-    // Ctrl+Z undoes the pan, then the zoom.
+    // Ctrl+Z undoes the zoom and the pan together (one run of navigation),
+    // Ctrl+Y re-applies both.
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), 1u);
     ASSERT_TRUE(press(kKeyZ, kCtrl));
     EXPECT_DOUBLE_EQ(ax()->y_limits().min, 0.0);
-    EXPECT_DOUBLE_EQ(ax()->x_limits().max, after_x.max);
-    ASSERT_TRUE(press(kKeyZ, kCtrl));
     EXPECT_DOUBLE_EQ(ax()->x_limits().max, 10.0);
+    ASSERT_TRUE(press(kKeyY, kCtrl));
+    EXPECT_NEAR(ax()->y_limits().min, 1.0, 1e-9);
+    EXPECT_DOUBLE_EQ(ax()->x_limits().max, after_x.max);
 }
 
 TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
@@ -857,6 +955,68 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     ui_->anim_controller.update(1.0f);
     EXPECT_NE(ax()->x_limits().min, 3.0);
+}
+
+// QA S3-31: arrow pan, = / - zoom and A (fit) act on the last plot the
+// pointer was over when the pointer is now on the menu or status bar.
+TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
+{
+    auto&       in = ui_->input_handler;
+    const auto& v  = ax()->viewport();
+    in.on_mouse_move(v.x + v.w * 0.5, v.y + v.h * 0.5);   // over the plot
+    in.on_mouse_move(4.0, 598.0);                         // status bar
+    ASSERT_EQ(in.active_axes(), nullptr);
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.pan_right"));
+    EXPECT_NEAR(ax()->x_limits().min, 1.0, 1e-9);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_LT(ax()->x_limits().max - ax()->x_limits().min, 9.0);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    ax()->line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{0.0f, 50.0f});
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.autofit"));
+    EXPECT_GT(ax()->x_limits().max, 90.0);
+
+    // Never hovered: the figure's first plot.
+    InputHandler fresh;
+    fresh.set_figure(figure_);
+    EXPECT_EQ(fresh.keyboard_axes(), ax());
+}
+
+// QA S3-32: D pins a data tip at the view centre from the keyboard; it is
+// selected, so the arrows step it and = zooms about it.
+TEST_F(ViewUiFixture, KeyboardDataTipAtTheViewCentre)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i <= 10; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>((i - 7) * (i - 7)));   // trough at x = 7
+    }
+    ax()->line(x, y).label("v");
+    ax()->xlim(0.0, 10.0);
+    ax()->ylim(0.0, 50.0);
+    ASSERT_NE(ui_->data_interaction, nullptr);
+    auto& di = *ui_->data_interaction;
+
+    constexpr int kKeyD = 68;
+    ASSERT_TRUE(press(kKeyD, 0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_TRUE(di.markers()[0].selected);
+    EXPECT_EQ(di.markers()[0].point_index, 5u);
+    EXPECT_DOUBLE_EQ(di.markers()[0].data_y, 4.0);
+
+    ASSERT_TRUE(press(kKeyRight, 0));   // steps the tip, not the view
+    EXPECT_EQ(di.markers()[0].point_index, 6u);
+    EXPECT_DOUBLE_EQ(ax()->x_limits().min, 0.0);
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_NEAR(0.5 * (ax()->x_limits().min + ax()->x_limits().max), 6.0, 1e-9);
+    EXPECT_NEAR(0.5 * (ax()->y_limits().min + ax()->y_limits().max), 1.0, 1e-9);
+
+    // D on the sample that already has a tip selects it, no duplicate.
+    ax()->xlim(5.0, 7.0);
+    ASSERT_TRUE(press(kKeyD, 0));
+    EXPECT_EQ(di.markers().size(), 1u);
 }
 
 #endif   // SPECTRA_USE_IMGUI

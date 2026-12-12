@@ -172,6 +172,13 @@ class DataInteraction
     // even at the end of the series).
     // With @p to_extremum the tips jump to the next peak / trough instead.
     bool step_selected_markers(int delta, bool to_extremum = false);
+    // Keyboard data tip: pin a tip on @p series (when it is a visible line or
+    // scatter series of @p axes, else on the first such series) at the sample
+    // nearest @p x, and select it so the arrow keys step it.  A tip already on
+    // that sample is selected instead.  False when there is no such series.
+    bool add_tip_near_x(Axes& axes, const Series* series, double x);
+    // Position of the first selected 2D tip of @p axes; false when none.
+    bool selected_tip_position(const Axes& axes, double& x, double& y) const;
     // Deselect all tips; true when something was selected.
     bool   clear_marker_selection() { return markers_.clear_selection(); }
     size_t selected_marker_count() const { return markers_.selected_count(); }
@@ -313,6 +320,12 @@ class DataInteraction
     static bool annotation_belongs_to(const Annotation& a, const Figure& figure);
 
    private:
+    // Undo / redo of pinning or removing one tip.  They run later, when the
+    // tip's series may be gone: a tip is only put back on a live series of
+    // the current figure, and only the same tip is taken away.
+    void restore_tip(size_t idx, const DataMarker& snap);
+    void take_tip(size_t idx, const DataMarker& snap);
+
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
     bool dispatch_series_selection_from_nearest();

@@ -12,10 +12,12 @@
     #include <cmath>
     #include <cstring>
     #include <memory>
+    #include <optional>
 
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
@@ -53,6 +55,7 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
             else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
                 data = {s->x_data(), s->y_data()};
             data.x_offset   = sp->x_offset();
+            data.label      = sp->label();
             const double yo = sp->y_offset();
             if (yo != 0.0)
             {
@@ -85,7 +88,173 @@ CompileResult compile_formula(ExpressionEngine& engine, const std::string& formu
     return engine.compile(formula, options);
 }
 
+// Data of every line / scatter series of `figure`, copied, for a preset that
+// reads other series (s0_y, a series name): the Transforms menu runs it later,
+// on any figure, with these series.
+struct OwnedSeriesData
+{
+    std::vector<float> x;
+    std::vector<float> y;
+    double             x_offset = 0.0;
+    std::string        label;
+};
+
+std::shared_ptr<std::vector<OwnedSeriesData>> snapshot_series(const Figure* figure)
+{
+    auto out = std::make_shared<std::vector<OwnedSeriesData>>();
+    if (!figure)
+        return out;
+    for (const auto& ax : figure->axes())
+    {
+        if (!ax)
+            continue;
+        for (const auto& sp : ax->series())
+        {
+            if (!sp)
+                continue;
+            OwnedSeriesData od;
+            od.label    = sp->label();
+            od.x_offset = sp->x_offset();
+            if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
+            {
+                od.x.assign(l->x_data().begin(), l->x_data().end());
+                od.y.assign(l->y_data().begin(), l->y_data().end());
+            }
+            else if (auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
+            {
+                od.x.assign(sc->x_data().begin(), sc->x_data().end());
+                od.y.assign(sc->y_data().begin(), sc->y_data().end());
+            }
+            out->push_back(std::move(od));
+        }
+    }
+    return out;
+}
+
 }   // namespace
+
+bool formula_reads_series(const std::string& formula)
+{
+    ExpressionEngine engine;
+    if (!compile_formula(engine, formula).ok)
+        return false;
+    return !ExpressionPoints(engine).unknown_names().empty();
+}
+
+bool register_formula_preset(const std::string& name,
+                             const std::string& formula,
+                             bool               to_x,
+                             const Figure*      series_from)
+{
+    {
+        ExpressionEngine engine;
+        if (name.empty() || !compile_formula(engine, formula).ok)
+            return false;
+    }
+    auto snapped = formula_reads_series(formula) ? snapshot_series(series_from)
+                                                 : std::make_shared<std::vector<OwnedSeriesData>>();
+    // x_origin: the target's x offset, so s<k>_y is matched by absolute time
+    // as in Apply (nullopt: x is taken as the time, for registry callers
+    // that have no offset to give).
+    auto evaluate = [formula, to_x, snapped](std::optional<double>  x_origin,
+                                             std::span<const float> x_in,
+                                             std::span<const float> y_in,
+                                             std::vector<float>&    x_out,
+                                             std::vector<float>&    y_out)
+    {
+        ExpressionEngine engine;
+        if (!compile_formula(engine, formula).ok)
+            return;
+
+        const size_t n = std::min(x_in.size(), y_in.size());
+        x_out.resize(n);
+        y_out.resize(n);
+
+        std::vector<ExpressionSeriesData> refs;
+        refs.reserve(snapped->size());
+        for (const auto& od : *snapped)
+            refs.push_back(ExpressionSeriesData{od.x, od.y, od.x_offset, od.label});
+
+        ExpressionPoints points(engine, std::move(refs));
+        if (x_origin)
+            points.set_target(x_in, *x_origin);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const float result = static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
+            x_out[i]           = to_x ? result : x_in[i];
+            y_out[i]           = to_x ? y_in[i] : result;
+        }
+    };
+    TransformRegistry::instance().register_xy_transform(
+        name,
+        [evaluate](std::span<const float> x_in,
+                   std::span<const float> y_in,
+                   std::vector<float>&    x_out,
+                   std::vector<float>& y_out) { evaluate(std::nullopt, x_in, y_in, x_out, y_out); },
+        "Custom: " + formula);
+    set_origin_transform(name,
+                         [evaluate](double                 x_origin,
+                                    std::span<const float> x_in,
+                                    std::span<const float> y_in,
+                                    std::vector<float>&    x_out,
+                                    std::vector<float>&    y_out)
+                         { evaluate(x_origin, x_in, y_in, x_out, y_out); });
+    return true;
+}
+
+void CustomTransformDialog::save_preset()
+{
+    const std::string formula = formula_buf_;
+    const std::string name    = name_buf_;
+    if (!register_formula_preset(name, formula, apply_to_x_, figure_))
+        return;
+
+    // A preset that reads other series keeps a copy of this figure's series,
+    // which is not saved: it lasts for this session only.
+    const bool reads_series = formula_reads_series(formula);
+    if (settings_ && !reads_series)
+    {
+        auto&                   list = settings_->data_mut().formula_presets;
+        auto                    it   = std::find_if(list.begin(),
+                               list.end(),
+                               [&](const settings::FormulaPreset& p) { return p.name == name; });
+        settings::FormulaPreset preset{name, formula, apply_to_x_};
+        if (it != list.end())
+            *it = std::move(preset);
+        else
+            list.push_back(std::move(preset));
+        settings_->notify_change();
+    }
+    if (reads_series)
+    {
+        preset_status_ =
+            "Saved preset '" + name + "' for this session (it reads this figure's series)";
+        preset_status_is_warn_ = true;
+    }
+    else
+    {
+        preset_status_         = "Saved preset '" + name + "' to the Transforms menu";
+        preset_status_is_warn_ = false;
+    }
+    SPECTRA_LOG_INFO("transform", "Saved custom transform preset: {}", name);
+}
+
+void CustomTransformDialog::delete_preset(const std::string& name)
+{
+    TransformRegistry::instance().unregister_transform(name);
+    clear_origin_transform(name);
+    if (settings_)
+    {
+        auto& list = settings_->data_mut().formula_presets;
+        list.erase(std::remove_if(list.begin(),
+                                  list.end(),
+                                  [&](const settings::FormulaPreset& p) { return p.name == name; }),
+                   list.end());
+        settings_->notify_change();
+    }
+    preset_status_         = "Deleted preset '" + name + "'";
+    preset_status_is_warn_ = false;
+}
 
 void CustomTransformDialog::open(Figure* figure)
 {
@@ -139,8 +308,9 @@ void CustomTransformDialog::refresh_series_info()
                 continue;
             }
             SeriesInfo info;
-            info.label      = sp->label().empty() ? ("Series " + std::to_string(si)) : sp->label();
-            info.axes_index = ai;
+            info.label = sp->label().empty() ? ("Series " + std::to_string(si)) : sp->label();
+            info.formula_name = series_formula_name(sp->label());
+            info.axes_index   = ai;
             info.series_index = si;
 
             if (auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
@@ -337,6 +507,57 @@ void CustomTransformDialog::draw_formula_input()
 {
     const auto& colors = ui::theme();
 
+    // ── Saved presets: load one to edit or apply it, or delete it ──
+    if (settings_ && !settings_->data().formula_presets.empty())
+    {
+        if (font_heading_)
+            ImGui::PushFont(font_heading_);
+        ImGui::TextColored(
+            ImVec4(colors.text_secondary.r, colors.text_secondary.g, colors.text_secondary.b, 1.0f),
+            "SAVED PRESETS");
+        if (font_heading_)
+            ImGui::PopFont();
+        const auto& presets = settings_->data().formula_presets;
+        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Delete").x
+                                  + 2.0f * ImGui::GetStyle().FramePadding.x
+                                  + ImGui::GetStyle().ItemSpacing.x));
+        if (ImGui::BeginCombo("##xform_presets", "Load a saved preset..."))
+        {
+            for (const auto& p : presets)
+            {
+                if (ImGui::Selectable(p.name.c_str()))
+                {
+                    std::memset(name_buf_, 0, sizeof(name_buf_));
+                    std::strncpy(name_buf_, p.name.c_str(), sizeof(name_buf_) - 1);
+                    std::memset(formula_buf_, 0, sizeof(formula_buf_));
+                    std::strncpy(formula_buf_, p.formula.c_str(), sizeof(formula_buf_) - 1);
+                    apply_to_x_      = p.to_x;
+                    formula_changed_ = true;
+                    preset_status_.clear();
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", p.formula.c_str());
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        const std::string current = name_buf_;
+        const bool        saved =
+            std::any_of(presets.begin(),
+                        presets.end(),
+                        [&](const settings::FormulaPreset& p) { return p.name == current; });
+        if (!saved)
+            ImGui::BeginDisabled();
+        if (ImGui::Button("Delete##xform_preset_delete"))
+            delete_preset(current);
+        if (!saved)
+            ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(saved ? "Delete the preset named in TRANSFORM NAME"
+                                    : "Load a preset first; its name goes in TRANSFORM NAME");
+        ImGui::Spacing();
+    }
+
     // ── Name field ──
     if (font_heading_)
         ImGui::PushFont(font_heading_);
@@ -351,6 +572,14 @@ void CustomTransformDialog::draw_formula_input()
                              "e.g. My Custom Transform",
                              name_buf_,
                              sizeof(name_buf_));
+    // What Save Preset / Delete did, in the body so the footer keeps its height.
+    if (!preset_status_.empty())
+    {
+        const auto& scol = preset_status_is_warn_ ? colors.warning : colors.success;
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(scol.r, scol.g, scol.b, 1.0f), "%s", preset_status_.c_str());
+        ImGui::PopTextWrapPos();
+    }
 
     ImGui::Spacing();
 
@@ -419,30 +648,7 @@ void CustomTransformDialog::draw_formula_input()
                 ImGui::NewLine();
         }
         if (ImGui::SmallButton(snip))
-        {
-            const size_t cur_len = std::strlen(formula_buf_);
-            const size_t cap     = sizeof(formula_buf_) - 1;
-            if (cur_len == 0)
-            {
-                std::strncpy(formula_buf_, snip, cap);
-                formula_buf_[cap] = '\0';
-            }
-            else
-            {
-                // Append snippet rather than wiping existing formula
-                const char last = formula_buf_[cur_len - 1];
-                const bool needs_op =
-                    !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/'
-                      || last == '^' || last == '(' || last == ',' || last == '?' || last == ':');
-                std::string combined(formula_buf_);
-                if (needs_op)
-                    combined += " + ";
-                combined += snip;
-                std::strncpy(formula_buf_, combined.c_str(), cap);
-                formula_buf_[cap] = '\0';
-            }
-            formula_changed_ = true;
-        }
+            insert_snippet(snip);
     }
 
     ImGui::PopStyleColor();
@@ -568,6 +774,32 @@ void CustomTransformDialog::draw_formula_input()
     }
 }
 
+void CustomTransformDialog::insert_snippet(const char* snip)
+{
+    const size_t cur_len = std::strlen(formula_buf_);
+    const size_t cap     = sizeof(formula_buf_) - 1;
+    if (cur_len == 0)
+    {
+        std::strncpy(formula_buf_, snip, cap);
+        formula_buf_[cap] = '\0';
+    }
+    else
+    {
+        // Append snippet rather than wiping existing formula
+        const char last = formula_buf_[cur_len - 1];
+        const bool needs_op =
+            !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/' || last == '^'
+              || last == '(' || last == ',' || last == '?' || last == ':');
+        std::string combined(formula_buf_);
+        if (needs_op)
+            combined += " + ";
+        combined += snip;
+        std::strncpy(formula_buf_, combined.c_str(), cap);
+        formula_buf_[cap] = '\0';
+    }
+    formula_changed_ = true;
+}
+
 void CustomTransformDialog::draw_variable_reference()
 {
     const auto& colors = ui::theme();
@@ -595,19 +827,35 @@ void CustomTransformDialog::draw_variable_reference()
         ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
                            "Series data:");
 
+        // A series is s<k>_y or its name (S5-16); a click inserts the name.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+        ImGui::PushStyleColor(
+            ImGuiCol_Button,
+            ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
         for (size_t i = 0; i < series_info_.size(); ++i)
         {
-            const auto& si = series_info_[i];
-            ImGui::BulletText("s%zu_x, s%zu_y — %s (%zu pts)",
-                              i,
-                              i,
-                              si.label.c_str(),
-                              si.point_count);
+            const auto&        si    = series_info_[i];
+            const std::string  index = "s" + std::to_string(i) + "_y";
+            const std::string& named = si.formula_name;
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton(index.c_str()))
+                insert_snippet(index.c_str());
+            if (!named.empty() && named != index)
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(named.c_str()))
+                    insert_snippet(named.c_str());
+            }
+            ImGui::SameLine();
+            ImGui::Text("%s (%zu pts; also s%zu_x)", si.label.c_str(), si.point_count, i);
+            ImGui::PopID();
         }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         ImGui::Spacing();
         ImGui::TextColored(
             ImVec4(colors.text_tertiary.r, colors.text_tertiary.g, colors.text_tertiary.b, 1.0f),
-            "Tip: use s0_y * s1_y to multiply two series together");
+            "Tip: click a name to insert it; s0_y * s1_y multiplies two series");
     }
 
     ImGui::Unindent(tokens::SPACE_2);
@@ -622,32 +870,51 @@ void CustomTransformDialog::draw_function_reference()
 
     ImGui::Indent(tokens::SPACE_2);
 
-    struct FuncGroup
+    // From the engine's own table, so every function it knows is listed;
+    // a click inserts the call into the formula.
+    const char* group = nullptr;
+    int         chip  = 0;
+    float       right = 0.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+    ImGui::PushStyleColor(
+        ImGuiCol_Button,
+        ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
+    for (const auto& f : ExpressionEngine::function_reference())
     {
-        const char* name;
-        const char* funcs;
-    };
-
-    const FuncGroup groups[] = {
-        {"Trigonometric", "sin, cos, tan, asin, acos, atan, atan2(y,x)"},
-        {"Hyperbolic", "sinh, cosh, tanh"},
-        {"Exponential", "exp, log (ln), log2, log10"},
-        {"Power", "sqrt, cbrt, pow(x,n), y^n"},
-        {"Rounding", "abs, floor, ceil, round, sign"},
-        {"Comparison", "min(a,b), max(a,b), clamp(v,lo,hi)"},
-        {"Conversion", "deg (rad\xe2\x86\x92\xc2\xb0), rad (\xc2\xb0\xe2\x86\x92rad)"},
-        {"Arithmetic", "+ - * / % (modulo) ^ (power)"},
-        {"Conditional", "condition ? if_true : if_false"},
-    };
-
-    for (const auto& g : groups)
-    {
-        ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
-                           "%s:",
-                           g.name);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", g.funcs);
+        if (!group || std::strcmp(group, f.group) != 0)
+        {
+            group = f.group;
+            ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                               "%s:",
+                               group);
+            right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            chip  = 0;
+        }
+        if (chip++ > 0)
+        {
+            const float w = ImGui::CalcTextSize(f.insert).x + 2.0f * 6.0f;
+            ImGui::SameLine();
+            if (ImGui::GetCursorScreenPos().x + w > right)
+                ImGui::NewLine();
+        }
+        ImGui::PushID(f.insert);
+        if (ImGui::SmallButton(f.insert))
+            insert_snippet(f.insert);
+        if (f.note[0] != '\0' && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", f.note);
+        ImGui::PopID();
     }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                       "Operators:");
+    ImGui::SameLine();
+    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
+    ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                       "Constants:");
+    ImGui::SameLine();
+    ImGui::TextWrapped("pi  e  inf  nan");
 
     ImGui::Unindent(tokens::SPACE_2);
 }
@@ -767,13 +1034,6 @@ void CustomTransformDialog::draw_action_buttons(float avail)
     float btn_w   = 120.0f;
     float spacing = tokens::SPACE_2;
 
-    // Inline status feedback from Save Preset
-    if (!preset_status_.empty())
-    {
-        const auto& scol = preset_status_is_warn_ ? colors.warning : colors.success;
-        ImGui::TextColored(ImVec4(scol.r, scol.g, scol.b, 1.0f), "%s", preset_status_.c_str());
-    }
-
     // Right-align buttons
     float total_btns = btn_w * 3 + spacing * 2;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - total_btns);
@@ -792,115 +1052,7 @@ void CustomTransformDialog::draw_action_buttons(float avail)
     if (!can_save)
         ImGui::BeginDisabled();
     if (ImGui::Button("Save Preset", ImVec2(btn_w, 0)))
-    {
-        std::string formula_str = formula_buf_;
-        std::string xform_name  = name_buf_;
-        const bool  to_x        = apply_to_x_;
-
-        // Detect positional cross-series variables (s0_y, s1_x, ...) that depend on
-        // the active figure's series list.
-        bool uses_cross_series = false;
-        for (size_t p = 0; p + 3 < formula_str.size(); ++p)
-        {
-            if (formula_str[p] == 's'
-                && std::isdigit(static_cast<unsigned char>(formula_str[p + 1])))
-            {
-                size_t q = p + 1;
-                while (q < formula_str.size()
-                       && std::isdigit(static_cast<unsigned char>(formula_str[q])))
-                    ++q;
-                if (q + 1 < formula_str.size() && formula_str[q] == '_'
-                    && (formula_str[q + 1] == 'x' || formula_str[q + 1] == 'y'))
-                {
-                    uses_cross_series = true;
-                    break;
-                }
-            }
-        }
-
-        // Snapshot current series data so cross-series presets remain evaluable
-        // when invoked from the Transforms menu.
-        struct OwnedSeriesData
-        {
-            std::vector<float> x;
-            std::vector<float> y;
-            std::string        label;
-        };
-        auto snapped_series = std::make_shared<std::vector<OwnedSeriesData>>();
-        if (uses_cross_series && figure_)
-        {
-            for (const auto& ax : figure_->axes())
-            {
-                if (!ax)
-                    continue;
-                for (const auto& sp : ax->series())
-                {
-                    if (!sp)
-                        continue;
-                    OwnedSeriesData od;
-                    od.label = sp->label();
-                    if (auto* l = dynamic_cast<const LineSeries*>(sp.get()))
-                    {
-                        od.x.assign(l->x_data().begin(), l->x_data().end());
-                        od.y.assign(l->y_data().begin(), l->y_data().end());
-                    }
-                    else if (auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
-                    {
-                        od.x.assign(sc->x_data().begin(), sc->x_data().end());
-                        od.y.assign(sc->y_data().begin(), sc->y_data().end());
-                    }
-                    snapped_series->push_back(std::move(od));
-                }
-            }
-        }
-
-        TransformRegistry::instance().register_xy_transform(
-            xform_name,
-            [formula_str, to_x, snapped_series](std::span<const float> x_in,
-                                                std::span<const float> y_in,
-                                                std::vector<float>&    x_out,
-                                                std::vector<float>&    y_out)
-            {
-                ExpressionEngine engine;
-                if (!compile_formula(engine, formula_str).ok)
-                    return;
-
-                const size_t n = std::min(x_in.size(), y_in.size());
-                x_out.resize(n);
-                y_out.resize(n);
-
-                std::vector<ExpressionSeriesData> refs;
-                if (snapped_series && !snapped_series->empty())
-                {
-                    refs.reserve(snapped_series->size());
-                    for (const auto& od : *snapped_series)
-                        refs.push_back(ExpressionSeriesData{od.x, od.y});
-                }
-
-                ExpressionPoints points(engine, std::move(refs));
-                for (size_t i = 0; i < n; ++i)
-                {
-                    const float result =
-                        static_cast<float>(points.evaluate(x_in[i], y_in[i], i, n));
-                    x_out[i] = to_x ? result : x_in[i];
-                    y_out[i] = to_x ? y_in[i] : result;
-                }
-            },
-            "Custom: " + formula_str);
-
-        if (uses_cross_series)
-        {
-            preset_status_ =
-                "Saved preset '" + xform_name + "' (captured current figure's sN series)";
-            preset_status_is_warn_ = true;
-        }
-        else
-        {
-            preset_status_         = "Saved preset '" + xform_name + "' to Transforms menu";
-            preset_status_is_warn_ = false;
-        }
-        SPECTRA_LOG_INFO("transform", "Saved custom transform preset: {}", xform_name);
-    }
+        save_preset();
     if (!can_save)
         ImGui::EndDisabled();
 
@@ -964,10 +1116,19 @@ void CustomTransformDialog::validate_formula()
             {
                 validation_error_ += "\n'" + name + "' is series " + std::to_string(k) + ": write s"
                                      + std::to_string(k) + "_y";
+                const std::string named = series_formula_name(name);
+                if (!named.empty())
+                    validation_error_ += " or " + named;
                 break;
             }
         }
     }
+}
+
+void CustomTransformDialog::set_name(const std::string& name)
+{
+    std::memset(name_buf_, 0, sizeof(name_buf_));
+    std::strncpy(name_buf_, name.c_str(), sizeof(name_buf_) - 1);
 }
 
 void CustomTransformDialog::set_formula(const std::string& formula)

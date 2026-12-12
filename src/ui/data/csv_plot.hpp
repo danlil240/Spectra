@@ -41,6 +41,10 @@ struct CsvPlotRequest
     std::vector<int>               y_cols;        // in plot order
     int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
     CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
+    // Sort the rows by the x column before plotting (for an x column that is
+    // not in increasing order; otherwise the line joins the rows in file
+    // order, which is right for a path but a scribble for a shuffled table).
+    bool sort_by_x = false;
     // Where the file was dropped (window coordinates), when it was: a
     // SameAxes plot goes to the axes under that point.
     bool  has_drop_point = false;
@@ -59,15 +63,36 @@ std::string csv_header_unit(std::string_view header);
 // when it holds no finite value.
 bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi);
 
+// True when the column's values never decrease from one row to the next
+// (empty cells skipped).  A line then reads left to right.
+bool csv_column_increasing(const CsvData& data, size_t column);
+
+// A copy of `data` with its rows sorted by `column` (stable, empty cells
+// last).  The preview rows are not reordered.
+CsvData csv_sorted_by(const CsvData& data, size_t column);
+
 // True when the value spans of the columns differ by more than 10x, so on one
 // axes the widest would flatten the others.
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns);
+
+// Layout binding of column `y_col` plotted against `x_col` from `file_name`
+// (as plot_csv_column() records it): the x column is "" for the row number.
+// "" for a column that cannot be plotted.
+std::string csv_column_binding(const CsvData&     data,
+                               const std::string& file_name,
+                               int                x_col,
+                               size_t             y_col);
+
+// True when the view of `ax` is not the one auto_fit() gives: the user zoomed,
+// panned or typed limits.  Adding data then keeps that view.
+bool view_differs_from_fit(const Axes& ax);
 
 // Add column `y_col` against `x_col` (CSV_ROW_INDEX: row number) to `ax` as a
 // line.  Applies both columns' base offsets, turns the datetime x axis on for
 // a datetime x column, labels the series, sets the x label on an unlabelled
 // axes, and records the layout binding.  Null (with `error`) when the column
-// cannot be plotted (text column, no rows, bad index).
+// cannot be plotted (text column, no rows, bad index).  The axes is fitted to
+// the new data unless the user zoomed it (view_differs_from_fit()).
 LineSeries* plot_csv_column(Axes&              ax,
                             const CsvData&     data,
                             const std::string& file_name,

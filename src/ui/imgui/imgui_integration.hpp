@@ -266,10 +266,15 @@ class ImGuiIntegration
     // transformed copy (false, default).  Persisted in the settings store.
     bool transform_overwrite() const { return transform_overwrite_; }
     void set_transform_overwrite(bool overwrite);
+    // Keeps the Plugins panel's custom scan folders in the settings.
+    void save_plugin_scan_dirs();
     // Applies a TransformRegistry transform to the current targets (selected
-    // series, else all visible series of the current plot) as one undoable step.
-    void                 apply_menu_transform(const std::string& name);
-    SeriesTransformHooks series_transform_hooks();
+    // series, else the only series of the current plot) as one undoable step.
+    void apply_menu_transform(const std::string& name);
+    // The Transforms menu: targets caption, transforms, Custom Formula and
+    // Show Spectrum / Spectrogram of the selected series.
+    std::vector<MenuItem> transforms_menu_items();
+    SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
     void  close_transform_dialog() { custom_transform_dialog_.close(); }
@@ -671,6 +676,19 @@ class ImGuiIntegration
     // Time Unit"); Auto reads it from the x axis label.
     SpectrumTimeUnit spectrum_time_unit() const { return spectrum_time_unit_; }
     void             set_spectrum_time_unit(SpectrumTimeUnit u) { spectrum_time_unit_ = u; }
+    // Spectrum Options (window, segment, overlap, scale) for Show Spectrum /
+    // Spectrogram.  The dialog's Apply stores them and redraws the active
+    // spectrum figure through the handler (false: the active figure is none).
+    const SpectrumSettings& spectrum_settings() const { return spectrum_settings_; }
+    void                    set_spectrum_settings(const SpectrumSettings& s);
+    void                    open_spectrum_options();
+    bool                    is_spectrum_options_open() const { return spectrum_options_open_; }
+    void set_spectrum_redraw_handler(std::function<bool(const SpectrumSettings&)> redraw,
+                                     std::function<bool()> active_is_spectrum)
+    {
+        spectrum_redraw_    = std::move(redraw);
+        spectrum_is_active_ = std::move(active_is_spectrum);
+    }
     // Figure tab headers (with the "+" new-figure button) and split-view
     // splitters.  They follow the canvas unless an adapter that hides the
     // canvas (e.g. spectra-px4) turns them back on to keep figures and splits.
@@ -727,6 +745,8 @@ class ImGuiIntegration
     // Select @p series and show its properties in the inspector's Series tab
     // (opens the inspector when hidden).
     void show_series_in_inspector(Figure& figure, Series* series);
+    // Make @p series of @p figure the only selected series; false when not found.
+    bool select_only_series(Figure& figure, Series* series);
     // Show the inspector panel; no-op when it is visible.
     void open_inspector_panel();
     // Run a choice of the axes context menu's scale / legend submenus.
@@ -970,16 +990,16 @@ class ImGuiIntegration
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
     std::string xform_param_name_;
-    float       xform_param_scale_       = 2.0f;
-    float       xform_param_offset_      = 0.0f;
-    float       xform_param_clamp_min_   = 0.0f;
-    float       xform_param_clamp_max_   = 1.0f;
-    bool        xform_param_fft_db_      = true;
-    bool        xform_param_fft_hann_    = true;
-    bool        xform_param_fft_rm_dc_   = true;
-    float       xform_param_fft_fs_      = 0.0f;
-    bool        xform_param_fft_subplot_ = true;
+    float       xform_param_scale_     = 2.0f;
+    float       xform_param_offset_    = 0.0f;
+    float       xform_param_clamp_min_ = 0.0f;
+    float       xform_param_clamp_max_ = 1.0f;
+    bool        xform_param_fft_db_    = true;
+    bool        xform_param_fft_hann_  = true;
+    bool        xform_param_fft_rm_dc_ = true;
+    float       xform_param_fft_fs_    = 0.0f;
     void        draw_transform_params_dialog();
+    void        draw_spectrum_options_dialog();
 
     // Deferred series removal queue (flushed after on_frame callback)
     std::vector<PendingSeriesRemoval> pending_series_removals_;
@@ -1003,6 +1023,13 @@ class ImGuiIntegration
     bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
     bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
     SpectrumTimeUnit spectrum_time_unit_ = SpectrumTimeUnit::Auto;
+    SpectrumSettings spectrum_settings_;
+    SpectrumSettings spectrum_options_edit_;   // what the open dialog shows
+    bool             spectrum_options_open_ = false;
+    std::string      spectrum_options_status_;
+
+    std::function<bool(const SpectrumSettings&)> spectrum_redraw_;
+    std::function<bool()>                        spectrum_is_active_;
 
     enum class Section
     {
@@ -1300,6 +1327,15 @@ class ImGuiIntegration
         get_figure_title_ = std::move(cb);
     }
 
+    // Opens a new figure and calls `on_created` with its id once it exists
+    // (the series context menu's "Move to > New Figure").  Unset: no item.
+    using NewFigureFn = std::function<void(std::function<void(FigureId)> on_created)>;
+    void set_new_figure_callback(NewFigureFn fn) { new_figure_fn_ = std::move(fn); }
+
+   private:
+    NewFigureFn new_figure_fn_;
+
+   public:
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
     // Owned by WindowUIContext.  Without them nothing is drawn.
     void set_document_session(DocumentSession* doc) { document_ = doc; }

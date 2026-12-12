@@ -12,6 +12,7 @@
 #include <spectra/series_stats.hpp>
 
 #include "core/layout.hpp"
+#include "ui/commands/undo_manager.hpp"
 #include "io/logs/px4/px4_recent_files.hpp"
 #include "io/logs/px4/px4_session.hpp"
 #include "ui/app/commands/command_descriptor.hpp"
@@ -1540,6 +1541,41 @@ TEST(Px4AppShellTest, AutoPlotAltitudeIsNegatedNedZ)
     std::remove(path.c_str());
 }
 
+// Close All Plots wiped the layout and Ctrl+Z could not bring it back (QA S7-17).
+TEST(Px4AppShellTest, CloseAllPlotsIsUndoneAndRedone)
+{
+    const std::string    path = write_units_ulog("close_all_undo");
+    spectra::UndoManager undo;
+    Px4AppShell          shell(Px4AppConfig{});
+    spectra::Figure      fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    shell.set_undo_manager(&undo);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));   // auto plot
+
+    std::vector<std::string> titles;
+    for (const auto& g : shell.capture_session().groups)
+        titles.push_back(g.title);
+    ASSERT_GE(titles.size(), 2u);
+
+    shell.close_all_plots();
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+    ASSERT_TRUE(undo.can_undo());
+    EXPECT_EQ(undo.undo_description(), "Close All Plots");
+
+    ASSERT_TRUE(undo.undo());
+    std::vector<std::string> back;
+    for (const auto& g : shell.capture_session().groups)
+        back.push_back(g.title);
+    EXPECT_EQ(back, titles);
+    EXPECT_EQ(fig.axes().size(), titles.size());
+
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(shell.capture_session().groups.empty());
+    EXPECT_FALSE(undo.can_redo());
+    shell.set_undo_manager(nullptr);
+    std::remove(path.c_str());
+}
+
 TEST(Px4AppShellTest, AutoPlotSplitsBatteryVoltageAndCurrent)
 {
     const std::string path = write_units_ulog("units_bat");
@@ -1769,6 +1805,29 @@ TEST(Px4AppShellTest, FailedOpenQueuesOneErrorToastAndLeavesNoStatusError)
     EXPECT_TRUE(shell.last_open_error().empty());
     ASSERT_EQ(shell.toasts().size(), 1u);
     EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Error);
+}
+
+// The reason was cut off in a one-line toast title, only the name the user typed
+// was shown, and the ULog panel said nothing (QA S7-23).
+TEST(Px4AppShellTest, FailedOpenNamesTheAbsolutePathInTheToastDetailAndThePanel)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());   // creates the ULog panel
+    EXPECT_FALSE(shell.open_ulog_blocking("relative/missing_s723.ulg"));
+    ASSERT_FALSE(shell.toasts().empty());
+    const auto&       toast = shell.toasts().toasts().back();
+    const std::string abs =
+        (std::filesystem::current_path() / "relative" / "missing_s723.ulg").string();
+    EXPECT_EQ(toast.title, "Could not open missing_s723.ulg");
+    EXPECT_EQ(toast.detail, "No such file: " + abs);
+    ASSERT_NE(shell.file_panel(), nullptr);
+    EXPECT_NE(shell.file_panel()->load_error().find(abs), std::string::npos);
+
+    // A log that opens clears the panel's message.
+    const std::string path = write_units_ulog("s723_ok");
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    EXPECT_TRUE(shell.file_panel()->load_error().empty());
+    std::remove(path.c_str());
 }
 
 TEST(Px4AppShellTest, SuccessfulOpenQueuesOpenedToast)
@@ -2750,6 +2809,107 @@ TEST(Px4AppShellTest, AnOldPayloadWithoutALogIdMeansThePrimaryLog)
     shell.toasts().clear();
     EXPECT_FALSE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1)));
     EXPECT_EQ(shell.toasts().size(), 1u);
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+// QA S7-05: presets and Auto Plot drew the primary log only; each field of the
+// comparison log had to be dragged in by hand.
+TEST(Px4AppShellTest, PresetsAndAutoPlotOverlayTheComparisonLog)
+{
+    const std::string a = write_flight_ulog("cmp_preset_a", 1, true);
+    const std::string b = write_flight_ulog("cmp_preset_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+
+    auto voltage_axes = [&]() -> const spectra::Axes*
+    {
+        for (const auto& ax : fig.axes())
+            if (ax && find_series(*ax, "voltage (V)"))
+                return ax.get();
+        return nullptr;
+    };
+    auto check = [&](const char* how)
+    {
+        SCOPED_TRACE(how);
+        const spectra::Axes* ax = voltage_axes();
+        ASSERT_NE(ax, nullptr);
+        spectra::Series* sb = find_series(*ax, "B: voltage (V)");
+        ASSERT_NE(sb, nullptr);
+        EXPECT_EQ(sb->line_style(), spectra::LineStyle::Dashed);
+        EXPECT_NEAR(series_first_x(sb), 11.0, 1e-9);
+    };
+
+    ASSERT_TRUE(shell.apply_builtin_preset("Flight Overview"));
+    shell.poll();
+    check("built-in preset");
+
+    shell.close_all_plots();
+    shell.auto_plot_ulog();
+    shell.poll();
+    check("Auto Plot");
+
+    // Without a comparison log the same preset draws the primary log only.
+    shell.close_comparison_ulog();
+    ASSERT_TRUE(shell.apply_builtin_preset("Flight Overview"));
+    shell.poll();
+    ASSERT_NE(voltage_axes(), nullptr);
+    EXPECT_EQ(find_series(*voltage_axes(), "B: voltage (V)"), nullptr);
+
+    // spectra-px4 a.ulg --compare b.ulg: the first Auto Plot waits for log B.
+    Px4AppConfig cfg;
+    cfg.ulog_file    = a;
+    cfg.compare_file = b;
+    Px4AppShell started(cfg);
+    ASSERT_TRUE(started.init());
+    for (int i = 0; i < 500 && started.loading(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        started.poll();
+    }
+    ASSERT_TRUE(started.comparison_open());
+    bool overlaid = false;
+    for (const auto& g : started.capture_session().groups)
+        for (const auto& f : g.fields)
+            overlaid = overlaid || (f.log_id == 1 && f.topic == "battery_status");
+    EXPECT_TRUE(overlaid);
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
+// QA S7-06: adding a comparison-log field fitted every linked subplot to the
+// union of both logs, so a short primary flight became a sliver.
+TEST(Px4AppShellTest, AComparisonFieldKeepsTheLinkedXRangeOnThePrimaryLog)
+{
+    const std::string a = write_flight_ulog("cmp_span_a", 1, true);     // 1..4 s
+    const std::string b = write_flight_ulog("cmp_span_b", 200, true);   // 200..203 s
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    shell.poll();
+    // The comparison field in a subplot of its own, and in the primary's.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "b", -1, false, 0, 1)));
+    shell.poll();
+    ASSERT_TRUE(
+        shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1), nullptr, 0));
+    shell.poll();
+    ASSERT_GE(fig.axes().size(), 3u);
+    for (const auto& ax : fig.axes())
+    {
+        const spectra::AxisLimits xl = ax->x_limits();
+        EXPECT_LT(xl.min, 1.0);
+        EXPECT_GT(xl.min, 0.0);
+        EXPECT_GT(xl.max, 4.0);
+        EXPECT_LT(xl.max, 5.0);
+    }
     std::remove(a.c_str());
     std::remove(b.c_str());
 }

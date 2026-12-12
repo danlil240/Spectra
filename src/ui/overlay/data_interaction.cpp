@@ -623,6 +623,21 @@ void DataInteraction::clear_figure_cache(Figure* fig)
     }
 }
 
+// A redo of "Pin data tip" after its series was deleted put back a marker
+// pointing at freed memory, and the next frame's refresh_from_series() read it.
+void DataInteraction::restore_tip(size_t idx, const DataMarker& snap)
+{
+    if (last_figure_ && marker_in_figure(snap, *last_figure_))
+        markers_.insert(idx, snap);
+}
+
+void DataInteraction::take_tip(size_t idx, const DataMarker& snap)
+{
+    const DataMarker* m = markers_.marker(idx);
+    if (m && m->series == snap.series && m->point_index == snap.point_index)
+        markers_.remove(idx);
+}
+
 bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     constexpr float SELECT_SNAP_PX = 30.0f;
@@ -636,14 +651,14 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         if (added)
         {
             undo_mgr_->push(UndoAction{"Pin data tip",
-                                       [this, idx]() { markers_.remove(idx); },
-                                       [this, idx, snap]() { markers_.insert(idx, snap); }});
+                                       [this, idx, snap]() { take_tip(idx, snap); },
+                                       [this, idx, snap]() { restore_tip(idx, snap); }});
         }
         else
         {
             undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { markers_.insert(idx, snap); },
-                                       [this, idx]() { markers_.remove(idx); }});
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
     };
 
@@ -935,8 +950,8 @@ void DataInteraction::click_marker(size_t idx, int mods)
         if (undo_mgr_)
         {
             undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { markers_.insert(idx, snap); },
-                                       [this, idx]() { markers_.remove(idx); }});
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
         return;
     }
@@ -1010,6 +1025,79 @@ void DataInteraction::cancel_marker_drag()
     if (drag_marker_ >= 0)
         markers_.move_to_point(static_cast<size_t>(drag_marker_), drag_start_point_);
     drag_marker_ = -1;
+}
+
+bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
+{
+    auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
+    const Series* target = nullptr;
+    for (const auto& sp : axes.series())
+    {
+        if (sp.get() == series && usable(series))
+            target = series;
+    }
+    for (const auto& sp : axes.series())
+    {
+        if (!target && usable(sp.get()))
+            target = sp.get();
+    }
+    if (!target)
+        return false;
+
+    const size_t n    = measure::point_count(*target);
+    size_t       best = n;
+    double       dist = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < n; ++i)
+    {
+        double px = 0.0, py = 0.0;
+        if (!measure::point_at(*target, i, px, py) || !std::isfinite(px) || !std::isfinite(py))
+            continue;
+        if (std::abs(px - x) < dist)
+        {
+            dist = std::abs(px - x);
+            best = i;
+        }
+    }
+    if (best == n)
+        return false;
+
+    for (size_t i = 0; i < markers_.count(); ++i)
+    {
+        const DataMarker& m = markers_.markers()[i];
+        if (!m.is_3d && m.series == target && m.point_index == best)
+        {
+            markers_.select_only(i);
+            return true;
+        }
+    }
+    double px = 0.0, py = 0.0;
+    measure::point_at(*target, best, px, py);
+    markers_.add(px, py, target, best, &axes);
+    const size_t idx = markers_.count() - 1;
+    markers_.move_to_point(idx, best);   // derivative for the readout
+    markers_.select_only(idx);
+    if (undo_mgr_)
+    {
+        const DataMarker snap = markers_.markers()[idx];
+        undo_mgr_->push(UndoAction{"Pin data tip",
+                                   [this, idx, snap]() { take_tip(idx, snap); },
+                                   [this, idx, snap]() { restore_tip(idx, snap); }});
+    }
+    return true;
+}
+
+bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double& y) const
+{
+    for (const DataMarker& m : markers_.markers())
+    {
+        if (m.selected && !m.is_3d && m.axes == &axes)
+        {
+            x = m.data_x;
+            y = m.data_y;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool DataInteraction::step_selected_markers(int delta, bool to_extremum)

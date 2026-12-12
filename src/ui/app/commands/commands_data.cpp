@@ -13,6 +13,7 @@
 #include "ui/accessibility/sonification.hpp"
 #include "ui/data/clipboard_export.hpp"
 #include "ui/data/html_table_export.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/figures/spectrum_figure.hpp"
 #include "ui/overlay/toast_queue.hpp"
 
@@ -20,10 +21,14 @@
     #include <imgui.h>
 
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/dialogs/file_dialog.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -70,12 +75,39 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
 
     // Spectrum / spectrogram of the selected series, in a new figure.  Not where the canvas is
     // hidden (spectra-ros, spectra-px4): a new figure would not be seen there.
-    auto& ui_ctx        = ctx.ui_ctx;
-    auto  open_spectrum = [&ui_ctx](SpectrumView view)
+    auto& ui_ctx = ctx.ui_ctx;
+    // The samples of every spectrum tab, so Spectrum Options can redraw it.
+    // Figure ids are never reused; entries of closed figures are dropped.
+    auto sources     = std::make_shared<std::map<FigureId, SpectrumSource>>();
+    auto hook_redraw = [&ui_ctx, sources](ImGuiIntegration& imgui)
+    {
+        imgui.set_spectrum_redraw_handler(
+            [&ui_ctx, sources](const SpectrumSettings& settings)
+            {
+                if (!ui_ctx.fig_mgr)
+                    return false;
+                const FigureId id  = ui_ctx.fig_mgr->active_index();
+                Figure*        fig = ui_ctx.fig_mgr->get_figure(id);
+                const auto     it  = sources->find(id);
+                if (!fig || it == sources->end())
+                    return false;
+                std::string error;
+                if (!build_spectrum_figure(*fig, it->second, error, settings))
+                {
+                    ui_ctx.toasts.error("Spectrum not redrawn", error);
+                    return false;
+                }
+                return true;
+            },
+            [&ui_ctx, sources]()
+            { return ui_ctx.fig_mgr && sources->contains(ui_ctx.fig_mgr->active_index()); });
+    };
+    auto open_spectrum = [&ui_ctx, sources, hook_redraw](SpectrumView view)
     {
         auto* imgui = ui_ctx.imgui_ui.get();
         if (!imgui || !imgui->is_canvas_visible() || !ui_ctx.fig_mgr)
             return;
+        hook_redraw(*imgui);
         const auto&   sel    = imgui->selection_context();
         const Series* series = !sel.selected_series.empty() ? sel.selected_series.front().series
                                : sel.type == ui::SelectionType::Series ? sel.series
@@ -94,9 +126,23 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                 !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
             unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
         }
-        std::string error;
-        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error, unit) == INVALID_FIGURE_ID)
+        std::string    error;
+        SpectrumSource source;
+        const FigureId id = open_spectrum_figure(*ui_ctx.fig_mgr,
+                                                 *series,
+                                                 view,
+                                                 error,
+                                                 unit,
+                                                 imgui->spectrum_settings(),
+                                                 &source);
+        if (id == INVALID_FIGURE_ID)
+        {
             ui_ctx.toasts.error(std::string("No ") + what, error);
+            return;
+        }
+        std::erase_if(*sources,
+                      [&](const auto& entry) { return !ui_ctx.fig_mgr->get_figure(entry.first); });
+        (*sources)[id] = std::move(source);
     };
 
     cmds.push_back({"data.show_spectrum",
@@ -113,27 +159,66 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Heatmap),
                     [open_spectrum]() { open_spectrum(SpectrumView::Spectrogram); }});
 
+    cmds.push_back({"data.spectrum_options",
+                    "Spectrum Options...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::LineChart),
+                    [&ui_ctx, hook_redraw]()
+                    {
+                        auto* imgui = ui_ctx.imgui_ui.get();
+                        if (!imgui || !imgui->is_canvas_visible())
+                            return;
+                        hook_redraw(*imgui);
+                        imgui->open_spectrum_options();
+                    }});
+
+    // Both write a file the user names in a save dialog (default: the figure's
+    // export name, in the export folder) and report the full path.
+    auto export_stem = [&ui_ctx](const char* fallback)
+    {
+        std::string stem = ui_ctx.export_dialog.default_stem();
+        return stem.empty() ? std::string(fallback) : stem;
+    };
+
     cmds.push_back(
         {"data.export_html_table",
-         "Export Accessible HTML Table",
+         "Export Accessible HTML Table...",
          "",
          "Data",
          static_cast<uint16_t>(ui::Icon::Export),
-         [&]()
+         [&, export_stem]()
          {
              if (!active_figure)
                  return;
-             const std::string path = "spectra_data.html";
-             if (figure_to_html_table_file(*active_figure, path))
-             {
-                 SPECTRA_LOG_INFO("accessibility", "HTML table exported to '{}'", path);
-                 toasts.success("Exported HTML table", path);
-             }
-             else
-             {
-                 SPECTRA_LOG_WARN("accessibility", "Failed to write HTML table to '{}'", path);
-                 toasts.error("Could not export HTML table", path);
-             }
+             ask_save_path_async(
+                 "Export Accessible HTML Table",
+                 export_stem("spectra_data") + ".html",
+                 {"*.html"},
+                 "HTML Table",
+                 ui_ctx.export_start_dir(),
+                 [&](const std::string& chosen)
+                 {
+                     if (!active_figure)
+                         return;
+                     std::string path = chosen;
+                     if (std::filesystem::path(path).extension().empty())
+                         path += ".html";
+                     const std::string name = std::filesystem::path(path).filename().string();
+                     if (figure_to_html_table_file(*active_figure, path))
+                     {
+                         SPECTRA_LOG_INFO("accessibility", "HTML table exported to '{}'", path);
+                         ui_ctx.remember_export_dir(path);
+                         toasts.success("Exported " + name, ui::ToastQueue::folder_detail(path));
+                     }
+                     else
+                     {
+                         SPECTRA_LOG_WARN("accessibility",
+                                          "Failed to write HTML table to '{}'",
+                                          path);
+                         toasts.error("Could not export HTML table", "Cannot write " + path);
+                     }
+                 });
          }});
 
     cmds.push_back({"accessibility.copy_summary",
@@ -164,11 +249,11 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
 
     cmds.push_back(
         {"accessibility.sonify_series",
-         "Sonify Active Series (Export WAV)",
+         "Sonify Active Series (Export WAV)...",
          "",
          "Accessibility",
          0,
-         [&]()
+         [&, export_stem]()
          {
              if (!active_figure)
                  return;
@@ -202,19 +287,48 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  toasts.warning("Nothing to sonify", "No visible 2D series on the active figure");
                  return;
              }
-             const std::string path = "spectra_sonify.wav";
-             if (sonify_axes_to_wav(*target_ax, path))
+             // The axes is looked up again once the path is chosen: the
+             // figure can change (or close) while the dialog is open.
+             Figure*      fig     = active_figure;
+             const size_t ax_slot = [&]()
              {
-                 SPECTRA_LOG_INFO("accessibility", "Sonification WAV exported to '{}'", path);
-                 toasts.success("Exported sonification WAV", path);
-             }
-             else
-             {
-                 SPECTRA_LOG_WARN("accessibility",
-                                  "Failed to sonify axes or write WAV to '{}'",
-                                  path);
-                 toasts.error("Could not export sonification WAV", path);
-             }
+                 const auto& axes = fig->axes_mut();
+                 for (size_t i = 0; i < axes.size(); ++i)
+                     if (axes[i].get() == target_ax)
+                         return i;
+                 return size_t{0};
+             }();
+             ask_save_path_async(
+                 "Export Sonification",
+                 export_stem("spectra_sonify") + ".wav",
+                 {"*.wav"},
+                 "WAV Audio",
+                 ui_ctx.export_start_dir(),
+                 [&, fig, ax_slot](const std::string& chosen)
+                 {
+                     if (!active_figure || active_figure != fig || ax_slot >= fig->axes_mut().size()
+                         || !fig->axes_mut()[ax_slot])
+                         return;
+                     std::string path = chosen;
+                     if (std::filesystem::path(path).extension().empty())
+                         path += ".wav";
+                     const std::string name = std::filesystem::path(path).filename().string();
+                     if (sonify_axes_to_wav(*fig->axes_mut()[ax_slot], path))
+                     {
+                         SPECTRA_LOG_INFO("accessibility",
+                                          "Sonification WAV exported to '{}'",
+                                          path);
+                         ui_ctx.remember_export_dir(path);
+                         toasts.success("Exported " + name, ui::ToastQueue::folder_detail(path));
+                     }
+                     else
+                     {
+                         SPECTRA_LOG_WARN("accessibility",
+                                          "Failed to sonify axes or write WAV to '{}'",
+                                          path);
+                         toasts.error("Could not export sonification WAV", "Cannot write " + path);
+                     }
+                 });
          }});
 #else
     (void)ctx;

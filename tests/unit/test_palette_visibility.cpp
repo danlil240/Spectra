@@ -302,6 +302,59 @@ TEST_F(PaletteVisibilityTest, ResolveAdjustsAutoSeriesButNotExplicitColours)
     EXPECT_EQ(letter.color().b, shade.b);
 }
 
+TEST_F(PaletteVisibilityTest, SeriesPastThePaletteGetTheirOwnShade)
+{
+    // 60 CSV channels on one axes: ch00, ch10, ch20 ... shared one colour
+    // (S2-40).  The first four passes through the palette (series 1-40 of a
+    // 10-colour palette) each have their own shade, and each stays visible.
+    const std::vector<float> x = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> y = {1.0f, 2.0f, 3.0f};
+    for (const char* theme : kThemes)
+    {
+        for (const char* palette : {"default", "colorblind", "tol_bright"})
+        {
+            SCOPED_TRACE(std::string(theme) + " / " + palette);
+            tm_.set_theme(theme);
+            tm_.set_data_palette(palette);
+            const UiColor        c = tm_.colors().bg_canvas;
+            const spectra::Color canvas(c.r, c.g, c.b);
+            const bool           light = luminance(c) > 0.4;
+
+            spectra::Figure               fig;
+            auto&                         ax = fig.subplot(1, 1, 1);
+            std::vector<spectra::Series*> series;
+            for (int i = 0; i < 40; ++i)
+                series.push_back(&ax.line(x, y));
+            spectra::ui::resolve_auto_series_colors(fig, tm_.current_data_palette(), light, canvas);
+
+            const size_t n = tm_.current_data_palette().colors.size();
+            ASSERT_GT(n, 0u);
+            std::vector<UiColor> got;
+            for (const auto* s : series)
+            {
+                const auto col = s->color();
+                got.emplace_back(col.r, col.g, col.b, col.a);
+                if (!ink_slot(got.back(), c))
+                {
+                    EXPECT_GE(contrast(got.back(), c), 3.0 - 1e-3);
+                }
+            }
+            for (size_t i = 0; i < got.size(); ++i)
+            {
+                if (ink_slot(got[i], c))
+                    continue;
+                for (size_t j = i + n; j < std::min(got.size(), 4 * n); j += n)
+                {
+                    const Lab a = oklab(got[i]);
+                    const Lab b = oklab(got[j]);
+                    EXPECT_GE(std::hypot(a.L - b.L, a.a - b.a, a.b - b.b), 0.04)
+                        << "series " << i << " and " << j;
+                }
+            }
+        }
+    }
+}
+
 TEST_F(PaletteVisibilityTest, UsesEffectiveSurfaceNotThemeCanvas)
 {
     // Dark theme, but the figure paints a light background: yellow must darken.

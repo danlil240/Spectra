@@ -123,8 +123,8 @@ bool FigureManager::close_figure(FigureId index, bool keep_window)
 
     // Remove from ordered list and registry
     ordered_ids_.erase(ordered_ids_.begin() + static_cast<std::ptrdiff_t>(pos));
+    discard_figure(index);
     states_.erase(index);
-    registry_.unregister_figure(index);
 
     // Adjust active index
     if (ordered_ids_.empty())
@@ -179,8 +179,8 @@ bool FigureManager::close_all_except(FigureId index)
         {
             on_figure_closed_(id);
         }
+        discard_figure(id);
         states_.erase(id);
-        registry_.unregister_figure(id);
     }
 
     ordered_ids_  = {index};
@@ -223,8 +223,8 @@ bool FigureManager::close_to_right(FigureId index)
         {
             on_figure_closed_(id);
         }
+        discard_figure(id);
         states_.erase(id);
-        registry_.unregister_figure(id);
     }
 
     ordered_ids_.resize(pos + 1);
@@ -243,6 +243,47 @@ bool FigureManager::close_to_right(FigureId index)
     }
 
     return true;
+}
+
+void FigureManager::discard_figure(FigureId id)
+{
+    Figure* fig      = registry_.get(id);
+    bool    has_data = false;
+    if (fig)
+    {
+        for (const auto& ax : fig->axes())
+            has_data = has_data || (ax && !ax->series().empty());
+        for (const auto& ax : fig->all_axes())
+            has_data = has_data || (ax && !ax->series().empty());
+    }
+    if (!has_data)
+    {
+        registry_.unregister_figure(id);
+        return;
+    }
+    ClosedFigure closed;
+    closed.title  = get_title(id);
+    closed.figure = registry_.release(id);
+    closed_.push_back(std::move(closed));
+    if (closed_.size() > MAX_REOPENABLE)
+        closed_.erase(closed_.begin());
+}
+
+FigureId FigureManager::reopen_closed()
+{
+    if (closed_.empty())
+        return INVALID_FIGURE_ID;
+    ClosedFigure closed = std::move(closed_.back());
+    closed_.pop_back();
+    const FigureId id = registry_.register_figure(std::move(closed.figure));
+    ordered_ids_.push_back(id);
+    FigureState state(id, registry_.get(id));
+    state.set_custom_title(closed.title);
+    states_[id] = std::move(state);
+    if (tab_bar_)
+        tab_bar_->add_tab(get_title(id));
+    switch_to(id);
+    return id;
 }
 
 FigureState FigureManager::remove_figure(FigureId id)

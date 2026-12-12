@@ -28,6 +28,11 @@ class CsvPickerModel
 
     int  x_col() const { return x_col_; }   // CSV_ROW_INDEX for the row number
     void set_x_col(int column);             // also deselects it as y
+    // False when the x column is not in increasing order: the picker then
+    // offers to sort the rows by x (sort_by_x()).
+    bool x_in_order() const;
+    bool sort_by_x() const { return sort_by_x_; }
+    void set_sort_by_x(bool on) { sort_by_x_ = on; }
     int  z_col() const { return z_col_; }   // -1: 2D
     void set_z_col(int column);
 
@@ -79,6 +84,10 @@ class CsvPickerModel
     // suggested_layout() scans the selected columns: cached per selection.
     mutable bool ranges_differ_       = false;
     mutable bool ranges_differ_valid_ = false;
+    bool         sort_by_x_           = false;
+    // x_in_order() scans the x column: cached per column.
+    mutable int  x_order_col_ = -2;
+    mutable bool x_in_order_  = true;
 };
 
 }   // namespace spectra

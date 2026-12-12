@@ -245,8 +245,8 @@
               <div>
                 <strong>Source ROS2 and build <code>spectra-ros</code></strong>
                 <div class="cmd-block">
-                  <span class="comment"># One-time setup (Humble example)</span><br>
-                  source /opt/ros/humble/setup.bash<br>
+                  <span class="comment"># One-time setup: your ROS 2 distro, e.g. jazzy or lyrical</span><br>
+                  source /opt/ros/&lt;distro&gt;/setup.bash<br>
                   cmake -S . -B build -G Ninja \<br>
                   &nbsp;&nbsp;<span class="flag">-DSPECTRA_USE_ROS2=ON</span> \<br>
                   &nbsp;&nbsp;<span class="flag">-DSPECTRA_ROS2_BAG=ON</span> \<br>

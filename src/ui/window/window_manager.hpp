@@ -131,6 +131,14 @@ class WindowManager
 
     // Returns the window context for a given window ID, or nullptr.
     WindowContext* find_window(uint32_t window_id) const;
+    // The window whose UI context is @p ui, or nullptr.
+    WindowContext* find_window_for(const WindowUIContext* ui) const;
+
+    // Ctrl+W / tab close on the last figure of @p ui's window: when another
+    // figure window stays open, the window closes with it (request_close(),
+    // which asks about unsaved changes) and this returns true.  The only
+    // figure window returns false and stays open on its start page.
+    bool close_window_with_last_figure(const WindowUIContext* ui);
 
     // Invalidate cached figure/axes pointers across all window UI contexts.
     void clear_figure_caches(Figure* fig);

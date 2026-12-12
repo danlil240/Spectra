@@ -221,6 +221,17 @@ class ExpressionEngine
     // Each user of the engine describes its own variables.
     static const char* syntax_help();
 
+    // Every function the engine knows, by group, for a function reference:
+    // `insert` is a call with example arguments (x, y, s0_y ...) that compiles
+    // with CompileOptions::plain_names, `note` says what it does.
+    struct FunctionRef
+    {
+        const char* group;
+        const char* insert;
+        const char* note;
+    };
+    static std::span<const FunctionRef> function_reference();
+
    private:
     // ------------------------------------------------------------------
     // AST node types (forward declarations)

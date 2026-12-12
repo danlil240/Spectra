@@ -187,10 +187,13 @@ void ImGuiIntegration::draw_toasts()
         float    h;
     };
     std::vector<Card> cards;
-    const float       text_w = width - pad * 2.0f - accent_w - icon_sz - ui::tokens::SPACE_2;
+    const float       text_w   = width - pad * 2.0f - accent_w - icon_sz - ui::tokens::SPACE_2;
+    const float       close_sz = 18.0f;
+    // The title wraps (a long one was cut off mid-sentence) left of the close button.
+    const float title_w = std::max(40.0f, text_w - close_sz - 4.0f);
     for (const auto& t : toasts_->toasts())
     {
-        float h = pad * 2.0f + ImGui::GetTextLineHeight();
+        float h = pad * 2.0f + ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y;
         if (!t.detail.empty())
             h += ImGui::CalcTextSize(t.detail.c_str(), nullptr, false, text_w).y + 2.0f;
         if (!t.action_label.empty())
@@ -212,8 +215,29 @@ void ImGuiIntegration::draw_toasts()
             anchor_bottom = std::min(bottom, cr.y + cr.h - margin);
         }
     }
-    const float win_x = std::max(margin, anchor_right - width);
-    const float win_y = std::max(margin, anchor_bottom - total_h);
+    float win_x = std::max(margin, anchor_right - width);
+    float win_y = std::max(margin, anchor_bottom - total_h);
+    // The CSV column picker is not modal: keep the stack (e.g. "Restore
+    // unsaved changes?" at launch) off its Plot / Cancel buttons.
+    if (csv_dialog_open_)
+    {
+        const ImGuiWindow* dlg = ImGui::FindWindowByName("###csv_dialog");
+        if (dlg && dlg->WasActive)
+        {
+            const auto o = ui::toast_stack_clear_of(win_x,
+                                                    win_y,
+                                                    width,
+                                                    total_h,
+                                                    dlg->Pos.x,
+                                                    dlg->Pos.y,
+                                                    dlg->Pos.x + dlg->Size.x,
+                                                    dlg->Pos.y + dlg->Size.y,
+                                                    io.DisplaySize.x,
+                                                    margin);
+            win_x        = o.x;
+            win_y        = o.y;
+        }
+    }
 
     ImGui::SetNextWindowPos(ImVec2(win_x, win_y));
     ImGui::SetNextWindowSize(ImVec2(width, total_h));
@@ -287,14 +311,14 @@ void ImGuiIntegration::draw_toasts()
                             ui::to_imu32(kc, alpha),
                             ui::icon_str(toast_icon(t.kind)));
             }
-            const float text_x    = tx + icon_sz + ui::tokens::SPACE_2;
-            const float close_sz  = 18.0f;
-            const float title_max = std::max(40.0f, (p1.x - pad - close_sz - 4.0f) - text_x);
-            dl->PushClipRect(ImVec2(text_x, ty - 1.0f),
-                             ImVec2(text_x + title_max, ty + ImGui::GetTextLineHeight() + 2.0f),
-                             true);
-            dl->AddText(ImVec2(text_x, ty), ui::to_imu32(c.text_primary, alpha), t.title.c_str());
-            dl->PopClipRect();
+            const float text_x = tx + icon_sz + ui::tokens::SPACE_2;
+            dl->AddText(nullptr,
+                        0.0f,
+                        ImVec2(text_x, ty),
+                        ui::to_imu32(c.text_primary, alpha),
+                        t.title.c_str(),
+                        nullptr,
+                        title_w);
 
             // Dedicated close 'x' button (never collides with title text)
             bool child_clicked = false;
@@ -308,7 +332,7 @@ void ImGuiIntegration::draw_toasts()
             }
             ImGui::PopStyleColor(2);
 
-            ty += ImGui::GetTextLineHeight() + 2.0f;
+            ty += ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y + 2.0f;
             if (!t.detail.empty())
             {
                 dl->AddText(nullptr,

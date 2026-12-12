@@ -9,7 +9,7 @@ reference bags generated, and a display (X11 or Xvfb for headless CI).
 ## 0. Setup (5 min)
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/<distro>/setup.bash   # the ROS 2 distro Spectra is built with, e.g. jazzy or lyrical
 cmake --build build -j$(nproc)
 python3 scripts/generate_ros_reference_bags.py   # if tests/data/ros_bags/nav2_debug/ is missing
 ```

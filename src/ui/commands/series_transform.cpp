@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -78,9 +80,34 @@ bool figure_owns(const Figure& fig, const Axes* ax)
                        [ax](const std::unique_ptr<Axes>& a) { return a.get() == ax; });
 }
 
-// Copies keep the source colour and differ by line (or marker) style.
-void make_distinguishable(SeriesSnapshot& snap)
+// Series a transform can apply to: data lines and scatters, not reference
+// lines (hline / vline, PX4 flight-mode and event markers) or empty series.
+bool is_transform_target(const Series* s)
 {
+    return is_xy_series(s) && !s->is_reference_line() && !series_x(*s).empty();
+}
+
+// The first palette slot no series of `ax` uses: a copy gets its own colour.
+int unused_color_slot(const Axes& ax)
+{
+    std::vector<int> used;
+    for (const auto& sp : ax.series())
+    {
+        if (sp && sp->auto_color_index() >= 0)
+            used.push_back(sp->auto_color_index());
+    }
+    int slot = 0;
+    while (std::find(used.begin(), used.end(), slot) != used.end())
+        ++slot;
+    return slot;
+}
+
+// Copies get the next free palette colour and a dashed line (or another
+// marker), so source and copy differ in the plot and in the legend.
+void make_distinguishable(SeriesSnapshot& snap, const Axes& ax)
+{
+    snap.auto_color_index = unused_color_slot(ax);
+
     if (snap.type == SeriesSnapshot::Type::Line && snap.style.line_style != LineStyle::None)
     {
         snap.style.line_style =
@@ -276,7 +303,7 @@ SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel
             Axes* ax = e.axes ? e.axes : dynamic_cast<Axes*>(e.axes_base);
             if (!ax || !e.series || !figure_owns(*figure, ax) || !index_of(*ax, e.series))
                 continue;
-            if (is_xy_series(e.series))
+            if (is_transform_target(e.series))
                 out.targets.push_back({ax, e.series});
         }
         if (!out.targets.empty())
@@ -309,10 +336,15 @@ SeriesTransformTargets resolve_transform_targets(const ui::SelectionContext& sel
     out.plot = plot;
     for (const auto& sp : plot->series())
     {
-        if (sp && sp->visible() && is_xy_series(sp.get()))
+        if (sp && sp->visible() && is_transform_target(sp.get()))
             out.targets.push_back({plot, sp.get()});
     }
     return out;
+}
+
+bool SeriesTransformTargets::needs_selection() const
+{
+    return !from_selection && targets.size() > 1;
 }
 
 std::string describe_transform_targets(const SeriesTransformTargets& targets)
@@ -325,7 +357,9 @@ std::string describe_transform_targets(const SeriesTransformTargets& targets)
         targets.plot && !targets.plot->title().empty() ? " (" + targets.plot->title() + ")" : "";
     if (targets.targets.empty())
         return "Applies to: no line or scatter series in current plot" + title;
-    return "Applies to: all series in current plot" + title;
+    if (targets.needs_selection())
+        return "Applies to: nothing selected - click a series first" + title;
+    return "Applies to: the only series in current plot" + title;
 }
 
 // ─── Specs and names ────────────────────────────────────────────────────────
@@ -364,6 +398,32 @@ std::string transformed_series_name(const std::string& name,
     return base + " \xC2\xB7 " + suffix;   // U+00B7 middle dot
 }
 
+namespace
+{
+std::mutex& origin_transforms_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+std::map<std::string, SeriesTransformSpec::FnAt>& origin_transforms()
+{
+    static std::map<std::string, SeriesTransformSpec::FnAt> map;
+    return map;
+}
+}   // namespace
+
+void set_origin_transform(const std::string& name, SeriesTransformSpec::FnAt fn)
+{
+    std::lock_guard lock(origin_transforms_mutex());
+    origin_transforms()[name] = std::move(fn);
+}
+
+void clear_origin_transform(const std::string& name)
+{
+    std::lock_guard lock(origin_transforms_mutex());
+    origin_transforms().erase(name);
+}
+
 bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& out)
 {
     DataTransform xform;
@@ -380,6 +440,11 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     out.changes_units = t == TransformType::Derivative || t == TransformType::FFT
                         || t == TransformType::Log10 || t == TransformType::Ln;
     out.x_absolute = t == TransformType::FFT;
+    {
+        std::lock_guard lock(origin_transforms_mutex());
+        const auto      it = origin_transforms().find(name);
+        out.fn_at          = it != origin_transforms().end() ? it->second : nullptr;
+    }
     return true;
 }
 
@@ -449,7 +514,10 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         Pending p;
         p.target = t;
         p.index  = *idx;
-        spec.fn(xs, y_in, p.x, p.y);
+        if (spec.fn_at)
+            spec.fn_at(t.series->x_offset(), xs, y_in, p.x, p.y);
+        else
+            spec.fn(xs, y_in, p.x, p.y);
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);
@@ -495,7 +563,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             c.snap.label   = name;
             c.snap.visible = true;
             c.x_off        = x_off;
-            make_distinguishable(c.snap);
+            make_distinguishable(c.snap, *c.axes);
             c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
             if (c.current)
                 result.created.push_back(c.current);

@@ -62,7 +62,80 @@ std::string shared_y_label(const CsvData& data, const std::vector<int>& columns)
     return unit;
 }
 
+// "name (logA)": a column name with the stem of the file it comes from.
+std::string label_with_file(const std::string& name, std::string_view file_name)
+{
+    std::string_view stem = file_name;
+    const size_t     dot  = stem.find_last_of('.');
+    if (dot != std::string_view::npos && dot > 0)
+        stem = stem.substr(0, dot);
+    return name + " (" + std::string(stem) + ")";
+}
+
+// Two files with a column of the same name on one axes: both series are
+// named by their file ("alt (logA)", "alt (logB)"), else the legend shows
+// "alt" twice.  A series of another file is renamed only while it still
+// carries its column name.
+void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& file_name)
+{
+    const std::string name    = line.label();
+    bool              clashes = false;
+    for (const auto& s : ax.series())
+    {
+        if (!s || s.get() == &line)
+            continue;
+        const auto binding = parse_data_binding(s->data_binding());
+        const bool csv     = binding && binding->scheme == BindingScheme::Csv;
+        if (csv && binding->source == file_name)
+            continue;   // the same column of the same file again
+        // A third file's "alt" clashes with "alt (logA)" too.
+        const bool named_by_file =
+            csv && binding->field == name && s->label() == label_with_file(name, binding->source);
+        if (s->label() != name && !named_by_file)
+            continue;
+        clashes = true;
+        if (csv && binding->field == name)
+            s->label(label_with_file(name, binding->source));
+    }
+    if (clashes)
+        line.label(label_with_file(name, file_name));
+}
+
 }   // namespace
+
+// A column against itself is not useful: it is plotted against the row number,
+// as is any column when x is the row number or a text column.
+static bool plots_against_row(const CsvData& data, int x_col, size_t y_col)
+{
+    return !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
+           || !data.plottable(static_cast<size_t>(x_col));
+}
+
+std::string csv_column_binding(const CsvData&     data,
+                               const std::string& file_name,
+                               int                x_col,
+                               size_t             y_col)
+{
+    if (!data.plottable(y_col))
+        return {};
+    const bool use_index = plots_against_row(data, x_col, y_col);
+    return csv_binding_uri(file_name,
+                           use_index ? std::string() : data.header(static_cast<size_t>(x_col)),
+                           data.header(y_col));
+}
+
+bool view_differs_from_fit(const Axes& ax)
+{
+    AxisLimits fx;
+    AxisLimits fy;
+    ax.fitted_limits(fx, fy);
+    auto same = [](const AxisLimits& a, const AxisLimits& b)
+    {
+        const double tol = 1e-9 * std::max({std::abs(b.max - b.min), std::abs(b.min), 1e-300});
+        return std::abs(a.min - b.min) <= tol && std::abs(a.max - b.max) <= tol;
+    };
+    return !same(ax.x_limits(), fx) || !same(ax.y_limits(), fy);
+}
 
 std::string csv_header_unit(std::string_view header)
 {
@@ -105,6 +178,53 @@ bool csv_column_range(const CsvData& data, size_t column, double& lo, double& hi
     lo = static_cast<double>(flo) + data.offset(column);
     hi = static_cast<double>(fhi) + data.offset(column);
     return true;
+}
+
+bool csv_column_increasing(const CsvData& data, size_t column)
+{
+    if (column >= data.columns.size())
+        return true;
+    bool  have = false;
+    float prev = 0.0f;
+    for (float v : data.columns[column])
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (have && v < prev)
+            return false;
+        prev = v;
+        have = true;
+    }
+    return true;
+}
+
+CsvData csv_sorted_by(const CsvData& data, size_t column)
+{
+    CsvData out = data;
+    if (column >= data.columns.size())
+        return out;
+    const std::vector<float>& key = data.columns[column];
+    std::vector<size_t>       order(key.size());
+    for (size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
+    std::stable_sort(order.begin(),
+                     order.end(),
+                     [&](size_t a, size_t b)
+                     {
+                         const bool fa = std::isfinite(key[a]);
+                         const bool fb = std::isfinite(key[b]);
+                         if (fa != fb)
+                             return fa;   // empty cells last
+                         return fa && key[a] < key[b];
+                     });
+    for (size_t c = 0; c < out.columns.size(); ++c)
+    {
+        const std::vector<float>& src = data.columns[c];
+        std::vector<float>&       dst = out.columns[c];
+        for (size_t i = 0; i < order.size() && i < dst.size(); ++i)
+            dst[i] = order[i] < src.size() ? src[order[i]] : std::nanf("");
+    }
+    return out;
 }
 
 bool csv_ranges_differ(const CsvData& data, const std::vector<int>& columns)
@@ -164,29 +284,32 @@ LineSeries* plot_csv_column(Axes&              ax,
     if (!data.plottable(y_col))
         return fail(data.header(y_col) + " is a text column and cannot be plotted");
 
-    const std::vector<float>& y = data.columns[y_col];
-    // A column against itself is not useful: plot it against the row number.
-    const bool use_index = !valid_column(data, x_col) || static_cast<size_t>(x_col) == y_col
-                           || !data.plottable(static_cast<size_t>(x_col));
-    const size_t       x_idx = use_index ? 0 : static_cast<size_t>(x_col);
-    std::vector<float> index;
+    const std::vector<float>& y         = data.columns[y_col];
+    const bool                use_index = plots_against_row(data, x_col, y_col);
+    const size_t              x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
+    std::vector<float>        index;
     if (use_index)
         index = row_index(y.size());
     const std::vector<float>& x = use_index ? index : data.columns[x_idx];
     const size_t              n = std::min(x.size(), y.size());
 
-    const bool  first_series = ax.series().empty();
+    const bool first_series = ax.series().empty();
+    // A view the user zoomed or panned stays: only an axes still showing its
+    // fitted (auto) view is fitted again to take in the new column.
+    const bool  keep_view = !first_series && view_differs_from_fit(ax);
     LineSeries& line =
         ax.line(std::span<const float>(x.data(), n), std::span<const float>(y.data(), n));
     line.label(data.header(y_col));
     // Absolute value = offset + stored float, for every row of the column.
     line.y_offset(data.offset(y_col));
+    // Saved by File > Save Layout: the file by name, so a teammate's copy
+    // elsewhere still matches.  The Data sidebar finds the column's series by
+    // it too, also for columns plotted against the row number.
+    line.set_data_binding(csv_column_binding(data, file_name, x_col, y_col));
+    name_by_file_on_clash(ax, line, file_name);
     if (!use_index)
     {
         line.x_offset(data.offset(x_idx));
-        // Saved by File > Save Layout: the file by name, so a teammate's copy
-        // elsewhere still matches.
-        line.set_data_binding(csv_binding_uri(file_name, data.header(x_idx), data.header(y_col)));
         if (first_series)
         {
             if (ax.xlabel().empty())
@@ -198,7 +321,8 @@ LineSeries* plot_csv_column(Axes&              ax,
     {
         ax.xlabel("row");
     }
-    ax.auto_fit();
+    if (!keep_view)
+        ax.auto_fit();
     return &line;
 }
 
@@ -219,7 +343,11 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
 {
     if (!request.data)
         return 0;
-    const CsvData&    data = *request.data;
+    // Rows sorted by x, when asked for: a copy, the picker's data stays as read.
+    CsvData sorted;
+    if (request.sort_by_x && valid_column(*request.data, request.x_col))
+        sorted = csv_sorted_by(*request.data, static_cast<size_t>(request.x_col));
+    const CsvData&    data = !sorted.columns.empty() ? sorted : *request.data;
     const std::string file = [&]
     {
         const size_t slash = request.path.find_last_of("/\\");

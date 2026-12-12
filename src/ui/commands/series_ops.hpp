@@ -121,6 +121,15 @@ size_t transfer_series(const Host&                   host,
                        bool                          copy,
                        const std::string&            description);
 
+// Move (`copy` false) or copy one 2D series into a new subplot added below
+// the one it is on (subplot_ops add_subplot), as one undo step.  Undo puts
+// the series back and leaves the new subplot empty.  Returns the new axes;
+// nullptr for a stale ref, a 3D series or a figure with 3D axes.
+Axes* transfer_to_new_subplot(const Host&        host,
+                              const SeriesRef&   series,
+                              bool               copy,
+                              const std::string& description);
+
 // Where a series can be moved or copied to: every axes of every open figure
 // that plots the same dimension (2D into 2D, 3D into 3D), except its owner.
 struct TransferTarget

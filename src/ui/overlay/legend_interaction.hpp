@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <algorithm>
     #include <cstddef>
     #include <cstdint>
     #include <spectra/color.hpp>
@@ -102,6 +103,23 @@ class LegendInteraction
     // restore).
     LegendSolo&       solo() { return solo_; }
     const LegendSolo& solo() const { return solo_; }
+
+    // ─── Selection ──────────────────────────────────────────────────────
+
+    // Series selected on the canvas; their rows are drawn highlighted (a
+    // tinted row and an accent bar at its left edge).  Set before draw().
+    void set_selected_series(std::vector<const Series*> selected)
+    {
+        selected_series_ = std::move(selected);
+    }
+    bool is_selected(const Series* s) const
+    {
+        return std::find(selected_series_.begin(), selected_series_.end(), s)
+               != selected_series_.end();
+    }
+    // Fill of a selected row and its left accent bar, from the theme.
+    static Color selected_row_fill(const ui::ThemeColors& tc);
+    static Color selected_row_bar(const ui::ThemeColors& tc);
 
     // ─── Right-click on a row ───────────────────────────────────────────
 
@@ -264,6 +282,7 @@ class LegendInteraction
     LegendSolo     solo_;
     ContextRequest context_request_;
     bool           elide_middle_ = false;
+    std::vector<const Series*> selected_series_;
 
     // Drag state
     bool   dragging_        = false;

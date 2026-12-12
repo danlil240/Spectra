@@ -884,6 +884,16 @@ void LegendInteraction::toggle_series(Series& s)
     ui::change_visibility_refit(drawing_axes_, [&]() { s.visible(state.user_visible); });
 }
 
+Color LegendInteraction::selected_row_fill(const ui::ThemeColors& tc)
+{
+    return Color{tc.accent_muted.r, tc.accent_muted.g, tc.accent_muted.b, 0.45f};
+}
+
+Color LegendInteraction::selected_row_bar(const ui::ThemeColors& tc)
+{
+    return Color{tc.accent.r, tc.accent.g, tc.accent.b, 1.0f};
+}
+
 bool LegendInteraction::draw_entry_row(Series&         s,
                                        const ImVec2&   pos,
                                        float           width,
@@ -910,6 +920,19 @@ bool LegendInteraction::draw_entry_row(Series&         s,
         state.opacity        = state.target_opacity;
     }
     const float vis_alpha = state.opacity;
+
+    // Selected on the canvas: tinted row with an accent bar, under the swatch
+    // and label so both stay readable.
+    if (is_selected(&s))
+    {
+        dl->AddRectFilled(ImVec2(row_x - 4.0f, row_y),
+                          ImVec2(row_x + width + 4.0f, row_y + row_h),
+                          to_u32(selected_row_fill(tc)),
+                          3.0f);
+        dl->AddRectFilled(ImVec2(row_x - 4.0f, row_y + 2.0f),
+                          ImVec2(row_x - 2.0f, row_y + row_h - 2.0f),
+                          to_u32(selected_row_bar(tc)));
+    }
 
     // Color swatch
     const Color sc = theme_mgr_->cvd_view_color(

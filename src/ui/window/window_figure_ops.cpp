@@ -388,10 +388,17 @@ int WindowManager::compute_cross_window_drop_zone(uint32_t target_wid, float loc
             }
         }
     };
-    try_edge(rel_x, edge_w, 1);         // Left
-    try_edge(b.w - rel_x, edge_w, 2);   // Right
-    try_edge(rel_y, edge_h, 3);         // Top
-    try_edge(b.h - rel_y, edge_h, 4);   // Bottom
+    // Over the pane's tab strip the tab joins that tab group (Center), as in
+    // any tabbed editor; only the plot area below it has split edges.
+    const bool over_tabs =
+        target_pane->figure_count() > 0 && rel_y >= 0.0f && rel_y < SplitPane::PANE_TAB_HEIGHT;
+    if (!over_tabs)
+    {
+        try_edge(rel_x, edge_w, 1);         // Left
+        try_edge(b.w - rel_x, edge_w, 2);   // Right
+        try_edge(rel_y, edge_h, 3);         // Top
+        try_edge(b.h - rel_y, edge_h, 4);   // Bottom
+    }
 
     // Compute highlight rect
     float hx = b.x;

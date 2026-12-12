@@ -693,6 +693,15 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
 
 // ─── Mouse move ─────────────────────────────────────────────────────────────
 
+void InputHandler::refresh_cursor_readout()
+{
+    if (cursor_readout_.valid && !cursor_readout_.over_3d && active_axes_)
+        screen_to_data(cursor_readout_.screen_x,
+                       cursor_readout_.screen_y,
+                       cursor_readout_.data_x,
+                       cursor_readout_.data_y);
+}
+
 void InputHandler::clear_cursor_readout()
 {
     cursor_readout_.valid     = false;

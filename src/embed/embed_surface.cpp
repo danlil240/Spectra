@@ -473,6 +473,7 @@ struct EmbedSurface::Impl
             // Update data interaction (cursor readout, crosshair, tooltips)
             if (data_interaction)
             {
+                input.refresh_cursor_readout();
                 auto readout = input.cursor_readout();
                 imgui_ui->set_cursor_data(readout.data_x, readout.data_y, readout.valid);
                 data_interaction->update(readout, *active_fig);

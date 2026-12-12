@@ -130,6 +130,11 @@ class InputHandler
     // Clear cursor readout when the pointer leaves the window.
     void clear_cursor_readout();
 
+    // Map the last pointer position to data again with the current limits:
+    // call once a frame, so the readout follows live data or an animated view
+    // under a still pointer (it was only updated on a mouse move).
+    void refresh_cursor_readout();
+
     // Scroll event: zoom around the cursor.  @p mods (GLFW bits) pick the
     // axes: Shift zooms X only, Ctrl or Alt Y only.  Over an axis gutter only
     // that axis zooms.  A horizontal step (x_offset) pans X.

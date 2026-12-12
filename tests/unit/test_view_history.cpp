@@ -676,6 +676,20 @@ TEST_F(ViewInputFixture, UndoOfAnInspectorRangeEditIsDrawn)
     EXPECT_DOUBLE_EQ(avm.visual_xlim().max, 10.0);
 }
 
+// QA S3-27: live data scrolls the limits under a still pointer; the status
+// bar readout follows the limits, not only mouse moves.
+TEST_F(ViewInputFixture, CursorReadoutFollowsTheLimitsUnderAStillPointer)
+{
+    handler_.on_mouse_move(px(0.5), py(0.5));
+    ASSERT_TRUE(handler_.cursor_readout().valid);
+    EXPECT_NEAR(handler_.cursor_readout().data_x, 5.0, 1e-6);
+    axes().xlim(10.0, 20.0);   // the view follows newer samples
+    axes().ylim(-10.0, 0.0);
+    handler_.refresh_cursor_readout();
+    EXPECT_NEAR(handler_.cursor_readout().data_x, 15.0, 1e-6);
+    EXPECT_NEAR(handler_.cursor_readout().data_y, -5.0, 1e-6);
+}
+
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));

@@ -156,7 +156,7 @@ constexpr Synonym k_synonyms[] = {
     {"logarithmic", "log"},
     {"dark mode", "theme"},
     {"light mode", "theme"},
-    {"fft", "spectrum"},
+    {"fft", "show spectrum"},   // the plot, not Spectrum Options
     {"frequency", "spectrum"},
     {"screenshot", "export"},
     {"save image", "export"},

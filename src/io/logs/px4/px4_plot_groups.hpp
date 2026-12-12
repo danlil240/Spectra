@@ -58,7 +58,7 @@ struct FieldAlternative
     bool auto_instance{false};
     // Scale of this source when it differs from the field's (a field PX4 renamed
     // and changed units: roll_body in rad became the derived roll_deg).
-    std::optional<float> scale;
+    std::optional<float> scale{};
 };
 
 struct AutoPlotField

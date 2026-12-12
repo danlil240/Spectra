@@ -55,7 +55,7 @@ struct ExpressionSeriesData
     std::span<const float> x;
     std::span<const float> y;
     double                 x_offset = 0.0;   // time of sample k = x_offset + x[k]
-    std::string            label;            // the series' name (may be empty)
+    std::string            label{};          // the series' name (may be empty)
 };
 
 // The name a formula uses for a series labelled `label`: every run of

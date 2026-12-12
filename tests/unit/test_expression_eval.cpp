@@ -480,3 +480,34 @@ TEST(ExprEval, ConstantsInfAndNan)
     EXPECT_TRUE(std::isnan(eval("nan")));
     EXPECT_TRUE(std::isnan(eval("log(0)")));
 }
+
+// S5-03: the formula dialog's function list is the engine's own table.  It
+// names every function the engine knows, and each entry compiles.
+TEST(ExprEval, FunctionReferenceListsEveryFunction)
+{
+    const auto refs = ExpressionEngine::function_reference();
+    ASSERT_FALSE(refs.empty());
+    auto listed = [&](const std::string& fn)
+    {
+        for (const auto& r : refs)
+        {
+            if (std::string(r.insert).rfind(fn + "(", 0) == 0)
+                return true;
+        }
+        return false;
+    };
+    static const char* const ALL[] = {
+        "sqrt",  "cbrt",  "abs",  "sign",  "sin",   "cos",   "tan",   "asin",  "acos",  "atan",
+        "atan2", "sinh",  "cosh", "tanh",  "log",   "ln",    "log2",  "log10", "exp",   "floor",
+        "ceil",  "round", "deg",  "rad",   "pow",   "mod",   "fmod",  "min",   "max",   "clamp",
+        "norm",  "roll",  "pitch", "yaw",  "deriv", "integ", "lowpass"};
+    for (const char* fn : ALL)
+        EXPECT_TRUE(listed(fn)) << fn << " is missing from the function reference";
+
+    for (const auto& r : refs)
+    {
+        ExpressionEngine engine;
+        EXPECT_TRUE(compile_plain(engine, r.insert).ok) << r.insert;
+        EXPECT_NE(std::string(r.group), "");
+    }
+}

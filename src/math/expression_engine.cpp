@@ -1099,6 +1099,50 @@ const char* ExpressionEngine::syntax_help()
            "Grouping:   ( expr )";
 }
 
+std::span<const ExpressionEngine::FunctionRef> ExpressionEngine::function_reference()
+{
+    static constexpr FunctionRef kRefs[] = {
+        {"Signal", "deriv(y)", "derivative per second, from the sample times"},
+        {"Signal", "integ(y)", "running integral over time (trapezoid), starts at 0"},
+        {"Signal", "lowpass(y, 5)", "first-order low-pass, cutoff in Hz"},
+        {"Trigonometric", "sin(x)", "sine (radians); also cos, tan"},
+        {"Trigonometric", "cos(x)", ""},
+        {"Trigonometric", "tan(x)", ""},
+        {"Trigonometric", "asin(y)", "inverse sine; also acos, atan"},
+        {"Trigonometric", "acos(y)", ""},
+        {"Trigonometric", "atan(y)", ""},
+        {"Trigonometric", "atan2(y, x)", "angle of (x, y)"},
+        {"Hyperbolic", "sinh(x)", ""},
+        {"Hyperbolic", "cosh(x)", ""},
+        {"Hyperbolic", "tanh(x)", ""},
+        {"Exponential", "exp(x)", ""},
+        {"Exponential", "log(y)", "natural log; ln is the same"},
+        {"Exponential", "ln(y)", ""},
+        {"Exponential", "log2(y)", ""},
+        {"Exponential", "log10(y)", ""},
+        {"Power", "sqrt(y)", ""},
+        {"Power", "cbrt(y)", ""},
+        {"Power", "pow(y, 2)", "also y^2"},
+        {"Rounding", "abs(y)", ""},
+        {"Rounding", "sign(y)", ""},
+        {"Rounding", "floor(y)", ""},
+        {"Rounding", "ceil(y)", ""},
+        {"Rounding", "round(y)", ""},
+        {"Rounding", "mod(y, 360)", "remainder (fmod is the same; also y % 360)"},
+        {"Rounding", "fmod(y, 360)", ""},
+        {"Comparison", "min(y, 0)", ""},
+        {"Comparison", "max(y, 0)", ""},
+        {"Comparison", "clamp(y, 0, 1)", "limit to [lo, hi]"},
+        {"Vector", "norm(s0_y, s1_y, s2_y)", "length sqrt(a^2 + b^2 + ...) of 1 to 16 values"},
+        {"Attitude", "roll(s0_y, s1_y, s2_y, s3_y)", "Euler angle of quaternion (x, y, z, w), rad"},
+        {"Attitude", "pitch(s0_y, s1_y, s2_y, s3_y)", ""},
+        {"Attitude", "yaw(s0_y, s1_y, s2_y, s3_y)", ""},
+        {"Conversion", "deg(y)", "radians to degrees"},
+        {"Conversion", "rad(y)", "degrees to radians"},
+    };
+    return kRefs;
+}
+
 // ---------------------------------------------------------------------------
 // Recursive-descent parser
 // ---------------------------------------------------------------------------

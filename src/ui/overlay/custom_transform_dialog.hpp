@@ -77,6 +77,8 @@ class CustomTransformDialog
     void draw_formula_input();
     void draw_variable_reference();
     void draw_function_reference();
+    // Adds a snippet at the end of the formula ("a + snippet" after an operand).
+    void insert_snippet(const char* snip);
     void draw_preview();
     void draw_action_buttons(float avail);
     void validate_formula();

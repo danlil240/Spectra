@@ -419,30 +419,7 @@ void CustomTransformDialog::draw_formula_input()
                 ImGui::NewLine();
         }
         if (ImGui::SmallButton(snip))
-        {
-            const size_t cur_len = std::strlen(formula_buf_);
-            const size_t cap     = sizeof(formula_buf_) - 1;
-            if (cur_len == 0)
-            {
-                std::strncpy(formula_buf_, snip, cap);
-                formula_buf_[cap] = '\0';
-            }
-            else
-            {
-                // Append snippet rather than wiping existing formula
-                const char last = formula_buf_[cur_len - 1];
-                const bool needs_op =
-                    !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/'
-                      || last == '^' || last == '(' || last == ',' || last == '?' || last == ':');
-                std::string combined(formula_buf_);
-                if (needs_op)
-                    combined += " + ";
-                combined += snip;
-                std::strncpy(formula_buf_, combined.c_str(), cap);
-                formula_buf_[cap] = '\0';
-            }
-            formula_changed_ = true;
-        }
+            insert_snippet(snip);
     }
 
     ImGui::PopStyleColor();
@@ -568,6 +545,32 @@ void CustomTransformDialog::draw_formula_input()
     }
 }
 
+void CustomTransformDialog::insert_snippet(const char* snip)
+{
+    const size_t cur_len = std::strlen(formula_buf_);
+    const size_t cap     = sizeof(formula_buf_) - 1;
+    if (cur_len == 0)
+    {
+        std::strncpy(formula_buf_, snip, cap);
+        formula_buf_[cap] = '\0';
+    }
+    else
+    {
+        // Append snippet rather than wiping existing formula
+        const char last = formula_buf_[cur_len - 1];
+        const bool needs_op =
+            !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/'
+              || last == '^' || last == '(' || last == ',' || last == '?' || last == ':');
+        std::string combined(formula_buf_);
+        if (needs_op)
+            combined += " + ";
+        combined += snip;
+        std::strncpy(formula_buf_, combined.c_str(), cap);
+        formula_buf_[cap] = '\0';
+    }
+    formula_changed_ = true;
+}
+
 void CustomTransformDialog::draw_variable_reference()
 {
     const auto& colors = ui::theme();
@@ -622,32 +625,51 @@ void CustomTransformDialog::draw_function_reference()
 
     ImGui::Indent(tokens::SPACE_2);
 
-    struct FuncGroup
+    // From the engine's own table, so every function it knows is listed;
+    // a click inserts the call into the formula.
+    const char* group = nullptr;
+    int         chip  = 0;
+    float       right = 0.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+    ImGui::PushStyleColor(
+        ImGuiCol_Button,
+        ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
+    for (const auto& f : ExpressionEngine::function_reference())
     {
-        const char* name;
-        const char* funcs;
-    };
-
-    const FuncGroup groups[] = {
-        {"Trigonometric", "sin, cos, tan, asin, acos, atan, atan2(y,x)"},
-        {"Hyperbolic", "sinh, cosh, tanh"},
-        {"Exponential", "exp, log (ln), log2, log10"},
-        {"Power", "sqrt, cbrt, pow(x,n), y^n"},
-        {"Rounding", "abs, floor, ceil, round, sign"},
-        {"Comparison", "min(a,b), max(a,b), clamp(v,lo,hi)"},
-        {"Conversion", "deg (rad\xe2\x86\x92\xc2\xb0), rad (\xc2\xb0\xe2\x86\x92rad)"},
-        {"Arithmetic", "+ - * / % (modulo) ^ (power)"},
-        {"Conditional", "condition ? if_true : if_false"},
-    };
-
-    for (const auto& g : groups)
-    {
-        ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
-                           "%s:",
-                           g.name);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", g.funcs);
+        if (!group || std::strcmp(group, f.group) != 0)
+        {
+            group = f.group;
+            ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                               "%s:",
+                               group);
+            right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            chip  = 0;
+        }
+        if (chip++ > 0)
+        {
+            const float w = ImGui::CalcTextSize(f.insert).x + 2.0f * 6.0f;
+            ImGui::SameLine();
+            if (ImGui::GetCursorScreenPos().x + w > right)
+                ImGui::NewLine();
+        }
+        ImGui::PushID(f.insert);
+        if (ImGui::SmallButton(f.insert))
+            insert_snippet(f.insert);
+        if (f.note[0] != '\0' && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", f.note);
+        ImGui::PopID();
     }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                       "Operators:");
+    ImGui::SameLine();
+    ImGui::TextWrapped("+ - * / %% (remainder) ^ (power)  < <= > >= == !=  cond ? a : b");
+    ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
+                       "Constants:");
+    ImGui::SameLine();
+    ImGui::TextWrapped("pi  e  inf  nan");
 
     ImGui::Unindent(tokens::SPACE_2);
 }

@@ -1048,6 +1048,15 @@ void Inspector::draw_series_browser(Figure& fig)
                     ImGui::SetCursorScreenPos(pos);
                     bool clicked = ImGui::InvisibleButton(id, ImVec2(btn_w, btn_h));
                     bool hovered = ImGui::IsItemHovered();
+                    if (removal_guard_)
+                    {
+                        const ImVec2 m = ImGui::GetIO().MousePos;
+                        if (std::fabs(m.x - removal_guard_x_) > 2.0f
+                            || std::fabs(m.y - removal_guard_y_) > 2.0f)
+                            removal_guard_ = false;
+                        else
+                            clicked = false;
+                    }
                     if (hovered)
                         dl->AddRectFilled(pos,
                                           ImVec2(pos.x + btn_w, pos.y + btn_h),
@@ -1065,6 +1074,53 @@ void Inspector::draw_series_browser(Figure& fig)
                 ImVec4 muted(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 0.65f);
                 ImVec4 red = to_imvec4(c.error, 0.75f);
 
+                // Remove this row's series as one undo step; undo puts it back
+                // at its place in the list.  Returns the undo count after the
+                // push (0 without an undo manager).
+                auto remove_row = [&](const char* description) -> size_t
+                {
+                    Series*      deleted = s.get();
+                    auto         snap    = SeriesClipboard::snapshot(*deleted);
+                    const size_t at      = static_cast<size_t>(s_idx);
+                    if (defer_removal_)
+                        defer_removal_(ax_base, deleted);
+                    else
+                        ax_base->remove_series(at);
+                    // A click right after a removal lands on the row that moved
+                    // up: ignore it until the pointer moves (QA S4-32).
+                    removal_guard_   = true;
+                    removal_guard_x_ = ImGui::GetIO().MousePos.x;
+                    removal_guard_y_ = ImGui::GetIO().MousePos.y;
+                    if (!undo_mgr_)
+                        return 0;
+                    auto cur = std::make_shared<Series*>(nullptr);
+                    undo_mgr_->push(UndoAction{
+                        description,
+                        [ax_base, snap, cur, at]()
+                        {
+                            *cur = SeriesClipboard::paste_to(*ax_base, snap);
+                            const size_t last = ax_base->series().size() - 1;
+                            if (*cur && at < last)
+                                ax_base->move_series(last, at);
+                        },
+                        [ax_base, cur]()
+                        {
+                            if (!*cur)
+                                return;
+                            const auto& sv = ax_base->series();
+                            for (size_t k = 0; k < sv.size(); ++k)
+                            {
+                                if (sv[k].get() == *cur)
+                                {
+                                    ax_base->remove_series(k);
+                                    *cur = nullptr;
+                                    break;
+                                }
+                            }
+                        }});
+                    return undo_mgr_->undo_count();
+                };
+
                 // Copy
                 const std::string copy_id = std::format("##cp{}_{}", ax_idx, s_idx);
                 if (icon_btn(copy_id.c_str(), icon_str(Icon::Copy), ImVec2(x_btns, btn_y), muted))
@@ -1080,35 +1136,8 @@ void Inspector::draw_series_browser(Figure& fig)
                              muted))
                 {
                     Series* deleted = s.get();
-                    auto    snap    = SeriesClipboard::snapshot(*deleted);
                     clipboard_->cut(*deleted);
-                    if (defer_removal_)
-                        defer_removal_(ax_base, deleted);
-                    else
-                        ax_base->remove_series(static_cast<size_t>(s_idx));
-                    if (undo_mgr_)
-                    {
-                        auto cur = std::make_shared<Series*>(nullptr);
-                        undo_mgr_->push(
-                            UndoAction{"Cut series",
-                                       [ax_base, snap, cur]()
-                                       { *cur = SeriesClipboard::paste_to(*ax_base, snap); },
-                                       [ax_base, cur]()
-                                       {
-                                           if (!*cur)
-                                               return;
-                                           const auto& sv = ax_base->series();
-                                           for (size_t k = 0; k < sv.size(); ++k)
-                                           {
-                                               if (sv[k].get() == *cur)
-                                               {
-                                                   ax_base->remove_series(k);
-                                                   *cur = nullptr;
-                                                   break;
-                                               }
-                                           }
-                                       }});
-                    }
+                    remove_row("Cut series");
                     ctx_.clear();
                     ImGui::PopID();
                     break;
@@ -1123,34 +1152,26 @@ void Inspector::draw_series_browser(Figure& fig)
                              ImVec2(x_btns + (btn_w + btn_gap) * 2, btn_y),
                              red))
                 {
-                    Series* deleted = s.get();
-                    auto    snap    = SeriesClipboard::snapshot(*deleted);
-                    if (defer_removal_)
-                        defer_removal_(ax_base, deleted);
-                    else
-                        ax_base->remove_series(static_cast<size_t>(s_idx));
-                    if (undo_mgr_)
+                    Series*           deleted = s.get();
+                    const std::string name    = deleted->label().empty()
+                                                    ? std::string("series")
+                                                    : "\"" + deleted->label() + "\"";
+                    const size_t      n       = remove_row("Delete series");
+                    if (toasts_)
                     {
-                        auto cur = std::make_shared<Series*>(nullptr);
-                        undo_mgr_->push(
-                            UndoAction{"Delete series",
-                                       [ax_base, snap, cur]()
-                                       { *cur = SeriesClipboard::paste_to(*ax_base, snap); },
-                                       [ax_base, cur]()
-                                       {
-                                           if (!*cur)
-                                               return;
-                                           const auto& sv = ax_base->series();
-                                           for (size_t k = 0; k < sv.size(); ++k)
-                                           {
-                                               if (sv[k].get() == *cur)
-                                               {
-                                                   ax_base->remove_series(k);
-                                                   *cur = nullptr;
-                                                   break;
-                                               }
-                                           }
-                                       }});
+                        // Undo from the toast too, while the deletion is
+                        // still the last step.
+                        const auto id = toasts_->info("Deleted " + name, "Ctrl+Z undoes it");
+                        if (undo_mgr_ && n > 0)
+                            toasts_->set_action(id,
+                                                "Undo",
+                                                [undo = undo_mgr_, n]()
+                                                {
+                                                    if (undo->undo_count() == n
+                                                        && undo->undo_description()
+                                                               == "Delete series")
+                                                        undo->undo();
+                                                });
                     }
                     if (ctx_.series == deleted)
                         ctx_.clear();

@@ -155,6 +155,11 @@ class Inspector
     // Series whose properties were shown last; still shown after a deselect.
     std::uint64_t last_series_id_ = 0;
     ToastQueue*   toasts_         = nullptr;
+    // Set by a series-list Cut / Delete: the row below moved under the
+    // pointer, so its buttons ignore clicks until the pointer moves.
+    bool  removal_guard_   = false;
+    float removal_guard_x_ = 0.0f;
+    float removal_guard_y_ = 0.0f;
     // Open an edit when the target's state changed while its widgets were drawn.
     void track_series_edit(Series& s, const SeriesStyleState& before);
     void track_axes_edit(Axes& ax, const AxesPropsState& before);

@@ -16,8 +16,17 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <algorithm>
+    #include <array>
+    #include <cmath>
+    #include <utility>
+    #include <vector>
+
+    #include "ui/commands/series_clipboard.hpp"
+    #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/overlay/inspector.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -481,6 +490,112 @@ TEST_F(InspectorImGui, SeriesLabelIsTheFirstAppearanceRow)
     ASSERT_NE(label, std::string::npos) << out;
     ASSERT_NE(color, std::string::npos) << out;
     EXPECT_LT(label, color) << out;
+}
+
+// QA S4-32: the series list's trash icon deletes with a toast that offers
+// Undo, a second click without moving the pointer does not delete the row
+// that moved up under it, and undo puts the series back in its place.
+TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x).label("alpha");
+    ax.line(x, x).label("beta");
+    ax.line(x, x).label("gamma");
+
+    SeriesClipboard clipboard;
+    UndoManager     undo;
+    ToastQueue      toasts;
+    SelectionContext ctx;
+    ctx.select_series_browser(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    insp.set_series_clipboard(&clipboard);
+    insp.set_undo_manager(&undo);
+    insp.set_toast_queue(&toasts);
+
+    ImGuiIO& io    = ImGui::GetIO();
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 2000));
+        ImGui::Begin("inspector_test");
+        insp.draw(fig);
+        ImGui::End();
+        ImGui::Render();
+    };
+    // Centres of the red trash glyphs, top to bottom (pointer away from them).
+    auto trash_centres = [&]()
+    {
+        io.AddMousePosEvent(-100.0f, -100.0f);
+        frame();
+        const ImVec4 red  = ImVec4(theme().error.r, theme().error.g, theme().error.b, 0.75f);
+        const ImU32  want = ImGui::ColorConvertFloat4ToU32(red);
+        std::vector<std::pair<float, float>> centres;   // (y, x)
+        std::vector<std::array<float, 4>>    boxes;
+        ImGuiWindow* win = ImGui::FindWindowByName("inspector_test");
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+        {
+            if (v.col != want)
+                continue;
+            bool merged = false;
+            for (auto& b : boxes)
+            {
+                if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
+                {
+                    b    = {std::min(b[0], v.pos.x),
+                            std::min(b[1], v.pos.y),
+                            std::max(b[2], v.pos.x),
+                            std::max(b[3], v.pos.y)};
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged)
+                boxes.push_back({v.pos.x, v.pos.y, v.pos.x, v.pos.y});
+        }
+        for (const auto& b : boxes)
+            centres.emplace_back((b[1] + b[3]) * 0.5f, (b[0] + b[2]) * 0.5f);
+        std::sort(centres.begin(), centres.end());
+        return centres;
+    };
+    auto click = [&](float px, float py)
+    {
+        io.AddMousePosEvent(px, py);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+    };
+
+    for (int i = 0; i < 30; ++i)
+        frame();   // sections animate open
+    auto rows = trash_centres();
+    ASSERT_EQ(rows.size(), 3u);
+
+    // Delete beta.
+    click(rows[1].second, rows[1].first);
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_EQ(ax.series()[0]->label(), "alpha");
+    EXPECT_EQ(ax.series()[1]->label(), "gamma");
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_NE(toasts.toasts().front().title.find("beta"), std::string::npos);
+    EXPECT_EQ(toasts.toasts().front().action_label, "Undo");
+
+    // gamma's trash is now under the pointer: a second click there does nothing.
+    click(rows[1].second, rows[1].first);
+    EXPECT_EQ(ax.series().size(), 2u);
+
+    // The toast's Undo puts beta back between alpha and gamma.
+    ASSERT_TRUE(toasts.toasts().front().action);
+    toasts.toasts().front().action();
+    ASSERT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[0]->label(), "alpha");
+    EXPECT_EQ(ax.series()[1]->label(), "beta");
+    EXPECT_EQ(ax.series()[2]->label(), "gamma");
 }
 
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)

@@ -133,6 +133,10 @@ class CsvProvider final : public DataProvider
     std::string field_binding(uint64_t source_key, uint64_t field_key) const override;
     bool        supports_close() const override { return true; }
     bool        close_source(uint64_t source_key) override;
+    // Bring back a file close_source() closed, with its id and x column
+    // (undo of Close).  False when it was not closed, or when the same path
+    // has been opened again since.
+    bool reopen_source(uint64_t source_key);
 
     std::string open_label() const override { return open_dialog_ ? "Open CSV..." : ""; }
     void        open() override;
@@ -164,6 +168,7 @@ class CsvProvider final : public DataProvider
 
    private:
     std::vector<File>     files_;
+    std::vector<File>     closed_;   // kept for reopen_source()
     uint64_t              next_id_ = 1;
     std::function<void()> open_dialog_;
 };

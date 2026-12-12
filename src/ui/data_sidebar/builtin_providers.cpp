@@ -393,12 +393,34 @@ std::string CsvProvider::field_binding(uint64_t source_key, uint64_t field_key) 
 
 bool CsvProvider::close_source(uint64_t source_key)
 {
-    const auto before = files_.size();
-    files_.erase(std::remove_if(files_.begin(),
-                                files_.end(),
-                                [&](const File& f) { return f.id == source_key; }),
-                 files_.end());
-    return files_.size() != before;
+    const auto it = std::find_if(files_.begin(),
+                                 files_.end(),
+                                 [&](const File& f) { return f.id == source_key; });
+    if (it == files_.end())
+        return false;
+    // Only the most recent closes can be undone: keep a few.
+    static constexpr size_t KEEP_CLOSED = 8;
+    if (closed_.size() >= KEEP_CLOSED)
+        closed_.erase(closed_.begin());
+    closed_.push_back(std::move(*it));
+    files_.erase(it);
+    return true;
+}
+
+bool CsvProvider::reopen_source(uint64_t source_key)
+{
+    const auto it = std::find_if(closed_.begin(),
+                                 closed_.end(),
+                                 [&](const File& f) { return f.id == source_key; });
+    if (it == closed_.end())
+        return false;
+    const bool open_again = std::any_of(files_.begin(),
+                                        files_.end(),
+                                        [&](const File& f) { return f.path == it->path; });
+    if (!open_again)
+        files_.push_back(std::move(*it));
+    closed_.erase(it);
+    return !open_again;
 }
 
 void CsvProvider::open()

@@ -10,6 +10,7 @@
 #include <spectra/color.hpp>
 #include <spectra/series.hpp>
 
+#include "ui/commands/undo_manager.hpp"
 #include "ui/data_sidebar/builtin_providers.hpp"
 #include "ui/layout/layout_manager.hpp"
 
@@ -24,6 +25,52 @@
 
 namespace spectra::ui::data_sidebar
 {
+
+bool DataSidebar::close_source_row(size_t row)
+{
+    const auto& rows = model_.rows();
+    if (row >= rows.size() || rows[row].kind != RowKind::Source)
+        return false;
+    const DataRow r    = rows[row];
+    DataProvider* prov = model_.provider(r.provider);
+    if (!prov || !prov->supports_close())
+        return false;
+    const DataSource& src  = model_.sources(r.provider)[r.source];
+    const uint64_t    key  = src.key;
+    const std::string name = src.name;
+    if (!prov->close_source(key))
+        return false;
+    model_.refresh();
+    // A CSV file can be brought back (Ctrl+Z); the series plotted from it
+    // were never touched.
+    if (undo_ && csv_ && prov == csv_)
+    {
+        CsvProvider* csv = csv_;
+        UndoAction   action;
+        action.description = "Close " + name;
+        action.undo_fn     = [this, csv, key, name]()
+        {
+            if (csv->reopen_source(key))
+                model_.set_status("Reopened " + name, false);
+            model_.refresh();
+        };
+        action.redo_fn = [this, csv, key, name]()
+        {
+            if (csv->close_source(key))
+                model_.set_status("Closed " + name, false);
+            model_.refresh();
+        };
+        undo_->push(std::move(action));
+        // One short line (the sidebar does not wrap it); the plotted series
+        // stay, which the plot shows.
+        model_.set_status("Closed " + name + " (Ctrl+Z reopens it)", false);
+    }
+    else
+    {
+        model_.set_status("Closed " + name, false);
+    }
+    return true;
+}
 
 #ifndef SPECTRA_USE_IMGUI
 
@@ -646,8 +693,7 @@ void DataSidebar::run_pending_actions()
             last_refresh_time_ = -1.0;
             break;
         case Pending::CloseSource:
-            prov->close_source(src_key);
-            model_.refresh();
+            close_source_row(pending_row_);
             break;
         case Pending::OpenProvider:
             prov->open();

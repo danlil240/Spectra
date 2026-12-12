@@ -407,6 +407,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     return {nullptr, nullptr};
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
+            ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
             // Plotting a field (double-click, Enter, drop) is one undo step.
             auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_observer(

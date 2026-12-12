@@ -24,7 +24,8 @@ echo "=== Building Spectra AppImage v${VERSION} ==="
 
 # 1. Install into AppDir
 rm -rf "$APPDIR"
-cmake --install "$BUILD_DIR" --prefix "$APPDIR/usr"
+# Spectra only: the PX4 and ROS add-ons ship as their own packages.
+cmake --install "$BUILD_DIR" --prefix "$APPDIR/usr" --component Unspecified
 
 # 2. Copy desktop file and icon to expected locations
 mkdir -p "$APPDIR/usr/share/applications"

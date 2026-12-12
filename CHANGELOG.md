@@ -13,12 +13,13 @@ summarise the main changes rather than listing every commit.
 
 ### Added
 
-- Windows installer (`spectra-X.Y.Z-win64.exe`) next to the .zip: Start menu entries for Spectra and Spectra PX4, and `.ulg` flight logs open in Spectra PX4 on double-click. CI builds it, installs it silently and checks the entries and the file association.
-- Linux packages add a *Spectra PX4* entry to the app menu, offered for `.ulg` files.
+- Windows installer (`spectra-X.Y.Z-win64.exe`) next to the .zip, with a Start menu entry for Spectra.
+- Spectra PX4 is an add-on with its own packages: `spectra-px4-X.Y.Z-win64.exe` (Start menu entry, `.ulg` flight logs open in it on double-click) and .zip on Windows, a `spectra-px4` .deb and .rpm (an app menu entry offered for `.ulg` files, and `sudo apt install spectra-px4` from the APT repo), and a macOS archive. CI builds both Windows installers, installs each silently and checks its programs, Start menu entry and file association.
+- A `spectra-ros` package can be built from a ROS 2 build with `cpack -D SPECTRA_CPACK_FLAVOR=ros`; it depends on the `spectra` package of the same version.
 
 ### Changed
 
-- The PX4 docs page starts with installing from the downloads (Windows installer, APT, macOS archive) instead of building from source; `spectra-px4` has shipped in every package already.
+- Spectra's own packages (installer, .zip, .deb, .rpm, .tar.gz, AppImage) no longer contain `spectra-px4` or `spectra-ros`; install the add-on package for those. The README presents PX4 and ROS 2 as add-ons, and the PX4 docs page starts with installing the add-on from the downloads instead of building from source.
 - The Python package ships one wheel per platform that works with every supported Python version (`py3-none`), instead of one wheel per Python version. The wheel has no Python extension module, so its contents are unchanged; releases build it once per platform and test it on Python 3.9 to 3.13.
 
 ## [0.5.1] - 2026-12-12

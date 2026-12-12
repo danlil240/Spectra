@@ -1308,25 +1308,31 @@ if(SPECTRA_RUNTIME_MODE STREQUAL "multiproc" AND NOT SPECTRA_PYTHON_WHEEL)
     endif()
 endif()
 
+# ROS 2 and PX4 are add-ons: their files go into the "ros" and "px4" install
+# components, which become separate packages (spectra-ros, spectra-px4; see
+# cmake/CPackFlavors.cmake.in). A plain `cmake --install` still installs them.
+
 # ROS2 adapter deployment (only when built with SPECTRA_USE_ROS2=ON)
 if(TARGET spectra_ros2_adapter)
     install(TARGETS spectra_ros2_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ros
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros
     )
 endif()
 if(TARGET spectra-ros)
-    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS spectra-ros RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ros)
     if(EXISTS ${PROJECT_SOURCE_DIR}/sessions/presets)
         install(DIRECTORY sessions/presets/
             DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/sessions/presets
+            COMPONENT ros
             FILES_MATCHING PATTERN "*.spectra-ros-session"
         )
     endif()
     if(EXISTS ${PROJECT_SOURCE_DIR}/examples/ros2_launch)
         install(DIRECTORY examples/ros2_launch/
             DESTINATION ${CMAKE_INSTALL_DATADIR}/spectra/ros/launch
+            COMPONENT ros
             FILES_MATCHING PATTERN "*.launch.py"
         )
     endif()
@@ -1335,13 +1341,26 @@ endif()
 # PX4 adapter deployment (only when built with SPECTRA_USE_PX4=ON)
 if(TARGET spectra_px4_adapter)
     install(TARGETS spectra_px4_adapter
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT px4
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4
     )
 endif()
 if(TARGET spectra-px4)
-    install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS spectra-px4 RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT px4)
+    # Its own menu entry and icon name, so the add-on does not share files
+    # with the spectra package.
+    if(UNIX AND NOT APPLE)
+        install(FILES icons/spectra-px4.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+            COMPONENT px4
+        )
+        install(FILES icons/spectra_icon.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps
+            RENAME spectra-px4.png
+            COMPONENT px4
+        )
+    endif()
 endif()
 
 endif() # SPECTRA_INSTALL
@@ -1406,13 +1425,6 @@ endif()
 install(FILES icons/spectra.desktop
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
 )
-# spectra-px4 gets its own menu entry, so a PX4 user finds it without a terminal,
-# and is offered for .ulg files (the main app opens them too).
-if(TARGET spectra-px4)
-    install(FILES icons/spectra-px4.desktop
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
-    )
-endif()
 install(FILES packaging/linux/spectra-mime.xml
     DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages
     RENAME spectra.xml
@@ -1603,35 +1615,17 @@ set(CPACK_RPM_PACKAGE_GROUP "Applications/Science")
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 
-# Windows installer (cpack -G NSIS): Start menu entries for Spectra and
-# Spectra PX4, and .ulg flight logs open in spectra-px4 on double-click. The
-# strings below pass through CPackConfig.cmake before NSIS reads them, so a
-# backslash is written \\\\ and a double quote \\\".
-if(WIN32)
-    set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra")
-    set(CPACK_NSIS_PACKAGE_NAME "Spectra ${PROJECT_VERSION}")
-    set(CPACK_NSIS_DISPLAY_NAME "Spectra ${PROJECT_VERSION}")
-    set(CPACK_NSIS_URL_INFO_ABOUT "https://github.com/danlil240/Spectra")
-    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
-    set(CPACK_PACKAGE_EXECUTABLES "spectra;Spectra")
-    if(TARGET spectra-px4)
-        list(APPEND CPACK_PACKAGE_EXECUTABLES "spectra-px4;Spectra PX4")
-        set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
-            WriteRegStr HKCR '.ulg' '' 'Spectra.ULog'
-            WriteRegStr HKCR 'Spectra.ULog' '' 'PX4 ULog flight log'
-            WriteRegStr HKCR 'Spectra.ULog\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\spectra-px4.exe,0'
-            WriteRegStr HKCR 'Spectra.ULog\\\\shell\\\\open\\\\command' '' '\\\"$INSTDIR\\\\bin\\\\spectra-px4.exe\\\" \\\"%1\\\"'
-            System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-        ")
-        set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
-            ReadRegStr $0 HKCR '.ulg' ''
-            StrCmp $0 'Spectra.ULog' 0 +2
-            DeleteRegKey HKCR '.ulg'
-            DeleteRegKey HKCR 'Spectra.ULog'
-            System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-        ")
-    endif()
-endif()
+# Windows installer basics; cmake/CPackFlavors.cmake.in sets the names, Start
+# menu entries and file associations of each package (Spectra or an add-on).
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra")
+set(CPACK_NSIS_URL_INFO_ABOUT "https://github.com/danlil240/Spectra")
+set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+
+# `cpack` builds the Spectra package; `cpack -D SPECTRA_CPACK_FLAVOR=px4` (or
+# ros) builds that add-on from the same build tree.
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPackFlavors.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/CPackFlavors.cmake @ONLY)
+set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_BINARY_DIR}/CPackFlavors.cmake)
 
 # Only a top-level build owns packaging; a parent project keeps its own CPack.
 if(SPECTRA_IS_TOP_LEVEL)

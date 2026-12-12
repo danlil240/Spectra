@@ -166,6 +166,11 @@ jobs:
           # RPM must build: a broken RPM fails the release instead of silently
           # disappearing from the assets (CI builds it on ubuntu-22.04 too).
           cpack -G RPM
+          # The PX4 viewer is an add-on with its own packages (spectra-px4).
+          cpack -G "TGZ;DEB;RPM" -D SPECTRA_CPACK_FLAVOR=px4
+          if dpkg-deb -c spectra_*.deb | grep -E "spectra-(px4|ros)"; then
+            echo "::error::spectra .deb contains add-on files"; exit 1
+          fi
 
       - name: Inspect DEB metadata
         run: |
@@ -188,6 +193,7 @@ jobs:
           RUN spectra-backend --version
           RUN ! ldd "$(command -v spectra)" | grep -q "not found"
           RUN ! ldd "$(command -v spectra-backend)" | grep -q "not found"
+          RUN ! ldd "$(command -v spectra-px4)" | grep -q "not found"
           DOCKEOF
           docker build -f /tmp/Dockerfile.deb-test -t spectra-deb-smoke build/
 
@@ -204,8 +210,9 @@ jobs:
           VERSION=$(cat version.txt | tr -d '[:space:]')
           mkdir -p artifacts
           for f in build/*.deb; do
+            PKG=$(dpkg-deb -f "$f" Package)
             ARCH=$(dpkg-deb -f "$f" Architecture)
-            cp "$f" "artifacts/spectra_${VERSION}_${ARCH}_${{ matrix.label }}.deb"
+            cp "$f" "artifacts/${PKG}_${VERSION}_${ARCH}_${{ matrix.label }}.deb"
           done
           for f in build/*.tar.gz; do
             b="$(basename "$f" .tar.gz)"
@@ -269,6 +276,7 @@ jobs:
         run: |
           cd build
           cpack -G TGZ
+          cpack -G TGZ -D SPECTRA_CPACK_FLAVOR=px4
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -331,9 +339,8 @@ jobs:
           }
           cd build
           cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }}
-          $exe = (Get-ChildItem -Filter "spectra-*-win64.exe" | Select-Object -First 1).FullName
-          if (-not $exe) { throw "cpack produced no installer" }
-          & "$env:GITHUB_WORKSPACE\.github\scripts\test_windows_installer.ps1" -Installer $exe
+          cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }} -D SPECTRA_CPACK_FLAVOR=px4
+          & "$env:GITHUB_WORKSPACE\.github\scripts\find_and_test_installers.ps1"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -710,11 +717,21 @@ jobs:
 
             **Arch Linux (AUR):** `PKGBUILD` with the source sha256 is attached.
 
-            **Windows (experimental):** run `spectra-${{ steps.version.outputs.version }}-win64.exe`.
-            It adds Spectra and Spectra PX4 to the Start menu and opens `.ulg` flight
-            logs in Spectra PX4. `spectra-${{ steps.version.outputs.version }}-win64.zip` has
-            the same files without an installer. Both hold the in-process app, the
-            PX4 app and the C++ library; the Python backend does not run on Windows.
+            **Windows (experimental):** run `spectra-${{ steps.version.outputs.version }}-win64.exe`,
+            which adds Spectra to the Start menu. `spectra-${{ steps.version.outputs.version }}-win64.zip`
+            has the same files without an installer: the in-process app and the C++
+            library. The Python backend does not run on Windows.
+
+            ### Add-ons
+
+            **Spectra PX4**, a flight-log viewer for PX4 ULog files, ships as its own package:
+            `spectra-px4-${{ steps.version.outputs.version }}-win64.exe` on Windows (Start menu entry,
+            opens `.ulg` files), `sudo apt install spectra-px4` from the APT repo or the
+            `spectra-px4_*.deb` assets on Ubuntu, and `spectra-px4-*-Darwin.tar.gz` on macOS.
+            It runs on its own and does not need Spectra installed.
+
+            **Spectra ROS** (ROS 2 topic plotting) is built from source in a sourced ROS 2
+            workspace; see the [ROS 2 adapter guide](https://danlil240.github.io/Spectra/ros2-adapter.html).
 
             **From source:**
             ```

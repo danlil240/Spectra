@@ -276,7 +276,7 @@ jobs:
           name: macos-${{ matrix.os }}-${{ matrix.arch }}-packages
           path: build/*.tar.gz
 
-  # ─── Windows Package (.zip, EXPERIMENTAL C++ library/app only) ──────────
+  # ─── Windows Package (installer + .zip, EXPERIMENTAL) ──────────────────
   # The multiproc backend does not run on Windows (no Unix domain socket
   # daemon), so no Windows Python wheel or backend archive is published.
   package-windows:
@@ -323,15 +323,25 @@ jobs:
           cmake --build build --config ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
 
       - name: Package
+        shell: pwsh
         run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH = "${env:ProgramFiles(x86)}\NSIS;$env:PATH"
+          }
           cd build
-          cpack -G ZIP
+          cpack -G "ZIP;NSIS" -C ${{ env.BUILD_TYPE }}
+          $exe = (Get-ChildItem -Filter "spectra-*-win64.exe" | Select-Object -First 1).FullName
+          if (-not $exe) { throw "cpack produced no installer" }
+          & "$env:GITHUB_WORKSPACE\.github\scripts\test_windows_installer.ps1" -Installer $exe
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-packages
-          path: build/*.zip
+          path: |
+            build/*.zip
+            build/*.exe
 
   # ─── Python Wheels (cibuildwheel) ───────────────────────────────────────
   # Windows wheels are not built: the Python package drives the multiproc
@@ -801,9 +811,11 @@ jobs:
 
             **Arch Linux (AUR):** `PKGBUILD` with the source sha256 is attached.
 
-            **Windows (experimental):** `spectra-${{ steps.version.outputs.version }}-win64.zip`
-            contains the C++ library and in-process app only. It is built but not
-            tested on real GPUs, and the multiproc backend does not run on Windows.
+            **Windows (experimental):** run `spectra-${{ steps.version.outputs.version }}-win64.exe`.
+            It adds Spectra and Spectra PX4 to the Start menu and opens `.ulg` flight
+            logs in Spectra PX4. `spectra-${{ steps.version.outputs.version }}-win64.zip` has
+            the same files without an installer. Both hold the in-process app, the
+            PX4 app and the C++ library; the Python backend does not run on Windows.
 
             **From source:**
             ```

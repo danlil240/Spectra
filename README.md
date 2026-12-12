@@ -199,8 +199,9 @@ build it). Add it with
 |---|---|---|
 | Linux x86_64 — Ubuntu 22.04 / 24.04 / 26.04 | **Supported** | X11 and Wayland. GCC 13+ or Clang 17+ to build from source. |
 | macOS (Apple Silicon, via MoltenVK) | Experimental | Builds and runs in CI; expect rough edges. |
-| Windows x64 | Experimental | C++ library and app, in-process only (no backend daemon, so no Python package; use WSL2). |
-| ROS2, PX4/ULog, Qt embed | Preview | Optional adapters, enabled at build time. |
+| Windows x64 | Experimental | Installer or .zip with the app, `spectra-px4` and the C++ library, in-process only (no backend daemon, so no Python package; use WSL2). |
+| PX4 / ULog | Preview | `spectra-px4` ships in every package; the Windows installer adds it to the Start menu ([install](https://danlil240.github.io/Spectra/px4-adapter.html#install)). |
+| ROS2, Qt embed | Preview | Optional adapters, enabled at build time. |
 | WebGPU / WebAssembly | Preview | 2D only. |
 
 Every platform needs a working Vulkan 1.2 driver (Mesa, NVIDIA, AMD, Intel, or MoltenVK on

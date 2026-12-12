@@ -1406,6 +1406,13 @@ endif()
 install(FILES icons/spectra.desktop
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
 )
+# spectra-px4 gets its own menu entry, so a PX4 user finds it without a terminal,
+# and is offered for .ulg files (the main app opens them too).
+if(TARGET spectra-px4)
+    install(FILES icons/spectra-px4.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+    )
+endif()
 install(FILES packaging/linux/spectra-mime.xml
     DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages
     RENAME spectra.xml
@@ -1595,6 +1602,36 @@ set(CPACK_RPM_PACKAGE_REQUIRES "vulkan-loader >= 1.2")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Science")
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+
+# Windows installer (cpack -G NSIS): Start menu entries for Spectra and
+# Spectra PX4, and .ulg flight logs open in spectra-px4 on double-click. The
+# strings below pass through CPackConfig.cmake before NSIS reads them, so a
+# backslash is written \\\\ and a double quote \\\".
+if(WIN32)
+    set(CPACK_PACKAGE_INSTALL_DIRECTORY "Spectra")
+    set(CPACK_NSIS_PACKAGE_NAME "Spectra ${PROJECT_VERSION}")
+    set(CPACK_NSIS_DISPLAY_NAME "Spectra ${PROJECT_VERSION}")
+    set(CPACK_NSIS_URL_INFO_ABOUT "https://github.com/danlil240/Spectra")
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    set(CPACK_PACKAGE_EXECUTABLES "spectra;Spectra")
+    if(TARGET spectra-px4)
+        list(APPEND CPACK_PACKAGE_EXECUTABLES "spectra-px4;Spectra PX4")
+        set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
+            WriteRegStr HKCR '.ulg' '' 'Spectra.ULog'
+            WriteRegStr HKCR 'Spectra.ULog' '' 'PX4 ULog flight log'
+            WriteRegStr HKCR 'Spectra.ULog\\\\DefaultIcon' '' '$INSTDIR\\\\bin\\\\spectra-px4.exe,0'
+            WriteRegStr HKCR 'Spectra.ULog\\\\shell\\\\open\\\\command' '' '\\\"$INSTDIR\\\\bin\\\\spectra-px4.exe\\\" \\\"%1\\\"'
+            System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+        ")
+        set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
+            ReadRegStr $0 HKCR '.ulg' ''
+            StrCmp $0 'Spectra.ULog' 0 +2
+            DeleteRegKey HKCR '.ulg'
+            DeleteRegKey HKCR 'Spectra.ULog'
+            System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+        ")
+    endif()
+endif()
 
 # Only a top-level build owns packaging; a parent project keeps its own CPack.
 if(SPECTRA_IS_TOP_LEVEL)

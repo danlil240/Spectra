@@ -11,6 +11,15 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Windows installer (`spectra-X.Y.Z-win64.exe`) next to the .zip: Start menu entries for Spectra and Spectra PX4, and `.ulg` flight logs open in Spectra PX4 on double-click. CI builds it, installs it silently and checks the entries and the file association.
+- Linux packages add a *Spectra PX4* entry to the app menu, offered for `.ulg` files.
+
+### Changed
+
+- The PX4 docs page starts with installing from the downloads (Windows installer, APT, macOS archive) instead of building from source; `spectra-px4` has shipped in every package already.
+
 ## [0.5.1] - 2026-12-12
 
 ROS 2 topics, live MAVLink, PX4 logs and the spectrum and spectrogram views now work in the main

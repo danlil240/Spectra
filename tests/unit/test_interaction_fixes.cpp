@@ -43,6 +43,7 @@ constexpr int kKeyN     = 78;
 constexpr int kKeyI     = 73;
 constexpr int kKeyM     = 77;
 constexpr int kKeyS     = 83;
+constexpr int kKeySpace = 32;
 constexpr int kNoMods   = 0;
 constexpr int kCtrlMods = 0x0002;
 }   // namespace
@@ -498,6 +499,35 @@ TEST_F(WindowUiFixture, ArrowPanAndZoomMoveLinkedAxesAndUndoTogether)
     EXPECT_NEAR(top()->x_limits().min, 0.0, 1e-9);
     EXPECT_NEAR(bottom()->x_limits().min, 0.0, 1e-9);
     EXPECT_NEAR(bottom()->x_limits().max, 10.0, 1e-9);
+}
+
+// S3-28: a figure fed by on_update() keeps its clock (the timeline) playing.
+// Space must pause / resume following the newest samples, not freeze the
+// clock (which stopped the data while the pill still said "Following", and
+// the next Space could not start it again).
+TEST_F(WindowUiFixture, SpacePausesAndResumesLiveFollowWhileTheClockRuns)
+{
+    auto& line = top()->line();
+    for (int i = 0; i <= 20; ++i)
+        line.append(static_cast<float>(i), 0.0f);
+    top()->presented_buffer(5.0f);
+    figure_->anim_.on_frame = [](Frame&) {};
+    ui_->timeline_editor.play();
+    ASSERT_TRUE(ui_->timeline_editor.is_playing());
+    ASSERT_TRUE(top()->is_presented_buffer_following());
+
+    ASSERT_TRUE(press(kKeySpace));
+    EXPECT_FALSE(top()->is_presented_buffer_following());
+    EXPECT_TRUE(ui_->timeline_editor.is_playing());   // data keeps coming
+    const AxisLimits frozen = top()->x_limits();
+    for (int i = 21; i <= 25; ++i)
+        line.append(static_cast<float>(i), 0.0f);
+    EXPECT_DOUBLE_EQ(top()->x_limits().max, frozen.max);
+
+    ASSERT_TRUE(press(kKeySpace));
+    EXPECT_TRUE(top()->is_presented_buffer_following());
+    EXPECT_TRUE(ui_->timeline_editor.is_playing());
+    EXPECT_DOUBLE_EQ(top()->x_limits().max, 25.0);
 }
 
 #endif   // SPECTRA_USE_IMGUI

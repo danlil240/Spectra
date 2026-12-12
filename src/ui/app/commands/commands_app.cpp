@@ -244,6 +244,22 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             }
                         }});
 
+        // File > Close Window: closes this window and its figures (asking
+        // about unsaved changes first), like its title-bar close button.  The
+        // other windows stay open; closing the last one ends the app.
+        cmds.push_back({"app.close_window",
+                        "Close Window",
+                        "Ctrl+Shift+W",
+                        "App",
+                        static_cast<uint16_t>(ui::Icon::Close),
+                        [window_mgr, ui = &ui_ctx]()
+                        {
+                            if (!window_mgr)
+                                return;
+                            if (WindowContext* wctx = window_mgr->find_window_for(ui))
+                                window_mgr->request_close(wctx->id);
+                        }});
+
         cmds.push_back(
             {"figure.move_to_window",
              "Move Figure to Window",

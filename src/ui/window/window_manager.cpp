@@ -105,6 +105,36 @@ WindowContext* WindowManager::find_window(uint32_t window_id) const
     return nullptr;
 }
 
+WindowContext* WindowManager::find_window_for(const WindowUIContext* ui) const
+{
+    if (!ui)
+        return nullptr;
+    for (auto* wctx : active_ptrs_)
+    {
+        if (wctx && wctx->ui_ctx.get() == ui)
+            return wctx;
+    }
+    return nullptr;
+}
+
+bool WindowManager::close_window_with_last_figure(const WindowUIContext* ui)
+{
+    WindowContext* wctx = find_window_for(ui);
+    if (!wctx)
+        return false;
+    bool other_figure_window = false;
+    for (auto* other : active_ptrs_)
+    {
+        if (other && other != wctx && !other->is_preview && !other->is_panel && other->ui_ctx
+            && !other->should_close)
+            other_figure_window = true;
+    }
+    if (!other_figure_window)
+        return false;
+    request_close(wctx->id);
+    return true;
+}
+
 void WindowManager::clear_figure_caches(Figure* fig)
 {
 #ifdef SPECTRA_USE_IMGUI

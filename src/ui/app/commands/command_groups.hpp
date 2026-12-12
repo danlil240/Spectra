@@ -4,6 +4,7 @@
 
 #include <spectra/fwd.hpp>
 
+#include <functional>
 #include <vector>
 
 namespace spectra
@@ -17,8 +18,14 @@ class DocumentSession;
 // (ImGui builds only.)  Closes figure @p id the way Ctrl+W does: asks Save / Don't Save / Cancel
 // when it has unsaved changes, and closing the last figure leaves the start
 // page instead of the window.  Used by figure.close and the pane tab close
-// button, middle click and "Close" context menu item.
-void request_close_figure(FigureManager& fig_mgr, DocumentSession& document, FigureId id);
+// button, middle click and "Close" context menu item.  @p close_window
+// (optional) is asked first for the last figure; true means it closes the
+// whole window instead (a second window, see
+// WindowManager::close_window_with_last_figure).
+void request_close_figure(FigureManager&               fig_mgr,
+                          DocumentSession&             document,
+                          FigureId                     id,
+                          const std::function<bool()>& close_window = {});
 
 // Each function returns a list of descriptors for its category.
 std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx);

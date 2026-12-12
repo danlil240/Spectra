@@ -26,6 +26,9 @@
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        #include "ui/window/window_manager.hpp"
+    #endif
 #endif
 
 namespace spectra
@@ -465,9 +468,15 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                                                 { fig_mgr_ptr->duplicate_figure(index); });
         // Close button, middle click and "Close" in the tab menu: same
         // unsaved-changes prompt as Ctrl+W.
+        std::function<bool()> close_window;
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+        if (WindowManager* wm = options.window_manager)
+            close_window = [wm, ui_raw = ui.get()]()
+            { return wm->close_window_with_last_figure(ui_raw); };
+    #endif
         ui->imgui_ui->set_pane_tab_close_cb(
-            [fig_mgr_ptr, doc_ptr = &ui->document](FigureId index)
-            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index); });
+            [fig_mgr_ptr, doc_ptr = &ui->document, close_window](FigureId index)
+            { request_close_figure(*fig_mgr_ptr, *doc_ptr, index, close_window); });
         ui->imgui_ui->set_pane_tab_close_others_cb([fig_mgr_ptr](FigureId keep_id)
                                                    { fig_mgr_ptr->close_all_except(keep_id); });
         ui->imgui_ui->set_pane_tab_close_right_cb([fig_mgr_ptr](FigureId from_id)

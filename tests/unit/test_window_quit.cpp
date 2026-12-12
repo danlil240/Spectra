@@ -153,4 +153,48 @@ TEST_F(WindowQuit, NewWindowOpensAnEmptyFigure)
     EXPECT_EQ(ui.fig_mgr->active_index(), shown);
 }
 
+// QA S2-25: a second window could not be closed from its UI, and Ctrl+W on
+// its last figure left an empty start-page window behind.
+TEST_F(WindowQuit, SecondWindowClosesWithItsLastFigureOrCloseWindow)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext& ui2 = *wm->windows().back()->ui_ctx;
+    ASSERT_TRUE(ui2.cmd_registry.execute("figure.close"));
+    steps(3);
+    EXPECT_FALSE(ui2.document.prompt().is_open()) << "an empty figure asked to be saved";
+    EXPECT_EQ(wm->window_count(), 1u) << "the second window stayed open without figures";
+    EXPECT_EQ(wm->windows().front(), main_win);
+
+    // File > Close Window (Ctrl+Shift+W) closes a second window with its figures.
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowUIContext& ui3 = *wm->windows().back()->ui_ctx;
+    ASSERT_TRUE(ui3.cmd_registry.execute("figure.new"));
+    steps(3);
+    ASSERT_TRUE(ui3.cmd_registry.execute("app.close_window"));
+    steps(3);
+    // Unsaved changes (the new tab) ask first, like the title-bar close.
+    if (ui3.document.prompt().is_open())
+    {
+        EXPECT_EQ(wm->window_count(), 2u);
+        ui3.document.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+        steps(3);
+    }
+    EXPECT_EQ(wm->window_count(), 1u);
+
+    // The only window keeps its start page when its last figure closes.
+    ui.document.absorb_external_changes();
+    ASSERT_TRUE(ui.cmd_registry.execute("figure.close"));
+    steps(3);
+    EXPECT_EQ(wm->window_count(), 1u);
+    EXPECT_EQ(ui.fig_mgr->count(), 0u);
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

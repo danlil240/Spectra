@@ -1221,6 +1221,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add(command("Data Bindings", "file.data_bindings"));
     file.add_separator();
     file.add(figure_command("Close Figure", "figure.close"));
+    file.add(command("Close Window", "app.close_window"));
     file.add(command("Exit", "app.quit"));
 
     auto& edit = bar.menu("Edit");

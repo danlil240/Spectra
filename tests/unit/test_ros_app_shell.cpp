@@ -2163,6 +2163,7 @@ TEST(RosShortcuts, CoreWindowCommandsHidden)
     const std::pair<const char*, const char*> core[] = {
         {"app.new_window", "Ctrl+Shift+N"},
         {"figure.move_to_window", "Ctrl+Shift+M"},
+        {"app.close_window", "Ctrl+Shift+W"},
         {"view.fullscreen", "F11"},
         {"panel.toggle_inspector", "Ctrl+I"},
         {"app.command_palette", "Ctrl+K"},

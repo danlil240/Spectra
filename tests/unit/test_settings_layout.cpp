@@ -11,6 +11,9 @@
     #include <imgui.h>
     #include <imgui_internal.h>
 
+    #include <string>
+
+    #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_config.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/settings/settings_panel.hpp"
@@ -359,6 +362,50 @@ TEST_F(SettingsPanelImGui, ShrinkingViewportWhileOpenKeepsWindowOnScreen)
     ImGuiWindow* win = settings_window();
     ASSERT_NE(win, nullptr);
     EXPECT_FLOAT_EQ(win->Size.x, k_settings_min_width);
+}
+
+// QA S4-18: the Shortcuts tab groups commands under a category heading, shows
+// their names (not "Category: Name" cut off), and every key of a command.
+TEST_F(SettingsPanelImGui, ShortcutsAreGroupedAndListEveryKey)
+{
+    spectra::CommandRegistry reg;
+    reg.register_command("figure.move_to_window",
+                         "Move Figure to Window",
+                         []() {},
+                         "Ctrl+Shift+M",
+                         "App");
+    reg.register_command("view.split_down", "Split Down", []() {}, "Ctrl+Shift+\\", "View");
+    shortcuts_.set_command_registry(&reg);
+    shortcuts_.bind(spectra::Shortcut::from_string("Ctrl+Shift+/"), "view.split_down");
+
+    panel_.open();
+    panel_.select_tab(1);
+    pump(1280.0f, 900.0f);
+
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 900.0f);
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    panel_.draw();
+    const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    shortcuts_.set_command_registry(nullptr);
+
+    EXPECT_NE(text.find("Move Figure to Window"), std::string::npos) << text;
+    EXPECT_EQ(text.find("App: "), std::string::npos) << text;
+    EXPECT_EQ(text.find("View: "), std::string::npos) << text;
+    // Category headings come before their rows.
+    const size_t app  = text.find("App");
+    const size_t move = text.find("Move Figure to Window");
+    ASSERT_NE(app, std::string::npos) << text;
+    EXPECT_LT(app, move);
+    const std::string both = spectra::Shortcut::from_string("Ctrl+Shift+\\").display_string()
+                             + ", "
+                             + spectra::Shortcut::from_string("Ctrl+Shift+/").display_string();
+    EXPECT_NE(text.find(both), std::string::npos) << text;
+    // No "Filter" label after the filter box (its hint says it).
+    EXPECT_NE(text.find("{ Filter by"), std::string::npos) << text;
+    EXPECT_EQ(text.find("} Filter"), std::string::npos) << text;
 }
 
 #endif   // SPECTRA_TEST_IMGUI_SETTINGS

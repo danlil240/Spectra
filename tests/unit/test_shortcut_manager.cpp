@@ -365,3 +365,24 @@ TEST(ShortcutManager, NoBareKeyClosesAFigure)
             EXPECT_NE(b.shortcut.mods, KeyMod::None) << b.shortcut.to_string();
     }
 }
+
+// QA S4-18: the Settings shortcut list shows every key of a command, the
+// menu shortcut first ("Ctrl+Shift+\, Ctrl+Shift+/").
+TEST(ShortcutManager, ShortcutListTextShowsEveryBinding)
+{
+    CommandRegistry reg;
+    reg.register_command("view.split_down", "Split Down", []() {}, "Ctrl+Shift+\\", "View");
+    reg.register_command("view.home", "Original View", []() {}, "", "View");
+    ShortcutManager mgr;
+    mgr.set_command_registry(&reg);
+    mgr.bind(Shortcut::from_string("Ctrl+Shift+\\"), "view.split_down");
+    mgr.bind(Shortcut::from_string("Ctrl+Shift+/"), "view.split_down");
+    mgr.bind(Shortcut::from_string("H"), "view.split_down");
+
+    const std::string text = shortcut_list_text(&mgr, &reg, "view.split_down");
+    const std::string menu = Shortcut::from_string("Ctrl+Shift+\\").display_string();
+    EXPECT_EQ(text,
+              menu + ", H, " + Shortcut::from_string("Ctrl+Shift+/").display_string());
+    EXPECT_EQ(menu_shortcut_text(&mgr, &reg, "view.split_down"), menu);
+    EXPECT_EQ(shortcut_list_text(&mgr, &reg, "view.home"), "");
+}

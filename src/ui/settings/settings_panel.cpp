@@ -1336,8 +1336,8 @@ void SettingsPanel::draw_shortcuts_tab()
     {
         ImGui::Spacing();
         ImGui::SetNextItemWidth(300.0f);
-        ImGui::InputTextWithHint("Filter##sc_filter",
-                                 "type to filter by name...",
+        ImGui::InputTextWithHint("##sc_filter",
+                                 "Filter by command, group or key...",
                                  filter_buf_,
                                  sizeof(filter_buf_));
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -1373,7 +1373,7 @@ void SettingsPanel::draw_shortcuts_tab()
             row.command_id    = cmd->id;
             row.label         = cmd->label.empty() ? cmd->id : cmd->label;
             row.category      = cmd->category;
-            row.shortcut_text = menu_shortcut_text(mgr, reg, cmd->id);
+            row.shortcut_text = shortcut_list_text(mgr, reg, cmd->id);
             rows.push_back(std::move(row));
         }
         std::sort(rows.begin(),
@@ -1467,6 +1467,7 @@ void SettingsPanel::draw_shortcuts_tab()
 
         auto& io = ImGui::GetIO();
 
+        std::string shown_category;
         for (size_t row_idx = 0; row_idx < rows.size(); ++row_idx)
         {
             const auto& row = rows[row_idx];
@@ -1484,21 +1485,34 @@ void SettingsPanel::draw_shortcuts_tab()
                     continue;
             }
 
+            // One heading row per category; the rows below it show the bare
+            // command name, wrapped instead of cut off.
+            if (!row.category.empty() && row.category != shown_category)
+            {
+                shown_category = row.category;
+                ImGui::TableNextRow();
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                                       ImGui::ColorConvertFloat4ToU32(
+                                           ImVec4(colors.bg_tertiary.r,
+                                                  colors.bg_tertiary.g,
+                                                  colors.bg_tertiary.b,
+                                                  0.6f)));
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextColored(ImVec4(colors.text_secondary.r,
+                                          colors.text_secondary.g,
+                                          colors.text_secondary.b,
+                                          1.0f),
+                                   "%s",
+                                   row.category.c_str());
+            }
+
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            if (!row.category.empty())
-            {
-                ImGui::TextColored(ImVec4(colors.text_tertiary.r,
-                                          colors.text_tertiary.g,
-                                          colors.text_tertiary.b,
-                                          1.0f),
-                                   "%s: ",
-                                   row.category.c_str());
-                ImGui::SameLine(0.0f, 0.0f);
-            }
-            ImGui::TextUnformatted(row.label.c_str());
+            ImGui::TextWrapped("%s", row.label.c_str());
             if (ImGui::IsItemHovered() && row.label != row.command_id)
-                ImGui::SetTooltip("Command ID: %s", row.command_id.c_str());
+                ImGui::SetTooltip("%s\nCommand ID: %s",
+                                  row.label.c_str(),
+                                  row.command_id.c_str());
 
             ImGui::TableSetColumnIndex(1);
 
@@ -1559,7 +1573,7 @@ void SettingsPanel::draw_shortcuts_tab()
                 }
                 else
                 {
-                    ImGui::TextUnformatted(sc_str.c_str());
+                    ImGui::TextWrapped("%s", sc_str.c_str());
                 }
             }
 

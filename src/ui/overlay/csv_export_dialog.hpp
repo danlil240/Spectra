@@ -56,6 +56,21 @@ class CsvExportDialog
     /// with a message instead of being dropped silently.
     static constexpr size_t MAX_CLIPBOARD_BYTES = 32u * 1024u * 1024u;
 
+    /// Above this size some apps cannot paste the copy: on X11 the text is
+    /// handed over in one piece (no INCR transfer), and readers such as Tk
+    /// stop at a few hundred KB.  The copy is still made, with a note.
+    static constexpr size_t LARGE_PASTE_BYTES = 256u * 1024u;
+
+    /// True where a copy over LARGE_PASTE_BYTES may not paste elsewhere (Linux).
+    static constexpr bool large_paste_may_fail()
+    {
+    #if defined(__linux__)
+        return true;
+    #else
+        return false;
+    #endif
+    }
+
     /// Copy `figure`'s table (tab-separated) with `options`; toasts the result.
     /// `set_clipboard` receives the text.  Returns false when nothing was copied.
     static bool copy_table(const Figure&                           figure,

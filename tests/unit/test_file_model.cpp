@@ -31,6 +31,7 @@
     #include "ui/data/clipboard_export.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
@@ -1023,6 +1024,45 @@ TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
     EXPECT_FALSE(export_figure_csv(fig, (dir / "r.csv").string(), o, nullptr, &error));
     EXPECT_NE(error.find("selected x-range"), std::string::npos) << error;
     fs::remove_all(dir);
+}
+
+// On X11 the clipboard hands over a large copy in one piece, which apps such
+// as Tk cannot read (S6-17): a large copy says so and names the export.
+TEST(CopyTable, LargeCopyPointsToTheCsvExport)
+{
+    Figure             fig({.width = 320, .height = 240});
+    std::vector<float> xs(40000);
+    std::vector<float> ys(40000);
+    for (size_t i = 0; i < xs.size(); ++i)
+    {
+        xs[i] = static_cast<float>(i) * 0.001f;
+        ys[i] = 1000.0f + static_cast<float>(i) * 0.123f;
+    }
+    fig.subplot(1, 1, 1).line(xs, ys).label("big");
+
+    ui::ToastQueue toasts;
+    std::string    copied;
+    const auto     set_clip = [&copied](const char* text) { copied = text; };
+    ASSERT_TRUE(CsvExportDialog::copy_table(fig, CsvExportOptions{}, &toasts, set_clip));
+    ASSERT_GT(copied.size(), CsvExportDialog::LARGE_PASTE_BYTES);
+    ASSERT_FALSE(toasts.empty());
+    const std::string detail = toasts.toasts().back().detail;
+    if (CsvExportDialog::large_paste_may_fail())
+    {
+        EXPECT_NE(detail.find("File > Export > CSV Data"), std::string::npos) << detail;
+    }
+    else
+    {
+        EXPECT_EQ(detail.find("File > Export"), std::string::npos) << detail;
+    }
+
+    // A small copy keeps the short message.
+    Figure             small({.width = 320, .height = 240});
+    std::vector<float> sx = {0.0f, 1.0f};
+    std::vector<float> sy = {2.0f, 3.0f};
+    small.subplot(1, 1, 1).line(sx, sy).label("s");
+    ASSERT_TRUE(CsvExportDialog::copy_table(small, CsvExportOptions{}, &toasts, set_clip));
+    EXPECT_EQ(toasts.toasts().back().detail.find("File > Export"), std::string::npos);
 }
 
 TEST(WindowTitle, ShowsDocumentAndModifiedMarker)

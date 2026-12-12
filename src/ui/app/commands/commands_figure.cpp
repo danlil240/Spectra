@@ -102,6 +102,18 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                                              close_window);
                     }});
 
+    // Brings back the figure closed last (tab menu; Ctrl+Shift+T is Topics).
+    cmds.push_back({"figure.reopen_closed",
+                    "Reopen Closed Figure",
+                    "",
+                    "Figure",
+                    static_cast<uint16_t>(ui::Icon::Undo),
+                    [&fig_mgr, &toasts = ctx.ui_ctx.toasts]()
+                    {
+                        if (fig_mgr.reopen_closed() == INVALID_FIGURE_ID)
+                            toasts.info("No closed figure to reopen");
+                    }});
+
     // Tab switching (1-9)
     for (int i = 0; i < 9; ++i)
     {

@@ -1200,6 +1200,11 @@ void ImGuiIntegration::draw_pane_tab_headers()
                 {
                     pane_tab_close_right_cb_(pane_ctx_menu_fig_);
                 }
+                if (command_registry_ && command_registry_->find("figure.reopen_closed")
+                    && menu_item("Reopen Closed Figure"))
+                {
+                    command_registry_->execute("figure.reopen_closed");
+                }
 
                 // Paste Series (from clipboard into first axes of this figure)
                 if (series_clipboard_ && series_clipboard_->has_data())

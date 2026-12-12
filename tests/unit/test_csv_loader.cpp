@@ -464,3 +464,20 @@ TEST(CsvLoader, SpaceSeparatedColumns)
     EXPECT_NE(one.error.find("one column"), std::string::npos) << one.error;
 }
 
+// QA S1-24: a Latin-1 header ("Temp \xB0C") showed as "Temp �" in the
+// picker and legend, and the raw byte reached get_figure_info's JSON.
+TEST(CsvLoader, Latin1HeadersAreReadAsWindows1252)
+{
+    const spectra::CsvData d =
+        spectra::parse_csv_text("zeit,Temp \xB0" "C,Druck \xB5" "bar,\x80/kWh\n0,20,1\n1,21,2\n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    ASSERT_EQ(d.num_cols, 4u);
+    EXPECT_EQ(d.headers[1], "Temp \xC2\xB0" "C");
+    EXPECT_EQ(d.headers[2], "Druck \xC2\xB5" "bar");
+    EXPECT_EQ(d.headers[3], "\xE2\x82\xAC/kWh") << "0x80 is the euro sign in 1252";
+    EXPECT_FLOAT_EQ(d.columns[1][1], 21.0f);
+
+    // UTF-8 files are left as they are.
+    const spectra::CsvData utf8 = spectra::parse_csv_text("t,Temp \xC2\xB0" "C\n0,1\n");
+    EXPECT_EQ(utf8.headers[1], "Temp \xC2\xB0" "C");
+}

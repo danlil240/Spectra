@@ -1,5 +1,7 @@
 #include "csv_loader.hpp"
 
+#include "core/utf8.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <atomic>
@@ -645,6 +647,15 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     // UTF-8 byte order mark.
     if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF")
         text.remove_prefix(3);
+    // Not UTF-8: read it as Windows-1252 / Latin-1 (Excel and older tools
+    // save "Temp \xB0C" that way), so headers show "Temp \u00B0C" and no raw
+    // bytes reach labels, layouts or automation JSON.
+    std::string transcoded;
+    if (!utf8_valid(text))
+    {
+        transcoded = cp1252_to_utf8(text);
+        text       = transcoded;
+    }
 
     // Leading comments and blank lines are skipped; the next line decides the
     // header.  An Excel "sep=;" line names the separator outright.

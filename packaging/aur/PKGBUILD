@@ -5,7 +5,7 @@
 # Install: makepkg -si
 
 pkgname=spectra
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc="GPU-accelerated scientific plotting library"
 arch=('x86_64')

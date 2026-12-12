@@ -3,15 +3,30 @@ Architecture: amd64
 Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.43), liblz4-1 (>= 1.8.0), libvulkan1 (>= 1.3.204.0), libzstd1 (>= 1.5.5)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra/spectra_0.5.1-1~resolute_amd64.deb
-Size: 71832556
-SHA256: f582af8e296ab15ffea15bff925c9ed3d12ec359e21c73f7e520ed9243167eeb
-SHA1: f8516bd2e227417f5a39e7191eb28d068164300b
-MD5sum: 90d53115879f0df55b0bee319321664d
+Filename: pool/main/s/spectra/spectra_0.5.2-1~resolute_amd64.deb
+Size: 58007638
+SHA256: e3309a6a6bc8c3730ceb980bc67fed39a232b0493a5c739a2005fe931526589f
+SHA1: 70a7c2f03dd977cf3587e0dd549cd9e8cf357b9e
+MD5sum: 961e1d512b50018bcd53dcba3f0f498a
 Description: GPU-accelerated scientific plotting library
 Maintainer: danlil240
 Recommends: libzstd-dev, liblz4-dev
 Suggests: libvulkan-dev, pkg-config, cmake
-Version: 0.5.1-1~resolute
-Installed-Size: 140315
+Version: 0.5.2-1~resolute
+Installed-Size: 114811
+
+Package: spectra-px4
+Architecture: amd64
+Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.43), liblz4-1 (>= 1.8.0), libvulkan1 (>= 1.3.204.0), libzstd1 (>= 1.5.5)
+Priority: optional
+Section: science
+Filename: pool/main/s/spectra-px4/spectra-px4_0.5.2-1~resolute_amd64.deb
+Size: 15497806
+SHA256: e3a5fdd22c70d6bbd881937794c07abd5ee98806faacfb8bd19498cebe1f5eac
+SHA1: 2af5b810d9dc9b221b2e3300745bfa7c870ce2df
+MD5sum: c05d2b39926aaa400a15ba238672b027
+Description: Spectra PX4 add-on: PX4 ULog flight log viewer and live MAVLink plotter
+Maintainer: danlil240
+Version: 0.5.2-1~resolute
+Installed-Size: 27181
 

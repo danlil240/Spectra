@@ -15,10 +15,10 @@ namespace
 
 bool is_automation_side_effect_command(const std::string& id)
 {
+    // (Export Accessible HTML Table and Sonify ask for a path like every
+    // other export, so they run here too.)
     static constexpr const char* kBlocked[] = {
         "help.show",
-        "accessibility.sonify_series",
-        "data.export_html_table",
     };
     for (const char* blocked : kBlocked)
     {

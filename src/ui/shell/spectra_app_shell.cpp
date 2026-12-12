@@ -1212,6 +1212,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
         exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
         exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
+        exp.submenu.push_back(
+            figure_command("Accessible HTML Table...", "data.export_html_table"));
         exp.submenu.push_back({.separator = true});
         exp.submenu.push_back(command("Shareable Layout (no data)...", "file.save_layout"));
         file.add(std::move(exp));

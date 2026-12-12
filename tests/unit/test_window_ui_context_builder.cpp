@@ -13,6 +13,8 @@
 #include "ui/app/window_ui_context.hpp"
 #include "ui/commands/shortcut_manager.hpp"
 #include "ui/commands/series_clipboard.hpp"
+#include "ui/dialogs/file_dialog.hpp"
+#include "ui/native_dialog_policy.hpp"
 #include "ui/overlay/overlay_registry.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/plugin_api.hpp"
@@ -124,22 +126,99 @@ TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
     }
     active_figure_->subplot(1, 1, 1).line(x, y);
 
-    // The command writes spectra_sonify.wav into the working directory.
+    // The command asks where to write the WAV (QA S6-20); with native
+    // dialogs off that is the in-app prompt.
     namespace fs      = std::filesystem;
     const fs::path old = fs::current_path();
     const fs::path dir = fs::temp_directory_path() / "spectra_test_sonify_cmd";
     fs::remove_all(dir);
     fs::create_directories(dir);
     fs::current_path(dir);
+    const bool native_was = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    auto& dialogs = FileDialogService::instance();
+    dialogs.cancel();
 
     scribble_stack();
     const bool ran = ui_ctx->cmd_registry.execute("accessibility.sonify_series");
-
-    const bool wrote = fs::exists(dir / "spectra_sonify.wav");
+    const bool asked = dialogs.prompt_open();
+    const std::string default_name = dialogs.current_request().default_name;
+    const bool wrote_into_cwd = fs::exists(dir / "spectra_sonify.wav");
+    bool       wrote          = false;
+    if (asked)
+    {
+        dialogs.set_prompt_text((dir / "tone").string());
+        dialogs.submit_prompt();
+        wrote = fs::exists(dir / "tone.wav");
+    }
+    dialogs.cancel();
+    set_native_dialogs_enabled(native_was);
     fs::current_path(old);
     fs::remove_all(dir);
     EXPECT_TRUE(ran);
+    EXPECT_TRUE(asked);
+    EXPECT_EQ(fs::path(default_name).extension(), ".wav");
+    EXPECT_FALSE(wrote_into_cwd);
     EXPECT_TRUE(wrote);
+}
+
+// QA S6-20: Export Accessible HTML Table wrote spectra_data.html into the
+// working directory with no dialog; it now asks where, like every export.
+TEST_F(WindowUIContextBuilderTest, HtmlTableExportAsksWhereToWrite)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+
+    auto ui_ctx = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(active_figure_, nullptr);
+    active_figure_->subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                                          std::vector<float>{1.0f, 3.0f, 2.0f});
+
+    namespace fs      = std::filesystem;
+    const fs::path old = fs::current_path();
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_html_cmd";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "out");
+    fs::current_path(dir);
+    const bool native_was = native_dialogs_enabled();
+    set_native_dialogs_enabled(false);
+    auto& dialogs = FileDialogService::instance();
+    dialogs.cancel();
+    // A window that exported before starts there.
+    ui_ctx->last_export_dir = (dir / "out").string();
+
+    ui_ctx->cmd_registry.execute("data.export_html_table");
+    const bool        asked     = dialogs.prompt_open();
+    const std::string start_dir = dialogs.current_request().start_dir;
+    const std::string name      = dialogs.current_request().default_name;
+    bool              wrote     = false;
+    if (asked)
+    {
+        dialogs.set_prompt_text((dir / "out" / "table").string());
+        dialogs.submit_prompt();
+        wrote = fs::exists(dir / "out" / "table.html");
+    }
+    const bool wrote_into_cwd = fs::exists(dir / "spectra_data.html");
+    dialogs.cancel();
+    set_native_dialogs_enabled(native_was);
+    fs::current_path(old);
+    fs::remove_all(dir);
+    EXPECT_TRUE(asked);
+    EXPECT_EQ(start_dir, (dir / "out").string());
+    EXPECT_EQ(fs::path(name).extension(), ".html");
+    EXPECT_TRUE(wrote);
+    EXPECT_FALSE(wrote_into_cwd);
+    ASSERT_FALSE(ui_ctx->toasts.toasts().empty());
+    EXPECT_EQ(ui_ctx->toasts.toasts().back().title, "Exported table.html");
 }
 
 // QA S6-06: the first export started in $HOME (or wherever an earlier session

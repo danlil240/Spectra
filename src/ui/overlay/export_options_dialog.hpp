@@ -51,6 +51,11 @@ class ExportOptionsDialog
     /// File name (no extension) suggested in the save dialog, e.g. the figure
     /// tab title or the data file's stem.  Empty / unset: "spectra_export".
     void set_default_name_fn(std::function<std::string()> fn) { default_name_fn_ = std::move(fn); }
+    /// That name (no extension) for the active figure; "" when unset.
+    std::string default_stem() const
+    {
+        return default_name_fn_ ? default_name_fn_() : std::string();
+    }
     /// Called after every successful export (dialog or export_with()) with
     /// the written path.
     void set_on_exported(std::function<void(const std::string&)> fn)

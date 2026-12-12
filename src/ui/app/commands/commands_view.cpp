@@ -121,7 +121,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     0,
                     [&]()
                     {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
+                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
                         {
                             const auto   before_x   = ax3d->x_limits();
                             const auto   before_y   = ax3d->y_limits();
@@ -153,7 +153,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                ax->camera().update_position_from_orbit();
                                            }});
                         }
-                        else if (auto* ax = input_handler.active_axes())
+                        else if (auto* ax = input_handler.keyboard_axes())
                         {
                             auto before = input_handler.capture_view(ax);
                             ax->auto_fit();
@@ -650,7 +650,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto pan_view =
         [&input_handler, &axis_link_mgr, &undo_mgr, set_view_limits](double fx, double fy)
     {
-        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
+        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
         {
             const auto& vp       = ax3d->viewport();
             const float vp_w     = vp.w > 1.0f ? vp.w : 800.0f;
@@ -682,7 +682,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                      }});
             return;
         }
-        auto* ax = input_handler.active_axes();
+        auto* ax = input_handler.keyboard_axes();
         if (!ax)
             return;
         set_view_limits(*ax,
@@ -699,7 +699,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::ZoomIn),
                     [&, zoom_about_data_center, set_view_limits]()
                     {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
+                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
                         {
                             const auto before_x = ax3d->x_limits();
                             const auto before_y = ax3d->y_limits();
@@ -724,7 +724,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                          ax->zlim(after_z.min, after_z.max);
                                                      }});
                         }
-                        else if (auto* ax = input_handler.active_axes())
+                        else if (auto* ax = input_handler.keyboard_axes())
                         {
                             const auto [new_x, new_y] = zoom_about_data_center(*ax, 0.75);
                             set_view_limits(*ax, new_x, new_y, "Zoom in");
@@ -739,7 +739,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     0,
                     [&, zoom_about_data_center, set_view_limits]()
                     {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.active_axes_base()))
+                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
                         {
                             const auto before_x = ax3d->x_limits();
                             const auto before_y = ax3d->y_limits();
@@ -764,7 +764,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                                                          ax->zlim(after_z.min, after_z.max);
                                                      }});
                         }
-                        else if (auto* ax = input_handler.active_axes())
+                        else if (auto* ax = input_handler.keyboard_axes())
                         {
                             const auto [new_x, new_y] = zoom_about_data_center(*ax, 1.25);
                             set_view_limits(*ax, new_x, new_y, "Zoom out");

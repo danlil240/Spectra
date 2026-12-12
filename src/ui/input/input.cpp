@@ -319,6 +319,37 @@ AxesBase* InputHandler::hit_test_all_axes(double screen_x, double screen_y) cons
     return nullptr;
 }
 
+AxesBase* InputHandler::keyboard_axes_base() const
+{
+    if (active_axes_base_)
+        return active_axes_base_;
+    if (!figure_)
+        return nullptr;
+    auto owned = [this](const AxesBase* ax)
+    {
+        if (!ax)
+            return false;
+        for (const auto& a : figure_->axes())
+            if (a.get() == ax)
+                return true;
+        for (const auto& a : figure_->all_axes())
+            if (a.get() == ax)
+                return true;
+        return false;
+    };
+    if (owned(last_hover_axes_))
+        return last_hover_axes_;
+    if (owned(last_pressed_axes_))
+        return last_pressed_axes_;
+    for (const auto& a : figure_->axes())
+        if (a)
+            return a.get();
+    for (const auto& a : figure_->all_axes())
+        if (a)
+            return a.get();
+    return nullptr;
+}
+
 // ─── Constructor / Destructor ────────────────────────────────────────────────
 
 InputHandler::InputHandler()  = default;
@@ -538,6 +569,8 @@ void InputHandler::on_mouse_button(int button, int action, int mods, double x, d
         if (action == ACTION_PRESS && active_axes_)
             last_pressed_axes_ = active_axes_;
         if (hit_base)
+            last_hover_axes_ = hit_base;
+        if (hit_base)
         {
             const auto& vp = hit_base->viewport();
             vp_x_          = vp.x;
@@ -745,6 +778,8 @@ void InputHandler::on_mouse_move(double x, double y)
             // In idle mode, update active axes to hovered one
             active_axes_base_ = hit_base;
             active_axes_      = hit2d;
+            if (hit_base)
+                last_hover_axes_ = hit_base;
             vp_x_             = vp.x;
             vp_y_             = vp.y;
             vp_w_             = vp.w;

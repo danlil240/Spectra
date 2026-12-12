@@ -859,6 +859,31 @@ TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)
     EXPECT_NE(ax()->x_limits().min, 3.0);
 }
 
+// QA S3-31: arrow pan, = / - zoom and A (fit) act on the last plot the
+// pointer was over when the pointer is now on the menu or status bar.
+TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
+{
+    auto&       in = ui_->input_handler;
+    const auto& v  = ax()->viewport();
+    in.on_mouse_move(v.x + v.w * 0.5, v.y + v.h * 0.5);   // over the plot
+    in.on_mouse_move(4.0, 598.0);                         // status bar
+    ASSERT_EQ(in.active_axes(), nullptr);
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.pan_right"));
+    EXPECT_NEAR(ax()->x_limits().min, 1.0, 1e-9);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_LT(ax()->x_limits().max - ax()->x_limits().min, 9.0);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    ax()->line(std::vector<float>{0.0f, 100.0f}, std::vector<float>{0.0f, 50.0f});
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.autofit"));
+    EXPECT_GT(ax()->x_limits().max, 90.0);
+
+    // Never hovered: the figure's first plot.
+    InputHandler fresh;
+    fresh.set_figure(figure_);
+    EXPECT_EQ(fresh.keyboard_axes(), ax());
+}
+
 #endif   // SPECTRA_USE_IMGUI
 
 // A figure that is destroyed while not shown by the handler must still lose

@@ -103,6 +103,12 @@ class InputHandler
     // which the hover-driven active_axes() no longer points at).  May be stale:
     // check that it still belongs to the figure before using it.
     Axes* last_pressed_axes() const { return last_pressed_axes_; }
+    // The axes keyboard view commands (arrow pan, = / - zoom, A fit) act on:
+    // the one under the pointer, else the last one hovered or clicked in the
+    // current figure, else the figure's first.  So the keys still work with
+    // the pointer on the menu bar, the status bar or a panel.
+    AxesBase* keyboard_axes_base() const;
+    Axes*     keyboard_axes() const { return dynamic_cast<Axes*>(keyboard_axes_base()); }
 
     // Animate the 3D axes' camera to a standard view (front, top, iso, ...)
     // with one undo entry.  The six axis views switch to an orthographic
@@ -392,6 +398,7 @@ class InputHandler
     Axes*            active_axes_       = nullptr;
     AxesBase*        active_axes_base_  = nullptr;
     Axes*            last_pressed_axes_ = nullptr;
+    AxesBase*        last_hover_axes_   = nullptr;   // may be stale: check before use
 
     // 3D orbit drag state
     bool                   is_3d_orbit_drag_       = false;

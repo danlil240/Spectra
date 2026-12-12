@@ -27,6 +27,7 @@
     #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/nav_request.hpp"
@@ -384,6 +385,60 @@ TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
     ASSERT_NE(cvd, nullptr);
     EXPECT_TRUE(cvd->cascade);
     EXPECT_EQ(cvd->submenu.size(), 5u);
+}
+
+// QA S2-20 / S6-21: F hides the side panels and the nav rail (it never opens
+// the inspector), shows only the active pane of a split canvas, F again puts
+// everything back, and neither press goes on the undo stack.
+TEST_F(UiShellFixture, FullscreenMaximizesThePaneAndRestoresTheLayout)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1);
+    initial_id_ = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+    auto& shell = *ui.app_shell;
+
+    // Default layout: no side panel open.
+    shell.set_panel_visible("core.inspector", false);
+    ASSERT_FALSE(shell.panel_visible("core.inspector"));
+    ASSERT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+    const size_t undo_before = ui.undo_mgr.undo_count();
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_FALSE(ui.imgui_ui->is_nav_rail_visible());
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+
+    // Inspector open, canvas split in two panes.
+    shell.set_panel_visible("core.inspector", true);
+    ASSERT_NE(ui.fig_mgr, nullptr);
+    const FigureId second = ui.fig_mgr->create_figure();
+    ASSERT_TRUE(dock_arrange::arrange(ui.dock_system,
+                                      ui.fig_mgr->figure_ids(),
+                                      dock_arrange::Mode::SideBySide,
+                                      second));
+    ASSERT_EQ(ui.dock_system.pane_count(), 2u);
+    const auto layout = dock_arrange::capture(ui.dock_system);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_FALSE(shell.panel_visible("core.inspector"));
+    EXPECT_EQ(ui.dock_system.pane_count(), 1u);
+    EXPECT_EQ(ui.dock_system.active_figure_index(), second);
+    ASSERT_NE(ui.dock_system.split_view().root(), nullptr);
+    EXPECT_EQ(ui.dock_system.split_view().root()->figure_count(), 2u);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("view.fullscreen"));
+    EXPECT_TRUE(shell.panel_visible("core.inspector"));
+    EXPECT_TRUE(ui.imgui_ui->is_nav_rail_visible());
+    EXPECT_EQ(ui.dock_system.pane_count(), 2u);
+    EXPECT_TRUE(dock_arrange::capture(ui.dock_system) == layout);
+    EXPECT_EQ(ui.undo_mgr.undo_count(), undo_before);
 }
 
 // ─── file.load_workspace with no figure open ─────────────────────────────────

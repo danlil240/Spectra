@@ -455,66 +455,104 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── Toggle Fullscreen ───────────────────────────────────────────────
+    // F gives the canvas to the active figure: side panels and the nav rail
+    // hide, and a split canvas shows only the active pane (the other panes'
+    // figures become its tabs).  F again puts back exactly what was there.
+    // A view toggle, so it never goes on the undo stack.
     {
-        auto saved_panels = std::make_shared<std::vector<std::pair<std::string, bool>>>();
-        cmds.push_back({"view.fullscreen",
-                        "Toggle Fullscreen Canvas",
-                        "F",
-                        "View",
-                        static_cast<uint16_t>(ui::Icon::Fullscreen),
-                        [&, saved_panels]()
-                        {
-                            if (auto* shell = ui_ctx.app_shell.get())
-                            {
-                                static constexpr const char* k_panel_ids[] = {"core.inspector",
-                                                                              "core.data",
-                                                                              "core.timeline",
-                                                                              "core.curve_editor",
-                                                                              "core.topics",
-                                                                              "core.logs",
-                                                                              "core.plugins"};
-                                bool                         any_visible   = false;
-                                for (const char* pid : k_panel_ids)
-                                {
-                                    if (shell->panel_visible(pid))
-                                    {
-                                        any_visible = true;
-                                        break;
-                                    }
-                                }
-                                if (any_visible)
-                                {
-                                    saved_panels->clear();
-                                    for (const char* pid : k_panel_ids)
-                                    {
-                                        const bool vis = shell->panel_visible(pid);
-                                        saved_panels->emplace_back(pid, vis);
-                                        if (vis)
-                                            shell->set_panel_visible(pid, false);
-                                    }
-                                }
-                                else if (!saved_panels->empty())
-                                {
-                                    for (const auto& [pid, vis] : *saved_panels)
-                                        shell->set_panel_visible(pid, vis);
-                                    saved_panels->clear();
-                                }
-                                else
-                                {
-                                    shell->set_panel_visible("core.inspector", true);
-                                }
-                                return;
-                            }
-                            if (imgui_ui)
-                            {
-                                auto& lm            = imgui_ui->get_layout_manager();
-                                bool  old_inspector = lm.is_inspector_visible();
-                                bool  old_nav       = lm.is_nav_rail_expanded();
-                                bool  all_hidden    = !old_inspector && !old_nav;
-                                lm.set_inspector_visible(all_hidden);
-                                lm.set_nav_rail_expanded(all_hidden);
-                            }
-                        }});
+        struct Fullscreen
+        {
+            bool                                      active = false;
+            std::vector<std::pair<std::string, bool>> panels;
+            bool                                      nav_rail  = true;
+            bool                                      inspector = false;   // no-shell path
+            bool                                      maximized = false;   // the canvas was split
+            dock_arrange::Snapshot                    before;
+            dock_arrange::Snapshot                    after;
+        };
+        auto state = std::make_shared<Fullscreen>();
+        cmds.push_back(
+            {"view.fullscreen",
+             "Toggle Fullscreen Canvas",
+             "F",
+             "View",
+             static_cast<uint16_t>(ui::Icon::Fullscreen),
+             [&, state]()
+             {
+                 static constexpr const char* k_panel_ids[] = {"core.inspector",
+                                                               "core.data",
+                                                               "core.timeline",
+                                                               "core.curve_editor",
+                                                               "core.topics",
+                                                               "core.logs",
+                                                               "core.plugins"};
+                 auto*       shell = ui_ctx.app_shell.get();
+                 Fullscreen& fs    = *state;
+                 if (!fs.active)
+                 {
+                     fs.active = true;
+                     fs.panels.clear();
+                     if (shell)
+                     {
+                         for (const char* pid : k_panel_ids)
+                         {
+                             const bool vis = shell->panel_visible(pid);
+                             fs.panels.emplace_back(pid, vis);
+                             if (vis)
+                                 shell->set_panel_visible(pid, false);
+                         }
+                     }
+                     else if (imgui_ui)
+                     {
+                         fs.inspector = imgui_ui->get_layout_manager().is_inspector_visible();
+                         imgui_ui->get_layout_manager().set_inspector_visible(false);
+                     }
+                     if (imgui_ui)
+                     {
+                         fs.nav_rail = imgui_ui->is_nav_rail_visible();
+                         imgui_ui->set_nav_rail_visible(false);
+                     }
+                     fs.maximized = dock_system.is_split();
+                     if (fs.maximized)
+                     {
+                         fs.before = dock_arrange::capture(dock_system);
+                         dock_arrange::Snapshot one;
+                         auto leaf     = std::make_shared<dock_arrange::Node>();
+                         leaf->figures = {fs.before.active};
+                         leaf->active  = fs.before.active;
+                         one.root      = leaf;
+                         one.active    = fs.before.active;
+                         // Every other figure becomes a tab of the one pane.
+                         dock_arrange::restore(dock_system, one, fig_mgr.figure_ids());
+                         fs.after = dock_arrange::capture(dock_system);
+                     }
+                     ui_ctx.toasts.info_replacing("view.fullscreen",
+                                                  "Fullscreen canvas",
+                                                  "Press F to restore the layout");
+                     return;
+                 }
+                 fs.active = false;
+                 if (shell)
+                 {
+                     for (const auto& [pid, vis] : fs.panels)
+                         if (shell->panel_visible(pid) != vis)
+                             shell->set_panel_visible(pid, vis);
+                 }
+                 else if (imgui_ui)
+                 {
+                     imgui_ui->get_layout_manager().set_inspector_visible(fs.inspector);
+                 }
+                 if (imgui_ui)
+                     imgui_ui->set_nav_rail_visible(fs.nav_rail);
+                 // The panes come back unless the layout was changed meanwhile.
+                 if (fs.maximized && dock_arrange::capture(dock_system) == fs.after)
+                 {
+                     dock_arrange::restore(dock_system, fs.before, fig_mgr.figure_ids());
+                     if (fig_mgr.get_figure(dock_system.active_figure_index()))
+                         fig_mgr.queue_switch(dock_system.active_figure_index());
+                 }
+                 fs.maximized = false;
+             }});
     }
 
     // ─── Home ────────────────────────────────────────────────────────────

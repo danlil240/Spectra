@@ -193,6 +193,12 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         m.command("data.show_spectrogram");
         if (registry && registry->find("data.show_spectrum"))
             m.submenu("Spectrum Time Unit", time_unit_choices(state));
+        m.command("data.spectrum_options");
+        m.separator();
+    }
+    else if (state.spectrum_figure)
+    {
+        m.command("data.spectrum_options");
         m.separator();
     }
 

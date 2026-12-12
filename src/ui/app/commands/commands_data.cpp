@@ -13,6 +13,7 @@
 #include "ui/accessibility/sonification.hpp"
 #include "ui/data/clipboard_export.hpp"
 #include "ui/data/html_table_export.hpp"
+#include "ui/figures/figure_manager.hpp"
 #include "ui/figures/spectrum_figure.hpp"
 #include "ui/overlay/toast_queue.hpp"
 
@@ -26,6 +27,8 @@
 #endif
 
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -72,12 +75,42 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
 
     // Spectrum / spectrogram of the selected series, in a new figure.  Not where the canvas is
     // hidden (spectra-ros, spectra-px4): a new figure would not be seen there.
-    auto& ui_ctx        = ctx.ui_ctx;
-    auto  open_spectrum = [&ui_ctx](SpectrumView view)
+    auto& ui_ctx = ctx.ui_ctx;
+    // The samples of every spectrum tab, so Spectrum Options can redraw it.
+    // Figure ids are never reused; entries of closed figures are dropped.
+    auto sources = std::make_shared<std::map<FigureId, SpectrumSource>>();
+    auto hook_redraw = [&ui_ctx, sources](ImGuiIntegration& imgui)
+    {
+        imgui.set_spectrum_redraw_handler(
+            [&ui_ctx, sources](const SpectrumSettings& settings)
+            {
+                if (!ui_ctx.fig_mgr)
+                    return false;
+                const FigureId id  = ui_ctx.fig_mgr->active_index();
+                Figure*        fig = ui_ctx.fig_mgr->get_figure(id);
+                const auto     it  = sources->find(id);
+                if (!fig || it == sources->end())
+                    return false;
+                std::string error;
+                if (!build_spectrum_figure(*fig, it->second, error, settings))
+                {
+                    ui_ctx.toasts.error("Spectrum not redrawn", error);
+                    return false;
+                }
+                return true;
+            },
+            [&ui_ctx, sources]()
+            {
+                return ui_ctx.fig_mgr
+                       && sources->contains(ui_ctx.fig_mgr->active_index());
+            });
+    };
+    auto open_spectrum = [&ui_ctx, sources, hook_redraw](SpectrumView view)
     {
         auto* imgui = ui_ctx.imgui_ui.get();
         if (!imgui || !imgui->is_canvas_visible() || !ui_ctx.fig_mgr)
             return;
+        hook_redraw(*imgui);
         const auto&   sel    = imgui->selection_context();
         const Series* series = !sel.selected_series.empty() ? sel.selected_series.front().series
                                : sel.type == ui::SelectionType::Series ? sel.series
@@ -96,9 +129,23 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                                                             : sel.axes;
             unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
         }
-        std::string error;
-        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error, unit) == INVALID_FIGURE_ID)
+        std::string    error;
+        SpectrumSource source;
+        const FigureId id = open_spectrum_figure(*ui_ctx.fig_mgr,
+                                                 *series,
+                                                 view,
+                                                 error,
+                                                 unit,
+                                                 imgui->spectrum_settings(),
+                                                 &source);
+        if (id == INVALID_FIGURE_ID)
+        {
             ui_ctx.toasts.error(std::string("No ") + what, error);
+            return;
+        }
+        std::erase_if(*sources,
+                      [&](const auto& entry) { return !ui_ctx.fig_mgr->get_figure(entry.first); });
+        (*sources)[id] = std::move(source);
     };
 
     cmds.push_back({"data.show_spectrum",
@@ -114,6 +161,20 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     "Data",
                     static_cast<uint16_t>(ui::Icon::Heatmap),
                     [open_spectrum]() { open_spectrum(SpectrumView::Spectrogram); }});
+
+    cmds.push_back({"data.spectrum_options",
+                    "Spectrum Options...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::LineChart),
+                    [&ui_ctx, hook_redraw]()
+                    {
+                        auto* imgui = ui_ctx.imgui_ui.get();
+                        if (!imgui || !imgui->is_canvas_visible())
+                            return;
+                        hook_redraw(*imgui);
+                        imgui->open_spectrum_options();
+                    }});
 
     // Both write a file the user names in a save dialog (default: the figure's
     // export name, in the export folder) and report the full path.

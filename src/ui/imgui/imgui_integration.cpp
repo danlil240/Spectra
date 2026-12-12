@@ -1291,6 +1291,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
         draw_transform_params_dialog();
     }
 
+    if (spectrum_options_open_)
+        draw_spectrum_options_dialog();
+
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();
 

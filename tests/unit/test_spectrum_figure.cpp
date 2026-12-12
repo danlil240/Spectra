@@ -187,3 +187,61 @@ TEST(SpectrumFigure, OtherSeriesTypesAreAnError)
     EXPECT_FALSE(build_spectrum_figure(out, image, SpectrumView::Spectrum, error));
     EXPECT_FALSE(error.empty());
 }
+
+// S5-10: window, segment length, overlap and scale are options.
+TEST(SpectrumFigure, SettingsChangeTheSpectrum)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("sig");
+
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+
+    auto bins = [](const Figure& fig)
+    { return dynamic_cast<const LineSeries*>(fig.axes().front()->series().front().get()); };
+
+    Figure fig;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    EXPECT_EQ(bins(fig)->y_data().size(), 257u);   // 512-sample segments
+    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [dB]");
+    EXPECT_EQ(fig.axes().front()->title(), "Spectrum of sig");
+
+    // Redrawn in place with 256-sample Hamming segments, linear PSD.
+    SpectrumSettings s;
+    s.window  = SpectralWindow::Hamming;
+    s.nperseg = 256;
+    s.overlap = 0.75;
+    s.linear  = true;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_EQ(fig.axes().front()->series().size(), 1u);
+    const auto* line = bins(fig);
+    ASSERT_EQ(line->y_data().size(), 129u);
+    EXPECT_NE(fig.axes().front()->ylabel().find("Hz"), std::string::npos);
+    EXPECT_NE(fig.axes().front()->title().find("Hamming, 256-sample segments, 75 % overlap"),
+              std::string::npos)
+        << fig.axes().front()->title();
+    for (float v : line->y_data())
+        EXPECT_GE(v, 0.0f);   // linear PSD, not dB
+
+    // A segment longer than the series uses the longest that fits.
+    s.nperseg = 16384;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;
+    EXPECT_EQ(bins(fig)->y_data().size(), 1025u);   // 2048-sample segments
+
+    // The spectrogram takes the segment length too.
+    src.view = SpectrumView::Spectrogram;
+    s         = SpectrumSettings{};
+    s.nperseg = 64;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;
+    const auto* image =
+        dynamic_cast<const ImageSeries*>(fig.axes().front()->series().front().get());
+    ASSERT_NE(image, nullptr);
+    EXPECT_EQ(image->rows(), 33u);
+}

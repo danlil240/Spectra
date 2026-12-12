@@ -64,10 +64,12 @@ SpectrogramResult series_spectrogram(std::span<const double> t_s,
 // Spectrum
 // ---------------------------------------------------------------------------
 
-SpectrumSeries spectrum_series(std::span<const double> t_seconds, std::span<const float> values)
+SpectrumSeries spectrum_series(std::span<const double> t_seconds,
+                               std::span<const float>  values,
+                               const SpectrumOptions&  opts)
 {
     SpectrumSeries  out;
-    const PsdResult psd = series_psd(t_seconds, values);
+    const PsdResult psd = series_psd(t_seconds, values, opts);
     if (!psd.ok())
     {
         out.error = psd.error.empty() ? std::string("no spectrum") : psd.error;
@@ -75,6 +77,8 @@ SpectrumSeries spectrum_series(std::span<const double> t_seconds, std::span<cons
     }
     out.irregular_sampling = psd.irregular_sampling;
     out.frequency_hz       = psd.frequency_hz;
+    out.psd                = psd.psd;
+    out.nperseg            = psd.nperseg;
     out.db.resize(psd.psd.size());
     for (size_t i = 0; i < psd.psd.size(); ++i)
     {
@@ -133,11 +137,14 @@ std::pair<std::vector<double>, std::vector<float>> mark_gaps(std::span<const dou
     return out;
 }
 
-SpectrogramImage spectrogram_image(std::span<const double> t_seconds, std::span<const float> values)
+SpectrogramImage spectrogram_image(std::span<const double> t_seconds,
+                                   std::span<const float>  values,
+                                   const SpectrumOptions&  options)
 {
     SpectrogramImage out;
-    SpectrumOptions  opts;
-    opts.nperseg = spectrogram_nperseg(values.size());
+    SpectrumOptions  opts = options;
+    if (opts.nperseg == 0)
+        opts.nperseg = spectrogram_nperseg(values.size());
     const auto [gap_t, gap_v] =
         mark_gaps(t_seconds, values, 0.5 * static_cast<double>(opts.nperseg));
     const SpectrogramResult r = series_spectrogram(gap_t, gap_v, opts);
@@ -157,6 +164,7 @@ SpectrogramImage spectrogram_image(std::span<const double> t_seconds, std::span<
                                                                   : kSpectrogramMaxColumns;
     const double width = out.cols > 1 ? span / static_cast<double>(out.cols - 1) : step;
     out.rows           = r.rows;
+    out.nperseg        = r.nperseg;
     out.t0             = first - 0.5 * width;
     out.t1             = first + (static_cast<double>(out.cols) - 0.5) * width;
     const double df    = r.sample_rate_hz / static_cast<double>(r.nfft);

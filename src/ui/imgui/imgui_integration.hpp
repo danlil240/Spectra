@@ -673,6 +673,19 @@ class ImGuiIntegration
     // Time Unit"); Auto reads it from the x axis label.
     SpectrumTimeUnit spectrum_time_unit() const { return spectrum_time_unit_; }
     void             set_spectrum_time_unit(SpectrumTimeUnit u) { spectrum_time_unit_ = u; }
+    // Spectrum Options (window, segment, overlap, scale) for Show Spectrum /
+    // Spectrogram.  The dialog's Apply stores them and redraws the active
+    // spectrum figure through the handler (false: the active figure is none).
+    const SpectrumSettings& spectrum_settings() const { return spectrum_settings_; }
+    void                    set_spectrum_settings(const SpectrumSettings& s);
+    void                    open_spectrum_options();
+    bool                    is_spectrum_options_open() const { return spectrum_options_open_; }
+    void set_spectrum_redraw_handler(std::function<bool(const SpectrumSettings&)> redraw,
+                                     std::function<bool()> active_is_spectrum)
+    {
+        spectrum_redraw_    = std::move(redraw);
+        spectrum_is_active_ = std::move(active_is_spectrum);
+    }
     // Figure tab headers (with the "+" new-figure button) and split-view
     // splitters.  They follow the canvas unless an adapter that hides the
     // canvas (e.g. spectra-px4) turns them back on to keep figures and splits.
@@ -1005,6 +1018,13 @@ class ImGuiIntegration
     bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
     bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
     SpectrumTimeUnit spectrum_time_unit_ = SpectrumTimeUnit::Auto;
+    SpectrumSettings spectrum_settings_;
+    SpectrumSettings spectrum_options_edit_;   // what the open dialog shows
+    bool             spectrum_options_open_ = false;
+    std::string      spectrum_options_status_;
+
+    std::function<bool(const SpectrumSettings&)> spectrum_redraw_;
+    std::function<bool()>                        spectrum_is_active_;
 
     enum class Section
     {

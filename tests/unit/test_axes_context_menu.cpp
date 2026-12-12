@@ -32,6 +32,7 @@ void register_menu_commands(CommandRegistry& reg)
     add("series.paste", "Paste Series", "Ctrl+V");
     add("data.show_spectrum", "Show Spectrum", "");
     add("data.show_spectrogram", "Show Spectrogram", "");
+    add("data.spectrum_options", "Spectrum Options...", "");
 }
 
 const AxesMenuItem* find_command(const std::vector<AxesMenuItem>& items, const std::string& id)
@@ -223,6 +224,31 @@ TEST(AxesContextMenu, SpectrumItemsOnlyWhenOffered)
     CommandRegistry bare;
     items = build_axes_context_menu(st, &bare);
     EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
+}
+
+// S5-10: Spectrum Options... next to Show Spectrum, and on a spectrum tab
+// (where nothing is selected) on its own.
+TEST(AxesContextMenu, SpectrumOptionsWithTheSpectrumItemsAndOnSpectrumTabs)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+
+    AxesContextMenuState st;
+    auto                 items = build_axes_context_menu(st, &reg);
+    EXPECT_EQ(find_command(items, "data.spectrum_options"), nullptr);
+
+    st.spectrum_views = true;
+    items             = build_axes_context_menu(st, &reg);
+    EXPECT_NE(find_command(items, "data.spectrum_options"), nullptr);
+
+    st.spectrum_views  = false;
+    st.spectrum_figure = true;
+    items              = build_axes_context_menu(st, &reg);
+    const auto* opts   = find_command(items, "data.spectrum_options");
+    ASSERT_NE(opts, nullptr);
+    EXPECT_EQ(opts->label, "Spectrum Options...");
+    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
+    expect_well_formed_separators(items);
 }
 
 TEST(AxesContextMenu, MultipleAxesAddsLinkActions)

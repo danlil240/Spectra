@@ -70,6 +70,8 @@ struct AxesContextMenuState
     // Auto stands for with this series' axis label ("ms").
     int         spectrum_time_unit = 0;
     std::string spectrum_auto_unit = "s";
+    // The figure is a spectrum / spectrogram tab: offer Spectrum Options...
+    bool spectrum_figure = false;
 };
 
 // Builds the ordered item list for the axes context menu.  Command items are

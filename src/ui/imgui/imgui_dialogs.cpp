@@ -745,6 +745,107 @@ void ImGuiIntegration::draw_transform_params_dialog()
     ImGui::End();
 }
 
+void ImGuiIntegration::set_spectrum_settings(const SpectrumSettings& s)
+{
+    spectrum_settings_ = s;
+    if (spectrum_redraw_)
+        spectrum_redraw_(spectrum_settings_);
+}
+
+void ImGuiIntegration::open_spectrum_options()
+{
+    spectrum_options_edit_ = spectrum_settings_;
+    spectrum_options_status_.clear();
+    spectrum_options_open_ = true;
+}
+
+// Spectrum Options (S5-10): a small dialog; Apply redraws the active spectrum
+// tab and is used by the next Show Spectrum / Spectrogram.
+void ImGuiIntegration::draw_spectrum_options_dialog()
+{
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f),
+                            ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::Begin("Spectrum Options##spectrum_options",
+                      &spectrum_options_open_,
+                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+        && ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        spectrum_options_open_ = false;
+        ImGui::End();
+        return;
+    }
+
+    SpectrumSettings& e = spectrum_options_edit_;
+    ImGui::PushItemWidth(200.0f);
+    static constexpr SpectralWindow WINDOWS[] = {SpectralWindow::Hann,
+                                                 SpectralWindow::Hamming,
+                                                 SpectralWindow::Rectangular};
+    if (ImGui::BeginCombo("Window", spectral_window_name(e.window)))
+    {
+        for (SpectralWindow w : WINDOWS)
+            if (ImGui::Selectable(spectral_window_name(w), w == e.window))
+                e.window = w;
+        ImGui::EndCombo();
+    }
+    const std::string seg =
+        e.nperseg == 0 ? std::string("Automatic") : std::to_string(e.nperseg) + " samples";
+    if (ImGui::BeginCombo("Segment length", seg.c_str()))
+    {
+        if (ImGui::Selectable("Automatic", e.nperseg == 0))
+            e.nperseg = 0;
+        for (size_t n = 64; n <= 16384; n *= 2)
+        {
+            const std::string label = std::to_string(n) + " samples";
+            if (ImGui::Selectable(label.c_str(), e.nperseg == n))
+                e.nperseg = n;
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Longer segments: finer frequency resolution, less averaging "
+                          "(spectrum) or coarser time steps (spectrogram)");
+    int overlap_pct = static_cast<int>(std::lround(e.overlap * 100.0));
+    if (ImGui::SliderInt("Overlap", &overlap_pct, 0, 90, "%d %%"))
+        e.overlap = static_cast<double>(overlap_pct) / 100.0;
+    int scale = e.linear ? 1 : 0;
+    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (units\xC2\xB2/Hz)\0");
+    e.linear = scale == 1;
+    ImGui::PopItemWidth();
+
+    // Always one line, so the dialog keeps its size when the status appears.
+    ImGui::TextDisabled("%s",
+                        spectrum_options_status_.empty() ? " "
+                                                         : spectrum_options_status_.c_str());
+    ImGui::Separator();
+    const auto& colors = ui::theme();
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(colors.accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(colors.accent_hover));
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.text_inverse));
+    const bool apply = ImGui::Button("Apply", ImVec2(100.0f, 0.0f));
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    if (ImGui::Button("Defaults", ImVec2(100.0f, 0.0f)))
+        e = SpectrumSettings{};
+    ImGui::SameLine();
+    if (ImGui::Button("Close", ImVec2(100.0f, 0.0f)))
+        spectrum_options_open_ = false;
+    if (apply)
+    {
+        spectrum_settings_ = e;
+        const bool redrawn = spectrum_redraw_ && spectrum_redraw_(spectrum_settings_);
+        spectrum_options_status_ =
+            redrawn ? "Redrawn; also used for the next ones." : "Used for the next spectrum.";
+    }
+    ImGui::End();
+}
+
 void ImGuiIntegration::draw_shortcut_sheet()
 {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1138,6 +1239,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
                 guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
         }
+        menu_state.spectrum_figure =
+            canvas_visible_ && spectrum_is_active_ && spectrum_is_active_();
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
         if (ax_2d)

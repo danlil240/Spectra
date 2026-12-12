@@ -441,6 +441,35 @@ TEST_F(UiShellFixture, FullscreenMaximizesThePaneAndRestoresTheLayout)
     EXPECT_EQ(ui.undo_mgr.undo_count(), undo_before);
 }
 
+// QA S4-23: the palette finds the property edits and the spectrum by the
+// words people type.
+TEST_F(UiShellFixture, PaletteFindsPropertyEditsAndSpectrum)
+{
+    auto& ui = build(true);
+    const struct
+    {
+        const char* query;
+        const char* first;
+    } cases[] = {{"line width", "series.edit_style"},
+                 {"marker", "series.edit_style"},
+                 {"title", "axes.edit_properties"},
+                 {"axis label", "axes.edit_properties"},
+                 {"fft", "data.show_spectrum"}};
+    for (const auto& c : cases)
+    {
+        SCOPED_TRACE(c.query);
+        const auto results = ui.cmd_registry.search(c.query, 5);
+        ASSERT_FALSE(results.empty());
+        EXPECT_EQ(results.front().command->id, c.first);
+    }
+    // "label": the series label and the axis labels come first.
+    const auto label = ui.cmd_registry.search("label", 5);
+    ASSERT_GE(label.size(), 2u);
+    std::vector<std::string> top = {label[0].command->id, label[1].command->id};
+    std::sort(top.begin(), top.end());
+    EXPECT_EQ(top, (std::vector<std::string>{"axes.edit_properties", "series.edit_style"}));
+}
+
 // ─── file.load_workspace with no figure open ─────────────────────────────────
 
 namespace

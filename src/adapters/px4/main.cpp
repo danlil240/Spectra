@@ -195,7 +195,10 @@ int main(int argc, char** argv)
         // app's app.quit: it closes the windows and ends the loop below.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
         // The app has no inspector: these would open an empty panel beside its own.
-        for (const char* id : {"view.fullscreen", "panel.toggle_inspector"})
+        for (const char* id : {"view.fullscreen",
+                               "panel.toggle_inspector",
+                               "series.edit_style",
+                               "axes.edit_properties"})
         {
             ui_ctx->shortcut_mgr.unbind_command(id);
             ui_ctx->cmd_registry.unregister_command(id);

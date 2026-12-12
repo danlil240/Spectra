@@ -53,6 +53,7 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
             else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
                 data = {s->x_data(), s->y_data()};
             data.x_offset    = sp->x_offset();
+            data.label       = sp->label();
             const double yo = sp->y_offset();
             if (yo != 0.0)
             {
@@ -139,8 +140,9 @@ void CustomTransformDialog::refresh_series_info()
                 continue;
             }
             SeriesInfo info;
-            info.label      = sp->label().empty() ? ("Series " + std::to_string(si)) : sp->label();
-            info.axes_index = ai;
+            info.label = sp->label().empty() ? ("Series " + std::to_string(si)) : sp->label();
+            info.formula_name = series_formula_name(sp->label());
+            info.axes_index   = ai;
             info.series_index = si;
 
             if (auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
@@ -598,19 +600,35 @@ void CustomTransformDialog::draw_variable_reference()
         ImGui::TextColored(ImVec4(colors.accent.r, colors.accent.g, colors.accent.b, 1.0f),
                            "Series data:");
 
+        // A series is s<k>_y or its name (S5-16); a click inserts the name.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+        ImGui::PushStyleColor(
+            ImGuiCol_Button,
+            ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
         for (size_t i = 0; i < series_info_.size(); ++i)
         {
-            const auto& si = series_info_[i];
-            ImGui::BulletText("s%zu_x, s%zu_y — %s (%zu pts)",
-                              i,
-                              i,
-                              si.label.c_str(),
-                              si.point_count);
+            const auto&       si    = series_info_[i];
+            const std::string index = "s" + std::to_string(i) + "_y";
+            const std::string& named = si.formula_name;
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton(index.c_str()))
+                insert_snippet(index.c_str());
+            if (!named.empty() && named != index)
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(named.c_str()))
+                    insert_snippet(named.c_str());
+            }
+            ImGui::SameLine();
+            ImGui::Text("%s (%zu pts; also s%zu_x)", si.label.c_str(), si.point_count, i);
+            ImGui::PopID();
         }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         ImGui::Spacing();
         ImGui::TextColored(
             ImVec4(colors.text_tertiary.r, colors.text_tertiary.g, colors.text_tertiary.b, 1.0f),
-            "Tip: use s0_y * s1_y to multiply two series together");
+            "Tip: click a name to insert it; s0_y * s1_y multiplies two series");
     }
 
     ImGui::Unindent(tokens::SPACE_2);
@@ -986,6 +1004,9 @@ void CustomTransformDialog::validate_formula()
             {
                 validation_error_ += "\n'" + name + "' is series " + std::to_string(k)
                                      + ": write s" + std::to_string(k) + "_y";
+                const std::string named = series_formula_name(name);
+                if (!named.empty())
+                    validation_error_ += " or " + named;
                 break;
             }
         }

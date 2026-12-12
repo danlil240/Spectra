@@ -109,6 +109,7 @@ class CustomTransformDialog
     struct SeriesInfo
     {
         std::string label;
+        std::string formula_name;   // series_formula_name() of the label; "" when unnamed
         size_t      point_count  = 0;
         int         axes_index   = 0;
         int         series_index = 0;

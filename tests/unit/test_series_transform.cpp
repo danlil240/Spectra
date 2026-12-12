@@ -480,11 +480,9 @@ TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
     EXPECT_FALSE(dlg.apply());
     EXPECT_EQ(p.bottom->series().size(), 1u);
 
-    // A series name used as a variable: the error says which s<k>_y it is.
+    // S5-16: a series name is a variable too.
     dlg.set_formula("temp * 2");
-    EXPECT_FALSE(dlg.formula_valid());
-    EXPECT_NE(dlg.validation_error().find("write s2_y"), std::string::npos)
-        << dlg.validation_error();
+    EXPECT_TRUE(dlg.formula_valid()) << dlg.validation_error();
 
     // Past the last series.
     dlg.set_formula("s3_y");
@@ -568,4 +566,25 @@ TEST(SeriesTransformDialog, PreselectAxesWhenNoSelection)
     ASSERT_EQ(targets.size(), 1u);
     EXPECT_EQ(targets[0].series, p.temp);
 }
+
+// S5-16: a formula names series by their labels, spaces and units included.
+TEST(SeriesTransformDialog, SeriesAreNamedByLabel)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    add_line(ax, "Temp [degC]", {0, 1, 2}, {10, 20, 30});
+    auto&                     rate = add_line(ax, "rate", {0, 1, 2}, {1, 1, 1});
+    ui::CustomTransformDialog dlg;
+    dlg.open(&fig);
+    ui::SelectionContext sel;
+    sel.select_series(&fig, &ax, 0, &rate, 1);
+    dlg.preselect(resolve_transform_targets(sel, &fig, nullptr));
+    dlg.set_formula("Temp_degC * 1.8 + 32");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    const auto* out = dynamic_cast<const LineSeries*>(ax.series()[2].get());
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{50, 68, 86}));
+}
+
 #endif

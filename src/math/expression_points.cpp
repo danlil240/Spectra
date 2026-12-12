@@ -37,7 +37,47 @@ bool parse_series_name(const std::string& name, size_t& series, char& component)
     return ec == std::errc{} && ptr == last;
 }
 
+// Series k whose label names `name` (see series_formula_name()), or npos.
+size_t series_by_name(const std::vector<ExpressionSeriesData>& series, const std::string& name)
+{
+    for (size_t k = 0; k < series.size(); ++k)
+    {
+        const std::string& label = series[k].label;
+        if (label.empty())
+            continue;
+        if (series_formula_name(label) == name)
+            return k;
+        if (name.size() > 1 && name[0] == '$' && name.compare(1, std::string::npos, label) == 0)
+            return k;
+    }
+    return std::string::npos;
+}
+
 }   // namespace
+
+std::string series_formula_name(std::string_view label)
+{
+    std::string out;
+    bool        gap = false;
+    for (char c : label)
+    {
+        const auto u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || c == '_')
+        {
+            if (gap && !out.empty())
+                out += '_';
+            gap = false;
+            out += c;
+        }
+        else
+        {
+            gap = true;
+        }
+    }
+    if (!out.empty() && std::isdigit(static_cast<unsigned char>(out[0])))
+        out.insert(out.begin(), '_');
+    return out;
+}
 
 ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
                                    std::vector<ExpressionSeriesData> series)
@@ -70,6 +110,12 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
                           : component == 'y' ? Source::SeriesY
                                              : Source::SeriesCount;
         }
+        else if (const size_t by_name = series_by_name(series_, name);
+                 by_name != std::string::npos)
+        {
+            slot.series = by_name;
+            slot.source = Source::SeriesY;
+        }
         if (slot.source == Source::Unknown)
             unknown_.push_back(name);
     }
@@ -88,6 +134,17 @@ std::string ExpressionPoints::unknown_names_error() const
         out += ", s0_y, s0_x, s0_n";
     else if (series_.size() > 1)
         out += ", s0_y ... s" + std::to_string(series_.size() - 1) + "_y (also _x, _n)";
+    for (const auto& s : series_)
+    {
+        const std::string name     = series_formula_name(s.label);
+        const bool        built_in = name == "x" || name == "t" || name == "y" || name == "i"
+                              || name == "n";
+        if (!name.empty() && !built_in)
+        {
+            out += " or a series name such as " + name;
+            break;
+        }
+    }
     return out;
 }
 

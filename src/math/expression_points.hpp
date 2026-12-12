@@ -11,6 +11,11 @@
 //   i, n    the point's index and the number of points
 //   s<k>_x, s<k>_y   x and y of series k of `series` at the point's time
 //   s<k>_n  the length of series k
+//   <name>  y of the series whose label is <name> after series_formula_name()
+//           ("Temp [degC]" -> Temp_degC, "temp_c" -> temp_c), the same as its
+//           s<k>_y; also $<label> when the label is a valid $variable
+//           ("$vehicle/xyz[0]").  The first series wins when two labels give
+//           the same name; the built-in names above always win.
 // Any other name is NaN; unknown_names() lists them.
 //
 // Series are combined by time, not by index: s<k>_y is series k linearly
@@ -37,6 +42,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectra
@@ -49,7 +55,13 @@ struct ExpressionSeriesData
     std::span<const float> x;
     std::span<const float> y;
     double                 x_offset = 0.0;   // time of sample k = x_offset + x[k]
+    std::string            label;            // the series' name (may be empty)
 };
+
+// The name a formula uses for a series labelled `label`: every run of
+// characters other than letters, digits and '_' becomes one '_', with none at
+// either end, and a leading digit gets a '_' in front.  "" for an empty label.
+std::string series_formula_name(std::string_view label);
 
 class ExpressionPoints
 {

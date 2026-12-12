@@ -348,108 +348,7 @@ jobs:
   # backend, which exits with "Unix domain socket daemon not supported" there.
   python-wheels:
     needs: ci-gate
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15-intel, macos-15]
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Vulkan SDK (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/azure-cli.list
-          sudo apt-get update
-          sudo apt-get install -y \
-            libvulkan-dev \
-            vulkan-validationlayers \
-            libwayland-dev \
-            libxrandr-dev \
-            libxinerama-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxkbcommon-dev \
-            libgl1-mesa-dev \
-            libzstd-dev \
-            liblz4-dev \
-            glslang-tools
-
-      - name: Install Vulkan SDK (macOS)
-        if: runner.os == 'macOS'
-        run: brew install vulkan-headers vulkan-loader glslang molten-vk
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Install cibuildwheel
-        run: pip install cibuildwheel==2.21.3
-
-      - name: Build wheels
-        run: cibuildwheel --output-dir wheelhouse
-        env:
-          CIBW_ARCHS_LINUX: x86_64
-          CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-*"
-          CIBW_SKIP: "*-musllinux_* *-manylinux_i686 *-win32 pp*"
-          CIBW_BUILD_VERBOSITY: 1
-          # No GPU in the test environment: import + version check, and verify the
-          # multiproc binaries are bundled at spectra/_bin/.
-          CIBW_TEST_COMMAND: >-
-            python -c "import spectra, sys; print(spectra.__version__)" &&
-            python {project}/.github/scripts/check_wheel.py {project}/version.txt
-          # manylinux_2_34 is currently emitting x86_64_v2 ISA notes for our wheel.
-          # Use manylinux_2_28 for a stable x86_64 baseline auditwheel target.
-          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-          # spectra/_bin/spectra-backend and spectra-window link the Vulkan loader;
-          # it must come from the user's system (it finds the system ICDs), so
-          # auditwheel must not graft libvulkan into the wheel.
-          CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
-            auditwheel repair --exclude libvulkan.so.1 -w {dest_dir} {wheel}
-          # manylinux_2_28's default gcc-toolset-12 lacks C++20 <format>; use
-          # gcc-toolset-13 (installed in CIBW_BEFORE_ALL_LINUX) instead.
-          CIBW_ENVIRONMENT_LINUX: >
-            CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc
-            CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
-            PATH=/opt/rh/gcc-toolset-13/root/usr/bin:$PATH
-            CFLAGS="-march=x86-64 -mtune=generic"
-            CXXFLAGS="-march=x86-64 -mtune=generic"
-            CMAKE_ARGS="-DCMAKE_C_FLAGS=-march=x86-64 -DCMAKE_CXX_FLAGS=-march=x86-64"
-          CIBW_BEFORE_ALL_LINUX: >
-            dnf -y install git cmake ninja-build gcc-toolset-13 &&
-            git clone https://github.com/KhronosGroup/glslang.git --depth 1 --branch 14.2.0 &&
-            cd glslang && 
-            mkdir build && cd build && 
-            cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=0 .. && 
-            ninja && 
-            cp StandAlone/glslang /usr/local/bin/glslangValidator && 
-            cd / && 
-            rm -rf /glslang && 
-            dnf -y install
-            vulkan-loader-devel
-            vulkan-headers
-            mesa-libGL-devel
-            libXrandr-devel
-            libXinerama-devel
-            libXcursor-devel
-            libXi-devel
-            libxkbcommon-devel
-            wayland-devel
-          CIBW_ENVIRONMENT_MACOS: >
-            MACOSX_DEPLOYMENT_TARGET=15.0
-            CFLAGS="-mmacosx-version-min=15.0"
-            CXXFLAGS="-mmacosx-version-min=15.0"
-            CMAKE_ARGS="-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
-          # (CIBW_BUILD_MACOS / CIBW_REPAIR_MACOS / *_MACOS_ARM64 were removed: they are
-          # not cibuildwheel options and were silently ignored, so macOS wheels have
-          # always used the default delocate repair, which stays unchanged.)
-
-      - name: Upload wheels
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-${{ matrix.os }}
-          path: wheelhouse/*.whl
+    uses: ./.github/workflows/wheels.yml
 
   # ─── Linux wheel render smoke (lavapipe) ──────────────────────────────
   # cibuildwheel's manylinux test container has no Xvfb/lavapipe, so the real
@@ -478,10 +377,10 @@ jobs:
           name: wheels-ubuntu-24.04
           path: wheelhouse/
 
-      - name: Install cp312 wheel
+      - name: Install the Linux wheel
         run: |
           set -euo pipefail
-          whl="$(ls wheelhouse/*-cp312-cp312-*manylinux*.whl)"
+          whl="$(ls wheelhouse/*-py3-none-*manylinux*.whl)"
           python -m pip install "$whl"
 
       - name: Pin Vulkan ICD to lavapipe

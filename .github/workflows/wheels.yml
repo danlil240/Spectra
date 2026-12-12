@@ -1,0 +1,167 @@
+name: Python wheels
+
+# Builds the spectra-plot wheels. The release workflow calls this after its CI
+# gate and publishes the result; a pull request that changes how wheels are built
+# runs it too, so a broken wheel build shows up before a release tag.
+#
+# One wheel per platform (py3-none, see wheel.py-api in pyproject.toml): the
+# wheel holds no Python extension module, only the Python package and the
+# spectra-backend / spectra-window programs. cibuildwheel builds it once with the
+# oldest Python, then installs and tests that same wheel on every listed version.
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/wheels.yml
+      - .github/scripts/check_wheel.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  python-wheels:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Vulkan SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/azure-cli.list
+          sudo apt-get update
+          sudo apt-get install -y \
+            libvulkan-dev \
+            vulkan-validationlayers \
+            libwayland-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libgl1-mesa-dev \
+            libzstd-dev \
+            liblz4-dev \
+            glslang-tools
+
+      - name: Install Vulkan SDK (macOS, Apple Silicon)
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: brew install vulkan-headers vulkan-loader glslang molten-vk
+
+      # Homebrew no longer has ready-made Intel packages for vulkan-loader,
+      # glslang and their build tools, so `brew install` compiled them (and a new
+      # CMake) from source: 42 minutes in the v0.5.1 release. vulkan-headers and
+      # molten-vk still have Intel packages; the loader and glslangValidator are
+      # built here with the runner's own CMake, which takes a few minutes. The
+      # loader goes to /usr/local, where Homebrew's would have gone, so the wheel
+      # finds the Vulkan drivers the same way as before.
+      - name: Install Vulkan SDK (macOS, Intel)
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+        run: |
+          set -euo pipefail
+          brew install vulkan-headers molten-vk
+          ver="$(brew list --versions vulkan-headers | awk '{print $2}')"
+          src="$RUNNER_TEMP/vk-src"
+          mkdir -p "$src"
+          git clone --depth 1 --branch "vulkan-sdk-${ver}" \
+            https://github.com/KhronosGroup/Vulkan-Loader.git "$src/Vulkan-Loader"
+          cmake -S "$src/Vulkan-Loader" -B "$src/Vulkan-Loader/build" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix vulkan-headers)" \
+            -DVULKAN_HEADERS_INSTALL_DIR="$(brew --prefix vulkan-headers)" \
+            -DBUILD_TESTS=OFF
+          cmake --build "$src/Vulkan-Loader/build" --parallel
+          sudo cmake --install "$src/Vulkan-Loader/build"
+          # Same glslang as the Linux wheels, without the optimizer (no SPIRV-Tools).
+          git clone --depth 1 --branch 14.2.0 \
+            https://github.com/KhronosGroup/glslang.git "$src/glslang"
+          cmake -S "$src/glslang" -B "$src/glslang/build" \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=0 -DGLSLANG_TESTS=OFF
+          cmake --build "$src/glslang/build" --parallel --target glslang-standalone
+          sudo cp "$src/glslang/build/StandAlone/glslang" /usr/local/bin/glslangValidator
+          glslangValidator --version | head -1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install cibuildwheel
+        run: pip install cibuildwheel==2.21.3
+
+      - name: Build wheels
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_ARCHS_LINUX: x86_64
+          CIBW_BUILD: "cp39-* cp310-* cp311-* cp312-* cp313-*"
+          CIBW_SKIP: "*-musllinux_* *-manylinux_i686 *-win32 pp*"
+          CIBW_BUILD_VERBOSITY: 1
+          # No GPU in the test environment: import + version check, and verify the
+          # multiproc binaries are bundled at spectra/_bin/.
+          CIBW_TEST_COMMAND: >-
+            python -c "import spectra, sys; print(spectra.__version__)" &&
+            python {project}/.github/scripts/check_wheel.py {project}/version.txt
+          # manylinux_2_34 is currently emitting x86_64_v2 ISA notes for our wheel.
+          # Use manylinux_2_28 for a stable x86_64 baseline auditwheel target.
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          # spectra/_bin/spectra-backend and spectra-window link the Vulkan loader;
+          # it must come from the user's system (it finds the system ICDs), so
+          # auditwheel must not graft libvulkan into the wheel.
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
+            auditwheel repair --exclude libvulkan.so.1 -w {dest_dir} {wheel}
+          # manylinux_2_28's default gcc-toolset-12 lacks C++20 <format>; use
+          # gcc-toolset-13 (installed in CIBW_BEFORE_ALL_LINUX) instead.
+          CIBW_ENVIRONMENT_LINUX: >
+            CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc
+            CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+            PATH=/opt/rh/gcc-toolset-13/root/usr/bin:$PATH
+            CFLAGS="-march=x86-64 -mtune=generic"
+            CXXFLAGS="-march=x86-64 -mtune=generic"
+            CMAKE_ARGS="-DCMAKE_C_FLAGS=-march=x86-64 -DCMAKE_CXX_FLAGS=-march=x86-64"
+          CIBW_BEFORE_ALL_LINUX: >
+            dnf -y install git cmake ninja-build gcc-toolset-13 &&
+            git clone https://github.com/KhronosGroup/glslang.git --depth 1 --branch 14.2.0 &&
+            cd glslang && 
+            mkdir build && cd build && 
+            cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=0 .. && 
+            ninja && 
+            cp StandAlone/glslang /usr/local/bin/glslangValidator && 
+            cd / && 
+            rm -rf /glslang && 
+            dnf -y install
+            vulkan-loader-devel
+            vulkan-headers
+            mesa-libGL-devel
+            libXrandr-devel
+            libXinerama-devel
+            libXcursor-devel
+            libXi-devel
+            libxkbcommon-devel
+            wayland-devel
+          CIBW_ENVIRONMENT_MACOS: >
+            MACOSX_DEPLOYMENT_TARGET=15.0
+            CFLAGS="-mmacosx-version-min=15.0"
+            CXXFLAGS="-mmacosx-version-min=15.0"
+            CMAKE_ARGS="-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"
+          # (CIBW_BUILD_MACOS / CIBW_REPAIR_MACOS / *_MACOS_ARM64 were removed: they are
+          # not cibuildwheel options and were silently ignored, so macOS wheels have
+          # always used the default delocate repair, which stays unchanged.)
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl

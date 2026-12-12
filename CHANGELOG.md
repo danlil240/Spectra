@@ -19,6 +19,7 @@ summarise the main changes rather than listing every commit.
 ### Changed
 
 - The PX4 docs page starts with installing from the downloads (Windows installer, APT, macOS archive) instead of building from source; `spectra-px4` has shipped in every package already.
+- The Python package ships one wheel per platform that works with every supported Python version (`py3-none`), instead of one wheel per Python version. The wheel has no Python extension module, so its contents are unchanged; releases build it once per platform and test it on Python 3.9 to 3.13.
 
 ## [0.5.1] - 2026-12-12
 

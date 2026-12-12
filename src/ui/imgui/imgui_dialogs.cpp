@@ -1590,6 +1590,27 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 ui::log_ui_action("axes_context_menu", "series_style", "ok");
                 show_series_in_inspector(figure, target);
             }
+            // Spectrum of the clicked line (S5-14): selects it, as the command
+            // acts on the selection, and opens the new figure.
+            if (canvas_visible_ && command_registry_
+                && (dynamic_cast<const LineSeries*>(target)
+                    || dynamic_cast<const ScatterSeries*>(target)))
+            {
+                static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
+                                                               "data.show_spectrogram"};
+                for (const char* id : SPECTRUM_IDS)
+                {
+                    const Command* cmd = command_registry_->find(id);
+                    if (cmd && series_item(cmd->label.c_str(), id, false))
+                    {
+                        ui::log_ui_action("axes_context_menu", "series_spectrum", "ok");
+                        if (select_only_series(figure, target))
+                            command_registry_->execute(id);
+                        context_menu_series_ = nullptr;
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
             for (size_t i = 0; i < series_context_actions_.size(); ++i)
             {
                 const std::string id = "action" + std::to_string(i);
@@ -1909,8 +1930,16 @@ void ImGuiIntegration::open_inspector_panel()
 // Select @p series and show its properties in the inspector's Series tab.
 void ImGuiIntegration::show_series_in_inspector(Figure& figure, Series* series)
 {
-    if (!series)
+    if (!select_only_series(figure, series))
         return;
+    active_section_ = Section::Series;
+    open_inspector_panel();
+}
+
+bool ImGuiIntegration::select_only_series(Figure& figure, Series* series)
+{
+    if (!series)
+        return false;
     auto try_select = [&](AxesBase* axes_ptr, int ax_idx) -> bool
     {
         if (!axes_ptr)
@@ -1939,10 +1968,7 @@ void ImGuiIntegration::show_series_in_inspector(Figure& figure, Series* series)
         found = try_select(figure.axes()[i].get(), static_cast<int>(i));
     for (size_t i = 0; !found && i < figure.all_axes().size(); ++i)
         found = try_select(figure.all_axes()[i].get(), static_cast<int>(i));
-    if (!found)
-        return;
-    active_section_ = Section::Series;
-    open_inspector_panel();
+    return found;
 }
 
 // ─── Axis Link Indicators (colored chain icon on linked axes) ────────────────

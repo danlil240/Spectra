@@ -1138,91 +1138,117 @@ void ImGuiIntegration::draw_command_bar()
 
         ImGui::SameLine();
 
-        {
-            // Target and mode are shown at the top so the user knows what a
-            // click changes; every apply is one undoable step.
-            const auto targets     = resolve_transform_targets(selection_ctx_,
-                                                           current_figure_,
-                                                           transform_current_plot());
-            // With nothing selected a transform applies only when the plot has
-            // one series; with several, the menu asks for a selection (S2-08).
-            const bool has_targets = !targets.targets.empty() && !targets.needs_selection();
-
-            std::vector<MenuItem> xform_items;
-            auto                  names = TransformRegistry::instance().available_transforms();
-            xform_items.reserve(names.size() + 6);
-
-            MenuItem overwrite_item("Overwrite current series",
-                                    [this]() { set_transform_overwrite(!transform_overwrite_); });
-            overwrite_item.checked   = [this]() { return transform_overwrite_; };
-            overwrite_item.keep_open = true;
-            xform_items.push_back(std::move(overwrite_item));
-            xform_items.emplace_back(describe_transform_targets(targets), nullptr);
-            if (targets.needs_selection())
-            {
-                const std::string label =
-                    "Select All " + std::to_string(targets.targets.size()) + " Series in Plot";
-                MenuItem select_all(label,
-                                    [this, list = targets.targets]()
-                                    {
-                                        selection_ctx_.clear();
-                                        for (const auto& t : list)
-                                        {
-                                            int ax_idx = 0;
-                                            int s_idx  = 0;
-                                            for (size_t a = 0; a < current_figure_->axes().size();
-                                                 ++a)
-                                                if (current_figure_->axes()[a].get() == t.axes)
-                                                    ax_idx = static_cast<int>(a);
-                                            for (size_t k = 0; k < t.axes->series().size(); ++k)
-                                                if (t.axes->series()[k].get() == t.series)
-                                                    s_idx = static_cast<int>(k);
-                                            selection_ctx_.add_series(current_figure_,
-                                                                      t.axes,
-                                                                      t.axes,
-                                                                      ax_idx,
-                                                                      t.series,
-                                                                      s_idx);
-                                        }
-                                    });
-                select_all.keep_open = true;
-                xform_items.push_back(std::move(select_all));
-            }
-            xform_items.emplace_back(transform_overwrite_
-                                         ? "Replaces the series data (Ctrl+Z undoes)"
-                                         : "Adds a transformed copy (Ctrl+Z undoes)",
-                                     nullptr);
-            xform_items.emplace_back("", nullptr);
-
-            for (const auto& name : names)
-            {
-                if (name == "Identity")
-                    continue;   // No-op transform hidden from menu
-                const bool parameterized =
-                    (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT");
-                const std::string label = parameterized ? (name + "...") : name;
-                if (has_targets)
-                    xform_items.emplace_back(label, [this, name]() { apply_menu_transform(name); });
-                else
-                {
-                    MenuItem item(label, nullptr);
-                    if (targets.needs_selection())
-                        item.tooltip = []() -> std::string
-                        { return "Select the series to transform first (click a line)"; };
-                    xform_items.push_back(std::move(item));
-                }
-            }
-
-            xform_items.emplace_back("", nullptr);
-            xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
-
-            draw_menubar_menu("Transforms", xform_items);
-        }
+        draw_menubar_menu("Transforms", transforms_menu_items());
 
         (void)font_heading_;
     }
 
     end_command_bar();
+}
+
+std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items()
+{
+    // Target and mode are shown at the top so the user knows what a
+    // click changes; every apply is one undoable step.
+    const auto targets =
+        resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
+
+    // With nothing selected a transform applies only when the plot has one
+    // series; with several, the menu asks for a selection (S2-08).
+    const bool has_targets = !targets.targets.empty() && !targets.needs_selection();
+
+    std::vector<MenuItem> xform_items;
+    auto                  names = TransformRegistry::instance().available_transforms();
+    xform_items.reserve(names.size() + 6);
+
+    MenuItem overwrite_item("Overwrite current series",
+                            [this]() { set_transform_overwrite(!transform_overwrite_); });
+    overwrite_item.checked   = [this]() { return transform_overwrite_; };
+    overwrite_item.keep_open = true;
+    xform_items.push_back(std::move(overwrite_item));
+    xform_items.emplace_back(describe_transform_targets(targets), nullptr);
+    if (targets.needs_selection())
+    {
+        const std::string label =
+            "Select All " + std::to_string(targets.targets.size()) + " Series in Plot";
+        MenuItem select_all(label,
+                            [this, list = targets.targets]()
+                            {
+                                selection_ctx_.clear();
+                                for (const auto& t : list)
+                                {
+                                    int ax_idx = 0;
+                                    int s_idx  = 0;
+                                    for (size_t a = 0; a < current_figure_->axes().size(); ++a)
+                                        if (current_figure_->axes()[a].get() == t.axes)
+                                            ax_idx = static_cast<int>(a);
+                                    for (size_t k = 0; k < t.axes->series().size(); ++k)
+                                        if (t.axes->series()[k].get() == t.series)
+                                            s_idx = static_cast<int>(k);
+                                    selection_ctx_.add_series(current_figure_,
+                                                              t.axes,
+                                                              t.axes,
+                                                              ax_idx,
+                                                              t.series,
+                                                              s_idx);
+                                }
+                            });
+        select_all.keep_open = true;
+        xform_items.push_back(std::move(select_all));
+    }
+    xform_items.emplace_back(transform_overwrite_
+                                 ? "Replaces the series data (Ctrl+Z undoes)"
+                                 : "Adds a transformed copy (Ctrl+Z undoes)",
+                             nullptr);
+    xform_items.emplace_back("", nullptr);
+
+    for (const auto& name : names)
+    {
+        if (name == "Identity")
+            continue;   // No-op transform hidden from menu
+        const bool parameterized =
+            (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT");
+        const std::string label = parameterized ? (name + "...") : name;
+        if (has_targets)
+            xform_items.emplace_back(label, [this, name]() { apply_menu_transform(name); });
+        else
+        {
+            MenuItem item(label, nullptr);
+            if (targets.needs_selection())
+                item.tooltip = []() -> std::string
+                { return "Select the series to transform first (click a line)"; };
+            xform_items.push_back(std::move(item));
+        }
+    }
+
+    xform_items.emplace_back("", nullptr);
+    xform_items.emplace_back("Custom Formula...", [this]() { open_transform_dialog(); });
+
+    // Spectrum / spectrogram of the selected series in a new figure (S5-14).
+    if (canvas_visible_ && command_registry_ && command_registry_->find("data.show_spectrum"))
+    {
+        const bool one_selected = targets.from_selection && targets.targets.size() == 1;
+        xform_items.emplace_back("", nullptr);
+        static constexpr const char* SPECTRUM_IDS[] = {"data.show_spectrum",
+                                                       "data.show_spectrogram"};
+        for (const char* id : SPECTRUM_IDS)
+        {
+            const Command* cmd = command_registry_->find(id);
+            if (!cmd)
+                continue;
+            MenuItem item(cmd->label,
+                          one_selected ? std::function<void()>(
+                                             [this, cmd_id = std::string(id)]()
+                                             { command_registry_->execute(cmd_id); })
+                                       : nullptr);
+            if (!one_selected)
+                item.tooltip = []() -> std::string
+                { return "Select one line or scatter series first (click a line)"; };
+            xform_items.push_back(std::move(item));
+        }
+    }
+
+    return xform_items;
 }
 
 void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)

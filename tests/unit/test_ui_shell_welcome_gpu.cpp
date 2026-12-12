@@ -222,6 +222,77 @@ TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)
     backend.shutdown();
 }
 
+// Show Spectrum / Show Spectrogram are in the Transforms menu, enabled only
+// with exactly one series selected, and run the command (S5-14).
+TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure  fig(FigureConfig{.width = 800, .height = 600});
+        Axes&   ax = fig.subplot(1, 1, 1);
+        Series& a  = ax.line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                            std::vector<float>{0.0f, 1.0f, 4.0f});
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
+
+        CommandRegistry reg;
+        int             spectra_run = 0;
+        reg.register_command("data.show_spectrum", "Show Spectrum", [&]() { ++spectra_run; });
+        reg.register_command("data.show_spectrogram", "Show Spectrogram", []() {});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_command_registry(&reg);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+        auto frame = [&]()
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            ImGui::EndFrame();
+        };
+        auto find = [](const std::vector<ImGuiIntegration::MenuItem>& items,
+                       const std::string&                            label)
+        {
+            const ImGuiIntegration::MenuItem* found = nullptr;
+            for (const auto& it : items)
+                if (it.label == label)
+                    found = &it;
+            return found;
+        };
+
+        frame();
+        auto        items    = ui.transforms_menu_items();
+        const auto* spectrum = find(items, "Show Spectrum");
+        ASSERT_NE(spectrum, nullptr);
+        EXPECT_FALSE(spectrum->callback) << "nothing selected: the item is disabled";
+        ASSERT_TRUE(spectrum->tooltip);
+        EXPECT_NE(spectrum->tooltip().find("Select one"), std::string::npos);
+        EXPECT_NE(find(items, "Show Spectrogram"), nullptr);
+
+        ui.select_series(&fig, &ax, 0, &a, 0);
+        frame();
+        items    = ui.transforms_menu_items();
+        spectrum = find(items, "Show Spectrum");
+        ASSERT_NE(spectrum, nullptr);
+        ASSERT_TRUE(spectrum->callback);
+        spectrum->callback();
+        EXPECT_EQ(spectra_run, 1);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
 // Transforms > Scale... (and Offset, Clamp, FFT) asks for its parameters in a
 // dialog of its own.  It was drawn only while Plot > Plot Function... was open,
 // so from the menu the item did nothing (QA recheck S5-R1).

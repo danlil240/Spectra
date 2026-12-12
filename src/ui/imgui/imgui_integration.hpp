@@ -269,8 +269,11 @@ class ImGuiIntegration
     // Keeps the Plugins panel's custom scan folders in the settings.
     void save_plugin_scan_dirs();
     // Applies a TransformRegistry transform to the current targets (selected
-    // series, else all visible series of the current plot) as one undoable step.
+    // series, else the only series of the current plot) as one undoable step.
     void                 apply_menu_transform(const std::string& name);
+    // The Transforms menu: targets caption, transforms, Custom Formula and
+    // Show Spectrum / Spectrogram of the selected series.
+    std::vector<MenuItem> transforms_menu_items();
     SeriesTransformHooks series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
@@ -742,6 +745,8 @@ class ImGuiIntegration
     // Select @p series and show its properties in the inspector's Series tab
     // (opens the inspector when hidden).
     void show_series_in_inspector(Figure& figure, Series* series);
+    // Make @p series of @p figure the only selected series; false when not found.
+    bool select_only_series(Figure& figure, Series* series);
     // Show the inspector panel; no-op when it is visible.
     void open_inspector_panel();
     // Run a choice of the axes context menu's scale / legend submenus.

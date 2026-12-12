@@ -85,6 +85,11 @@ cmake.args = [
 ]
 # Python sources: python/spectra -> <site-packages>/spectra
 wheel.packages = ["python/spectra"]
+# One wheel per platform for every Python 3 version (py3-none-<platform>): the
+# wheel holds no Python extension module, only Python code and the bundled
+# programs (plus libspectra_embed, which is loaded with ctypes). Python >= 3.9
+# still comes from requires-python.
+wheel.py-api = "py3"
 # Only install the CMake "python_wheel" component (spectra-backend and
 # spectra-window into spectra/_bin/, libspectra_embed into spectra/_lib/ on
 # Linux). Headers, static libs, CMake config, man pages, desktop files etc.

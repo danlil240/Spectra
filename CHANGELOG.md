@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-12
+
+Spectra PX4 is now an add-on with its own packages, so Spectra's own downloads hold only Spectra.
+Windows gets installers for both, and the Python package ships one wheel per platform.
+
 ### Added
 
 - Windows installer (`spectra-X.Y.Z-win64.exe`) next to the .zip, with a Start menu entry for Spectra.
@@ -541,7 +546,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/danlil240/Spectra/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/danlil240/Spectra/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/danlil240/Spectra/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/danlil240/Spectra/compare/v0.4.1...v0.4.2

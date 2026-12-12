@@ -319,11 +319,15 @@ std::vector<std::optional<Px4XRange>> px4_shared_x_ranges(const std::vector<Px4S
             anchor = Px4XRange{sp.lo, sp.hi};
             break;
         }
+    const bool any_primary = std::any_of(subplots.begin(),
+                                         subplots.end(),
+                                         [](const Px4SubplotX& sp)
+                                         { return sp.has_data && sp.fitted && sp.primary; });
     if (!anchor)
     {
         for (const Px4SubplotX& sp : subplots)
         {
-            if (!sp.has_data || !sp.fitted)
+            if (!sp.has_data || !sp.fitted || (any_primary && !sp.primary))
                 continue;
             if (!anchor)
                 anchor = Px4XRange{sp.lo, sp.hi};

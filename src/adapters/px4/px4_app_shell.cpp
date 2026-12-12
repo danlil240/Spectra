@@ -40,6 +40,7 @@
 #include <map>
 #include <filesystem>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -3070,6 +3071,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     // Logged subplots as the shared X range logic sees them (see px4_shared_x_ranges).
     std::vector<Px4SubplotX> x_views;
     std::vector<size_t>      x_view_axes;
+    std::vector<bool>        x_view_forced;   // its range is not the axes' own fit
     bool                     any_fitted = false;
 
     // Take a series whose field moved to another subplot off its old axes before anything is
@@ -3308,11 +3310,46 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
                                         group.fields.end(),
                                         [](const AutoPlotField& f) { return !f.times.empty(); });
             view.fitted                  = changed;
+            view.primary                 = std::any_of(group.fields.begin(),
+                                       group.fields.end(),
+                                       [](const AutoPlotField& f)
+                                       { return f.log_id == 0 && !f.times.empty(); });
             const spectra::AxisLimits xl = ax.x_limits();
             view.lo                      = xl.min;
             view.hi                      = xl.max;
+            // A fitted subplot that also holds the comparison log shows the primary
+            // log's span (with the usual 5 % margin), not the union of both (QA S7-06).
+            bool forced = false;
+            if (changed && view.primary)
+            {
+                const double off = offset_for_log(0);
+                double       lo  = std::numeric_limits<double>::infinity();
+                double       hi  = -lo;
+                bool         mixed = false;
+                for (const auto& f : group.fields)
+                {
+                    if (f.times.empty())
+                        continue;
+                    if (f.log_id != 0)
+                    {
+                        mixed = true;
+                        continue;
+                    }
+                    const auto [mn, mx] = std::minmax_element(f.times.begin(), f.times.end());
+                    lo                  = std::min(lo, *mn - off);
+                    hi                  = std::max(hi, *mx - off);
+                }
+                if (mixed && hi > lo)
+                {
+                    const double pad = (hi - lo) * 0.05;
+                    view.lo          = lo - pad;
+                    view.hi          = hi + pad;
+                    forced           = true;
+                }
+            }
             x_views.push_back(view);
             x_view_axes.push_back(i);
+            x_view_forced.push_back(forced);
             any_fitted = any_fitted || changed;
         }
     }
@@ -3326,6 +3363,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         for (size_t k = 0; k < shared.size(); ++k)
             if (shared[k])
                 axes_vec[x_view_axes[k]]->xlim(shared[k]->lo, shared[k]->hi);
+            else if (x_view_forced[k])
+                axes_vec[x_view_axes[k]]->xlim(x_views[k].lo, x_views[k].hi);
     }
 
     // Follow the newest sample: the live axes show the last time window (less

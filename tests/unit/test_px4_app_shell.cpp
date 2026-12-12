@@ -2881,6 +2881,40 @@ TEST(Px4AppShellTest, PresetsAndAutoPlotOverlayTheComparisonLog)
     std::remove(b.c_str());
 }
 
+// QA S7-06: adding a comparison-log field fitted every linked subplot to the
+// union of both logs, so a short primary flight became a sliver.
+TEST(Px4AppShellTest, AComparisonFieldKeepsTheLinkedXRangeOnThePrimaryLog)
+{
+    const std::string a = write_flight_ulog("cmp_span_a", 1, true);     // 1..4 s
+    const std::string b = write_flight_ulog("cmp_span_b", 200, true);   // 200..203 s
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    shell.poll();
+    // The comparison field in a subplot of its own, and in the primary's.
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "b", -1, false, 0, 1)));
+    shell.poll();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
+                                 nullptr,
+                                 0));
+    shell.poll();
+    ASSERT_GE(fig.axes().size(), 3u);
+    for (const auto& ax : fig.axes())
+    {
+        const spectra::AxisLimits xl = ax->x_limits();
+        EXPECT_LT(xl.min, 1.0);
+        EXPECT_GT(xl.min, 0.0);
+        EXPECT_GT(xl.max, 4.0);
+        EXPECT_LT(xl.max, 5.0);
+    }
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
 TEST(Px4AppShellTest, AligningAtArmingPutsBothLogsArmingAtZero)
 {
     const std::string a = write_flight_ulog("cmp_align_a", 1, true);    // arms at 3 s

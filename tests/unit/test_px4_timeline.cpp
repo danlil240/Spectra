@@ -488,6 +488,32 @@ TEST(Px4TimelineTest, SharedXRangeOfFittedSubplotsIsTheirUnionAndEmptyOnesTakeIt
     }
 }
 
+// QA S7-06: a comparison log of another length must not widen the primary's range.
+TEST(Px4TimelineTest, SharedXRangeOfFittedSubplotsFollowsThePrimaryLog)
+{
+    const std::vector<Px4SubplotX> sp = {
+        {true, true, -431.0, 1543.0, false},   // a field of the comparison log only
+        {true, true, -1.0, 35.0, true},        // the primary flight
+        {true, true, 0.0, 34.0, true},
+    };
+    const auto out = px4_shared_x_ranges(sp);
+    ASSERT_EQ(out.size(), 3u);
+    for (size_t i : {size_t{0}, size_t{2}})
+    {
+        ASSERT_TRUE(out[i].has_value());
+        EXPECT_DOUBLE_EQ(out[i]->lo, -1.0);
+        EXPECT_DOUBLE_EQ(out[i]->hi, 35.0);
+    }
+    EXPECT_FALSE(out[1].has_value());
+
+    // With the comparison log alone its range is used.
+    const std::vector<Px4SubplotX> only_b = {{true, true, 5.0, 9.0, false},
+                                             {false, true, 0.0, 1.0, false}};
+    const auto out_b = px4_shared_x_ranges(only_b);
+    ASSERT_TRUE(out_b[1].has_value());
+    EXPECT_DOUBLE_EQ(out_b[1]->hi, 9.0);
+}
+
 TEST(Px4TimelineTest, SharedXRangeLeavesAlikeSubplotsAlone)
 {
     const std::vector<Px4SubplotX> sp  = {{true, true, 0.0, 10.0}, {true, true, 0.0, 10.0}};

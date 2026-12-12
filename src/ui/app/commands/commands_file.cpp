@@ -69,19 +69,9 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     // Remember the export folder for this window and, through settings.json,
     // for the next session.
     auto remember_export_dir = [&ui_ctx](const std::string& path)
-    {
-        const std::string dir = std::filesystem::path(path).parent_path().string();
-        if (dir.empty())
-            return;
-        ui_ctx.last_export_dir = dir;
-        if (ui_ctx.settings_store && ui_ctx.settings_store->data().last_export_dir != dir)
-        {
-            ui_ctx.settings_store->data_mut().last_export_dir = dir;
-            ui_ctx.settings_store->notify_change();
-        }
-    };
-    if (ui_ctx.last_export_dir.empty() && ui_ctx.settings_store)
-        ui_ctx.last_export_dir = ui_ctx.settings_store->data().last_export_dir;
+    { ui_ctx.remember_export_dir(path); };
+    // The first export from a window starts next to the data, not in the
+    // folder an earlier session exported to (WindowUIContext::export_start_dir).
 
     // Folder the data on screen came from: Open and Save As start there.
     auto data_folder = [&]() -> std::string
@@ -223,7 +213,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                             (stem.empty() ? std::string("spectra") : stem) + "_window.png",
                             {"*.png"},
                             "PNG Image",
-                            ui_ctx.last_export_dir,
+                            ui_ctx.export_start_dir(),
                             [&, remember_export_dir, file_name_of](const std::string& chosen)
                             {
                                 if (!active_figure)
@@ -248,7 +238,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
     {
         CsvExportDialog::Host host;
         host.default_stem    = default_export_stem;
-        host.start_dir       = [&ui_ctx]() { return ui_ctx.last_export_dir; };
+        host.start_dir       = [&ui_ctx]() { return ui_ctx.export_start_dir(); };
         host.on_exported     = remember_export_dir;
         host.selected_series = [&]() -> std::vector<const Series*>
         {

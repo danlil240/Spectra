@@ -46,7 +46,8 @@ class ExportOptionsDialog
 
     void set_settings_store(ui::settings::SettingsStore* store) { store_ = store; }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
-    void set_last_export_dir(std::string* dir) { last_dir_ = dir; }
+    /// Folder the save dialog starts in (asked each time it opens).
+    void set_start_dir_fn(std::function<std::string()> fn) { start_dir_fn_ = std::move(fn); }
     /// File name (no extension) suggested in the save dialog, e.g. the figure
     /// tab title or the data file's stem.  Empty / unset: "spectra_export".
     void set_default_name_fn(std::function<std::string()> fn) { default_name_fn_ = std::move(fn); }
@@ -128,7 +129,7 @@ class ExportOptionsDialog
 
     ui::settings::SettingsStore*                                store_     = nullptr;
     ui::ThemeManager*                                           theme_mgr_ = nullptr;
-    std::string*                                                last_dir_  = nullptr;
+    std::function<std::string()>                                start_dir_fn_;
     std::function<std::string()>                                default_name_fn_;
     std::function<void(const std::string&)>                     on_exported_;
     std::function<void(const std::string&, const std::string&)> on_error_;

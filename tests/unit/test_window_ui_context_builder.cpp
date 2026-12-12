@@ -7,6 +7,7 @@
 #include <spectra/figure_registry.hpp>
 
 #include "io/export_registry.hpp"
+#include "ui/app/commands/export_paths.hpp"
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/app/window_ui_context_runtime.hpp"
 #include "ui/app/window_ui_context.hpp"
@@ -139,6 +140,17 @@ TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
     fs::remove_all(dir);
     EXPECT_TRUE(ran);
     EXPECT_TRUE(wrote);
+}
+
+// QA S6-06: the first export started in $HOME (or wherever an earlier session
+// exported), not next to the data on screen.
+TEST(ExportStartDir, LastExportThenDataThenDocumentThenEarlierSession)
+{
+    EXPECT_EQ(choose_export_start_dir("/out", "/data", "/docs/a.spectra", "/old"), "/out");
+    EXPECT_EQ(choose_export_start_dir("", "/data", "/docs/a.spectra", "/old"), "/data");
+    EXPECT_EQ(choose_export_start_dir("", "", "/docs/a.spectra", "/old"), "/docs");
+    EXPECT_EQ(choose_export_start_dir("", "", "", "/old"), "/old");
+    EXPECT_EQ(choose_export_start_dir("", "", "", ""), "");
 }
 
 TEST_F(WindowUIContextBuilderTest, BuildsImGuiOnlyContextWithoutFigureManager)

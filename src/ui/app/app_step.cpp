@@ -1234,15 +1234,16 @@ void App::init_runtime()
             [ui_ctx = rt.ui_ctx_ptr](const std::string& default_name) -> std::string
             {
                 const char* patterns[] = {"*.csv"};
+                std::string start_dir  = ui_ctx->export_start_dir();
                 auto        path       = spectra::ask_export_path("Export Log Fields as CSV",
                                                      default_name.c_str(),
                                                      1,
                                                      patterns,
                                                      "CSV file",
-                                                     ui_ctx->last_export_dir);
+                                                     start_dir);
                 if (!path)
                     return {};
-                ui_ctx->last_export_dir = std::filesystem::path(*path).parent_path().string();
+                ui_ctx->last_export_dir = start_dir;
                 return *path;
             });
 

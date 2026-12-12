@@ -789,7 +789,8 @@ inline bool is_light_plot_background(const ThemeColors& theme)
 // instead of cycled: the distinct palette slots of each axes' auto-coloured
 // series are ranked and spread evenly over the ramp (series sharing a slot
 // share the colour) (see sequential_palette_slot), so a few
-// lines stay distinguishable.  Categorical palettes keep palette[slot % n].
+// lines stay distinguishable.  Categorical palettes use palette[slot % n],
+// shaded on later passes through the palette (palette_pass_shade).
 // Called by the renderer before drawing a figure and by the UI before building
 // overlays (legend), so palette and theme switches recolour existing plots.
 void resolve_auto_series_colors(Figure&            figure,
@@ -806,6 +807,14 @@ void resolve_auto_series_colors(Figure&               figure,
                                 const DataPalette&    palette,
                                 bool                  light_background,
                                 const spectra::Color& canvas);
+
+// Colour of palette slot `slot % n` on its pass `slot / n` through a
+// categorical palette of n colours: pass 0 is the palette colour, later
+// passes are shades of it further from the canvas (lighter on a dark canvas,
+// darker on a light one), so series 1, 11, 21 and 31 differ; the shades
+// repeat from series 41.  The canvas overload above also keeps a shade at
+// AUTO_SERIES_MIN_CONTRAST against the canvas.
+spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool light_background);
 
 // Part of a sequential palette that auto-coloured series are spread over.
 inline constexpr double SEQUENTIAL_RAMP_LO = 0.1;

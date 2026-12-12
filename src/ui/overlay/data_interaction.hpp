@@ -320,6 +320,12 @@ class DataInteraction
     static bool annotation_belongs_to(const Annotation& a, const Figure& figure);
 
    private:
+    // Undo / redo of pinning or removing one tip.  They run later, when the
+    // tip's series may be gone: a tip is only put back on a live series of
+    // the current figure, and only the same tip is taken away.
+    void restore_tip(size_t idx, const DataMarker& snap);
+    void take_tip(size_t idx, const DataMarker& snap);
+
     // Dispatch series/point callbacks from current nearest_ selection.
     // Returns true when dispatch succeeded.
     bool dispatch_series_selection_from_nearest();

@@ -15,6 +15,7 @@
     #include <imgui.h>
 
     #include "ui/overlay/data_interaction.hpp"
+    #include "ui/commands/undo_manager.hpp"
 #endif
 
 // DataInteraction and its components are ImGui-guarded.
@@ -812,4 +813,45 @@ TEST(DataInteractionSqrt, PicksPointInSqrtAxisSpace)
     ASSERT_TRUE(right.found);
     EXPECT_EQ(right.point_index, 49u);
 }
+// Redo of "Pin data tip" after its series was deleted put back a marker on
+// freed memory, and the next frame's refresh_from_series() aborted the app
+// (spectra-px4: pin a tip, Close All, undo the pin, redo it).
+TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1.0f, 4.0f, 9.0f};
+    auto&              s  = ax.line(x, y);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    UndoManager     undo;
+    di.set_undo_manager(&undo);
+    CursorReadout cur;
+    di.update(cur, fig);
+
+    ASSERT_TRUE(di.add_tip_near_x(ax, &s, 2.0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    ASSERT_TRUE(undo.undo());
+    EXPECT_TRUE(di.markers().empty());
+
+    // The series is deleted outside the undo history.
+    di.notify_series_removed(&s);
+    ax.clear_series();
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(di.markers().empty()) << "the tip came back on a deleted series";
+
+    // A live series still gets its tip back.
+    auto& t = ax.line(x, y);
+    di.update(cur, fig);
+    ASSERT_TRUE(di.add_tip_near_x(ax, &t, 1.0));
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &t);
+    ImGui::DestroyContext();
+}
+
 #endif

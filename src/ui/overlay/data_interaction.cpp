@@ -623,6 +623,21 @@ void DataInteraction::clear_figure_cache(Figure* fig)
     }
 }
 
+// A redo of "Pin data tip" after its series was deleted put back a marker
+// pointing at freed memory, and the next frame's refresh_from_series() read it.
+void DataInteraction::restore_tip(size_t idx, const DataMarker& snap)
+{
+    if (last_figure_ && marker_in_figure(snap, *last_figure_))
+        markers_.insert(idx, snap);
+}
+
+void DataInteraction::take_tip(size_t idx, const DataMarker& snap)
+{
+    const DataMarker* m = markers_.marker(idx);
+    if (m && m->series == snap.series && m->point_index == snap.point_index)
+        markers_.remove(idx);
+}
+
 bool DataInteraction::try_toggle_datatip_at_nearest()
 {
     constexpr float SELECT_SNAP_PX = 30.0f;
@@ -636,14 +651,14 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
         if (added)
         {
             undo_mgr_->push(UndoAction{"Pin data tip",
-                                       [this, idx]() { markers_.remove(idx); },
-                                       [this, idx, snap]() { markers_.insert(idx, snap); }});
+                                       [this, idx, snap]() { take_tip(idx, snap); },
+                                       [this, idx, snap]() { restore_tip(idx, snap); }});
         }
         else
         {
             undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { markers_.insert(idx, snap); },
-                                       [this, idx]() { markers_.remove(idx); }});
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
     };
 
@@ -935,8 +950,8 @@ void DataInteraction::click_marker(size_t idx, int mods)
         if (undo_mgr_)
         {
             undo_mgr_->push(UndoAction{"Remove data tip",
-                                       [this, idx, snap]() { markers_.insert(idx, snap); },
-                                       [this, idx]() { markers_.remove(idx); }});
+                                       [this, idx, snap]() { restore_tip(idx, snap); },
+                                       [this, idx, snap]() { take_tip(idx, snap); }});
         }
         return;
     }
@@ -1066,8 +1081,8 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     {
         const DataMarker snap = markers_.markers()[idx];
         undo_mgr_->push(UndoAction{"Pin data tip",
-                                   [this, idx]() { markers_.remove(idx); },
-                                   [this, idx, snap]() { markers_.insert(idx, snap); }});
+                                   [this, idx, snap]() { take_tip(idx, snap); },
+                                   [this, idx, snap]() { restore_tip(idx, snap); }});
     }
     return true;
 }

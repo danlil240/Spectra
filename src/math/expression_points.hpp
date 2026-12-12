@@ -99,7 +99,7 @@ class ExpressionPoints
         ByTime,
     };
 
-    Match  match(size_t k);
+    Match match(size_t k);
     // Series k's sample at `time` (interpolated), or NaN outside its range.
     double at_time(size_t k, std::span<const float> values, double time);
 

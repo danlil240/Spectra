@@ -357,7 +357,7 @@ TEST(ShortcutManager, NoBareKeyClosesAFigure)
 {
     ShortcutManager mgr;
     mgr.register_defaults();
-    EXPECT_EQ(mgr.command_for_shortcut({81, KeyMod::None}), "");   // Q
+    EXPECT_EQ(mgr.command_for_shortcut({81, KeyMod::None}), "");                  // Q
     EXPECT_EQ(mgr.command_for_shortcut({87, KeyMod::Control}), "figure.close");   // Ctrl+W
     for (const auto& b : mgr.all_bindings())
     {

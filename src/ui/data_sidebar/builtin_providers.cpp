@@ -279,9 +279,9 @@ uint64_t CsvProvider::add_file(const std::string& path, std::shared_ptr<const Cs
         std::remove_if(files_.begin(), files_.end(), [&](const File& f) { return f.path == path; }),
         files_.end());
     File f;
-    f.id   = next_id_++;
-    f.path = path;
-    f.name = std::filesystem::path(path).filename().string();
+    f.id    = next_id_++;
+    f.path  = path;
+    f.name  = std::filesystem::path(path).filename().string();
     f.x_col = x_column(*data);
     f.data  = std::move(data);
     files_.push_back(std::move(f));

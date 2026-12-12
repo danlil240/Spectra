@@ -52,7 +52,7 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
                 data = {l->x_data(), l->y_data()};
             else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
                 data = {s->x_data(), s->y_data()};
-            data.x_offset    = sp->x_offset();
+            data.x_offset   = sp->x_offset();
             const double yo = sp->y_offset();
             if (yo != 0.0)
             {
@@ -962,8 +962,8 @@ void CustomTransformDialog::validate_formula()
         {
             if (series_info_[k].label == name)
             {
-                validation_error_ += "\n'" + name + "' is series " + std::to_string(k)
-                                     + ": write s" + std::to_string(k) + "_y";
+                validation_error_ += "\n'" + name + "' is series " + std::to_string(k) + ": write s"
+                                     + std::to_string(k) + "_y";
                 break;
             }
         }

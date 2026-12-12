@@ -187,12 +187,12 @@ TEST(UiShellWelcomeGpu, TransformStepButtonDoesNotApply)
 
         // The "+" button ends the Factor row: InputFloat pushes the label's ID
         // and submits "-" then "+" at the right end of the item width.
-        const ImGuiID plus_id   = ImHashStr("+", 0, ImHashStr("Factor", 0, dialog->ID));
-        const float   frame_h   = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
-        float         px        = -1.0f;
-        float         py        = -1.0f;
-        const ImRect  r         = dialog->InnerRect;
-        bool          found     = false;
+        const ImGuiID plus_id = ImHashStr("+", 0, ImHashStr("Factor", 0, dialog->ID));
+        const float   frame_h = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
+        float         px      = -1.0f;
+        float         py      = -1.0f;
+        const ImRect  r       = dialog->InnerRect;
+        bool          found   = false;
         for (float y = r.Min.y + 2.0f; !found && y < r.Max.y; y += frame_h * 0.5f)
             for (float x = r.Max.x - 4.0f; !found && x > r.Min.x; x -= frame_h * 0.5f)
             {
@@ -249,10 +249,10 @@ TEST(UiShellWelcomeGpu, EscLeavesZoomWhileTheInspectorIsOpen)
         FigureRegistry registry;
         auto           owned = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
         auto&          ax    = owned->subplot(1, 1, 1);
-        auto&          line  = ax.line(std::vector<float>{0.0f, 1.0f, 2.0f},
-                                 std::vector<float>{0.0f, 1.0f, 4.0f});
-        Figure*        fig   = owned.get();
-        FigureId       id    = registry.register_figure(std::move(owned));
+        auto&          line =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        Figure*  fig = owned.get();
+        FigureId id  = registry.register_figure(std::move(owned));
 
         Renderer       renderer(backend, tm);
         SessionRuntime session(backend, renderer, registry);
@@ -322,10 +322,10 @@ TEST(UiShellWelcomeGpu, SeriesSelectionIsDroppedWhenAnotherFigureIsActive)
         Figure fig1(FigureConfig{.width = 800, .height = 600});
         fig1.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
                                    std::vector<float>{0.0f, 1.0f, 4.0f});
-        Figure fig2(FigureConfig{.width = 800, .height = 600});
+        Figure  fig2(FigureConfig{.width = 800, .height = 600});
         Axes&   ax2 = fig2.subplot(1, 1, 1);
-        Series& s2  = ax2.line(std::vector<float>{0.0f, 1.0f, 2.0f},
-                              std::vector<float>{3.0f, 2.0f, 1.0f});
+        Series& s2 =
+            ax2.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
 
         ImGuiIntegration ui;
         ui.set_theme_manager(&tm);
@@ -369,7 +369,7 @@ class RecordingProvider : public ui::data_sidebar::DataProvider
    public:
     std::string_view id() const override { return "test"; }
     std::string_view title() const override { return "Test"; }
-    void list_sources(std::vector<ui::data_sidebar::DataSource>&) override {}
+    void             list_sources(std::vector<ui::data_sidebar::DataSource>&) override {}
     ui::data_sidebar::PlotResult plot_field(uint64_t,
                                             uint64_t,
                                             const ui::data_sidebar::PlotTarget& t) override
@@ -405,7 +405,7 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
         right_ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 0.0f});
 
         ui::data_sidebar::DataSidebar sidebar;
-        auto* provider = static_cast<RecordingProvider*>(
+        auto*                         provider = static_cast<RecordingProvider*>(
             sidebar.model().add_provider(std::make_unique<RecordingProvider>()));
         sidebar.model().set_target_provider(
             [&]
@@ -430,8 +430,9 @@ TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
         ui.set_dock_system(&dock);
         series_ops::Host host;
         host.figure_ids = [] { return std::vector<FigureId>{0, 1}; };
-        host.figure     = [&](FigureId id) -> Figure*
-        { return id == 0 ? &left : id == 1 ? &right : nullptr; };
+        host.figure     = [&](FigureId id) -> Figure* {
+            return id == 0 ? &left : id == 1 ? &right : nullptr;
+        };
         ui.set_series_ops_host(host);
         ASSERT_TRUE(ui.init_headless(backend, 800, 600));
 

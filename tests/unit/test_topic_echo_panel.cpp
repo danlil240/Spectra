@@ -875,8 +875,8 @@ TEST_F(TopicEchoPanelTest, BagOdometryIsEchoed)
 
     panel_->ingest_bag_message(msg, intr_, kBagStartNs);
     ASSERT_EQ(panel_->message_count(), 1u);
-    const auto latest = panel_->latest_message();
-    const auto* frame = find_field(*latest, "header.frame_id");
+    const auto  latest = panel_->latest_message();
+    const auto* frame  = find_field(*latest, "header.frame_id");
     ASSERT_NE(frame, nullptr);
     EXPECT_EQ(frame->text, "odom");
     const auto* x = find_field(*latest, "pose.pose.position.x");

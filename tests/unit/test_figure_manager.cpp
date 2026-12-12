@@ -124,7 +124,7 @@ TEST_F(FigureManagerTest, SwitchKeepsLimitsChangedWhileInactive)
     ax.xlim(0.0, 1.0);
     ax.ylim(0.0, 1.0);
 
-    FigureManager mgr(registry_);
+    FigureManager  mgr(registry_);
     const FigureId second = mgr.create_figure();   // switches away from the first
     ASSERT_EQ(mgr.active_index(), second);
 

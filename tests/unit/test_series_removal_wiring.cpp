@@ -30,10 +30,10 @@ class SeriesRemovalWiring : public ::testing::Test
     // renderer is never called: the window's callback must replace it.
     static Renderer::SeriesRemovedFallback renderer_fallback() { return {nullptr}; }
 
-    Figure              fig_;
-    DataInteraction     di_;
-    std::vector<float>  x_{0.0f, 1.0f, 2.0f};
-    std::vector<float>  y_{0.0f, 1.0f, 4.0f};
+    Figure             fig_;
+    DataInteraction    di_;
+    std::vector<float> x_{0.0f, 1.0f, 2.0f};
+    std::vector<float> y_{0.0f, 1.0f, 4.0f};
 };
 
 TEST_F(SeriesRemovalWiring, ReplacesRendererFallbackSoDeletingSeriesDropsItsTip)

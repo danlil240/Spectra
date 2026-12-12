@@ -213,8 +213,8 @@ TEST(CsvPlot, ZColumnMakes3DLines)
 // it instead of being drawn over its 0..1 ticks and "No data yet" hint.
 TEST(CsvPlot, ZColumnReplacesEmptyPlaceholderAxes)
 {
-    const auto     data = parse("x,y,z\n0,0,0\n1,1,2\n2,4,8\n");
-    Figure         fig;
+    const auto data = parse("x,y,z\n0,0,0\n1,1,2\n2,4,8\n");
+    Figure     fig;
     fig.subplot(1, 1, 1);   // FigureManager::create_figure's placeholder
     CsvPlotRequest req;
     req.path   = "grid3d.csv";

@@ -245,8 +245,8 @@ TEST(LaunchFiles, BadPathsAreReportedButDoNotStopTheOthers)
     EXPECT_EQ(r.warnings[2].rfind("unsupported file type: " + docx, 0), 0u);
 
     // A folder a plugin opens is fine.
-    EXPECT_TRUE(route_launch_files({folder}, native_file_types({ros_manifest(true)}))
-                    .warnings.empty());
+    EXPECT_TRUE(
+        route_launch_files({folder}, native_file_types({ros_manifest(true)})).warnings.empty());
 }
 
 TEST(EmptyAxesHint, ShownOnlyForLargeAxesWithoutSeries)

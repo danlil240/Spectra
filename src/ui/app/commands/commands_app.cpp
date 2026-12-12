@@ -152,7 +152,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             return;
     #endif
                         if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized()
-                            && ui_ctx.imgui_ui->selection_context().type == ui::SelectionType::Series)
+                            && ui_ctx.imgui_ui->selection_context().type
+                                   == ui::SelectionType::Series)
                         {
                             ui_ctx.imgui_ui->deselect_series();
                             return;
@@ -231,7 +232,7 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             // it activated the last tab, often a hidden one: this
                             // window keeps showing the figure it showed.
                             fig_mgr.switch_to(source_id);
-                            auto*       new_wctx =
+                            auto* new_wctx =
                                 window_mgr->create_window_with_ui(w, h, win_title, dup_id);
                             if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)
                             {

@@ -67,8 +67,8 @@ class CustomTransformDialog
     std::vector<SeriesTransformTarget> current_targets() const;
 
     // Formula editing (tests / automation).
-    void set_formula(const std::string& formula);
-    bool formula_valid() const { return formula_valid_; }
+    void               set_formula(const std::string& formula);
+    bool               formula_valid() const { return formula_valid_; }
     const std::string& validation_error() const { return validation_error_; }   // why not valid
     // Applies the formula as the Apply button does; false when nothing applied.
     bool apply();

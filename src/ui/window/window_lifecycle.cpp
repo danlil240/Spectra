@@ -272,7 +272,10 @@ void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
 {
     if (WindowContext* wctx = find_window(window_id);
         wctx
-        && !confirm_close(*wctx, [this, window_id, attempt]() { close_step(window_id, attempt); }, attempt))
+        && !confirm_close(
+            *wctx,
+            [this, window_id, attempt]() { close_step(window_id, attempt); },
+            attempt))
         return;
     pending_close_ids_.push_back(window_id);
 }
@@ -314,7 +317,9 @@ bool WindowManager::confirm_close(WindowContext& wctx)
     return confirm_close(wctx, [this, id, attempt]() { close_step(id, attempt); }, attempt);
 }
 
-bool WindowManager::confirm_close(WindowContext& wctx, std::function<void()> again, uint64_t attempt)
+bool WindowManager::confirm_close(WindowContext&        wctx,
+                                  std::function<void()> again,
+                                  uint64_t              attempt)
 {
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->imgui_ui)

@@ -264,7 +264,7 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
     // The CDR bytes can be fewer than the C++ struct (a short string takes 32
     // bytes as std::string, a few in CDR), so they are not compared with it:
     // the deserializer rejects a truncated message itself.
-    const auto* members = ts->members;
+    const auto*          members = ts->members;
     std::vector<uint8_t> buf(members->size_of_);
     members->init_function(buf.data(), rosidl_runtime_cpp::MessageInitialization::ALL);
 

@@ -87,10 +87,9 @@ LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
         if (!std::filesystem::exists(f, ec))
             out.warnings.push_back("file not found: " + f);
         else if (!accept_launch_path(f, types))
-            out.warnings.push_back("unsupported file type: " + f
-                                   + " (CSV, TSV, ULog, MCAP, .spectra layout"
-                                   + (types.any_loadable ? " or a type a plugin opens" : "")
-                                   + " expected)");
+            out.warnings.push_back(
+                "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
+                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)");
         out.open.push_back(f);
     }
     return out;

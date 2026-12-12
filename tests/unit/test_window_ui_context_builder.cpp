@@ -124,7 +124,7 @@ TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
     active_figure_->subplot(1, 1, 1).line(x, y);
 
     // The command writes spectra_sonify.wav into the working directory.
-    namespace fs      = std::filesystem;
+    namespace fs       = std::filesystem;
     const fs::path old = fs::current_path();
     const fs::path dir = fs::temp_directory_path() / "spectra_test_sonify_cmd";
     fs::remove_all(dir);

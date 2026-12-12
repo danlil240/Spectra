@@ -74,6 +74,10 @@ class ULogFilePanel
     // File name of the primary log, shown as the first root while a
     // comparison log is open.
     void set_primary_name(std::string name) { primary_name_ = std::move(name); }
+    // A host with a search box of its own (the main app's Log Browser): the
+    // topic tree follows `text` (which must outlive the panel or be reset to
+    // null) and draws no filter box of its own.
+    void set_external_filter(const char* text) { external_filter_ = text; }
     // Why the last open failed, shown while no log is loaded; empty clears it.
     void               set_load_error(std::string text) { load_error_ = std::move(text); }
     const std::string& load_error() const { return load_error_; }
@@ -190,6 +194,7 @@ class ULogFilePanel
     std::string           comparison_name_;
     std::string           primary_name_;
     std::string           load_error_;
+    const char*           external_filter_{nullptr};
 
     // Topic tree filter.
     char topic_filter_buf_[128]{};

@@ -111,6 +111,8 @@ void LogBrowserPanel::wire_px4_panel(OpenFile& file)
     const uint32_t      id    = file.id;
     panel.set_drag_source_id(id);
     panel.set_primary_name(file.name);
+    // One search box: the browser's own filters the log's topic tree too.
+    panel.set_external_filter(filter_buf_);
     panel.set_field_callback(
         [this, id](const std::string& topic,
                    const std::string& field,
@@ -455,7 +457,15 @@ void LogBrowserPanel::draw(Figure* figure)
         ~ClearFigure() { f = nullptr; }
     } clear_figure{draw_figure_};
 
-    ImGui::SetNextWindowSize(ImVec2(380.0f, 480.0f), ImGuiCond_FirstUseEver);
+    // Room for the ULog tabs (Topics .. Log) and a tree of ~20 rows, at the
+    // left of the window, clear of most of the plot.
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float          h  = std::min(720.0f, vp->WorkSize.y * 0.8f);
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 80.0f, vp->WorkPos.y + 60.0f),
+                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(520.0f, h), ImGuiCond_FirstUseEver);
+    }
     if (!ImGui::Begin("Log Browser", &visible_))
     {
         ImGui::End();

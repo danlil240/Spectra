@@ -418,12 +418,13 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
 void ULogFilePanel::draw_topic_tree()
 {
 #ifdef SPECTRA_USE_IMGUI
-    ImGui::InputTextWithHint("##TopicFilter",
-                             "Filter topics and fields...",
-                             topic_filter_buf_,
-                             sizeof(topic_filter_buf_));
+    if (!external_filter_)
+        ImGui::InputTextWithHint("##TopicFilter",
+                                 "Filter topics and fields...",
+                                 topic_filter_buf_,
+                                 sizeof(topic_filter_buf_));
 
-    std::string filter(topic_filter_buf_);
+    std::string filter(external_filter_ ? external_filter_ : topic_filter_buf_);
     std::transform(filter.begin(), filter.end(), filter.begin(), ::tolower);
 
     // Shown only when the log has such topics (known after the first frame).

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -537,4 +538,37 @@ TEST_F(LogBrowserPx4Test, DrawsTheULogViewWithImGui)
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
     EXPECT_EQ(panel_.files().size(), 2u);
+}
+
+// QA S1-18: the rail's Log Browser opened at 380x480 over the plot, too narrow
+// for the ULog tabs (cut to "Metad..." / "Param...") and about three rows tall.
+TEST_F(LogBrowserPx4Test, OpensWideAndTallEnoughForTheULogTabs)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1500.0f, 950.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    panel_.set_visible(true);
+    Figure fig;
+    for (int i = 0; i < 2; ++i)
+    {
+        ImGui::NewFrame();
+        panel_.draw(&fig);
+        ImGui::Render();
+    }
+    const ImGuiWindow* w = ImGui::FindWindowByName("Log Browser");
+    ASSERT_NE(w, nullptr);
+    EXPECT_GE(w->Size.x, 500.0f);
+    EXPECT_GE(w->Size.y, 600.0f);
+    EXPECT_LE(w->Pos.y + w->Size.y, io.DisplaySize.y);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
 }

@@ -18,7 +18,7 @@ Setup (Spectra's in-process renderer is not in the PyPI wheel yet):
     cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \\
           -DSPECTRA_BUILD_EMBED_SHARED=ON -DSPECTRA_USE_ROS2=OFF
     cmake --build build --target spectra_embed
-    pip install numpy matplotlib pyqtgraph PySide6
+    pip install numpy matplotlib pyqtgraph PySide6 flatbuffers
     SPECTRA_EMBED_LIB=build/libspectra_embed.so \\
         python tools/bench_compare/bench_compare.py
 

@@ -1113,7 +1113,11 @@ void InputHandler::handle_mouse_move_pan_drag(double x, double y)
 
 // ─── Scroll: 3D zoom ───────────────────────────────────────────────────────
 
-void InputHandler::handle_scroll_3d(Axes3D* axes3d, double y_offset)
+void InputHandler::handle_scroll_3d(Axes3D* axes3d,
+                                    double  y_offset,
+                                    double  cursor_x,
+                                    double  cursor_y,
+                                    bool    zoom_ranges)
 {
     if (!axes3d || y_offset == 0.0)
         return;
@@ -1123,15 +1127,46 @@ void InputHandler::handle_scroll_3d(Axes3D* axes3d, double y_offset)
     // Symmetric exponential zoom: +1 and -1 are exact inverses, and fractional
     // trackpad deltas scale proportionally instead of jumping by +-10%.
     const float factor = std::pow(1.0f / (1.0f + ZOOM_3D_FACTOR), clamped_y);
-    axes3d->zoom_limits(factor);
-    if (axis_link_mgr_)
-        axis_link_mgr_->propagate_from_3d(axes3d);
+    if (zoom_ranges)
+    {
+        // Shift+wheel: scale the axis ranges about their centres (the box
+        // keeps its size, the data inside it grows or shrinks).
+        axes3d->zoom_limits(factor);
+        if (axis_link_mgr_)
+            axis_link_mgr_->propagate_from_3d(axes3d);
+    }
+    else
+    {
+        // Move the camera (perspective distance / orthographic size) toward
+        // the point under the cursor: the ranges stay, so nothing is clipped
+        // at the box faces, and the point under the cursor stays put.
+        if (transition_engine_)
+            transition_engine_->cancel_for_camera(&axes3d->camera());
+        if (anim_ctrl_)
+            anim_ctrl_->cancel_for_camera(&axes3d->camera());
+        Camera&     cam      = axes3d->camera();
+        const bool  persp    = cam.projection_mode == Camera::ProjectionMode::Perspective;
+        const float size_old = persp ? cam.distance : cam.ortho_size;
+        cam.zoom(factor);
+        const float size_new = persp ? cam.distance : cam.ortho_size;
+        const float f        = size_old > 0.0f ? size_new / size_old : 1.0f;
+        const auto& vp       = axes3d->viewport();
+        if (f > 0.0f && f != 1.0f && vp.w > 1.0f && vp.h > 1.0f)
+        {
+            // Pixels from the viewport centre; Camera::pan() moves the
+            // content by (dx, dy) pixels at the target's depth.
+            const float cx = static_cast<float>(cursor_x) - (vp.x + vp.w * 0.5f);
+            const float cy = static_cast<float>(cursor_y) - (vp.y + vp.h * 0.5f);
+            const float k  = (1.0f - f) / f;
+            cam.pan(-cx * k, -cy * k, vp.w, vp.h);
+        }
+    }
     // One view-history entry (and undo step) per wheel burst.
     record_view_change_3d(axes3d,
-                          "Zoom 3D",
+                          zoom_ranges ? "Zoom 3D ranges" : "Zoom 3D",
                           std::move(before),
                           {},
-                          "wheel3d",
+                          zoom_ranges ? "wheel3d_ranges" : "wheel3d",
                           WHEEL_COALESCE_WINDOW);
 }
 

@@ -363,7 +363,13 @@ class InputHandler
     void handle_mouse_move_3d_drag(double x, double y);
     void handle_mouse_move_rclick_zoom(double x, double y);
     void handle_mouse_move_pan_drag(double x, double y);
-    void handle_scroll_3d(Axes3D* axes3d, double y_offset);
+    // Wheel over a 3D axes: the camera moves toward the point under the
+    // cursor; with @p zoom_ranges (Shift) the axis ranges scale instead.
+    void handle_scroll_3d(Axes3D* axes3d,
+                          double  y_offset,
+                          double  cursor_x,
+                          double  cursor_y,
+                          bool    zoom_ranges);
     void handle_scroll_2d(double   x_offset,
                           double   y_offset,
                           double   cursor_x,

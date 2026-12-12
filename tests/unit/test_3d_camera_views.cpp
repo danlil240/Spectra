@@ -17,6 +17,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
+#include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/legend_layout.hpp"
 #include "ui/overlay/view_cube.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -402,6 +403,75 @@ TEST_F(Cube3DFixture, BackAndForwardWalkCameraMoves)
     ASSERT_GT(std::abs(ax->camera().azimuth - az), 1.0f);
     ASSERT_TRUE(handler.view_back());
     EXPECT_NEAR(ax->camera().azimuth, az, 1e-3f);
+}
+
+namespace
+{
+// Box-space (world) <-> data mapping of a 3D axes (per-axis scale + shift).
+vec3 box_from_data(const Axes3D& a, vec3 d)
+{
+    const AxisLimits l[3] = {a.x_limits(), a.y_limits(), a.z_limits()};
+    const double     hs   = Axes3D::box_half_size();
+    const double     v[3] = {d.x, d.y, d.z};
+    double           w[3];
+    for (int i = 0; i < 3; ++i)
+        w[i] = (v[i] - (l[i].min + l[i].max) * 0.5) * 2.0 * hs / (l[i].max - l[i].min);
+    return {static_cast<float>(w[0]), static_cast<float>(w[1]), static_cast<float>(w[2])};
+}
+vec3 data_from_box(const Axes3D& a, vec3 w)
+{
+    const AxisLimits l[3] = {a.x_limits(), a.y_limits(), a.z_limits()};
+    const double     hs   = Axes3D::box_half_size();
+    const double     v[3] = {w.x, w.y, w.z};
+    double           d[3];
+    for (int i = 0; i < 3; ++i)
+        d[i] = (l[i].min + l[i].max) * 0.5 + v[i] * (l[i].max - l[i].min) / (2.0 * hs);
+    return {static_cast<float>(d[0]), static_cast<float>(d[1]), static_cast<float>(d[2])};
+}
+}   // namespace
+
+// QA S3-24: the wheel moves the camera toward the point under the cursor; the
+// axis ranges stay (nothing is clipped at the box).  Shift+wheel scales the
+// ranges as before.
+TEST_F(Cube3DFixture, WheelZoomsTheCameraTowardTheCursor)
+{
+    InputHandler handler;
+    UndoManager  undo;
+    handler.set_undo_manager(&undo);
+    handler.set_figure(fig.get());
+    const auto&      vp = ax->viewport();
+    const AxisLimits x0 = ax->x_limits();
+    const float      d0 = ax->camera().distance;
+    const double     cx = vp.x + vp.w * 0.3;
+    const double     cy = vp.y + vp.h * 0.4;
+
+    // The point under the cursor on the plane through the camera target.
+    vec3 o, dir;
+    ASSERT_TRUE(axes3d_cursor_ray(*ax, static_cast<float>(cx), static_cast<float>(cy), o, dir));
+    const Camera& cam = ax->camera();
+    const vec3    fwd = vec3_normalize(cam.target - cam.position);
+    const vec3    bo  = box_from_data(*ax, o);
+    const vec3    bd  = box_from_data(*ax, o + dir) - bo;
+    const double  t   = vec3_dot(cam.target - bo, fwd) / vec3_dot(bd, fwd);
+    const vec3    p   = data_from_box(*ax, bo + bd * t);
+
+    for (int i = 0; i < 3; ++i)
+        handler.on_scroll(0.0, 1.0, cx, cy, 0);
+    EXPECT_DOUBLE_EQ(ax->x_limits().min, x0.min);
+    EXPECT_DOUBLE_EQ(ax->x_limits().max, x0.max);
+    EXPECT_LT(ax->camera().distance, d0 * 0.8f);
+    const Projected3DPoint s = project_axes3d_data_point(*ax, p);
+    ASSERT_TRUE(s.visible);
+    EXPECT_NEAR(s.screen_x, cx, 1.5);
+    EXPECT_NEAR(s.screen_y, cy, 1.5);
+
+    // One burst: one Back entry.
+    ASSERT_TRUE(handler.view_back());
+    EXPECT_FLOAT_EQ(ax->camera().distance, d0);
+
+    handler.on_scroll(0.0, 1.0, cx, cy, 0x0001);   // Shift
+    EXPECT_LT(ax->x_limits().max - ax->x_limits().min, x0.max - x0.min);
+    EXPECT_FLOAT_EQ(ax->camera().distance, d0);
 }
 
 TEST_F(Cube3DFixture, ClickOnCubeFaceSnapsInsteadOfOrbiting)

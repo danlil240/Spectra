@@ -981,11 +981,11 @@ void InputHandler::on_scroll(double x_offset,
         return;
     }
 
-    // Handle 3D zoom by scaling axis limits (box stays fixed visual size)
+    // 3D: the camera zooms toward the cursor; Shift+wheel scales the ranges.
     if (auto* axes3d = dynamic_cast<Axes3D*>(active_axes_base_))
     {
         if (y_offset != 0.0)   // a horizontal step must not zoom out
-            handle_scroll_3d(axes3d, y_offset);
+            handle_scroll_3d(axes3d, y_offset, cursor_x, cursor_y, (mods & VIEW_MOD_SHIFT) != 0);
         return;
     }
 

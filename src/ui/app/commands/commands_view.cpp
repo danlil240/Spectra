@@ -664,9 +664,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
                         {
+                            // The camera moves, like the wheel (S3-24).
                             ViewState before = input_handler.capture_view_3d(ax3d);
-                            ax3d->zoom_limits(0.75f);
-                            axis_link_mgr.propagate_from_3d(ax3d);
+                            ax3d->camera().zoom(0.75f);
                             input_handler.record_view_change_3d(ax3d,
                                                                 "Zoom in 3D",
                                                                 std::move(before));
@@ -688,9 +688,9 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
                         {
+                            // The camera moves, like the wheel (S3-24).
                             ViewState before = input_handler.capture_view_3d(ax3d);
-                            ax3d->zoom_limits(1.25f);
-                            axis_link_mgr.propagate_from_3d(ax3d);
+                            ax3d->camera().zoom(1.25f);
                             input_handler.record_view_change_3d(ax3d,
                                                                 "Zoom out 3D",
                                                                 std::move(before));

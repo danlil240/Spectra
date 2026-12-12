@@ -303,18 +303,20 @@ void DocumentSession::set_document_enabled(bool enabled)
         discard_autosave();
 }
 
-bool DocumentSession::confirm_close_window(std::function<void()> close_again)
+bool DocumentSession::confirm_close_window(std::function<void()> close_again, uint64_t attempt)
 {
-    if (!document_enabled_ || close_confirmed_ || !tracker_.is_modified())
+    const bool answered = close_confirmed_ && close_confirmed_attempt_ == attempt;
+    if (!document_enabled_ || answered || !tracker_.is_modified())
     {
         flush_view_state();
         return true;
     }
     prompt_.request(UnsavedChangesPrompt::Reason::Quit,
                     true,
-                    [this, close_again = std::move(close_again)]()
+                    [this, attempt, close_again = std::move(close_again)]()
                     {
-                        close_confirmed_ = true;
+                        close_confirmed_         = true;
+                        close_confirmed_attempt_ = attempt;
                         if (close_again)
                             close_again();
                     });

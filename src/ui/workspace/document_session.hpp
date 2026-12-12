@@ -146,8 +146,10 @@ class DocumentSession
     UnsavedChangesPrompt& prompt() { return prompt_; }
     // Window close request: true = close now.  Modified: opens the prompt
     // and returns false; once the user picks Save (and it succeeds) or Don't
-    // Save, @p close_again runs and the next call returns true.
-    bool confirm_close_window(std::function<void()> close_again);
+    // Save, @p close_again runs and the next call for the same @p attempt
+    // returns true.  The answer counts for that close / quit attempt only:
+    // after a cancelled multi-window quit, a later close asks again.
+    bool confirm_close_window(std::function<void()> close_again, uint64_t attempt = 0);
     // An application whose window is not a .spectra document (it keeps its
     // own session file and has no File > Save) turns the document off:
     // confirm_close_window() then always lets the window close, no
@@ -248,6 +250,7 @@ class DocumentSession
     std::string               autosave_dir_;
     bool                      autosave_enabled_ = false;
     bool                      close_confirmed_  = false;
+    uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for
     bool                      document_enabled_ = true;
     bool                      recovery_checked_ = false;
     std::vector<std::string>  recovery_files_;

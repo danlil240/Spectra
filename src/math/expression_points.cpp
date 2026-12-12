@@ -185,8 +185,12 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
                 {
                     v = at_time(slot.series, values, time);
                 }
+                // s<k>_x is in the frame of `x`: relative to the target
+                // series' x offset (absolute without a target).  Transforms
+                // store x relative to the source's offset, so an absolute
+                // value here added the offset twice.
                 if (slot.source == Source::SeriesX && !std::isnan(v))
-                    v += s.x_offset;
+                    v += s.x_offset - (has_target_ ? target_offset_ : 0.0);
                 break;
             }
             case Source::SeriesCount:

@@ -20,6 +20,7 @@
 #include "ui/docking/split_view.hpp"
 #include "ui/figures/figure_manager.hpp"
 #include "ui/window/window_manager.hpp"
+#include "ui/workspace/document_session.hpp"
 
 using namespace spectra;
 
@@ -234,6 +235,54 @@ TEST_F(WindowQuit, TabDroppedOnAnotherWindowsTabStripJoinsItsTabs)
     auto* pane = ui.dock_system.split_view().all_panes().front();
     EXPECT_TRUE(pane->has_figure(first));
     EXPECT_TRUE(pane->has_figure(moved));
+}
+
+// Don't Save in one window, then Cancel in the other: Exit is cancelled and
+// both windows stay.  The first window's answer counted for that Exit only,
+// so closing it later asks again instead of dropping its changes.
+TEST_F(WindowQuit, AnswersFromACancelledExitDoNotCarryOver)
+{
+    WindowManager* wm = app_->window_manager();
+    ASSERT_EQ(wm->window_count(), 1u);
+    WindowContext* main_win = wm->windows().front();
+    ASSERT_TRUE(main_win && main_win->ui_ctx);
+    WindowUIContext& ui = *main_win->ui_ctx;
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = nullptr;
+    for (WindowContext* w : wm->windows())
+        if (w != main_win)
+            second = w;
+    ASSERT_TRUE(second && second->ui_ctx);
+
+    // Both windows have unsaved changes.
+    ui.document.mark_modified();
+    second->ui_ctx->document.mark_modified();
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.quit"));
+    steps(2);
+    DocumentSession& first_doc  = ui.document;
+    DocumentSession& second_doc = second->ui_ctx->document;
+    // Whichever window asks first gets Don't Save, the other one Cancel.
+    DocumentSession& asked_first  = first_doc.prompt().is_open() ? first_doc : second_doc;
+    DocumentSession& asked_second = &asked_first == &first_doc ? second_doc : first_doc;
+    ASSERT_TRUE(asked_first.prompt().is_open());
+    asked_first.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave);
+    steps(2);
+    ASSERT_TRUE(asked_second.prompt().is_open());
+    asked_second.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+    steps(2);
+    ASSERT_EQ(wm->window_count(), 2u);
+
+    // Closing the window that said Don't Save asks again.
+    WindowContext* answered = &asked_first == &first_doc ? main_win : second;
+    wm->request_close(answered->id);
+    steps(2);
+    EXPECT_TRUE(asked_first.prompt().is_open()) << "the old Don't Save answer was reused";
+    EXPECT_EQ(wm->window_count(), 2u);
+    asked_first.resolve_prompt(UnsavedChangesPrompt::Choice::Cancel);
+    steps(1);
 }
 
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

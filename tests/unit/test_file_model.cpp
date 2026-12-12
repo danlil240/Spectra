@@ -514,6 +514,30 @@ TEST(DocumentSession, CloseWindowAsksOnlyWhenModified)
     EXPECT_TRUE(doc.confirm_close_window([&]() { ++closes; }));
 }
 
+// A Save / Don't Save answer counts for the close or quit attempt it was
+// given in.  Don't Save in one window and Cancel in another during Exit left
+// the first window approved for good: a later close skipped its prompt and
+// lost its changes, even after more edits.
+TEST(DocumentSession, CloseAnswerCountsOnlyForItsAttempt)
+{
+    auto            fig = figure_with_line();
+    DocumentSession doc;
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.detect_changes();
+    fig->axes()[0]->title("edited");
+    doc.detect_changes();
+
+    int closes = 0;
+    EXPECT_FALSE(doc.confirm_close_window([&]() { ++closes; }, 7));
+    EXPECT_TRUE(doc.resolve_prompt(UnsavedChangesPrompt::Choice::DontSave));
+    EXPECT_EQ(closes, 1);
+    EXPECT_TRUE(doc.confirm_close_window({}, 7));   // the same attempt goes on
+
+    // That attempt was cancelled elsewhere; the next close asks again.
+    EXPECT_FALSE(doc.confirm_close_window([&]() { ++closes; }, 8));
+    EXPECT_TRUE(doc.prompt().is_open());
+}
+
 TEST(DocumentSession, CloseWindowNeverAsksWhenTheDocumentIsOff)
 {
     auto            fig = figure_with_line();

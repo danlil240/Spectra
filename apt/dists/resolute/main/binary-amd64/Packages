@@ -1,16 +1,17 @@
 Package: spectra
 Architecture: amd64
-Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.43), libvulkan1 (>= 1.3.204.0)
+Depends: libvulkan1 (>= 1.3.204.0), libc6 (>= 2.43), liblz4-1 (>= 1.8.0), libvulkan1 (>= 1.3.204.0), libzstd1 (>= 1.5.5)
 Priority: optional
 Section: science
-Filename: pool/main/s/spectra/spectra_0.5.0-1~resolute_amd64.deb
-Size: 64998952
-SHA256: b3907725ddd806479b3e6538d446b29ee238ec843121c62f48f9091fc6982174
-SHA1: 42d82b1fb126b055759cb6eb13ccad5dd885263c
-MD5sum: f78066885f0ecdd69e8875125031272e
+Filename: pool/main/s/spectra/spectra_0.5.1-1~resolute_amd64.deb
+Size: 71832556
+SHA256: f582af8e296ab15ffea15bff925c9ed3d12ec359e21c73f7e520ed9243167eeb
+SHA1: f8516bd2e227417f5a39e7191eb28d068164300b
+MD5sum: 90d53115879f0df55b0bee319321664d
 Description: GPU-accelerated scientific plotting library
 Maintainer: danlil240
+Recommends: libzstd-dev, liblz4-dev
 Suggests: libvulkan-dev, pkg-config, cmake
-Version: 0.5.0-1~resolute
-Installed-Size: 122956
+Version: 0.5.1-1~resolute
+Installed-Size: 140315
 

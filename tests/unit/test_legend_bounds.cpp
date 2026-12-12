@@ -541,6 +541,71 @@ TEST(LegendBoundsImGui, OverflowCellIsDiscoverable)
     ImGui::DestroyContext();
 }
 
+// S4-R5: a Best legend that was held by the rate limit after a pan must not
+// jump later, on a frame where nothing it depends on changed (a click in the
+// Inspector, a selection): it is re-decided only after a change.
+TEST(LegendBoundsImGui, BestCornerStaysPutWhileNothingChanges)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000.0f, 700.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager  theme;
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    // A flat line at y = 1 across the plot.
+    Axes               ax;
+    std::vector<float> x, y;
+    for (int i = 0; i <= 200; ++i)
+    {
+        x.push_back(static_cast<float>(i) / 200.0f);
+        y.push_back(1.0f);
+    }
+    ax.line(x, y).label("alpha");
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.1);   // line along the top: legend at the bottom
+    const Rect vp{20.0f, 30.0f, 600.0f, 400.0f};
+    ax.set_viewport(vp);
+
+    LegendConfig cfg;
+    cfg.position = LegendPosition::Best;
+
+    auto legend_y = [&](float dt)
+    {
+        io.DeltaTime = dt;
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        return win ? win->Pos.y : -1.0f;
+    };
+
+    legend_y(1.0f / 60.0f);
+    const float bottom = legend_y(1.0f / 60.0f);
+    ASSERT_GT(bottom, vp.y + vp.h * 0.5f);
+
+    // Pan: the line is now along the bottom.  The corner just moved, so the
+    // rate limit holds it at the bottom.
+    ax.ylim(0.95, 2.0);
+    EXPECT_FLOAT_EQ(legend_y(0.5f), bottom);
+
+    // Seconds later, frames where nothing changed: still at the bottom.
+    for (int i = 0; i < 8; ++i)
+        EXPECT_FLOAT_EQ(legend_y(1.0f), bottom) << "frame " << i;
+
+    // The next change of the view lets it move, to the top.
+    ax.ylim(0.9, 2.0);
+    EXPECT_LT(legend_y(1.0f), vp.y + vp.h * 0.5f);
+
+    ImGui::DestroyContext();
+}
+
 // S4-U01: the summarised interactive legend scrolls its entries with the
 // mouse wheel while hovered; the "+N more" cell then summarises the entries
 // before and after the visible run (same total), and wheel-up returns.

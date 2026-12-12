@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <span>
 #include <string>
 #include <spectra/axes.hpp>
@@ -653,6 +655,73 @@ inline LegendPosition hold_best_corner(LegendPosition previous,
         return previous;
     last_move_s = now_s;
     return candidate;
+}
+
+// Fingerprint of what the Best corner is computed from: the plot rect, the
+// legend size, the view limits and each series' data / visibility (also of
+// a twinx() twin).  Selection, hover and other UI state are not part of it.
+inline std::uint64_t best_corner_inputs(const AxesBase& axes, const Rect& vp, float w, float h)
+{
+    std::uint64_t hash = 1469598103934665603ull;   // FNV-1a
+    auto          mix  = [&](std::uint64_t v)
+    {
+        hash ^= v;
+        hash *= 1099511628211ull;
+    };
+    auto mix_f = [&](double v)
+    {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        mix(bits);
+    };
+    for (float v : {vp.x, vp.y, vp.w, vp.h, w, h})
+        mix_f(v);
+    auto mix_axes = [&](const AxesBase& a)
+    {
+        if (const auto* a2 = dynamic_cast<const Axes*>(&a))
+        {
+            const AxisLimits xl = a2->x_limits();
+            const AxisLimits yl = a2->y_limits();
+            for (double v : {xl.min, xl.max, yl.min, yl.max})
+                mix_f(v);
+        }
+        for (const auto& sp : a.series())
+        {
+            if (!sp)
+                continue;
+            mix(reinterpret_cast<std::uintptr_t>(sp.get()));
+            mix(sp->change_generation());
+            mix(sp->visible() ? 1u : 0u);
+        }
+    };
+    mix_axes(axes);
+    if (const auto* a2 = dynamic_cast<const Axes*>(&axes); a2 && a2->twin())
+        mix_axes(*a2->twin());
+    return hash;
+}
+
+// hold_best_corner(), and in addition the corner stays while nothing it is
+// computed from changed since the last decision (`inputs`, see
+// best_corner_inputs(); `last_inputs` is the caller's per-legend copy).  So
+// once the rate limit has run out, a click in the Inspector, a selection or
+// a hover does not move the legend: it moves only right after a change of
+// view, plot size, legend size or data.  A frozen decision is not recorded,
+// so the corner is looked at again when the drag ends.
+inline LegendPosition hold_best_corner(LegendPosition previous,
+                                       LegendPosition candidate,
+                                       bool           frozen,
+                                       double         now_s,
+                                       double&        last_move_s,
+                                       std::uint64_t  inputs,
+                                       std::uint64_t& last_inputs)
+{
+    const bool placed = previous != LegendPosition::None && previous != LegendPosition::Best;
+    if (placed && inputs == last_inputs)
+        return previous;
+    const LegendPosition out = hold_best_corner(previous, candidate, frozen, now_s, last_move_s);
+    if (!frozen)
+        last_inputs = inputs;
+    return out;
 }
 
 // Resolve a configured position to a concrete corner.  Best picks the corner

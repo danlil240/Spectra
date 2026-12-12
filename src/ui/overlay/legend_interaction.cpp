@@ -346,6 +346,7 @@ void LegendInteraction::forget_figure(uintptr_t figure_id)
             legend_offsets_.erase(key);
             best_corner_.erase(key);
             best_corner_moved_at_.erase(key);
+            best_corner_inputs_.erase(key);
             overflow_cells_.erase(key);
             scroll_offsets_.erase(key);
             it = window_slots_.erase(it);
@@ -612,11 +613,14 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        position          = legend_layout::hold_best_corner(prev,
-                                                   position,
-                                                   following || mouse_held,
-                                                   ImGui::GetTime(),
-                                                   best_corner_moved_at_[key]);
+        position          = legend_layout::hold_best_corner(
+            prev,
+            position,
+            following || mouse_held,
+            ImGui::GetTime(),
+            best_corner_moved_at_[key],
+            legend_layout::best_corner_inputs(axes, viewport, legend_w, legend_h),
+            best_corner_inputs_[key]);
         best_corner_[key] = position;
     }
 

@@ -13,7 +13,8 @@
 //
 // A preset is a list of subplot groups; each field names {topic, field,
 // multi_id, label?, scale?, right_axis?} and may give "any_of" alternatives for
-// topics renamed between PX4 versions.
+// topics renamed between PX4 versions; an alternative may give its own "scale"
+// (a field that changed units when it was renamed).
 // A preset resolves against the primary log only.
 
 #include "io/logs/px4/px4_plot_groups.hpp"

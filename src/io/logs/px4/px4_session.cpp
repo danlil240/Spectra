@@ -75,6 +75,8 @@ json field_to_json(const AutoPlotField& f)
             aj["topic"]    = a.topic;
             aj["multi_id"] = static_cast<int>(a.multi_id);
             aj["field"]    = a.field;
+            if (a.scale)
+                aj["scale"] = static_cast<double>(*a.scale);
             alts.push_back(std::move(aj));
         }
         j["any_of"] = std::move(alts);
@@ -107,6 +109,8 @@ bool field_from_json(const json& j, AutoPlotField& out)
             a.multi_id      = aj.contains("multi_id") ? to_multi_id(get_number(aj, "multi_id", 0.0))
                                                       : parent_multi;
             a.auto_instance = !aj.contains("multi_id") && parent_auto;
+            if (aj.contains("scale"))
+                a.scale = static_cast<float>(get_number(aj, "scale", 1.0));
             if (!a.topic.empty() && !a.field.empty())
                 sources.push_back(std::move(a));
         }

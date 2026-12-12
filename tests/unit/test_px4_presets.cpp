@@ -19,6 +19,7 @@
 #include "ui/workspace/binding_resolver.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -219,13 +220,97 @@ TEST(Px4PresetsTest, FlightOverviewKeepsTheOldAutoPlotGroups)
 {
     const Px4Session s = parse_preset(*find_builtin_preset("Flight Overview"));
     ASSERT_EQ(s.groups.size(), 9u);
-    EXPECT_EQ(s.groups[0].title, "Attitude setpoint (deg)");
+    EXPECT_EQ(s.groups[0].title, "Attitude (deg)");
     EXPECT_EQ(s.groups[2].title, "Altitude (m)");
     ASSERT_EQ(s.groups[2].fields.size(), 2u);
     EXPECT_FLOAT_EQ(s.groups[2].fields[0].scale, -1.0f);
     EXPECT_EQ(s.groups[8].title, "Airspeed (m/s)");
     ASSERT_EQ(s.groups[1].fields.size(), 6u);
     EXPECT_EQ(s.groups[1].fields[0].key().path(), "xyz[0]");
+}
+
+// PX4 dropped vehicle_attitude_setpoint.roll_body in 2023: the overview read only
+// that, so a current log showed no attitude at all (QA S7-02).
+TEST(Px4PresetsTest, FlightOverviewShowsAttitudeAndSetpointOfACurrentLog)
+{
+    TempDir    dir("overview_att");
+    LogBuilder b;
+    b.format("vehicle_attitude:uint64_t timestamp;float[4] q");
+    b.format("vehicle_attitude_setpoint:uint64_t timestamp;float[4] q_d");
+    b.subscribe(0, 1, "vehicle_attitude");
+    b.subscribe(0, 2, "vehicle_attitude_setpoint");
+    // Roll of 30 degrees about X: q = (cos 15, sin 15, 0, 0).
+    const float c = std::cos(0.2617994f), s = std::sin(0.2617994f);
+    for (uint64_t t = 1; t <= 3; ++t)
+    {
+        const float q[4] = {c, s, 0.0f, 0.0f};
+        b.data(1, t * 1000000, q, 4);
+        b.data(2, t * 1000000, q, 4);
+    }
+    const auto      log = b.write_to(dir.path("flight.ulg"));
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));   // Flight Overview auto-plot
+
+    const auto groups = shell.capture_session().groups;
+    ASSERT_FALSE(groups.empty());
+    EXPECT_EQ(groups[0].title, "Attitude (deg)");
+    std::set<std::string> labels;
+    for (const auto& f : groups[0].fields)
+        labels.insert(f.label);
+    for (const char* wanted : {"roll", "pitch", "yaw", "roll sp", "pitch sp", "yaw sp"})
+        EXPECT_TRUE(labels.count(wanted)) << wanted;
+
+    // The derived setpoint is already in degrees: no second conversion.
+    for (const auto& ax : fig.axes())
+        for (const auto& series : ax->series())
+            if (series->label() == "roll sp")
+            {
+                auto* line = dynamic_cast<const spectra::LineSeries*>(series.get());
+                ASSERT_NE(line, nullptr);
+                ASSERT_FALSE(line->y_data().empty());
+                EXPECT_NEAR(line->y_offset() + line->y_data()[0], 30.0, 0.01);
+            }
+}
+
+// An alternative may convert units: the old roll_body (rad) stands in for roll_deg.
+TEST(Px4PresetsTest, AnAlternativeCarriesItsOwnScale)
+{
+    const std::string text = R"({"version":1,"groups":[{"title":"Att","fields":[
+        {"topic":"vehicle_attitude_setpoint","field":"roll_deg","label":"roll sp",
+         "any_of":[{"topic":"vehicle_attitude_setpoint","field":"roll_body","scale":57.3}]}]}]})";
+    Px4Session        base;
+    std::string       err;
+    ASSERT_TRUE(base.from_json_text(text, err)) << err;
+    ASSERT_EQ(base.groups[0].fields[0].alternatives.size(), 1u);
+
+    // Round trip keeps the alternative's scale.
+    Px4Session again;
+    ASSERT_TRUE(again.from_json_text(base.to_json_text(), err)) << err;
+    ASSERT_EQ(again.groups[0].fields[0].alternatives.size(), 1u);
+    ASSERT_TRUE(again.groups[0].fields[0].alternatives[0].scale.has_value());
+    EXPECT_FLOAT_EQ(*again.groups[0].fields[0].alternatives[0].scale, 57.3f);
+
+    // Only the old field: its scale is used.
+    auto groups = base.groups;
+    resolve_preset_fields(
+        groups,
+        [](const std::string&, uint8_t, const std::string& path) { return path == "roll_body"; },
+        true);
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_EQ(groups[0].fields[0].field, "roll_body");
+    EXPECT_FLOAT_EQ(groups[0].fields[0].scale, 57.3f);
+
+    // The new field: the field's own scale stays.
+    groups = base.groups;
+    resolve_preset_fields(
+        groups,
+        [](const std::string&, uint8_t, const std::string& path) { return path == "roll_deg"; },
+        true);
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_EQ(groups[0].fields[0].field, "roll_deg");
+    EXPECT_FLOAT_EQ(groups[0].fields[0].scale, 1.0f);
 }
 
 TEST(Px4PresetsTest, AnyOfRoundTripsThroughTheSessionFormat)

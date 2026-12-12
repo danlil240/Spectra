@@ -8,6 +8,7 @@
 #include <spectra/axes.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,9 @@ struct FieldAlternative
     uint8_t     multi_id{0};
     // The source named no instance: resolve_preset_fields() picks the best one.
     bool auto_instance{false};
+    // Scale of this source when it differs from the field's (a field PX4 renamed
+    // and changed units: roll_body in rad became the derived roll_deg).
+    std::optional<float> scale;
 };
 
 struct AutoPlotField

@@ -9,6 +9,7 @@
     #include "imgui_internal.h"
     #include "io/export_registry.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/commands/undo_manager.hpp"
@@ -1251,6 +1252,39 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         redo.enabled = [imgui]()
         { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
         edit.add(std::move(redo));
+    }
+    // The series clipboard (Ctrl+X / C / V, Delete), greyed out while there
+    // is nothing selected or nothing to paste.  Adapter apps without these
+    // commands get no items.
+    {
+        auto has_selection = [imgui]()
+        {
+            return imgui->selection_ctx_.type == ui::SelectionType::Series
+                   && !imgui->selection_ctx_.selected_series.empty();
+        };
+        auto series_command = [imgui, &command, &edit](const char*           label,
+                                                       const char*           command_id,
+                                                       std::function<bool()> enabled)
+        {
+            if (!imgui->command_registry_ || !imgui->command_registry_->find(command_id))
+                return;
+            MenuAction action = command(label, command_id);
+            action.enabled    = [imgui, id = std::string(command_id), enabled]()
+            { return imgui->command_registry_->find(id) && enabled(); };
+            edit.add(std::move(action));
+        };
+        if (imgui->command_registry_ && imgui->command_registry_->find("series.copy"))
+            edit.add_separator();
+        series_command("Cut Series", "series.cut", has_selection);
+        series_command("Copy Series", "series.copy", has_selection);
+        series_command("Paste Series",
+                       "series.paste",
+                       [imgui]()
+                       {
+                           return imgui->current_figure_ && imgui->series_clipboard_
+                                  && imgui->series_clipboard_->has_data();
+                       });
+        series_command("Delete Series", "series.delete", has_selection);
     }
 
     auto& view = bar.menu("View");

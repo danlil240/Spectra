@@ -310,6 +310,53 @@ TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
     EXPECT_TRUE(plugins->checked());
 }
 
+// QA S2-10: Edit holds the series clipboard next to Undo / Redo, greyed out
+// while nothing is selected.
+TEST_F(UiShellFixture, EditMenuHasSeriesClipboardItems)
+{
+    auto    fig     = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    auto&   ax      = fig->subplot(1, 1, 1);
+    auto&   line    = ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    Figure* fig_ptr = fig.get();
+    initial_id_     = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const struct
+    {
+        const char* label;
+        const char* command;
+    } items[] = {{"Cut Series", "series.cut"},
+                 {"Copy Series", "series.copy"},
+                 {"Paste Series", "series.paste"},
+                 {"Delete Series", "series.delete"}};
+    for (const auto& want : items)
+    {
+        SCOPED_TRACE(want.label);
+        ASSERT_NE(ui.cmd_registry.find(want.command), nullptr);
+        const auto* item = find_item(bar, "Edit", want.label);
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(item->command_id, want.command);
+        ASSERT_TRUE(item->enabled);
+        EXPECT_FALSE(item->enabled());   // nothing selected, nothing copied
+    }
+    // Undo / Redo stay first.
+    auto& edit = const_cast<ui::shell::MenuBar&>(bar).menu("Edit");
+    ASSERT_GE(edit.items().size(), 2u);
+    EXPECT_EQ(edit.items()[0].command_id, "edit.undo");
+    EXPECT_EQ(edit.items()[1].command_id, "edit.redo");
+
+    ui.imgui_ui->select_series(fig_ptr, &ax, 0, &line, 0);
+    EXPECT_TRUE(find_item(bar, "Edit", "Cut Series")->enabled());
+    EXPECT_TRUE(find_item(bar, "Edit", "Copy Series")->enabled());
+    EXPECT_TRUE(find_item(bar, "Edit", "Delete Series")->enabled());
+    // No series clipboard content: still nothing to paste.
+    EXPECT_FALSE(find_item(bar, "Edit", "Paste Series")->enabled());
+}
+
 // ─── file.load_workspace with no figure open ─────────────────────────────────
 
 namespace

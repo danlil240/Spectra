@@ -124,4 +124,33 @@ TEST_F(WindowQuit, CancelledExitKeepsEveryWindowAndTheShownFigure)
     EXPECT_EQ(wm->window_count(), 0u);
 }
 
+// QA S2-24: New Window copied the active figure (all its series) into the
+// new window.  It now opens an empty figure.
+TEST_F(WindowQuit, NewWindowOpensAnEmptyFigure)
+{
+    WindowManager*   wm       = app_->window_manager();
+    WindowContext*   main_win = wm->windows().front();
+    WindowUIContext& ui       = *main_win->ui_ctx;
+    const FigureId   shown    = ui.fig_mgr->active_index();
+    ASSERT_NE(ui.fig_mgr->get_figure(shown), nullptr);
+    ASSERT_EQ(ui.fig_mgr->get_figure(shown)->axes()[0]->series().size(), 1u);
+
+    ASSERT_TRUE(ui.cmd_registry.execute("app.new_window"));
+    steps(3);
+    ASSERT_EQ(wm->window_count(), 2u);
+    WindowContext* second = wm->windows().back();
+    ASSERT_TRUE(second != main_win && second->ui_ctx && second->ui_ctx->fig_mgr);
+    FigureManager& fm2 = *second->ui_ctx->fig_mgr;
+    ASSERT_EQ(fm2.count(), 1u);
+    Figure* fresh = fm2.get_figure(fm2.figure_ids().front());
+    ASSERT_NE(fresh, nullptr);
+    size_t series = 0;
+    for (const auto& ax : fresh->axes())
+        series += ax ? ax->series().size() : 0;
+    EXPECT_EQ(series, 0u) << "the new window holds a copy of the active figure";
+    // The first window is unchanged.
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_EQ(ui.fig_mgr->active_index(), shown);
+}
+
 #endif   // SPECTRA_USE_GLFW && SPECTRA_USE_IMGUI

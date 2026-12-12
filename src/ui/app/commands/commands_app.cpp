@@ -216,27 +216,31 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                         {
                             if (!window_mgr)
                                 return;
+                            // A new, empty figure in a new window (like a new
+                            // window anywhere else); a copy of a figure is
+                            // Duplicate in the tab menu.
                             const FigureId source_id = active_figure_id;
-                            FigureId       dup_id    = fig_mgr.duplicate_figure(source_id);
-                            if (dup_id == INVALID_FIGURE_ID)
+                            const Figure*  source    = registry.get(source_id);
+                            const uint32_t w = source && source->width() ? source->width() : 800;
+                            const uint32_t h = source && source->height() ? source->height() : 600;
+                            FigureId       new_id = fig_mgr.create_figure();
+                            if (new_id == INVALID_FIGURE_ID)
                                 return;
-                            Figure*     dup_fig   = registry.get(dup_id);
-                            uint32_t    w         = dup_fig ? dup_fig->width() : 800;
-                            uint32_t    h         = dup_fig ? dup_fig->height() : 600;
-                            std::string win_title = fig_mgr.get_title(dup_id);
-                            // Remove the duplicate from the source FigureManager before handing
+                            std::string win_title = fig_mgr.get_title(new_id);
+                            // Remove the new figure from the source FigureManager before handing
                             // it to the new window so the two windows never co-own one figure.
-                            FigureState state = fig_mgr.remove_figure(dup_id);
-                            // duplicate_figure() switched to the copy and removing
+                            FigureState state = fig_mgr.remove_figure(new_id);
+                            // create_figure() switched to the new figure and removing
                             // it activated the last tab, often a hidden one: this
                             // window keeps showing the figure it showed.
-                            fig_mgr.switch_to(source_id);
-                            auto*       new_wctx =
-                                window_mgr->create_window_with_ui(w, h, win_title, dup_id);
+                            if (source_id != INVALID_FIGURE_ID)
+                                fig_mgr.switch_to(source_id);
+                            auto* new_wctx =
+                                window_mgr->create_window_with_ui(w, h, win_title, new_id);
                             if (new_wctx && new_wctx->ui_ctx && new_wctx->ui_ctx->fig_mgr)
                             {
                                 auto* new_fm          = new_wctx->ui_ctx->fig_mgr;
-                                new_fm->state(dup_id) = std::move(state);
+                                new_fm->state(new_id) = std::move(state);
                             }
                         }});
 

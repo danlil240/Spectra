@@ -254,7 +254,7 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Export > SVG / PDF | Ctrl+Shift+E (SVG) | Vector export of the active figure. |
 | Export > CSV Data | | The active figure's 2D line and scatter series as CSV. |
 | Export > Layout | | Data bindings only (topics, CSV columns), no data. |
-| Close Figure | Ctrl+W, Q | Closes the active figure; the last one returns to the start page. |
+| Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
 
 A dot in the window title and on a tab marks unsaved changes. Closing the window or

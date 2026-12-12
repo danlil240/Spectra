@@ -5,6 +5,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_image.hpp>
 
+#include <cctype>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -18,10 +19,11 @@ namespace spectra
 namespace
 {
 
-// The series' samples: time = x in seconds (with its data origin, so large
-// timestamps keep their precision), value = y.  A y data origin only moves the
+// The series' samples: time = x (with its data origin, so large timestamps
+// keep their precision) in seconds, value = y.  A y data origin only moves the
 // 0 Hz bin, so the values are taken relative to it.
 bool series_samples(const Series&        series,
+                    double               seconds_per_x,
                     std::vector<double>& t,
                     std::vector<float>&  v,
                     std::string&         error)
@@ -48,8 +50,24 @@ bool series_samples(const Series&        series,
     t.resize(n);
     v.assign(ys.begin(), ys.begin() + static_cast<std::ptrdiff_t>(n));
     for (size_t i = 0; i < n; ++i)
-        t[i] = origin + static_cast<double>(xs[i]);
+        t[i] = (origin + static_cast<double>(xs[i])) * seconds_per_x;
     return true;
+}
+
+// " (x in ms)" when x is not in seconds.
+std::string unit_note(SpectrumTimeUnit unit)
+{
+    if (unit == SpectrumTimeUnit::Auto || unit == SpectrumTimeUnit::Seconds)
+        return {};
+    return std::string(" (x in ") + spectrum_time_unit_symbol(unit) + ")";
+}
+
+std::string lower(std::string_view s)
+{
+    std::string out(s);
+    for (char& c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
 }
 
 std::string series_name(const Series& series)
@@ -59,15 +77,95 @@ std::string series_name(const Series& series)
 
 }   // namespace
 
-bool build_spectrum_figure(Figure&       figure,
-                           const Series& series,
-                           SpectrumView  view,
-                           std::string&  error)
+const char* spectrum_time_unit_symbol(SpectrumTimeUnit unit)
+{
+    switch (unit)
+    {
+        case SpectrumTimeUnit::Auto:
+            return "auto";
+        case SpectrumTimeUnit::Seconds:
+            return "s";
+        case SpectrumTimeUnit::Milliseconds:
+            return "ms";
+        case SpectrumTimeUnit::Microseconds:
+            return "\xC2\xB5s";
+        case SpectrumTimeUnit::Nanoseconds:
+            return "ns";
+    }
+    return "s";
+}
+
+double spectrum_seconds_per_unit(SpectrumTimeUnit unit)
+{
+    switch (unit)
+    {
+        case SpectrumTimeUnit::Milliseconds:
+            return 1e-3;
+        case SpectrumTimeUnit::Microseconds:
+            return 1e-6;
+        case SpectrumTimeUnit::Nanoseconds:
+            return 1e-9;
+        default:
+            return 1.0;
+    }
+}
+
+SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label)
+{
+    std::string label = lower(x_label);
+    while (!label.empty() && std::isspace(static_cast<unsigned char>(label.back())))
+        label.pop_back();
+    // "Time (ms)", "t [us]": the unit in a trailing bracket.
+    if (!label.empty() && (label.back() == ')' || label.back() == ']'))
+    {
+        const size_t open = label.find_last_of(label.back() == ')' ? '(' : '[');
+        if (open == std::string::npos)
+            return SpectrumTimeUnit::Seconds;
+        label = label.substr(open + 1, label.size() - open - 2);
+    }
+    else
+    {
+        // "time_ms", "stamp.us", "t ms": the last word.
+        const size_t sep = label.find_last_of("_ .-");
+        if (sep != std::string::npos)
+            label = label.substr(sep + 1);
+    }
+    struct Name
+    {
+        const char*      name;
+        SpectrumTimeUnit unit;
+    };
+    static constexpr Name NAMES[] = {
+        {"ms", SpectrumTimeUnit::Milliseconds},
+        {"msec", SpectrumTimeUnit::Milliseconds},
+        {"millis", SpectrumTimeUnit::Milliseconds},
+        {"us", SpectrumTimeUnit::Microseconds},
+        {"usec", SpectrumTimeUnit::Microseconds},
+        {"\xC2\xB5s", SpectrumTimeUnit::Microseconds},   // micro sign
+        {"\xCE\xBCs", SpectrumTimeUnit::Microseconds},   // Greek mu
+        {"micros", SpectrumTimeUnit::Microseconds},
+        {"ns", SpectrumTimeUnit::Nanoseconds},
+        {"nsec", SpectrumTimeUnit::Nanoseconds},
+        {"nanos", SpectrumTimeUnit::Nanoseconds},
+    };
+    for (const Name& n : NAMES)
+    {
+        if (label == n.name)
+            return n.unit;
+    }
+    return SpectrumTimeUnit::Seconds;
+}
+
+bool build_spectrum_figure(Figure&          figure,
+                           const Series&    series,
+                           SpectrumView     view,
+                           std::string&     error,
+                           SpectrumTimeUnit unit)
 {
     error.clear();
     std::vector<double> t;
     std::vector<float>  v;
-    if (!series_samples(series, t, v, error))
+    if (!series_samples(series, spectrum_seconds_per_unit(unit), t, v, error))
         return false;
 
     const std::string name = series_name(series);
@@ -85,7 +183,7 @@ bool build_spectrum_figure(Figure&       figure,
         line.set_y(std::span<const float>(sp.db));
         line.label(name);
         ax.title(
-            "Spectrum of " + name
+            "Spectrum of " + name + unit_note(unit)
             + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : ""));
         ax.xlabel("Frequency [Hz]");
         ax.ylabel("PSD [dB]");
@@ -107,7 +205,7 @@ bool build_spectrum_figure(Figure&       figure,
     image.label(name + " [dB]");
     image.set_show_in_legend(false);   // the colorbar says what the colours mean
     ax.show_colorbar(true);
-    ax.title("Spectrogram of " + name);
+    ax.title("Spectrogram of " + name + unit_note(unit));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");
     ax.auto_fit();
@@ -115,10 +213,11 @@ bool build_spectrum_figure(Figure&       figure,
     return true;
 }
 
-FigureId open_spectrum_figure(FigureManager& figures,
-                              const Series&  series,
-                              SpectrumView   view,
-                              std::string&   error)
+FigureId open_spectrum_figure(FigureManager&   figures,
+                              const Series&    series,
+                              SpectrumView     view,
+                              std::string&     error,
+                              SpectrumTimeUnit unit)
 {
     const FigureId previous = figures.active_index();
     const FigureId id       = figures.create_figure(FigureConfig{});
@@ -128,7 +227,7 @@ FigureId open_spectrum_figure(FigureManager& figures,
         error = "could not create a figure";
         return INVALID_FIGURE_ID;
     }
-    if (!build_spectrum_figure(*figure, series, view, error))
+    if (!build_spectrum_figure(*figure, series, view, error, unit))
     {
         // No empty tab is left behind, and the user stays on the figure they were on.
         figures.close_figure(id, true);

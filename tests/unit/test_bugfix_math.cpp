@@ -194,7 +194,7 @@ TEST(BugfixMath, SeriesIndexStillResolves)
     ExpressionEngine   engine;
     ASSERT_TRUE(compile_plain(engine, "s0_y + s0_x").ok);
     ExpressionPoints points(engine, {{sx, sy}});
-    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 0.0, 1, 2), 22.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(20.0, 0.0, 1, 2), 22.0);   // the time of sample 1
 }
 
 // ─── Bug #91: chained ternary ───────────────────────────────────────────────

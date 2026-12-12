@@ -9,14 +9,22 @@
 //           deriv / integ / lowpass use)
 //   y       the point's y value
 //   i, n    the point's index and the number of points
-//   s<k>_x, s<k>_y   x and y of series k of `series` at index i (NaN past its end)
+//   s<k>_x, s<k>_y   x and y of series k of `series` at the point's time
 //   s<k>_n  the length of series k
 // Any other name is NaN; unknown_names() lists them.
+//
+// Series are combined by time, not by index: s<k>_y is series k linearly
+// interpolated at the point's x (NaN outside series k's x range), and s<k>_x
+// is that time.  The time of point i is set_target()'s x[i] (plus its offset)
+// when a target is set, else the x passed to evaluate().  A series whose x is
+// the target's x (same values and offset) is read at index i directly, and so
+// is one whose x does not increase (an x-y curve has no time to match).
 //
 //   ExpressionEngine eng;
 //   if (eng.compile("y * 2 + s0_y", {.plain_names = true}).ok)
 //   {
 //       ExpressionPoints points(eng, {{other_x, other_y}});
+//       points.set_target(x);
 //       for (size_t i = 0; i < n; ++i)
 //           out[i] = points.evaluate(x[i], y[i], i, n);
 //   }
@@ -40,6 +48,7 @@ struct ExpressionSeriesData
 {
     std::span<const float> x;
     std::span<const float> y;
+    double                 x_offset = 0.0;   // time of sample k = x_offset + x[k]
 };
 
 class ExpressionPoints
@@ -50,6 +59,14 @@ class ExpressionPoints
 
     // Names of the formula this binding cannot supply (each evaluates to NaN).
     const std::vector<std::string>& unknown_names() const { return unknown_; }
+
+    // "Unknown name 'yy'. Use x, t, y, i, n, s0_y ... s2_y" or "" when every
+    // name is known.
+    std::string unknown_names_error() const;
+
+    // The points evaluate() will be called with: point i is at time
+    // x_offset + x[i].  The spans must outlive the binding.
+    void set_target(std::span<const float> x, double x_offset = 0.0);
 
     // The formula at one point.  NaN when the engine has no compiled formula.
     double evaluate(double x, double y, size_t i, size_t n);
@@ -74,9 +91,25 @@ class ExpressionPoints
         Source source{Source::Unknown};
         size_t series{0};
     };
+    // How series k is matched to the target's points, worked out on first use.
+    enum class Match : uint8_t
+    {
+        Unknown,
+        ByIndex,   // same x as the target, or an x that does not increase
+        ByTime,
+    };
+
+    Match match(size_t k);
+    // Series k's sample at `time` (interpolated), or NaN outside its range.
+    double at_time(size_t k, std::span<const float> values, double time);
 
     ExpressionEngine*                 engine_;
     std::vector<ExpressionSeriesData> series_;
+    std::vector<Match>                match_;
+    std::vector<size_t>               cursor_;   // last interval found, per series
+    std::span<const float>            target_x_;
+    double                            target_offset_ = 0.0;
+    bool                              has_target_    = false;
     std::vector<Slot>                 slots_;
     std::vector<double>               values_;
     std::vector<std::string>          unknown_;

@@ -240,6 +240,33 @@ ProbeSample sample_sorted_at_x(std::span<const float> x,
     return sample_sorted(SpanSamples{x, y}, lx, mode, scale);
 }
 
+namespace
+{
+// True when the finite x values never change direction (all ascending or all
+// descending; NaN gaps allowed), so each x lies on at most one segment run.
+bool finite_x_monotonic(std::span<const float> x)
+{
+    int   dir  = 0;
+    float prev = 0.0f;
+    bool  have = false;
+    for (float v : x)
+    {
+        if (!std::isfinite(v))
+            continue;
+        if (have && v != prev)
+        {
+            const int d = v > prev ? 1 : -1;
+            if (dir != 0 && d != dir)
+                return false;
+            dir = d;
+        }
+        prev = v;
+        have = true;
+    }
+    return true;
+}
+}   // namespace
+
 ProbeSample sample_unsorted_at_x(std::span<const float> x,
                                  std::span<const float> y,
                                  double                 lx,
@@ -250,6 +277,11 @@ ProbeSample sample_unsorted_at_x(std::span<const float> x,
     const size_t n = std::min(x.size(), y.size());
     if (n == 0 || !std::isfinite(lx))
         return out;
+
+    // Rows in random x order: a segment spanning lx joins two unrelated rows
+    // (y = x^2 read 38.0 at x = 6), so only a real sample is a fair answer.
+    if (mode == ProbeMode::Interpolate && !finite_x_monotonic(x.first(n)))
+        mode = ProbeMode::Nearest;
 
     if (mode == ProbeMode::Interpolate)
     {

@@ -11,6 +11,8 @@
     #include "ui/theme/theme_imgui.hpp"
 
     #include "../../../third_party/tinyfiledialogs.h"
+    #include "../data_sidebar/builtin_providers.hpp"
+    #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/overlay/inspector_undo.hpp"
@@ -501,6 +503,12 @@ bool ImGuiIntegration::plot_csv_selection()
             request.drop_y         = it->second.second;
             csv_drop_points_.erase(it);
         }
+        // The Data sidebar plots more columns of this file against the same X.
+        if (data_sidebar_ && data_sidebar_->csv_provider())
+        {
+            auto* csv = data_sidebar_->csv_provider();
+            csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
+        }
         csv_plot_cb_(request);
     }
     csv_dialog_open_ = false;
@@ -516,8 +524,23 @@ void ImGuiIntegration::draw_plot_overlay_dialog()
 {
     plot_overlay_dialog_.set_fonts(font_body_, font_heading_);
     plot_overlay_dialog_.draw();
-    draw_transform_params_dialog();
 }
+
+namespace
+{
+// A parameter field that applies on Enter.  The value follows what is typed
+// (with EnterReturnsTrue a typed value reached it only on Enter, so typing 2
+// and clicking Apply used the old value), and only Enter in the field applies:
+// InputFloat also returns true when its -/+ step buttons change the value, so
+// a step click applied the transform and closed the dialog.
+bool input_float_until_enter(const char* label, float* v)
+{
+    ImGui::InputFloat(label, v, 0.1f, 1.0f, "%.6g");
+    return ImGui::IsItemDeactivated()
+           && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+               || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+}
+}   // namespace
 
 void ImGuiIntegration::draw_transform_params_dialog()
 {
@@ -552,12 +575,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Multiply Y values by a constant factor.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputFloat("Factor",
-                              &xform_param_scale_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Factor", &xform_param_scale_))
             submit = true;
     }
     else if (xform_param_name_ == "Offset")
@@ -565,12 +583,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         ImGui::TextUnformatted("Add a constant offset to Y values.");
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputFloat("Offset",
-                              &xform_param_offset_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Offset", &xform_param_offset_))
             submit = true;
     }
     else if (xform_param_name_ == "Clamp")
@@ -579,12 +592,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
         if (ImGui::IsWindowAppearing())
             ImGui::SetKeyboardFocusHere();
         ImGui::InputFloat("Min", &xform_param_clamp_min_, 0.1f, 1.0f, "%.6g");
-        if (ImGui::InputFloat("Max",
-                              &xform_param_clamp_max_,
-                              0.1f,
-                              1.0f,
-                              "%.6g",
-                              ImGuiInputTextFlags_EnterReturnsTrue))
+        if (input_float_until_enter("Max", &xform_param_clamp_max_))
             submit = true;
         if (xform_param_clamp_max_ < xform_param_clamp_min_)
             xform_param_clamp_max_ = xform_param_clamp_min_;
@@ -1079,14 +1087,20 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             context_menu_series_ ? find_series_owner(figure, context_menu_series_) : nullptr;
         if (!series_owner)
             context_menu_series_ = nullptr;
-        if (selection_ctx_.type == ui::SelectionType::Series && !context_menu_series_)
+        // Only a selection on this figure: the menu acts on the plot it opened on.
+        if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure == &figure
+            && !context_menu_series_)
             menu_state.selected_series = selection_ctx_.selected_series.size();
         // The spectrum opens as a new figure, so only where figures are shown.
         if (canvas_visible_ && menu_state.selected_series == 1)
         {
-            const Series* s = selection_ctx_.selected_series.front().series;
+            const auto&   entry = selection_ctx_.selected_series.front();
+            const Series* s     = entry.series;
             menu_state.spectrum_views =
                 dynamic_cast<const LineSeries*>(s) || dynamic_cast<const ScatterSeries*>(s);
+            menu_state.spectrum_time_unit = static_cast<int>(spectrum_time_unit_);
+            menu_state.spectrum_auto_unit = spectrum_time_unit_symbol(
+                guess_spectrum_time_unit(entry.axes ? entry.axes->xlabel() : std::string()));
         }
         if (series_clipboard_ && series_clipboard_->has_data())
             menu_state.clipboard_series = series_clipboard_->count();
@@ -1610,6 +1624,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::YScale:
                 case AxesMenuItemKind::LegendVisible:
                 case AxesMenuItemKind::LegendPosition:
+                case AxesMenuItemKind::SpectrumTimeUnit:
                     break;   // submenu choices run through apply_axes_menu_choice()
             }
         }
@@ -1624,7 +1639,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     ImGui::PopStyleVar(4);     // WindowPadding, PopupRounding, PopupBorderSize, ItemSpacing
 }
 
-// A choice of the axes menu's "Y Scale", "X Scale" and "Legend" submenus.
+// A choice of the axes menu's "Y Scale", "X Scale", "Legend" and "Spectrum
+// Time Unit" submenus.
 void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const AxesMenuItem& item)
 {
     switch (item.kind)
@@ -1665,6 +1681,9 @@ void ImGuiIntegration::apply_axes_menu_choice(Figure& figure, Axes* ax_2d, const
                                        inspector_.live_figures());
             break;
         }
+        case AxesMenuItemKind::SpectrumTimeUnit:
+            spectrum_time_unit_ = static_cast<SpectrumTimeUnit>(item.value);
+            break;
         default:
             break;
     }

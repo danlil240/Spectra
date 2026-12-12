@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/commands/command_registry.hpp"
@@ -195,6 +196,31 @@ TEST(AxesContextMenu, SpectrumItemsOnlyWhenOffered)
     EXPECT_EQ(spectrum->label, "Show Spectrum");
     EXPECT_NE(find_command(items, "data.show_spectrogram"), nullptr);
     expect_well_formed_separators(items);
+
+    // S5-08: the unit of x, Auto naming what the axis label gives.
+    st.spectrum_auto_unit         = "ms";
+    st.spectrum_time_unit         = 0;
+    items                         = build_axes_context_menu(st, &reg);
+    const AxesMenuItem* unit_menu = nullptr;
+    for (const auto& it : items)
+        if (it.kind == AxesMenuItemKind::Submenu && it.label == "Spectrum Time Unit")
+            unit_menu = &it;
+    ASSERT_NE(unit_menu, nullptr);
+    std::vector<std::pair<int, bool>> choices;
+    for (const auto& c : unit_menu->children)
+    {
+        if (c.kind == AxesMenuItemKind::Separator)
+            continue;
+        EXPECT_EQ(c.kind, AxesMenuItemKind::SpectrumTimeUnit);
+        choices.emplace_back(c.value, c.checked);
+    }
+    EXPECT_EQ(choices,
+              (std::vector<std::pair<int, bool>>{{0, true},
+                                                 {1, false},
+                                                 {2, false},
+                                                 {3, false},
+                                                 {4, false}}));
+    EXPECT_EQ(unit_menu->children.front().label, "Auto (ms, from the x label)");
 
     // An app without the commands (no registry entry) gets no items.
     CommandRegistry bare;

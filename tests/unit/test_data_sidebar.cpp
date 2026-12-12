@@ -502,6 +502,55 @@ TEST(DataSidebarProviders, CsvColumnsPlotAgainstFirstColumn)
     std::filesystem::remove(path);
 }
 
+TEST(DataSidebarProviders, CsvColumnsPlotAgainstChosenXColumn)
+{
+    // QA S1-02: the X picked in the Column Picker (time_s) was ignored by the
+    // sidebar, which always plotted against column 0 (sample).
+    const std::string path = temp_path("x_second.csv");
+    {
+        std::ofstream out(path);
+        out << "sample,time_s,value\n0,100,5\n1,100.5,6\n2,101,7\n";
+    }
+    DataSidebarModel     model;
+    BuiltinProviderHooks hooks;
+    CsvProvider*         csv = install_builtin_providers(model, hooks);
+    ASSERT_NE(csv, nullptr);
+    const uint64_t id = csv->open_file(path);
+    ASSERT_NE(id, 0u);
+    EXPECT_EQ(csv->file_id(path), id);
+    EXPECT_EQ(csv->file_id("other.csv"), 0u);
+    EXPECT_EQ(csv->file_x_column(id), 0);
+
+    EXPECT_TRUE(csv->set_x_column(id, 1));
+    EXPECT_FALSE(csv->set_x_column(id, 7));    // no such column
+    EXPECT_FALSE(csv->set_x_column(999, 1));   // no such file
+    EXPECT_EQ(csv->file_x_column(id), 1);
+    model.refresh();
+    const auto& fields = model.sources(0)[0].fields;
+    ASSERT_EQ(fields.size(), 3u);
+    EXPECT_EQ(fields[0].detail, "");
+    EXPECT_EQ(fields[1].detail, "x");
+
+    Figure     fig({.width = 640, .height = 480});
+    Axes&      ax = fig.subplot(1, 1, 1);
+    PlotTarget t;
+    t.axes = &ax;
+    ASSERT_TRUE(model.plot_field(0, id, 2, t).ok) << model.status();
+    auto* line = dynamic_cast<spectra::LineSeries*>(ax.series()[0].get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_EQ(ax.xlabel(), "time_s");
+    ASSERT_EQ(line->x_data().size(), 3u);
+    EXPECT_DOUBLE_EQ(line->x_offset() + line->x_data()[2], 101.0);
+
+    // Back to the row number.
+    EXPECT_TRUE(csv->set_x_column(id, -1));
+    ASSERT_TRUE(model.plot_field(0, id, 2, t).ok);
+    auto* by_row = dynamic_cast<spectra::LineSeries*>(ax.series()[1].get());
+    ASSERT_NE(by_row, nullptr);
+    EXPECT_FLOAT_EQ(by_row->x_data()[2], 2.0f);
+    std::filesystem::remove(path);
+}
+
 TEST(DataSidebarModel, ActivatingAPlottedFieldRemovesItsSeries)
 {
     const std::string path = temp_path("toggle.csv");

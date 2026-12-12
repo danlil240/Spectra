@@ -86,8 +86,16 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
             ui_ctx.toasts.error(std::string("No ") + what, "Select a line or scatter series first");
             return;
         }
+        // x in the unit picked in the axes menu, else the one its axis label names.
+        SpectrumTimeUnit unit = imgui->spectrum_time_unit();
+        if (unit == SpectrumTimeUnit::Auto)
+        {
+            const Axes* axes =
+                !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
+            unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
+        }
         std::string error;
-        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error) == INVALID_FIGURE_ID)
+        if (open_spectrum_figure(*ui_ctx.fig_mgr, *series, view, error, unit) == INVALID_FIGURE_ID)
             ui_ctx.toasts.error(std::string("No ") + what, error);
     };
 
@@ -166,9 +174,17 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  return;
              Axes* target_ax = nullptr;
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
-             target_ax = ctx.ui_ctx.input_handler.active_axes();
+             // Through ui_ctx, not ctx: ctx lives only while commands are
+             // registered, so reading it here would read freed stack memory.
+             target_ax = ui_ctx.input_handler.active_axes();
              if (!target_ax)
-                 target_ax = ctx.ui_ctx.input_handler.last_pressed_axes();
+                 target_ax = ui_ctx.input_handler.last_pressed_axes();
+             // Both pointers can be stale or belong to another figure.
+             bool on_active_figure = false;
+             for (auto& ax_ptr : active_figure->axes_mut())
+                 on_active_figure = on_active_figure || ax_ptr.get() == target_ax;
+             if (!on_active_figure)
+                 target_ax = nullptr;
     #endif
              if (!target_ax || target_ax->series().empty())
              {

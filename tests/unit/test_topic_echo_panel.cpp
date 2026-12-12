@@ -19,6 +19,14 @@
 #include "ui/topic_echo_panel.hpp"
 #include "message_introspector.hpp"
 
+#ifdef SPECTRA_ROS2_BAG
+    #include <geometry_msgs/msg/twist.hpp>
+    #include <nav_msgs/msg/odometry.hpp>
+    #include <rclcpp/serialization.hpp>
+
+    #include "bag_reader.hpp"
+#endif
+
 namespace ros2 = spectra::adapters::ros2;
 
 // ---------------------------------------------------------------------------
@@ -565,14 +573,18 @@ TEST_F(TopicEchoPanelTest, SetTopicWithTypeSubscribes)
 
 TEST_F(TopicEchoPanelTest, SetTopicClearsPreviousMessages)
 {
+    panel_->set_topic("/topic_a", "std_msgs/msg/Float64");
     panel_->inject_message(make_msg(0, 1.0));
     EXPECT_EQ(panel_->message_count(), 1u);
 
-    // Changing topic does NOT auto-clear the ring (history from old topic
-    // stays visible until user presses Clear; this is intentional UX).
-    panel_->set_topic("", "");
-    // Topic cleared, subscription gone, ring untouched.
+    // The same topic again keeps its messages.
+    panel_->set_topic("/topic_a", "std_msgs/msg/Float64");
     EXPECT_EQ(panel_->message_count(), 1u);
+
+    // The list shows only the echoed topic: another topic starts it empty.
+    panel_->set_topic("/topic_b", "std_msgs/msg/Float64");
+    EXPECT_EQ(panel_->message_count(), 0u);
+    EXPECT_EQ(panel_->total_received(), 0u);
 }
 
 TEST_F(TopicEchoPanelTest, SetTopicTwiceDropsFirstSubscription)
@@ -794,6 +806,131 @@ TEST_F(TopicEchoPanelTest, FormatMessageJsonEscapesTextControlCharacters)
     EXPECT_NE(json.find("\"label\\nkey\""), std::string::npos);
     EXPECT_NE(json.find("\"a\\t\\\"quoted\\\"\\nline\""), std::string::npos);
 }
+
+// ===========================================================================
+// Bag playback echo
+// ===========================================================================
+
+#ifdef SPECTRA_ROS2_BAG
+
+namespace
+{
+
+template <typename MsgT>
+ros2::BagMessage make_bag_message(const std::string& topic,
+                                  const std::string& type,
+                                  const MsgT&        value,
+                                  int64_t            timestamp_ns)
+{
+    rclcpp::Serialization<MsgT> serializer;
+    rclcpp::SerializedMessage   serialized;
+    serializer.serialize_message(&value, &serialized);
+    const auto& raw = serialized.get_rcl_serialized_message();
+
+    ros2::BagMessage msg;
+    msg.topic             = topic;
+    msg.type              = type;
+    msg.serialization_fmt = "cdr";
+    msg.timestamp_ns      = timestamp_ns;
+    msg.serialized_data.assign(raw.buffer, raw.buffer + raw.buffer_length);
+    return msg;
+}
+
+ros2::BagMessage odom_message(int64_t timestamp_ns, double x)
+{
+    nav_msgs::msg::Odometry odom;
+    odom.header.frame_id      = "odom";
+    odom.child_frame_id       = "base_link";
+    odom.pose.pose.position.x = x;
+    return make_bag_message("/odom", "nav_msgs/msg/Odometry", odom, timestamp_ns);
+}
+
+ros2::BagMessage twist_message(int64_t timestamp_ns, double vx)
+{
+    geometry_msgs::msg::Twist twist;
+    twist.linear.x = vx;
+    return make_bag_message("/cmd_vel", "geometry_msgs/msg/Twist", twist, timestamp_ns);
+}
+
+const ros2::EchoFieldValue* find_field(const ros2::EchoMessage& msg, const std::string& path)
+{
+    for (const auto& fv : msg.fields)
+        if (fv.path == path)
+            return &fv;
+    return nullptr;
+}
+
+constexpr int64_t kBagStartNs = 1'700'000'000'000'000'000LL;
+
+}   // namespace
+
+// S7-30: an Odometry is fewer CDR bytes than its C++ struct; it was dropped.
+TEST_F(TopicEchoPanelTest, BagOdometryIsEchoed)
+{
+    panel_->set_bag_echo_mode(true);
+    panel_->set_topic("/odom", "nav_msgs/msg/Odometry");
+
+    const auto msg = odom_message(kBagStartNs + 100'000'000, 1.5);
+    ASSERT_LT(msg.serialized_data.size(), sizeof(nav_msgs::msg::Odometry));
+
+    panel_->ingest_bag_message(msg, intr_, kBagStartNs);
+    ASSERT_EQ(panel_->message_count(), 1u);
+    const auto  latest = panel_->latest_message();
+    const auto* frame  = find_field(*latest, "header.frame_id");
+    ASSERT_NE(frame, nullptr);
+    EXPECT_EQ(frame->text, "odom");
+    const auto* x = find_field(*latest, "pose.pose.position.x");
+    ASSERT_NE(x, nullptr);
+    EXPECT_DOUBLE_EQ(x->numeric, 1.5);
+}
+
+// S7-30: without a selected topic the panel took the bag's first message's topic.
+TEST_F(TopicEchoPanelTest, BagMessageWithoutTopicIsIgnored)
+{
+    panel_->set_bag_echo_mode(true);
+    panel_->ingest_bag_message(twist_message(kBagStartNs, 0.3), intr_, kBagStartNs);
+    EXPECT_TRUE(panel_->topic_name().empty());
+    EXPECT_EQ(panel_->message_count(), 0u);
+}
+
+// S7-30: messages of the previous topic stayed in the list and the detail pane.
+TEST_F(TopicEchoPanelTest, BagTopicChangeShowsOnlyNewTopic)
+{
+    panel_->set_bag_echo_mode(true);
+    panel_->set_topic("/cmd_vel", "geometry_msgs/msg/Twist");
+    panel_->ingest_bag_message(twist_message(kBagStartNs, 0.3), intr_, kBagStartNs);
+    ASSERT_EQ(panel_->message_count(), 1u);
+
+    panel_->set_topic("/odom", "nav_msgs/msg/Odometry");
+    EXPECT_EQ(panel_->message_count(), 0u);
+
+    panel_->ingest_bag_message(twist_message(kBagStartNs + 1, 0.4), intr_, kBagStartNs);
+    panel_->ingest_bag_message(odom_message(kBagStartNs + 2, 2.0), intr_, kBagStartNs);
+    const auto snap = panel_->messages_snapshot();
+    ASSERT_EQ(snap.size(), 1u);
+    EXPECT_NE(find_field(snap[0], "child_frame_id"), nullptr);
+    EXPECT_EQ(find_field(snap[0], "linear.x"), nullptr);
+}
+
+// S7-30: every replay added the bag's messages again (50 for a 25-message topic).
+TEST_F(TopicEchoPanelTest, BagReplayRestartsList)
+{
+    panel_->set_bag_echo_mode(true);
+    panel_->set_topic("/cmd_vel", "geometry_msgs/msg/Twist");
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < 5; ++i)
+            panel_->ingest_bag_message(twist_message(kBagStartNs + i * 100'000'000LL, i),
+                                       intr_,
+                                       kBagStartNs);
+
+    const auto snap = panel_->messages_snapshot();
+    ASSERT_EQ(snap.size(), 5u);
+    EXPECT_EQ(panel_->total_received(), 5u);
+    EXPECT_EQ(snap.front().seq, 0u);
+    EXPECT_EQ(snap.back().seq, 4u);
+}
+
+#endif   // SPECTRA_ROS2_BAG
 
 // ===========================================================================
 // main

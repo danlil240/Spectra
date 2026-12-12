@@ -1,6 +1,7 @@
 #include "clipboard_export.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -9,6 +10,7 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -44,13 +46,58 @@ float max_abs_finite(std::span<const float> v)
     return m;
 }
 
-// Plain float columns keep the historical 6 significant digits; columns with
-// a double origin print offset + value in double with enough digits that
+// Shortest text that reads back to exactly `v` (102.9989 stays 102.9989, not
+// 102.999), in plain notation from 1e-5 up to 1e17 so integers never turn
+// into "1e+05"; scientific notation outside that range.
+void append_float(std::string& out, float v)
+{
+    char       buf[32];
+    const auto r = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
+    const std::string_view sci(buf, static_cast<size_t>(r.ptr - buf));
+    const size_t           epos = sci.find('e');
+    int                    exp  = 0;
+    if (epos != std::string_view::npos)
+        std::from_chars(sci.data() + epos + (sci[epos + 1] == '+' ? 2 : 1),
+                        sci.data() + sci.size(),
+                        exp);
+    if (!std::isfinite(v) || epos == std::string_view::npos || exp < -5 || exp >= 17)
+    {
+        out += sci;   // also nan, inf
+        return;
+    }
+    // Move the decimal point of the shortest digits ("-1.029989e+02").
+    std::string digits;
+    for (char c : sci.substr(0, epos))
+        if (c >= '0' && c <= '9')
+            digits += c;
+    if (v < 0.0f || (v == 0.0f && std::signbit(v)))
+        out += '-';
+    if (exp < 0)
+    {
+        out += "0.";
+        out.append(static_cast<size_t>(-exp - 1), '0');
+        out += digits;
+        return;
+    }
+    const auto int_digits = static_cast<size_t>(exp) + 1;
+    if (digits.size() <= int_digits)
+    {
+        out += digits;
+        out.append(int_digits - digits.size(), '0');
+        return;
+    }
+    out.append(digits, 0, int_digits);
+    out += '.';
+    out.append(digits, int_digits);
+}
+
+// Plain float columns are written in their shortest round-trip form; columns
+// with a double origin print offset + value in double with enough digits that
 // e.g. 1e7 + 0.123 or a Unix timestamp is not rounded away.
 void append_value(std::string& out, float stored, double offset, int digits)
 {
     if (offset == 0.0)
-        out += std::format("{:.6g}", stored);
+        append_float(out, stored);
     else if (digits == 0)
         out += std::format("{}", offset + static_cast<double>(stored));
     else
@@ -58,6 +105,18 @@ void append_value(std::string& out, float stored, double offset, int digits)
 }
 
 }   // namespace
+
+int export_digits_for_column(double offset, std::span<const float> stored)
+{
+    return offset == 0.0 ? 0 : digits_for_offset_column(offset, max_abs_finite(stored));
+}
+
+std::string format_export_value(float stored, double offset, int digits)
+{
+    std::string out;
+    append_value(out, stored, offset, digits);
+    return out;
+}
 
 std::string series_to_tsv(const std::vector<const Series*>& series)
 {

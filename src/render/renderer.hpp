@@ -150,6 +150,20 @@ class Renderer
     // not freed while the GPU is still using them.
     void notify_series_removed(const Series* series);
 
+    // The series-removed callback render_figure_content() installs on axes
+    // that have none: it frees only the series' GPU data.  A window replaces
+    // it with one that also drops UI references to the series (data tips,
+    // hover state), so is_series_removed_fallback() tells the two apart.
+    struct SeriesRemovedFallback
+    {
+        Renderer* renderer = nullptr;
+        void      operator()(const Series* s) const { renderer->notify_series_removed(s); }
+    };
+    static bool is_series_removed_fallback(const AxesBase::SeriesRemovedCallback& cb)
+    {
+        return cb.target<SeriesRemovedFallback>() != nullptr;
+    }
+
     // Notify the renderer that an AxesBase object is about to be destroyed.
     // Immediately destroys its GPU buffers (grid, bbox, ticks, arrows) and
     // removes its entry from axes_gpu_data_, preventing stale pointer reuse

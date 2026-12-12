@@ -121,7 +121,6 @@ class FigureManager
 
     // Save/restore axis state for the current figure
     void save_active_state();
-    void restore_state(FigureId index);
 
     // Generate default title for a figure
     static std::string default_title(FigureId index);

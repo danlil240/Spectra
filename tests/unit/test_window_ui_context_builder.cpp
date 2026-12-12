@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
+#include <cstring>
+#include <filesystem>
 #include <memory>
+#include <vector>
 #include <spectra/figure.hpp>
 #include <spectra/figure_registry.hpp>
 
@@ -80,6 +83,62 @@ TEST_F(WindowUIContextBuilderTest, BuildsHeadlessSafeContextWithSharedServices)
     EXPECT_EQ(ui_ctx->shortcut_mgr.command_for_shortcut(Shortcut::from_string("Ctrl+K")),
               "app.command_palette");
     EXPECT_EQ(ui_ctx->imgui_ui, nullptr);
+}
+
+// Overwrites a stretch of stack below the caller, where the build function's
+// locals lived.  A command that kept a reference to one of them then reads
+// garbage instead of a stale but intact value.
+[[gnu::noinline]] static void scribble_stack()
+{
+    volatile unsigned char junk[64 * 1024];
+    std::memset(const_cast<unsigned char*>(junk), 0xA5, sizeof(junk));
+}
+
+// Commands must not keep references into register_standard_commands():
+// its CommandContext is a local.  Sonify read ctx.ui_ctx when it ran and
+// crashed (QA recheck S6-R1).
+TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+
+    auto ui_ctx = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+    ASSERT_NE(active_figure_, nullptr);
+    ASSERT_NE(ui_ctx->cmd_registry.find("accessibility.sonify_series"), nullptr);
+
+    std::vector<float> x(256), y(256);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i % 32);
+    }
+    active_figure_->subplot(1, 1, 1).line(x, y);
+
+    // The command writes spectra_sonify.wav into the working directory.
+    namespace fs       = std::filesystem;
+    const fs::path old = fs::current_path();
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_sonify_cmd";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    fs::current_path(dir);
+
+    scribble_stack();
+    const bool ran = ui_ctx->cmd_registry.execute("accessibility.sonify_series");
+
+    const bool wrote = fs::exists(dir / "spectra_sonify.wav");
+    fs::current_path(old);
+    fs::remove_all(dir);
+    EXPECT_TRUE(ran);
+    EXPECT_TRUE(wrote);
 }
 
 TEST_F(WindowUIContextBuilderTest, BuildsImGuiOnlyContextWithoutFigureManager)

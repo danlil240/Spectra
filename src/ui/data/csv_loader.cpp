@@ -71,6 +71,46 @@ bool try_parse_decimal_comma(std::string_view s, double& out)
     return try_parse_double(std::string_view(buf, s.size()), out);
 }
 
+// True when float storage would round `value` by more than half a unit in the
+// last decimal written in `field` ("47.3977419": 5e-8; float spacing there is
+// 3.8e-6), i.e. the column needs a double base to keep the digits it was
+// written with.  "102.9989" or "0.1" are held well enough by float.
+bool float_loses_written_digits(std::string_view field, double value)
+{
+    const double err = std::abs(static_cast<double>(static_cast<float>(value)) - value);
+    if (err == 0.0)
+        return false;
+    const size_t     e        = field.find_first_of("eE");
+    std::string_view mantissa = field.substr(0, e);
+    int              exp10    = 0;
+    if (e != std::string_view::npos)
+    {
+        // The field already parsed as a number, so the exponent is digits.
+        const std::string_view ex  = field.substr(e + 1);
+        const bool             neg = !ex.empty() && ex.front() == '-';
+        for (char c : ex)
+            if (c >= '0' && c <= '9')
+                exp10 = std::min(exp10 * 10 + (c - '0'), 400);
+        if (neg)
+            exp10 = -exp10;
+    }
+    int          decimals = 0;
+    const size_t dot      = mantissa.find_first_of(".,");
+    if (dot != std::string_view::npos)
+        for (char c : mantissa.substr(dot + 1))
+            decimals += (c >= '0' && c <= '9') ? 1 : 0;
+    // 10^k from a table: this runs for every value of a column whose decimals
+    // float can't hold exactly, so std::pow showed in the load time.
+    static constexpr double kPow10[] = {
+        1e-24, 1e-23, 1e-22, 1e-21, 1e-20, 1e-19, 1e-18, 1e-17, 1e-16, 1e-15, 1e-14, 1e-13, 1e-12,
+        1e-11, 1e-10, 1e-9,  1e-8,  1e-7,  1e-6,  1e-5,  1e-4,  1e-3,  1e-2,  1e-1,  1e0,   1e1,
+        1e2,   1e3,   1e4,   1e5,   1e6,   1e7,   1e8,   1e9,   1e10,  1e11,  1e12,  1e13,  1e14,
+        1e15,  1e16,  1e17,  1e18,  1e19,  1e20,  1e21,  1e22,  1e23,  1e24};
+    const int    k    = exp10 - decimals;
+    const double unit = (k >= -24 && k <= 24) ? kPow10[k + 24] : std::pow(10.0, k);
+    return err > 0.5 * unit;
+}
+
 bool parse_fixed_width_int(std::string_view s, size_t pos, size_t width, int& out)
 {
     if (pos + width > s.size())
@@ -645,9 +685,11 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
         col.reserve(row_estimate);
 
     // Per-column double base for values that exceed float precision
-    // (datetimes and large numbers).  It is chosen at the first such value and
-    // the rows stored before it are rebased, so every row of a column is
-    // relative to the same base: absolute = column_offsets[c] + columns[c][i].
+    // (datetimes, large numbers, and values written with more digits than
+    // float holds, such as GPS latitude 47.3977419 or pressure 101325.123).
+    // It is chosen at the first such value and the rows stored before it are
+    // rebased, so every row of a column is relative to the same base:
+    // absolute = column_offsets[c] + columns[c][i].
     std::vector<double>  base(ncols, 0.0);
     std::vector<uint8_t> has_base(ncols, 0);
     std::vector<size_t>  numeric_cells(ncols, 0);
@@ -655,10 +697,11 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     std::vector<size_t>  text_cells(ncols, 0);
     const float          nan = std::numeric_limits<float>::quiet_NaN();
 
-    auto store = [&](size_t c, double value, bool force_base)
+    auto store = [&](size_t c, double value, bool force_base, std::string_view field)
     {
         auto& col = result.columns[c];
-        if (has_base[c] == 0 && std::isfinite(value) && (force_base || std::abs(value) > 1e6))
+        if (has_base[c] == 0 && std::isfinite(value)
+            && (force_base || std::abs(value) > 1e6 || float_loses_written_digits(field, value)))
         {
             has_base[c] = 1;
             base[c]     = value;
@@ -695,13 +738,13 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
             {
                 ++numeric_cells[c];
                 ++datetime_cells[c];
-                store(c, value, true);
+                store(c, value, true, field);
             }
             else if (try_parse_double(field, value)
                      || (delim != ',' && try_parse_decimal_comma(field, value)))
             {
                 ++numeric_cells[c];
-                store(c, value, false);
+                store(c, value, false, field);
             }
             else
             {

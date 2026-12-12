@@ -115,6 +115,7 @@ class CsvProvider final : public DataProvider
         std::string                    path;
         std::string                    name;   // file name without directories
         std::shared_ptr<const CsvData> data;
+        int                            x_col = -1;   // column on x, -1 for the row number
     };
 
     // `open_dialog` shows the host's CSV file dialog (may be empty).
@@ -147,8 +148,18 @@ class CsvProvider final : public DataProvider
 
     const std::vector<File>& files() const { return files_; }
 
-    // Column plotted on x for a file: the first column, unless it is the only one.
+    // Default column plotted on x for a newly added file: the first column,
+    // unless it is the only one.
     static int x_column(const CsvData& data);
+
+    // Id of the loaded file at `path`, 0 when it is not loaded.
+    uint64_t file_id(const std::string& path) const;
+    // Plot the file's columns against `column` from now on (-1: the row
+    // number), e.g. the X chosen in the Column Picker or "Use as X".  False
+    // for an unknown file or a column that cannot be plotted.
+    bool set_x_column(uint64_t file, int column);
+    // Column the file is plotted against (-1: the row number, or unknown file).
+    int file_x_column(uint64_t file) const;
 
    private:
     std::vector<File>     files_;

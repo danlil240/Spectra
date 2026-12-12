@@ -757,7 +757,7 @@ void Renderer::render_figure_content(Figure& figure, FigureViewModel* fig_vm)
     // WindowRuntime::wire_series_callbacks() installs a richer callback that
     // also notifies DataInteraction and ImGuiIntegration, and we must not
     // overwrite it — doing so would leave stale Series* pointers in the UI.
-    auto removal_cb = [this](const Series* s) { notify_series_removed(s); };
+    const SeriesRemovedFallback removal_cb{this};
 
     // Render each 2D axes
     for (auto& axes_ptr : figure.axes())

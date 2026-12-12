@@ -16,6 +16,7 @@
 #include "ui/input/input.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
+#include "ui/viewmodel/figure_view_model.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <spectra/figure_registry.hpp>
@@ -629,6 +630,50 @@ TEST_F(ViewInputFixture, InspectorEditsCoalescePerEditAndMoveLinkedAxes)
     ASSERT_TRUE(undo_.undo());
     EXPECT_DOUBLE_EQ(top.x_limits().max, 10.0);
     EXPECT_DOUBLE_EQ(bot.x_limits().max, 10.0);
+}
+
+// The renderer draws the limits the figure's view model returns.  A middle
+// pan and an Inspector range edit write through the view model; auto-fit,
+// wheel zoom and undo write the Axes directly.  The view model kept its own
+// copy from the first kind, so the canvas stayed on the old view while the
+// ticks followed the Axes (QA S3-01, S4-R1).
+TEST_F(ViewInputFixture, MiddlePanThenAutoFitIsDrawn)
+{
+    FigureViewModel vm(1, fig_.get());
+    handler_.set_figure_view_model(&vm);
+    auto& avm = vm.get_or_create_axes_vm(&axes());
+
+    drag(kMiddle, px(0.5), py(0.5), px(0.6), py(0.55));
+    EXPECT_NE(axes().x_limits().min, 0.0);
+
+    axes().xlim(-25.0, 525.0);   // what A (auto-fit) does
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().min, -25.0);
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().max, 525.0);
+
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));   // later zooms are drawn too
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().min, axes().x_limits().min);
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().max, axes().x_limits().max);
+    EXPECT_DOUBLE_EQ(avm.visual_ylim().min, axes().y_limits().min);
+    EXPECT_DOUBLE_EQ(avm.visual_ylim().max, axes().y_limits().max);
+}
+
+TEST_F(ViewInputFixture, UndoOfAnInspectorRangeEditIsDrawn)
+{
+    FigureViewModel vm(1, fig_.get());
+    handler_.set_figure_view_model(&vm);
+    auto& avm = vm.get_or_create_axes_vm(&axes());
+
+    // The Inspector's X Range field: min = 2.
+    const auto old_x = axes().x_limits();
+    const auto old_y = axes().y_limits();
+    avm.set_visual_xlim(2.0, 10.0);
+    handler_.commit_axes_limits_edit(fig_.get(), &axes(), old_x, old_y, "inspector-xlim:1");
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().min, 2.0);
+
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().min, 0.0);
+    EXPECT_DOUBLE_EQ(avm.visual_xlim().max, 10.0);
 }
 
 TEST_F(ViewInputFixture, ClosingTheFigureDropsItsHistory)

@@ -22,6 +22,35 @@ void RegionSelect::set_fonts(ImFont* body, ImFont* heading)
     font_heading_ = heading;
 }
 
+RegionPopupPos
+region_popup_pos(float rx0, float ry0, float rx1, float ry1, float w, float h, const Rect& bounds)
+{
+    constexpr float GAP    = 8.0f;
+    const float     top    = bounds.y;
+    const float     bottom = bounds.y + bounds.h;
+    RegionPopupPos  p;
+    p.x = std::clamp((rx0 + rx1) * 0.5f - w * 0.5f,
+                     bounds.x,
+                     std::max(bounds.x, bounds.x + bounds.w - w));
+    if (ry1 + GAP + h <= bottom)
+    {
+        p.y = ry1 + GAP;   // below the selection
+        return p;
+    }
+    if (ry0 - GAP - h >= top)
+    {
+        p.y = ry0 - GAP - h;   // above it
+        return p;
+    }
+    // A tall selection: beside it, else over it; top-aligned, inside bounds.
+    p.y = std::max(top, std::min(ry0, bottom - h));
+    if (rx1 + GAP + w <= bounds.x + bounds.w)
+        p.x = rx1 + GAP;
+    else if (rx0 - GAP - w >= bounds.x)
+        p.x = rx0 - GAP - w;
+    return p;
+}
+
 std::string format_region_value(double value, double spread)
 {
     int digits = 4;
@@ -337,16 +366,17 @@ void RegionSelect::draw(const AxisMapping& map, float window_width, float window
     // ─── Floating mini-toolbar (shown even when 0 points so user can dismiss/zoom) ──
     if (has_selection_ && !dragging_)
     {
-        draw_mini_toolbar(rx0, ry0, rx1, ry1, window_width, window_height);
+        draw_mini_toolbar(rx0, ry0, rx1, ry1, viewport, window_width, window_height);
     }
 }
 
-void RegionSelect::draw_mini_toolbar(float rx0,
-                                     float ry0,
-                                     float rx1,
-                                     float ry1,
-                                     float window_width,
-                                     float window_height)
+void RegionSelect::draw_mini_toolbar(float       rx0,
+                                     float       ry0,
+                                     float       rx1,
+                                     float       ry1,
+                                     const Rect& plot,
+                                     float       window_width,
+                                     float       window_height)
 {
     const auto& colors = theme_mgr_->colors();
 
@@ -400,36 +430,44 @@ void RegionSelect::draw_mini_toolbar(float rx0,
             rows.push_back(std::format("... +{} more series", stats_.per_series.size() - max_show));
     }
 
-    ImFont*     font      = font_body_ ? font_body_ : ImGui::GetFont();
-    const float font_size = font->LegacySize * 0.88f;
-    const float pad       = 10.0f;
-    const float row_h     = std::max(16.0f, ImGui::GetTextLineHeight() + 2.0f);
-    const float btn_row_h = ImGui::GetFrameHeight() + 4.0f;
-
-    float content_w = 210.0f;
-    for (const auto& r : rows)
-        content_w = std::max(content_w, font->CalcTextSizeA(font_size, 520.0f, 0.0f, r.c_str()).x);
-
-    // Room for the button row when it also has Copy Data and Export CSV.
+    // Sized from what is drawn: the rows and the button row in the current
+    // font (the font the window draws with), so no button is cut off.
+    const ImGuiStyle&        style = ImGui::GetStyle();
+    const float              pad   = 10.0f;
+    const ImVec2             btn_pad(6.0f, 2.0f);   // FramePadding pushed for the buttons
+    std::vector<const char*> buttons = {"Copy Stats"};
+    if (target_axes_ && x_hi > x_lo && y_hi > y_lo)
+        buttons.push_back("Zoom to ROI");
     if (on_action_)
-        content_w = std::max(content_w, 400.0f);
-    const float toolbar_w = content_w + pad * 2.0f;
-    const float toolbar_h = pad * 2.0f + row_h * static_cast<float>(rows.size()) + btn_row_h + 6.0f;
+    {
+        buttons.push_back("Copy Data");
+        buttons.push_back("Export CSV...");
+    }
+    buttons.push_back("Dismiss");
+    float buttons_w = 0.0f;
+    for (const char* b : buttons)
+        buttons_w += ImGui::CalcTextSize(b).x + btn_pad.x * 2.0f;
+    buttons_w += style.ItemSpacing.x * static_cast<float>(buttons.size() - 1);
 
-    // Position: below the selection rectangle, centered
-    float cx = (rx0 + rx1) * 0.5f;
-    float tx = cx - toolbar_w * 0.5f;
-    float ty = ry1 + 8.0f;
+    float content_w = std::max(210.0f, buttons_w);
+    for (const auto& r : rows)
+        content_w = std::max(content_w, ImGui::CalcTextSize(r.c_str()).x);
+    const float toolbar_w = std::min(content_w + pad * 2.0f, std::max(0.0f, window_width - 8.0f));
+    const float toolbar_h =
+        pad * 2.0f + ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows.size())
+        + style.ItemSpacing.y   // Spacing()
+        + ImGui::GetFontSize() + btn_pad.y * 2.0f;
 
-    // Clamp to window
-    if (tx < 4.0f)
-        tx = 4.0f;
-    if (tx + toolbar_w > window_width - 4.0f)
-        tx = std::max(4.0f, window_width - toolbar_w - 4.0f);
-    if (ty + toolbar_h > window_height - 4.0f)
-        ty = ry0 - toolbar_h - 8.0f;
-    if (ty < 4.0f)
-        ty = 4.0f;
+    // Below the selection, else above it, inside the plot area plus the
+    // tick-label band under it: never under the tab strip or status bar.
+    const float          left   = std::max(4.0f, plot.x - 60.0f);
+    const float          right  = std::min(window_width - 4.0f, plot.x + plot.w + 60.0f);
+    const float          top    = std::max(4.0f, plot.y);
+    const float          bottom = std::min(window_height - 4.0f, plot.y + plot.h + 40.0f);
+    const Rect           bounds{left, top, right - left, bottom - top};
+    const RegionPopupPos pos = region_popup_pos(rx0, ry0, rx1, ry1, toolbar_w, toolbar_h, bounds);
+    const float          tx  = pos.x;
+    const float          ty  = pos.y;
 
     // Draw toolbar window
     ImGui::SetNextWindowPos(ImVec2(tx, ty));
@@ -468,7 +506,7 @@ void RegionSelect::draw_mini_toolbar(float rx0,
 
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::tokens::RADIUS_SM);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, btn_pad);
 
         if (ImGui::SmallButton("Copy Stats"))
         {

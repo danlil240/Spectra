@@ -336,9 +336,99 @@ TEST(ExprEval, SeriesReferences)
     ASSERT_TRUE(compile_plain(engine, "s0_x + s0_y + s0_n").ok);
     ExpressionPoints points(engine, {{sx, sy}});
     EXPECT_TRUE(points.unknown_names().empty());
-    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 0.0, 1, 3), 25.0);
+    EXPECT_TRUE(points.unknown_names_error().empty());
+    EXPECT_DOUBLE_EQ(points.evaluate(20.0, 0.0, 1, 3), 25.0);
     // Past the end of the series: NaN.
-    EXPECT_TRUE(std::isnan(points.evaluate(0.0, 0.0, 5, 6)));
+    EXPECT_TRUE(std::isnan(points.evaluate(35.0, 0.0, 5, 6)));
+}
+
+// Another series is read at the point's time, interpolated, NaN outside it.
+TEST(ExprEval, SeriesReferencesMatchByTime)
+{
+    const std::vector<float> sx = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> sy = {0.0f, 10.0f, 30.0f};
+    ExpressionEngine         engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_y").ok);
+
+    // Four times the rate: the target's own index means nothing to s0.
+    const std::vector<float> tx = {0.0f, 0.25f, 0.5f, 1.5f, 2.0f, 2.5f};
+    ExpressionPoints         points(engine, {{sx, sy}});
+    points.set_target(tx);
+    EXPECT_DOUBLE_EQ(points.evaluate(0.0, 0.0, 0, 6), 0.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(0.25, 0.0, 1, 6), 2.5);
+    EXPECT_DOUBLE_EQ(points.evaluate(0.5, 0.0, 2, 6), 5.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(1.5, 0.0, 3, 6), 20.0);
+    EXPECT_DOUBLE_EQ(points.evaluate(2.0, 0.0, 4, 6), 30.0);
+    EXPECT_TRUE(std::isnan(points.evaluate(2.5, 0.0, 5, 6)));
+
+    // Offsets are part of the time: target 100 + {0, 1}, series 99 + {0, 1, 2}.
+    const std::vector<float> rel = {0.0f, 1.0f};
+    ExpressionPoints         shifted(engine, {{sx, sy, 99.0}});
+    shifted.set_target(rel, 100.0);
+    EXPECT_DOUBLE_EQ(shifted.evaluate(0.0, 0.0, 0, 2), 10.0);
+    EXPECT_DOUBLE_EQ(shifted.evaluate(1.0, 0.0, 1, 2), 30.0);
+}
+
+// s<k>_x is in the same frame as x: relative to the target's x offset.
+// Writing s0_x to X on a timestamp series (offset 1.7e9) returned absolute
+// times, and the transform kept the offset, so the series moved by 1.7e9.
+TEST(ExprEval, SeriesXIsRelativeToTheTargetOffset)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_x").ok);
+    const std::vector<float> sx = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> sy = {5.0f, 6.0f, 7.0f};
+
+    // The target itself: s0_x == x.
+    ExpressionPoints self(engine, {{sx, sy, 1.7e9}});
+    self.set_target(sx, 1.7e9);
+    for (size_t i = 0; i < sx.size(); ++i)
+        EXPECT_DOUBLE_EQ(self.evaluate(sx[i], sy[i], i, 3), static_cast<double>(sx[i])) << i;
+
+    // Another series at 1.7e9 + 0.5 matched by time: its x in the target frame.
+    const std::vector<float> tx = {0.5f, 1.5f};
+    ExpressionPoints         other(engine, {{sx, sy, 1.7e9 + 0.5}});
+    other.set_target(tx, 1.7e9);
+    EXPECT_DOUBLE_EQ(other.evaluate(0.5, 0.0, 0, 2), 0.5);
+    EXPECT_DOUBLE_EQ(other.evaluate(1.5, 0.0, 1, 2), 1.5);
+}
+
+// The same x as the target, or an x that is not a time (decreasing): by index.
+TEST(ExprEval, SeriesReferencesByIndexWhenXIsSharedOrNotTime)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_y").ok);
+
+    const std::vector<float> loop_x = {0.0f, 1.0f, 0.0f};   // an x-y curve
+    const std::vector<float> loop_y = {5.0f, 6.0f, 7.0f};
+    ExpressionPoints         curve(engine, {{loop_x, loop_y}});
+    const std::vector<float> tx = {9.0f, 9.5f, 10.0f};
+    curve.set_target(tx);
+    EXPECT_DOUBLE_EQ(curve.evaluate(9.0, 0.0, 0, 3), 5.0);
+    EXPECT_DOUBLE_EQ(curve.evaluate(10.0, 0.0, 2, 3), 7.0);
+
+    // Shared x: its own data, also where x repeats.
+    const std::vector<float> same_x = {0.0f, 1.0f, 1.0f, 2.0f};
+    const std::vector<float> same_y = {1.0f, 2.0f, 3.0f, 4.0f};
+    const std::vector<float> copy_x = same_x;
+    ExpressionPoints         shared(engine, {{same_x, same_y}});
+    shared.set_target(copy_x);
+    for (size_t i = 0; i < same_x.size(); ++i)
+        EXPECT_DOUBLE_EQ(shared.evaluate(copy_x[i], 0.0, i, 4), same_y[i]) << i;
+}
+
+TEST(ExprEval, UnknownNamesErrorListsTheValidNames)
+{
+    const std::vector<float> s = {0.0f, 1.0f};
+    ExpressionEngine         engine;
+    ASSERT_TRUE(compile_plain(engine, "yy + temp_c").ok);
+    EXPECT_EQ(ExpressionPoints(engine).unknown_names_error(),
+              "Unknown names 'yy', 'temp_c'. Use x, t, y, i, n");
+    EXPECT_EQ(ExpressionPoints(engine, {{s, s}, {s, s}, {s, s}}).unknown_names_error(),
+              "Unknown names 'yy', 'temp_c'. Use x, t, y, i, n, s0_y ... s2_y (also _x, _n)");
+    ASSERT_TRUE(compile_plain(engine, "s1_y").ok);
+    EXPECT_EQ(ExpressionPoints(engine, {{s, s}}).unknown_names_error(),
+              "Unknown name 's1_y'. Use x, t, y, i, n, s0_y, s0_x, s0_n");
 }
 
 TEST(ExprEval, UnknownNamesAreListedAndNaN)

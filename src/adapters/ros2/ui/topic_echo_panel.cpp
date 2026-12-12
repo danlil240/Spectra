@@ -119,10 +119,18 @@ void TopicEchoPanel::set_topic(const std::string& topic_name, const std::string&
 
     // Waits for a running callback, so none reads the members changed below.
     consumer_.detach();
-    topic_name_    = topic_name;
-    type_name_     = type_name;
-    large_allowed_ = false;
-    attach_failed_ = false;
+    const bool topic_changed = topic_name != topic_name_;
+    topic_name_              = topic_name;
+    type_name_               = type_name;
+    large_allowed_           = false;
+    attach_failed_           = false;
+    if (topic_changed)
+    {
+        // The list and the detail pane show only the echoed topic's messages.
+        clear();
+        total_received_.store(0, std::memory_order_relaxed);
+        bag_playhead_follow_ = true;
+    }
     update_subscription();
 }
 
@@ -237,18 +245,13 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
                                         MessageIntrospector& intr,
                                         int64_t              bag_start_time_ns)
 {
-    if (!bag_echo_mode_ || msg.serialized_data.size() < 4)
-        return;
-    if (!topic_name_.empty() && msg.topic != topic_name_)
+    // Only the echoed topic: a message of another topic never shows here.
+    if (!bag_echo_mode_ || msg.serialized_data.size() < 4 || topic_name_.empty()
+        || msg.topic != topic_name_)
         return;
 
-    if (type_name_.empty() || type_name_ != msg.type)
-    {
-        if (!msg.type.empty())
-            set_topic(msg.topic, msg.type);
-        else if (topic_name_.empty())
-            return;
-    }
+    if ((type_name_.empty() || type_name_ != msg.type) && !msg.type.empty())
+        set_topic(msg.topic, msg.type);
 
     auto schema = intr.introspect(type_name_);
     if (!schema)
@@ -258,11 +261,10 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
     if (!ts)
         return;
 
-    const auto*  members       = ts->members;
-    const size_t cdr_body_size = msg.serialized_data.size() - 4;
-    if (cdr_body_size < members->size_of_)
-        return;
-
+    // The CDR bytes can be fewer than the C++ struct (a short string takes 32
+    // bytes as std::string, a few in CDR), so they are not compared with it:
+    // the deserializer rejects a truncated message itself.
+    const auto*          members = ts->members;
     std::vector<uint8_t> buf(members->size_of_);
     members->init_function(buf.data(), rosidl_runtime_cpp::MessageInitialization::ALL);
 
@@ -305,6 +307,16 @@ void TopicEchoPanel::ingest_bag_message(const BagMessage&    msg,
     uint64_t seq = 0;
     {
         std::lock_guard<std::mutex> lk(ring_mutex_);
+        // A message older than the newest one means the bag was rewound or
+        // replayed: start the list again instead of adding a second copy.
+        if (!ring_.empty() && bag_time_sec < ring_.back().bag_time_sec)
+        {
+            ring_.clear();
+            next_seq_           = 0;
+            selected_msg_idx_   = -1;
+            bag_manual_msg_idx_ = -1;
+            total_received_.store(0, std::memory_order_relaxed);
+        }
         seq = next_seq_++;
     }
 

@@ -77,6 +77,24 @@ bool accept_launch_path(const std::string& path, const NativeFileTypes& types)
            != types.extensions.end();
 }
 
+LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
+                                     const NativeFileTypes&          types)
+{
+    LaunchFileRouting out;
+    for (const std::string& f : files)
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(f, ec))
+            out.warnings.push_back("file not found: " + f);
+        else if (!accept_launch_path(f, types))
+            out.warnings.push_back(
+                "unsupported file type: " + f + " (CSV, TSV, ULog, MCAP, .spectra layout"
+                + (types.any_loadable ? " or a type a plugin opens" : "") + " expected)");
+        out.open.push_back(f);
+    }
+    return out;
+}
+
 std::string open_file_kind_label(std::string_view path)
 {
     const std::string ext = open_file_extension(path);

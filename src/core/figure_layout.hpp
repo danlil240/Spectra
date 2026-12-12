@@ -15,7 +15,9 @@
 //    reserved for the legend (AxesBase::outside_legend_area()).  A
 //    LegendPosition::Best legend that would cover too much of a small plot
 //    gets the same strip (legend_layout::auto_outside); the legend drawers
-//    then place it there (legend_layout::effective_position).
+//    then place it there (legend_layout::effective_position).  The 2D axes of
+//    a grid column all keep the column's widest strip free, so their plot
+//    areas end at the same x (stacked subplots line up).
 //
 // Every layout path (Figure::compute_layout for headless export, the window,
 // the Qt and embed surfaces) goes through layout_figure(), which also sizes

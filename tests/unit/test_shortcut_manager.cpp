@@ -349,3 +349,21 @@ TEST(ShortcutManager, RepeatTriggersNavigationButNotToggles)
     EXPECT_EQ(pan_calls, 1);
     EXPECT_EQ(grid_calls, 0);
 }
+
+// A bare letter must not close a figure: Q closed the active figure with no
+// prompt and no undo, and Settings > Shortcuts listed only Ctrl+W (QA S4-35,
+// S6-18).  Ctrl+W stays.
+TEST(ShortcutManager, NoBareKeyClosesAFigure)
+{
+    ShortcutManager mgr;
+    mgr.register_defaults();
+    EXPECT_EQ(mgr.command_for_shortcut({81, KeyMod::None}), "");                  // Q
+    EXPECT_EQ(mgr.command_for_shortcut({87, KeyMod::Control}), "figure.close");   // Ctrl+W
+    for (const auto& b : mgr.all_bindings())
+    {
+        if (b.command_id == "figure.close")
+        {
+            EXPECT_NE(b.shortcut.mods, KeyMod::None) << b.shortcut.to_string();
+        }
+    }
+}

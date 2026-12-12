@@ -400,7 +400,7 @@ TEST(ShellMenuBar, MenuShortcutTextPrefersLiveBinding)
     shortcuts.bind(spectra::Shortcut::from_string("Ctrl+T"), "figure.new");   // + default Ctrl+N
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, &registry, "figure.new"), shown("Ctrl+T"));
     EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.new"), shown("Ctrl+N"));
-    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.close"), "Q");
+    EXPECT_EQ(spectra::menu_shortcut_text(&shortcuts, nullptr, "figure.close"), shown("Ctrl+W"));
 
     shortcuts.unbind_command("panel.toggle_timeline");
     EXPECT_TRUE(

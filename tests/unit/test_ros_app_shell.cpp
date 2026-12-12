@@ -1963,6 +1963,32 @@ TEST_F(RosBagOpenTest, ALogRowMovesThePlayheadToItsTime)
     EXPECT_NEAR(shell.core_->bag_player()->playhead_sec(), 0.7, 1e-9);
 }
 
+// S7-32: the Topic Monitor showed only the live topics while a bag was open.
+TEST_F(RosBagOpenTest, TopicMonitorListsTheBagTopicsAndCountsPlayback)
+{
+    const std::string bag = write_bag("bag_topic_monitor");
+    RosAppShell       shell(make_test_cfg("wo33_topic_monitor"));
+    init_bag_shell(shell);
+    TopicListPanel& list = shell.ros_panels_->topic_list();
+
+    ASSERT_TRUE(shell.open_bag(bag));
+    list.set_filter("/wo33/bag");
+    EXPECT_EQ(list.filtered_topic_count(), 1u);
+    EXPECT_EQ(shell.ros_panels_->topic_rate_state("/wo33/bag", "std_msgs/msg/Float64"),
+              TopicRateState::Measured);
+
+    BagMessage msg;
+    msg.topic           = "/wo33/bag";
+    msg.type            = "std_msgs/msg/Float64";
+    msg.timestamp_ns    = 1'000'000'000'000;
+    msg.serialized_data = {0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    shell.ros_panels_->ingest_bag_message(msg, msg.timestamp_ns);
+    EXPECT_EQ(list.stats_for("/wo33/bag").total_messages, 1u);
+
+    shell.close_bag();
+    EXPECT_EQ(list.filtered_topic_count(), 0u);
+}
+
 TEST_F(RosBagOpenTest, CloseBagReturnsToLiveAndALiveSubscriptionReceivesMessages)
 {
     const std::string bag = write_bag("bag_close");
@@ -2125,6 +2151,38 @@ TEST(RosShortcuts, EveryCommandRegisteredOnceWithUniqueShortcut)
     shell.unregister_commands();
     EXPECT_EQ(registry.count(), 0u);
     EXPECT_TRUE(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("R")).empty());
+}
+
+// S7-31: New Window opened a plain Spectra window with a copy of the ROS plots.
+TEST(RosShortcuts, CoreWindowCommandsHidden)
+{
+    spectra::CommandRegistry registry;
+    spectra::ShortcutManager shortcuts;
+    shortcuts.set_command_registry(&registry);
+
+    const std::pair<const char*, const char*> core[] = {
+        {"app.new_window", "Ctrl+Shift+N"},
+        {"figure.move_to_window", "Ctrl+Shift+M"},
+        {"view.fullscreen", "F11"},
+        {"panel.toggle_inspector", "Ctrl+I"},
+        {"app.command_palette", "Ctrl+K"},
+    };
+    for (const auto& [id, key] : core)
+    {
+        registry.register_command(id, id, [] {}, key);
+        shortcuts.bind(spectra::Shortcut::from_string(key), id);
+    }
+
+    RosAppShell::hide_core_commands(registry, shortcuts);
+
+    for (const auto& [id, key] : core)
+    {
+        const bool kept = std::string(id) == "app.command_palette";
+        EXPECT_EQ(registry.find(id) != nullptr, kept) << id;
+        EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(key)).empty(),
+                  !kept)
+            << key;
+    }
 }
 
 TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)

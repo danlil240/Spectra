@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <system_error>
 #include <utility>
@@ -40,7 +41,8 @@ bool parse_series_name(const std::string& name, size_t& series, char& component)
 
 ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
                                    std::vector<ExpressionSeriesData> series)
-    : engine_(&engine), series_(std::move(series))
+    : engine_(&engine), series_(std::move(series)), match_(series_.size(), Match::Unknown),
+      cursor_(series_.size(), 0)
 {
     const std::vector<std::string>& names = engine.variables();
     slots_.resize(names.size());
@@ -72,8 +74,84 @@ ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
     engine.reset_state();
 }
 
+std::string ExpressionPoints::unknown_names_error() const
+{
+    if (unknown_.empty())
+        return {};
+    std::string out = unknown_.size() == 1 ? "Unknown name " : "Unknown names ";
+    for (size_t k = 0; k < unknown_.size(); ++k)
+        out += (k > 0 ? ", '" : "'") + unknown_[k] + "'";
+    out += ". Use x, t, y, i, n";
+    if (series_.size() == 1)
+        out += ", s0_y, s0_x, s0_n";
+    else if (series_.size() > 1)
+        out += ", s0_y ... s" + std::to_string(series_.size() - 1) + "_y (also _x, _n)";
+    return out;
+}
+
+void ExpressionPoints::set_target(std::span<const float> x, double x_offset)
+{
+    target_x_      = x;
+    target_offset_ = x_offset;
+    has_target_    = true;
+    std::fill(match_.begin(), match_.end(), Match::Unknown);
+}
+
+ExpressionPoints::Match ExpressionPoints::match(size_t k)
+{
+    if (match_[k] != Match::Unknown)
+        return match_[k];
+    const ExpressionSeriesData& s = series_[k];
+    if (has_target_ && s.x.size() == target_x_.size() && s.x_offset == target_offset_
+        && (s.x.data() == target_x_.data()
+            || std::equal(s.x.begin(), s.x.end(), target_x_.begin())))
+    {
+        match_[k] = Match::ByIndex;
+        return match_[k];
+    }
+    // Only an x that never decreases is a time axis to interpolate on.
+    bool increasing = !s.x.empty() && !std::isnan(s.x[0]);
+    for (size_t j = 1; increasing && j < s.x.size(); ++j)
+        increasing = s.x[j] >= s.x[j - 1];   // false for NaN too
+    match_[k] = increasing ? Match::ByTime : Match::ByIndex;
+    return match_[k];
+}
+
+double ExpressionPoints::at_time(size_t k, std::span<const float> values, double time)
+{
+    const ExpressionSeriesData& s = series_[k];
+    const size_t                n = std::min(s.x.size(), values.size());
+    if (n == 0)
+        return kNaN;
+    const double rel = time - s.x_offset;
+    if (!(rel >= s.x[0] && rel <= s.x[n - 1]))
+        return kNaN;   // outside the series, or NaN time
+    // x[j] <= rel < x[j + 1]; points mostly come in order, so try the last interval first.
+    size_t j = cursor_[k];
+    if (j >= n || s.x[j] > rel || (j + 1 < n && s.x[j + 1] <= rel))
+    {
+        const auto end = s.x.begin() + static_cast<std::ptrdiff_t>(n);
+        const auto it =
+            std::upper_bound(s.x.begin(),
+                             end,
+                             rel,
+                             [](double v, float e) { return v < static_cast<double>(e); });
+        j = static_cast<size_t>(it - s.x.begin()) - 1;
+    }
+    cursor_[k]      = j;
+    const double x0 = s.x[j];
+    if (rel == x0 || j + 1 >= n)
+        return values[j];
+    const double x1 = s.x[j + 1];
+    const double w  = (rel - x0) / (x1 - x0);
+    return static_cast<double>(values[j]) + w * (static_cast<double>(values[j + 1]) - values[j]);
+}
+
 double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
 {
+    const double time = has_target_ && i < target_x_.size()
+                            ? target_offset_ + static_cast<double>(target_x_[i])
+                            : x;
     for (size_t k = 0; k < slots_.size(); ++k)
     {
         const Slot& slot = slots_[k];
@@ -93,17 +171,25 @@ double ExpressionPoints::evaluate(double x, double y, size_t i, size_t n)
                 v = static_cast<double>(n);
                 break;
             case Source::SeriesX:
-            {
-                const auto& s = series_[slot.series].x;
-                if (i < s.size())
-                    v = s[i];
-                break;
-            }
             case Source::SeriesY:
             {
-                const auto& s = series_[slot.series].y;
-                if (i < s.size())
-                    v = s[i];
+                const auto& s      = series_[slot.series];
+                const auto& values = slot.source == Source::SeriesX ? s.x : s.y;
+                if (match(slot.series) == Match::ByIndex)
+                {
+                    if (i < values.size())
+                        v = static_cast<double>(values[i]);
+                }
+                else
+                {
+                    v = at_time(slot.series, values, time);
+                }
+                // s<k>_x is in the frame of `x`: relative to the target
+                // series' x offset (absolute without a target).  Transforms
+                // store x relative to the source's offset, so an absolute
+                // value here added the offset twice.
+                if (slot.source == Source::SeriesX && !std::isnan(v))
+                    v += s.x_offset - (has_target_ ? target_offset_ : 0.0);
                 break;
             }
             case Source::SeriesCount:

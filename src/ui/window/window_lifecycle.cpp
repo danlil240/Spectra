@@ -265,20 +265,70 @@ WindowContext* WindowManager::create_window(uint32_t           width,
 
 void WindowManager::request_close(uint32_t window_id)
 {
-    if (WindowContext* wctx = find_window(window_id); wctx && !confirm_close(*wctx))
+    close_step(window_id, next_close_attempt_++);
+}
+
+void WindowManager::close_step(uint32_t window_id, uint64_t attempt)
+{
+    if (WindowContext* wctx = find_window(window_id);
+        wctx
+        && !confirm_close(
+            *wctx,
+            [this, window_id, attempt]() { close_step(window_id, attempt); },
+            attempt))
         return;
     pending_close_ids_.push_back(window_id);
 }
 
+void WindowManager::request_quit()
+{
+    quit_step(next_close_attempt_++);
+}
+
+void WindowManager::quit_step(uint64_t attempt)
+{
+    // Ask first, close after: a window closed before a later prompt is
+    // cancelled could not come back.  A Cancel ends this attempt, and the
+    // answers given in it no longer count.
+    const std::vector<WindowContext*> windows = active_ptrs_;
+    for (WindowContext* wctx : windows)
+    {
+        if (wctx && !confirm_close(*wctx, [this, attempt]() { quit_step(attempt); }, attempt))
+        {
+            // The prompt is in that window: bring it to the front.
+#ifdef SPECTRA_USE_GLFW
+            if (wctx->glfw_window)
+                glfwFocusWindow(static_cast<GLFWwindow*>(wctx->glfw_window));
+#endif
+            return;
+        }
+    }
+    for (WindowContext* wctx : windows)
+    {
+        if (wctx)
+            pending_close_ids_.push_back(wctx->id);
+    }
+}
+
 bool WindowManager::confirm_close(WindowContext& wctx)
+{
+    const uint32_t id      = wctx.id;
+    const uint64_t attempt = next_close_attempt_++;
+    return confirm_close(wctx, [this, id, attempt]() { close_step(id, attempt); }, attempt);
+}
+
+bool WindowManager::confirm_close(WindowContext&        wctx,
+                                  std::function<void()> again,
+                                  uint64_t              attempt)
 {
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->imgui_ui)
         return true;
-    const uint32_t id = wctx.id;
-    return wctx.ui_ctx->document.confirm_close_window([this, id]() { request_close(id); });
+    return wctx.ui_ctx->document.confirm_close_window(std::move(again), attempt);
 #else
     (void)wctx;
+    (void)again;
+    (void)attempt;
     return true;
 #endif
 }

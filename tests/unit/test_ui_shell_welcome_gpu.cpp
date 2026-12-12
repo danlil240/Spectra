@@ -6,12 +6,23 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <spectra/figure.hpp>
+    #include <spectra/figure_registry.hpp>
+
     #include "imgui.h"
     #include "imgui_internal.h"
+    #include "render/renderer.hpp"
     #include "render/vulkan/vk_backend.hpp"
     #include "ui/commands/command_palette.hpp"
+    #include "ui/app/session_runtime.hpp"
+    #include "ui/app/window_ui_context.hpp"
+    #include "ui/app/window_ui_context_builder.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/series_ops.hpp"
+    #include "ui/data_sidebar/data_sidebar.hpp"
+    #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/input/input.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -61,6 +72,426 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         const auto names = ui.fallback_menu_bar().menu_names();
         ASSERT_FALSE(names.empty());
         EXPECT_EQ(names.front(), "File");
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Transforms > Scale... (and Offset, Clamp, FFT) asks for its parameters in a
+// dialog of its own.  It was drawn only while Plot > Plot Function... was open,
+// so from the menu the item did nothing (QA recheck S5-R1).
+TEST(UiShellWelcomeGpu, TransformParamsDialogOpensFromMenuAlone)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        fig.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                                  std::vector<float>{0.0f, 1.0f, 4.0f});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            if (frame == 1)
+                ui.apply_menu_transform("Scale");   // what the menu item does
+
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            EXPECT_FALSE(ui.is_plot_overlay_dialog_open());
+
+            ImGuiWindow* w = ImGui::FindWindowByName("Scale Parameters##xform_params");
+            if (frame == 0)
+                EXPECT_TRUE(w == nullptr || !w->Active);
+            else
+            {
+                // EXPECT, not ASSERT: the frame must still end below.
+                EXPECT_NE(w, nullptr) << "Scale parameters dialog was not drawn";
+                EXPECT_TRUE(w != nullptr && w->Active);
+            }
+            ImGui::EndFrame();
+        }
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// A click on the Factor field's -/+ step button only changes the number.
+// ImGui::InputFloat returns true for a step click even with EnterReturnsTrue,
+// so one click applied Scale to every series and closed the dialog (QA
+// branch recheck B-N2).  Enter in the field still applies, also when the
+// value was set with the step buttons rather than typed.
+TEST(UiShellWelcomeGpu, TransformStepButtonDoesNotApply)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig(FigureConfig{.width = 800, .height = 600});
+        Axes&  ax = fig.subplot(1, 1, 1);
+        ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        // True once Scale was applied: a copy was added or the line changed.
+        auto applied = [&]
+        {
+            if (ax.series().size() != 1)
+                return true;
+            const auto* line = dynamic_cast<const LineSeries*>(ax.series()[0].get());
+            return line == nullptr || line->y_data()[2] != 4.0f;
+        };
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        const char*  kTitle = "Scale Parameters##xform_params";
+        ImGuiWindow* dialog = nullptr;
+        auto         frame  = [&](float mx, float my, bool down)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = mx;
+            fi.mouse_y       = my;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            ui.build_ui(fig);
+            dialog = ImGui::FindWindowByName(kTitle);
+            ImGui::EndFrame();
+        };
+
+        frame(-1.0f, -1.0f, false);
+        ui.apply_menu_transform("Scale");
+        frame(-1.0f, -1.0f, false);
+        frame(-1.0f, -1.0f, false);
+        ASSERT_TRUE(dialog != nullptr && dialog->Active);
+
+        // The "+" button ends the Factor row: InputFloat pushes the label's ID
+        // and submits "-" then "+" at the right end of the item width.
+        const ImGuiID plus_id = ImHashStr("+", 0, ImHashStr("Factor", 0, dialog->ID));
+        const float   frame_h = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
+        float         px      = -1.0f;
+        float         py      = -1.0f;
+        const ImRect  r       = dialog->InnerRect;
+        bool          found   = false;
+        for (float y = r.Min.y + 2.0f; !found && y < r.Max.y; y += frame_h * 0.5f)
+            for (float x = r.Max.x - 4.0f; !found && x > r.Min.x; x -= frame_h * 0.5f)
+            {
+                frame(x, y, false);
+                frame(x, y, false);
+                if (ImGui::GetCurrentContext()->HoveredIdPreviousFrame == plus_id)
+                {
+                    found = true;
+                    px    = x;
+                    py    = y;
+                }
+            }
+        ASSERT_TRUE(found) << "the Factor + button was not found";
+
+        frame(px, py, true);
+        frame(px, py, false);
+        frame(px, py, false);
+        EXPECT_TRUE(dialog != nullptr && dialog->Active) << "a step click closed the dialog";
+        EXPECT_FALSE(applied()) << "a step click applied the transform";
+
+        // Click into the field and press Enter: that applies (and closes).
+        frame(r.Min.x + 30.0f, py, true);
+        frame(r.Min.x + 30.0f, py, false);
+        EXPECT_FALSE(applied());
+        ui.add_headless_key_event(257, true);
+        frame(-1.0f, -1.0f, false);
+        ui.add_headless_key_event(257, false);
+        frame(-1.0f, -1.0f, false);
+        EXPECT_TRUE(applied()) << "Enter did not apply Scale";
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// Esc (app.cancel) puts the Zoom tool back to Pan.  The open Inspector keeps
+// a figure / axes / series-browser context selected, and Esc took that for a
+// series selection to clear: it cleared nothing and returned before resetting
+// the tool, so Zoom stuck after the Inspector had been opened (QA recheck
+// S4-R2).  A real series selection is still cleared first.
+TEST(UiShellWelcomeGpu, EscLeavesZoomWhileTheInspectorIsOpen)
+{
+    #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        FigureRegistry registry;
+        auto           owned = std::make_unique<Figure>(FigureConfig{.width = 800, .height = 600});
+        auto&          ax    = owned->subplot(1, 1, 1);
+        auto&          line =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
+        Figure*  fig = owned.get();
+        FigureId id  = registry.register_figure(std::move(owned));
+
+        Renderer       renderer(backend, tm);
+        SessionRuntime session(backend, renderer, registry);
+        Figure*        active_figure    = fig;
+        FigureId       active_figure_id = id;
+
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry;
+        options.theme_mgr                = &tm;
+        options.initial_figure_id        = id;
+        options.active_figure            = &active_figure;
+        options.active_figure_id         = &active_figure_id;
+        options.session                  = &session;
+        options.create_imgui_integration = true;
+        auto ui_ctx                      = build_window_ui_context(options);
+        ASSERT_NE(ui_ctx, nullptr);
+        ASSERT_NE(ui_ctx->imgui_ui, nullptr);
+        auto& ui = *ui_ctx->imgui_ui;
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        // While the Inspector is open it selects the figure (or the axes or the
+        // series browser) every frame, by the section shown.
+        ui.selection_context().select_figure(fig);
+        EXPECT_NE(ui.selection_context().type, ui::SelectionType::None);
+        EXPECT_NE(ui.selection_context().type, ui::SelectionType::Series);
+
+        auto& input = ui_ctx->input_handler;
+        input.set_tool_mode(ToolMode::BoxZoom);
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
+        EXPECT_EQ(input.tool_mode(), ToolMode::Pan);
+
+        // With a series selected, the first Esc clears it, the second leaves Zoom.
+        input.set_tool_mode(ToolMode::BoxZoom);
+        ui.select_series_no_toggle(fig, &ax, 0, &line, 0);
+        ASSERT_EQ(ui.selection_context().type, ui::SelectionType::Series);
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
+        EXPECT_NE(ui.selection_context().type, ui::SelectionType::Series);
+        EXPECT_EQ(input.tool_mode(), ToolMode::BoxZoom);
+        EXPECT_TRUE(ui_ctx->cmd_registry.execute("app.cancel"));
+        EXPECT_EQ(input.tool_mode(), ToolMode::Pan);
+
+        ui_ctx.reset();
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+    #else
+    GTEST_SKIP() << "No windowing backend";
+    #endif
+}
+
+// A series selected on one figure stays with that figure.  Switching to
+// another tab left it selected, so Show Spectrum and Delete Series on the
+// new tab acted on the series of the hidden one (QA S5-05, S5-06).
+TEST(UiShellWelcomeGpu, SeriesSelectionIsDroppedWhenAnotherFigureIsActive)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        Figure fig1(FigureConfig{.width = 800, .height = 600});
+        fig1.subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
+                                   std::vector<float>{0.0f, 1.0f, 4.0f});
+        Figure  fig2(FigureConfig{.width = 800, .height = 600});
+        Axes&   ax2 = fig2.subplot(1, 1, 1);
+        Series& s2 =
+            ax2.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        auto frame = [&](Figure& active)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_ui(active);
+            ImGui::EndFrame();
+        };
+
+        // Select the line on the second figure (its tab is active).
+        frame(fig2);
+        ui.select_series(&fig2, &ax2, 0, &s2, 0);
+        frame(fig2);
+        EXPECT_EQ(ui.selection_context().type, ui::SelectionType::Series)
+            << "the selection must stay while its own figure is active";
+        EXPECT_EQ(ui.selection_context().series, &s2);
+
+        // Switch to the first figure's tab: nothing is selected there.
+        frame(fig1);
+        EXPECT_EQ(ui.selection_context().type, ui::SelectionType::None);
+        EXPECT_TRUE(ui.selection_context().selected_series.empty());
+        EXPECT_EQ(ui.selection_context().series, nullptr);
+    }
+
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+namespace
+{
+
+// Records where the sidebar asked it to plot.
+class RecordingProvider : public ui::data_sidebar::DataProvider
+{
+   public:
+    std::string_view id() const override { return "test"; }
+    std::string_view title() const override { return "Test"; }
+    void             list_sources(std::vector<ui::data_sidebar::DataSource>&) override {}
+    ui::data_sidebar::PlotResult plot_field(uint64_t,
+                                            uint64_t,
+                                            const ui::data_sidebar::PlotTarget& t) override
+    {
+        targets.push_back(t);
+        return {true, "Plotted", nullptr};
+    }
+    std::vector<ui::data_sidebar::PlotTarget> targets;
+};
+
+}   // namespace
+
+// A Data-panel field dropped on the plot of a pane that is not the active
+// one is plotted there, not into the active pane's figure (QA S2-02).
+TEST(UiShellWelcomeGpu, DataFieldDropLandsInThePaneUnderTheMouse)
+{
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    {
+        // Figure 0 is active in the left pane, figure 1 is in the right one.
+        Figure left(FigureConfig{.width = 800, .height = 600});
+        Axes&  left_ax = left.subplot(1, 1, 1);
+        left_ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+        Figure right(FigureConfig{.width = 800, .height = 600});
+        Axes&  right_ax = right.subplot(1, 1, 1);
+        right_ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 0.0f});
+
+        ui::data_sidebar::DataSidebar sidebar;
+        auto*                         provider = static_cast<RecordingProvider*>(
+            sidebar.model().add_provider(std::make_unique<RecordingProvider>()));
+        sidebar.model().set_target_provider(
+            [&]
+            {
+                ui::data_sidebar::PlotTarget t;   // the active figure's plot
+                t.axes      = &left_ax;
+                t.figure_id = 0;
+                return t;
+            });
+
+        DockSystem dock;
+        dock.split_right(1, 0.5f);
+
+        // The window's input handler follows the active figure.
+        InputHandler input;
+        input.set_figure(&left);
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_input_handler(&input);
+        ui.set_data_sidebar(&sidebar);
+        ui.set_dock_system(&dock);
+        series_ops::Host host;
+        host.figure_ids = [] { return std::vector<FigureId>{0, 1}; };
+        host.figure     = [&](FigureId id) -> Figure* {
+            return id == 0 ? &left : id == 1 ? &right : nullptr;
+        };
+        ui.set_series_ops_host(host);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        ui::data_sidebar::DataFieldDragPayload payload;
+        payload.source_key = 7;
+        payload.field_key  = 9;
+
+        Rect canvas{};
+        auto frame = [&](float mx, float my, bool down, bool drag)
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w     = 800.0f;
+            fi.display_h     = 600.0f;
+            fi.mouse_x       = mx;
+            fi.mouse_y       = my;
+            fi.mouse_down[0] = down;
+            ui.new_frame_headless(fi);
+            if (drag
+                && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern
+                                              | ImGuiDragDropFlags_SourceNoPreviewTooltip))
+            {
+                ImGui::SetDragDropPayload(ui::data_sidebar::DATA_FIELD_DRAG_TYPE,
+                                          &payload,
+                                          sizeof(payload));
+                ImGui::EndDragDropSource();
+            }
+            ui.build_ui(left);
+            ImGui::EndFrame();
+            canvas = ui.get_layout_manager().canvas_rect();
+            // Lay the panes and their plots out the way the window does.
+            dock.update_layout(canvas);
+            for (const SplitPane* pane : dock.split_view().all_panes())
+            {
+                Rect b = pane->content_bounds();
+                (pane->figure_index() == 0 ? left_ax : right_ax)
+                    .set_viewport(Rect{b.x + 20.0f, b.y + 20.0f, b.w - 40.0f, b.h - 40.0f});
+            }
+        };
+
+        frame(-1.0f, -1.0f, false, false);
+        ASSERT_GT(canvas.w, 100.0f);
+        const SplitPane* right_pane = dock.split_view().pane_for_figure(1);
+        ASSERT_NE(right_pane, nullptr);
+        const Rect  rb = right_pane->content_bounds();
+        const float mx = rb.x + rb.w * 0.5f;
+        const float my = rb.y + rb.h * 0.5f;
+
+        const auto spot = ui.canvas_spot_at(left, mx, my);
+        EXPECT_EQ(spot.figure, &right);
+        EXPECT_EQ(spot.axes, static_cast<AxesBase*>(&right_ax));
+
+        frame(mx, my, true, true);
+        frame(mx, my, true, true);
+        frame(mx, my, false, false);   // release: the drop
+
+        ASSERT_EQ(provider->targets.size(), 1u) << "the field was not dropped";
+        EXPECT_EQ(provider->targets[0].axes, &right_ax)
+            << "plotted into the active pane's figure, not the one under the mouse";
+        EXPECT_EQ(provider->targets[0].figure_id, 1u);
     }
 
     ui::ThemeManager::set_current(nullptr);

@@ -258,10 +258,40 @@ void TopicListPanel::notify_message(const std::string& topic_name, size_t bytes)
 // Testing helpers
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+std::vector<TopicInfo> merge_bag_topics(const std::vector<TopicInfo>& live,
+                                        const std::vector<TopicInfo>& bag)
+{
+    std::vector<TopicInfo> out = live;
+    for (const TopicInfo& info : bag)
+    {
+        const bool listed = std::any_of(live.begin(),
+                                        live.end(),
+                                        [&](const TopicInfo& l) { return l.name == info.name; });
+        if (!listed)
+            out.push_back(info);
+    }
+    return out;
+}
+
+}   // namespace
+
 void TopicListPanel::set_topics(const std::vector<TopicInfo>& topics)
 {
     std::lock_guard<std::mutex> lk(topics_mutex_);
-    topics_ = topics;
+    live_topics_ = topics;
+    topics_      = merge_bag_topics(live_topics_, bag_topics_);
+    rebuild_tree();
+    filter_dirty_ = true;
+}
+
+void TopicListPanel::set_bag_topics(const std::vector<TopicInfo>& topics)
+{
+    std::lock_guard<std::mutex> lk(topics_mutex_);
+    bag_topics_ = topics;
+    topics_     = merge_bag_topics(live_topics_, bag_topics_);
     rebuild_tree();
     filter_dirty_ = true;
 }
@@ -923,6 +953,8 @@ void TopicListPanel::draw(bool* p_open)
     // Apply discovery update (still under topics_mutex_).
     if (have_fresh)
     {
+        live_topics_ = std::move(fresh);
+        fresh        = merge_bag_topics(live_topics_, bag_topics_);
         if (fresh.size() != topics_.size())
         {
             topics_ = std::move(fresh);

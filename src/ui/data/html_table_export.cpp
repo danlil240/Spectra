@@ -1,7 +1,11 @@
 #include "html_table_export.hpp"
 
+#include "clipboard_export.hpp"
+
+#include <algorithm>
 #include <format>
 #include <fstream>
+#include <span>
 #include <sstream>
 
 #include <spectra/axes.hpp>
@@ -47,11 +51,6 @@ static std::string html_escape(const std::string& s)
     return out;
 }
 
-static std::string fmt_float(float v)
-{
-    return std::format("{:.6g}", v);
-}
-
 // Render a single 2D series as an HTML <table>.
 static std::string series_2d_table(const Series& s, int series_idx)
 {
@@ -74,23 +73,16 @@ static std::string series_2d_table(const Series& s, int series_idx)
       << "</th>" << "<th scope=\"col\">" << html_escape(yname) << "</th></tr></thead>\n"
       << "  <tbody>\n";
 
-    size_t n = line ? line->point_count() : (scatter ? scatter->point_count() : 0);
+    std::span<const float> xs = line ? line->x_data() : scatter->x_data();
+    std::span<const float> ys = line ? line->y_data() : scatter->y_data();
+    const size_t           n  = std::min(xs.size(), ys.size());
+    // Values as loaded: the series offsets put back, every digit kept.
+    const int xd = export_digits_for_column(s.x_offset(), xs);
+    const int yd = export_digits_for_column(s.y_offset(), ys);
     for (size_t i = 0; i < n; ++i)
     {
-        float x = 0.0f;
-        float y = 0.0f;
-        if (line)
-        {
-            x = line->x_data()[i];
-            y = line->y_data()[i];
-        }
-        else if (scatter)
-        {
-            x = scatter->x_data()[i];
-            y = scatter->y_data()[i];
-        }
-        o << "    <tr><td>" << i << "</td><td>" << fmt_float(x) << "</td><td>" << fmt_float(y)
-          << "</td></tr>\n";
+        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], s.x_offset(), xd)
+          << "</td><td>" << format_export_value(ys[i], s.y_offset(), yd) << "</td></tr>\n";
     }
 
     o << "  </tbody>\n</table>\n";
@@ -115,26 +107,17 @@ static std::string series_3d_table(const Series& s, int series_idx)
       << "<th scope=\"col\">Y</th>" << "<th scope=\"col\">Z</th></tr></thead>\n"
       << "  <tbody>\n";
 
-    size_t n = line3 ? line3->point_count() : (scat3 ? scat3->point_count() : 0);
+    std::span<const float> xs = line3 ? line3->x_data() : scat3->x_data();
+    std::span<const float> ys = line3 ? line3->y_data() : scat3->y_data();
+    std::span<const float> zs = line3 ? line3->z_data() : scat3->z_data();
+    const size_t           n  = std::min({xs.size(), ys.size(), zs.size()});
+    const int              xd = export_digits_for_column(s.x_offset(), xs);
+    const int              yd = export_digits_for_column(s.y_offset(), ys);
     for (size_t i = 0; i < n; ++i)
     {
-        float x = 0.0f;
-        float y = 0.0f;
-        float z = 0.0f;
-        if (line3)
-        {
-            x = line3->x_data()[i];
-            y = line3->y_data()[i];
-            z = line3->z_data()[i];
-        }
-        else if (scat3)
-        {
-            x = scat3->x_data()[i];
-            y = scat3->y_data()[i];
-            z = scat3->z_data()[i];
-        }
-        o << "    <tr><td>" << i << "</td><td>" << fmt_float(x) << "</td><td>" << fmt_float(y)
-          << "</td><td>" << fmt_float(z) << "</td></tr>\n";
+        o << "    <tr><td>" << i << "</td><td>" << format_export_value(xs[i], s.x_offset(), xd)
+          << "</td><td>" << format_export_value(ys[i], s.y_offset(), yd) << "</td><td>"
+          << format_export_value(zs[i], 0.0, 0) << "</td></tr>\n";
     }
 
     o << "  </tbody>\n</table>\n";

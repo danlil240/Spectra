@@ -51,6 +51,19 @@ NativeFileTypes native_file_types(const std::vector<NativePluginManifest>& loada
 // directories.
 bool accept_launch_path(const std::string& path, const NativeFileTypes& types);
 
+// Paths from the command line: every one is opened (handed to the window,
+// which opens the good ones and says in a toast why a missing or unsupported
+// one cannot be), and each such bad path also gets a warning line for stderr
+// ("file not found: P", "unsupported file type: P (...)").  One bad path never
+// stops the others from opening.
+struct LaunchFileRouting
+{
+    std::vector<std::string> open;       // all paths, in order
+    std::vector<std::string> warnings;   // one line per missing / unsupported path
+};
+LaunchFileRouting route_launch_files(const std::vector<std::string>& files,
+                                     const NativeFileTypes&          types);
+
 // Short tag for the start page's recent list ("CSV", "TSV", "ULog", "MCAP",
 // "Layout"); the upper-case extension otherwise.
 std::string open_file_kind_label(std::string_view path);

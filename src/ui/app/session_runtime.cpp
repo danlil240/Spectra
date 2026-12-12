@@ -32,6 +32,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
+    #include "ui/imgui/nav_request.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include <cmath>
 #endif
@@ -1037,6 +1038,12 @@ FrameState SessionRuntime::tick(FrameScheduler&  scheduler,
             // Active ImGui widget sustained across frames (slider drag, text input).
             if (ImGui::IsAnyItemActive() || io.WantTextInput)
                 redraw_tracker_.mark_dirty("imgui_active");
+
+            // A focus request (a dialog focusing its text field as it
+            // appears) is applied in the next frame: render it now, not in
+            // the frame of the next click, which it would swallow.
+            if (ui::nav_request_pending(*ImGui::GetCurrentContext()))
+                redraw_tracker_.mark_dirty("imgui_focus_request");
 
             // Queued keyboard characters (typing in the command bar, etc.).
             if (io.InputQueueCharacters.Size > 0)

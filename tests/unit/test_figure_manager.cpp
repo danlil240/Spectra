@@ -113,6 +113,31 @@ TEST_F(FigureManagerTest, CloseOutOfBounds)
     EXPECT_FALSE(closed);
 }
 
+// A figure's limits changed while another figure is active (a field dropped
+// on its split pane, live data, a script) survive switching to it.  The
+// switch restored the limits saved when the figure was last left, so a pane
+// that had been empty jumped back to 0..1 (QA branch recheck B-N1).
+TEST_F(FigureManagerTest, SwitchKeepsLimitsChangedWhileInactive)
+{
+    Figure& first = *registry_.get(first_id_);
+    Axes&   ax    = first.subplot(1, 1, 1);
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+
+    FigureManager  mgr(registry_);
+    const FigureId second = mgr.create_figure();   // switches away from the first
+    ASSERT_EQ(mgr.active_index(), second);
+
+    ax.xlim(-25.0, 525.0);
+    ax.ylim(-2.9, 12.8);
+    mgr.switch_to(first_id_);
+
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, -25.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 525.0);
+    EXPECT_DOUBLE_EQ(ax.y_limits().min, -2.9);
+    EXPECT_DOUBLE_EQ(ax.y_limits().max, 12.8);
+}
+
 TEST_F(FigureManagerTest, CloseActiveFigureAdjustsIndex)
 {
     FigureManager mgr(registry_);

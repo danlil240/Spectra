@@ -29,6 +29,7 @@
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/imgui/nav_request.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/tooltip.hpp"
     #include "ui/shell/menu_bar.hpp"
@@ -728,6 +729,63 @@ TEST_F(UiShellFixture, SceneCallbacksRunInOrderAndRemove)
     const auto c = imgui.add_scene_render_callback([](Renderer&) {});
     EXPECT_NE(c, a);   // ids are never reused
     EXPECT_NE(c, b);
+}
+
+// QA S1-R3: the CSV picker focuses its filter field when it appears
+// (SetKeyboardFocusHere).  ImGui applies that request at the next NewFrame; in
+// an idle app that was the frame of the user's next click, so the filter took
+// the click and the first click on Plot in the next queued picker was lost.
+// nav_request_pending() tells the frame loop to render that frame at once.
+TEST(ImGuiFocusRequest, PendingUntilTheNextFrameAppliesIt)
+{
+    auto run = [](bool extra_frame) -> bool
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(400.0f, 300.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        io.Fonts->AddFontDefault();
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+        char buf[32] = "";
+        bool pressed = false;
+        auto frame   = [&](bool focus_field)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+            ImGui::Begin("picker");
+            if (focus_field)
+                ImGui::SetKeyboardFocusHere();
+            ImGui::InputText("##filter", buf, sizeof(buf));
+            ImGui::SetCursorPos(ImVec2(20.0f, 120.0f));
+            pressed |= ImGui::Button("Plot", ImVec2(100.0f, 30.0f));
+            ImGui::End();
+            ImGui::Render();
+        };
+        io.AddMousePosEvent(70.0f, 135.0f);   // over Plot
+        frame(false);
+        frame(false);
+        frame(true);   // the next picker appears and focuses its filter
+        const bool pending = spectra::ui::nav_request_pending(*ImGui::GetCurrentContext());
+        if (extra_frame)
+        {
+            frame(false);   // what the frame loop now renders before any input
+            EXPECT_FALSE(spectra::ui::nav_request_pending(*ImGui::GetCurrentContext()));
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame(false);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame(false);
+        frame(false);
+        ImGui::DestroyContext();
+        EXPECT_TRUE(pending);
+        return pressed;
+    };
+    EXPECT_FALSE(run(false)) << "the click lands in the frame that applies the focus request";
+    EXPECT_TRUE(run(true));
 }
 
 #endif   // SPECTRA_USE_IMGUI

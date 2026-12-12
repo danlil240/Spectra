@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <cstdlib>
+#include <span>
 #include <spectra/series.hpp>
 #include <string>
 #include <vector>
@@ -96,4 +98,88 @@ TEST(ClipboardExport, UnlabeledSeriesDefaultName)
     std::vector<const Series*> series = {&ls};
     std::string                tsv    = series_to_tsv(series);
     EXPECT_NE(tsv.find("series_x\tseries_y"), std::string::npos);
+}
+
+// ─── Precision: exported values read back exactly (QA S6-07) ────────────────
+
+namespace
+{
+// Cells of the data rows (header dropped), row-major.
+std::vector<std::string> data_cells(const std::string& text)
+{
+    std::vector<std::string> cells;
+    size_t                   pos = text.find('\n') + 1;
+    std::string              cell;
+    for (; pos < text.size(); ++pos)
+    {
+        const char c = text[pos];
+        if (c == '\t' || c == '\n')
+        {
+            cells.push_back(cell);
+            cell.clear();
+        }
+        else
+        {
+            cell += c;
+        }
+    }
+    return cells;
+}
+}   // namespace
+
+TEST(ClipboardExport, PlainValuesRoundTripExactly)
+{
+    // 102.9989 was written as 102.999, 2966.31 as 2966.3 (6 digits).
+    std::vector<float> x = {0.0f, 1.0f, 100000.0f, 16777216.0f, 1e20f, -0.5f};
+    std::vector<float> y = {102.9989f, 103.0212f, 2966.31f, 0.1f, 1.2345679e-7f, 47.39774f};
+    LineSeries         ls(x, y);
+    ls.label("p");
+    const auto cells = data_cells(series_to_tsv({&ls}));
+    ASSERT_EQ(cells.size(), 2 * x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        EXPECT_EQ(std::strtof(cells[2 * i].c_str(), nullptr), x[i]) << cells[2 * i];
+        EXPECT_EQ(std::strtof(cells[2 * i + 1].c_str(), nullptr), y[i]) << cells[2 * i + 1];
+    }
+    // Shortest form, integers in plain notation.
+    EXPECT_EQ(cells[1], "102.9989");
+    EXPECT_EQ(cells[3], "103.0212");
+    EXPECT_EQ(cells[5], "2966.31");
+    EXPECT_EQ(cells[4], "100000");
+    EXPECT_EQ(cells[6], "16777216");
+    EXPECT_EQ(cells[7], "0.1");
+    EXPECT_EQ(cells[8], "1e+20");
+    EXPECT_EQ(cells[9], "1.2345679e-07");
+    EXPECT_EQ(cells[10], "-0.5");
+    EXPECT_EQ(cells[11], "47.39774");
+}
+
+TEST(ClipboardExport, OffsetValuesRoundTripExactly)
+{
+    // A double origin (as for timestamps): every exported value must map back
+    // to the same stored float relative to the origin.
+    std::vector<double> x, y;
+    for (int i = 0; i < 200; ++i)
+    {
+        x.push_back(1.7e9 + 0.037 * i);
+        y.push_back(47.3977419 + 1e-7 * i);
+    }
+    LineSeries ls;
+    ls.set_x(std::span<const double>(x));
+    ls.set_y(std::span<const double>(y));
+    ls.label("lat");
+    ASSERT_NE(ls.x_offset(), 0.0);
+    ASSERT_NE(ls.y_offset(), 0.0);
+    const auto cells = data_cells(series_to_tsv({&ls}));
+    ASSERT_EQ(cells.size(), 2 * x.size());
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double ax = std::strtod(cells[2 * i].c_str(), nullptr);
+        const double ay = std::strtod(cells[2 * i + 1].c_str(), nullptr);
+        EXPECT_EQ(static_cast<float>(ax - ls.x_offset()), ls.x_data()[i]) << cells[2 * i];
+        EXPECT_EQ(static_cast<float>(ay - ls.y_offset()), ls.y_data()[i]) << cells[2 * i + 1];
+        EXPECT_NEAR(ay, y[i], 1e-12) << cells[2 * i + 1];
+    }
+    EXPECT_EQ(cells[0], "1700000000");
+    EXPECT_EQ(cells[1], "47.3977419");
 }

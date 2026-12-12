@@ -156,14 +156,58 @@ TEST(SeriesProbeSorted, MillionPointLookupIsExact)
 
 // ─── Unsorted sampling ──────────────────────────────────────────────────────
 
-TEST(SeriesProbeUnsorted, InterpolatesFirstSpanningSegment)
+TEST(SeriesProbeUnsorted, InterpolateStaysInsideDataRange)
 {
     const std::vector<float> x = {3.0f, 1.0f, 2.0f};
     const std::vector<float> y = {30.0f, 10.0f, 20.0f};
     const auto               s = sample_unsorted_at_x(x, y, 2.0, ProbeMode::Interpolate);
     ASSERT_TRUE(s.valid);
-    EXPECT_NEAR(s.y, 20.0, 1e-9);   // on segment 3 -> 1
+    EXPECT_NEAR(s.y, 20.0, 1e-9);
     EXPECT_FALSE(sample_unsorted_at_x(x, y, 0.5, ProbeMode::Interpolate).valid);
+}
+
+TEST(SeriesProbeUnsorted, RandomOrderXReadsNearestSample)
+{
+    // QA S3-21: y = x^2 with rows in random x order.  The first segment that
+    // spans x = 6.1 joins x = 2 and x = 8 (y 4 -> 64) and read 45; the answer
+    // is the sample at x = 6.
+    const std::vector<float> x = {5.0f, 2.0f, 8.0f, 6.0f, 3.0f, 1.0f, 7.0f, 4.0f};
+    std::vector<float>       y;
+    for (float v : x)
+        y.push_back(v * v);
+    const auto s = sample_unsorted_at_x(x, y, 6.1, ProbeMode::Interpolate);
+    ASSERT_TRUE(s.valid);
+    EXPECT_FALSE(s.interpolated);
+    EXPECT_EQ(s.index, 3u);
+    EXPECT_DOUBLE_EQ(s.x, 6.0);
+    EXPECT_DOUBLE_EQ(s.y, 36.0);
+
+    // Same through a line series (the crosshair / compare-at-X path).
+    LineSeries line;
+    line.set_x(x).set_y(y);
+    ASSERT_FALSE(line.x_is_sorted());
+    const auto c = sample_series_at_x(line, 2.9, ProbeMode::Interpolate);
+    ASSERT_TRUE(c.valid);
+    EXPECT_DOUBLE_EQ(c.y, 9.0);
+}
+
+TEST(SeriesProbeUnsorted, OneWayXWithGapsOrDescendingStillInterpolates)
+{
+    // A NaN gap makes a line "unsorted" for the fast path, and descending x is
+    // a valid line too: both still interpolate between neighbours.
+    const std::vector<float> gx = {0.0f, 1.0f, NaN, 3.0f, 4.0f};
+    const std::vector<float> gy = {0.0f, 10.0f, NaN, 30.0f, 40.0f};
+    const auto               g  = sample_unsorted_at_x(gx, gy, 3.5, ProbeMode::Interpolate);
+    ASSERT_TRUE(g.valid);
+    EXPECT_TRUE(g.interpolated);
+    EXPECT_NEAR(g.y, 35.0, 1e-9);
+
+    const std::vector<float> dx = {4.0f, 3.0f, 2.0f};
+    const std::vector<float> dy = {40.0f, 30.0f, 20.0f};
+    const auto               d  = sample_unsorted_at_x(dx, dy, 2.5, ProbeMode::Interpolate);
+    ASSERT_TRUE(d.valid);
+    EXPECT_TRUE(d.interpolated);
+    EXPECT_NEAR(d.y, 25.0, 1e-9);
 }
 
 TEST(SeriesProbeUnsorted, NearestStaysInsideDataRange)

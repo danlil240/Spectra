@@ -897,6 +897,64 @@ TEST_F(BagPlayerBagTest, AdvanceReachesEndStops)
     EXPECT_TRUE(player_->is_stopped());
 }
 
+// S7-R1: the played count grew over replays ("756 / 126 played").
+TEST_F(BagPlayerBagTest, PlayedCountRestartsWithEachPass)
+{
+    bag_dir_ = write_float64_bag("played_count", 10, 1000.0, 0.1);
+    ASSERT_TRUE(player_->open(bag_dir_));
+    const uint64_t total = player_->metadata().message_count;
+    ASSERT_EQ(total, 10u);
+
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    ASSERT_TRUE(player_->is_stopped());
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Play at the end starts over from the beginning.
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Rewinding starts a new pass.
+    player_->seek_begin();
+    EXPECT_EQ(player_->total_injected(), 0u);
+    player_->play();
+    player_->advance(player_->duration_sec() + 1.0);
+    EXPECT_EQ(player_->total_injected(), total);
+
+    // Stop rewinds too.
+    player_->play();
+    player_->advance(player_->duration_sec() * 0.5);
+    player_->stop();
+    EXPECT_EQ(player_->total_injected(), 0u);
+}
+
+// The Play button (and Space) call toggle_play(): at the end of the bag it
+// starts over like play() does.  It switched to Playing at the end, the next
+// advance stopped again at once, and Play seemed to do nothing until a seek
+// to the start (QA branch recheck B-N3).
+TEST_F(BagPlayerBagTest, TogglePlayAtTheEndStartsOver)
+{
+    bag_dir_ = write_float64_bag("toggle_at_end", 10, 1000.0, 0.1);
+    ASSERT_TRUE(player_->open(bag_dir_));
+
+    player_->toggle_play();
+    player_->advance(player_->duration_sec() + 1.0);
+    ASSERT_TRUE(player_->is_stopped());
+
+    player_->toggle_play();
+    EXPECT_TRUE(player_->is_playing());
+    EXPECT_DOUBLE_EQ(player_->playhead_sec(), 0.0);
+    player_->advance(player_->duration_sec() * 0.5);
+    EXPECT_TRUE(player_->is_playing());
+    EXPECT_GT(player_->total_injected(), 0u);
+    EXPECT_LT(player_->total_injected(), player_->metadata().message_count);
+
+    // And it still pauses.
+    player_->toggle_play();
+    EXPECT_TRUE(player_->is_paused());
+}
+
 TEST_F(BagPlayerBagTest, AdvanceLoopsWhenEnabled)
 {
     bag_dir_ = write_float64_bag("advance_loop", 10, 1000.0, 0.1);

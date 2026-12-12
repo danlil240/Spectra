@@ -53,6 +53,22 @@ TEST(FigureCounts, Include3DAxesAndTheirSeries)
     EXPECT_EQ(figure_counts(only3d).series, 1);
 }
 
+// A ULog field brings one band per flight mode and one line per event: those
+// are reference lines, not series of the figure (QA S1-17).
+TEST(FigureCounts, ReferenceLinesAreCountedApartFromSeries)
+{
+    Figure             fig;
+    std::vector<float> v  = {0.0f, 1.0f};
+    auto&              ax = fig.subplot(1, 1, 1);
+    ax.line(v, v);
+    ax.vline(0.5, "--");
+    ax.hline(0.25);
+    const FigureCounts c = figure_counts(fig);
+    EXPECT_EQ(c.axes, 1);
+    EXPECT_EQ(c.series, 1);
+    EXPECT_EQ(c.reference_lines, 2);
+}
+
 // ─── SelectionContext Tests ─────────────────────────────────────────────────
 
 TEST(SelectionContext, DefaultIsNone)

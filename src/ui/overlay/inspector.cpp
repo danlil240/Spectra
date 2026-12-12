@@ -251,7 +251,9 @@ void Inspector::draw_figure_properties(Figure& fig)
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
     // 2D and 3D axes (subplot3d() axes live in all_axes() only).
     const FigureCounts counts   = figure_counts(fig);
-    const std::string  subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
+    std::string subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
+    if (counts.reference_lines > 0)
+        subtitle += std::format(", {} reference lines", counts.reference_lines);
     ImGui::TextUnformatted(subtitle.c_str());
     ImGui::PopStyleColor();
 
@@ -826,7 +828,8 @@ void Inspector::draw_series_browser(Figure& fig)
         int s_idx = 0;
         for (auto& s : ax_base->series_mut())
         {
-            if (!s)
+            // Reference lines are listed under the axes' Reference Lines.
+            if (!s || s->is_reference_line())
             {
                 s_idx++;
                 continue;

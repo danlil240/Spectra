@@ -53,10 +53,13 @@ inline std::vector<AxesSlot> figure_axes_slots(Figure& fig)
 }
 
 // Number of axes (2D and 3D) and of series across them, for the figure summary.
+// Reference lines (hline / vline, a log's mode bands and event markers) are
+// counted apart: they are annotations, listed under the axes' Reference Lines.
 struct FigureCounts
 {
-    int axes   = 0;
-    int series = 0;
+    int axes            = 0;
+    int series          = 0;
+    int reference_lines = 0;
 };
 inline FigureCounts figure_counts(Figure& fig)
 {
@@ -64,7 +67,13 @@ inline FigureCounts figure_counts(Figure& fig)
     for (const AxesSlot& s : figure_axes_slots(fig))
     {
         ++c.axes;
-        c.series += static_cast<int>(s.base->series().size());
+        for (const auto& series : s.base->series())
+        {
+            if (series && series->is_reference_line())
+                ++c.reference_lines;
+            else
+                ++c.series;
+        }
     }
     return c;
 }

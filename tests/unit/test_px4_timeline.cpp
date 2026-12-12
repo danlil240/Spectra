@@ -357,6 +357,18 @@ Px4Event msg(double t, int level, const std::string& text)
 
 }   // namespace
 
+// Logged messages end in tabs and some repeat their level (QA S1-17).
+TEST(Px4TimelineTest, MessageEventTextIsTrimmedAndKeepsOneLevel)
+{
+    EXPECT_EQ(px4_message_event_text("ERROR", "[health_and_arming_checks] Low battery\t"),
+              "ERROR: [health_and_arming_checks] Low battery");
+    EXPECT_EQ(px4_message_event_text("WARN", "WARN  [ekf2] GPS data stopped"),
+              "WARN: [ekf2] GPS data stopped");
+    EXPECT_EQ(px4_message_event_text("WARN", "warn: gps lost\r\n"), "WARN: gps lost");
+    EXPECT_EQ(px4_message_event_text("WARN", "Warning: tilt\tlimit"), "WARN: Warning: tilt limit");
+    EXPECT_EQ(px4_message_event_text("ERROR", " \t "), "ERROR");
+}
+
 TEST(Px4TimelineTest, SelectMessagesKeepsWarningsAndWorseOnly)
 {
     const auto out = px4_select_message_events(

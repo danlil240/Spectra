@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spectra::px4
@@ -155,6 +156,11 @@ std::string px4_nav_state_name(int nav_state);
 // The renderer resolves it against the active theme, so no colour is stored.
 int px4_mode_color_slot(int nav_state);
 int px4_event_color_slot(Px4EventKind kind);
+
+// Label of a logged message event: "<LEVEL>: <message>" with the message trimmed,
+// tabs and line breaks shown as spaces, and a level the message already starts
+// with ("WARN  [ekf2] ...") not repeated.
+std::string px4_message_event_text(std::string_view level, std::string_view message);
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),
 // arming and failsafe changes from vehicle_status, parameter changes and a

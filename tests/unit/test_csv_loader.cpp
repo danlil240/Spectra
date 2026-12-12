@@ -304,8 +304,7 @@ TEST(CsvLoader, HighPrecisionDecimalsKeepEveryDigit)
 
 TEST(CsvLoader, LossyDecimalAfterExactValuesRebasesEarlierRows)
 {
-    const spectra::CsvData data =
-        spectra::parse_csv_text("v\n0.5\n12\n47.3977419\n47.3977420\n");
+    const spectra::CsvData data = spectra::parse_csv_text("v\n0.5\n12\n47.3977419\n47.3977420\n");
     ASSERT_TRUE(data.error.empty()) << data.error;
     EXPECT_NE(data.column_offsets[0], 0.0);
     EXPECT_NEAR(absolute(data, 0, 0), 0.5, 1e-5);

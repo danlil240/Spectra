@@ -22,13 +22,8 @@ void RegionSelect::set_fonts(ImFont* body, ImFont* heading)
     font_heading_ = heading;
 }
 
-RegionPopupPos region_popup_pos(float       rx0,
-                                float       ry0,
-                                float       rx1,
-                                float       ry1,
-                                float       w,
-                                float       h,
-                                const Rect& bounds)
+RegionPopupPos
+region_popup_pos(float rx0, float ry0, float rx1, float ry1, float w, float h, const Rect& bounds)
 {
     constexpr float GAP    = 8.0f;
     const float     top    = bounds.y;
@@ -497,10 +492,10 @@ void RegionSelect::draw_mini_toolbar(float       rx0,
     for (const auto& r : rows)
         content_w = std::max(content_w, ImGui::CalcTextSize(r.c_str()).x);
     const float toolbar_w = std::min(content_w + pad * 2.0f, std::max(0.0f, window_width - 8.0f));
-    const float toolbar_h = pad * 2.0f
-                            + ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows.size())
-                            + style.ItemSpacing.y   // Spacing()
-                            + ImGui::GetFontSize() + btn_pad.y * 2.0f;
+    const float toolbar_h =
+        pad * 2.0f + ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(rows.size())
+        + style.ItemSpacing.y   // Spacing()
+        + ImGui::GetFontSize() + btn_pad.y * 2.0f;
 
     // Below the selection, else above it, inside the plot area plus the
     // tick-label band under it: never under the tab strip or status bar.

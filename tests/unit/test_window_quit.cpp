@@ -43,7 +43,7 @@ class WindowQuit : public ::testing::Test
     {
         if (!has_display())
             GTEST_SKIP() << "No display (run under xvfb-run)";
-        app_ = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
+        app_     = std::make_unique<App>(AppConfig{.headless = false, .socket_path = ""});
         auto& ax = app_->figure({.width = 640, .height = 480}).subplot(1, 1, 1);
         ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 0.0f});
         app_->init_runtime();

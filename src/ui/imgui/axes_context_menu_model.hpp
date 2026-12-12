@@ -17,13 +17,13 @@ class CommandRegistry;
 enum class AxesMenuItemKind
 {
     Separator,
-    Command,            // Run command_id from the CommandRegistry
-    AxesProperties,     // Select this axes and show the inspector's Axes section
+    Command,          // Run command_id from the CommandRegistry
+    AxesProperties,   // Select this axes and show the inspector's Axes section
     LinkX,
     LinkY,
     LinkBoth,
     Link3D,
-    LinkGroupsInfo,     // Read-only list of link groups this axes belongs to
+    LinkGroupsInfo,   // Read-only list of link groups this axes belongs to
     UnlinkThis,
     UnlinkAll,
     CopySeries,

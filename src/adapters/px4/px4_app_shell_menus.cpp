@@ -726,7 +726,7 @@ void Px4AppShell::draw_comparison_offset_popup()
     const bool entered = ImGui::IsItemDeactivated()
                          && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
                              || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
-    const bool apply   = ImGui::Button("Apply") || entered;
+    const bool apply = ImGui::Button("Apply") || entered;
     ImGui::SameLine();
     if (ImGui::Button("Reset 0"))
         comparison_offset_edit_ = 0.0;

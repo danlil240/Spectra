@@ -81,9 +81,7 @@ std::string series_formula_name(std::string_view label)
 
 ExpressionPoints::ExpressionPoints(ExpressionEngine&                 engine,
                                    std::vector<ExpressionSeriesData> series)
-    : engine_(&engine),
-      series_(std::move(series)),
-      match_(series_.size(), Match::Unknown),
+    : engine_(&engine), series_(std::move(series)), match_(series_.size(), Match::Unknown),
       cursor_(series_.size(), 0)
 {
     const std::vector<std::string>& names = engine.variables();
@@ -190,13 +188,14 @@ double ExpressionPoints::at_time(size_t k, std::span<const float> values, double
     if (j >= n || s.x[j] > rel || (j + 1 < n && s.x[j + 1] <= rel))
     {
         const auto end = s.x.begin() + static_cast<std::ptrdiff_t>(n);
-        const auto it  = std::upper_bound(s.x.begin(),
-                                         end,
-                                         rel,
-                                         [](double v, float e) { return v < static_cast<double>(e); });
-        j              = static_cast<size_t>(it - s.x.begin()) - 1;
+        const auto it =
+            std::upper_bound(s.x.begin(),
+                             end,
+                             rel,
+                             [](double v, float e) { return v < static_cast<double>(e); });
+        j = static_cast<size_t>(it - s.x.begin()) - 1;
     }
-    cursor_[k] = j;
+    cursor_[k]      = j;
     const double x0 = s.x[j];
     if (rel == x0 || j + 1 >= n)
         return values[j];

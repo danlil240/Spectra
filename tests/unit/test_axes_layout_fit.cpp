@@ -375,10 +375,10 @@ TEST(LegendOutside, StackedSubplotsKeepAlignedPlotAreas)
 {
     for (LegendPosition pos : {LegendPosition::OutsideRight, LegendPosition::Best})
     {
-        Figure fig({.width = 1400, .height = 800});
-        auto&  top    = fig.subplot(3, 1, 1);
-        auto&  middle = fig.subplot(3, 1, 2);
-        auto&  bottom = fig.subplot(3, 1, 3);
+        Figure             fig({.width = 1400, .height = 800});
+        auto&              top    = fig.subplot(3, 1, 1);
+        auto&              middle = fig.subplot(3, 1, 2);
+        auto&              bottom = fig.subplot(3, 1, 3);
         std::vector<float> x(200), y(200);
         for (size_t i = 0; i < x.size(); ++i)
         {

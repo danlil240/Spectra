@@ -796,16 +796,26 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
 TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
 {
     for (const std::vector<std::string>& labels :
-         {std::vector<std::string>{"ch00", "ch01", "ch02", "ch03", "ch04", "ch05",
-                                   "ch06", "ch07", "ch08", "ch09", "ch10", "ch11"},
+         {std::vector<std::string>{"ch00",
+                                   "ch01",
+                                   "ch02",
+                                   "ch03",
+                                   "ch04",
+                                   "ch05",
+                                   "ch06",
+                                   "ch07",
+                                   "ch08",
+                                   "ch09",
+                                   "ch10",
+                                   "ch11"},
           std::vector<std::string>{"volume"},
           std::vector<std::string>{"sig"},
           std::vector<std::string>{"temperature_c", "motor_rpm"}})
     {
         ImGui::CreateContext();
-        ImGuiIO& io    = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1500.0f, 900.0f);
-        io.DeltaTime   = 1.0f / 60.0f;
+        ImGuiIO& io                              = ImGui::GetIO();
+        io.DisplaySize                           = ImVec2(1500.0f, 900.0f);
+        io.DeltaTime                             = 1.0f / 60.0f;
         ImGui::GetStyle().AntiAliasedLinesUseTex = false;
         ImFontConfig fcfg;
         fcfg.FontDataOwnedByAtlas = false;
@@ -825,8 +835,8 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
         legend.set_fonts(inter, nullptr);
 
         Figure             fig({.width = 1500, .height = 900});
-        auto&              ax = fig.subplot(1, 1, 1);
-        std::vector<float> x  = {0.0f, 1.0f};
+        auto&              ax              = fig.subplot(1, 1, 1);
+        std::vector<float> x               = {0.0f, 1.0f};
         size_t             glyphs_expected = 0;
         std::set<char>     chars;
         for (const std::string& l : labels)
@@ -850,8 +860,8 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
         ASSERT_NE(win, nullptr);
         // Every label drawn in full: one glyph quad per character, and only
         // the glyphs of the labels (no '.' of an ellipsis: "sig" -> "...").
-        const ImVec2                    white  = io.Fonts->TexUvWhitePixel;
-        size_t                          glyphs = 0;
+        const ImVec2                      white  = io.Fonts->TexUvWhitePixel;
+        size_t                            glyphs = 0;
         std::set<std::pair<float, float>> faces;   // first UV of each glyph quad
         for (const ImDrawVert& v : win->DrawList->VtxBuffer)
             if (v.uv.x != white.x || v.uv.y != white.y)

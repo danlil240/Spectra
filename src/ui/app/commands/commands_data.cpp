@@ -125,8 +125,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         SpectrumTimeUnit unit = imgui->spectrum_time_unit();
         if (unit == SpectrumTimeUnit::Auto)
         {
-            const Axes* axes = !sel.selected_series.empty() ? sel.selected_series.front().axes
-                                                            : sel.axes;
+            const Axes* axes =
+                !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
             unit = guess_spectrum_time_unit(axes ? axes->xlabel() : std::string());
         }
         std::string    error;

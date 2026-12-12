@@ -89,13 +89,8 @@ struct RegionPopupPos
     float x = 0.0f;
     float y = 0.0f;
 };
-RegionPopupPos region_popup_pos(float       rx0,
-                                float       ry0,
-                                float       rx1,
-                                float       ry1,
-                                float       w,
-                                float       h,
-                                const Rect& bounds);
+RegionPopupPos
+region_popup_pos(float rx0, float ry0, float rx1, float ry1, float w, float h, const Rect& bounds);
 
 // Region selection: shift-drag to select a rectangular region on the plot.
 // Shows a floating mini-toolbar with point count and basic statistics.

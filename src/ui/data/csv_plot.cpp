@@ -371,7 +371,7 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         const size_t             n     = data.num_rows;
         const std::vector<float> x =
             has_x ? absolute_values(data, static_cast<size_t>(request.x_col), n) : row_index(n);
-        const std::vector<float> z     = absolute_values(data, z_idx, n);
+        const std::vector<float> z = absolute_values(data, z_idx, n);
         // A new figure's empty 2D placeholder axes would stay under the 3D
         // one, drawing its 0..1 ticks and "No data yet" hint over it.  The
         // window hands 3D plots only to such a fresh figure or to one

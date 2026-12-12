@@ -248,11 +248,11 @@ class DocumentSession
     WorkspaceAutosave         autosave_;
     std::string               path_;
     std::string               autosave_dir_;
-    bool                      autosave_enabled_ = false;
-    bool                      close_confirmed_  = false;
+    bool                      autosave_enabled_        = false;
+    bool                      close_confirmed_         = false;
     uint64_t                  close_confirmed_attempt_ = 0;   // the attempt it was given for
-    bool                      document_enabled_ = true;
-    bool                      recovery_checked_ = false;
+    bool                      document_enabled_        = true;
+    bool                      recovery_checked_        = false;
     std::vector<std::string>  recovery_files_;
     std::vector<RecoveryInfo> recovery_infos_;
     // Restored recovery files, removed once the autosave has caught up.

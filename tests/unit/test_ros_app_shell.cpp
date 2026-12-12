@@ -2180,7 +2180,8 @@ TEST(RosShortcuts, CoreWindowCommandsHidden)
     {
         const bool kept = std::string(id) == "app.command_palette";
         EXPECT_EQ(registry.find(id) != nullptr, kept) << id;
-        EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(key)).empty(), !kept)
+        EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string(key)).empty(),
+                  !kept)
             << key;
     }
 }

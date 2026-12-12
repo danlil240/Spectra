@@ -199,9 +199,9 @@ TEST(AxesContextMenu, SpectrumItemsOnlyWhenOffered)
     expect_well_formed_separators(items);
 
     // S5-08: the unit of x, Auto naming what the axis label gives.
-    st.spectrum_auto_unit = "ms";
-    st.spectrum_time_unit = 0;
-    items                 = build_axes_context_menu(st, &reg);
+    st.spectrum_auto_unit         = "ms";
+    st.spectrum_time_unit         = 0;
+    items                         = build_axes_context_menu(st, &reg);
     const AxesMenuItem* unit_menu = nullptr;
     for (const auto& it : items)
         if (it.kind == AxesMenuItemKind::Submenu && it.label == "Spectrum Time Unit")
@@ -216,8 +216,11 @@ TEST(AxesContextMenu, SpectrumItemsOnlyWhenOffered)
         choices.emplace_back(c.value, c.checked);
     }
     EXPECT_EQ(choices,
-              (std::vector<std::pair<int, bool>>{
-                  {0, true}, {1, false}, {2, false}, {3, false}, {4, false}}));
+              (std::vector<std::pair<int, bool>>{{0, true},
+                                                 {1, false},
+                                                 {2, false},
+                                                 {3, false},
+                                                 {4, false}}));
     EXPECT_EQ(unit_menu->children.front().label, "Auto (ms, from the x label)");
 
     // An app without the commands (no registry entry) gets no items.

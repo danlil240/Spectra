@@ -88,7 +88,7 @@ bool float_loses_written_digits(std::string_view field, double value)
     if (e != std::string_view::npos)
     {
         // The field already parsed as a number, so the exponent is digits.
-        const std::string_view ex = field.substr(e + 1);
+        const std::string_view ex  = field.substr(e + 1);
         const bool             neg = !ex.empty() && ex.front() == '-';
         for (char c : ex)
             if (c >= '0' && c <= '9')
@@ -103,13 +103,11 @@ bool float_loses_written_digits(std::string_view field, double value)
             decimals += (c >= '0' && c <= '9') ? 1 : 0;
     // 10^k from a table: this runs for every value of a column whose decimals
     // float can't hold exactly, so std::pow showed in the load time.
-    static constexpr double kPow10[] = {1e-24, 1e-23, 1e-22, 1e-21, 1e-20, 1e-19, 1e-18, 1e-17,
-                                        1e-16, 1e-15, 1e-14, 1e-13, 1e-12, 1e-11, 1e-10, 1e-9,
-                                        1e-8,  1e-7,  1e-6,  1e-5,  1e-4,  1e-3,  1e-2,  1e-1,
-                                        1e0,   1e1,   1e2,   1e3,   1e4,   1e5,   1e6,   1e7,
-                                        1e8,   1e9,   1e10,  1e11,  1e12,  1e13,  1e14,  1e15,
-                                        1e16,  1e17,  1e18,  1e19,  1e20,  1e21,  1e22,  1e23,
-                                        1e24};
+    static constexpr double kPow10[] = {
+        1e-24, 1e-23, 1e-22, 1e-21, 1e-20, 1e-19, 1e-18, 1e-17, 1e-16, 1e-15, 1e-14, 1e-13, 1e-12,
+        1e-11, 1e-10, 1e-9,  1e-8,  1e-7,  1e-6,  1e-5,  1e-4,  1e-3,  1e-2,  1e-1,  1e0,   1e1,
+        1e2,   1e3,   1e4,   1e5,   1e6,   1e7,   1e8,   1e9,   1e10,  1e11,  1e12,  1e13,  1e14,
+        1e15,  1e16,  1e17,  1e18,  1e19,  1e20,  1e21,  1e22,  1e23,  1e24};
     const int    k    = exp10 - decimals;
     const double unit = (k >= -24 && k <= 24) ? kPow10[k + 24] : std::pow(10.0, k);
     return err > 0.5 * unit;

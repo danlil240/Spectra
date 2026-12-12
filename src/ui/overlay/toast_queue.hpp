@@ -42,6 +42,27 @@ struct Toast
     std::function<void()> action;
 };
 
+// Where the toast stack goes when a dialog is open.  The stack (w x h) wants
+// its top-left corner at (x, y); when that box would cover the dialog
+// (dx0, dy0)-(dx1, dy1) it moves beside the dialog (right, then left) if it
+// fits between `margin` and `screen_w - margin`, else above it.  A stack
+// that does not touch the dialog stays where it is.
+struct ToastStackOrigin
+{
+    float x = 0.0f;
+    float y = 0.0f;
+};
+ToastStackOrigin toast_stack_clear_of(float x,
+                                      float y,
+                                      float w,
+                                      float h,
+                                      float dx0,
+                                      float dy0,
+                                      float dx1,
+                                      float dy1,
+                                      float screen_w,
+                                      float margin);
+
 class ToastQueue
 {
    public:

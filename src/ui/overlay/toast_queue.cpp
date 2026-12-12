@@ -183,6 +183,27 @@ bool ToastQueue::needs_frames() const
                        [](const Toast& t) { return t.lifetime > 0.0f || t.age < FADE_IN; });
 }
 
+ToastStackOrigin toast_stack_clear_of(float x,
+                                      float y,
+                                      float w,
+                                      float h,
+                                      float dx0,
+                                      float dy0,
+                                      float dx1,
+                                      float dy1,
+                                      float screen_w,
+                                      float margin)
+{
+    const bool overlaps = x < dx1 && x + w > dx0 && y < dy1 && y + h > dy0;
+    if (!overlaps)
+        return {x, y};
+    if (dx1 + margin + w <= screen_w - margin)
+        return {dx1 + margin, y};
+    if (dx0 - margin - w >= margin)
+        return {dx0 - margin - w, y};
+    return {x, std::max(margin, dy0 - margin - h)};
+}
+
 std::string ToastQueue::folder_detail(const std::string& path)
 {
     const std::filesystem::path p(path);

@@ -871,6 +871,31 @@ TEST(ToastQueue, WatchedFileWriteBecomesSuccessOrError)
 
 // ─── CSV export and window title ─────────────────────────────────────────────
 
+TEST(ToastQueue, StackStaysOffAnOpenDialog)
+{
+    // 1500 px wide window, picker centred (450..1050 x 170..730), a 340 x 140
+    // stack wanted at the bottom right of a narrow canvas (over the
+    // picker's buttons, S4-20).
+    const float margin = 16.0f;
+    auto        o = ui::toast_stack_clear_of(744, 690, 340, 140, 450, 170, 1050, 730, 1500, margin);
+    EXPECT_FLOAT_EQ(o.x, 1050.0f + margin);   // beside the picker, same height
+    EXPECT_FLOAT_EQ(o.y, 690.0f);
+
+    // No room on the right: on the left.
+    o = ui::toast_stack_clear_of(744, 690, 340, 140, 450, 170, 1250, 730, 1300, margin);
+    EXPECT_FLOAT_EQ(o.x, 450.0f - margin - 340.0f);
+
+    // No room either side: above the picker.
+    o = ui::toast_stack_clear_of(300, 690, 340, 140, 100, 300, 900, 730, 1000, margin);
+    EXPECT_FLOAT_EQ(o.x, 300.0f);
+    EXPECT_FLOAT_EQ(o.y, 300.0f - margin - 140.0f);
+
+    // Clear of the picker: unchanged.
+    o = ui::toast_stack_clear_of(1144, 900, 340, 140, 450, 170, 1050, 730, 1500, margin);
+    EXPECT_FLOAT_EQ(o.x, 1144.0f);
+    EXPECT_FLOAT_EQ(o.y, 900.0f);
+}
+
 TEST(ExportFigureCsv, WritesLineSeriesAndRefusesEmptyFigures)
 {
     const fs::path dir = fresh_dir("csv");

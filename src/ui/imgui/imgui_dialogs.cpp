@@ -77,9 +77,11 @@ void ImGuiIntegration::draw_csv_dialog()
     const ImVec4 text_tertiary  = ui::to_imvec4(colors.text_tertiary, 1.0f);
 
     // About 60% of the window height: the column list gets what the fixed
-    // rows above and below it leave over.
-    const float dialog_w  = std::min(600.0f, std::max(360.0f, io.DisplaySize.x - 48.0f));
-    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f),
+    // rows above and below it leave over.  Sizes grow with the UI scale and
+    // stay inside the window.
+    const float ui_s      = theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f;
+    const float dialog_w  = std::min(600.0f * ui_s, std::max(360.0f, io.DisplaySize.x - 48.0f));
+    const float dialog_h  = std::min(std::max(io.DisplaySize.y * 0.6f, 560.0f * ui_s),
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
     csv_dialog_appearing_ = false;
@@ -223,12 +225,14 @@ void ImGuiIntegration::draw_csv_dialog()
                 csv_picker_.clear_selection();
 
             // ── Fixed rows below the list ──────────────────────────────
-            static constexpr int   PREVIEW_ROWS = 3;
-            static constexpr float ROW_H        = 24.0f;
-            const float            cell_pad_y   = 2.0f;
+            static constexpr int PREVIEW_ROWS = 3;
+            const float          ROW_H        = 24.0f * ui_s;
+            const float          cell_pad_y   = 2.0f;
+            // The button row is as tall as the "Plot into" combo next to it.
+            const float button_h  = std::max(32.0f * ui_s, frame_h);
             const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
             const float footer_h  = line_h + spacing_y   // summary / reason
-                                   + 32.0f;              // layout + buttons
+                                   + button_h;           // layout + buttons
             const float below_h = spacing_y + preview_h + spacing_y + 1.0f + spacing_y + footer_h;
             const float list_h = std::max(ROW_H * 3.0f, ImGui::GetContentRegionAvail().y - below_h);
 
@@ -280,9 +284,9 @@ void ImGuiIntegration::draw_csv_dialog()
                             ImGui::SetTooltip("Text column: most of its cells are not numbers");
 
                         // Checkbox, name, and a tag for datetime / text columns.
-                        const float  box = 14.0f;
+                        const float  box = 14.0f * ui_s;
                         const float  mid = pos.y + (ROW_H - spacing_y) * 0.5f;
-                        const ImVec2 b0(pos.x + 6.0f, mid - box * 0.5f);
+                        const ImVec2 b0(pos.x + 6.0f * ui_s, mid - box * 0.5f);
                         const ImVec2 b1(b0.x + box, b0.y + box);
                         if (selected)
                         {
@@ -302,7 +306,7 @@ void ImGuiIntegration::draw_csv_dialog()
                         }
                         const ImU32 name_col =
                             ui::to_imu32(plottable ? colors.text_primary : colors.text_tertiary);
-                        dl->AddText(ImVec2(b1.x + 8.0f, mid - line_h * 0.5f),
+                        dl->AddText(ImVec2(b1.x + 8.0f * ui_s, mid - line_h * 0.5f),
                                     name_col,
                                     name.c_str());
                         const char* tag = !plottable             ? "text"
@@ -413,10 +417,13 @@ void ImGuiIntegration::draw_csv_dialog()
                 ImGui::PopClipRect();
             }
 
-            const float plot_w   = 130.0f;
-            const float cancel_w = 90.0f;
-            const float button_h = 32.0f;
-            const float row_y    = ImGui::GetCursorPosY();
+            const float plot_w = std::max(130.0f * ui_s,
+                                          ImGui::CalcTextSize("Plot 9999 series").x
+                                              + style.FramePadding.x * 2.0f);
+            const float cancel_w = std::max(90.0f * ui_s,
+                                            ImGui::CalcTextSize("Cancel").x
+                                                + style.FramePadding.x * 2.0f);
+            const float row_y = ImGui::GetCursorPosY();
             const float buttons  = plot_w + cancel_w + style.ItemSpacing.x * 2.0f;
             ImGui::SetCursorPosY(row_y + (button_h - frame_h) * 0.5f);
             ImGui::AlignTextToFramePadding();

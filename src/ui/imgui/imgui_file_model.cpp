@@ -212,8 +212,29 @@ void ImGuiIntegration::draw_toasts()
             anchor_bottom = std::min(bottom, cr.y + cr.h - margin);
         }
     }
-    const float win_x = std::max(margin, anchor_right - width);
-    const float win_y = std::max(margin, anchor_bottom - total_h);
+    float win_x = std::max(margin, anchor_right - width);
+    float win_y = std::max(margin, anchor_bottom - total_h);
+    // The CSV column picker is not modal: keep the stack (e.g. "Restore
+    // unsaved changes?" at launch) off its Plot / Cancel buttons.
+    if (csv_dialog_open_)
+    {
+        const ImGuiWindow* dlg = ImGui::FindWindowByName("###csv_dialog");
+        if (dlg && dlg->WasActive)
+        {
+            const auto o = ui::toast_stack_clear_of(win_x,
+                                                    win_y,
+                                                    width,
+                                                    total_h,
+                                                    dlg->Pos.x,
+                                                    dlg->Pos.y,
+                                                    dlg->Pos.x + dlg->Size.x,
+                                                    dlg->Pos.y + dlg->Size.y,
+                                                    io.DisplaySize.x,
+                                                    margin);
+            win_x = o.x;
+            win_y  = o.y;
+        }
+    }
 
     ImGui::SetNextWindowPos(ImVec2(win_x, win_y));
     ImGui::SetNextWindowSize(ImVec2(width, total_h));

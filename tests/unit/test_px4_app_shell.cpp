@@ -1771,6 +1771,29 @@ TEST(Px4AppShellTest, FailedOpenQueuesOneErrorToastAndLeavesNoStatusError)
     EXPECT_EQ(shell.toasts().toasts().front().kind, spectra::ui::ToastKind::Error);
 }
 
+// The reason was cut off in a one-line toast title, only the name the user typed
+// was shown, and the ULog panel said nothing (QA S7-23).
+TEST(Px4AppShellTest, FailedOpenNamesTheAbsolutePathInTheToastDetailAndThePanel)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());   // creates the ULog panel
+    EXPECT_FALSE(shell.open_ulog_blocking("relative/missing_s723.ulg"));
+    ASSERT_FALSE(shell.toasts().empty());
+    const auto&       toast = shell.toasts().toasts().back();
+    const std::string abs =
+        (std::filesystem::current_path() / "relative" / "missing_s723.ulg").string();
+    EXPECT_EQ(toast.title, "Could not open missing_s723.ulg");
+    EXPECT_EQ(toast.detail, "No such file: " + abs);
+    ASSERT_NE(shell.file_panel(), nullptr);
+    EXPECT_NE(shell.file_panel()->load_error().find(abs), std::string::npos);
+
+    // A log that opens clears the panel's message.
+    const std::string path = write_units_ulog("s723_ok");
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    EXPECT_TRUE(shell.file_panel()->load_error().empty());
+    std::remove(path.c_str());
+}
+
 TEST(Px4AppShellTest, SuccessfulOpenQueuesOpenedToast)
 {
     const std::string path = write_units_ulog("toast_ok");

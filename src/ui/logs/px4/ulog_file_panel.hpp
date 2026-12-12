@@ -68,6 +68,9 @@ class ULogFilePanel
     // File name of the primary log, shown as the first root while a
     // comparison log is open.
     void set_primary_name(std::string name) { primary_name_ = std::move(name); }
+    // Why the last open failed, shown while no log is loaded; empty clears it.
+    void               set_load_error(std::string text) { load_error_ = std::move(text); }
+    const std::string& load_error() const { return load_error_; }
 
     // Called with the log time (seconds) of a clicked Log-tab row that has a
     // timestamp; the shell centres its plots on it.
@@ -180,6 +183,7 @@ class ULogFilePanel
     const Px4TopicLister* comparison_mgr_{nullptr};
     std::string           comparison_name_;
     std::string           primary_name_;
+    std::string           load_error_;
 
     // Topic tree filter.
     char topic_filter_buf_[128]{};

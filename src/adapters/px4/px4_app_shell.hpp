@@ -459,6 +459,7 @@ class Px4AppShell
     Px4Bridge&  bridge() { return bridge_; }
     // Null before init().
     LiveConnectionPanel* live_panel() { return live_panel_.get(); }
+    ULogFilePanel*       file_panel() { return file_panel_.get(); }
     // Plot manager of the target figure (see set_figure_source()).
     Px4PlotManager&     plot_manager() { return active_plots().mgr; }
     const Px4AppConfig& config() const { return cfg_; }

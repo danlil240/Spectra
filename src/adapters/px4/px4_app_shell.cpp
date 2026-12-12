@@ -94,6 +94,21 @@ std::string display_name(const std::string& path)
     return name.empty() ? path : name;
 }
 
+// Why `path` could not be opened, for a person: a missing file is named by the
+// absolute path that was tried (a relative path resolves against the working
+// directory, which the user may not know); otherwise the reader's reason.
+std::string open_failure_reason(const std::string& path, const std::string& error)
+{
+    std::error_code             ec;
+    const std::filesystem::path abs = std::filesystem::absolute(path, ec);
+    if (!ec && !std::filesystem::exists(abs, ec) && !ec)
+        return "No such file: " + abs.string();
+    constexpr std::string_view prefix = "ULogReader: ";
+    if (error.starts_with(prefix))
+        return error.substr(prefix.size());
+    return error;
+}
+
 void scale_values(std::vector<float>& v, float scale)
 {
     if (scale == 1.0f)
@@ -843,7 +858,10 @@ void Px4AppShell::finish_load(LoadJob& job)
         last_load_ok_    = false;
         last_load_error_ = job.error;
         set_panel_visible("px4.ulog_file", true);
-        toasts_->error("Could not open " + display_name(path) + ": " + job.error);
+        const std::string reason = open_failure_reason(path, job.error);
+        toasts_->error("Could not open " + display_name(path), reason);
+        if (file_panel_)
+            file_panel_->set_load_error("Could not open " + display_name(path) + ". " + reason);
         last_open_error_.clear();
         return;
     }
@@ -874,7 +892,10 @@ void Px4AppShell::finish_load(LoadJob& job)
         }
     }
     if (file_panel_)
+    {
         file_panel_->set_primary_name(display_name(path));
+        file_panel_->set_load_error({});
+    }
     set_panel_visible("px4.ulog_file", true);
     last_open_error_.clear();
     toasts_->success("Opened " + display_name(path) + ": " + std::to_string(reader_.topic_count())
@@ -936,7 +957,8 @@ void Px4AppShell::finish_comparison_load(LoadJob& job)
         // The comparison log that was open (if any) stays.
         last_load_ok_    = false;
         last_load_error_ = job.error;
-        toasts_->error("Could not open comparison log " + display_name(path) + ": " + job.error);
+        toasts_->error("Could not open comparison log " + display_name(path),
+                       open_failure_reason(path, job.error));
         if (pending_layout_)
             apply_pending_layout();   // its comparison series are skipped
         return;

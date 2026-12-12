@@ -178,6 +178,13 @@ void ULogFilePanel::draw_tabs()
     }
     else
     {
+        if (!load_error_.empty())
+        {
+            const ImVec4 error = spectra::ui::to_imvec4(spectra::ui::theme().error);
+            ImGui::PushStyleColor(ImGuiCol_Text, error);
+            ImGui::TextWrapped("%s", load_error_.c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::TextWrapped(
             "No ULog file loaded. Click 'Open...' or drop a .ulg file onto the window.");
     }

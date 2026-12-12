@@ -1385,6 +1385,18 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
             cancel_view_animations(v.axes);
     }
     apply_view_state(*fig, state);
+    // Axes linked since the state was recorded (a subplot added meanwhile)
+    // take the restored range too, so linked axes stay in step.
+    if (!axis_link_mgr_)
+        return;
+    const auto& all = fig->axes();
+    for (const auto& v : state)
+    {
+        const bool live =
+            std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; });
+        if (live && axis_link_mgr_->is_linked(v.axes))
+            axis_link_mgr_->propagate_limits(v.axes, v.axes->x_limits(), v.axes->y_limits());
+    }
 }
 
 void InputHandler::record_view_change(Figure*                             fig,

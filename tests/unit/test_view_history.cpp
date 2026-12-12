@@ -649,6 +649,40 @@ TEST_F(ViewInputFixture, LinkedAxesGoBackTogether)
     EXPECT_DOUBLE_EQ(bot.x_limits().max, 10.0);
 }
 
+// A subplot linked after a zoom (Add Formula in spectra-px4) was left behind
+// when the zoom was undone, so linked time axes no longer lined up (QA S7-18).
+TEST_F(ViewInputFixture, AnAxesLinkedAfterAZoomFollowsItsUndo)
+{
+    fig_       = std::make_unique<Figure>(FigureConfig{800, 600});
+    auto& top  = fig_->subplot(3, 1, 1);
+    auto& mid  = fig_->subplot(3, 1, 2);
+    auto& late = fig_->subplot(3, 1, 3);
+    for (Axes* ax : {&top, &mid, &late})
+    {
+        ax->xlim(0.0, 10.0);
+        ax->ylim(0.0, 10.0);
+    }
+    fig_->compute_layout();
+    handler_.set_figure(fig_.get());
+    links_.link(&top, &mid, LinkAxis::X);
+
+    const Rect& v = top.viewport();
+    handler_.on_scroll(0.0, 2.0, v.x + v.w * 0.5, v.y + v.h * 0.5, kShift);
+    ASSERT_LT(top.x_limits().max, 10.0);
+
+    // The new subplot joins the link with a range of its own.
+    late.xlim(-5.0, 20.0);
+    links_.link(&top, &late, LinkAxis::X);
+
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(top.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(top.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(mid.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(late.x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(late.x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(late.y_limits().max, 10.0);   // only X is linked
+}
+
 TEST_F(ViewInputFixture, InspectorEditsCoalescePerEditAndMoveLinkedAxes)
 {
     fig_      = std::make_unique<Figure>(FigureConfig{800, 600});

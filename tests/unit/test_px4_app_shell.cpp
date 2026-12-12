@@ -2813,6 +2813,74 @@ TEST(Px4AppShellTest, AnOldPayloadWithoutALogIdMeansThePrimaryLog)
     std::remove(b.c_str());
 }
 
+// QA S7-05: presets and Auto Plot drew the primary log only; each field of the
+// comparison log had to be dragged in by hand.
+TEST(Px4AppShellTest, PresetsAndAutoPlotOverlayTheComparisonLog)
+{
+    const std::string a = write_flight_ulog("cmp_preset_a", 1, true);
+    const std::string b = write_flight_ulog("cmp_preset_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 800, .height = 1200});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+
+    auto voltage_axes = [&]() -> const spectra::Axes*
+    {
+        for (const auto& ax : fig.axes())
+            if (ax && find_series(*ax, "voltage (V)"))
+                return ax.get();
+        return nullptr;
+    };
+    auto check = [&](const char* how)
+    {
+        SCOPED_TRACE(how);
+        const spectra::Axes* ax = voltage_axes();
+        ASSERT_NE(ax, nullptr);
+        spectra::Series* sb = find_series(*ax, "B: voltage (V)");
+        ASSERT_NE(sb, nullptr);
+        EXPECT_EQ(sb->line_style(), spectra::LineStyle::Dashed);
+        EXPECT_NEAR(series_first_x(sb), 11.0, 1e-9);
+    };
+
+    ASSERT_TRUE(shell.apply_builtin_preset("Flight Overview"));
+    shell.poll();
+    check("built-in preset");
+
+    shell.close_all_plots();
+    shell.auto_plot_ulog();
+    shell.poll();
+    check("Auto Plot");
+
+    // Without a comparison log the same preset draws the primary log only.
+    shell.close_comparison_ulog();
+    ASSERT_TRUE(shell.apply_builtin_preset("Flight Overview"));
+    shell.poll();
+    ASSERT_NE(voltage_axes(), nullptr);
+    EXPECT_EQ(find_series(*voltage_axes(), "B: voltage (V)"), nullptr);
+
+    // spectra-px4 a.ulg --compare b.ulg: the first Auto Plot waits for log B.
+    Px4AppConfig cfg;
+    cfg.ulog_file    = a;
+    cfg.compare_file = b;
+    Px4AppShell started(cfg);
+    ASSERT_TRUE(started.init());
+    for (int i = 0; i < 500 && started.loading(); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        started.poll();
+    }
+    ASSERT_TRUE(started.comparison_open());
+    bool overlaid = false;
+    for (const auto& g : started.capture_session().groups)
+        for (const auto& f : g.fields)
+            overlaid = overlaid || (f.log_id == 1 && f.topic == "battery_status");
+    EXPECT_TRUE(overlaid);
+    std::remove(a.c_str());
+    std::remove(b.c_str());
+}
+
 TEST(Px4AppShellTest, AligningAtArmingPutsBothLogsArmingAtZero)
 {
     const std::string a = write_flight_ulog("cmp_align_a", 1, true);    // arms at 3 s

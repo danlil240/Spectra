@@ -642,6 +642,10 @@ class Px4AppShell
     bool        resolve_builtin(FigurePlots&               fp,
                                 const std::string&         name,
                                 std::vector<SubplotGroup>& groups) const;
+    // With a comparison log open, adds the comparison log's copy of every logged
+    // field of `groups` over time (next to the primary's, drawn dashed) unless the
+    // layout already names comparison fields.
+    void add_comparison_fields(std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
@@ -670,6 +674,9 @@ class Px4AppShell
     // From a restored session: opened once the primary log is in.
     std::string pending_comparison_path_;
     TimeOrigin  pending_comparison_origin_{TimeOrigin::Boot};
+    // The first Auto Plot waits for a comparison log opened with the primary
+    // (--compare), so it overlays it.
+    bool auto_plot_after_comparison_{false};
     // A restored comparison file that was not there; reported once when its
     // series are skipped.
     std::string missing_comparison_path_;

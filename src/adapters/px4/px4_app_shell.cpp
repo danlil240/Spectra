@@ -39,6 +39,7 @@
 #include <cstring>
 #include <map>
 #include <filesystem>
+#include <iterator>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -932,6 +933,11 @@ void Px4AppShell::finish_load(LoadJob& job)
     }
     if (comparison_started && pending_layout_)
         return;   // finish_comparison_load() applies it
+    if (comparison_started && active_plots().groups.empty())
+    {
+        auto_plot_after_comparison_ = true;   // so the Auto Plot overlays it
+        return;
+    }
     apply_pending_layout();
 }
 
@@ -968,7 +974,7 @@ void Px4AppShell::finish_comparison_load(LoadJob& job)
         last_load_error_ = job.error;
         toasts_->error("Could not open comparison log " + display_name(path),
                        open_failure_reason(path, job.error));
-        if (pending_layout_)
+        if (pending_layout_ || std::exchange(auto_plot_after_comparison_, false))
             apply_pending_layout();   // its comparison series are skipped
         return;
     }
@@ -1010,7 +1016,7 @@ void Px4AppShell::finish_comparison_load(LoadJob& job)
         }
     toasts_->success("Opened comparison log " + display_name(path) + ": "
                      + std::to_string(comparison_reader_.topic_count()) + " topics");
-    if (pending_layout_)
+    if (pending_layout_ || std::exchange(auto_plot_after_comparison_, false))
         apply_pending_layout();
 }
 
@@ -1155,7 +1161,42 @@ bool Px4AppShell::resolve_builtin(FigurePlots&               fp,
                           {},
                           [&mgr = fp.mgr](const std::string& topic)
                           { return mgr.best_instance(topic); });
+    add_comparison_fields(groups);
     return true;
+}
+
+void Px4AppShell::add_comparison_fields(std::vector<SubplotGroup>& groups) const
+{
+    if (!comparison_open())
+        return;
+    for (const auto& g : groups)
+        for (const auto& f : g.fields)
+            if (!f.live && f.log_id == 1)
+                return;   // the layout says where the comparison log goes
+    const auto has_b = log_field_lookup(comparison_mgr_);
+    for (auto& g : groups)
+    {
+        if (g.kind != SubplotKind::Time)
+            continue;
+        std::vector<AutoPlotField> copies;
+        for (const auto& f : g.fields)
+        {
+            if (f.live || f.log_id != 0)
+                continue;
+            AutoPlotField b = f;
+            b.log_id        = 1;
+            b.multi_id      = comparison_mgr_.best_instance(f.topic);
+            if (!has_b(b.topic, b.multi_id, b.key().path()))
+                continue;
+            b.label = cfg_.comparison_label_prefix + f.label;
+            b.times.clear();
+            b.values.clear();
+            copies.push_back(std::move(b));
+        }
+        g.fields.insert(g.fields.end(),
+                        std::make_move_iterator(copies.begin()),
+                        std::make_move_iterator(copies.end()));
+    }
 }
 
 void Px4AppShell::auto_plot_ulog()
@@ -1191,12 +1232,7 @@ void Px4AppShell::auto_plot_ulog()
             // Extract the field; skip it when the log does not have it.
             std::vector<double> times;
             std::vector<float>  values;
-            if (!fp.mgr.extract_ulog_field(apf.topic,
-                                           apf.field,
-                                           apf.array_idx,
-                                           apf.multi_id,
-                                           times,
-                                           values))
+            if (!extract_group_field(fp, apf, times, values))
                 continue;
             scale_values(values, apf.scale);
             apf.times  = std::move(times);
@@ -1840,6 +1876,7 @@ bool Px4AppShell::apply_preset(const std::string& name)
                              "None of its signals are in the open log; the plots are unchanged.");
             return false;
         }
+        add_comparison_fields(s.groups);
     }
     pending_layout_.reset();   // a preset the user picked beats a layout still waiting
     set_link_x(s.link_x);

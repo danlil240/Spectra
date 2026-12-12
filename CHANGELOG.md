@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- The Python package ships one wheel per platform that works with every supported Python version (`py3-none`), instead of one wheel per Python version. The wheel has no Python extension module, so its contents are unchanged; releases build it once per platform and test it on Python 3.9 to 3.13.
+
 ## [0.5.1] - 2026-12-12
 
 ROS 2 topics, live MAVLink, PX4 logs and the spectrum and spectrogram views now work in the main

@@ -677,11 +677,14 @@ static void type_into_drag_field(DrawField&& draw_field, const char* text)
     frame();
     io.AddMousePosEvent(field.x, field.y);
     frame();
-    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    // On macOS ImGui swaps the two: Cmd is its Ctrl, and physical Ctrl+click
+    // is a right-click.  Send what a user of each platform presses.
+    const ImGuiKey ctrl = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    io.AddKeyEvent(ctrl, true);
     io.AddMouseButtonEvent(0, true);
     frame();
     io.AddMouseButtonEvent(0, false);
-    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    io.AddKeyEvent(ctrl, false);
     frame();
     // The text box opens with its text selected: typing replaces it.
     io.AddInputCharactersUTF8(text);

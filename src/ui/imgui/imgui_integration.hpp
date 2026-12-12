@@ -266,6 +266,8 @@ class ImGuiIntegration
     // transformed copy (false, default).  Persisted in the settings store.
     bool transform_overwrite() const { return transform_overwrite_; }
     void set_transform_overwrite(bool overwrite);
+    // Keeps the Plugins panel's custom scan folders in the settings.
+    void save_plugin_scan_dirs();
     // Applies a TransformRegistry transform to the current targets (selected
     // series, else all visible series of the current plot) as one undoable step.
     void                 apply_menu_transform(const std::string& name);

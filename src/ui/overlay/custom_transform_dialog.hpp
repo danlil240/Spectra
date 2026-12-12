@@ -15,8 +15,25 @@ namespace spectra
 class UndoManager;
 }
 
+namespace spectra::ui::settings
+{
+class SettingsStore;
+}
+
 namespace spectra::ui
 {
+
+// True when `formula` reads other series (s0_y, a series name): such a
+// preset needs the series of a figure.
+bool formula_reads_series(const std::string& formula);
+
+// Lists a formula in the Transforms menu as `name` (TransformRegistry).  A
+// formula that reads other series gets a copy of `series_from`'s series.
+// False when the formula does not compile or the name is empty.
+bool register_formula_preset(const std::string& name,
+                             const std::string& formula,
+                             bool               to_x,
+                             const Figure*      series_from = nullptr);
 
 // ─── Custom Transform Dialog ────────────────────────────────────────────────
 //
@@ -58,6 +75,14 @@ class CustomTransformDialog
         set_overwrite_ = std::move(set);
     }
     void set_series_transform_hooks(SeriesTransformHooks hooks) { hooks_ = std::move(hooks); }
+    // Where Save Preset keeps presets across restarts (may be null: session only).
+    void set_settings_store(settings::SettingsStore* store) { settings_ = store; }
+
+    // Save Preset / Delete as the buttons do (tests / automation).
+    void set_name(const std::string& name);
+    void save_preset();
+    void delete_preset(const std::string& name);
+    const std::string& preset_status() const { return preset_status_; }
 
     // Point the APPLY TO selectors at the menu's targets: a single selected
     // series, else the axes of the targets (all visible series).  Call after open().
@@ -121,6 +146,7 @@ class CustomTransformDialog
     std::function<void(bool)> set_overwrite_;
     bool                      local_overwrite_ = false;   // when no binding is set
     SeriesTransformHooks      hooks_;
+    settings::SettingsStore*  settings_ = nullptr;
 
     // Fonts
     ImFont* font_body_    = nullptr;

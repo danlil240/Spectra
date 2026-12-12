@@ -239,7 +239,26 @@ std::string serialize(const SettingsData& d)
     os << "  \"disabled_native_plugins\": [";
     for (size_t i = 0; i < d.disabled_native_plugins.size(); ++i)
         os << (i ? ", " : "") << '"' << escape_json(d.disabled_native_plugins[i]) << '"';
-    os << "]\n";
+    os << "],\n";
+    os << "  \"plugin_scan_dirs\": [";
+    for (size_t i = 0; i < d.plugin_scan_dirs.size(); ++i)
+        os << (i ? ", " : "") << '"' << escape_json(d.plugin_scan_dirs[i]) << '"';
+    os << "],\n";
+    // Formula presets as three arrays of the same length (name, formula, x/y).
+    auto preset_array = [&](const char* key, auto field)
+    {
+        os << "  \"" << key << "\": [";
+        for (size_t i = 0; i < d.formula_presets.size(); ++i)
+            os << (i ? ", " : "") << '"' << escape_json(field(d.formula_presets[i])) << '"';
+        os << "]";
+    };
+    preset_array("formula_preset_names", [](const FormulaPreset& p) { return p.name; });
+    os << ",\n";
+    preset_array("formula_preset_formulas", [](const FormulaPreset& p) { return p.formula; });
+    os << ",\n";
+    preset_array("formula_preset_targets",
+                 [](const FormulaPreset& p) { return std::string(p.to_x ? "x" : "y"); });
+    os << "\n";
     os << "}\n";
     return os.str();
 }
@@ -393,6 +412,32 @@ bool SettingsStore::load(const std::string& path)
                          name)
                    == data_.disabled_native_plugins.end())
             data_.disabled_native_plugins.push_back(name);
+    }
+
+    data_.plugin_scan_dirs.clear();
+    for (const std::string& dir : read_json_string_array(json, "plugin_scan_dirs"))
+    {
+        if (!dir.empty()
+            && std::find(data_.plugin_scan_dirs.begin(), data_.plugin_scan_dirs.end(), dir)
+                   == data_.plugin_scan_dirs.end())
+            data_.plugin_scan_dirs.push_back(dir);
+    }
+
+    data_.formula_presets.clear();
+    {
+        const auto names    = read_json_string_array(json, "formula_preset_names");
+        const auto formulas = read_json_string_array(json, "formula_preset_formulas");
+        const auto targets  = read_json_string_array(json, "formula_preset_targets");
+        for (size_t i = 0; i < names.size() && i < formulas.size(); ++i)
+        {
+            if (names[i].empty() || formulas[i].empty())
+                continue;
+            FormulaPreset p;
+            p.name    = names[i];
+            p.formula = formulas[i];
+            p.to_x    = i < targets.size() && targets[i] == "x";
+            data_.formula_presets.push_back(std::move(p));
+        }
     }
 
     loaded_path_ = path;

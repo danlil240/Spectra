@@ -1228,8 +1228,21 @@ void ImGuiIntegration::draw_command_bar()
 void ImGuiIntegration::set_settings_store(ui::settings::SettingsStore* store)
 {
     settings_store_ = store;
-    if (settings_store_)
-        transform_overwrite_ = settings_store_->data().transform_overwrite;
+    if (!settings_store_)
+        return;
+    transform_overwrite_ = settings_store_->data().transform_overwrite;
+    plugin_scan_dirs_    = settings_store_->data().plugin_scan_dirs;
+    // Saved Custom Formula presets are back in the Transforms menu (S5-33).
+    for (const auto& p : settings_store_->data().formula_presets)
+        ui::register_formula_preset(p.name, p.formula, p.to_x);
+}
+
+void ImGuiIntegration::save_plugin_scan_dirs()
+{
+    if (!settings_store_ || settings_store_->data().plugin_scan_dirs == plugin_scan_dirs_)
+        return;
+    settings_store_->data_mut().plugin_scan_dirs = plugin_scan_dirs_;
+    settings_store_->notify_change();
 }
 
 void ImGuiIntegration::set_transform_overwrite(bool overwrite)
@@ -1301,6 +1314,7 @@ void ImGuiIntegration::open_transform_dialog()
     custom_transform_dialog_.set_overwrite_binding([this]() { return transform_overwrite_; },
                                                    [this](bool v) { set_transform_overwrite(v); });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
+    custom_transform_dialog_.set_settings_store(settings_store_);
     custom_transform_dialog_.open(current_figure_);
     custom_transform_dialog_.preselect(
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot()));
@@ -1426,6 +1440,7 @@ void ImGuiIntegration::draw_plugins_panel()
                 == plugin_scan_dirs_.end())
             {
                 plugin_scan_dirs_.push_back(dir);
+                save_plugin_scan_dirs();
             }
             plugin_scan_dir_buf_[0] = '\0';
         }
@@ -1439,6 +1454,7 @@ void ImGuiIntegration::draw_plugins_panel()
         if (ImGui::SmallButton("Remove"))
         {
             plugin_scan_dirs_.erase(plugin_scan_dirs_.begin() + static_cast<long>(i));
+            save_plugin_scan_dirs();
             ImGui::PopID();
             break;
         }

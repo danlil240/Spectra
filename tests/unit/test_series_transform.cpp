@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "math/data_transform.hpp"
 #include "ui/commands/series_transform.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
@@ -587,4 +588,86 @@ TEST(SeriesTransformDialog, SeriesAreNamedByLabel)
     EXPECT_EQ(to_vec(out->y_data()), (std::vector<float>{50, 68, 86}));
 }
 
+// S5-33: Save Preset keeps the preset in the settings (so it is back after a
+// restart), Delete removes it, and a saved preset is registered again from the
+// settings.
+TEST(SeriesTransformDialog, PresetsAreSavedAndDeleted)
+{
+    using ui::settings::SettingsStore;
+    const std::string name = "ToFahrenheit_test_s5_33";
+    TwoPlots          p;
+    SettingsStore     store;
+    int               saves = 0;
+    store.set_on_change([&]() { ++saves; });
+
+    ui::CustomTransformDialog dlg;
+    dlg.set_settings_store(&store);
+    dlg.open(&p.fig);
+    dlg.set_name(name);
+    dlg.set_formula("y * 1.8 + 32");
+    ASSERT_TRUE(dlg.formula_valid());
+    dlg.save_preset();
+    ASSERT_EQ(store.data().formula_presets.size(), 1u);
+    EXPECT_EQ(store.data().formula_presets[0].name, name);
+    EXPECT_EQ(store.data().formula_presets[0].formula, "y * 1.8 + 32");
+    EXPECT_EQ(saves, 1);
+    EXPECT_NE(dlg.preset_status().find("Transforms menu"), std::string::npos);
+
+    // Saving under the same name replaces it (edit).
+    dlg.set_formula("(y - 32) / 1.8");
+    dlg.save_preset();
+    ASSERT_EQ(store.data().formula_presets.size(), 1u);
+    EXPECT_EQ(store.data().formula_presets[0].formula, "(y - 32) / 1.8");
+
+    // A preset that reads other series is for this session only.
+    dlg.set_name(name + "_cross");
+    dlg.set_formula("y - s0_y");
+    dlg.save_preset();
+    EXPECT_EQ(store.data().formula_presets.size(), 1u);
+    TransformRegistry::instance().unregister_transform(name + "_cross");
+
+    // Round trip through the settings file, then register it as at start-up.
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_formula_presets_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    ASSERT_TRUE(store.save(path.string()));
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    ASSERT_EQ(loaded.data().formula_presets, store.data().formula_presets);
+
+    dlg.delete_preset(name);
+    EXPECT_TRUE(store.data().formula_presets.empty());
+    DataTransform xform;
+    EXPECT_FALSE(TransformRegistry::instance().get_transform(name, xform));
+
+    const auto& preset = loaded.data().formula_presets[0];
+    ASSERT_TRUE(ui::register_formula_preset(preset.name, preset.formula, preset.to_x));
+    ASSERT_TRUE(TransformRegistry::instance().get_transform(name, xform));
+    std::vector<float> xs{0.0f}, ys{212.0f}, rx, ry;
+    xform.apply_y(xs, ys, rx, ry);
+    ASSERT_EQ(ry.size(), 1u);
+    EXPECT_NEAR(ry[0], 100.0f, 1e-4f);
+    TransformRegistry::instance().unregister_transform(name);
+}
+
+TEST(SeriesTransformSetting, PluginScanDirsRoundTrip)
+{
+    using ui::settings::SettingsStore;
+    const auto path =
+        std::filesystem::temp_directory_path()
+        / ("spectra_plugin_dirs_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    {
+        SettingsStore store;
+        store.data_mut().plugin_scan_dirs = {"/opt/my plugins", "C:\\plugins"};
+        ASSERT_TRUE(store.save(path.string()));
+    }
+    SettingsStore loaded;
+    ASSERT_TRUE(loaded.load(path.string()));
+    std::filesystem::remove(path);
+    EXPECT_EQ(loaded.data().plugin_scan_dirs,
+              (std::vector<std::string>{"/opt/my plugins", "C:\\plugins"}));
+}
 #endif

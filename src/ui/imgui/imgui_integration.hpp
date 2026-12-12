@@ -970,16 +970,16 @@ class ImGuiIntegration
     // Lightweight parameter dialog for Scale / Offset / Clamp / FFT transforms
     bool        xform_param_open_ = false;
     std::string xform_param_name_;
-    float       xform_param_scale_       = 2.0f;
-    float       xform_param_offset_      = 0.0f;
-    float       xform_param_clamp_min_   = 0.0f;
-    float       xform_param_clamp_max_   = 1.0f;
-    bool        xform_param_fft_db_      = true;
-    bool        xform_param_fft_hann_    = true;
-    bool        xform_param_fft_rm_dc_   = true;
-    float       xform_param_fft_fs_      = 0.0f;
-    bool        xform_param_fft_subplot_ = true;
+    float       xform_param_scale_     = 2.0f;
+    float       xform_param_offset_    = 0.0f;
+    float       xform_param_clamp_min_ = 0.0f;
+    float       xform_param_clamp_max_ = 1.0f;
+    bool        xform_param_fft_db_    = true;
+    bool        xform_param_fft_hann_  = true;
+    bool        xform_param_fft_rm_dc_ = true;
+    float       xform_param_fft_fs_    = 0.0f;
     void        draw_transform_params_dialog();
+    void        draw_spectrum_options_dialog();
 
     // Deferred series removal queue (flushed after on_frame callback)
     std::vector<PendingSeriesRemoval> pending_series_removals_;

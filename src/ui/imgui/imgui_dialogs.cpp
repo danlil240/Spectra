@@ -624,14 +624,17 @@ void ImGuiIntegration::draw_transform_params_dialog()
     }
     else if (xform_param_name_ == "FFT")
     {
-        ImGui::TextUnformatted("Compute one-sided FFT magnitude spectrum.");
+        // Frequencies never go on the time axes (S5-21): the result is always
+        // a new subplot with a Frequency axis.
+        ImGui::TextUnformatted("One-sided FFT magnitude of the whole series,\n"
+                               "in a new subplot with a Frequency (Hz) axis.");
+        ImGui::TextDisabled("For a Welch PSD in a new figure, use Show Spectrum.");
         ImGui::Checkbox("Magnitude in dB (20 log10)", &xform_param_fft_db_);
         ImGui::Checkbox("Hann window", &xform_param_fft_hann_);
         ImGui::Checkbox("Remove DC offset", &xform_param_fft_rm_dc_);
         ImGui::InputFloat("Sample rate Hz (0 = auto)", &xform_param_fft_fs_, 0.0f, 0.0f, "%.6g");
         if (xform_param_fft_fs_ < 0.0f)
             xform_param_fft_fs_ = 0.0f;
-        ImGui::Checkbox("Plot in new subplot (Frequency axis)", &xform_param_fft_subplot_);
     }
 
     ImGui::Separator();
@@ -680,7 +683,7 @@ void ImGuiIntegration::draw_transform_params_dialog()
             targets.targets.clear();   // never guess which series (S2-08)
         DataTransform xform(type, params);
 
-        if (type == TransformType::FFT && xform_param_fft_subplot_ && !targets.targets.empty())
+        if (type == TransformType::FFT && !targets.targets.empty())
         {
             // Place FFT spectra in a dedicated subplot with Frequency (Hz) axis
             const int rows   = static_cast<int>(current_figure_->axes().size()) + 1;

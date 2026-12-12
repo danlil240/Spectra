@@ -497,4 +497,69 @@ TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
     EXPECT_NEAR(narrow.dx, 0.0f, 1.0f) << "stacked slider takes the full width";
 }
 
+// Types `text` into a drag field (Ctrl+click turns it into a text box, the
+// same text box a double-click opens) and presses Enter.  `draw_field` draws
+// the field once per frame.
+template <typename DrawField>
+static void type_into_drag_field(DrawField&& draw_field, const char* text)
+{
+    ImGuiIO& io    = ImGui::GetIO();
+    ImVec2   field = ImVec2(0.0f, 0.0f);
+    auto     frame = [&]()
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 200));
+        ImGui::Begin("drag_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        draw_field();
+        const ImVec2 lo = ImGui::GetItemRectMin();
+        const ImVec2 hi = ImGui::GetItemRectMax();
+        field           = ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    io.AddMousePosEvent(field.x, field.y);
+    frame();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame();
+    // The text box opens with its text selected: typing replaces it.
+    io.AddInputCharactersUTF8(text);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame();
+    frame();
+}
+
+TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
+{
+    // Figure > Layout: H Gap is 0..200 px, Min Row H 0..1000 px (S4-02).
+    float gap = 12.0f;
+    auto h_gap = [&]() { widgets::drag_field("H Gap", gap, 0.5f, 0.0f, 200.0f, "%.0f px"); };
+    type_into_drag_field(h_gap, "-80");
+    EXPECT_FLOAT_EQ(gap, 0.0f);
+
+    float row_h = 100.0f;
+    type_into_drag_field(
+        [&]() { widgets::drag_field("Min Row H", row_h, 1.0f, 0.0f, 1000.0f, "%.0f px"); },
+        "5000");
+    EXPECT_FLOAT_EQ(row_h, 1000.0f);
+
+    // In range: taken as typed.
+    type_into_drag_field(h_gap, "37");
+    EXPECT_FLOAT_EQ(gap, 37.0f);
+
+    int width = 800;
+    type_into_drag_field([&]() { widgets::int_drag_field("Width", width, 4, 16, 16384, "%d px"); },
+                         "99999");
+    EXPECT_EQ(width, 16384);
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

@@ -1184,6 +1184,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     // writes another format lives under Export.
     auto& file = bar.menu("File");
     file.add(command("New Figure", "figure.new"));
+    // Only where the app can open windows (the GLFW app registers these).
+    auto window_command = [imgui](const char* command_id)
+    { return imgui->command_registry_ && imgui->command_registry_->find(command_id); };
+    if (window_command("app.new_window"))
+        file.add(figure_command("New Window", "app.new_window"));
     file.add(command("Open...", "file.open"));
     file.add(command("Open Log...", "file.open_log"));
     file.add(command("Open Layout...", "file.open_layout"));
@@ -1327,16 +1332,29 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         },
         Icon::Crosshair,
         "view.toggle_crosshair"));
-    view.add(make_toggle_action(
-        "3D Spike Lines",
-        [imgui]()
-        { return imgui->data_interaction_ && imgui->data_interaction_->spikes3d_active(); },
-        [imgui]()
+    {
+        MenuAction spikes = make_toggle_action(
+            "3D Spike Lines",
+            [imgui]()
+            { return imgui->data_interaction_ && imgui->data_interaction_->spikes3d_active(); },
+            [imgui]()
+            {
+                if (imgui->command_registry_)
+                    imgui->command_registry_->execute("view.toggle_spikes_3d");
+            },
+            Icon::Crosshair);
+        // Greyed out on a figure without 3D axes, where it shows nothing.
+        spikes.enabled = [imgui]()
         {
-            if (imgui->command_registry_)
-                imgui->command_registry_->execute("view.toggle_spikes_3d");
-        },
-        Icon::Crosshair));
+            if (!imgui->current_figure_)
+                return false;
+            for (const auto& ax : imgui->current_figure_->all_axes())
+                if (dynamic_cast<const Axes3D*>(ax.get()))
+                    return true;
+            return false;
+        };
+        view.add(std::move(spikes));
+    }
     view.add(make_toggle_action(
         "Compare at X",
         [imgui]()
@@ -1399,8 +1417,9 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     {
         // Colour vision deficiency preview: view only, never exported.
         MenuAction cvd;
-        cvd.label = "Color Vision Preview";
-        cvd.icon  = static_cast<uint16_t>(Icon::Eye);
+        cvd.label   = "Color Vision Preview";
+        cvd.icon    = static_cast<uint16_t>(Icon::Eye);
+        cvd.cascade = true;   // one row, not five
         for (ui::CVDType type : {ui::CVDType::None,
                                  ui::CVDType::Protanopia,
                                  ui::CVDType::Deuteranopia,
@@ -1447,6 +1466,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
         arrange.submenu.push_back(command("Stacked", "view.arrange_stacked"));
         arrange.submenu.push_back(command("Grid", "view.arrange_grid"));
         view.add(std::move(arrange));
+        if (window_command("figure.move_to_window"))
+            view.add(figure_command("Move Figure to Window", "figure.move_to_window"));
         view.add(split_only(command("Equalize Pane Sizes", "view.equalize_splits")));
         view.add(split_only(command("Reset All Splits", "view.reset_splits")));
     }

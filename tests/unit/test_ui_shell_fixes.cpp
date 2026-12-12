@@ -357,6 +357,35 @@ TEST_F(UiShellFixture, EditMenuHasSeriesClipboardItems)
     EXPECT_FALSE(find_item(bar, "Edit", "Paste Series")->enabled());
 }
 
+// QA S2-22: New Window and Move Figure to Window are in the menu bar, and the
+// colour vision choices are one cascading row.
+TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const bool has_windows = ui.cmd_registry.find("app.new_window") != nullptr;
+    const auto* new_window = find_item(bar, "File", "New Window");
+    EXPECT_EQ(new_window != nullptr, has_windows);
+    if (new_window)
+    {
+        EXPECT_EQ(new_window->command_id, "app.new_window");
+    }
+    const auto* move = find_item(bar, "View", "Move Figure to Window");
+    EXPECT_EQ(move != nullptr, ui.cmd_registry.find("figure.move_to_window") != nullptr);
+    if (move)
+    {
+        EXPECT_EQ(move->command_id, "figure.move_to_window");
+    }
+
+    const auto* cvd = find_item(bar, "View", "Color Vision Preview");
+    ASSERT_NE(cvd, nullptr);
+    EXPECT_TRUE(cvd->cascade);
+    EXPECT_EQ(cvd->submenu.size(), 5u);
+}
+
 // ─── file.load_workspace with no figure open ─────────────────────────────────
 
 namespace

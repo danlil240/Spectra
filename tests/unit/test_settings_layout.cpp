@@ -243,6 +243,22 @@ TEST_F(SettingsPanelImGui, LargeScreenAutoSizesWithoutScrolling)
     EXPECT_LE(body->ScrollMax.y, 0.5f) << "UI Defaults body should fit on a large screen";
 }
 
+TEST_F(SettingsPanelImGui, PaletteSectionSaysSeriesFollowThePalette)
+{
+    // A theme switch recolours auto-coloured series (S4-25): the Appearance
+    // tab says so next to the palette choice.
+    panel_.select_tab(0);
+    panel_.open();
+    pump(2560.0f, 1600.0f);
+    ImGui::NewFrame();
+    ImGui::LogToBuffer();
+    panel_.draw();
+    const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    EXPECT_NE(text.find("Series with automatic colours"), std::string::npos) << text;
+}
+
 TEST_F(SettingsPanelImGui, SearchListsMatchingSectionsAcrossTabs)
 {
     panel_.open();

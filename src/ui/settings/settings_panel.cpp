@@ -944,6 +944,16 @@ void SettingsPanel::draw_palette_section()
 
     draw_section_heading("Data Palette");
 
+    // Series follow the palette (and "Theme Default" follows the theme), so a
+    // theme switch recolours existing plots: say so where it is chosen.
+    ImGui::PushStyleColor(
+        ImGuiCol_Text,
+        ImVec4(colors.text_secondary.r, colors.text_secondary.g, colors.text_secondary.b, 1.0f));
+    ImGui::TextWrapped("Series with automatic colours take them from this palette, so they change "
+                       "with it and with the theme (Theme Default). A colour set on a series "
+                       "stays.");
+    ImGui::PopStyleColor();
+
     // One row per palette: swatches as the plot draws them on the current
     // canvas (displayed_data_palette), name, CVD badge.
     const float row_h   = ImGui::GetTextLineHeight() + 2.0f * ui::tokens::SPACE_2;

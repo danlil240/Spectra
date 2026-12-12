@@ -369,6 +369,30 @@ TEST(ExprEval, SeriesReferencesMatchByTime)
     EXPECT_DOUBLE_EQ(shifted.evaluate(1.0, 0.0, 1, 2), 30.0);
 }
 
+// s<k>_x is in the same frame as x: relative to the target's x offset.
+// Writing s0_x to X on a timestamp series (offset 1.7e9) returned absolute
+// times, and the transform kept the offset, so the series moved by 1.7e9.
+TEST(ExprEval, SeriesXIsRelativeToTheTargetOffset)
+{
+    ExpressionEngine engine;
+    ASSERT_TRUE(compile_plain(engine, "s0_x").ok);
+    const std::vector<float> sx = {0.0f, 1.0f, 2.0f};
+    const std::vector<float> sy = {5.0f, 6.0f, 7.0f};
+
+    // The target itself: s0_x == x.
+    ExpressionPoints self(engine, {{sx, sy, 1.7e9}});
+    self.set_target(sx, 1.7e9);
+    for (size_t i = 0; i < sx.size(); ++i)
+        EXPECT_DOUBLE_EQ(self.evaluate(sx[i], sy[i], i, 3), static_cast<double>(sx[i])) << i;
+
+    // Another series at 1.7e9 + 0.5 matched by time: its x in the target frame.
+    const std::vector<float> tx = {0.5f, 1.5f};
+    ExpressionPoints         other(engine, {{sx, sy, 1.7e9 + 0.5}});
+    other.set_target(tx, 1.7e9);
+    EXPECT_DOUBLE_EQ(other.evaluate(0.5, 0.0, 0, 2), 0.5);
+    EXPECT_DOUBLE_EQ(other.evaluate(1.5, 0.0, 1, 2), 1.5);
+}
+
 // The same x as the target, or an x that is not a time (decreasing): by index.
 TEST(ExprEval, SeriesReferencesByIndexWhenXIsSharedOrNotTime)
 {

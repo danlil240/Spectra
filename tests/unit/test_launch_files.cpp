@@ -90,6 +90,15 @@ TEST(LaunchArgs, HelpDocumentsMcpEnvironmentVariables)
     EXPECT_NE(help.find("SPECTRA_AUTO_SOCKET"), std::string::npos);
 }
 
+// QA S6-13: --help named "File > Save Layout", which is not a menu item.
+TEST(LaunchArgs, HelpNamesTheMenuItemsThatExist)
+{
+    const std::string help = launch_usage();
+    EXPECT_EQ(help.find("File > Save Layout"), std::string::npos);
+    EXPECT_NE(help.find("File > Export >\n                   Shareable Layout"), std::string::npos);
+    EXPECT_NE(help.find("File > Open Layout"), std::string::npos);
+}
+
 TEST(LaunchArgs, KnownDialogFlagIsAccepted)
 {
     EXPECT_TRUE(parse({"--no-native-dialogs"}).warnings.empty());

@@ -2202,6 +2202,16 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         {
             widgets::begin_group("appearance");
 
+            // The name first: renaming is the most common edit (QA S2-29).
+            std::string lbl = s.label();
+            if (widgets::text_field("Label", lbl))
+            {
+                if (figure_vm_)
+                    figure_vm_->get_or_create_series_vm(&s).set_label(lbl);
+                else
+                    s.label(lbl);
+            }
+
             spectra::Color col = s.color();
             if (widgets::color_field("Color", col))
             {
@@ -2371,16 +2381,6 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 draw_colormap_controls(*image);
             if (auto* contour = dynamic_cast<ContourSeries*>(&s))
                 draw_colormap_controls(*contour);
-
-            // Label editing
-            std::string lbl = s.label();
-            if (widgets::text_field("Label", lbl))
-            {
-                if (figure_vm_)
-                    figure_vm_->get_or_create_series_vm(&s).set_label(lbl);
-                else
-                    s.label(lbl);
-            }
 
             widgets::end_group();
             widgets::small_spacing();

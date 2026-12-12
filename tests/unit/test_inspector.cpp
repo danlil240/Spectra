@@ -459,6 +459,30 @@ TEST_F(InspectorImGui, 2DAxesPageHasNo3DControls)
     EXPECT_EQ(insp.context().axes, &a2);
 }
 
+// QA S2-29: the series' Label is the first row of its properties, above
+// Color, so renaming needs no scrolling.
+TEST_F(InspectorImGui, SeriesLabelIsTheFirstAppearanceRow)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string out = draw(insp, fig);
+
+    const size_t appearance = out.find("APPEARANCE");
+    const size_t label      = out.find("Label", appearance);
+    const size_t color      = out.find("Color", appearance);
+    ASSERT_NE(appearance, std::string::npos) << out;
+    ASSERT_NE(label, std::string::npos) << out;
+    ASSERT_NE(color, std::string::npos) << out;
+    EXPECT_LT(label, color) << out;
+}
+
 TEST_F(InspectorImGui, NarrowPanelStacksFieldRows)
 {
     // Lay out one slider row in a window of the given width; return the

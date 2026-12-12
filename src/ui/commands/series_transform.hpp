@@ -71,7 +71,7 @@ struct SeriesTransformSpec
                                   std::span<const float> y_in,
                                   std::vector<float>&    x_out,
                                   std::vector<float>&    y_out)>;
-    Fn          fn;
+    Fn fn;
     // When set, called instead of `fn` with the source's x offset as
     // `x_origin`: the absolute time of stored x == 0.  For transforms that
     // match other series by time (formula presets reading s<k>_y).

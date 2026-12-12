@@ -519,11 +519,11 @@ TEST(CsvPlot, AddingAColumnRefitsAnUnzoomedView)
 // twice in the legend, with nothing to tell which file each came from.
 TEST(CsvPlot, SameColumnFromTwoFilesIsNamedByFile)
 {
-    const auto a = parse("t,alt,speed\n0,1,5\n1,2,6\n");
-    const auto b = parse("t,alt\n0,3\n1,4\n");
-    const auto c = parse("t,alt\n0,7\n1,8\n");
-    Figure     fig;
-    Axes&      ax = fig.subplot(1, 1, 1);
+    const auto  a = parse("t,alt,speed\n0,1,5\n1,2,6\n");
+    const auto  b = parse("t,alt\n0,3\n1,4\n");
+    const auto  c = parse("t,alt\n0,7\n1,8\n");
+    Figure      fig;
+    Axes&       ax      = fig.subplot(1, 1, 1);
     LineSeries* a_alt   = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 1);
     LineSeries* a_speed = plot_csv_column(ax, *a, "logA_200hz.csv", 0, 2);
     ASSERT_NE(a_alt, nullptr);

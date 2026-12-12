@@ -786,10 +786,10 @@ void InputHandler::on_mouse_move(double x, double y)
             active_axes_      = hit2d;
             if (hit_base)
                 last_hover_axes_ = hit_base;
-            vp_x_             = vp.x;
-            vp_y_             = vp.y;
-            vp_w_             = vp.w;
-            vp_h_             = vp.h;
+            vp_x_ = vp.x;
+            vp_y_ = vp.y;
+            vp_w_ = vp.w;
+            vp_h_ = vp.h;
         }
     }
     else

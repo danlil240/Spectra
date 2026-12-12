@@ -118,8 +118,7 @@ TEST(SeriesTransformTargets, SeveralSeriesWithoutSelectionNeedASelection)
     auto                 t = resolve_transform_targets(sel, &p.fig, p.top);
     EXPECT_EQ(t.targets.size(), 2u);
     EXPECT_TRUE(t.needs_selection());
-    EXPECT_EQ(describe_transform_targets(t),
-              "Applies to: nothing selected - click a series first");
+    EXPECT_EQ(describe_transform_targets(t), "Applies to: nothing selected - click a series first");
 
     sel.add_series(&p.fig, p.top, p.top, 0, p.speed, 0);
     sel.add_series(&p.fig, p.top, p.top, 0, p.accel, 1);

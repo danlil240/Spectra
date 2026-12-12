@@ -415,8 +415,7 @@ bool TabDragController::is_outside_all_windows(float /*screen_x*/, float /*scree
     {
         // A window whose last tab was dragged out is only hidden until it is
         // destroyed: its old place is empty screen, not a drop target.
-        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel
-            || wctx->should_close)
+        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel || wctx->should_close)
             continue;
 
         double cx = NAN;
@@ -454,8 +453,7 @@ uint32_t TabDragController::find_window_at(float /*screen_x*/, float /*screen_y*
     {
         // A window whose last tab was dragged out is only hidden until it is
         // destroyed: its old place is empty screen, not a drop target.
-        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel
-            || wctx->should_close)
+        if (!wctx || !wctx->glfw_window || wctx->is_preview || wctx->is_panel || wctx->should_close)
             continue;
 
         double cx = NAN;

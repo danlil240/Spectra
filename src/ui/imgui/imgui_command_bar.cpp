@@ -1196,9 +1196,8 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
         select_all.keep_open = true;
         xform_items.push_back(std::move(select_all));
     }
-    xform_items.emplace_back(transform_overwrite_
-                                 ? "Replaces the series data (Ctrl+Z undoes)"
-                                 : "Adds a transformed copy (Ctrl+Z undoes)",
+    xform_items.emplace_back(transform_overwrite_ ? "Replaces the series data (Ctrl+Z undoes)"
+                                                  : "Adds a transformed copy (Ctrl+Z undoes)",
                              nullptr);
     xform_items.emplace_back("", nullptr);
 
@@ -1237,10 +1236,10 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
             if (!cmd)
                 continue;
             MenuItem item(cmd->label,
-                          one_selected ? std::function<void()>(
-                                             [this, cmd_id = std::string(id)]()
-                                             { command_registry_->execute(cmd_id); })
-                                       : nullptr);
+                          one_selected
+                              ? std::function<void()>([this, cmd_id = std::string(id)]()
+                                                      { command_registry_->execute(cmd_id); })
+                              : nullptr);
             if (!one_selected)
                 item.tooltip = []() -> std::string
                 { return "Select one line or scatter series first (click a line)"; };

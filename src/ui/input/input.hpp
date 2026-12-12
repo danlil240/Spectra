@@ -295,7 +295,7 @@ class InputHandler
     void record_view_change_3d(Axes3D*                             ax,
                                std::string                         label,
                                ViewState                           before,
-                               ViewState                           after = {},
+                               ViewState                           after        = {},
                                std::string                         coalesce_key = {},
                                std::chrono::steady_clock::duration coalesce_window =
                                    std::chrono::steady_clock::duration::zero());
@@ -542,7 +542,6 @@ class InputHandler
     Camera     drag3d_start_camera_{};
     ViewState  drag3d_start_view_;   // for the view history entry of the drag
     Axes3D*    drag3d_axes_ = nullptr;
-
 
     // Modifier key tracking (updated from on_key)
     int mods_ = 0;

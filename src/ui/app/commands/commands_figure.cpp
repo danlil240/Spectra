@@ -86,21 +86,19 @@ std::vector<CommandDescriptor> make_figure_commands(CommandContext& ctx)
                             });
                     }});
 
-    cmds.push_back({"figure.close",
-                    "Close Figure",
-                    "Ctrl+W",
-                    "Figure",
-                    static_cast<uint16_t>(ui::Icon::Close),
-                    [&fig_mgr, &document, close_window]()
-                    {
-                        // Ctrl+W / Q close the figure, never the app: the last
-                        // one leaves the start page (in a second window it
-                        // closes that window).  Unsaved changes ask first.
-                        request_close_figure(fig_mgr,
-                                             document,
-                                             fig_mgr.active_index(),
-                                             close_window);
-                    }});
+    cmds.push_back(
+        {"figure.close",
+         "Close Figure",
+         "Ctrl+W",
+         "Figure",
+         static_cast<uint16_t>(ui::Icon::Close),
+         [&fig_mgr, &document, close_window]()
+         {
+             // Ctrl+W / Q close the figure, never the app: the last
+             // one leaves the start page (in a second window it
+             // closes that window).  Unsaved changes ask first.
+             request_close_figure(fig_mgr, document, fig_mgr.active_index(), close_window);
+         }});
 
     // Brings back the figure closed last (tab menu; Ctrl+Shift+T is Topics).
     cmds.push_back({"figure.reopen_closed",

@@ -497,9 +497,9 @@ TEST(ExprEval, FunctionReferenceListsEveryFunction)
         return false;
     };
     static const char* const ALL[] = {
-        "sqrt",  "cbrt",  "abs",  "sign",  "sin",   "cos",   "tan",   "asin",  "acos",  "atan",
-        "atan2", "sinh",  "cosh", "tanh",  "log",   "ln",    "log2",  "log10", "exp",   "floor",
-        "ceil",  "round", "deg",  "rad",   "pow",   "mod",   "fmod",  "min",   "max",   "clamp",
+        "sqrt",  "cbrt",  "abs",   "sign", "sin",   "cos",   "tan",    "asin",  "acos", "atan",
+        "atan2", "sinh",  "cosh",  "tanh", "log",   "ln",    "log2",   "log10", "exp",  "floor",
+        "ceil",  "round", "deg",   "rad",  "pow",   "mod",   "fmod",   "min",   "max",  "clamp",
         "norm",  "roll",  "pitch", "yaw",  "deriv", "integ", "lowpass"};
     for (const char* fn : ALL)
         EXPECT_TRUE(listed(fn)) << fn << " is missing from the function reference";
@@ -526,9 +526,9 @@ TEST(ExprEval, SeriesFormulaNames)
 
 TEST(ExprEval, SeriesAreReadByName)
 {
-    const std::vector<float> x{0.0f, 1.0f, 2.0f};
-    const std::vector<float> temp{20.0f, 21.0f, 22.0f};
-    const std::vector<float> rate{1.0f, 2.0f, 3.0f};
+    const std::vector<float>          x{0.0f, 1.0f, 2.0f};
+    const std::vector<float>          temp{20.0f, 21.0f, 22.0f};
+    const std::vector<float>          rate{1.0f, 2.0f, 3.0f};
     std::vector<ExpressionSeriesData> series;
     series.push_back({x, temp, 0.0, "Temp [degC]"});
     series.push_back({x, rate, 0.0, "rate"});

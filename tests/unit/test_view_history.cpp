@@ -556,11 +556,11 @@ TEST_F(ViewInputFixture, NavigationRunIsOneUndoStepAndCtrlZNeverGoesForward)
     undo_.push(UndoAction{"Edit", [&edited]() { edited = false; }, [&edited]() { edited = true; }});
     edited = true;
 
-    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));          // zoom
-    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);  // zoom X
-    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kCtrl);   // zoom Y
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));           // zoom
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);   // zoom X
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kCtrl);    // zoom Y
     handler_.set_tool_mode(ToolMode::Pan);
-    drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.5));          // pan
+    drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.5));   // pan
     const auto last_x = axes().x_limits();
     ASSERT_NE(history(), nullptr);
     EXPECT_EQ(history()->size(), 4u);

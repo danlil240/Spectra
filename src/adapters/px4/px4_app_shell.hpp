@@ -639,13 +639,13 @@ class Px4AppShell
     std::function<bool(const std::string&, uint8_t, const std::string&)> log_field_lookup(
         const Px4PlotManager& mgr) const;
     // The groups of built-in preset `name`, settled against the open log.
-    bool        resolve_builtin(FigurePlots&               fp,
-                                const std::string&         name,
-                                std::vector<SubplotGroup>& groups) const;
+    bool resolve_builtin(FigurePlots&               fp,
+                         const std::string&         name,
+                         std::vector<SubplotGroup>& groups) const;
     // With a comparison log open, adds the comparison log's copy of every logged
     // field of `groups` over time (next to the primary's, drawn dashed) unless the
     // layout already names comparison fields.
-    void add_comparison_fields(std::vector<SubplotGroup>& groups) const;
+    void        add_comparison_fields(std::vector<SubplotGroup>& groups) const;
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();

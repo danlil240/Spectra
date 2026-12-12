@@ -274,14 +274,14 @@ class LegendInteraction
     size_t window_slot(uintptr_t figure_id, size_t axes_index, bool& fresh);
 
     // Hover emphasis and double-click solo
-    const Series*  hovered_this_frame_ = nullptr;   // set while drawing rows
-    const Series*  hovered_series_     = nullptr;   // last complete frame
-    const Series*  last_toggled_       = nullptr;   // first click of a possible double-click
-    const Series*  suppress_click_     = nullptr;   // second release of a double-click
-    AxesBase*      drawing_axes_       = nullptr;   // axes of the legend being drawn
-    LegendSolo     solo_;
-    ContextRequest context_request_;
-    bool           elide_middle_ = false;
+    const Series*              hovered_this_frame_ = nullptr;   // set while drawing rows
+    const Series*              hovered_series_     = nullptr;   // last complete frame
+    const Series*              last_toggled_ = nullptr;   // first click of a possible double-click
+    const Series*              suppress_click_ = nullptr;   // second release of a double-click
+    AxesBase*                  drawing_axes_   = nullptr;   // axes of the legend being drawn
+    LegendSolo                 solo_;
+    ContextRequest             context_request_;
+    bool                       elide_middle_ = false;
     std::vector<const Series*> selected_series_;
 
     // Drag state

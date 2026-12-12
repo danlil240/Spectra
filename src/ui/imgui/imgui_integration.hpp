@@ -270,11 +270,11 @@ class ImGuiIntegration
     void save_plugin_scan_dirs();
     // Applies a TransformRegistry transform to the current targets (selected
     // series, else the only series of the current plot) as one undoable step.
-    void                 apply_menu_transform(const std::string& name);
+    void apply_menu_transform(const std::string& name);
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
-    SeriesTransformHooks series_transform_hooks();
+    SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
     void  close_transform_dialog() { custom_transform_dialog_.close(); }
@@ -1336,7 +1336,6 @@ class ImGuiIntegration
     NewFigureFn new_figure_fn_;
 
    public:
-
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
     // Owned by WindowUIContext.  Without them nothing is drawn.
     void set_document_session(DocumentSession* doc) { document_ = doc; }

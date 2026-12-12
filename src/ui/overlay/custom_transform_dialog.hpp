@@ -79,9 +79,9 @@ class CustomTransformDialog
     void set_settings_store(settings::SettingsStore* store) { settings_ = store; }
 
     // Save Preset / Delete as the buttons do (tests / automation).
-    void set_name(const std::string& name);
-    void save_preset();
-    void delete_preset(const std::string& name);
+    void               set_name(const std::string& name);
+    void               save_preset();
+    void               delete_preset(const std::string& name);
     const std::string& preset_status() const { return preset_status_; }
 
     // Point the APPLY TO selectors at the menu's targets: a single selected

@@ -114,33 +114,32 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── Auto-Fit ────────────────────────────────────────────────────────
-    cmds.push_back({"view.autofit",
-                    "Fit Active Axes",
-                    "A",
-                    "View",
-                    0,
-                    [&]()
-                    {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
-                        {
-                            ViewState before = input_handler.capture_view_3d(ax3d);
-                            ax3d->auto_fit();
-                            axis_link_mgr.propagate_from_3d(ax3d);
-                            input_handler.record_view_change_3d(ax3d,
-                                                                "Auto-fit 3D axes",
-                                                                std::move(before));
-                        }
-                        else if (auto* ax = input_handler.keyboard_axes())
-                        {
-                            auto before = input_handler.capture_view(ax);
-                            ax->auto_fit();
-                            axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
-                            input_handler.record_view_change(nullptr,
-                                                             "Auto-fit axes",
-                                                             std::move(before),
-                                                             input_handler.capture_view(ax));
-                        }
-                    }});
+    cmds.push_back(
+        {"view.autofit",
+         "Fit Active Axes",
+         "A",
+         "View",
+         0,
+         [&]()
+         {
+             if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
+             {
+                 ViewState before = input_handler.capture_view_3d(ax3d);
+                 ax3d->auto_fit();
+                 axis_link_mgr.propagate_from_3d(ax3d);
+                 input_handler.record_view_change_3d(ax3d, "Auto-fit 3D axes", std::move(before));
+             }
+             else if (auto* ax = input_handler.keyboard_axes())
+             {
+                 auto before = input_handler.capture_view(ax);
+                 ax->auto_fit();
+                 axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
+                 input_handler.record_view_change(nullptr,
+                                                  "Auto-fit axes",
+                                                  std::move(before),
+                                                  input_handler.capture_view(ax));
+             }
+         }});
 
     // The 2D axes a menu or palette command acts on: the hovered / right-
     // clicked one, else the last one clicked, else the figure's first.
@@ -448,88 +447,88 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
             dock_arrange::Snapshot                    after;
         };
         auto state = std::make_shared<Fullscreen>();
-        cmds.push_back(
-            {"view.fullscreen",
-             "Toggle Fullscreen Canvas",
-             "F",
-             "View",
-             static_cast<uint16_t>(ui::Icon::Fullscreen),
-             [&, state]()
-             {
-                 static constexpr const char* k_panel_ids[] = {"core.inspector",
-                                                               "core.data",
-                                                               "core.timeline",
-                                                               "core.curve_editor",
-                                                               "core.topics",
-                                                               "core.logs",
-                                                               "core.plugins"};
-                 auto*       shell = ui_ctx.app_shell.get();
-                 Fullscreen& fs    = *state;
-                 if (!fs.active)
-                 {
-                     fs.active = true;
-                     fs.panels.clear();
-                     if (shell)
-                     {
-                         for (const char* pid : k_panel_ids)
-                         {
-                             const bool vis = shell->panel_visible(pid);
-                             fs.panels.emplace_back(pid, vis);
-                             if (vis)
-                                 shell->set_panel_visible(pid, false);
-                         }
-                     }
-                     else if (imgui_ui)
-                     {
-                         fs.inspector = imgui_ui->get_layout_manager().is_inspector_visible();
-                         imgui_ui->get_layout_manager().set_inspector_visible(false);
-                     }
-                     if (imgui_ui)
-                     {
-                         fs.nav_rail = imgui_ui->is_nav_rail_visible();
-                         imgui_ui->set_nav_rail_visible(false);
-                     }
-                     fs.maximized = dock_system.is_split();
-                     if (fs.maximized)
-                     {
-                         fs.before = dock_arrange::capture(dock_system);
-                         dock_arrange::Snapshot one;
-                         auto leaf     = std::make_shared<dock_arrange::Node>();
-                         leaf->figures = {fs.before.active};
-                         leaf->active  = fs.before.active;
-                         one.root      = leaf;
-                         one.active    = fs.before.active;
-                         // Every other figure becomes a tab of the one pane.
-                         dock_arrange::restore(dock_system, one, fig_mgr.figure_ids());
-                         fs.after = dock_arrange::capture(dock_system);
-                     }
-                     ui_ctx.toasts.info_replacing("view.fullscreen",
-                                                  "Fullscreen canvas",
-                                                  "Press F to restore the layout");
-                     return;
-                 }
-                 fs.active = false;
-                 if (shell)
-                 {
-                     for (const auto& [pid, vis] : fs.panels)
-                         if (shell->panel_visible(pid) != vis)
-                             shell->set_panel_visible(pid, vis);
-                 }
-                 else if (imgui_ui)
-                 {
-                     imgui_ui->get_layout_manager().set_inspector_visible(fs.inspector);
-                 }
-                 if (imgui_ui)
-                     imgui_ui->set_nav_rail_visible(fs.nav_rail);
-                 // The panes come back unless the layout was changed meanwhile.
-                 if (fs.maximized && dock_arrange::capture(dock_system) == fs.after)
-                 {
-                     dock_arrange::restore(dock_system, fs.before, fig_mgr.figure_ids());
-                     if (fig_mgr.get_figure(dock_system.active_figure_index()))
-                         fig_mgr.queue_switch(dock_system.active_figure_index());
-                 }
-                 fs.maximized = false;
-             }});
+        cmds.push_back({"view.fullscreen",
+                        "Toggle Fullscreen Canvas",
+                        "F",
+                        "View",
+                        static_cast<uint16_t>(ui::Icon::Fullscreen),
+                        [&, state]()
+                        {
+                            static constexpr const char* k_panel_ids[] = {"core.inspector",
+                                                                          "core.data",
+                                                                          "core.timeline",
+                                                                          "core.curve_editor",
+                                                                          "core.topics",
+                                                                          "core.logs",
+                                                                          "core.plugins"};
+                            auto*                        shell         = ui_ctx.app_shell.get();
+                            Fullscreen&                  fs            = *state;
+                            if (!fs.active)
+                            {
+                                fs.active = true;
+                                fs.panels.clear();
+                                if (shell)
+                                {
+                                    for (const char* pid : k_panel_ids)
+                                    {
+                                        const bool vis = shell->panel_visible(pid);
+                                        fs.panels.emplace_back(pid, vis);
+                                        if (vis)
+                                            shell->set_panel_visible(pid, false);
+                                    }
+                                }
+                                else if (imgui_ui)
+                                {
+                                    fs.inspector =
+                                        imgui_ui->get_layout_manager().is_inspector_visible();
+                                    imgui_ui->get_layout_manager().set_inspector_visible(false);
+                                }
+                                if (imgui_ui)
+                                {
+                                    fs.nav_rail = imgui_ui->is_nav_rail_visible();
+                                    imgui_ui->set_nav_rail_visible(false);
+                                }
+                                fs.maximized = dock_system.is_split();
+                                if (fs.maximized)
+                                {
+                                    fs.before = dock_arrange::capture(dock_system);
+                                    dock_arrange::Snapshot one;
+                                    auto leaf     = std::make_shared<dock_arrange::Node>();
+                                    leaf->figures = {fs.before.active};
+                                    leaf->active  = fs.before.active;
+                                    one.root      = leaf;
+                                    one.active    = fs.before.active;
+                                    // Every other figure becomes a tab of the one pane.
+                                    dock_arrange::restore(dock_system, one, fig_mgr.figure_ids());
+                                    fs.after = dock_arrange::capture(dock_system);
+                                }
+                                ui_ctx.toasts.info_replacing("view.fullscreen",
+                                                             "Fullscreen canvas",
+                                                             "Press F to restore the layout");
+                                return;
+                            }
+                            fs.active = false;
+                            if (shell)
+                            {
+                                for (const auto& [pid, vis] : fs.panels)
+                                    if (shell->panel_visible(pid) != vis)
+                                        shell->set_panel_visible(pid, vis);
+                            }
+                            else if (imgui_ui)
+                            {
+                                imgui_ui->get_layout_manager().set_inspector_visible(fs.inspector);
+                            }
+                            if (imgui_ui)
+                                imgui_ui->set_nav_rail_visible(fs.nav_rail);
+                            // The panes come back unless the layout was changed meanwhile.
+                            if (fs.maximized && dock_arrange::capture(dock_system) == fs.after)
+                            {
+                                dock_arrange::restore(dock_system, fs.before, fig_mgr.figure_ids());
+                                if (fig_mgr.get_figure(dock_system.active_figure_index()))
+                                    fig_mgr.queue_switch(dock_system.active_figure_index());
+                            }
+                            fs.maximized = false;
+                        }});
     }
 
     // ─── Home ────────────────────────────────────────────────────────────
@@ -628,8 +627,7 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
 
     // Pan by `fx` / `fy` of the visible span, in axis space: a log axis moves
     // by a ratio (never to zero or below), like a mouse drag.
-    auto pan_view =
-        [&input_handler, &axis_link_mgr, set_view_limits](double fx, double fy)
+    auto pan_view = [&input_handler, &axis_link_mgr, set_view_limits](double fx, double fy)
     {
         if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
         {
@@ -655,52 +653,50 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     };
 
     // ─── Zoom In ─────────────────────────────────────────────────────────
-    cmds.push_back({"view.zoom_in",
-                    "Zoom In",
-                    "=",
-                    "View",
-                    static_cast<uint16_t>(ui::Icon::ZoomIn),
-                    [&, zoom_about_data_center, set_view_limits]()
-                    {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
-                        {
-                            // The camera moves, like the wheel (S3-24).
-                            ViewState before = input_handler.capture_view_3d(ax3d);
-                            ax3d->camera().zoom(0.75f);
-                            input_handler.record_view_change_3d(ax3d,
-                                                                "Zoom in 3D",
-                                                                std::move(before));
-                        }
-                        else if (auto* ax = input_handler.keyboard_axes())
-                        {
-                            const auto [new_x, new_y] = zoom_about_data_center(*ax, 0.75);
-                            set_view_limits(*ax, new_x, new_y, "Zoom in");
-                        }
-                    }});
+    cmds.push_back(
+        {"view.zoom_in",
+         "Zoom In",
+         "=",
+         "View",
+         static_cast<uint16_t>(ui::Icon::ZoomIn),
+         [&, zoom_about_data_center, set_view_limits]()
+         {
+             if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
+             {
+                 // The camera moves, like the wheel (S3-24).
+                 ViewState before = input_handler.capture_view_3d(ax3d);
+                 ax3d->camera().zoom(0.75f);
+                 input_handler.record_view_change_3d(ax3d, "Zoom in 3D", std::move(before));
+             }
+             else if (auto* ax = input_handler.keyboard_axes())
+             {
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 0.75);
+                 set_view_limits(*ax, new_x, new_y, "Zoom in");
+             }
+         }});
 
     // ─── Zoom Out ────────────────────────────────────────────────────────
-    cmds.push_back({"view.zoom_out",
-                    "Zoom Out",
-                    "-",
-                    "View",
-                    0,
-                    [&, zoom_about_data_center, set_view_limits]()
-                    {
-                        if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
-                        {
-                            // The camera moves, like the wheel (S3-24).
-                            ViewState before = input_handler.capture_view_3d(ax3d);
-                            ax3d->camera().zoom(1.25f);
-                            input_handler.record_view_change_3d(ax3d,
-                                                                "Zoom out 3D",
-                                                                std::move(before));
-                        }
-                        else if (auto* ax = input_handler.keyboard_axes())
-                        {
-                            const auto [new_x, new_y] = zoom_about_data_center(*ax, 1.25);
-                            set_view_limits(*ax, new_x, new_y, "Zoom out");
-                        }
-                    }});
+    cmds.push_back(
+        {"view.zoom_out",
+         "Zoom Out",
+         "-",
+         "View",
+         0,
+         [&, zoom_about_data_center, set_view_limits]()
+         {
+             if (auto* ax3d = dynamic_cast<Axes3D*>(input_handler.keyboard_axes_base()))
+             {
+                 // The camera moves, like the wheel (S3-24).
+                 ViewState before = input_handler.capture_view_3d(ax3d);
+                 ax3d->camera().zoom(1.25f);
+                 input_handler.record_view_change_3d(ax3d, "Zoom out 3D", std::move(before));
+             }
+             else if (auto* ax = input_handler.keyboard_axes())
+             {
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 1.25);
+                 set_view_limits(*ax, new_x, new_y, "Zoom out");
+             }
+         }});
 
     // ─── Pan commands ────────────────────────────────────────────────────
     // Left / Right step the selected data tip(s) along their series when
@@ -756,30 +752,30 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // D: pin a data tip from the keyboard, on the selected series (Tab), else
     // the first one, at the sample nearest the view centre.  It is selected,
     // so the arrows step it and = / - zoom about it.
-    cmds.push_back({"view.add_data_tip",
-                    "Add Data Tip at View Centre",
-                    "D",
-                    "View",
-                    0,
-                    [&]()
-                    {
-                        Axes* ax = input_handler.keyboard_axes();
-                        if (!data_interaction || !ax)
-                            return;
-                        const Series* preferred = nullptr;
-                        if (imgui_ui && imgui_ui->is_initialized())
-                        {
-                            const auto& sel = imgui_ui->selection_context();
-                            if (sel.type == ui::SelectionType::Series)
-                                preferred = sel.series;
-                        }
-                        const AxisLimits xl = ax->x_limits();
-                        const ScaleType  xs = ax->xscale();
-                        const double     cx = from_axis_space(
-                            xs,
-                            0.5 * (to_axis_space(xs, xl.min) + to_axis_space(xs, xl.max)));
-                        data_interaction->add_tip_near_x(*ax, preferred, cx);
-                    }});
+    cmds.push_back(
+        {"view.add_data_tip",
+         "Add Data Tip at View Centre",
+         "D",
+         "View",
+         0,
+         [&]()
+         {
+             Axes* ax = input_handler.keyboard_axes();
+             if (!data_interaction || !ax)
+                 return;
+             const Series* preferred = nullptr;
+             if (imgui_ui && imgui_ui->is_initialized())
+             {
+                 const auto& sel = imgui_ui->selection_context();
+                 if (sel.type == ui::SelectionType::Series)
+                     preferred = sel.series;
+             }
+             const AxisLimits xl = ax->x_limits();
+             const ScaleType  xs = ax->xscale();
+             const double     cx =
+                 from_axis_space(xs, 0.5 * (to_axis_space(xs, xl.min) + to_axis_space(xs, xl.max)));
+             data_interaction->add_tip_near_x(*ax, preferred, cx);
+         }});
 
     cmds.push_back(
         {"view.pan_up", "Pan Up", "Up", "View", 0, [pan_view]() { pan_view(0.0, 0.1); }});

@@ -1029,8 +1029,7 @@ void DataInteraction::cancel_marker_drag()
 
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
 {
-    auto usable = [](const Series* s)
-    { return s && s->visible() && measure::point_count(*s) > 0; };
+    auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
     const Series* target = nullptr;
     for (const auto& sp : axes.series())
     {

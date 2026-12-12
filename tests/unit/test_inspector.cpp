@@ -520,9 +520,9 @@ TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
     ax.line(x, x).label("beta");
     ax.line(x, x).label("gamma");
 
-    SeriesClipboard clipboard;
-    UndoManager     undo;
-    ToastQueue      toasts;
+    SeriesClipboard  clipboard;
+    UndoManager      undo;
+    ToastQueue       toasts;
     SelectionContext ctx;
     ctx.select_series_browser(&fig);
     Inspector insp;
@@ -551,7 +551,7 @@ TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
         const ImU32  want = ImGui::ColorConvertFloat4ToU32(red);
         std::vector<std::pair<float, float>> centres;   // (y, x)
         std::vector<std::array<float, 4>>    boxes;
-        ImGuiWindow* win = ImGui::FindWindowByName("inspector_test");
+        ImGuiWindow*                         win = ImGui::FindWindowByName("inspector_test");
         for (const ImDrawVert& v : win->DrawList->VtxBuffer)
         {
             if (v.col != want)
@@ -561,10 +561,10 @@ TEST_F(InspectorImGui, SeriesListDeleteShowsUndoToastAndKeepsOrder)
             {
                 if (std::fabs(v.pos.y - b[1]) < 12.0f || std::fabs(v.pos.y - b[3]) < 12.0f)
                 {
-                    b    = {std::min(b[0], v.pos.x),
-                            std::min(b[1], v.pos.y),
-                            std::max(b[2], v.pos.x),
-                            std::max(b[3], v.pos.y)};
+                    b      = {std::min(b[0], v.pos.x),
+                              std::min(b[1], v.pos.y),
+                              std::max(b[2], v.pos.x),
+                              std::max(b[3], v.pos.y)};
                     merged = true;
                     break;
                 }
@@ -699,8 +699,8 @@ static void type_into_drag_field(DrawField&& draw_field, const char* text)
 TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
 {
     // Figure > Layout: H Gap is 0..200 px, Min Row H 0..1000 px (S4-02).
-    float gap = 12.0f;
-    auto h_gap = [&]() { widgets::drag_field("H Gap", gap, 0.5f, 0.0f, 200.0f, "%.0f px"); };
+    float gap   = 12.0f;
+    auto  h_gap = [&]() { widgets::drag_field("H Gap", gap, 0.5f, 0.0f, 200.0f, "%.0f px"); };
     type_into_drag_field(h_gap, "-80");
     EXPECT_FLOAT_EQ(gap, 0.0f);
 
@@ -731,7 +731,7 @@ TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
         SCOPED_TRACE(name);
         tm_.set_theme(name);
         const ui::Color panel = tm_.colors().bg_secondary.with_alpha(1.0f);
-        float       best  = 0.0f;
+        float           best  = 0.0f;
         for (int i = 0; i < 2; ++i)
         {
             ImGui::NewFrame();
@@ -749,7 +749,7 @@ TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
             best = 0.0f;
             for (int k = first; k < dl->VtxBuffer.Size; ++k)
             {
-                const ImVec4 f = ImGui::ColorConvertU32ToFloat4(dl->VtxBuffer[k].col);
+                const ImVec4    f = ImGui::ColorConvertU32ToFloat4(dl->VtxBuffer[k].col);
                 const ui::Color col(f.x, f.y, f.z, f.w);
                 best = std::max(best, col.composite_over(panel).contrast_ratio(panel));
             }

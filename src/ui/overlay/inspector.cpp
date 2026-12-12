@@ -251,7 +251,7 @@ void Inspector::draw_figure_properties(Figure& fig)
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
     // 2D and 3D axes (subplot3d() axes live in all_axes() only).
     const FigureCounts counts   = figure_counts(fig);
-    std::string subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
+    std::string        subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
     if (counts.reference_lines > 0)
         subtitle += std::format(", {} reference lines", counts.reference_lines);
     ImGui::TextUnformatted(subtitle.c_str());
@@ -1097,30 +1097,29 @@ void Inspector::draw_series_browser(Figure& fig)
                     if (!undo_mgr_)
                         return 0;
                     auto cur = std::make_shared<Series*>(nullptr);
-                    undo_mgr_->push(UndoAction{
-                        description,
-                        [ax_base, snap, cur, at]()
-                        {
-                            *cur = SeriesClipboard::paste_to(*ax_base, snap);
-                            const size_t last = ax_base->series().size() - 1;
-                            if (*cur && at < last)
-                                ax_base->move_series(last, at);
-                        },
-                        [ax_base, cur]()
-                        {
-                            if (!*cur)
-                                return;
-                            const auto& sv = ax_base->series();
-                            for (size_t k = 0; k < sv.size(); ++k)
-                            {
-                                if (sv[k].get() == *cur)
-                                {
-                                    ax_base->remove_series(k);
-                                    *cur = nullptr;
-                                    break;
-                                }
-                            }
-                        }});
+                    undo_mgr_->push(UndoAction{description,
+                                               [ax_base, snap, cur, at]()
+                                               {
+                                                   *cur = SeriesClipboard::paste_to(*ax_base, snap);
+                                                   const size_t last = ax_base->series().size() - 1;
+                                                   if (*cur && at < last)
+                                                       ax_base->move_series(last, at);
+                                               },
+                                               [ax_base, cur]()
+                                               {
+                                                   if (!*cur)
+                                                       return;
+                                                   const auto& sv = ax_base->series();
+                                                   for (size_t k = 0; k < sv.size(); ++k)
+                                                   {
+                                                       if (sv[k].get() == *cur)
+                                                       {
+                                                           ax_base->remove_series(k);
+                                                           *cur = nullptr;
+                                                           break;
+                                                       }
+                                                   }
+                                               }});
                     return undo_mgr_->undo_count();
                 };
 
@@ -1166,15 +1165,15 @@ void Inspector::draw_series_browser(Figure& fig)
                         // still the last step.
                         const auto id = toasts_->info("Deleted " + name, "Ctrl+Z undoes it");
                         if (undo_mgr_ && n > 0)
-                            toasts_->set_action(id,
-                                                "Undo",
-                                                [undo = undo_mgr_, n]()
-                                                {
-                                                    if (undo->undo_count() == n
-                                                        && undo->undo_description()
-                                                               == "Delete series")
-                                                        undo->undo();
-                                                });
+                            toasts_->set_action(
+                                id,
+                                "Undo",
+                                [undo = undo_mgr_, n]()
+                                {
+                                    if (undo->undo_count() == n
+                                        && undo->undo_description() == "Delete series")
+                                        undo->undo();
+                                });
                     }
                     if (ctx_.series == deleted)
                         ctx_.clear();

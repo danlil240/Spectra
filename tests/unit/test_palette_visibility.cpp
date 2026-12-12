@@ -325,10 +325,7 @@ TEST_F(PaletteVisibilityTest, SeriesPastThePaletteGetTheirOwnShade)
             std::vector<spectra::Series*> series;
             for (int i = 0; i < 40; ++i)
                 series.push_back(&ax.line(x, y));
-            spectra::ui::resolve_auto_series_colors(fig,
-                                                    tm_.current_data_palette(),
-                                                    light,
-                                                    canvas);
+            spectra::ui::resolve_auto_series_colors(fig, tm_.current_data_palette(), light, canvas);
 
             const size_t n = tm_.current_data_palette().colors.size();
             ASSERT_GT(n, 0u);

@@ -184,8 +184,14 @@ TEST(AutomationJsonGetObject, BracesInsideStringsDoNotEndObject)
 // return invalid UTF-8 ("UnicodeDecodeError ... byte 0xb0").
 TEST(AutomationJsonEscape, InvalidUtf8BecomesReplacementCharacter)
 {
-    EXPECT_EQ(json_escape("Temp \xB0" "C"), "Temp \\ufffdC");
-    EXPECT_EQ(json_escape("Temp \xC2\xB0" "C"), "Temp \xC2\xB0" "C") << "valid UTF-8 kept";
+    EXPECT_EQ(json_escape("Temp \xB0"
+                          "C"),
+              "Temp \\ufffdC");
+    EXPECT_EQ(json_escape("Temp \xC2\xB0"
+                          "C"),
+              "Temp \xC2\xB0"
+              "C")
+        << "valid UTF-8 kept";
     EXPECT_EQ(json_escape("\xE2\x82\xAC 5"), "\xE2\x82\xAC 5");
     EXPECT_EQ(json_escape("cut \xE2\x82"), "cut \\ufffd\\ufffd") << "truncated sequence";
     EXPECT_EQ(json_escape("\xC0\xAF"), "\\ufffd\\ufffd") << "overlong";

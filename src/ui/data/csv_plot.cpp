@@ -89,8 +89,8 @@ void name_by_file_on_clash(Axes& ax, LineSeries& line, const std::string& file_n
         if (csv && binding->source == file_name)
             continue;   // the same column of the same file again
         // A third file's "alt" clashes with "alt (logA)" too.
-        const bool named_by_file = csv && binding->field == name
-                                   && s->label() == label_with_file(name, binding->source);
+        const bool named_by_file =
+            csv && binding->field == name && s->label() == label_with_file(name, binding->source);
         if (s->label() != name && !named_by_file)
             continue;
         clashes = true;
@@ -284,16 +284,16 @@ LineSeries* plot_csv_column(Axes&              ax,
     if (!data.plottable(y_col))
         return fail(data.header(y_col) + " is a text column and cannot be plotted");
 
-    const std::vector<float>& y = data.columns[y_col];
+    const std::vector<float>& y         = data.columns[y_col];
     const bool                use_index = plots_against_row(data, x_col, y_col);
-    const size_t       x_idx = use_index ? 0 : static_cast<size_t>(x_col);
-    std::vector<float> index;
+    const size_t              x_idx     = use_index ? 0 : static_cast<size_t>(x_col);
+    std::vector<float>        index;
     if (use_index)
         index = row_index(y.size());
     const std::vector<float>& x = use_index ? index : data.columns[x_idx];
     const size_t              n = std::min(x.size(), y.size());
 
-    const bool  first_series = ax.series().empty();
+    const bool first_series = ax.series().empty();
     // A view the user zoomed or panned stays: only an axes still showing its
     // fitted (auto) view is fitted again to take in the new column.
     const bool  keep_view = !first_series && view_differs_from_fit(ax);

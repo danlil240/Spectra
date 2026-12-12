@@ -1492,11 +1492,10 @@ void SettingsPanel::draw_shortcuts_tab()
                 shown_category = row.category;
                 ImGui::TableNextRow();
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
-                                       ImGui::ColorConvertFloat4ToU32(
-                                           ImVec4(colors.bg_tertiary.r,
-                                                  colors.bg_tertiary.g,
-                                                  colors.bg_tertiary.b,
-                                                  0.6f)));
+                                       ImGui::ColorConvertFloat4ToU32(ImVec4(colors.bg_tertiary.r,
+                                                                             colors.bg_tertiary.g,
+                                                                             colors.bg_tertiary.b,
+                                                                             0.6f)));
                 ImGui::TableSetColumnIndex(0);
                 ImGui::TextColored(ImVec4(colors.text_secondary.r,
                                           colors.text_secondary.g,
@@ -1510,9 +1509,7 @@ void SettingsPanel::draw_shortcuts_tab()
             ImGui::TableSetColumnIndex(0);
             ImGui::TextWrapped("%s", row.label.c_str());
             if (ImGui::IsItemHovered() && row.label != row.command_id)
-                ImGui::SetTooltip("%s\nCommand ID: %s",
-                                  row.label.c_str(),
-                                  row.command_id.c_str());
+                ImGui::SetTooltip("%s\nCommand ID: %s", row.label.c_str(), row.command_id.c_str());
 
             ImGui::TableSetColumnIndex(1);
 

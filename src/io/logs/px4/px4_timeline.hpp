@@ -114,7 +114,7 @@ struct Px4SubplotX
     bool   fitted{false};     // was auto-fitted in this pass (a series was just built)
     double lo{0.0};           // its X range now
     double hi{1.0};
-    bool   primary{false};    // holds samples of the primary log, not only a comparison log
+    bool   primary{false};   // holds samples of the primary log, not only a comparison log
 };
 
 struct Px4XRange

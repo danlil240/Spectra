@@ -256,9 +256,9 @@ class DocumentSession
     std::vector<std::string>  recovery_files_;
     std::vector<RecoveryInfo> recovery_infos_;
     // Restored recovery files, removed once the autosave has caught up.
-    std::vector<std::string>              restored_files_;
+    std::vector<std::string>             restored_files_;
     WorkspaceAutosave::Clock::time_point restored_at_{};
-    void                                  remove_restored_files();
+    void                                 remove_restored_files();
 
     SnapshotFn                              snapshot_fn_;
     EncodeFn                                encode_fn_;

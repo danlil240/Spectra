@@ -225,8 +225,7 @@ TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)
     EXPECT_EQ(made->series().size(), 1u);
 
     // A stale ref adds nothing.
-    EXPECT_EQ(series_ops::transfer_to_new_subplot(f.host, {f.ref(2), &a}, false, "Move"),
-              nullptr);
+    EXPECT_EQ(series_ops::transfer_to_new_subplot(f.host, {f.ref(2), &a}, false, "Move"), nullptr);
     EXPECT_EQ(f.figures[2]->axes().size(), 1u);
 }
 

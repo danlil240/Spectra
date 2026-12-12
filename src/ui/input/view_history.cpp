@@ -56,10 +56,10 @@ bool same_vec(const vec3& a, const vec3& b)
 
 bool same_camera(const Camera& a, const Camera& b)
 {
-    return same_vec(a.position, b.position) && same_vec(a.target, b.target)
-           && same_vec(a.up, b.up) && a.projection_mode == b.projection_mode && a.fov == b.fov
-           && a.ortho_size == b.ortho_size && a.azimuth == b.azimuth
-           && a.elevation == b.elevation && a.distance == b.distance;
+    return same_vec(a.position, b.position) && same_vec(a.target, b.target) && same_vec(a.up, b.up)
+           && a.projection_mode == b.projection_mode && a.fov == b.fov
+           && a.ortho_size == b.ortho_size && a.azimuth == b.azimuth && a.elevation == b.elevation
+           && a.distance == b.distance;
 }
 }   // namespace
 
@@ -72,9 +72,8 @@ bool same_view(const ViewState& a, const ViewState& b)
         if (v.axes3d)
         {
             const AxesView* o = find_axes3d_view(b, v.axes3d);
-            if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y)
-                || !same_limits(v.z, o->z) || !same_camera(v.camera, o->camera)
-                || v.auto_ortho != o->auto_ortho)
+            if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y) || !same_limits(v.z, o->z)
+                || !same_camera(v.camera, o->camera) || v.auto_ortho != o->auto_ortho)
                 return false;
             continue;
         }

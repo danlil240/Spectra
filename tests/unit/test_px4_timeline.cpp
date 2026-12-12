@@ -509,7 +509,7 @@ TEST(Px4TimelineTest, SharedXRangeOfFittedSubplotsFollowsThePrimaryLog)
     // With the comparison log alone its range is used.
     const std::vector<Px4SubplotX> only_b = {{true, true, 5.0, 9.0, false},
                                              {false, true, 0.0, 1.0, false}};
-    const auto out_b = px4_shared_x_ranges(only_b);
+    const auto                     out_b  = px4_shared_x_ranges(only_b);
     ASSERT_TRUE(out_b[1].has_value());
     EXPECT_DOUBLE_EQ(out_b[1]->hi, 9.0);
 }

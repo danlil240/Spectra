@@ -406,7 +406,8 @@ TEST(RegionStatsRows, MinAndMaxWithTheirX)
     {
         return std::any_of(rows.begin(),
                            rows.end(),
-                           [&](const std::string& r) { return r.find(needle) != std::string::npos; });
+                           [&](const std::string& r)
+                           { return r.find(needle) != std::string::npos; });
     };
     EXPECT_TRUE(has("temp: 10 points")) << rows.front();
     EXPECT_TRUE(has("Min: -2 at X = 7"));

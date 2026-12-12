@@ -54,8 +54,8 @@ std::shared_ptr<const FormulaSeries> formula_series(const Figure* figure)
                 data = {l->x_data(), l->y_data()};
             else if (auto* s = dynamic_cast<const ScatterSeries*>(sp.get()))
                 data = {s->x_data(), s->y_data()};
-            data.x_offset    = sp->x_offset();
-            data.label       = sp->label();
+            data.x_offset   = sp->x_offset();
+            data.label      = sp->label();
             const double yo = sp->y_offset();
             if (yo != 0.0)
             {
@@ -190,8 +190,7 @@ bool register_formula_preset(const std::string& name,
         [evaluate](std::span<const float> x_in,
                    std::span<const float> y_in,
                    std::vector<float>&    x_out,
-                   std::vector<float>&    y_out)
-        { evaluate(std::nullopt, x_in, y_in, x_out, y_out); },
+                   std::vector<float>& y_out) { evaluate(std::nullopt, x_in, y_in, x_out, y_out); },
         "Custom: " + formula);
     set_origin_transform(name,
                          [evaluate](double                 x_origin,
@@ -215,8 +214,8 @@ void CustomTransformDialog::save_preset()
     const bool reads_series = formula_reads_series(formula);
     if (settings_ && !reads_series)
     {
-        auto& list = settings_->data_mut().formula_presets;
-        auto  it   = std::find_if(list.begin(),
+        auto&                   list = settings_->data_mut().formula_presets;
+        auto                    it   = std::find_if(list.begin(),
                                list.end(),
                                [&](const settings::FormulaPreset& p) { return p.name == name; });
         settings::FormulaPreset preset{name, formula, apply_to_x_};
@@ -228,13 +227,13 @@ void CustomTransformDialog::save_preset()
     }
     if (reads_series)
     {
-        preset_status_ = "Saved preset '" + name
-                         + "' for this session (it reads this figure's series)";
+        preset_status_ =
+            "Saved preset '" + name + "' for this session (it reads this figure's series)";
         preset_status_is_warn_ = true;
     }
     else
     {
-        preset_status_ = "Saved preset '" + name + "' to the Transforms menu";
+        preset_status_         = "Saved preset '" + name + "' to the Transforms menu";
         preset_status_is_warn_ = false;
     }
     SPECTRA_LOG_INFO("transform", "Saved custom transform preset: {}", name);
@@ -543,10 +542,10 @@ void CustomTransformDialog::draw_formula_input()
         }
         ImGui::SameLine();
         const std::string current = name_buf_;
-        const bool        saved   = std::any_of(presets.begin(),
-                                         presets.end(),
-                                         [&](const settings::FormulaPreset& p)
-                                         { return p.name == current; });
+        const bool        saved =
+            std::any_of(presets.begin(),
+                        presets.end(),
+                        [&](const settings::FormulaPreset& p) { return p.name == current; });
         if (!saved)
             ImGui::BeginDisabled();
         if (ImGui::Button("Delete##xform_preset_delete"))
@@ -789,8 +788,8 @@ void CustomTransformDialog::insert_snippet(const char* snip)
         // Append snippet rather than wiping existing formula
         const char last = formula_buf_[cur_len - 1];
         const bool needs_op =
-            !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/'
-              || last == '^' || last == '(' || last == ',' || last == '?' || last == ':');
+            !(last == ' ' || last == '+' || last == '-' || last == '*' || last == '/' || last == '^'
+              || last == '(' || last == ',' || last == '?' || last == ':');
         std::string combined(formula_buf_);
         if (needs_op)
             combined += " + ";
@@ -835,8 +834,8 @@ void CustomTransformDialog::draw_variable_reference()
             ImVec4(colors.bg_tertiary.r, colors.bg_tertiary.g, colors.bg_tertiary.b, 1.0f));
         for (size_t i = 0; i < series_info_.size(); ++i)
         {
-            const auto&       si    = series_info_[i];
-            const std::string index = "s" + std::to_string(i) + "_y";
+            const auto&        si    = series_info_[i];
+            const std::string  index = "s" + std::to_string(i) + "_y";
             const std::string& named = si.formula_name;
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::SmallButton(index.c_str()))
@@ -1115,8 +1114,8 @@ void CustomTransformDialog::validate_formula()
         {
             if (series_info_[k].label == name)
             {
-                validation_error_ += "\n'" + name + "' is series " + std::to_string(k)
-                                     + ": write s" + std::to_string(k) + "_y";
+                validation_error_ += "\n'" + name + "' is series " + std::to_string(k) + ": write s"
+                                     + std::to_string(k) + "_y";
                 const std::string named = series_formula_name(name);
                 if (!named.empty())
                     validation_error_ += " or " + named;

@@ -2898,9 +2898,8 @@ TEST(Px4AppShellTest, AComparisonFieldKeepsTheLinkedXRangeOnThePrimaryLog)
     // The comparison field in a subplot of its own, and in the primary's.
     ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "b", -1, false, 0, 1)));
     shell.poll();
-    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1),
-                                 nullptr,
-                                 0));
+    ASSERT_TRUE(
+        shell.drop_field(make_field_drag_payload("sensor_test", "a", -1, false, 0, 1), nullptr, 0));
     shell.poll();
     ASSERT_GE(fig.axes().size(), 3u);
     for (const auto& ax : fig.axes())

@@ -190,7 +190,7 @@ void ImGuiIntegration::draw_toasts()
     const float       text_w   = width - pad * 2.0f - accent_w - icon_sz - ui::tokens::SPACE_2;
     const float       close_sz = 18.0f;
     // The title wraps (a long one was cut off mid-sentence) left of the close button.
-    const float       title_w  = std::max(40.0f, text_w - close_sz - 4.0f);
+    const float title_w = std::max(40.0f, text_w - close_sz - 4.0f);
     for (const auto& t : toasts_->toasts())
     {
         float h = pad * 2.0f + ImGui::CalcTextSize(t.title.c_str(), nullptr, false, title_w).y;
@@ -234,8 +234,8 @@ void ImGuiIntegration::draw_toasts()
                                                     dlg->Pos.y + dlg->Size.y,
                                                     io.DisplaySize.x,
                                                     margin);
-            win_x = o.x;
-            win_y  = o.y;
+            win_x        = o.x;
+            win_y        = o.y;
         }
     }
 

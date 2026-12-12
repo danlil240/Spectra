@@ -55,10 +55,10 @@ size_t default_spectrum_segment(size_t n);
 struct SpectrumSeries
 {
     std::vector<double> frequency_hz;
-    std::vector<float>  db;      // 10 * log10(PSD), floored at kSpectrumFloorDb
-    std::vector<double> psd;     // the PSD itself, units^2/Hz
+    std::vector<float>  db;           // 10 * log10(PSD), floored at kSpectrumFloorDb
+    std::vector<double> psd;          // the PSD itself, units^2/Hz
     size_t              nperseg{0};   // segment length used
-    std::string         error;   // empty on success
+    std::string         error;        // empty on success
     bool                irregular_sampling{false};
 
     bool ok() const noexcept { return error.empty() && !db.empty(); }

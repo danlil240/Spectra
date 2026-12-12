@@ -78,7 +78,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
     auto& ui_ctx = ctx.ui_ctx;
     // The samples of every spectrum tab, so Spectrum Options can redraw it.
     // Figure ids are never reused; entries of closed figures are dropped.
-    auto sources = std::make_shared<std::map<FigureId, SpectrumSource>>();
+    auto sources     = std::make_shared<std::map<FigureId, SpectrumSource>>();
     auto hook_redraw = [&ui_ctx, sources](ImGuiIntegration& imgui)
     {
         imgui.set_spectrum_redraw_handler(
@@ -100,10 +100,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                 return true;
             },
             [&ui_ctx, sources]()
-            {
-                return ui_ctx.fig_mgr
-                       && sources->contains(ui_ctx.fig_mgr->active_index());
-            });
+            { return ui_ctx.fig_mgr && sources->contains(ui_ctx.fig_mgr->active_index()); });
     };
     auto open_spectrum = [&ui_ctx, sources, hook_redraw](SpectrumView view)
     {
@@ -309,8 +306,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                  ui_ctx.export_start_dir(),
                  [&, fig, ax_slot](const std::string& chosen)
                  {
-                     if (!active_figure || active_figure != fig
-                         || ax_slot >= fig->axes_mut().size() || !fig->axes_mut()[ax_slot])
+                     if (!active_figure || active_figure != fig || ax_slot >= fig->axes_mut().size()
+                         || !fig->axes_mut()[ax_slot])
                          return;
                      std::string path = chosen;
                      if (std::filesystem::path(path).extension().empty())
@@ -329,8 +326,7 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                          SPECTRA_LOG_WARN("accessibility",
                                           "Failed to sonify axes or write WAV to '{}'",
                                           path);
-                         toasts.error("Could not export sonification WAV",
-                                      "Cannot write " + path);
+                         toasts.error("Could not export sonification WAV", "Cannot write " + path);
                      }
                  });
          }});

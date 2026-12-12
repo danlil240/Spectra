@@ -400,7 +400,7 @@ std::string transformed_series_name(const std::string& name,
 
 namespace
 {
-std::mutex&                                       origin_transforms_mutex()
+std::mutex& origin_transforms_mutex()
 {
     static std::mutex m;
     return m;

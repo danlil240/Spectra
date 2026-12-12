@@ -2021,7 +2021,7 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
-    auto fspeed  = static_cast<float>(speed);
+    auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);

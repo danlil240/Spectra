@@ -189,8 +189,8 @@ TEST(UiShellWelcomeGpu, MenuTransformNeedsASelectionWhenThePlotHasSeveralSeries)
     {
         Figure  fig(FigureConfig{.width = 800, .height = 600});
         Axes&   ax = fig.subplot(1, 1, 1);
-        Series& a  = ax.line(std::vector<float>{0.0f, 1.0f, 2.0f},
-                            std::vector<float>{0.0f, 1.0f, 4.0f});
+        Series& a =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
         ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
 
         ImGuiIntegration ui;
@@ -238,8 +238,8 @@ TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
     {
         Figure  fig(FigureConfig{.width = 800, .height = 600});
         Axes&   ax = fig.subplot(1, 1, 1);
-        Series& a  = ax.line(std::vector<float>{0.0f, 1.0f, 2.0f},
-                            std::vector<float>{0.0f, 1.0f, 4.0f});
+        Series& a =
+            ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{0.0f, 1.0f, 4.0f});
         ax.line(std::vector<float>{0.0f, 1.0f, 2.0f}, std::vector<float>{3.0f, 2.0f, 1.0f});
 
         CommandRegistry reg;
@@ -260,8 +260,8 @@ TEST(UiShellWelcomeGpu, TransformsMenuOffersShowSpectrumForTheSelectedSeries)
             ui.build_ui(fig);
             ImGui::EndFrame();
         };
-        auto find = [](const std::vector<ImGuiIntegration::MenuItem>& items,
-                       const std::string&                            label)
+        auto find =
+            [](const std::vector<ImGuiIntegration::MenuItem>& items, const std::string& label)
         {
             const ImGuiIntegration::MenuItem* found = nullptr;
             for (const auto& it : items)

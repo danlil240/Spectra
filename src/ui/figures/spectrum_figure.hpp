@@ -49,9 +49,9 @@ SpectrumTimeUnit guess_spectrum_time_unit(std::string_view x_label);
 struct SpectrumSettings
 {
     SpectralWindow window{SpectralWindow::Hann};
-    size_t         nperseg{0};     // samples per segment; 0 = automatic
-    double         overlap{0.5};   // fraction of a segment, 0 .. 0.9
-    bool           linear{false};  // Spectrum: PSD in units^2/Hz instead of dB
+    size_t         nperseg{0};      // samples per segment; 0 = automatic
+    double         overlap{0.5};    // fraction of a segment, 0 .. 0.9
+    bool           linear{false};   // Spectrum: PSD in units^2/Hz instead of dB
 
     bool operator==(const SpectrumSettings&) const = default;
 };

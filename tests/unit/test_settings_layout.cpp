@@ -369,11 +369,12 @@ TEST_F(SettingsPanelImGui, ShrinkingViewportWhileOpenKeepsWindowOnScreen)
 TEST_F(SettingsPanelImGui, ShortcutsAreGroupedAndListEveryKey)
 {
     spectra::CommandRegistry reg;
-    reg.register_command("figure.move_to_window",
-                         "Move Figure to Window",
-                         []() {},
-                         "Ctrl+Shift+M",
-                         "App");
+    reg.register_command(
+        "figure.move_to_window",
+        "Move Figure to Window",
+        []() {},
+        "Ctrl+Shift+M",
+        "App");
     reg.register_command("view.split_down", "Split Down", []() {}, "Ctrl+Shift+\\", "View");
     shortcuts_.set_command_registry(&reg);
     shortcuts_.bind(spectra::Shortcut::from_string("Ctrl+Shift+/"), "view.split_down");
@@ -399,8 +400,7 @@ TEST_F(SettingsPanelImGui, ShortcutsAreGroupedAndListEveryKey)
     const size_t move = text.find("Move Figure to Window");
     ASSERT_NE(app, std::string::npos) << text;
     EXPECT_LT(app, move);
-    const std::string both = spectra::Shortcut::from_string("Ctrl+Shift+\\").display_string()
-                             + ", "
+    const std::string both = spectra::Shortcut::from_string("Ctrl+Shift+\\").display_string() + ", "
                              + spectra::Shortcut::from_string("Ctrl+Shift+/").display_string();
     EXPECT_NE(text.find(both), std::string::npos) << text;
     // No "Filter" label after the filter box (its hint says it).

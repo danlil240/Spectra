@@ -128,7 +128,7 @@ TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
 
     // The command asks where to write the WAV (QA S6-20); with native
     // dialogs off that is the in-app prompt.
-    namespace fs      = std::filesystem;
+    namespace fs       = std::filesystem;
     const fs::path old = fs::current_path();
     const fs::path dir = fs::temp_directory_path() / "spectra_test_sonify_cmd";
     fs::remove_all(dir);
@@ -140,11 +140,11 @@ TEST_F(WindowUIContextBuilderTest, SonifyCommandRunsAfterRegistrationReturned)
     dialogs.cancel();
 
     scribble_stack();
-    const bool ran = ui_ctx->cmd_registry.execute("accessibility.sonify_series");
-    const bool asked = dialogs.prompt_open();
-    const std::string default_name = dialogs.current_request().default_name;
-    const bool wrote_into_cwd = fs::exists(dir / "spectra_sonify.wav");
-    bool       wrote          = false;
+    const bool        ran            = ui_ctx->cmd_registry.execute("accessibility.sonify_series");
+    const bool        asked          = dialogs.prompt_open();
+    const std::string default_name   = dialogs.current_request().default_name;
+    const bool        wrote_into_cwd = fs::exists(dir / "spectra_sonify.wav");
+    bool              wrote          = false;
     if (asked)
     {
         dialogs.set_prompt_text((dir / "tone").string());
@@ -183,7 +183,7 @@ TEST_F(WindowUIContextBuilderTest, HtmlTableExportAsksWhereToWrite)
     active_figure_->subplot(1, 1, 1).line(std::vector<float>{0.0f, 1.0f, 2.0f},
                                           std::vector<float>{1.0f, 3.0f, 2.0f});
 
-    namespace fs      = std::filesystem;
+    namespace fs       = std::filesystem;
     const fs::path old = fs::current_path();
     const fs::path dir = fs::temp_directory_path() / "spectra_test_html_cmd";
     fs::remove_all(dir);

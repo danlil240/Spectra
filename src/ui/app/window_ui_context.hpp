@@ -219,11 +219,11 @@ struct WindowUIContext
     // window, else next to the data on screen (see choose_export_start_dir).
     std::string export_start_dir() const
     {
-        return choose_export_start_dir(last_export_dir,
-                                       imgui_ui ? imgui_ui->data_folder() : std::string(),
-                                       document.path(),
-                                       settings_store ? settings_store->data().last_export_dir
-                                                      : std::string());
+        return choose_export_start_dir(
+            last_export_dir,
+            imgui_ui ? imgui_ui->data_folder() : std::string(),
+            document.path(),
+            settings_store ? settings_store->data().last_export_dir : std::string());
     }
     // An export was written to @p path: its folder is where the next export
     // from this window starts, and (settings.json) the next session's fallback.

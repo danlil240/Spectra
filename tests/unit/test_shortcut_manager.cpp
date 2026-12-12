@@ -394,8 +394,7 @@ TEST(ShortcutManager, ShortcutListTextShowsEveryBinding)
 
     const std::string text = shortcut_list_text(&mgr, &reg, "view.split_down");
     const std::string menu = Shortcut::from_string("Ctrl+Shift+\\").display_string();
-    EXPECT_EQ(text,
-              menu + ", H, " + Shortcut::from_string("Ctrl+Shift+/").display_string());
+    EXPECT_EQ(text, menu + ", H, " + Shortcut::from_string("Ctrl+Shift+/").display_string());
     EXPECT_EQ(menu_shortcut_text(&mgr, &reg, "view.split_down"), menu);
     EXPECT_EQ(shortcut_list_text(&mgr, &reg, "view.home"), "");
 }

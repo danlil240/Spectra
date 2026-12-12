@@ -152,7 +152,8 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
                             return;
     #endif
                         if (ui_ctx.imgui_ui && ui_ctx.imgui_ui->is_initialized()
-                            && ui_ctx.imgui_ui->selection_context().type == ui::SelectionType::Series)
+                            && ui_ctx.imgui_ui->selection_context().type
+                                   == ui::SelectionType::Series)
                         {
                             ui_ctx.imgui_ui->deselect_series();
                             return;

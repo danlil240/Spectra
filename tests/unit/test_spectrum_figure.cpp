@@ -210,7 +210,7 @@ TEST(SpectrumFigure, XOutOfTimeOrderIsAnError)
     // Repeated time stamps are no reason to refuse.
     std::vector<float> xs, ys;
     sine(xs, ys, 400, 100.0, 5.0);
-    xs[11] = xs[10];
+    xs[11]            = xs[10];
     auto&       steps = source.subplot(1, 1, 1).line(xs, ys);
     Figure      out;
     std::string error;
@@ -265,7 +265,7 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     EXPECT_EQ(bins(fig)->y_data().size(), 1025u);   // 2048-sample segments
 
     // The spectrogram takes the segment length too.
-    src.view = SpectrumView::Spectrogram;
+    src.view  = SpectrumView::Spectrogram;
     s         = SpectrumSettings{};
     s.nperseg = 64;
     ASSERT_TRUE(build_spectrum_figure(fig, src, error, s)) << error;

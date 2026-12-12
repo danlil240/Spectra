@@ -494,9 +494,9 @@ TEST(LegendBoundsImGui, SelectedSeriesRowIsHighlighted)
     auto highlight = [&](float& lo, float& hi)
     {
         ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
-        lo = 1e9f;
-        hi = -1e9f;
-        int n = 0;
+        lo               = 1e9f;
+        hi               = -1e9f;
+        int n            = 0;
         if (!win)
             return 0;
         for (const ImDrawVert& v : win->DrawList->VtxBuffer)
@@ -756,9 +756,9 @@ TEST(LegendBoundsImGui, WheelOverSummarisedLegendScrollsEntries)
     // The cell counts the entries above and below the run, not all hidden
     // ones as "more" (S2-40).
     const int above = static_cast<int>(legend_layout::SCROLL_ENTRIES_PER_NOTCH);
-    EXPECT_EQ(oc->text,
-              "\xE2\x86\x91" + std::to_string(above) + " \xE2\x86\x93"
-                  + std::to_string(hidden - above));
+    EXPECT_EQ(
+        oc->text,
+        "\xE2\x86\x91" + std::to_string(above) + " \xE2\x86\x93" + std::to_string(hidden - above));
 
     // Far down: clamped to the last full page.
     for (int i = 0; i < 30; ++i)
@@ -889,9 +889,9 @@ TEST(LegendBoundsImGui, OutsideStripShowsLabelsOfAboutTwentyCharactersInATwoColu
           std::vector<std::string>{"eph (horizontal)", "epv (vertical)"}})
     {
         ImGui::CreateContext();
-        ImGuiIO& io    = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1500.0f, 900.0f);
-        io.DeltaTime   = 1.0f / 60.0f;
+        ImGuiIO& io                              = ImGui::GetIO();
+        io.DisplaySize                           = ImVec2(1500.0f, 900.0f);
+        io.DeltaTime                             = 1.0f / 60.0f;
         ImGui::GetStyle().AntiAliasedLinesUseTex = false;
         ImFontConfig fcfg;
         fcfg.FontDataOwnedByAtlas = false;
@@ -911,8 +911,8 @@ TEST(LegendBoundsImGui, OutsideStripShowsLabelsOfAboutTwentyCharactersInATwoColu
         legend.set_fonts(inter, nullptr);
 
         Figure             fig({.width = 840, .height = 700});
-        auto&              ax = fig.subplot(3, 2, 3);
-        std::vector<float> x  = {0.0f, 1.0f};
+        auto&              ax              = fig.subplot(3, 2, 3);
+        std::vector<float> x               = {0.0f, 1.0f};
         size_t             glyphs_expected = 0;
         std::set<char>     chars;
         for (const std::string& l : labels)

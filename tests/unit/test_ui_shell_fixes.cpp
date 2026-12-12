@@ -367,8 +367,8 @@ TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
     ui.app_shell->ensure_initialized();
     const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
 
-    const bool has_windows = ui.cmd_registry.find("app.new_window") != nullptr;
-    const auto* new_window = find_item(bar, "File", "New Window");
+    const bool  has_windows = ui.cmd_registry.find("app.new_window") != nullptr;
+    const auto* new_window  = find_item(bar, "File", "New Window");
     EXPECT_EQ(new_window != nullptr, has_windows);
     if (new_window)
     {

@@ -613,7 +613,7 @@ bool LegendInteraction::draw(AxesBase&           axes,
         const bool mouse_held = ImGui::IsMouseDown(ImGuiMouseButton_Left)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Right)
                                 || ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        position          = legend_layout::hold_best_corner(
+        position = legend_layout::hold_best_corner(
             prev,
             position,
             following || mouse_held,

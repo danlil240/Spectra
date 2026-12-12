@@ -19,7 +19,7 @@ namespace spectra
 {
 class LayoutManager;
 class UndoManager;
-}
+}   // namespace spectra
 
 namespace spectra::ui::data_sidebar
 {

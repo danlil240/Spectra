@@ -245,11 +245,11 @@ CsvPlotRequest CsvPickerModel::make_request(const std::string& path,
                                             bool               figure_has_other_data) const
 {
     CsvPlotRequest r;
-    r.path   = path;
-    r.data   = data_;
-    r.x_col  = x_col_;
-    r.y_cols = selected_in_column_order();
-    r.z_col  = z_col_;
+    r.path      = path;
+    r.data      = data_;
+    r.x_col     = x_col_;
+    r.y_cols    = selected_in_column_order();
+    r.z_col     = z_col_;
     r.layout    = layout(figure_has_other_data);
     r.sort_by_x = sort_by_x_ && !x_in_order();
     return r;

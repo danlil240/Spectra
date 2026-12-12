@@ -722,7 +722,7 @@ TEST_F(FigureManagerTest, RemoveLastFigureSetsInvalidActive)
 
 TEST_F(FigureManagerTest, ReopenClosedFigureBringsBackItsDataAndName)
 {
-    FigureManager mgr(registry_);
+    FigureManager  mgr(registry_);
     const FigureId plot = mgr.create_figure();
     mgr.get_figure(plot)->axes_mut()[0]->line(std::vector<float>{0.0f, 1.0f},
                                               std::vector<float>{2.0f, 3.0f});
@@ -749,7 +749,7 @@ TEST_F(FigureManagerTest, ReopenClosedFigureBringsBackItsDataAndName)
 
 TEST_F(FigureManagerTest, CloseOthersCanBeReopenedNewestFirst)
 {
-    FigureManager mgr(registry_);
+    FigureManager         mgr(registry_);
     std::vector<FigureId> ids;
     for (const char* name : {"A", "B", "C"})
     {

@@ -3322,9 +3322,9 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             bool forced = false;
             if (changed && view.primary)
             {
-                const double off = offset_for_log(0);
-                double       lo  = std::numeric_limits<double>::infinity();
-                double       hi  = -lo;
+                const double off   = offset_for_log(0);
+                double       lo    = std::numeric_limits<double>::infinity();
+                double       hi    = -lo;
                 bool         mixed = false;
                 for (const auto& f : group.fields)
                 {

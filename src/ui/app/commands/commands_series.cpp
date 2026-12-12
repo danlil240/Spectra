@@ -275,37 +275,38 @@ std::vector<CommandDescriptor> make_series_commands(CommandContext& ctx)
     // Palette entries for the property edits people search for ("line
     // width", "marker", "title", "label"): they open the inspector on the
     // selected (else the first) series, or on the last clicked axes.
-    cmds.push_back(
-        {"series.edit_style",
-         "Edit Series Style (Label, Color, Line Width, Marker)...",
-         "",
-         "Series",
-         static_cast<uint16_t>(ui::Icon::Palette),
-         [&]()
-         {
-             if (!imgui_ui || !imgui_ui->is_initialized())
-                 return;
-             Figure* fig = fig_mgr.active_figure() ? fig_mgr.active_figure() : active_figure;
-             if (!fig)
-                 return;
-             Series*     target = nullptr;
-             const auto& sel    = imgui_ui->selection_context();
-             const auto  live   = series_ops::live_selection(imgui_ui->series_ops_host(), sel);
-             if (!live.empty() && sel.figure == fig)
-                 target = live.front().series;
-             for (const auto& ab : fig->all_axes())
-                 if (!target && ab && !ab->series().empty())
-                     target = ab->series().front().get();
-             for (const auto& ax : fig->axes())
-                 if (!target && ax && !ax->series().empty())
-                     target = ax->series().front().get();
-             if (!target)
-             {
-                 ui_ctx.toasts.info("No series to edit", "Plot some data first");
-                 return;
-             }
-             imgui_ui->show_series_in_inspector(*fig, target);
-         }});
+    cmds.push_back({"series.edit_style",
+                    "Edit Series Style (Label, Color, Line Width, Marker)...",
+                    "",
+                    "Series",
+                    static_cast<uint16_t>(ui::Icon::Palette),
+                    [&]()
+                    {
+                        if (!imgui_ui || !imgui_ui->is_initialized())
+                            return;
+                        Figure* fig =
+                            fig_mgr.active_figure() ? fig_mgr.active_figure() : active_figure;
+                        if (!fig)
+                            return;
+                        Series*     target = nullptr;
+                        const auto& sel    = imgui_ui->selection_context();
+                        const auto  live =
+                            series_ops::live_selection(imgui_ui->series_ops_host(), sel);
+                        if (!live.empty() && sel.figure == fig)
+                            target = live.front().series;
+                        for (const auto& ab : fig->all_axes())
+                            if (!target && ab && !ab->series().empty())
+                                target = ab->series().front().get();
+                        for (const auto& ax : fig->axes())
+                            if (!target && ax && !ax->series().empty())
+                                target = ax->series().front().get();
+                        if (!target)
+                        {
+                            ui_ctx.toasts.info("No series to edit", "Plot some data first");
+                            return;
+                        }
+                        imgui_ui->show_series_in_inspector(*fig, target);
+                    }});
 
     cmds.push_back({"axes.edit_properties",
                     "Edit Axes (Title, Axis Labels, Limits)...",

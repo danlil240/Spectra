@@ -504,6 +504,15 @@ class InputHandler
     // undo step is still the newest one with nothing undone / redone since.
     std::weak_ptr<ViewHistoryEntry> view_undo_entry_;
     uint64_t                        view_undo_revision_ = 0;
+    // The run of consecutive view changes that undo step covers (owned by
+    // the step): a new change extends it while the step is still the newest.
+    struct ViewUndoRun
+    {
+        Figure*                    figure = nullptr;
+        std::weak_ptr<ViewHistory> history;
+        ViewHistory::EntryRun      entries;
+    };
+    std::weak_ptr<ViewUndoRun> view_undo_run_;
 
     // Wheel steps closer together than this form one history entry
     static constexpr std::chrono::milliseconds WHEEL_COALESCE_WINDOW{600};

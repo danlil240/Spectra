@@ -489,9 +489,11 @@ TEST_F(WindowUiFixture, ArrowPanAndZoomMoveLinkedAxesAndUndoTogether)
     EXPECT_DOUBLE_EQ(bottom()->x_limits().min, top()->x_limits().min);
     EXPECT_DOUBLE_EQ(bottom()->x_limits().max, top()->x_limits().max);
 
-    // Each keyboard step is one undo entry covering both axes.
-    ASSERT_TRUE(ui_->undo_mgr.undo());
+    // Each keyboard step is one Back entry covering both axes; together
+    // they are one undo step (a run of navigation).
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.back"));
     EXPECT_NEAR(bottom()->x_limits().min, 1.0, 1e-9);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     ASSERT_TRUE(ui_->undo_mgr.undo());
     EXPECT_NEAR(top()->x_limits().min, 0.0, 1e-9);
     EXPECT_NEAR(bottom()->x_limits().min, 0.0, 1e-9);

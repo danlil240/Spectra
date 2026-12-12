@@ -547,6 +547,52 @@ TEST_F(ViewInputFixture, PanDragIsOneEntryUndoneByCtrlZ)
     EXPECT_TRUE(handler_.can_view_back());
 }
 
+// QA S3-35: a run of pans / zooms is one undo step, so the edit before it
+// is one Ctrl+Z further away, and Ctrl+Z after Back never moves the view
+// forward.
+TEST_F(ViewInputFixture, NavigationRunIsOneUndoStepAndCtrlZNeverGoesForward)
+{
+    bool edited = false;
+    undo_.push(UndoAction{"Edit", [&edited]() { edited = false; }, [&edited]() { edited = true; }});
+    edited = true;
+
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5));          // zoom
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);  // zoom X
+    handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kCtrl);   // zoom Y
+    handler_.set_tool_mode(ToolMode::Pan);
+    drag(kLeft, px(0.5), py(0.5), px(0.6), py(0.5));          // pan
+    const auto last_x = axes().x_limits();
+    ASSERT_NE(history(), nullptr);
+    EXPECT_EQ(history()->size(), 4u);
+    EXPECT_EQ(undo_.undo_count(), 2u);
+    EXPECT_EQ(undo_.undo_description(), "4 view changes");
+
+    // Back twice, then Ctrl+Z: the view from before the run, not forward.
+    ASSERT_TRUE(handler_.view_back());
+    ASSERT_TRUE(handler_.view_back());
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+    EXPECT_DOUBLE_EQ(axes().y_limits().max, 10.0);
+    EXPECT_FALSE(handler_.can_view_back());
+    EXPECT_TRUE(edited);
+    ASSERT_TRUE(undo_.undo());   // the edit
+    EXPECT_FALSE(edited);
+
+    ASSERT_TRUE(undo_.redo());
+    ASSERT_TRUE(undo_.redo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, last_x.min);
+    EXPECT_FALSE(handler_.can_view_forward());
+
+    // Back to the start of the run, then Ctrl+Z: the view stays.
+    while (handler_.view_back())
+    {
+    }
+    ASSERT_TRUE(undo_.undo());
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 0.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 10.0);
+}
+
 TEST_F(ViewInputFixture, ClickWithoutDragRecordsNothing)
 {
     handler_.set_tool_mode(ToolMode::Pan);
@@ -808,6 +854,7 @@ class ViewUiFixture : public ::testing::Test
 constexpr int kKeyLeft  = 263;
 constexpr int kKeyRight = 262;
 constexpr int kKeyZ     = 90;
+constexpr int kKeyY     = 89;
 
 }   // namespace
 
@@ -846,12 +893,15 @@ TEST_F(ViewUiFixture, PaletteCommandsAndCtrlZUndoViewChangesInOrder)
     ASSERT_TRUE(ui_->cmd_registry.execute("view.forward"));
     EXPECT_NEAR(ax()->y_limits().min, 1.0, 1e-9);
 
-    // Ctrl+Z undoes the pan, then the zoom.
+    // Ctrl+Z undoes the zoom and the pan together (one run of navigation),
+    // Ctrl+Y re-applies both.
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), 1u);
     ASSERT_TRUE(press(kKeyZ, kCtrl));
     EXPECT_DOUBLE_EQ(ax()->y_limits().min, 0.0);
-    EXPECT_DOUBLE_EQ(ax()->x_limits().max, after_x.max);
-    ASSERT_TRUE(press(kKeyZ, kCtrl));
     EXPECT_DOUBLE_EQ(ax()->x_limits().max, 10.0);
+    ASSERT_TRUE(press(kKeyY, kCtrl));
+    EXPECT_NEAR(ax()->y_limits().min, 1.0, 1e-9);
+    EXPECT_DOUBLE_EQ(ax()->x_limits().max, after_x.max);
 }
 
 TEST_F(ViewUiFixture, ResetAndAutofitAreRecorded)

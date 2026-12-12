@@ -9,11 +9,13 @@
 // Forward re-applies its "after" state, and a new change drops the entries
 // ahead of the cursor, like a browser history.
 //
-// Relation to Ctrl+Z: InputHandler also pushes each new entry onto the undo
-// stack, so Ctrl+Z / Ctrl+Y undo and redo view changes in order with other
-// edits (one step per drag or wheel burst) and keep this cursor in step.
-// Back / Forward only walk view states: they are navigation, not edits, and
-// push nothing onto the undo stack.
+// Relation to Ctrl+Z: InputHandler also puts the entries on the undo stack,
+// consecutive ones (nothing else pushed, undone or redone in between) as one
+// step: Ctrl+Z returns to the view from before that run of navigation, even
+// after Back / Forward inside it, and the next Ctrl+Z undoes the edit before
+// it; Ctrl+Y re-applies the run's last view.  The cursor is kept in step.
+// Back / Forward walk the entries one at a time: they are navigation, not
+// edits, and push nothing onto the undo stack.
 
 #include <chrono>
 #include <cstddef>
@@ -97,6 +99,15 @@ class ViewHistory
     // and moves the cursor across the entry when it is the adjacent one.
     const ViewState& undo_entry(const std::shared_ptr<ViewHistoryEntry>& entry);
     const ViewState& redo_entry(const std::shared_ptr<ViewHistoryEntry>& entry);
+
+    // Undo / redo of @p run, consecutive entries pushed as one undo step.
+    // Undo returns the state from before the run's first entry and moves the
+    // cursor there; nullptr when the cursor is already at or before it (the
+    // view is already older: Ctrl+Z never moves the view forward).  Redo
+    // returns the state after the run's last entry, the cursor just after it.
+    using EntryRun = std::vector<std::shared_ptr<ViewHistoryEntry>>;
+    const ViewState* undo_run(const EntryRun& run);
+    const ViewState* redo_run(const EntryRun& run);
 
     // Labels of the entries Back / Forward would cross ("" at an end).
     std::string back_label() const;

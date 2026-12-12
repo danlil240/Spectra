@@ -1519,26 +1519,45 @@ void InputHandler::record_view_change(Figure*                             fig,
     if (result.coalesced || !undo_mgr_)
         return;
 
-    std::weak_ptr<ViewHistory> weak  = history;
-    auto                       entry = result.entry;
+    // Consecutive view changes are one undo step (S3-35): Ctrl+Z after a
+    // run of pans / zooms goes back to the view before them in one press,
+    // also after Back / Forward inside the run, never forward.
+    auto entry = result.entry;
+    if (auto run = view_undo_run_.lock();
+        run && run->figure == fig && run->history.lock() == history && !undo_mgr_->in_group()
+        && undo_mgr_->revision() == view_undo_revision_)
+    {
+        run->entries.push_back(entry);
+        undo_mgr_->rename_last(std::to_string(run->entries.size()) + " view changes");
+        view_undo_entry_ = entry;
+        return;
+    }
+
+    auto run     = std::make_shared<ViewUndoRun>();
+    run->figure  = fig;
+    run->history = history;
+    run->entries.push_back(entry);
     undo_mgr_->push(UndoAction{entry->label,
-                               [this, weak, entry, fig]()
+                               [this, run, fig]()
                                {
-                                   auto h = weak.lock();
+                                   auto h = run->history.lock();
                                    if (!h)
                                        return;   // figure closed
                                    finalize_pending_view();
-                                   apply_view(fig, h->undo_entry(entry));
+                                   if (const ViewState* st = h->undo_run(run->entries))
+                                       apply_view(fig, *st);
                                },
-                               [this, weak, entry, fig]()
+                               [this, run, fig]()
                                {
-                                   auto h = weak.lock();
+                                   auto h = run->history.lock();
                                    if (!h)
                                        return;
                                    finalize_pending_view();
-                                   apply_view(fig, h->redo_entry(entry));
+                                   if (const ViewState* st = h->redo_run(run->entries))
+                                       apply_view(fig, *st);
                                },
                                fig});
+    view_undo_run_      = run;
     view_undo_entry_    = entry;
     view_undo_revision_ = undo_mgr_->revision();
 }

@@ -109,6 +109,13 @@ std::string UndoManager::redo_description() const
     return redo_stack_.empty() ? "" : redo_stack_.back().description;
 }
 
+void UndoManager::rename_last(std::string description)
+{
+    std::lock_guard lock(mutex_);
+    if (group_depth_ == 0 && !undo_stack_.empty())
+        undo_stack_.back().description = std::move(description);
+}
+
 uint64_t UndoManager::revision() const
 {
     std::lock_guard lock(mutex_);

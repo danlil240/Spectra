@@ -1,11 +1,13 @@
 #pragma once
 
-// View history: the Back / Forward list of 2D view states of a figure.
+// View history: the Back / Forward list of view states of a figure.
 //
 // Every completed view change (drag pan, a wheel-zoom burst, box zoom,
 // auto-fit / home, keyboard pan / zoom, axis-range edits in the Inspector)
 // is one entry holding the limits of every axes it moved (the axes and its
-// linked peers) before and after.  Back restores an entry's "before" state,
+// linked peers) before and after.  3D camera moves (orbit, pan, zoom, view
+// presets and the view cube, fit) are entries too, holding the camera and
+// the three ranges of the 3D axes.  Back restores an entry's "before" state,
 // Forward re-applies its "after" state, and a new change drops the entries
 // ahead of the cursor, like a browser history.
 //
@@ -21,6 +23,7 @@
 #include <cstddef>
 #include <memory>
 #include <spectra/axes.hpp>
+#include <spectra/camera.hpp>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <unordered_map>
@@ -29,12 +32,20 @@
 namespace spectra
 {
 
-// Limits of one 2D axes.
+// Limits of one 2D axes, or (axes3d set, axes nullptr) the camera and
+// ranges of one 3D axes.
 struct AxesView
 {
     Axes*      axes = nullptr;
     AxisLimits x{};
     AxisLimits y{};
+
+    Axes3D*    axes3d = nullptr;
+    AxisLimits z{};
+    Camera     camera{};
+    // InputHandler's automatic-orthographic mark (a preset view that returns
+    // to perspective on orbit).
+    bool auto_ortho = false;
 };
 
 // Limits of a set of axes (no duplicates).
@@ -42,6 +53,7 @@ using ViewState = std::vector<AxesView>;
 
 // The entry for @p ax, or nullptr.
 const AxesView* find_axes_view(const ViewState& state, const Axes* ax);
+const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax);
 
 // Set (or add) @p ax's limits in @p state.
 void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
@@ -49,8 +61,9 @@ void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
 // True when both states hold the same axes with identical limits.
 bool same_view(const ViewState& a, const ViewState& b);
 
-// Set every axes of @p state that still belongs to @p fig to its limits
-// (stale pointers of removed axes are skipped).  Returns the count applied.
+// Set every axes of @p state that still belongs to @p fig to its limits, and
+// every 3D axes to its camera and ranges (stale pointers of removed axes are
+// skipped).  Returns the count applied.
 size_t apply_view_state(Figure& fig, const ViewState& state);
 
 struct ViewHistoryEntry

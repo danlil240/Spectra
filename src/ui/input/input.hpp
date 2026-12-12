@@ -287,6 +287,18 @@ class InputHandler
     ViewState capture_view(Axes* ax) const;
     // Limits of every 2D axes of @p fig.
     static ViewState capture_figure_view(const Figure& fig);
+    // Camera, ranges and automatic-orthographic mark of a 3D axes.
+    ViewState capture_view_3d(Axes3D* ax) const;
+    // Record a completed 3D camera / range change of @p ax (from @p before
+    // to its current state, or to @p after when given: an animation target)
+    // in the current figure's view history, like record_view_change.
+    void record_view_change_3d(Axes3D*                             ax,
+                               std::string                         label,
+                               ViewState                           before,
+                               ViewState                           after = {},
+                               std::string                         coalesce_key = {},
+                               std::chrono::steady_clock::duration coalesce_window =
+                                   std::chrono::steady_clock::duration::zero());
 
     // Record one completed view change of @p fig (nullptr: the current
     // figure): one Back/Forward entry and one undo step.  @p after holds the
@@ -522,22 +534,9 @@ class InputHandler
     AxisLimits drag3d_start_ylim_{};
     AxisLimits drag3d_start_zlim_{};
     Camera     drag3d_start_camera_{};
+    ViewState  drag3d_start_view_;   // for the view history entry of the drag
     Axes3D*    drag3d_axes_ = nullptr;
 
-    // 3D wheel zoom undo burst coalescing
-    struct Zoom3DBurst
-    {
-        Axes3D*                               axes = nullptr;
-        AxisLimits                            before_x{};
-        AxisLimits                            before_y{};
-        AxisLimits                            before_z{};
-        AxisLimits                            after_x{};
-        AxisLimits                            after_y{};
-        AxisLimits                            after_z{};
-        std::chrono::steady_clock::time_point last_time{};
-        uint64_t                              undo_revision = 0;
-    };
-    std::shared_ptr<Zoom3DBurst> zoom3d_burst_;
 
     // Modifier key tracking (updated from on_key)
     int mods_ = 0;

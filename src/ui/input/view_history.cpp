@@ -1,6 +1,7 @@
 #include "view_history.hpp"
 
 #include <algorithm>
+#include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
 #include <utility>
 
@@ -9,8 +10,20 @@ namespace spectra
 
 const AxesView* find_axes_view(const ViewState& state, const Axes* ax)
 {
+    if (!ax)
+        return nullptr;
     for (const auto& v : state)
         if (v.axes == ax)
+            return &v;
+    return nullptr;
+}
+
+const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax)
+{
+    if (!ax)
+        return nullptr;
+    for (const auto& v : state)
+        if (v.axes3d == ax)
             return &v;
     return nullptr;
 }
@@ -35,6 +48,19 @@ bool same_limits(const AxisLimits& a, const AxisLimits& b)
 {
     return a.min == b.min && a.max == b.max;
 }
+
+bool same_vec(const vec3& a, const vec3& b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+bool same_camera(const Camera& a, const Camera& b)
+{
+    return same_vec(a.position, b.position) && same_vec(a.target, b.target)
+           && same_vec(a.up, b.up) && a.projection_mode == b.projection_mode && a.fov == b.fov
+           && a.ortho_size == b.ortho_size && a.azimuth == b.azimuth
+           && a.elevation == b.elevation && a.distance == b.distance;
+}
 }   // namespace
 
 bool same_view(const ViewState& a, const ViewState& b)
@@ -43,6 +69,15 @@ bool same_view(const ViewState& a, const ViewState& b)
         return false;
     for (const auto& v : a)
     {
+        if (v.axes3d)
+        {
+            const AxesView* o = find_axes3d_view(b, v.axes3d);
+            if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y)
+                || !same_limits(v.z, o->z) || !same_camera(v.camera, o->camera)
+                || v.auto_ortho != o->auto_ortho)
+                return false;
+            continue;
+        }
         const AxesView* o = find_axes_view(b, v.axes);
         if (!o || !same_limits(v.x, o->x) || !same_limits(v.y, o->y))
             return false;
@@ -55,6 +90,21 @@ size_t apply_view_state(Figure& fig, const ViewState& state)
     size_t applied = 0;
     for (const auto& v : state)
     {
+        if (v.axes3d)
+        {
+            const auto& all3d = fig.all_axes();
+            if (std::none_of(all3d.begin(),
+                             all3d.end(),
+                             [&](const auto& p) { return p.get() == v.axes3d; }))
+                continue;
+            v.axes3d->xlim(v.x.min, v.x.max);
+            v.axes3d->ylim(v.y.min, v.y.max);
+            v.axes3d->zlim(v.z.min, v.z.max);
+            v.axes3d->camera() = v.camera;
+            v.axes3d->camera().update_position_from_orbit();
+            ++applied;
+            continue;
+        }
         if (!v.axes)
             continue;
         const auto& all = fig.axes();
@@ -87,10 +137,24 @@ ViewHistory::PushResult ViewHistory::push(std::string       label,
         {
             // Axes new to this burst (linked meanwhile) keep their first state.
             for (const auto& v : before)
-                if (!find_axes_view(top->before, v.axes))
+                if (v.axes3d ? !find_axes3d_view(top->before, v.axes3d)
+                             : !find_axes_view(top->before, v.axes))
                     top->before.push_back(v);
             for (const auto& v : after)
-                set_axes_view(top->after, v.axes, v.x, v.y);
+            {
+                if (!v.axes3d)
+                {
+                    set_axes_view(top->after, v.axes, v.x, v.y);
+                    continue;
+                }
+                auto it = std::find_if(top->after.begin(),
+                                       top->after.end(),
+                                       [&](const AxesView& t) { return t.axes3d == v.axes3d; });
+                if (it != top->after.end())
+                    *it = v;
+                else
+                    top->after.push_back(v);
+            }
             top->updated = now;
             return {top, true};
         }

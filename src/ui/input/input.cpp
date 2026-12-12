@@ -437,8 +437,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
                 if (transition_engine_)
                     transition_engine_->cancel_for_camera(&ax3d->camera());
                 set_axes3d_auto_ortho(ax3d, false);
-                if (zoom3d_burst_ && zoom3d_burst_->axes == ax3d)
-                    zoom3d_burst_.reset();
             }
         }
     }
@@ -449,7 +447,6 @@ void InputHandler::clear_figure_cache(Figure* fig)
         if (transition_engine_)
             transition_engine_->cancel_all();
         auto_ortho_axes_.clear();
-        zoom3d_burst_.reset();
     }
 
     if (!fig || figure_ == fig)

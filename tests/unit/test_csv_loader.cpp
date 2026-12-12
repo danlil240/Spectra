@@ -429,3 +429,38 @@ TEST(CsvLoader, ReportsProgress)
     EXPECT_TRUE(data.error.empty());
     EXPECT_FLOAT_EQ(progress.load(), 1.0f);
 }
+
+// QA S1-23: a space-separated .txt ("t x y" / "0.1 1 1") was read as one
+// column named "t x y" (then as "no numeric values"): spaces were never a
+// separator.
+TEST(CsvLoader, SpaceSeparatedColumns)
+{
+    const spectra::CsvData d =
+        spectra::parse_csv_text("t x y\n0.1 1 1\n0.2  2\t4\n  0.3 3 9  \n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    EXPECT_EQ(d.delimiter, ' ');
+    ASSERT_EQ(d.num_cols, 3u);
+    EXPECT_EQ(d.headers[0], "t");
+    EXPECT_EQ(d.headers[2], "y");
+    ASSERT_EQ(d.num_rows, 3u);
+    EXPECT_FLOAT_EQ(d.columns[0][2], 0.3f);
+    EXPECT_FLOAT_EQ(d.columns[1][1], 2.0f) << "a run of spaces is one separator";
+    EXPECT_FLOAT_EQ(d.columns[2][1], 4.0f) << "tabs and spaces mixed";
+    EXPECT_FLOAT_EQ(d.columns[2][2], 9.0f);
+
+    // Commas still win, and spaces inside a comma file stay in the fields.
+    const spectra::CsvData commas = spectra::parse_csv_text("my time,my value\n1, 2\n3, 4\n");
+    EXPECT_EQ(commas.delimiter, ',');
+    EXPECT_EQ(commas.num_cols, 2u);
+    EXPECT_EQ(commas.headers[1], "my value");
+
+    // One date-and-time column is not split at its space.
+    const spectra::CsvData stamps =
+        spectra::parse_csv_text("2024-01-02 09:30:00\n2024-01-02 09:31:00\n");
+    EXPECT_EQ(stamps.num_cols, 1u);
+
+    // Words with nothing to split them on: the message names the separators.
+    const spectra::CsvData one = spectra::parse_csv_text("name\nann\nbob\n");
+    EXPECT_NE(one.error.find("one column"), std::string::npos) << one.error;
+}
+

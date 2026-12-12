@@ -444,10 +444,37 @@ int count_delimiters(std::string_view line, char delim)
     return n;
 }
 
+// ' ' as the separator stands for runs of spaces and tabs ("t  x  y").
+bool is_whitespace_sep(char c)
+{
+    return c == ' ' || c == '\t';
+}
+
+// Number of whitespace runs between fields of `line` outside double quotes.
+int count_whitespace_runs(std::string_view line)
+{
+    line          = trim_view(line);
+    int  n        = 0;
+    bool in_quote = false;
+    bool in_run   = false;
+    for (char c : line)
+    {
+        if (c == '"')
+            in_quote = !in_quote;
+        const bool sep = !in_quote && is_whitespace_sep(c);
+        if (sep && !in_run)
+            ++n;
+        in_run = sep;
+    }
+    return n;
+}
+
 // Separator vote over the first data lines: the candidate that splits the most
 // lines into the same (non-zero) number of fields wins.  On a tie a tab,
 // semicolon or pipe beats the comma, because those files often carry decimal
-// commas ("1,5;2,5") while the reverse is rare.
+// commas ("1,5;2,5") while the reverse is rare.  When none of them splits
+// every line alike, runs of spaces and tabs separate the fields (' ') if they
+// do ("t x y" / "0.1 1 1").
 char detect_delimiter(const std::vector<std::string_view>& sample)
 {
     static constexpr char CANDIDATES[] = {'\t', ';', '|', ','};
@@ -473,6 +500,25 @@ char detect_delimiter(const std::vector<std::string_view>& sample)
             best       = cand;
         }
     }
+    if (static_cast<size_t>(best_lines) < sample.size() && !sample.empty())
+    {
+        // Every line must split alike, and a line that is one date and time
+        // ("2024-01-02 09:30:00") is a single field.
+        const int target = count_whitespace_runs(sample.front());
+        bool      alike  = target > 0;
+        for (std::string_view line : sample)
+        {
+            double when = 0.0;
+            if (!alike || count_whitespace_runs(line) != target
+                || try_parse_datetime(trim_view(line), when))
+            {
+                alike = false;
+                break;
+            }
+        }
+        if (alike)
+            return ' ';
+    }
     return best;
 }
 
@@ -489,6 +535,11 @@ void split_line(std::string_view               line,
     scratch.clear();
     if (scratch.capacity() < line.size() + 1)
         scratch.reserve(line.size() + 1);
+    // ' ': fields are separated by runs of spaces and tabs.
+    const bool whitespace = delim == ' ';
+    if (whitespace)
+        line = trim_view(line);
+    auto is_sep = [&](char c) { return whitespace ? is_whitespace_sep(c) : c == delim; };
 
     size_t pos = 0;
     while (true)
@@ -496,7 +547,7 @@ void split_line(std::string_view               line,
         size_t end        = pos;
         bool   in_quotes  = false;
         bool   has_quotes = false;
-        while (end < line.size() && (in_quotes || line[end] != delim))
+        while (end < line.size() && (in_quotes || !is_sep(line[end])))
         {
             if (line[end] == '"')
             {
@@ -531,6 +582,8 @@ void split_line(std::string_view               line,
         if (end >= line.size())
             break;
         pos = end + 1;
+        while (whitespace && pos < line.size() && is_whitespace_sep(line[pos]))
+            ++pos;
     }
 }
 
@@ -777,6 +830,9 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
 
     if (rows == 0)
         result.error = has_header ? "No data rows below the header" : "File is empty";
+    else if (total_numeric == 0 && ncols == 1)
+        result.error = "No numeric values found in its one column. Separate the columns with "
+                       "commas, semicolons, tabs, pipes or spaces";
     else if (total_numeric == 0)
         result.error = "No numeric values found";
     return result;

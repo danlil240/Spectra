@@ -85,9 +85,27 @@ bool is_transform_target(const Series* s)
     return is_xy_series(s) && !s->is_reference_line() && !series_x(*s).empty();
 }
 
-// Copies keep the source colour and differ by line (or marker) style.
-void make_distinguishable(SeriesSnapshot& snap)
+// The first palette slot no series of `ax` uses: a copy gets its own colour.
+int unused_color_slot(const Axes& ax)
 {
+    std::vector<int> used;
+    for (const auto& sp : ax.series())
+    {
+        if (sp && sp->auto_color_index() >= 0)
+            used.push_back(sp->auto_color_index());
+    }
+    int slot = 0;
+    while (std::find(used.begin(), used.end(), slot) != used.end())
+        ++slot;
+    return slot;
+}
+
+// Copies get the next free palette colour and a dashed line (or another
+// marker), so source and copy differ in the plot and in the legend.
+void make_distinguishable(SeriesSnapshot& snap, const Axes& ax)
+{
+    snap.auto_color_index = unused_color_slot(ax);
+
     if (snap.type == SeriesSnapshot::Type::Line && snap.style.line_style != LineStyle::None)
     {
         snap.style.line_style =
@@ -509,7 +527,7 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
             c.snap.label   = name;
             c.snap.visible = true;
             c.x_off        = x_off;
-            make_distinguishable(c.snap);
+            make_distinguishable(c.snap, *c.axes);
             c.current = create_copy(*c.axes, c.source, c.snap, c.x_off);
             if (c.current)
                 result.created.push_back(c.current);

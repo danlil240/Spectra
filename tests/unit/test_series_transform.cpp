@@ -194,8 +194,11 @@ TEST(SeriesTransformApply, CopyAddsSeriesNextToSourceAndKeepsSource)
     EXPECT_EQ(p.top->series()[2].get(), p.accel);
 
     EXPECT_EQ(copy->label(), "speed" + kDot + "d/dt");
-    EXPECT_EQ(copy->auto_color_index(), slot);          // same colour family...
-    EXPECT_EQ(copy->line_style(), LineStyle::Dashed);   // ...but dashed
+    // S5-04: a palette colour no series of the plot has, and dashed.
+    EXPECT_NE(copy->auto_color_index(), slot);
+    EXPECT_NE(copy->auto_color_index(), p.accel->auto_color_index());
+    EXPECT_GE(copy->auto_color_index(), 0);
+    EXPECT_EQ(copy->line_style(), LineStyle::Dashed);
     for (float v : copy->y_data())
         EXPECT_FLOAT_EQ(v, 2.0f);
 

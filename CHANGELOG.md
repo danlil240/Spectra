@@ -11,6 +11,12 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+ROS 2 topics, live MAVLink, PX4 logs and the spectrum and spectrogram views now work in the main
+app, not only in `spectra-ros` and `spectra-px4`. Also native plugins, a rebuilt CSV loader, log scale
+and undo in the GUI, a figure-only export, and the fixes from a full UI/UX QA pass.
+
 ### Added
 
 - Show Spectrum and Show Spectrogram of a line or scatter series in the main app: select one series, then right-click the plot or use the command palette. The result opens in a new figure (frequency in Hz from the series' x in seconds, power in dB). This is the same view as in spectra-px4.
@@ -524,7 +530,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/danlil240/Spectra/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/danlil240/Spectra/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/danlil240/Spectra/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/danlil240/Spectra/compare/v0.4.0...v0.4.1

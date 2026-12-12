@@ -360,11 +360,35 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                 // resolves paths directly, so no array index is split off.
                 const bool clicked =
                     ImGui::Selectable(field.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+                // Enter on the focused row (arrow keys or Tab reach it) adds it like a
+                // double-click.
+                const bool enter = ImGui::IsItemFocused()
+                                   && (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+                                       || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+                auto add = [&](bool new_subplot)
+                {
+                    if (field_cb_)
+                        field_cb_(topic, field, -1, multi_id, log_id, new_subplot);
+                };
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
                                          | ImGuiHoveredFlags_NoSharedDelay))
-                    ImGui::SetTooltip("Double-click: add to the plot you last clicked\n"
+                    ImGui::SetTooltip("Double-click or Enter: add to the plot you last clicked\n"
                                       "Shift+double-click: new subplot\n"
+                                      "Right-click: more ways to add\n"
                                       "Drag: drop on any plot");
+                if (ImGui::BeginPopupContextItem())   // the row's own id: one menu per field
+                {
+                    if (ImGui::MenuItem("Add to Selected Plot"))
+                        add(false);
+                    if (new_subplot_supported_ && ImGui::MenuItem("Add to New Subplot"))
+                        add(true);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Copy Name"))
+                        ImGui::SetClipboardText((topic_key + "." + field).c_str());
+                    ImGui::EndPopup();
+                }
+                if (enter)
+                    add(ImGui::GetIO().KeyShift);
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
                 {
                     Px4FieldDragPayload payload =
@@ -374,14 +398,8 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                     ImGui::Text("%s.%s", topic_key.c_str(), field.c_str());
                     ImGui::EndDragDropSource();
                 }
-                if (clicked)
-                {
-                    if (ImGui::IsMouseDoubleClicked(0))
-                    {
-                        if (field_cb_)
-                            field_cb_(topic, field, -1, multi_id, log_id);
-                    }
-                }
+                if (clicked && ImGui::IsMouseDoubleClicked(0))
+                    add(ImGui::GetIO().KeyShift);
             }
             ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
             ImGui::TreePop();

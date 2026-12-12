@@ -389,17 +389,15 @@ bool Px4AppShell::init()
                const std::string& field,
                int                array_idx,
                uint8_t            multi_id,
-               uint8_t            log_id)
+               uint8_t            log_id,
+               bool               new_subplot)
         {
-            // Joins the selected subplot; Shift makes a new one.
-            bool new_subplot = false;
-#ifdef SPECTRA_USE_IMGUI
-            new_subplot = ImGui::GetCurrentContext() && ImGui::GetIO().KeyShift;
-#endif
+            // Joins the selected subplot; Shift (or the field menu) makes a new one.
             activate_field(
                 make_field_drag_payload(topic, field, array_idx, false, multi_id, log_id),
                 new_subplot);
         });
+    file_panel_->set_new_subplot_supported(true);
 
     // A click on a row of the Log tab centres the plots on that time.
     file_panel_->set_seek_callback([this](double t) { center_plots_on(t); });

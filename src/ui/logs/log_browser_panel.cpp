@@ -116,7 +116,8 @@ void LogBrowserPanel::wire_px4_panel(OpenFile& file)
                    const std::string& field,
                    int                array_idx,
                    uint8_t            multi_id,
-                   uint8_t            log_id)
+                   uint8_t            log_id,
+                   bool /*new_subplot*/)
         {
             if (log_id != 0)   // no comparison log here
                 return;

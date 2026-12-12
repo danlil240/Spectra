@@ -42,15 +42,21 @@ class ULogFilePanel
     ULogFilePanel(const ULogFilePanel&)            = delete;
     ULogFilePanel& operator=(const ULogFilePanel&) = delete;
 
-    // Set callback for when a field is double-clicked (add to plot).
+    // Set callback for when a field is double-clicked, activated with Enter or
+    // added from its context menu (add to plot).
     // `field` is the full field path ("q[2]", "pos.x"); array_idx is -1.
     // `log_id` is 0 for the primary log, 1 for the comparison log.
+    // `new_subplot`: Shift was held, or the menu's "Add to New Subplot" was picked.
     using FieldCallback = std::function<void(const std::string& topic,
                                              const std::string& field,
                                              int                array_idx,
                                              uint8_t            multi_id,
-                                             uint8_t            log_id)>;
+                                             uint8_t            log_id,
+                                             bool               new_subplot)>;
     void set_field_callback(FieldCallback cb) { field_cb_ = std::move(cb); }
+    // The host can put a field into a subplot of its own: the field menu then
+    // offers "Add to New Subplot".
+    void set_new_subplot_supported(bool on) { new_subplot_supported_ = on; }
 
     // Set callback for file open requests.
     using FileCallback = std::function<void(const std::string& path)>;
@@ -222,6 +228,7 @@ class ULogFilePanel
     std::string           param_export_dir_;
 
     FieldCallback field_cb_;
+    bool          new_subplot_supported_{false};
     FileCallback  file_cb_;
     SeekCallback  seek_cb_;
     double        time_offset_s_{0.0};

@@ -189,6 +189,47 @@ TEST(SeriesOps, CopyKeepsTheSource)
     EXPECT_TRUE(f.ax(2).series().empty());
 }
 
+// Series context menu "Move to > New Subplot Below" (QA S2-05).
+TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
+{
+    Fixture f;
+    auto&   a = f.add_line(1, 0.0f, 1.0f, "a");
+    f.add_line(1, 5.0f, 6.0f, "b");
+
+    Axes* made = series_ops::transfer_to_new_subplot(f.host,
+                                                     {f.ref(1), &a},
+                                                     false,
+                                                     "Move series to new subplot");
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    ASSERT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "b");
+    ASSERT_EQ(made->series().size(), 1u);
+    EXPECT_EQ(made->series()[0]->label(), "a");
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+    EXPECT_EQ(f.undo.undo_description(), "Move series to new subplot");
+
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_TRUE(made->series().empty());
+}
+
+TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)
+{
+    Fixture f;
+    auto&   a    = f.add_line(1, 0.0f, 1.0f, "a");
+    Axes*   made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, true, "Copy");
+    ASSERT_NE(made, nullptr);
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+    EXPECT_EQ(made->series().size(), 1u);
+
+    // A stale ref adds nothing.
+    EXPECT_EQ(series_ops::transfer_to_new_subplot(f.host, {f.ref(2), &a}, false, "Move"),
+              nullptr);
+    EXPECT_EQ(f.figures[2]->axes().size(), 1u);
+}
+
 TEST(SeriesOps, RecordAddedSinceMakesPlotUndoable)
 {
     Fixture f;

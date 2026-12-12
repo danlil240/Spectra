@@ -539,6 +539,9 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_figure_title_callback(
             [fig_mgr_ptr](size_t fig_idx) -> std::string
             { return fig_mgr_ptr->get_title(static_cast<FigureId>(fig_idx)); });
+        ui->imgui_ui->set_new_figure_callback(
+            [fig_mgr_ptr](std::function<void(FigureId)> on_created)
+            { fig_mgr_ptr->queue_create(std::move(on_created)); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId

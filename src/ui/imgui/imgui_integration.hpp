@@ -1300,6 +1300,16 @@ class ImGuiIntegration
         get_figure_title_ = std::move(cb);
     }
 
+    // Opens a new figure and calls `on_created` with its id once it exists
+    // (the series context menu's "Move to > New Figure").  Unset: no item.
+    using NewFigureFn = std::function<void(std::function<void(FigureId)> on_created)>;
+    void set_new_figure_callback(NewFigureFn fn) { new_figure_fn_ = std::move(fn); }
+
+   private:
+    NewFigureFn new_figure_fn_;
+
+   public:
+
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
     // Owned by WindowUIContext.  Without them nothing is drawn.
     void set_document_session(DocumentSession* doc) { document_ = doc; }

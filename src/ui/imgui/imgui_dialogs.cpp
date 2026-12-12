@@ -917,6 +917,38 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         pending_series_action_target_ = nullptr;
     }
 
+    // A right-clicked series that is not selected becomes the selection, as in
+    // a file list: the menu's Copy / Cut / Delete / Spectrum items act on it.
+    // A series that is part of a multi-selection keeps that selection.
+    auto select_for_menu = [&](Series* s)
+    {
+        if (!s
+            || (selection_ctx_.type == ui::SelectionType::Series
+                && selection_ctx_.figure == &figure && selection_ctx_.is_selected(s)))
+            return;
+        AxesBase* owner = find_series_owner(figure, s);
+        if (!owner)
+            return;
+        int ax_idx = 0;
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+        {
+            const auto& ax = figure.axes()[i];
+            if (ax && (ax.get() == owner || ax->twin() == owner))
+                ax_idx = static_cast<int>(i);
+        }
+        for (size_t i = 0; i < figure.all_axes().size(); ++i)
+            if (figure.all_axes()[i].get() == owner)
+                ax_idx = static_cast<int>(i);
+        int s_idx = 0;
+        for (size_t i = 0; i < owner->series().size(); ++i)
+            if (owner->series()[i].get() == s)
+                s_idx = static_cast<int>(i);
+        select_series_no_toggle(&figure, dynamic_cast<Axes*>(owner), ax_idx, s, s_idx);
+        selection_ctx_.axes_base = owner;
+        if (!selection_ctx_.selected_series.empty())
+            selection_ctx_.selected_series[0].axes_base = owner;
+    };
+
     // Right-click on a legend entry: the legend records it (its window owns the mouse, so the
     // press below is never armed); open the menu for that series and its axes.
     if (series_context_menu_enabled_ && data_interaction_)
@@ -927,6 +959,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         {
             context_menu_axes_   = req.axes;
             context_menu_series_ = req.series;
+            select_for_menu(req.series);
             ImGui::OpenPopup("##axes_context_menu");
         }
     }
@@ -975,44 +1008,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                         context_menu_series_ = const_cast<Series*>(np.series);
                 }
 
-                // Auto-select nearest series on right-click only in Select mode
-                // so series selection behavior is mode-gated (MATLAB-like).
-                // Use select_series_no_toggle() to always select (never deselect).
-                // This path handles 3D axes (all_axes) and sets axes_base properly.
-                if (data_interaction_ && interaction_mode_ == ToolMode::Select)
+                // The clicked line is selected in every mode; in Select mode a
+                // line up to 40 px away is too (MATLAB-like), never deselected.
+                Series* pick = context_menu_series_;
+                if (!pick && data_interaction_ && interaction_mode_ == ToolMode::Select)
                 {
                     const auto& np = data_interaction_->nearest_point();
                     if (np.found && np.distance_px <= 40.0f && np.series)
-                    {
-                        // 2D axes live in figure.axes(), 3D axes in all_axes().
-                        auto try_select = [&](AxesBase* axes_ptr, int ax_idx) -> bool
-                        {
-                            if (!axes_ptr)
-                                return false;
-                            int s_idx = 0;
-                            for (auto& sp : axes_ptr->series())
-                            {
-                                if (sp.get() == np.series)
-                                {
-                                    select_series_no_toggle(&figure,
-                                                            dynamic_cast<Axes*>(axes_ptr),
-                                                            ax_idx,
-                                                            sp.get(),
-                                                            s_idx);
-                                    selection_ctx_.axes_base = axes_ptr;
-                                    return true;
-                                }
-                                s_idx++;
-                            }
-                            return false;
-                        };
-                        bool found = false;
-                        for (size_t i = 0; !found && i < figure.axes().size(); ++i)
-                            found = try_select(figure.axes()[i].get(), static_cast<int>(i));
-                        for (size_t i = 0; !found && i < figure.all_axes().size(); ++i)
-                            found = try_select(figure.all_axes()[i].get(), static_cast<int>(i));
-                    }
+                        pick = const_cast<Series*>(np.series);
                 }
+                select_for_menu(pick);
 
                 ImGui::OpenPopup("##axes_context_menu");
             }
@@ -1088,15 +1093,16 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         // The adapter apps have no inspector and unregister its command.
         menu_state.has_inspector =
             !command_registry_ || command_registry_->find("panel.toggle_inspector");
-        // The series items below act on the clicked series; a leftover selection
-        // would only repeat them.
+        // The series items below act on the clicked series.  The selection
+        // items (Copy / Cut / Delete, Spectrum) stay when the clicked series is
+        // part of the selection (opening the menu selects it).
         AxesBase* series_owner =
             context_menu_series_ ? find_series_owner(figure, context_menu_series_) : nullptr;
         if (!series_owner)
             context_menu_series_ = nullptr;
         // Only a selection on this figure: the menu acts on the plot it opened on.
         if (selection_ctx_.type == ui::SelectionType::Series && selection_ctx_.figure == &figure
-            && !context_menu_series_)
+            && (!context_menu_series_ || selection_ctx_.is_selected(context_menu_series_)))
             menu_state.selected_series = selection_ctx_.selected_series.size();
         // The spectrum opens as a new figure, so only where figures are shown.
         if (canvas_visible_ && menu_state.selected_series == 1)
@@ -1120,15 +1126,33 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         menu_state.legend_position = static_cast<int>(figure.legend().position);
         const auto items           = build_axes_context_menu(menu_state, command_registry_);
 
-        // Header
+        // Header: the series name over a menu opened on a series, else the axes.
+        auto draw_caption = [&colors](const std::string& text)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImVec4(colors.text_secondary.r,
+                                         colors.text_secondary.g,
+                                         colors.text_secondary.b,
+                                         0.7f));
+            ImGui::TextUnformatted(text.c_str());
+            ImGui::PopStyleColor();
+        };
         ImGui::PushFont(font_heading_);
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ImVec4(colors.text_secondary.r,
-                                     colors.text_secondary.g,
-                                     colors.text_secondary.b,
-                                     0.7f));
-        ImGui::TextUnformatted(axes_label.c_str());
-        ImGui::PopStyleColor();
+        if (context_menu_series_)
+        {
+            const std::string name =
+                fit_label_middle(context_menu_series_->label(),
+                                 300.0f,
+                                 LabelFont::Label,
+                                 [](const std::string& t, LabelFont)
+                                 { return ImGui::CalcTextSize(t.c_str()).x; })
+                    .text;
+            draw_caption(name.empty() ? std::string("Series") : name);
+        }
+        else
+        {
+            draw_caption(axes_label);
+        }
         ImGui::PopFont();
 
         auto draw_separator = [&colors]()
@@ -1232,19 +1256,6 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 return clicked;
             };
 
-            const std::string name = fit_label_middle(context_menu_series_->label(),
-                                                      item_w,
-                                                      LabelFont::Label,
-                                                      [](const std::string& t, LabelFont)
-                                                      { return ImGui::CalcTextSize(t.c_str()).x; })
-                                         .text;
-            ImGui::PushStyleColor(ImGuiCol_Text,
-                                  ImVec4(colors.text_secondary.r,
-                                         colors.text_secondary.g,
-                                         colors.text_secondary.b,
-                                         0.8f));
-            ImGui::TextUnformatted(name.empty() ? "Series" : name.c_str());
-            ImGui::PopStyleColor();
 
             Series* const target = context_menu_series_;
             if (series_item(target->visible() ? "Hide" : "Show", "visible", false))
@@ -1282,22 +1293,73 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                                            "Duplicate series");
                 }
                 const auto targets = series_ops::transfer_targets(series_ops_host_, target_ref);
-                auto       transfer_menu = [&](const char* label, bool copy)
+                // A 2D series can also go to a new figure or a new subplot.
+                const bool is_2d       = dynamic_cast<Axes*>(series_owner) != nullptr;
+                const bool can_new_fig = is_2d && static_cast<bool>(new_figure_fn_);
+                bool       can_new_sub = is_2d;
+                for (const auto& ab : figure.all_axes())
+                    if (ab)
+                        can_new_sub = false;   // add_subplot() refuses figures with 3D axes
+                auto transfer_menu = [&](const char* label, bool copy)
                 {
+                    const bool any = !targets.empty() || can_new_fig || can_new_sub;
                     // Same row height as the Selectable items around it.
                     const float pad = std::max(0.0f, (item_h - ImGui::GetTextLineHeight()) * 0.5f);
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                                         ImVec2(ImGui::GetStyle().FramePadding.x, pad));
                     ImGui::AlignTextToFramePadding();
-                    const bool open = ImGui::BeginMenu(label, !targets.empty());
+                    const bool open = ImGui::BeginMenu(label, any);
                     ImGui::PopStyleVar();
                     if (!open)
                     {
-                        if (targets.empty()
-                            && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        if (!any && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                             ImGui::SetTooltip("No other plot to %s", copy ? "copy to" : "move to");
                         return;
                     }
+                    const char* verb = copy ? "Copy series" : "Move series";
+                    if (can_new_fig && ImGui::MenuItem("New Figure"))
+                    {
+                        ui::log_ui_action("axes_context_menu",
+                                          copy ? "series_copy_new_figure" : "series_move_new_figure",
+                                          "ok");
+                        if (!copy && selection_ctx_.type == ui::SelectionType::Series)
+                            selection_ctx_.clear();
+                        // The figure exists from the next frame on; the move is
+                        // checked again then (the series may be gone by then).
+                        new_figure_fn_(
+                            [host = series_ops_host_, target_ref, copy, verb](FigureId id)
+                            {
+                                Figure* fig = host.figure ? host.figure(id) : nullptr;
+                                if (!fig || fig->axes().empty() || !fig->axes()[0])
+                                    return;
+                                series_ops::transfer_series(
+                                    host,
+                                    {target_ref},
+                                    {id, fig->axes_mut()[0].get()},
+                                    copy,
+                                    std::string(verb) + " to new figure");
+                            });
+                        if (!copy)
+                            context_menu_series_ = nullptr;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (can_new_sub && ImGui::MenuItem("New Subplot Below"))
+                    {
+                        ui::log_ui_action("axes_context_menu",
+                                          copy ? "series_copy_new_subplot" : "series_move_new_subplot",
+                                          "ok");
+                        if (!copy && selection_ctx_.type == ui::SelectionType::Series)
+                            selection_ctx_.clear();
+                        series_ops::transfer_to_new_subplot(series_ops_host_,
+                                                            target_ref,
+                                                            copy,
+                                                            std::string(verb) + " to new subplot");
+                        if (!copy)
+                            context_menu_series_ = nullptr;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (!targets.empty() && (can_new_fig || can_new_sub))
+                        ImGui::Separator();
                     for (size_t ti = 0; ti < targets.size(); ++ti)
                     {
                         const auto& t = targets[ti];
@@ -1412,7 +1474,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     pending_series_action_target_ = target;
                 }
             }
-            if (series_item("Remove", "remove", true))
+            // The selection's Delete below already removes it.
+            const bool offers_delete =
+                menu_state.has_series_clipboard && menu_state.selected_series > 0;
+            if (!offers_delete && series_item("Remove", "remove", true))
             {
                 ui::log_ui_action("axes_context_menu", "series_remove", "ok");
                 if (selection_ctx_.type == ui::SelectionType::Series)
@@ -1429,6 +1494,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 context_menu_series_ = nullptr;
             }
             draw_separator();
+            draw_caption(axes_label);
         }
 
         for (size_t i = 0; i < items.size(); ++i)

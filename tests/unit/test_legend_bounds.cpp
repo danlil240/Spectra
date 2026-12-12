@@ -867,6 +867,81 @@ TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFull)
     }
 }
 
+// QA S7-04: spectra-px4 shows two columns of subplots in an ~840 px canvas.
+// The outside strip was capped at 40 % of the cell, so "altitude sp (-z)" and
+// "eph (horizontal)" were cut to "alti...p (-z)" / "eph...ntal" although the
+// plot kept room.  Labels that need it may now take up to 55 % of the cell
+// while the plot keeps OUTSIDE_MIN_PLOT_W.
+TEST(LegendBoundsImGui, OutsideStripShowsLabelsOfAboutTwentyCharactersInATwoColumnGrid)
+{
+    for (const std::vector<std::string>& labels :
+         {std::vector<std::string>{"altitude (-z)", "altitude sp (-z)"},
+          std::vector<std::string>{"eph (horizontal)", "epv (vertical)"}})
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io    = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1500.0f, 900.0f);
+        io.DeltaTime   = 1.0f / 60.0f;
+        ImGui::GetStyle().AntiAliasedLinesUseTex = false;
+        ImFontConfig fcfg;
+        fcfg.FontDataOwnedByAtlas = false;
+        fcfg.PixelSnapH           = true;   // as the app bakes it
+        ImFont* inter = io.Fonts->AddFontFromMemoryCompressedTTF(InterFont_compressed_data,
+                                                                 InterFont_compressed_size,
+                                                                 16.0f,   // tokens::FONT_BODY
+                                                                 &fcfg);
+        ASSERT_NE(inter, nullptr);
+        unsigned char* px = nullptr;
+        int            tw = 0, th = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+        ui::ThemeManager  theme;
+        LegendInteraction legend;
+        legend.set_theme_manager(&theme);
+        legend.set_fonts(inter, nullptr);
+
+        Figure             fig({.width = 840, .height = 700});
+        auto&              ax = fig.subplot(3, 2, 3);
+        std::vector<float> x  = {0.0f, 1.0f};
+        size_t             glyphs_expected = 0;
+        std::set<char>     chars;
+        for (const std::string& l : labels)
+        {
+            ax.line(x, x).label(l);
+            for (char ch : l)
+                if (ch != ' ')   // a space draws no quad
+                {
+                    ++glyphs_expected;
+                    chars.insert(ch);
+                }
+        }
+        fig.legend().position = LegendPosition::OutsideRight;
+        fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};   // plain window
+        fig.compute_layout();
+        ASSERT_GT(ax.outside_legend_area().w, 0.0f);
+        EXPECT_GE(ax.viewport().w, 120.0f) << "the plot keeps a usable width";
+
+        ImGui::NewFrame();
+        ImGui::PushFont(inter);
+        legend.draw(ax, ax.viewport(), 0, fig.legend(), 1);
+        ImGui::PopFont();
+        ImGui::Render();
+
+        ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+        ASSERT_NE(win, nullptr);
+        const ImVec2                      white  = io.Fonts->TexUvWhitePixel;
+        size_t                            glyphs = 0;
+        std::set<std::pair<float, float>> faces;   // first UV of each glyph quad
+        for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+            if (v.uv.x != white.x || v.uv.y != white.y)
+                if (glyphs++ % 4 == 0)
+                    faces.insert({v.uv.x, v.uv.y});
+        EXPECT_EQ(glyphs, 4 * glyphs_expected) << labels.front();
+        EXPECT_EQ(faces.size(), chars.size()) << labels.front();
+        ImGui::DestroyContext();
+    }
+}
+
 // Legend ImGui windows are pooled: ImGui never frees a window, so a name per
 // figure address leaked one window per figure ever shown (soak: +5 windows per
 // open/close cycle).  Forgotten figures return their name for reuse.

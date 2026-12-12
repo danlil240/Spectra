@@ -37,6 +37,11 @@ inline constexpr float CLEARANCE   = 8.0f;    // "Best" also avoids data this cl
 // and the legend box, and the largest share of a layout cell it may take.
 inline constexpr float OUTSIDE_GAP          = 12.0f;
 inline constexpr float OUTSIDE_MAX_FRACTION = 0.4f;
+// Labels that do not fit that share may widen the strip up to this share of
+// the cell, as long as the plot keeps OUTSIDE_MIN_PLOT_W: "altitude sp (-z)"
+// is then shown in full instead of as "alti...p (-z)".
+inline constexpr float OUTSIDE_LONG_MAX_FRACTION = 0.55f;
+inline constexpr float OUTSIDE_MIN_PLOT_W        = 160.0f;
 // Row of the interactive (window) legend: the swatch column (a line sample
 // fits its dash pattern), the gap before the label, and the visibility-eye
 // slot at the right end of the row (icon + gap before it).
@@ -996,12 +1001,25 @@ inline float outside_strip_width(const LegendConfig& cfg, float label_w)
     const float box_w = 2.0f * (cfg.padding + 2.0f) + OUTSIDE_SWATCH_W + label_w + 2.0f;
     return OUTSIDE_GAP + box_w + CLAMP_INSET;
 }
+
+// Strip width @p want limited to its share of a cell @p cell_w wide (see
+// OUTSIDE_LONG_MAX_FRACTION).
+inline float capped_strip_width(float want, float cell_w)
+{
+    const float cap = cell_w * OUTSIDE_MAX_FRACTION;
+    if (want <= cap)
+        return want;
+    const float long_cap =
+        std::min(cell_w * OUTSIDE_LONG_MAX_FRACTION, cell_w - OUTSIDE_MIN_PLOT_W);
+    return std::min(want, std::max(cap, long_cap));
+}
 }   // namespace detail
 
 // Width the figure layout reserves on the right of a layout cell of width
 // @p cell_w for an OutsideRight legend of @p axes: the gap plus a one-column
 // legend box sized from the labels (Inter metrics, so window, PNG and SVG
-// share one layout), capped at OUTSIDE_MAX_FRACTION of the cell.  0 when the
+// share one layout), capped at OUTSIDE_MAX_FRACTION of the cell (more for long
+// labels, see capped_strip_width).  0 when the
 // legend is hidden, not OutsideRight, or the axes has no legend entries.
 inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cfg, float cell_w)
 {
@@ -1011,7 +1029,7 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
     if (entries.empty())
         return 0.0f;
     const float label_w = max_label_width(entries, layout_font_px(cfg));
-    return std::min(detail::outside_strip_width(cfg, label_w), cell_w * OUTSIDE_MAX_FRACTION);
+    return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w), cell_w);
 }
 
 // ── Automatic outside placement for LegendPosition::Best ────────────────────
@@ -1126,6 +1144,8 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
     if (!large && !crowded)
         return false;
     const float label_w = max_label_width(entries, layout_font_px(cfg));
+    // Decided at the plain cap, so long labels (which may widen the strip
+    // afterwards, see capped_strip_width) do not send the legend inside.
     const float strip =
         std::min(detail::outside_strip_width(cfg, label_w), cell.w * OUTSIDE_MAX_FRACTION);
     const float min_strip =

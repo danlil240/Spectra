@@ -1003,4 +1003,10 @@ struct ActionButtonColors
 };
 ActionButtonColors action_button_colors(const ThemeColors& c, bool primary, const Color& backdrop);
 
+// Opaque outline of a checkbox's box.  The box fill (bg_tertiary) barely
+// differs from the panels it sits on, so the outline carries the edge: it
+// reaches 3:1 (WCAG 1.4.11 non-text) against bg_secondary (Inspector),
+// bg_elevated (Settings, dialogs) and the box fill itself.
+Color checkbox_border_color(const ThemeColors& c);
+
 }   // namespace spectra::ui

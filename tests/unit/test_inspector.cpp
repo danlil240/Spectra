@@ -562,4 +562,45 @@ TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
     EXPECT_EQ(width, 16384);
 }
 
+TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
+{
+    // An unchecked Inspector checkbox (Minor Ticks, Hide Top/Right Spines)
+    // showed no box: its fill is ~1.1:1 on the panel and the Inspector
+    // window clears ImGuiCol_Border (S4-10).  Something in the box must
+    // reach 3:1 against the panel in every theme.
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        SCOPED_TRACE(name);
+        tm_.set_theme(name);
+        const ui::Color panel = tm_.colors().bg_secondary.with_alpha(1.0f);
+        float       best  = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+            // NoNav: no keyboard focus ring (accent) around the box.
+            ImGui::Begin("checkbox_test",
+                         nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            bool        v     = false;
+            widgets::checkbox_field("##minor_ticks", v);
+            best = 0.0f;
+            for (int k = first; k < dl->VtxBuffer.Size; ++k)
+            {
+                const ImVec4 f = ImGui::ColorConvertU32ToFloat4(dl->VtxBuffer[k].col);
+                const ui::Color col(f.x, f.y, f.z, f.w);
+                best = std::max(best, col.composite_over(panel).contrast_ratio(panel));
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::Render();
+        }
+        EXPECT_GE(best, 3.0f);
+    }
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

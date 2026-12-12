@@ -3330,6 +3330,20 @@ StatusPerfColors status_perf_colors(const ThemeColors& c, bool fps_live, float g
     return out;
 }
 
+Color checkbox_border_color(const ThemeColors& c)
+{
+    const Color surfaces[] = {c.bg_secondary.with_alpha(1.0f),
+                              c.bg_elevated.with_alpha(1.0f),
+                              c.bg_tertiary.with_alpha(1.0f)};
+    Color       out        = c.border_strong.composite_over(surfaces[0]);
+    // The surfaces are all dark or all light, so each step moves the same way
+    // and a second pass only confirms the first.
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Color& s : surfaces)
+            out = ensure_contrast(out, s, 3.0f);
+    return out.with_alpha(1.0f);
+}
+
 ActionButtonColors action_button_colors(const ThemeColors& c, bool primary, const Color& backdrop)
 {
     const Color        bg = backdrop.with_alpha(1.0f);

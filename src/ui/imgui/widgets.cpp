@@ -896,6 +896,11 @@ bool checkbox_field(const char* label, bool& value)
         ImVec4(c.bg_tertiary.r, c.bg_tertiary.g, c.bg_tertiary.b, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_CheckMark,
                           ImVec4(c.accent.r, c.accent.g, c.accent.b, c.accent.a));
+    // The box fill is close to the panel colour: an outline of its own shows
+    // an unchecked box, also inside panels that clear ImGuiCol_Border for
+    // their window (the Inspector).
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
 
     bool changed = ImGui::Checkbox(label, &value);
     if (changed)
@@ -903,8 +908,8 @@ bool checkbox_field(const char* label, bool& value)
 
     draw_focus_ring_if_needed();
 
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(3);
     ImGui::PopID();
     return changed;
 }

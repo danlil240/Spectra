@@ -898,6 +898,43 @@ TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
     EXPECT_EQ(fresh.keyboard_axes(), ax());
 }
 
+// QA S3-32: D pins a data tip at the view centre from the keyboard; it is
+// selected, so the arrows step it and = zooms about it.
+TEST_F(ViewUiFixture, KeyboardDataTipAtTheViewCentre)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i <= 10; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>((i - 7) * (i - 7)));   // trough at x = 7
+    }
+    ax()->line(x, y).label("v");
+    ax()->xlim(0.0, 10.0);
+    ax()->ylim(0.0, 50.0);
+    ASSERT_NE(ui_->data_interaction, nullptr);
+    auto& di = *ui_->data_interaction;
+
+    constexpr int kKeyD = 68;
+    ASSERT_TRUE(press(kKeyD, 0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_TRUE(di.markers()[0].selected);
+    EXPECT_EQ(di.markers()[0].point_index, 5u);
+    EXPECT_DOUBLE_EQ(di.markers()[0].data_y, 4.0);
+
+    ASSERT_TRUE(press(kKeyRight, 0));   // steps the tip, not the view
+    EXPECT_EQ(di.markers()[0].point_index, 6u);
+    EXPECT_DOUBLE_EQ(ax()->x_limits().min, 0.0);
+
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_NEAR(0.5 * (ax()->x_limits().min + ax()->x_limits().max), 6.0, 1e-9);
+    EXPECT_NEAR(0.5 * (ax()->y_limits().min + ax()->y_limits().max), 1.0, 1e-9);
+
+    // D on the sample that already has a tip selects it, no duplicate.
+    ax()->xlim(5.0, 7.0);
+    ASSERT_TRUE(press(kKeyD, 0));
+    EXPECT_EQ(di.markers().size(), 1u);
+}
+
 #endif   // SPECTRA_USE_IMGUI
 
 // A figure that is destroyed while not shown by the handler must still lose

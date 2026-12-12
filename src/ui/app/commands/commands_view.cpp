@@ -617,12 +617,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // data of every 2D series type (detail::data_center), falling back to the
     // view centre.  Works in axis space (log axes zoom by ratios) and in
     // double precision (epoch-scale limits).
-    auto zoom_about_data_center = [](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
+    // A selected data tip on the axes is the centre instead, so = / - zoom
+    // in on the value being read.
+    auto zoom_about_data_center =
+        [&data_interaction](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
     {
         // No data: NaN centre keeps the current view centre.
         double cx = std::numeric_limits<double>::quiet_NaN();
         double cy = cx;
-        detail::data_center(ax, cx, cy);
+        if (!data_interaction || !data_interaction->selected_tip_position(ax, cx, cy))
+            detail::data_center(ax, cx, cy);
         return {zoom_limits_centered(ax.xscale(), ax.x_limits(), cx, factor),
                 zoom_limits_centered(ax.yscale(), ax.y_limits(), cy, factor)};
     };
@@ -820,6 +824,34 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     {
                         if (data_interaction)
                             data_interaction->step_selected_markers(1, true);
+                    }});
+
+    // D: pin a data tip from the keyboard, on the selected series (Tab), else
+    // the first one, at the sample nearest the view centre.  It is selected,
+    // so the arrows step it and = / - zoom about it.
+    cmds.push_back({"view.add_data_tip",
+                    "Add Data Tip at View Centre",
+                    "D",
+                    "View",
+                    0,
+                    [&]()
+                    {
+                        Axes* ax = input_handler.keyboard_axes();
+                        if (!data_interaction || !ax)
+                            return;
+                        const Series* preferred = nullptr;
+                        if (imgui_ui && imgui_ui->is_initialized())
+                        {
+                            const auto& sel = imgui_ui->selection_context();
+                            if (sel.type == ui::SelectionType::Series)
+                                preferred = sel.series;
+                        }
+                        const AxisLimits xl = ax->x_limits();
+                        const ScaleType  xs = ax->xscale();
+                        const double     cx = from_axis_space(
+                            xs,
+                            0.5 * (to_axis_space(xs, xl.min) + to_axis_space(xs, xl.max)));
+                        data_interaction->add_tip_near_x(*ax, preferred, cx);
                     }});
 
     cmds.push_back(

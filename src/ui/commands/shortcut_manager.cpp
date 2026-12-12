@@ -545,6 +545,7 @@ void ShortcutManager::register_defaults()
     // Shift+Left / Shift+Right: a selected data tip steps 10 samples.
     bind({KEY_LEFT, KeyMod::Shift}, "view.pan_left");
     bind({KEY_RIGHT, KeyMod::Shift}, "view.pan_right");
+    bind({KEY_D, KeyMod::None}, "view.add_data_tip");
     bind({KEY_DOWN, KeyMod::None}, "view.pan_down");
 
     // Command palette

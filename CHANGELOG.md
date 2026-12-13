@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-13
+
+The Python package now includes the desktop app: `pip install spectra-plot`, then run `spectra`.
+
 ### Added
 
 - Python wheels now install the `spectra` command to launch the desktop app.
@@ -555,7 +559,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/danlil240/Spectra/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/danlil240/Spectra/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/danlil240/Spectra/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/danlil240/Spectra/compare/v0.4.2...v0.5.0

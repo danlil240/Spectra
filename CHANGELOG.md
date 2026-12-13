@@ -11,6 +11,10 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Fixed
+
+- ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
+
 ## [0.5.3] - 2026-12-13
 
 The Python package now includes the desktop app: `pip install spectra-plot`, then run `spectra`.

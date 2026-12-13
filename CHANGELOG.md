@@ -11,6 +11,15 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Python wheels now install the `spectra` command to launch the desktop app.
+
+### Changed
+
+- Linux wheels share one bundled library across the desktop app, backend, window agent
+  and Python embedding API to reduce download and installation size.
+
 ## [0.5.2] - 2026-12-12
 
 Spectra PX4 is now an add-on with its own packages, so Spectra's own downloads hold only Spectra.

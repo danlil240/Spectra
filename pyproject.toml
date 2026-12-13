@@ -1,8 +1,8 @@
 # pyproject.toml — the single Python packaging definition for spectra-plot.
 #
 # Built with scikit-build-core: a regular build (`pip wheel .`, `pip install .`,
-# cibuildwheel) compiles the C++ tree and bundles the `spectra-backend` daemon
-# and the `spectra-window` agent into `spectra/_bin/` inside the wheel.
+# cibuildwheel) compiles the C++ tree and bundles the app, daemon
+# and window agent into `spectra/_bin/` inside the wheel.
 #
 # Pure-Python development (no C++ build; the launcher then finds the backend in
 # ./build/ or via $SPECTRA_BACKEND_PATH):
@@ -61,6 +61,7 @@ qt = ["PyQt6>=6.4"]
 dev = ["pytest>=7.0", "numpy>=1.20", "tomli>=1.1; python_version < '3.11'"]
 
 [project.scripts]
+spectra = "spectra._cli:app_main"
 spectra-backend = "spectra._cli:backend_main"
 
 # pd.options.plotting.backend = "spectra"
@@ -75,8 +76,7 @@ cmake.args = [
     "-DSPECTRA_BUILD_TESTS=OFF",
     "-DSPECTRA_PYTHON_WHEEL=ON",
     "-DSPECTRA_RUNTIME_MODE=multiproc",
-    # The wheel ships only spectra-backend and spectra-window, which link
-    # neither adapter. Without these, a machine with ROS 2 sourced (or present
+    # Keep ROS 2 and PX4 out of wheels. A machine with ROS 2 sourced (or present
     # under /opt/ros) pulls ament_cmake into the build, and that fails under
     # pip's isolated build env, which replaces PYTHONPATH and hides
     # ament_package.
@@ -87,11 +87,11 @@ cmake.args = [
 wheel.packages = ["python/spectra"]
 # One wheel per platform for every Python 3 version (py3-none-<platform>): the
 # wheel holds no Python extension module, only Python code and the bundled
-# programs (plus libspectra_embed, which is loaded with ctypes). Python >= 3.9
+# programs (plus the Linux runtime, also loaded with ctypes). Python >= 3.9
 # still comes from requires-python.
 wheel.py-api = "py3"
-# Only install the CMake "python_wheel" component (spectra-backend and
-# spectra-window into spectra/_bin/, libspectra_embed into spectra/_lib/ on
+# Only install the CMake "python_wheel" component (programs in
+# spectra/_bin/, the private runtime in spectra/_lib/ on
 # Linux). Headers, static libs, CMake config, man pages, desktop files etc.
 # belong to the system/dev install, not the wheel.
 install.components = ["python_wheel"]
@@ -105,7 +105,7 @@ sdist.exclude = [
     "dist",
 ]
 
-# Linux wheels also ship libspectra_embed.so (spectra/_lib/) for the in-process
+# Linux wheels ship libspectra_wheel.so (spectra/_lib/) for the in-process
 # EmbedSurface API and the Jupyter widget. macOS wheels do not yet: the embed
 # library has never been built or tested on macOS in CI. Windows wheels are not
 # built at all (see .github/workflows/release.yml).

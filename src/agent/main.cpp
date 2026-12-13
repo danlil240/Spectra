@@ -50,10 +50,6 @@
 #include "ui/settings/settings_store.hpp"
 
 #ifdef SPECTRA_USE_GLFW
-    #define GLFW_INCLUDE_NONE
-    #define GLFW_INCLUDE_VULKAN
-    #include <GLFW/glfw3.h>
-
     #include "ui/window/glfw_adapter.hpp"
 #endif
 
@@ -831,7 +827,7 @@ int main(int argc, char* argv[])
         // put this window by the slot the backend assigned.
         int wx = 0;
         int wy = 0;
-        glfwGetWindowPos(static_cast<GLFWwindow*>(glfw->native_window()), &wx, &wy);
+        glfw->window_pos(wx, wy);
         spectra::ScreenWorkArea wa;
         if (!window_mgr->primary_work_area(wa))
             wa = {};

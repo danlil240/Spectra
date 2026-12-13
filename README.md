@@ -210,7 +210,12 @@ macOS).
 
 ```bash
 pip install spectra-plot
+spectra --version
+spectra
 ```
+
+The wheel includes the Python API and the desktop app. Run `spectra` from the
+same Python environment to launch the app, or `spectra --help` for launch options.
 
 No compiler or Vulkan SDK needed — only a Vulkan-capable driver. Linux and macOS only: on
 Windows, install it inside WSL2 (its windows open through WSLg).

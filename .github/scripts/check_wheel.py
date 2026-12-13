@@ -2,14 +2,16 @@
 
 Wheel test environments have no GPU, so this only checks that the package
 imports, reports the expected version, and ships the native multiproc binaries
-(plus libspectra_embed on Linux).
+(plus libspectra_wheel on Linux).
 
 usage: python check_wheel.py <path/to/version.txt>
 """
 
 import os
 import re
+import subprocess
 import sys
+import sysconfig
 
 import spectra
 
@@ -30,7 +32,7 @@ def main() -> int:
             errors.append(f"spectra.__version__ is {version!r}, version.txt says {expected!r}")
 
     pkg_dir = os.path.dirname(os.path.abspath(spectra.__file__))
-    for name in ("spectra-backend", "spectra-window"):
+    for name in ("spectra", "spectra-backend", "spectra-window"):
         path = os.path.join(pkg_dir, "_bin", name + EXE)
         if not os.path.isfile(path):
             errors.append(f"missing bundled binary: {path}")
@@ -39,12 +41,17 @@ def main() -> int:
         else:
             print(f"found {path} ({os.path.getsize(path)} bytes)")
 
-    # Linux wheels also bundle the in-process embed library (spectra._embed,
-    # spectra.notebook); see [[tool.scikit-build.overrides]] in pyproject.toml.
+    # Resolve the installed entry point explicitly so a system install cannot mask it.
+    cli = os.path.join(sysconfig.get_path("scripts"), "spectra" + EXE)
+    output = subprocess.check_output([cli, "--version"], text=True, timeout=15).strip()
+    if output != f"spectra {version}":
+        errors.append(f"desktop version mismatch: {output!r}")
+
+    # The Linux runtime provides the embed API and all three programs use it.
     if sys.platform.startswith("linux"):
-        lib = os.path.join(pkg_dir, "_lib", "libspectra_embed.so")
+        lib = os.path.join(pkg_dir, "_lib", "libspectra_wheel.so")
         if not os.path.isfile(lib):
-            errors.append(f"missing bundled embed library: {lib}")
+            errors.append(f"missing bundled runtime: {lib}")
         else:
             print(f"found {lib} ({os.path.getsize(lib)} bytes)")
 

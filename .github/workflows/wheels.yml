@@ -6,7 +6,7 @@ name: Python wheels
 #
 # One wheel per platform (py3-none, see wheel.py-api in pyproject.toml): the
 # wheel holds no Python extension module, only the Python package and the
-# spectra-backend / spectra-window programs. cibuildwheel builds it once with the
+# desktop app, daemon, agent and Linux runtime. cibuildwheel builds it once with the
 # oldest Python, then installs and tests that same wheel on every listed version.
 
 on:
@@ -14,6 +14,11 @@ on:
   pull_request:
     paths:
       - pyproject.toml
+      - CMakeLists.txt
+      - cmake/spectra_app_exports.map
+      - src/agent/main.cpp
+      - python/spectra/_cli.py
+      - python/spectra/_embed.py
       - .github/workflows/wheels.yml
       - .github/scripts/check_wheel.py
 
@@ -117,7 +122,7 @@ jobs:
           # manylinux_2_34 is currently emitting x86_64_v2 ISA notes for our wheel.
           # Use manylinux_2_28 for a stable x86_64 baseline auditwheel target.
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-          # spectra/_bin/spectra-backend and spectra-window link the Vulkan loader;
+          # The Linux runtime links the Vulkan loader;
           # it must come from the user's system (it finds the system ICDs), so
           # auditwheel must not graft libvulkan into the wheel.
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-

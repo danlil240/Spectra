@@ -72,7 +72,7 @@ AppImage is the lowest-friction Linux artifact for end users. It bundles most us
 pip install spectra-plot
 ```
 
-Python wheels do not require a compiler, CMake, or Vulkan SDK on the target machine. They still require the target machine to have working Vulkan runtime support.
+Python wheels do not require a compiler, CMake, or Vulkan SDK on the target machine. They still require the target machine to have working Vulkan runtime support. The wheel also installs the `spectra` command, which starts the desktop app.
 
 ## Quick Start
 
@@ -273,8 +273,9 @@ notebooks, or any Python application.
 ### Installation
 
 ```bash
-# Platform wheel from PyPI (bundles spectra-backend + spectra-window)
+# Platform wheel from PyPI (bundles the desktop app, spectra-backend and spectra-window)
 pip install spectra-plot
+spectra   # launch the desktop app
 
 # From the project root: editable install of the Python sources only
 # (uses ./build/spectra-backend from your CMake build)

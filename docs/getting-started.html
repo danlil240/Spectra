@@ -204,12 +204,13 @@ int main() {
       <section class="section" id="python-api">
         <div class="container">
           <h2>6. Python Quick Start</h2>
-          <pre><code># Install
+          <pre><code># Install the Python API and the desktop app
 pip install spectra-plot
+spectra            # launch the desktop app from the same environment
 
 # Or a development install from the repository root (pure Python, uses ./build/ for the backend)
 pip install -e ".[dev]" -Cwheel.cmake=false</code></pre>
-          <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over Unix sockets. The backend ships inside the wheel and is auto-launched on first connection. Wheels are available for Linux and macOS (Python 3.9–3.13); on Windows, install it inside WSL2, where WSLg shows the windows.</p>
+          <p>The Python package (<code>spectra-plot</code>) communicates with the <code>spectra-backend</code> daemon over Unix sockets. The backend ships inside the wheel and is auto-launched on first connection. Since 0.5.3 the wheel also installs the <code>spectra</code> command, which starts the desktop app (<code>spectra --help</code> lists its options), and a <code>spectra-backend</code> command that other clients, such as the Rust crate, find on <code>PATH</code>. Wheels are available for Linux and macOS (Python 3.9–3.13); on Windows, install it inside WSL2, where WSLg shows the windows.</p>
           <article class="diagram-feature" style="margin: 1.25rem 0">
             <div class="diagram-feature-head">
               <h3>Python IPC sequence</h3>
@@ -228,7 +229,7 @@ sp.show()</code></pre>
           <p>Existing matplotlib code can switch with one import: <code>import spectra.pyplot as plt</code> covers <code>subplots</code>, <code>plot</code>, <code>errorbar</code>, <code>imshow</code>, <code>twinx</code>, <code>savefig</code> and more. In Jupyter, figures appear inline under each cell.</p>
           <h3 style="margin-top:1.5rem">Rust</h3>
           <pre><code>cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.5.3</code></pre>
-          <p>The <code>spectra-plot</code> crate is pure Rust and talks to the same backend; install Spectra (a release package or the apt repository) so <code>spectra-backend</code> is on your <code>PATH</code>. See the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>.</p>
+          <p>The <code>spectra-plot</code> crate is pure Rust and talks to the same backend; install Spectra (<code>pip install spectra-plot</code>, a release package or the apt repository) so <code>spectra-backend</code> is on your <code>PATH</code>. See the <a href="https://github.com/danlil240/Spectra/blob/main/rust/README.md">Rust README</a>.</p>
           <div class="callout warn">For Qt embed mode, build with <code>-DSPECTRA_BUILD_EMBED_SHARED=ON</code>.</div>
         </div>
       </section>
@@ -290,7 +291,8 @@ sudo cmake --install build --prefix /usr/local</code></pre>
             <tbody>
               <tr><td>Debian package</td><td><code>sudo apt install ./spectra_&lt;version&gt;_amd64.deb</code></td><td>Nothing in the common case. Do not preinstall <code>-dev</code> packages; <code>apt</code> resolves runtime dependencies.</td></tr>
               <tr><td>AppImage</td><td>Run the downloaded <code>.AppImage</code></td><td>Usually nothing beyond a working Vulkan-capable driver/runtime.</td></tr>
-              <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required to run the backend.</td></tr>
+              <tr><td>Python wheel</td><td><code>pip install spectra-plot</code></td><td>No compiler, CMake, or Vulkan SDK. A working Vulkan runtime/driver is still required. Installs the Python API, the <code>spectra</code> desktop app command and <code>spectra-backend</code>.</td></tr>
+              <tr><td>Windows installer</td><td>Run <code>spectra-&lt;version&gt;-win64.exe</code> (or unpack the <code>.zip</code>)</td><td>A Vulkan-capable graphics driver. The app and C++ library run in-process; Python on Windows needs WSL2.</td></tr>
               <tr><td>Source build</td><td>Build from the repository</td><td><code>libvulkan-dev</code> and <code>glslang-tools</code> on Linux, plus optional <code>libglfw3-dev</code> for system GLFW.</td></tr>
             </tbody>
           </table>
@@ -303,9 +305,11 @@ sudo cmake --install build --prefix /usr/local</code></pre>
               <tr><td>RPM</td><td><code>cpack -G RPM</code></td><td><code>spectra-&lt;version&gt;-1.x86_64.rpm</code></td></tr>
               <tr><td>Tarball</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Linux.tar.gz</code></td></tr>
               <tr><td>Windows</td><td><code>cpack -G NSIS</code></td><td><code>spectra-&lt;version&gt;-win64.exe</code></td></tr>
-              <tr><td>macOS</td><td><code>cpack -G DragNDrop</code></td><td><code>spectra-&lt;version&gt;.dmg</code></td></tr>
+              <tr><td>Windows</td><td><code>cpack -G ZIP</code></td><td><code>spectra-&lt;version&gt;-win64.zip</code></td></tr>
+              <tr><td>macOS</td><td><code>cpack -G TGZ</code></td><td><code>spectra-&lt;version&gt;-Darwin.tar.gz</code></td></tr>
             </tbody>
           </table>
+          <p>Spectra's own packages hold only Spectra. Add-on packages are built from the same build with a flavor: <code>cpack -D SPECTRA_CPACK_FLAVOR=px4</code> gives the <code>spectra-px4</code> packages, and <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> (from a ROS 2 build) gives <code>spectra-ros</code>.</p>
 
           <h3 style="margin-top:1.5rem">Additional Package Formats</h3>
           <div class="grid cards-3">
@@ -317,8 +321,8 @@ python -m build</code></pre>
             </article>
             <article class="card">
               <h3>Homebrew (macOS)</h3>
-              <pre><code>brew install spectra</code></pre>
-              <p>Formula at <code>packaging/homebrew/spectra.rb</code></p>
+              <pre><code>brew install --formula ./spectra.rb</code></pre>
+              <p>There is no tap yet. Each release attaches <code>spectra.rb</code> (generated from <code>packaging/homebrew/spectra.rb.in</code>), which builds from source; download it, or add it to your own tap.</p>
             </article>
             <article class="card">
               <h3>AUR / AppImage</h3>
@@ -399,12 +403,12 @@ cmake --build build-asan &amp;&amp; cd build-asan &amp;&amp; ctest --output-on-f
           <h3 style="margin-top:1.5rem">Release Pipeline</h3>
           <p>Triggered on <code>v*</code> tag push (<code>.github/workflows/release.yml</code>):</p>
           <ol>
-            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code>, AppImage</li>
-            <li><strong>package-macos</strong> — <code>.tar.gz</code> for ARM64</li>
-            <li><strong>package-windows</strong> — <code>.zip</code> with Vulkan SDK</li>
-            <li><strong>python-wheels</strong> — via <code>cibuildwheel</code> for Linux and macOS × Python 3.9–3.13</li>
+            <li><strong>package-linux</strong> — <code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code> and AppImage for Ubuntu 22.04, 24.04 and 26.04, plus the <code>spectra-px4</code> add-on <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code></li>
+            <li><strong>package-macos</strong> — <code>.tar.gz</code> for ARM64, plus the <code>spectra-px4</code> archive</li>
+            <li><strong>package-windows</strong> — installer (<code>.exe</code>) and <code>.zip</code> for Spectra and for <code>spectra-px4</code>, each installed silently and checked in CI</li>
+            <li><strong>python-wheels</strong> — one <code>py3-none</code> wheel per platform (Linux x86_64, macOS ARM64 and Intel) via <code>cibuildwheel</code>, tested on Python 3.9–3.13</li>
             <li><strong>python-sdist</strong> — Source distribution</li>
-            <li><strong>release</strong> — GitHub Release with all artifacts, publishes to PyPI</li>
+            <li><strong>release</strong> — GitHub Release with all artifacts and the Homebrew/AUR manifests; then PyPI and the APT repository are updated</li>
           </ol>
           <pre><code># Trigger a release
 git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code></pre>

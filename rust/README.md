@@ -36,8 +36,9 @@ cargo add spectra-plot --git https://github.com/danlil240/Spectra --tag v0.5.3
 
 ## Getting the backend
 
-Install Spectra from a [release](https://github.com/danlil240/Spectra/releases) (.deb, .rpm,
-AppImage or macOS package) or build it from source. The backend runs on Linux and macOS. On
+Install Spectra with `pip install spectra-plot` (it puts `spectra-backend` on `PATH`), from a
+[release](https://github.com/danlil240/Spectra/releases) (.deb, .rpm, AppImage or macOS package),
+or build it from source. The backend runs on Linux and macOS. On
 Windows, run your program and the backend inside WSL2; WSLg shows the windows. WSL's stock Mesa
 only offers software Vulkan, so for GPU rendering build Mesa's D3D12 driver
 (`-Dvulkan-drivers=microsoft-experimental`) and point `VK_ICD_FILENAMES` at its ICD file. A

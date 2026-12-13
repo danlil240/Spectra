@@ -210,6 +210,7 @@
             <h3>On This Page</h3>
             <ul>
               <li><a href="#quick-start">Quick Start (10 seconds)</a></li>
+              <li><a href="#main-app">ROS 2 in the Spectra app</a></li>
               <li><a href="#workflows">Named Workflows &amp; Presets</a></li>
               <li><a href="ros2-comparison.html">Tool Comparison</a></li>
               <li><a href="#architecture">Architecture</a></li>
@@ -294,10 +295,37 @@
           </div>
 
           <div class="callout" style="margin-top:1rem">
-            <strong>Zero impact when OFF.</strong> When <code>SPECTRA_USE_ROS2=OFF</code>
-            (the default), no ROS2 headers are included and no ROS2 dependencies
-            are required. All adapter code is fully gated behind the CMake option.
+            <strong>Zero impact when OFF.</strong> With <code>SPECTRA_USE_ROS2=OFF</code>
+            (pass it when building without a sourced ROS 2 workspace), no ROS2 headers are
+            included and no ROS2 dependencies are required. Spectra's release packages and
+            Python wheels are built this way. All adapter code is fully gated behind the CMake option.
           </div>
+        </div>
+      </section>
+
+      <!-- MAIN APP PLUGIN -->
+      <section class="section" id="main-app">
+        <div class="container">
+          <h2>ROS 2 in the Spectra app</h2>
+          <p class="section-intro">
+            On Linux, the same build also produces a plugin for the main <code>spectra</code> app
+            (<code>lib/spectra/plugins/libspectra_ros.so</code>, option
+            <code>SPECTRA_BUILD_ROS_PLUGIN</code>). Start <code>spectra</code> with ROS 2 sourced and
+            every window gets a <strong>ROS</strong> menu with the panels of <code>spectra-ros</code>,
+            docked in the window. Without ROS 2 sourced the app starts as usual, and the Plugins panel
+            says what is missing.
+          </p>
+          <ul>
+            <li>The Data sidebar lists ROS 2 topics with their numeric fields. Pick a field, or drag
+              it onto a plot, to plot it live (the newest 30 s, with 10 minutes of history).</li>
+            <li>Bags (<code>.db3</code>, <code>.mcap</code> or a bag folder) open with File &gt; Open, by drag
+              and drop, on the command line or with ROS &gt; Open Bag.</li>
+            <li>One node, <code>/spectra</code>, serves all windows.</li>
+          </ul>
+          <p><code>spectra-ros</code> still runs as its own app. The release packages do not include ROS 2
+            support; build it from source as above, or package it with
+            <code>cpack -D SPECTRA_CPACK_FLAVOR=ros</code> as a <code>spectra-ros</code> package that
+            depends on the <code>spectra</code> package of the same version.</p>
         </div>
       </section>
 
@@ -960,13 +988,18 @@
             <tbody>
               <tr>
                 <td><code>SPECTRA_USE_ROS2</code></td>
-                <td><code>OFF</code></td>
-                <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced.</td>
+                <td><code>ON</code> in a top-level build</td>
+                <td>Enable the ROS2 adapter. Requires ROS2 workspace sourced; pass <code>OFF</code> to build without ROS 2.</td>
               </tr>
               <tr>
                 <td><code>SPECTRA_ROS2_BAG</code></td>
-                <td><code>OFF</code></td>
+                <td><code>ON</code></td>
                 <td>Enable rosbag2 reader/writer/player. Requires <code>rosbag2</code> packages.</td>
+              </tr>
+              <tr>
+                <td><code>SPECTRA_BUILD_ROS_PLUGIN</code></td>
+                <td><code>ON</code> with ROS 2 on Linux</td>
+                <td>Build the main app's ROS 2 plugin (the ROS menu in <code>spectra</code>).</td>
               </tr>
               <tr>
                 <td><code>SPECTRA_USE_ROS2</code> + <code>SPECTRA_USE_FFMPEG</code></td>

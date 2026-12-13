@@ -330,9 +330,10 @@ its own package, so you only install what you use:
   `sudo apt install spectra-px4` on Ubuntu (with the APT repo above), or the `spectra-px4` macOS
   archive. It runs on its own
   ([PX4 docs](https://danlil240.github.io/Spectra/px4-adapter.html)).
-- **Spectra ROS** — `spectra-ros`, one native app for live ROS 2 topic plotting, bag playback and
-  recording, TF tree and node graph. Build it in a sourced ROS 2 workspace with
-  `-DSPECTRA_USE_ROS2=ON`; see the [ROS2 adapter docs](https://danlil240.github.io/Spectra/ros2-adapter.html).
+- **Spectra ROS** — live ROS 2 topic plotting, bag playback and recording, TF tree and node
+  graph. Build it in a sourced ROS 2 workspace with `-DSPECTRA_USE_ROS2=ON`: you get the
+  `spectra-ros` app, and Linux builds also get a plugin that gives Spectra a ROS menu while ROS 2
+  is sourced. See the [ROS 2 docs](https://danlil240.github.io/Spectra/ros2-adapter.html).
 
 Other integrations, enabled at build time:
 

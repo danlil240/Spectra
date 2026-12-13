@@ -70,7 +70,7 @@ def test_notebook_widget_assets_ship_in_the_package():
     assert "export default" in (pkg / "_notebook_canvas.js").read_text()
 
 
-def test_linux_wheels_bundle_the_embed_library():
+def test_linux_wheels_bundle_the_embed_runtime():
     skb = _pyproject()["tool"]["scikit-build"]
     linux = [o for o in skb.get("overrides", []) if o.get("if", {}).get("platform-system") == "linux"]
     assert any(
@@ -79,11 +79,10 @@ def test_linux_wheels_bundle_the_embed_library():
         for o in linux
     )
     cmake = (ROOT / "CMakeLists.txt").read_text()
-    block = cmake[cmake.index("install(TARGETS spectra_embed\n"):]
-    block = block[: block.index(")")]
-    # COMPONENT binds per artifact kind (LIBRARY on Linux/macOS, RUNTIME on Windows).
-    assert "LIBRARY DESTINATION spectra/_lib COMPONENT python_wheel" in block
-    assert "RUNTIME DESTINATION spectra/_lib COMPONENT python_wheel" in block
+    assert "add_library(spectra_wheel SHARED" in cmake
+    assert "install(TARGETS spectra_wheel LIBRARY DESTINATION spectra/_lib COMPONENT python_wheel)" in cmake
+    assert 'INSTALL_RPATH "$ORIGIN/../_lib"' in cmake
+    assert _pyproject()["project"]["scripts"]["spectra"] == "spectra._cli:app_main"
 
 
 def test_wheel_installs_only_python_component():
@@ -94,5 +93,6 @@ def test_wheel_installs_only_python_component():
     assert "COMPONENT python_wheel" in cmake
     wheel_block = cmake[cmake.index("foreach(_spectra_wheel_bin"):]
     wheel_block = wheel_block[: wheel_block.index("endforeach()")]
+    assert "spectra-app" in wheel_block
     assert "spectra-backend" in wheel_block and "spectra-window" in wheel_block
     assert "DESTINATION spectra/_bin" in wheel_block

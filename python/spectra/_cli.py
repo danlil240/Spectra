@@ -5,6 +5,14 @@ import platform as _platform
 import sys
 
 
+def app_main():
+    """Run the desktop program from this installation, never a same-named PATH entry."""
+    binary = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_bin", "spectra")
+    if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+        sys.exit(f"Spectra desktop executable unavailable at {binary}. Install a platform wheel.")
+    os.execv(binary, [binary, *sys.argv[1:]])
+
+
 def backend_main():
     """Entry point for 'spectra-backend' console script.
 

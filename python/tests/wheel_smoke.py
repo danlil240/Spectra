@@ -8,10 +8,10 @@ is never on sys.path, e.g.:
 
 It checks that:
   * the package imports (runtime deps such as flatbuffers are installed),
-  * the bundled spectra-backend and spectra-window are present and executable,
+  * the bundled spectra, spectra-backend and spectra-window are present and executable,
   * the launcher resolves the bundled backend (no download fallback),
   * a figure can be created, plotted and shown through the bundled daemon,
-  * on Linux, the bundled libspectra_embed renders a frame in-process.
+  * on Linux, the bundled libspectra_wheel renders a frame in-process.
 """
 import os
 import sys
@@ -30,7 +30,7 @@ def main() -> int:
 
     exe = ".exe" if sys.platform == "win32" else ""
     bin_dir = os.path.join(pkg_dir, "_bin")
-    for name in ("spectra-backend", "spectra-window"):
+    for name in ("spectra", "spectra-backend", "spectra-window"):
         path = os.path.join(bin_dir, name + exe)
         if not (os.path.isfile(path) and os.access(path, os.X_OK)):
             print(f"FAIL: bundled {name} missing or not executable: {path}")
@@ -74,7 +74,7 @@ def main() -> int:
     time.sleep(1.0)
     s.close()
 
-    # Linux wheels bundle libspectra_embed: render in-process from the package copy.
+    # Linux wheels bundle libspectra_wheel: render in-process from the package copy.
     if sys.platform.startswith("linux"):
         from spectra import _embed
 

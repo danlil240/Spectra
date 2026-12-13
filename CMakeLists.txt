@@ -193,7 +193,7 @@ else()
     set(_spectra_install_default ON)
 endif()
 option(SPECTRA_INSTALL        "Generate install rules and the spectra CMake package" ${_spectra_install_default})
-option(SPECTRA_PYTHON_WHEEL  "Install backend into Python package _bin/" OFF)
+option(SPECTRA_PYTHON_WHEEL  "Install the Python wheel runtime and programs" OFF)
 
 # The Python package drives the spectra-backend daemon, which is Linux/macOS
 # only.  Fail `pip install spectra-plot` on Windows with a clear reason instead
@@ -1118,7 +1118,25 @@ target_link_libraries(spectra-render INTERFACE spectra)
 # ─── Shared library for embedding (Python ctypes, C FFI) ────────────────────
 # Build with: cmake -DSPECTRA_BUILD_EMBED_SHARED=ON ..
 option(SPECTRA_BUILD_EMBED_SHARED "Build libspectra_embed shared library for FFI" OFF)
-if(SPECTRA_BUILD_EMBED_SHARED)
+set(_app_runtime spectra)
+if(SPECTRA_PYTHON_WHEEL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SPECTRA_BUILD_EMBED_SHARED)
+    if(BUILD_SHARED_LIBS)
+        message(FATAL_ERROR "The Linux wheel runtime requires static Spectra archives")
+    endif()
+    # Both archives are PIC. Include the full plugin API and the existing C FFI.
+    add_library(spectra_wheel SHARED
+        $<TARGET_OBJECTS:spectra> $<TARGET_OBJECTS:spectra-core>)
+    target_link_libraries(spectra_wheel PRIVATE spectra)
+    target_include_directories(spectra_wheel INTERFACE
+        $<TARGET_PROPERTY:spectra,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_compile_definitions(spectra_wheel INTERFACE
+        $<TARGET_PROPERTY:spectra,INTERFACE_COMPILE_DEFINITIONS>)
+    set(_wheel_map "${CMAKE_CURRENT_SOURCE_DIR}/cmake/spectra_app_exports.map")
+    target_link_options(spectra_wheel PRIVATE "LINKER:-z,defs" "LINKER:--version-script=${_wheel_map}")
+    set_property(TARGET spectra_wheel APPEND PROPERTY LINK_DEPENDS "${_wheel_map}")
+    install(TARGETS spectra_wheel LIBRARY DESTINATION spectra/_lib COMPONENT python_wheel)
+    set(_app_runtime spectra_wheel)
+elseif(SPECTRA_BUILD_EMBED_SHARED)
     add_library(spectra_embed SHARED
         src/embed/embed_surface.cpp
         src/embed/spectra_embed_c.cpp
@@ -1160,10 +1178,9 @@ set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
 if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
     add_executable(spectra-app src/app/main.cpp)
-    target_link_libraries(spectra-app PRIVATE spectra)
-    # glfw is PRIVATE to spectra, so its include directories don't propagate;
-    # link directly so <GLFW/glfw3.h> resolves in app/main.cpp.
-    if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link)
+    target_link_libraries(spectra-app PRIVATE ${_app_runtime})
+    # Keep GLFW inside the private runtime for Linux wheels.
+    if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link AND NOT TARGET spectra_wheel)
         target_link_libraries(spectra-app PRIVATE ${_spectra_glfw_link})
     endif()
     target_compile_features(spectra-app PRIVATE cxx_std_20)
@@ -1172,8 +1189,10 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
         ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
     set_target_properties(spectra-app PROPERTIES OUTPUT_NAME spectra)
-    # Native plugins resolve Spectra's symbols from this executable.
-    spectra_export_host_symbols(spectra-app)
+    # Linux wheels export the plugin API from the private runtime instead.
+    if(NOT TARGET spectra_wheel)
+        spectra_export_host_symbols(spectra-app)
+    endif()
 endif()
 
 # The main app's ROS 2 plugin: after spectra-app (it needs the build id and the
@@ -1199,7 +1218,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
             src/daemon/figure_model.cpp
             src/daemon/figure_export.cpp
         )
-        target_link_libraries(spectra-backend PRIVATE spectra)
+        target_link_libraries(spectra-backend PRIVATE ${_app_runtime})
         target_compile_features(spectra-backend PRIVATE cxx_std_20)
         target_include_directories(spectra-backend PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -1212,11 +1231,9 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         add_executable(spectra-window
             src/agent/main.cpp
         )
-        target_link_libraries(spectra-window PRIVATE spectra)
-        # glfw is PRIVATE to the spectra library target, so its include
-        # directories don't propagate here — link directly so the GLFW/glfw3.h
-        # include in agent/main.cpp resolves.
-        if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link)
+        target_link_libraries(spectra-window PRIVATE ${_app_runtime})
+        # The window agent uses GlfwAdapter, so it needs no second GLFW copy.
+        if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link AND NOT TARGET spectra_wheel)
             target_link_libraries(spectra-window PRIVATE ${_spectra_glfw_link})
         endif()
         target_compile_features(spectra-window PRIVATE cxx_std_20)
@@ -1365,23 +1382,21 @@ endif()
 
 endif() # SPECTRA_INSTALL
 
-# Python wheel: bundle the backend daemon AND the window agent it spawns
-# (src/daemon/main.cpp resolves spectra-window next to its own binary) into the
-# Python package. Both go into the dedicated "python_wheel" install component;
-# pyproject.toml sets install.components = ["python_wheel"], so the wheel gets
-# only these two binaries and none of the dev/system install (headers, static
-# libs, CMake config, man page, desktop file, fonts, inproc app).
+# Keep the three programs adjacent for daemon and window discovery.
+# Only the python_wheel component is included by scikit-build-core.
 if(SPECTRA_PYTHON_WHEEL)
-    foreach(_spectra_wheel_bin spectra-backend spectra-window)
+    foreach(_spectra_wheel_bin spectra-app spectra-backend spectra-window)
         if(TARGET ${_spectra_wheel_bin})
+            if(TARGET spectra_wheel)
+                set_target_properties(${_spectra_wheel_bin} PROPERTIES INSTALL_RPATH "$ORIGIN/../_lib")
+            endif()
             install(TARGETS ${_spectra_wheel_bin}
                 RUNTIME DESTINATION spectra/_bin
                 COMPONENT python_wheel
             )
         endif()
     endforeach()
-    # In-process embed library for spectra._embed / spectra.notebook (ctypes).
-    # pyproject.toml turns SPECTRA_BUILD_EMBED_SHARED on for Linux wheels only.
+    # Separate embed target only in configurations without the private runtime.
     if(TARGET spectra_embed)
         # COMPONENT binds per artifact kind, so repeat it for each.
         install(TARGETS spectra_embed

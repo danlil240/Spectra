@@ -4,7 +4,7 @@ Unlike the IPC-based Session/Figure API, EmbedSurface runs the Vulkan renderer
 directly inside the host process and renders plots to a CPU pixel buffer that
 can be painted into any widget.
 
-Requires ``libspectra_embed.so`` (build with ``-DSPECTRA_BUILD_EMBED_SHARED=ON``).
+Uses the Linux wheel runtime or ``libspectra_embed.so`` (build with ``-DSPECTRA_BUILD_EMBED_SHARED=ON``).
 
 Usage::
 
@@ -87,6 +87,9 @@ def _find_library() -> str:
 
     # 2. Inside the installed package: spectra/_lib/ (wheels), or next to this file
     pkg_dir = Path(__file__).resolve().parent
+    runtime = pkg_dir / "_lib" / "libspectra_wheel.so"
+    if runtime.is_file():
+        return str(runtime)
     for directory in (pkg_dir / "_lib", pkg_dir):
         for name in ("libspectra_embed.so", "spectra_embed.dll", "libspectra_embed.dylib"):
             candidate = directory / name

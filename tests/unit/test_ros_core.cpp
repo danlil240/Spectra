@@ -407,6 +407,34 @@ TEST(RosCore, ThrowingConsumerIsReportedAndOthersKeepReceiving)
     EXPECT_TRUE(rc.core.bridge()->is_ok());
 }
 
+// Closing a window right after it opened: the parameter editor's worker may be
+// between its stop check and its wait, and must still see the stop.
+TEST(RosPanels, ClosingTheParamEditorAtOnceNeverHangs)
+{
+    RunningCore rc("ros_panels_param_close");
+    ASSERT_TRUE(rc.ok);
+    auto done = std::make_shared<std::promise<void>>();
+    auto wait = done->get_future();
+    // Detached, so a hang fails the test instead of blocking it.
+    std::thread(
+        [node = rc.core.bridge()->node(), done]
+        {
+            for (int i = 0; i < 5000; ++i)
+            {
+                ParamEditorPanel panel(node);
+                // Move the close across the worker's start-up.
+                const auto until =
+                    std::chrono::steady_clock::now() + std::chrono::microseconds(i % 100);
+                while (std::chrono::steady_clock::now() < until)
+                {
+                }
+            }
+            done->set_value();
+        })
+        .detach();
+    ASSERT_EQ(wait.wait_for(std::chrono::seconds(60)), std::future_status::ready);
+}
+
 TEST(RosPanels, ReleaseGpuFreesTheSceneImages)
 {
     RunningCore rc("ros_panels_release_gpu");

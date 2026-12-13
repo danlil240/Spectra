@@ -379,8 +379,13 @@ ParamEditorPanel::~ParamEditorPanel()
     if (refresh_thread_.joinable())
         refresh_thread_.join();
 
-    // Signal the set-worker thread to stop and join.
-    stop_worker_.store(true, std::memory_order_release);
+    // Signal the set-worker thread to stop and join.  Set under the queue mutex:
+    // otherwise the notify can fall between the worker's check and its wait, be
+    // lost, and leave join() waiting forever.
+    {
+        std::lock_guard<std::mutex> lk(set_queue_mutex_);
+        stop_worker_.store(true, std::memory_order_release);
+    }
     set_cv_.notify_one();
     if (set_worker_.joinable())
         set_worker_.join();

@@ -271,6 +271,8 @@ class ImGuiIntegration
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
+    // Right-click menu of the pane splitter `splitter` (a split node id).
+    std::vector<MenuItem> splitter_menu_items(SplitPane::PaneId splitter);
     SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
@@ -952,6 +954,7 @@ class ImGuiIntegration
     void draw_inspector_toggle();
     void draw_status_bar();
     void draw_split_view_splitters();
+    void draw_splitter_menu();
     void draw_pane_tab_headers();
     void draw_axes_context_menu(Figure& figure);
     void draw_series_rename_popup(Figure& figure);
@@ -1306,6 +1309,8 @@ class ImGuiIntegration
     };
     PaneTabDragState pane_tab_drag_;
     bool             pane_tab_hovered_ = false;   // True when mouse is over a pane tab header
+    // The splitter whose right-click menu is open (S2-21).
+    SplitPane::PaneId splitter_menu_pane_ = 0;
 
     // Animated tab positions: keyed by (pane_id, figure_index) so each
     // pane gets independent animation state (prevents shaking after splits)

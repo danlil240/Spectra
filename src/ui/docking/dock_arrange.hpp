@@ -67,4 +67,22 @@ bool equalize(DockSystem& dock);
 // instead of being left without one.
 bool close_pane_keep_tabs(DockSystem& dock, FigureId figure);
 
+// Right-click menu of the splitter between two panes (QA S2-21).
+enum class SplitterAction
+{
+    Equalize,      // both sides get half
+    Swap,          // the two sides change places
+    CloseFirst,    // close the left / top pane, its tabs move across
+    CloseSecond,   // close the right / bottom pane, its tabs move across
+};
+
+// Menu text, e.g. "Close Left Pane" for a side-by-side split.
+const char* splitter_action_label(const SplitPane& splitter, SplitterAction action);
+// Whether the action applies to `splitter` (a split node): closing needs
+// that side to be a single pane, equalizing a ratio other than one half.
+bool splitter_action_available(const SplitPane& splitter, SplitterAction action);
+// Apply it to `splitter`, a split node of `dock`.  Returns true when the
+// layout changed.
+bool apply_splitter_action(DockSystem& dock, SplitPane& splitter, SplitterAction action);
+
 }   // namespace spectra::dock_arrange

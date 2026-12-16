@@ -16,6 +16,7 @@
     #include "../topics/topics_panel.hpp"
     #include "ui/app/zoom_level.hpp"
     #include "ui/commands/welcome_actions.hpp"
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/empty_axes_hint.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/input/axes_selection.hpp"
@@ -1376,6 +1377,74 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
          }});
 }
 
+std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::splitter_menu_items(
+    SplitPane::PaneId splitter)
+{
+    std::vector<MenuItem> items;
+    SplitPane*            root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+    SplitPane*            node = root ? root->find_by_id(splitter) : nullptr;
+    if (!node || node->is_leaf())
+        return items;
+    using dock_arrange::SplitterAction;
+    auto add = [&](SplitterAction action)
+    {
+        MenuItem item(dock_arrange::splitter_action_label(*node, action));
+        if (dock_arrange::splitter_action_available(*node, action))
+            item.callback = [this, splitter, action, label = item.label]()
+            {
+                auto run = [this, splitter, action]()
+                {
+                    SplitPane* r = dock_system_ ? dock_system_->split_view().root() : nullptr;
+                    if (SplitPane* n = r ? r->find_by_id(splitter) : nullptr)
+                        dock_arrange::apply_splitter_action(*dock_system_, *n, action);
+                };
+                if (dock_step_)
+                    dock_step_(label, run);   // one undo step
+                else
+                    run();
+            };
+        items.push_back(std::move(item));
+    };
+    add(SplitterAction::Equalize);
+    if (command_registry_ && command_registry_->find("view.equalize_splits")
+        && dock_system_->split_view().pane_count() > 2)
+        items.emplace_back("Equal Sizes for All Panes",
+                           [this]() { command_registry_->execute("view.equalize_splits"); });
+    add(SplitterAction::Swap);
+    items.emplace_back("", nullptr);
+    add(SplitterAction::CloseFirst);
+    add(SplitterAction::CloseSecond);
+    return items;
+}
+
+void ImGuiIntegration::draw_splitter_menu()
+{
+    const auto& colors = theme_colors();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_1));
+    ImGui::PushStyleColor(
+        ImGuiCol_PopupBg,
+        ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
+    ImGui::PushStyleColor(
+        ImGuiCol_Border,
+        ImVec4(colors.border_subtle.r, colors.border_subtle.g, colors.border_subtle.b, 0.4f));
+    if (ImGui::BeginPopup("##splitter_ctx"))
+    {
+        const auto items = splitter_menu_items(splitter_menu_pane_);
+        if (items.empty() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();   // the split went away
+        else
+            draw_menu_rows(items, 0);
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
+}
+
 void ImGuiIntegration::draw_split_view_splitters()
 {
     if (!dock_system_)
@@ -1484,6 +1553,13 @@ void ImGuiIntegration::draw_split_view_splitters()
         {
             dock_system_->begin_splitter_drag(mouse.x, mouse.y);
         }
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+                 && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+        {
+            // Right-click: Equal Sizes, Swap, Close Left / Right Pane (S2-21).
+            splitter_menu_pane_ = hovered_splitter->id();
+            ImGui::OpenPopup("##splitter_ctx");
+        }
     }
 
     if (dock_system_->is_dragging_splitter())
@@ -1576,6 +1652,7 @@ void ImGuiIntegration::draw_split_view_splitters()
     };
 
     draw_splitters(dock_system_->split_view().root());
+    draw_splitter_menu();
 
     // Draw active pane border highlight
     for (const auto& info : pane_infos)

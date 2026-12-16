@@ -1242,8 +1242,12 @@ TEST(ExportController, MakeExportPathUsesPrefixStampAndExtension)
     ASSERT_EQ(stamp.size(), 15u);
     EXPECT_EQ(stamp[8], '_');
     for (std::size_t i = 0; i < stamp.size(); ++i)
+    {
         if (i != 8)
+        {
             EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(stamp[i]))) << stamp;
+        }
+    }
 }
 
 TEST(ExportController, MakeExportPathKeepsTrailingSlash)

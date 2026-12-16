@@ -1,8 +1,8 @@
 // spectra-ros-analyze — headless rosbag2 field export for CI / reports.
 //
 // Usage:
-//   spectra-ros-analyze --bag recording.db3 \
-//       --fields /imu/data.linear_acceleration.z \
+//   spectra-ros-analyze --bag recording.db3
+//       --fields /imu/data.linear_acceleration.z
 //       --csv out.csv
 
 #include "tools/ros_bag_analyze.hpp"

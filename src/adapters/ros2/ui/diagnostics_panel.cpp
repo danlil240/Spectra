@@ -184,7 +184,7 @@ bool DiagnosticsPanel::start()
         subscription_ = node_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
             topic_,
             rclcpp::QoS(10),
-            [this, gate = gate_](diagnostic_msgs::msg::DiagnosticArray::SharedPtr msg)
+            [this, gate = gate_](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr msg)
             {
                 if (!msg)
                     return;

@@ -552,16 +552,16 @@ void BagRecorder::write_message(const QueuedMessage& m)
 
     // The bag message owns its own buffer (rcutils array freed with the message).
     auto* arr = new rcutils_uint8_array_t(rcutils_get_zero_initialized_uint8_array());
-    bag_msg->serialized_data =
-        std::shared_ptr<rcutils_uint8_array_t>(arr,
-                                               [](rcutils_uint8_array_t* a)
-                                               {
-                                                   if (a)
-                                                   {
-                                                       rcutils_uint8_array_fini(a);
-                                                       delete a;
-                                                   }
-                                               });
+    bag_msg->serialized_data = std::shared_ptr<rcutils_uint8_array_t>(
+        arr,
+        [](rcutils_uint8_array_t* a)
+        {
+            if (a)
+            {
+                [[maybe_unused]] const rcutils_ret_t ret = rcutils_uint8_array_fini(a);
+                delete a;
+            }
+        });
     auto allocator = rcutils_get_default_allocator();
     if (rcutils_uint8_array_init(arr, m.bytes.size(), &allocator) != RCUTILS_RET_OK)
     {

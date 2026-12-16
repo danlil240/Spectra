@@ -255,7 +255,7 @@ void MarkerDisplay::ensure_subscription()
         marker_sub_ = node_->create_subscription<visualization_msgs::msg::Marker>(
             topic_,
             subscription_qos_.choose(*node_, topic_, 100),
-            [this](const visualization_msgs::msg::Marker::SharedPtr msg)
+            [this](const visualization_msgs::msg::Marker::ConstSharedPtr msg)
             {
                 auto marker = adapt_marker_message(*msg, topic_);
                 if (marker.has_value())
@@ -267,7 +267,7 @@ void MarkerDisplay::ensure_subscription()
         marker_array_sub_ = node_->create_subscription<visualization_msgs::msg::MarkerArray>(
             topic_,
             subscription_qos_.choose(*node_, topic_, 100),
-            [this](const visualization_msgs::msg::MarkerArray::SharedPtr msg)
+            [this](const visualization_msgs::msg::MarkerArray::ConstSharedPtr msg)
             {
                 for (const MarkerData& marker : adapt_marker_array_message(*msg, topic_))
                     handle_marker(marker);

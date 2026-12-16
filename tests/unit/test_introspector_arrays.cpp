@@ -93,7 +93,9 @@ TEST_F(ArrayAccessors, FixedArrayElementAndBounds)
     // One past the end of a fixed array is a missing element, not a read.
     const auto past = intr_.make_accessor(*s, "pose.covariance[36]");
     if (past.valid())
+    {
         EXPECT_FALSE(past.extract(&msg, v));
+    }
 }
 
 TEST_F(ArrayAccessors, ElementOfAnArrayOfMessages)

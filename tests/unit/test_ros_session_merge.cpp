@@ -4,17 +4,26 @@
 
 using namespace spectra::adapters::ros2;
 
+namespace
+{
+SubscriptionEntry subscription(const std::string& topic, const std::string& field, int slot)
+{
+    SubscriptionEntry e;
+    e.topic        = topic;
+    e.field_path   = field;
+    e.subplot_slot = slot;
+    return e;
+}
+}   // namespace
+
 TEST(RosSessionMerge, SkipsDuplicateSubscriptions)
 {
     RosSession base;
-    base.subscriptions.push_back(
-        {.topic = "/cmd_vel", .field_path = "linear.x", .subplot_slot = 1});
+    base.subscriptions.push_back(subscription("/cmd_vel", "linear.x", 1));
 
     RosSession incoming;
-    incoming.subscriptions.push_back(
-        {.topic = "/cmd_vel", .field_path = "linear.x", .subplot_slot = 1});
-    incoming.subscriptions.push_back(
-        {.topic = "/cmd_vel", .field_path = "linear.y", .subplot_slot = 1});
+    incoming.subscriptions.push_back(subscription("/cmd_vel", "linear.x", 1));
+    incoming.subscriptions.push_back(subscription("/cmd_vel", "linear.y", 1));
 
     const RosSession merged = merge_sessions(base, incoming);
     ASSERT_EQ(merged.subscriptions.size(), 2u);

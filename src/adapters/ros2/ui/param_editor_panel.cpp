@@ -1122,11 +1122,9 @@ bool ParamEditorPanel::parse_yaml(const std::string& yaml_text,
     State              state = State::Root;
     std::istringstream ss(yaml_text);
     std::string        line;
-    int                line_no = 0;
 
     while (std::getline(ss, line))
     {
-        ++line_no;
         // Strip comment
         auto comment_pos = line.find('#');
         if (comment_pos != std::string::npos)

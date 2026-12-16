@@ -133,13 +133,10 @@ bool env_flag_is_truthy(const char* value)
            || text == "on" || text == "ON";
 }
 
-constexpr float kPlotAreaMinWindowWidth     = 900.0f;
-constexpr float kPlotAreaMinWindowHeight    = 200.0f;
-constexpr float kPlotAreaTimeSliderMinWidth = 120.0f;
-constexpr float kPlotAreaTimeSliderMaxWidth = 220.0f;
-constexpr float kPlotAreaMinViewportHeight  = 96.0f;
-constexpr float kPlotAreaButtonSpacing      = 4.0f;
-constexpr float kPlotSlotHeaderInset        = 10.0f;
+constexpr float kPlotAreaMinWindowWidth    = 900.0f;
+constexpr float kPlotAreaMinWindowHeight   = 200.0f;
+constexpr float kPlotAreaMinViewportHeight = 96.0f;
+constexpr float kPlotSlotHeaderInset       = 10.0f;
 
 #ifdef SPECTRA_USE_IMGUI
 ImVec4 theme_to_imvec4(const spectra::ui::Color& c)

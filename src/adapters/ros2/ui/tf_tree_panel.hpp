@@ -168,7 +168,6 @@ class TfTreePanel
     char        lookup_source_buf_[128]{};
     char        lookup_target_buf_[128]{};
     char        filter_buf_[128]{};
-    bool        show_lookup_{false};
     bool        first_sized_{false};   // first floating appearance enlarged (QA S7-36)
     bool        show_static_{true};
     bool        show_dynamic_{true};

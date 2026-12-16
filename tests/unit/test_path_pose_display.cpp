@@ -292,7 +292,7 @@ TEST(PathDisplay, FollowsAPublisherThatComesBackWithAnotherQos)
                     publisher->publish(msg);
                 discovery.refresh();
                 display.on_update(0.016f);
-                rclcpp::spin_some(node);
+                rclcpp::executors::SingleThreadedExecutor().spin_node_some(node);
                 const auto frame = display.latest_frame();
                 if (frame && frame->points.size() == poses)
                     return true;

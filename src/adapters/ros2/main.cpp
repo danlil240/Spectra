@@ -94,7 +94,7 @@ static bool set_env_value(const char* name, const char* value)
     return ::setenv(name, value, 1) == 0;
 }
 
-static bool unset_env_value(const char* name)
+[[maybe_unused]] static bool unset_env_value(const char* name)
 {
     return ::unsetenv(name) == 0;
 }
@@ -104,13 +104,13 @@ static bool set_env_value(const char* name, const char* value)
     return _putenv_s(name, value) == 0;
 }
 
-static bool unset_env_value(const char* name)
+[[maybe_unused]] static bool unset_env_value(const char* name)
 {
     return _putenv_s(name, "") == 0;
 }
 #endif
 
-static bool set_env_if_unset(const char* name, const char* value)
+[[maybe_unused]] static bool set_env_if_unset(const char* name, const char* value)
 {
     if (std::getenv(name) != nullptr)
         return false;

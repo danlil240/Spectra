@@ -546,23 +546,6 @@ void dock_ros_orphan_windows(ImGuiID fallback_node)
     ImGui::DockBuilderDockWindow("Service Caller", fallback_node);
 }
 
-void dock_all_ros_windows(ImGuiID node)
-{
-    ImGui::DockBuilderDockWindow("Plot Area", node);
-    ImGui::DockBuilderDockWindow("Scene Viewport", node);
-    ImGui::DockBuilderDockWindow("Topic Monitor", node);
-    ImGui::DockBuilderDockWindow("Displays", node);
-    ImGui::DockBuilderDockWindow("Inspector", node);
-    ImGui::DockBuilderDockWindow("Topic Statistics", node);
-    ImGui::DockBuilderDockWindow("Topic Echo", node);
-    ImGui::DockBuilderDockWindow("ROS2 Log", node);
-    ImGui::DockBuilderDockWindow("Bag Info", node);
-    ImGui::DockBuilderDockWindow("Bag Playback", node);
-    ImGui::DockBuilderDockWindow("Diagnostics", node);
-    ImGui::DockBuilderDockWindow("TF Tree", node);
-    dock_ros_orphan_windows(node);
-}
-
 void begin_ros_dock_layout(unsigned int dockspace_id, ImGuiID& out_root)
 {
     ImGui::DockBuilderRemoveNode(dockspace_id);

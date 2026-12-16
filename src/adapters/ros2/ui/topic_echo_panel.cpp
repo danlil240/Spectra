@@ -1016,8 +1016,7 @@ void TopicEchoPanel::draw(bool* p_open)
         display_idx = bag_manual_msg_idx_;
     }
 
-    const float list_width = 210.0f;
-    const float avail_h    = ImGui::GetContentRegionAvail().y;
+    const float avail_h = ImGui::GetContentRegionAvail().y;
 
     draw_message_list(snap, display_idx);
 

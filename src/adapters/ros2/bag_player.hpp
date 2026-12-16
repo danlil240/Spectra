@@ -412,7 +412,6 @@ class BagPlayer
 
     // TimelineEditor (optional, not owned).
     spectra::TimelineEditor* timeline_editor_{nullptr};
-    bool                     timeline_scrub_in_progress_{false};
 
     // Statistics.
     uint64_t total_injected_{0};

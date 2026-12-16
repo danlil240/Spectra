@@ -131,7 +131,7 @@ class MessageDisplay : public MessageDisplayBase
         return node.create_subscription<MsgT>(
             topic_,
             qos,
-            [inbox = std::move(inbox), topic = topic_](const typename MsgT::SharedPtr msg)
+            [inbox = std::move(inbox), topic = topic_](const typename MsgT::ConstSharedPtr msg)
             { inbox->push(Adapt(*msg, topic)); });
     }
 

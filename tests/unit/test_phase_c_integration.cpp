@@ -1181,11 +1181,9 @@ TEST_F(PhaseCIntegrationTest, FullPipelineC6_ThreeTopicsScrollBoundsPruningLinke
 
     // --- Step 3: Drive 100 poll frames ---
     const int MAX_FRAMES = 200;
-    int       frames_run = 0;
     for (int frame = 0; frame < MAX_FRAMES; ++frame)
     {
         mgr.poll();
-        ++frames_run;
         if (ha.series->point_count() >= static_cast<size_t>(N)
             && hb.series->point_count() >= static_cast<size_t>(N)
             && hc.series->point_count() >= static_cast<size_t>(N))

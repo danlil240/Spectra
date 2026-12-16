@@ -192,9 +192,6 @@ class ServiceCallerPanel
     // Last dispatched call.
     CallHandle last_call_handle_{INVALID_CALL_HANDLE};
 
-    // Response/JSON viewer scroll position.
-    float json_scroll_{0.0f};
-
     // Layout ratios (normalized 0-1).
     float list_ratio_{0.28f};
     float form_ratio_{0.36f};

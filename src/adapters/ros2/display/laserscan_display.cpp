@@ -364,7 +364,7 @@ void LaserScanDisplay::ensure_subscription()
     subscription_ = node_->create_subscription<sensor_msgs::msg::LaserScan>(
         topic_,
         rclcpp::QoS(rclcpp::KeepLast(32)).best_effort(),
-        [this](const sensor_msgs::msg::LaserScan::SharedPtr msg)
+        [this](const sensor_msgs::msg::LaserScan::ConstSharedPtr msg)
         {
             auto frame =
                 adapt_laserscan_message(*msg, topic_, min_range_filter_, max_range_filter_);

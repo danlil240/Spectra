@@ -286,7 +286,7 @@ void PathDisplay::ensure_subscription()
     subscription_ = node_->create_subscription<nav_msgs::msg::Path>(
         topic_,
         subscription_qos_.choose(*node_, topic_, 4),
-        [this](const nav_msgs::msg::Path::SharedPtr msg)
+        [this](const nav_msgs::msg::Path::ConstSharedPtr msg)
         {
             auto frame = adapt_path_message(*msg, topic_);
             if (frame.has_value())

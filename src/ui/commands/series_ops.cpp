@@ -23,8 +23,13 @@ bool figure_owns_axes(Figure& fig, const AxesBase* axes)
     if (!axes)
         return false;
     for (auto& ax : fig.axes_mut())
-        if (static_cast<const AxesBase*>(ax.get()) == axes)
+    {
+        // A twinx() twin (right Y axis) belongs to its host's figure.
+        if (ax
+            && (static_cast<const AxesBase*>(ax.get()) == axes
+                || (ax->twin() && static_cast<const AxesBase*>(ax->twin()) == axes)))
             return true;
+    }
     for (auto& ab : fig.all_axes_mut())
         if (ab.get() == axes)
             return true;
@@ -109,6 +114,8 @@ struct Item
     std::shared_ptr<SeriesCell> cell = std::make_shared<SeriesCell>();
 };
 
+}   // namespace
+
 // The cell of a live series: the one an earlier step made for it, or a new one.
 std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series)
 {
@@ -126,6 +133,9 @@ std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series)
         (*host.cells)[series] = cell;
     return cell;
 }
+
+namespace
+{
 
 void set_live(const Host& host, const std::shared_ptr<SeriesCell>& cell, Series* series)
 {

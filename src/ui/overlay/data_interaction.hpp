@@ -135,6 +135,12 @@ class DataInteraction
     void clear_markers();
     void insert_marker(size_t idx, DataMarker m) { markers_.insert(idx, std::move(m)); }
     const std::vector<DataMarker>& markers() const { return markers_.markers(); }
+    // @p series moved from @p from to @p to (left <-> right Y axis): its data
+    // tips follow it.
+    void retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
+    {
+        markers_.retarget_series_axes(series, from, to);
+    }
 
     // Toggle a data label (datatip) on a point: adds if absent, removes if present.
     // Returns true if a label was added.

@@ -344,19 +344,22 @@ inline Series* find_live_series(const LiveFiguresFn& live, std::uint64_t id, Ser
     {
         if (!fig)
             continue;
-        Series* found = nullptr;
-        fig->for_each_axes(
-            [&](AxesBase* ax)
-            {
-                if (found || !ax)
+        Series* found  = nullptr;
+        auto    search = [&](AxesBase* ax)
+        {
+            if (found || !ax)
+                return;
+            for (auto& sp : ax->series_mut())
+                if (sp && sp->instance_id() == id)
+                {
+                    found = sp.get();
                     return;
-                for (auto& sp : ax->series_mut())
-                    if (sp && sp->instance_id() == id)
-                    {
-                        found = sp.get();
-                        return;
-                    }
-            });
+                }
+        };
+        fig->for_each_axes(search);
+        for (auto& ax : fig->axes_mut())   // series on a right Y axis (twinx)
+            if (ax && ax->twin())
+                search(ax->twin());
         if (found)
             return found;
     }
@@ -372,7 +375,7 @@ inline Axes* find_live_axes(const LiveFiguresFn& live, Axes* axes)
         if (!fig)
             continue;
         for (auto& ax : fig->axes_mut())
-            if (ax.get() == axes)
+            if (ax && (ax.get() == axes || ax->twin() == axes))
                 return axes;
     }
     return nullptr;

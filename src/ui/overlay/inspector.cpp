@@ -59,6 +59,7 @@ void Inspector::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
 
 void Inspector::draw(Figure& figure)
 {
+    drawn_figure_ = &figure;
     // An edit of the previous frames ends once its widget was released.
     commit_pending_edits(figure);
 
@@ -224,6 +225,42 @@ void Inspector::draw_scale_field(Axes& ax, bool x_axis)
     if (toasts_ && res.non_positive > 0)
         toasts_->warning(non_positive_message(res.non_positive, x_axis),
                          "A log axis only shows values above zero");
+}
+
+// ─── Second (right) Y axis ──────────────────────────────────────────────────
+
+void Inspector::draw_series_y_axis_field(Series& s)
+{
+    if (!on_series_y_axis_ || !drawn_figure_)
+        return;
+    AxesBase* owner = nullptr;
+    bool      right = false;
+    auto      holds = [&s](const AxesBase& ax)
+    {
+        return std::any_of(ax.series().begin(),
+                           ax.series().end(),
+                           [&s](const auto& sp) { return sp.get() == &s; });
+    };
+    for (auto& ax : drawn_figure_->axes_mut())
+    {
+        if (!ax)
+            continue;
+        if (holds(*ax))
+            owner = ax.get();
+        else if (ax->twin() && holds(*ax->twin()))
+        {
+            owner = ax->twin();
+            right = true;
+        }
+        if (owner)
+            break;
+    }
+    if (!owner)
+        return;   // 3D, or not in this figure
+    static const char* const sides[] = {"Left", "Right"};
+    int                      side    = right ? 1 : 0;
+    if (widgets::combo_field("Y Axis", side, sides, 2) && (side == 1) != right)
+        on_series_y_axis_(owner, s, side == 1);
 }
 
 // ─── Figure Properties ──────────────────────────────────────────────────────
@@ -2234,6 +2271,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 else
                     s.label(lbl);
             }
+            draw_series_y_axis_field(s);
 
             spectra::Color col = s.color();
             if (widgets::color_field("Color", col))

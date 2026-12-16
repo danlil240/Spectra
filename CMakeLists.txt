@@ -402,6 +402,7 @@ foreach(_ui_src
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
+    src/ui/commands/y_axis_ops.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp

@@ -122,6 +122,13 @@ void DataMarkerManager::remove_for_axes(const Axes* axes)
                    markers_.end());
 }
 
+void DataMarkerManager::retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
+{
+    for (auto& m : markers_)
+        if (m.series == series && m.axes == from)
+            m.axes = to;
+}
+
 void DataMarkerManager::remove_for_axes3d(const Axes3D* axes3d)
 {
     if (!axes3d)

@@ -15,6 +15,7 @@
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/docking/split_view.hpp"
@@ -1031,6 +1032,40 @@ AxesBase* find_series_owner(Figure& figure, const Series* series)
 constexpr float kSeriesContextSnapPx = 16.0f;
 }   // namespace
 
+void ImGuiIntegration::move_series_y_axis(const series_ops::SeriesRef& target, bool right)
+{
+    const auto side = right ? y_axis_ops::Side::Right : y_axis_ops::Side::Left;
+    std::vector<series_ops::SeriesRef> list;
+    if (selection_ctx_.type == ui::SelectionType::Series
+        && selection_ctx_.is_selected(target.series))
+        list = series_ops::live_selection(series_ops_host_, selection_ctx_);
+    if (list.empty())
+        list.push_back(target);
+    y_axis_ops::move_to_side(
+        series_ops_host_,
+        list,
+        side,
+        side == y_axis_ops::Side::Right ? "Move to right Y axis" : "Move to left Y axis",
+        [this](Series* s, Axes* from, Axes* to) { on_series_changed_axes(s, from, to); });
+}
+
+void ImGuiIntegration::on_series_changed_axes(Series* series, Axes* from, Axes* to)
+{
+    auto follow = [&](Series* s, Axes*& ax, AxesBase*& ab)
+    {
+        if (s == series && (ax == from || ab == from))
+        {
+            ax = to;
+            ab = to;
+        }
+    };
+    follow(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base);
+    for (auto& e : selection_ctx_.selected_series)
+        follow(e.series, e.axes, e.axes_base);
+    if (data_interaction_)
+        data_interaction_->retarget_series_axes(series, from, to);
+}
+
 void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 {
     if (!input_handler_)
@@ -1521,6 +1556,18 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 };
                 transfer_menu("Move to", false);
                 transfer_menu("Copy to", true);
+            }
+            // Left / right Y axis (MATLAB yyaxis, Excel secondary axis).
+            if (y_axis_ops::can_move(series_ops_host_, target_ref))
+            {
+                const auto side = y_axis_ops::side_of(series_owner);
+                if (series_item(y_axis_ops::toggle_label(side), "y_axis", false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_y_axis", "ok");
+                    move_series_y_axis(target_ref, side == y_axis_ops::Side::Left);
+                    context_menu_series_ = nullptr;
+                    ImGui::CloseCurrentPopup();
+                }
             }
             // Style of the clicked series, without a trip to the inspector.
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,

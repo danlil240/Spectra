@@ -67,6 +67,9 @@ class DataMarkerManager
     // Remove all markers that belong to the given axes (2D or 3D).
     void remove_for_axes(const Axes* axes);
     void remove_for_axes3d(const Axes3D* axes3d);
+    // Markers of @p series on @p from now belong to @p to (the series moved
+    // between an axes and its twinx() twin, which share the x axis).
+    void retarget_series_axes(const Series* series, const Axes* from, const Axes* to);
 
     // Refresh coordinates, derivative, label, and color of live markers from
     // their owning Series so data edits / style edits are reflected immediately.

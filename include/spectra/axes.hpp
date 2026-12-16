@@ -476,6 +476,18 @@ class Axes : public AxesBase
     bool  is_twin() const { return twin_host_ != nullptr; }
     /// @brief Delete the twin and its series.
     void remove_twin();
+    /// @brief Detach the twin and hand it over (nullptr without one): the axes
+    /// no longer draws or lays out a right y axis.  The twin keeps its series,
+    /// limits and label, so restore_twin() can put it back as it was (undo).
+    std::unique_ptr<Axes> release_twin();
+    /// @brief Put back a twin that release_twin() took from this axes.  False
+    /// (and @p twin left as it is) when this axes has a twin already or
+    /// @p twin was not this axes' twin.
+    bool restore_twin(std::unique_ptr<Axes>& twin);
+    /// @brief Take this axes' current y limits as already carried over to the
+    /// twin, so the next sync_twin_y() leaves the twin alone.  For code that
+    /// sets both y ranges itself (undo of a view change).
+    void mark_twin_y_synced() { twin_seen_ylim_ = y_limits(); }
     /// @brief Carry a change of this axes' y view over to its twin, so pan and
     /// zoom move both y axes together.  Called once per frame by the renderer:
     /// when this axes' explicit y limits changed since the last call, the

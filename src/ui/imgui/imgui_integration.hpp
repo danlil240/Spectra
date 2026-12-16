@@ -408,7 +408,14 @@ class ImGuiIntegration
 
     // Undoable add / remove / move of series (cut, paste, delete, legend
     // "Move to", drops): figure lookup, deferred removal and the undo stack.
-    void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
+    void set_series_ops_host(series_ops::Host host)
+    {
+        series_ops_host_ = std::move(host);
+        // Inspector > Series "Y Axis" field: left / right, undoable.
+        inspector_.set_on_series_y_axis(
+            [this](AxesBase* owner, Series& s, bool right)
+            { move_series_y_axis({series_ops::find_axes(series_ops_host_, owner), &s}, right); });
+    }
     const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
     // The figure and axes under a screen point, among the figures on screen:
@@ -747,6 +754,11 @@ class ImGuiIntegration
     // Select @p series and show its properties in the inspector's Series tab
     // (opens the inspector when hidden).
     void show_series_in_inspector(Figure& figure, Series* series);
+    // Move @p target to the left or right Y axis (with the rest of the series
+    // selection when it is part of it), as one undo step.
+    void move_series_y_axis(const series_ops::SeriesRef& target, bool right);
+    // A series changed axes (left <-> right Y axis): selection and data tips follow it.
+    void on_series_changed_axes(Series* series, Axes* from, Axes* to);
     // Make @p series of @p figure the only selected series; false when not found.
     bool select_only_series(Figure& figure, Series* series);
     // Show the inspector panel; no-op when it is visible.

@@ -530,6 +530,28 @@ void Axes::remove_twin()
     twin_seen_ylim_.reset();
 }
 
+std::unique_ptr<Axes> Axes::release_twin()
+{
+    if (!twin_)
+        return nullptr;
+    twin_->unshare_x();
+    twin_seen_ylim_.reset();
+    return std::move(twin_);
+}
+
+bool Axes::restore_twin(std::unique_ptr<Axes>& twin)
+{
+    if (twin_ || !twin || twin->twin_host_ != this)
+        return false;
+    twin_ = std::move(twin);
+    // Rejoin the x axis without carrying the twin's old x view over.
+    twin_->xlim_.reset();
+    twin_->sharex(*this);
+    twin_->viewport_ = viewport_;
+    twin_seen_ylim_.reset();
+    return true;
+}
+
 void Axes::sync_twin_y()
 {
     if (!twin_)

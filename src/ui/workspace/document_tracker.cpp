@@ -105,6 +105,13 @@ uint64_t figure_fingerprint(const Figure& figure)
     h.value(figure.axes().size());
     h.value(figure.all_axes().size());
     figure.for_each_axes([&h](const AxesBase* ax) { hash_axes(h, *ax); });
+    // Right Y axes (twinx): their series, range and label are saved too.
+    for (const auto& ax : figure.axes())
+    {
+        h.value(ax && ax->twin() ? 1 : 0);
+        if (ax && ax->twin())
+            hash_axes(h, *ax->twin());
+    }
     return h.get();
 }
 

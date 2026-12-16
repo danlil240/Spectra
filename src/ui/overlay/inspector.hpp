@@ -80,6 +80,11 @@ class Inspector
         void(Axes& ax, AxisLimits old_x, AxisLimits old_y, const std::string& edit_key)>;
     void set_on_axes_limits_edited(AxesLimitsEditFn fn) { on_limits_edited_ = std::move(fn); }
 
+    // "Y Axis" field (Left / Right) of a 2D series in the Series tab: moves
+    // @p s from @p owner to the other side (ImGuiIntegration, undoable).
+    using SeriesYAxisFn = std::function<void(AxesBase* owner, Series& s, bool right)>;
+    void set_on_series_y_axis(SeriesYAxisFn fn) { on_series_y_axis_ = std::move(fn); }
+
     /// Draw plugin status section (call from app context when plugin_mgr is available).
     void draw_plugin_status(const PluginManager& plugin_mgr);
 
@@ -172,6 +177,9 @@ class Inspector
     InputHandler*    input_handler_    = nullptr;
     DeferRemovalFn   defer_removal_;
     AxesLimitsEditFn on_limits_edited_;
+    SeriesYAxisFn    on_series_y_axis_;
+    Figure*          drawn_figure_ = nullptr;   // the figure draw() is drawing
+    void             draw_series_y_axis_field(Series& s);
 
     // Axis range edit in progress (one key per drag / typed edit).
     bool     xlim_edit_active_   = false;

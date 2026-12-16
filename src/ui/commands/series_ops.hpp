@@ -70,7 +70,12 @@ struct Host
     std::shared_ptr<SeriesCells> cells = std::make_shared<SeriesCells>();
 };
 
-// True when `fig` owns an axes (2D or 3D) at address `axes`.
+// The cell of a live series (shared by every undo step that names it): the
+// one an earlier step made, or a new one.
+std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series);
+
+// True when `fig` owns an axes (2D, a 2D axes' twinx() twin, or 3D) at
+// address `axes`.
 bool figure_owns_axes(Figure& fig, const AxesBase* axes);
 // True when `axes` lists a series at address `series`.
 bool axes_owns_series(const AxesBase& axes, const Series* series);

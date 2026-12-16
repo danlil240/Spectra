@@ -1287,6 +1287,18 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     // The dialog with size / DPI / theme / style comes first.
     ASSERT_FALSE(exp->submenu.empty());
     EXPECT_EQ(exp->submenu.front().command_id, "file.export_dialog");
+    // The empty window (start page) has nothing to export: every item is
+    // greyed, the layout too (QA S6-28); run anyway, the layout says why.
+    for (const auto& sub : exp->submenu)
+    {
+        if (!sub.separator)
+        {
+            EXPECT_TRUE(sub.enabled && !sub.enabled()) << sub.command_id;
+        }
+    }
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save_layout"));
+    ASSERT_FALSE(ui.toasts.empty());
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Nothing to export");
 
     // The command bar draws Export as a cascading submenu with shortcuts.
     const auto items =

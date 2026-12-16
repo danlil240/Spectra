@@ -757,6 +757,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     static_cast<uint16_t>(ui::Icon::Save),
                     [&, save_layout_to]()
                     {
+                        // The start page has no figure to lay out (the menu
+                        // item is greyed there; the palette lands here).
+                        if (fig_mgr.count() == 0)
+                        {
+                            toasts.info("Nothing to export",
+                                        "A layout is made from open figures: plot some data "
+                                        "first");
+                            return;
+                        }
                         ask_save_path_async(
                             "Export Shareable Layout",
                             "layout.spectra",

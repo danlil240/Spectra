@@ -386,10 +386,7 @@ inline Series* find_live_series(const LiveFiguresFn& live, std::uint64_t id, Ser
                     return;
                 }
         };
-        fig->for_each_axes(search);
-        for (auto& ax : fig->axes_mut())   // series on a right Y axis (twinx)
-            if (ax && ax->twin())
-                search(ax->twin());
+        fig->for_each_axes(search);   // right Y axes (twinx) included
         if (found)
             return found;
     }

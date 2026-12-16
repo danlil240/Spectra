@@ -5,6 +5,7 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/style.hpp>
 
 #include <map>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "ui/commands/series_ops.hpp"
+#include "ui/commands/style_undo.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/y_axis_ops.hpp"
 #include "ui/input/view_history.hpp"
@@ -345,4 +347,53 @@ TEST(YAxisOps, ViewStatesRestoreBothYRanges)
     EXPECT_DOUBLE_EQ(tw->y_limits().min, 20.0);
     EXPECT_DOUBLE_EQ(tw->y_limits().max, 25.0);
     EXPECT_DOUBLE_EQ(host.y_limits().min, 1000.0);
+}
+
+// ─── Figure-wide iteration and styles ───────────────────────────────────────
+
+TEST(YAxisOps, ForEachAxesVisitsTheRightAxisAfterItsHost)
+{
+    Fixture f;
+    f.add(0.0f, 3500.0f, "motor_rpm");
+    auto& temp = f.add(14.0f, 26.0f, "temp_c");
+    y_axis_ops::move_to_side(f.host, {f.ref(temp, &f.ax())}, Side::Right, "Right");
+
+    std::vector<const AxesBase*> seen;
+    f.figures[1]->for_each_axes([&](AxesBase* ax) { seen.push_back(ax); });
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_EQ(seen[0], &f.ax());
+    EXPECT_EQ(seen[1], f.ax().twin());
+}
+
+TEST(YAxisOps, StylesReachRightAxisSeriesAndUndoRestoresThem)
+{
+    Fixture f;
+    f.add(0.0f, 3500.0f, "motor_rpm");
+    auto& temp = f.add(14.0f, 26.0f, "temp_c");
+    y_axis_ops::move_to_side(f.host, {f.ref(temp, &f.ax())}, Side::Right, "Right");
+    Axes*       tw     = f.ax().twin();
+    const float before = temp.width();
+
+    Figure&                   fig  = *f.figures[1];
+    const FigureStyleSnapshot snap = capture_figure_style(fig);
+    StyleSheet                sheet;
+    sheet.line_width  = before + 3.0f;
+    sheet.tick_length = 9.0f;
+    sheet.grid        = true;
+    sheet.minor_grid  = true;
+    sheet.minor_ticks = true;
+    fig.apply_style(sheet);
+
+    EXPECT_FLOAT_EQ(temp.width(), before + 3.0f);
+    EXPECT_FLOAT_EQ(tw->axis_style().tick_length, 9.0f);
+    EXPECT_TRUE(tw->minor_ticks_enabled());
+    // The host draws the grid; the right axis must not draw a second one.
+    EXPECT_TRUE(f.ax().grid_enabled());
+    EXPECT_FALSE(tw->grid_enabled());
+    EXPECT_FALSE(tw->minor_grid_enabled());
+
+    ASSERT_TRUE(restore_figure_style(snap));
+    EXPECT_FLOAT_EQ(temp.width(), before);
+    EXPECT_FALSE(tw->minor_ticks_enabled());
+    EXPECT_FALSE(tw->grid_enabled());
 }

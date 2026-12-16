@@ -271,13 +271,20 @@ class Figure
         return nullptr;
     }
 
-    /// Iterate all axes (2D and 3D) and call fn(AxesBase*) for each non-null entry.
+    /// Iterate all axes (2D and 3D) and call fn(AxesBase*) for each non-null
+    /// entry.  A 2D axes' twinx() twin (right Y axis) follows its host: it
+    /// holds series and style of the figure like any other axes.
     template <typename Fn>
     void for_each_axes(Fn&& fn) const
     {
         for (auto& a : axes_)
-            if (a)
-                fn(static_cast<AxesBase*>(a.get()));
+        {
+            if (!a)
+                continue;
+            fn(static_cast<AxesBase*>(a.get()));
+            if (Axes* twin = a->twin())
+                fn(static_cast<AxesBase*>(twin));
+        }
         for (auto& a : all_axes_)
             if (a)
                 fn(a.get());

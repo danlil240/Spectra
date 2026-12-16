@@ -9,10 +9,16 @@
 #include <random>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -407,4 +413,91 @@ TEST(MultiprocSnapshot, SeriesIsBuiltFollowsAxesDimension)
     ss.type       = "line";
     ss.axes_index = 1;
     EXPECT_FALSE(agent::series_is_built(snap, ss));
+}
+
+// ─── Series types ───────────────────────────────────────────────────────────
+
+// A chunked line reaches the window as a plain line with all its samples.
+TEST(MultiprocSnapshot, ChunkedLineIsSentAsLine)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  cl = ax.chunked_line();
+    cl.set_chunk_size(16);
+    std::vector<float> x(40), y(40);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i) * 0.5f;
+    }
+    cl.set_data(x, y);
+    cl.width(4.0f).label("stream");
+
+    const auto snap = round_trip(figure_to_snapshot(fig, 1));
+    ASSERT_EQ(snap.series.size(), 1u);
+    EXPECT_EQ(snap.series[0].type, "line");
+    EXPECT_EQ(snap.series[0].name, "stream");
+    EXPECT_FLOAT_EQ(snap.series[0].line_width, 4.0f);
+
+    auto live = agent::build_figure_from_snapshot(snap);
+    ASSERT_NE(live, nullptr);
+    const auto* line = series_as<LineSeries>(*live, 0, 0);
+    ASSERT_NE(line, nullptr);
+    expect_spans_eq(line->x_data(), x, "x");
+    expect_spans_eq(line->y_data(), y, "y");
+}
+
+// The snapshot payload holds floats, so these types do not reach a window in
+// multi-process mode (figure_to_snapshot() logs a warning naming them).
+// Remove a type from the list when it is sent.
+TEST(MultiprocSnapshot, SeriesTypesNotSentAreKnown)
+{
+    Figure                   fig;
+    auto&                    a2 = fig.subplot(1, 2, 1);
+    std::vector<float>       x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float>       y  = {1.0f, 0.0f, 2.0f, 1.0f};
+    std::vector<float>       img(16, 1.0f);
+    std::vector<std::string> labels;
+    auto                     add = [&](Series& s, const char* name)
+    {
+        s.label(name);
+        labels.emplace_back(name);
+    };
+    add(a2.line(x, y), "LineSeries");
+    add(a2.scatter(x, y), "ScatterSeries");
+    add(a2.imshow(img, 4, 4), "ImageSeries");
+    add(a2.contour(img, 4, 4, 3), "ContourSeries");
+    add(a2.band(x, y, x), "BandSeries");
+    add(a2.box_plot().add_box(1.0f, y), "BoxPlotSeries");
+    add(a2.violin().add_violin(1.0f, y), "ViolinSeries");
+    add(a2.histogram(y, 4), "HistogramSeries");
+    add(a2.bar(x, y), "BarSeries");
+    add(a2.stem(x, y), "StemSeries");
+    add(a2.shapes().rect(0.0f, 0.0f, 1.0f, 1.0f), "ShapeSeries");
+    add(a2.chunked_line().set_data(x, y), "ChunkedLineSeries");
+    a2.series_mut().push_back(std::make_unique<CustomSeries>("plugin_type"));
+    add(*a2.series_mut().back(), "CustomSeries");
+
+    auto&                 a3  = fig.subplot3d(1, 2, 2);
+    std::vector<float>    g   = {0.0f, 1.0f};
+    std::vector<float>    z   = {0.0f, 1.0f, 1.0f, 0.0f};
+    std::vector<float>    tri = {0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1};
+    std::vector<uint32_t> idx = {0, 1, 2};
+    add(a3.line3d(x, y, x), "LineSeries3D");
+    add(a3.scatter3d(x, y, x), "ScatterSeries3D");
+    add(a3.surface(g, g, z), "SurfaceSeries");
+    add(a3.mesh(tri, idx), "MeshSeries");
+    add(a3.shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f), "ShapeSeries3D");
+
+    const auto            snap = figure_to_snapshot(fig, 1);
+    std::set<std::string> sent;
+    for (const auto& ss : snap.series)
+        sent.insert(ss.name);
+    std::vector<std::string> not_sent;
+    for (const auto& name : labels)
+        if (!sent.count(name))
+            not_sent.push_back(name);
+    EXPECT_EQ(
+        not_sent,
+        (std::vector<std::string>{"ShapeSeries", "CustomSeries", "MeshSeries", "ShapeSeries3D"}));
 }

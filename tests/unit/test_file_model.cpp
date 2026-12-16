@@ -30,6 +30,7 @@
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/clipboard_export.hpp"
     #include "ui/figures/figure_manager.hpp"
+    #include "ui/imgui/axes_context_menu_model.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -1336,6 +1337,74 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     }
     ui.layout_session.recent().clear();
     fs::remove_all(dir);
+}
+
+// One name per command (QA S6-24): the plot's right-click menu, the menu bar
+// and the command palette called the same command "Copy as Image" / "Copy
+// Figure to Clipboard" / "Copy Image", "Fit Active Axes" / "Autoscale Axes",
+// "Previous View" / "Back (Previous View)", "Link X Axes" / "Link X-Axis".
+TEST_F(FileModelFixture, CommandsHaveOneNameInMenusPaletteAndContextMenu)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    auto label_of = [&ui](const char* cmd_id) -> std::string
+    {
+        const Command* c = ui.cmd_registry.find(cmd_id);
+        return c ? c->label : std::string();
+    };
+    const std::vector<const char*> ids = {"view.autofit",
+                                          "view.back",
+                                          "view.forward",
+                                          "file.copy_to_clipboard"};
+
+    AxesContextMenuState state;
+    state.has_multiple_axes = true;
+    const auto items        = build_axes_context_menu(state, &ui.cmd_registry);
+    for (const char* cmd_id : ids)
+    {
+        bool found = false;
+        for (const auto& it : items)
+        {
+            if (it.kind == AxesMenuItemKind::Command && it.command_id == cmd_id)
+            {
+                found = true;
+                EXPECT_EQ(it.label, label_of(cmd_id)) << cmd_id;
+            }
+        }
+        EXPECT_TRUE(found) << cmd_id << " is not in the plot's context menu";
+    }
+    for (const auto& it : items)
+    {
+        if (it.kind == AxesMenuItemKind::LinkX)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_x"));
+        }
+        if (it.kind == AxesMenuItemKind::LinkY)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_y"));
+        }
+        if (it.kind == AxesMenuItemKind::LinkBoth)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_all"));
+        }
+    }
+
+    auto& bar = ui.app_shell->menu_bar();
+    for (const auto& menu : bar.menu_names())
+    {
+        for (const auto& action : bar.menu(menu).items())
+        {
+            for (const char* cmd_id : ids)
+            {
+                if (action.command_id == cmd_id)
+                {
+                    EXPECT_EQ(action.label, label_of(cmd_id)) << menu << " > " << cmd_id;
+                }
+            }
+        }
+    }
 }
 
 TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)

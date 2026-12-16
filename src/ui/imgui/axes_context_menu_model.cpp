@@ -203,12 +203,12 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     }
 
     // ── View ─────────────────────────────────────────────────────────────
-    m.command("view.autofit", "Autoscale Axes");
+    m.command("view.autofit");
     m.command("view.reset");
     if (!state.is_3d)
     {
-        m.command("view.back", "Previous View");
-        m.command("view.forward", "Next View");
+        m.command("view.back");
+        m.command("view.forward");
     }
     m.command("view.toggle_grid");
     m.command("view.toggle_legend");
@@ -246,9 +246,9 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
         }
         else
         {
-            m.action(AxesMenuItemKind::LinkX, "Link X-Axis");
-            m.action(AxesMenuItemKind::LinkY, "Link Y-Axis");
-            m.action(AxesMenuItemKind::LinkBoth, "Link Both Axes");
+            m.action(AxesMenuItemKind::LinkX, "Link X Axes");
+            m.action(AxesMenuItemKind::LinkY, "Link Y Axes");
+            m.action(AxesMenuItemKind::LinkBoth, "Link All Axes");
         }
         if (state.is_linked)
         {
@@ -261,7 +261,7 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     }
 
     // ── Image / export ───────────────────────────────────────────────────
-    m.command("file.copy_to_clipboard", "Copy Image");
+    m.command("file.copy_to_clipboard");
     m.command("file.export_png", "Export PNG...");
     if (!state.is_3d)
     {

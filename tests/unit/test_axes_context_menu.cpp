@@ -16,13 +16,13 @@ void register_menu_commands(CommandRegistry& reg)
 {
     auto add = [&](const char* id, const char* label, const char* shortcut)
     { reg.register_command(id, label, []() {}, shortcut, "Test"); };
-    add("view.autofit", "Auto-Fit Active Axes", "A");
+    add("view.autofit", "Fit Active Axes", "A");
     add("view.reset", "Reset View", "R");
     add("view.toggle_grid", "Toggle Grid", "G");
     add("view.toggle_legend", "Toggle Legend", "L");
     add("view.toggle_crosshair", "Toggle Crosshair", "C");
     add("view.toggle_spikes_3d", "Toggle 3D Spike Lines", "");
-    add("file.copy_to_clipboard", "Copy Figure to Clipboard", "Ctrl+Shift+C");
+    add("file.copy_to_clipboard", "Copy as Image", "Ctrl+Shift+C");
     add("file.export_png", "Export PNG", "Ctrl+S");
     add("file.export_svg", "Export SVG", "Ctrl+Shift+S");
     add("file.export_pdf", "Export PDF", "");
@@ -119,7 +119,7 @@ TEST(AxesContextMenu, CommandItemsCarryRegistryShortcuts)
     const auto* fit = find_command(items, "view.autofit");
     ASSERT_NE(fit, nullptr);
     EXPECT_EQ(fit->shortcut, "A");
-    EXPECT_EQ(fit->label, "Autoscale Axes");
+    EXPECT_EQ(fit->label, "Fit Active Axes");   // the menu and palette name (S6-24)
 }
 
 TEST(AxesContextMenu, MissingCommandsAreSkipped)

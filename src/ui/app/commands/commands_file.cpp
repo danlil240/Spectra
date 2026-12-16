@@ -296,7 +296,7 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                     }});
 
     cmds.push_back({"file.copy_to_clipboard",
-                    "Copy Figure to Clipboard",
+                    "Copy as Image",
                     "Ctrl+Shift+C",
                     "File",
                     static_cast<uint16_t>(ui::Icon::Copy),

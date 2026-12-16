@@ -895,14 +895,14 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto history_figure = [&input_handler, &active_figure]() -> Figure*
     { return input_handler.figure() ? input_handler.figure() : active_figure; };
     cmds.push_back({"view.back",
-                    "Back (Previous View)",
+                    "Previous View",
                     "Alt+Left",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ArrowLeft),
                     [&input_handler, history_figure]()
                     { input_handler.view_back(history_figure()); }});
     cmds.push_back({"view.forward",
-                    "Forward (Next View)",
+                    "Next View",
                     "Alt+Right",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ArrowRight),

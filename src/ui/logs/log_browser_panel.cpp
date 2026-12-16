@@ -224,10 +224,12 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     const bool first_series = ax->series().empty();
     // A view the user zoomed or panned stays (QA S1-04).
     const bool keep_view = !first_series && view_differs_from_fit(*ax);
-    auto&      line      = ax->line();
     // Log time reads as seconds from the start of the recording (an MCAP log
     // time is a Unix timestamp); "X axis as date/time" switches to dates.
+    // Taken before the line is added: the first series of the axes sets the
+    // origin (QA S1-21).
     const double time_shift = log_time_shift(*ax, data.time.front());
+    auto&        line       = ax->line();
     line.set_x(std::span<const double>(data.time));
     line.set_y(std::span<const float>(data.values));
     line.x_offset(line.x_offset() - time_shift);

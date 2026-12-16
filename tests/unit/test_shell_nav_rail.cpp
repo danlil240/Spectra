@@ -166,7 +166,7 @@ TEST(ShellNavRail, ActiveButtonShowsNoTooltip)
 {
     EXPECT_TRUE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", false));
     EXPECT_FALSE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", true));
-    EXPECT_FALSE(NavRail::tooltip_wanted("Data", "Data", false)) << "says nothing more";
+    EXPECT_TRUE(NavRail::tooltip_wanted("Data", "Data", false)) << "every button has one (S4-37)";
     EXPECT_FALSE(NavRail::tooltip_wanted("", "Data", false));
 }
 

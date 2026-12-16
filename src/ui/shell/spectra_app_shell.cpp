@@ -176,7 +176,7 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
                              : 0;
         NavItem      markers;
         markers.icon      = Icon::MapPin;
-        markers.label     = "Markers";
+        markers.label     = "Data Tips";   // the app's one name for them (QA S4-37)
         markers.id        = "markers";
         markers.tooltip   = "Data tips (" + std::to_string(n) + ")";
         markers.is_active = [this]() { return markers_popover_open_; };

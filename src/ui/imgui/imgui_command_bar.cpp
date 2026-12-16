@@ -1876,7 +1876,8 @@ void ImGuiIntegration::draw_nav_rail()
                                   font_icon_,
                                   label_font,
                                   btn_w,
-                                  btn_scale))
+                                  btn_scale,
+                                  label))
             {
                 on_click();
             }
@@ -1898,7 +1899,7 @@ void ImGuiIntegration::draw_nav_rail()
 
         // ── Group 3: Data tools ──
         toggle_btn(ui::Icon::MapPin,
-                   "Markers",
+                   "Data Tips",
                    (data_interaction_ != nullptr) && !data_interaction_->markers().empty(),
                    [this]()
                    {

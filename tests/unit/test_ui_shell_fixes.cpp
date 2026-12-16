@@ -691,6 +691,43 @@ TEST_F(UiShellFixture, LoadWorkspaceWithNoFigureCreatesFigures)
     std::filesystem::remove_all(dir);
 }
 
+// ─── Nav rail tooltips ───────────────────────────────────────────────────────
+
+// QA S4-37: rail buttons whose tooltip was just their label (Inspector,
+// Plugins, Log Browser, Settings: no key bound) showed no tooltip at all.
+TEST_F(UiShellFixture, RailButtonWithoutAKeyStillHasATooltip)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ImGuiScope imgui;
+    ImGuiIO&   io = ImGui::GetIO();
+    ImVec2     lo, hi;
+    bool       tip_shown = false;
+    for (int i = 0; i < 30; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(80, 600));
+        ImGui::Begin("rail_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ui.imgui_ui->icon_label_button_rail("I",
+                                            "Inspector",
+                                            false,
+                                            nullptr,
+                                            nullptr,
+                                            72.0f,
+                                            1.0f,
+                                            "Inspector");
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        ImGui::End();
+        const ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+        tip_shown |= tip && tip->Active;
+        ImGui::Render();
+        io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    }
+    EXPECT_TRUE(tip_shown);
+}
+
 // ─── Data tooltip hides while a popup is open ────────────────────────────────
 
 TEST(UiShellTooltip, HiddenWhileAPopupIsOpen)

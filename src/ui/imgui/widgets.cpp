@@ -968,9 +968,17 @@ bool toggle_field(const char* label, bool& value)
     ImGui::TextUnformatted(label, visible_label_end(label));
     ImGui::PopStyleColor();
     if (row.stacked)
+    {
         ImGui::SetCursorPosX(row_x + row.value_x);
+    }
     else
+    {
         ImGui::SameLine(row_x + row.value_x);
+        // Centre the switch on the label: the label sits at frame-padding
+        // height, the switch is shorter than a frame (QA S4-07).
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY()
+                             + std::max(0.0f, (ImGui::GetFrameHeight() - height) * 0.5f));
+    }
 
     // Draw a toggle switch using ImGui draw list
     ImVec2      pos    = ImGui::GetCursorScreenPos();

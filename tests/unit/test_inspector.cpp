@@ -745,6 +745,31 @@ TEST_F(InspectorImGui, TypedDragValueKeepsOnlyNumberCharacters)
     EXPECT_FLOAT_EQ(lw, 3.0f);
 }
 
+// QA S4-07: the Visible switch sat ~10 px above its label: it was drawn at
+// the top of the row while the label sits at frame-padding height.
+TEST_F(InspectorImGui, ToggleSwitchIsCentredOnItsLabel)
+{
+    ImGui::GetStyle().FramePadding = ImVec2(tokens::SPACE_3, tokens::SPACE_2 + 2.0f);   // app
+    bool  visible                  = true;
+    float label_cy                 = 0.0f;
+    float switch_y                 = 0.0f;
+    for (int i = 0; i < 2; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 200));
+        ImGui::Begin("toggle_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        // The label is text aligned to frame padding: its centre is half a
+        // frame below the row's top.
+        label_cy = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+        widgets::toggle_field("Visible", visible);
+        switch_y = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
+        ImGui::End();
+        ImGui::Render();
+    }
+    EXPECT_NEAR(switch_y, label_cy, 1.0f);
+}
+
 TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
 {
     // An unchecked Inspector checkbox (Minor Ticks, Hide Top/Right Spines)

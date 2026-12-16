@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/axis_text_style.hpp"
 #include "core/label_layout.hpp"
 #include "render/text_fit.hpp"
 #include "render/text_renderer.hpp"
@@ -404,7 +405,7 @@ TEST(LabelLayoutSvg, NoOffsetKeepsLabelCentred)
 }
 
 // A title too wide for its axes shrinks smoothly from the Title size (18px) to the Label
-// size (14px) as the figure narrows, instead of jumping straight from 18px to 14px.
+// size (THEME_LABEL_FONT_PX) as the figure narrows, instead of jumping straight from 18px to it.
 TEST(LabelLayoutSvg, TitleShrinksSmoothlyBetweenTiers)
 {
     const std::string title        = "Acquisition window response of the reference channel";
@@ -422,14 +423,14 @@ TEST(LabelLayoutSvg, TitleShrinksSmoothlyBetweenTiers)
         const SvgText* tt    = find_label(texts, title);
         ASSERT_NE(tt, nullptr) << w;
         SCOPED_TRACE("width " + std::to_string(w) + " font " + std::to_string(tt->font_px));
-        EXPECT_GE(tt->font_px, 14.0f - 1e-3f);
+        EXPECT_GE(tt->font_px, THEME_LABEL_FONT_PX - 1e-3f);
         EXPECT_LE(tt->font_px, 18.0f + 1e-3f);
         EXPECT_GE(tt->font_px, prev_px - 1e-3f);   // never larger in a narrower figure
-        if (tt->font_px > 14.0f + 1e-3f)
+        if (tt->font_px > THEME_LABEL_FONT_PX + 1e-3f)
         {
             EXPECT_EQ(tt->content, title);   // only ellipsized at the Label size
         }
-        if (tt->font_px > 14.5f && tt->font_px < 17.5f)
+        if (tt->font_px > THEME_LABEL_FONT_PX + 0.5f && tt->font_px < 17.5f)
             ++intermediate;
         prev_px = tt->font_px;
     }

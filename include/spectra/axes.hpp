@@ -67,7 +67,7 @@ struct AxisStyle
     Color label_color = {0.0f, 0.0f, 0.0f, 0.0f};   ///< axis label colour; alpha=0 → theme
     Color grid_color  = {0.0f, 0.0f, 0.0f, 0.0f};   ///< alpha=0 → use theme grid_line color
     float tick_length = 5.0f;
-    float label_size  = 14.0f;   ///< axis label font size (px); <= 0 → theme (14)
+    float label_size  = 15.0f;   ///< axis label font size (px); <= 0 → theme (15)
     float title_size  = 18.0f;   ///< axes title font size (px); <= 0 → theme (18)
     float grid_width  = 1.0f;
     float tick_size   = 0.0f;   ///< tick label font size (px); <= 0 → theme (13)

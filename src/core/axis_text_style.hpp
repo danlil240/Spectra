@@ -19,8 +19,10 @@ namespace spectra
 {
 
 /// Theme font sizes of plot text, in logical pixels (text_renderer.cpp presets).
-inline constexpr float THEME_TICK_FONT_PX  = 13.0f;
-inline constexpr float THEME_LABEL_FONT_PX = 14.0f;
+inline constexpr float THEME_TICK_FONT_PX = 13.0f;
+// Axis labels sit visibly above the tick labels (13 px); at 14 px the two
+// looked the same size (QA S4-33).
+inline constexpr float THEME_LABEL_FONT_PX = 15.0f;
 inline constexpr float THEME_TITLE_FONT_PX = 18.0f;
 
 /// Range a user font size is clamped to (logical pixels).

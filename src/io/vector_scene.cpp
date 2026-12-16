@@ -244,7 +244,8 @@ float measure_text_width(std::string_view s, float font_px)
     return inter_mathtext_width(s, font_px);
 }
 
-// Renderer font sizes (text_renderer.cpp FONT_PIXEL_SIZES).
+// Renderer font sizes (text_renderer.cpp FONT_PIXEL_SIZES).  Axis labels use
+// THEME_LABEL_FONT_PX (core/axis_text_style.hpp), like the renderer.
 constexpr float TICK_FONT_PX  = 13.0f;
 constexpr float LABEL_FONT_PX = 14.0f;
 constexpr float TITLE_FONT_PX = 18.0f;
@@ -256,7 +257,7 @@ float label_font_px(LabelFont f)
         case LabelFont::Tick:
             return TICK_FONT_PX;
         case LabelFont::Label:
-            return LABEL_FONT_PX;
+            return THEME_LABEL_FONT_PX;   // axis labels (LABEL_FONT_PX: annotations)
         case LabelFont::Title:
             break;
     }

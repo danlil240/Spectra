@@ -137,7 +137,8 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         const char*   what   = view == SpectrumView::Spectrum ? "spectrum" : "spectrogram";
         if (!series)
         {
-            ui_ctx.toasts.error(std::string("No ") + what, "Select a line or scatter series first");
+            // A hint, not a failure: an info toast that goes away by itself.
+            ui_ctx.toasts.info(std::string("No ") + what, "Select a line or scatter series first");
             return;
         }
         // x in the unit picked in the axes menu, else the one its axis label names.

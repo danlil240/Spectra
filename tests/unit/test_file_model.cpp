@@ -1407,6 +1407,39 @@ TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)
     EXPECT_TRUE(ui.document.confirm_close_window({}));
 }
 
+// Commands that cannot do anything here said nothing (QA S6-23): Play and the
+// other animation commands on a static plot, Move Figure to Window with one
+// figure, and Show Spectrum with nothing selected (a sticky red error).  Each
+// now answers with a short info toast.
+TEST_F(FileModelFixture, CommandsThatCannotRunSayWhy)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    active_figure_    = registry_.get(id);
+    auto last_title   = [&ui]() -> std::string
+    { return ui.toasts.empty() ? std::string() : ui.toasts.toasts().back().title; };
+
+    for (const char* cmd : {"anim.toggle_play", "anim.stop", "anim.step_forward", "anim.go_to_end"})
+    {
+        ui.toasts.clear();
+        ASSERT_TRUE(ui.cmd_registry.execute(cmd)) << cmd;
+        EXPECT_EQ(last_title(), "No animation in this figure") << cmd;
+    }
+
+    if (ui.cmd_registry.find("figure.move_to_window"))
+    {
+        ui.toasts.clear();
+        ASSERT_TRUE(ui.cmd_registry.execute("figure.move_to_window"));
+        EXPECT_EQ(last_title(), "Nothing to move");
+    }
+
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("data.show_spectrum"));
+    ASSERT_FALSE(ui.toasts.empty());
+    EXPECT_EQ(ui.toasts.toasts().back().kind, ui::ToastKind::Info);
+    EXPECT_EQ(last_title(), "No spectrum");
+}
+
 // ─── Review fixes: idle autosave, tab close, overlays ────────────────────────
 
 TEST_F(FileModelFixture, AutosaveRunsWhileTheWindowIsIdle)

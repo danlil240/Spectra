@@ -136,8 +136,9 @@ struct TopicMatch
     std::vector<size_t> fields;            // indices into the topic's fields
 };
 
-// Case-insensitive.  A topic whose name contains `filter` is shown with all its fields;
-// otherwise with the fields whose "topic.field" contains it.  An empty filter shows everything.
+// Case-insensitive; every whitespace-separated word of `filter` must occur.  A topic whose
+// name contains them is shown with all its fields; otherwise with the fields whose
+// "topic.field" contains them.  An empty filter shows everything.
 TopicMatch match_topic(std::string_view             topic_key,
                        std::span<const std::string> fields,
                        std::string_view             filter);

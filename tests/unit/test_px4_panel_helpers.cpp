@@ -310,6 +310,25 @@ TEST(Px4PanelHelpers, FilterMatchesTopicsAndFields)
     EXPECT_TRUE(match_topic("vehicle_command", {}, "command").shown);
 }
 
+// QA S1-22: each space-separated word must match, as in the Data sidebar.
+TEST(Px4PanelHelpers, FilterMatchesEveryWordOfAMultiWordQuery)
+{
+    const std::vector<std::string> fields{"timestamp", "x", "vx", "vy"};
+
+    auto m = match_topic("vehicle_local_position", fields, "local_position vx");
+    EXPECT_TRUE(m.shown);
+    EXPECT_TRUE(m.by_field);
+    EXPECT_EQ(m.fields, (std::vector<size_t>{2}));
+
+    // All words in the topic name: the whole topic.
+    m = match_topic("vehicle_local_position", fields, "vehicle  position");
+    EXPECT_TRUE(m.shown);
+    EXPECT_FALSE(m.by_field);
+    EXPECT_EQ(m.fields.size(), 4u);
+
+    EXPECT_FALSE(match_topic("vehicle_local_position", fields, "local gyro").shown);
+}
+
 // ---------------------------------------------------------------------------
 // Log messages
 // ---------------------------------------------------------------------------

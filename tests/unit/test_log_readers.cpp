@@ -189,6 +189,16 @@ TEST(LogFieldTree, FilterIsCaseInsensitiveOverTopicAndPath)
     EXPECT_EQ(f.full_name(), "vehicle_attitude/q[0]");
 }
 
+// QA S1-22: words separated by spaces are each matched, in any order.
+TEST(LogFieldTree, FilterMatchesEveryWordOfAMultiWordQuery)
+{
+    LogField f{"/odom", "pose.pose.position.x", "float64", "", 1};
+    EXPECT_TRUE(field_matches_filter(f, "odom position.x"));
+    EXPECT_TRUE(field_matches_filter(f, "  POSITION.X   odom "));
+    EXPECT_FALSE(field_matches_filter(f, "odom velocity"));
+    EXPECT_TRUE(field_matches_filter(f, "   "));
+}
+
 // ─── Registry ────────────────────────────────────────────────────────────────
 
 TEST(LogReaderRegistry, BuiltinsCoverULogAndMcap)

@@ -102,8 +102,9 @@ struct LogFieldNode
 // Root node (empty name) whose children are the topics.
 LogFieldNode build_field_tree(const std::vector<LogField>& fields);
 
-// Case-insensitive substring match of `filter` against "topic/path".
-// An empty filter matches everything.
+// Case-insensitive match of `filter` against "topic/path": every
+// whitespace-separated word of it must occur.  An empty filter matches
+// everything.
 bool field_matches_filter(const LogField& field, std::string_view filter);
 
 }   // namespace spectra::logs

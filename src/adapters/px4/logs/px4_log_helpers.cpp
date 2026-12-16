@@ -110,6 +110,25 @@ bool contains_ignoring_case(std::string_view text, std::string_view part)
     return std::search(text.begin(), text.end(), part.begin(), part.end(), same) != text.end();
 }
 
+// Every whitespace-separated word of `filter` occurs in `text` (QA S1-22).
+bool contains_all_words(std::string_view text, std::string_view filter)
+{
+    const auto is_space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+    size_t     i        = 0;
+    while (i < filter.size())
+    {
+        while (i < filter.size() && is_space(filter[i]))
+            ++i;
+        size_t j = i;
+        while (j < filter.size() && !is_space(filter[j]))
+            ++j;
+        if (j > i && !contains_ignoring_case(text, filter.substr(i, j - i)))
+            return false;
+        i = j;
+    }
+    return true;
+}
+
 }   // namespace
 
 double topic_rate_hz(size_t samples, uint64_t first_us, uint64_t last_us) noexcept
@@ -134,9 +153,9 @@ TopicMatch match_topic(std::string_view             topic_key,
                        std::string_view             filter)
 {
     TopicMatch m;
-    const bool whole = filter.empty() || contains_ignoring_case(topic_key, filter);
+    const bool whole = contains_all_words(topic_key, filter);
     for (size_t i = 0; i < fields.size(); ++i)
-        if (whole || contains_ignoring_case(std::format("{}.{}", topic_key, fields[i]), filter))
+        if (whole || contains_all_words(std::format("{}.{}", topic_key, fields[i]), filter))
             m.fields.push_back(i);
     m.shown    = whole || !m.fields.empty();
     m.by_field = !whole && m.shown;

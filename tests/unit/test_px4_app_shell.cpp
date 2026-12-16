@@ -828,12 +828,13 @@ TEST(Px4AppShellTest, AutoPlotGridTilesFourOrMoreGroups)
     EXPECT_EQ(Px4AppShell::auto_plot_grid(3), std::make_pair(3, 1));
     EXPECT_EQ(Px4AppShell::auto_plot_grid(4), std::make_pair(2, 2));
     EXPECT_EQ(Px4AppShell::auto_plot_grid(6), std::make_pair(3, 2));
-    EXPECT_EQ(Px4AppShell::auto_plot_grid(8), std::make_pair(3, 3));
-    for (int n = 1; n <= 9; ++n)
+    EXPECT_EQ(Px4AppShell::auto_plot_grid(8), std::make_pair(4, 2));
+    EXPECT_EQ(Px4AppShell::auto_plot_grid(9), std::make_pair(3, 3));
+    for (int n = 1; n <= 12; ++n)
     {
         const auto [rows, cols] = Px4AppShell::auto_plot_grid(n);
         EXPECT_GE(rows * cols, n) << n;
-        EXPECT_LE(rows, 3) << n;
+        EXPECT_LE(rows, 4) << n;
     }
 }
 
@@ -2706,6 +2707,51 @@ size_t count_field_series(const spectra::Axes& ax)
 }
 
 }   // namespace
+
+// QA S7-15: the automatic legend sat outside with two grid columns and jumped inside, over
+// the curves, when a seventh subplot made three narrower columns.  Two columns now hold up to
+// eight subplots.
+TEST(Px4AppShellTest, AddingSubplotsKeepsTwoColumnsSoLegendsStayBeside)
+{
+    const std::string path = write_flight_ulog("legend_outside", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 1000, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+
+    auto groups_of = [](size_t n)
+    {
+        static const std::pair<const char*, const char*> FIELDS[] = {
+            {"sensor_test", "a"},
+            {"sensor_test", "b"},
+            {"battery_status", "voltage_v"},
+            {"battery_status", "current_a"},
+            {"vehicle_status", "nav_state"},
+            {"vehicle_status", "arming_state"},
+            {"vehicle_status", "failsafe"}};
+        std::vector<SubplotGroup> groups;
+        for (size_t k = 0; k < n; ++k)
+        {
+            SubplotGroup g;
+            g.title = "g" + std::to_string(k);
+            AutoPlotField f;
+            f.topic = FIELDS[k].first;
+            f.field = FIELDS[k].second;
+            g.fields.push_back(f);
+            groups.push_back(g);
+        }
+        return groups;
+    };
+    // The legend strip beside each plot is sized from the column width: a third
+    // column moved every automatic legend inside, over the curves.
+    shell.apply_groups(groups_of(4));
+    shell.poll();
+    EXPECT_EQ(fig.grid_cols(), 2);
+    shell.apply_groups(groups_of(7));
+    shell.poll();
+    EXPECT_EQ(fig.grid_cols(), 2);
+    EXPECT_EQ(fig.grid_rows(), 4);
+}
 
 TEST(Px4AppShellTest, SecondLogPlotsBesideTheFirstWithItsOwnKeyLabelAndDashes)
 {

@@ -158,9 +158,11 @@ std::pair<int, int> px4_auto_plot_grid(int n)
     if (n <= 3)
         return {std::max(1, n), 1};
     // Tile into columns so each plot keeps a usable height instead of stacking
-    // every group into one column that overflows the canvas.  Rows are capped
-    // at three for up to nine groups; beyond that the canvas scrolls.
-    const int cols = n <= 6 ? 2 : 3;
+    // every group into one column that overflows the canvas.  Two columns up to
+    // eight groups: a third column leaves no room for the legends beside the
+    // plots, so a seventh subplot moved every legend inside, over the curves
+    // (QA S7-15).  Rows stay at four or fewer up to twelve groups.
+    const int cols = n <= 8 ? 2 : 3;
     const int rows = (n + cols - 1) / cols;
     return {rows, cols};
 }

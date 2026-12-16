@@ -320,6 +320,9 @@ TEST(Px4LogPlots, AutoPlotGridKeepsPlotsUsable)
     EXPECT_EQ(px4_auto_plot_grid(3), (std::pair<int, int>{3, 1}));
     EXPECT_EQ(px4_auto_plot_grid(4), (std::pair<int, int>{2, 2}));
     EXPECT_EQ(px4_auto_plot_grid(6), (std::pair<int, int>{3, 2}));
+    // A third column only past eight: the legends beside the plots keep their room (QA S7-15).
+    EXPECT_EQ(px4_auto_plot_grid(7), (std::pair<int, int>{4, 2}));
+    EXPECT_EQ(px4_auto_plot_grid(8), (std::pair<int, int>{4, 2}));
     EXPECT_EQ(px4_auto_plot_grid(9), (std::pair<int, int>{3, 3}));
     EXPECT_EQ(px4_auto_plot_grid(10), (std::pair<int, int>{4, 3}));
 }

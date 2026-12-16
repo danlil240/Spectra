@@ -35,18 +35,35 @@ void register_menu_commands(CommandRegistry& reg)
     add("data.spectrum_options", "Spectrum Options...", "");
 }
 
+// Both look into submenus (Link Axes, Export) too.
 const AxesMenuItem* find_command(const std::vector<AxesMenuItem>& items, const std::string& id)
 {
     for (const auto& it : items)
+    {
         if (it.kind == AxesMenuItemKind::Command && it.command_id == id)
             return &it;
+        if (const AxesMenuItem* in = find_command(it.children, id))
+            return in;
+    }
     return nullptr;
 }
 
 const AxesMenuItem* find_kind(const std::vector<AxesMenuItem>& items, AxesMenuItemKind kind)
 {
     for (const auto& it : items)
+    {
         if (it.kind == kind)
+            return &it;
+        if (const AxesMenuItem* in = find_kind(it.children, kind))
+            return in;
+    }
+    return nullptr;
+}
+
+const AxesMenuItem* find_submenu(const std::vector<AxesMenuItem>& items, const std::string& label)
+{
+    for (const auto& it : items)
+        if (it.kind == AxesMenuItemKind::Submenu && it.label == label)
             return &it;
     return nullptr;
 }
@@ -358,4 +375,49 @@ TEST(AxesContextMenu, Axes3DHasNoScaleSubmenus)
     const auto items = build_axes_context_menu(st, nullptr);
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::Submenu), nullptr);
     EXPECT_EQ(items.front().kind, AxesMenuItemKind::AxesProperties);
+}
+
+// QA S7-13: with several subplots the menu had 3 Link, 2 Unlink and 4 image rows and ran
+// past the bottom of an 800 px window.  Linking and the export formats are one row each.
+TEST(AxesContextMenu, LinkAndExportItemsSitInSubmenus)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+
+    AxesContextMenuState st;
+    st.has_multiple_axes    = true;
+    st.is_linked            = true;
+    st.has_series_clipboard = true;
+    const auto items        = build_axes_context_menu(st, &reg);
+    expect_well_formed_separators(items);
+
+    for (const auto& it : items)
+    {
+        EXPECT_NE(it.kind, AxesMenuItemKind::LinkX);
+        EXPECT_NE(it.kind, AxesMenuItemKind::UnlinkAll);
+        EXPECT_NE(it.kind, AxesMenuItemKind::UnlinkThis);
+        EXPECT_NE(it.command_id, "file.export_png");
+        EXPECT_NE(it.command_id, "file.export_svg");
+    }
+    const AxesMenuItem* link = find_submenu(items, "Link Axes");
+    ASSERT_NE(link, nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::LinkX), nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::UnlinkThis), nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::UnlinkAll), nullptr);
+    const AxesMenuItem* exports = find_submenu(items, "Export");
+    ASSERT_NE(exports, nullptr);
+    ASSERT_EQ(exports->children.size(), 3u);
+    EXPECT_EQ(exports->children[0].label, "PNG...");
+    EXPECT_EQ(exports->children[0].shortcut, "Ctrl+S");
+    EXPECT_NE(find_command(items, "file.copy_to_clipboard"), nullptr);   // still one click
+    EXPECT_LE(count_actions(items), 14u);
+
+    // 3D has one format: a plain row, no one-item submenu.
+    st.is_3d       = true;
+    const auto i3d = build_axes_context_menu(st, &reg);
+    EXPECT_EQ(find_submenu(i3d, "Export"), nullptr);
+    bool png_top = false;
+    for (const auto& it : i3d)
+        png_top = png_top || it.command_id == "file.export_png";
+    EXPECT_TRUE(png_top);
 }

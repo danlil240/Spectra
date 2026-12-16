@@ -1739,109 +1739,45 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             draw_caption(axes_label);
         }
 
-        for (size_t i = 0; i < items.size(); ++i)
+        auto draw_link_groups = [&]()
         {
-            const auto& it = items[i];
-            if (it.kind == AxesMenuItemKind::Separator)
+            // Show which link groups this axes belongs to
+            if (!ax_2d || !axis_link_mgr_)
+                return;
+            for (auto gid : axis_link_mgr_->groups_for(ax_2d))
             {
-                draw_separator();
-                continue;
-            }
-
-            if (it.kind == AxesMenuItemKind::LinkGroupsInfo)
-            {
-                // Show which link groups this axes belongs to
-                if (!ax_2d || !axis_link_mgr_)
+                const auto* grp = axis_link_mgr_->group(gid);
+                if (!grp)
                     continue;
-                for (auto gid : axis_link_mgr_->groups_for(ax_2d))
-                {
-                    const auto* grp = axis_link_mgr_->group(gid);
-                    if (!grp)
-                        continue;
-                    std::string axis_str = (grp->axis == LinkAxis::X)   ? "X"
-                                           : (grp->axis == LinkAxis::Y) ? "Y"
-                                                                        : "XY";
-                    ImU32       grp_col  = IM_COL32(static_cast<uint8_t>(grp->color.r * 255),
-                                             static_cast<uint8_t>(grp->color.g * 255),
-                                             static_cast<uint8_t>(grp->color.b * 255),
-                                             255);
+                std::string axis_str = (grp->axis == LinkAxis::X)   ? "X"
+                                       : (grp->axis == LinkAxis::Y) ? "Y"
+                                                                    : "XY";
+                ImU32       grp_col  = IM_COL32(static_cast<uint8_t>(grp->color.r * 255),
+                                         static_cast<uint8_t>(grp->color.g * 255),
+                                         static_cast<uint8_t>(grp->color.b * 255),
+                                         255);
 
-                    ImVec2      cursor = ImGui::GetCursorScreenPos();
-                    ImDrawList* dl     = ImGui::GetWindowDrawList();
-                    dl->AddCircleFilled(ImVec2(cursor.x + 8, cursor.y + 10), 5.0f, grp_col);
-                    ImGui::Dummy(ImVec2(20, 0));
-                    ImGui::SameLine();
-                    ImGui::PushStyleColor(ImGuiCol_Text,
-                                          ImVec4(colors.text_secondary.r,
-                                                 colors.text_secondary.g,
-                                                 colors.text_secondary.b,
-                                                 0.8f));
-                    ImGui::Text("%s (%s, %zu axes)",
-                                grp->name.c_str(),
-                                axis_str.c_str(),
-                                grp->members.size());
-                    ImGui::PopStyleColor();
-                }
-                continue;
-            }
-
-            if (it.kind == AxesMenuItemKind::Submenu)
-            {
-                // Same row pitch as the Selectable items around it.
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+                ImVec2      cursor = ImGui::GetCursorScreenPos();
+                ImDrawList* dl     = ImGui::GetWindowDrawList();
+                dl->AddCircleFilled(ImVec2(cursor.x + 8, cursor.y + 10), 5.0f, grp_col);
+                ImGui::Dummy(ImVec2(20, 0));
+                ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text,
-                                      ImVec4(colors.text_primary.r,
-                                             colors.text_primary.g,
-                                             colors.text_primary.b,
-                                             1.0f));
-                const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
-                if (ImGui::BeginMenu(menu_id.c_str()))
-                {
-                    for (const auto& child : it.children)
-                    {
-                        if (child.kind == AxesMenuItemKind::Separator)
-                        {
-                            ImGui::Separator();
-                            continue;
-                        }
-                        if (!ImGui::MenuItem(child.label.c_str(), nullptr, child.checked))
-                            continue;
-                        ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
-                        apply_axes_menu_choice(figure, ax_2d, child);
-                    }
-                    ImGui::EndMenu();
-                }
+                                      ImVec4(colors.text_secondary.r,
+                                             colors.text_secondary.g,
+                                             colors.text_secondary.b,
+                                             0.8f));
+                ImGui::Text("%s (%s, %zu axes)",
+                            grp->name.c_str(),
+                            axis_str.c_str(),
+                            grp->members.size());
                 ImGui::PopStyleColor();
-                ImGui::PopStyleVar();
-                continue;
             }
+        };
 
-            const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
-            const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
-            const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
-            ImGui::PopStyleColor();
-
-            if (!it.shortcut.empty())
-            {
-                ImVec2 rmin = ImGui::GetItemRectMin();
-                ImVec2 rmax = ImGui::GetItemRectMax();
-                ImVec2 ts   = ImGui::CalcTextSize(it.shortcut.c_str());
-                ImGui::GetWindowDrawList()->AddText(
-                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f,
-                           rmin.y + (rmax.y - rmin.y - ts.y) * 0.5f),
-                    ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_tertiary.r,
-                                                          colors.text_tertiary.g,
-                                                          colors.text_tertiary.b,
-                                                          1.0f)),
-                    it.shortcut.c_str());
-            }
-
-            if (!clicked)
-                continue;
-
-            ui::log_ui_action("axes_context_menu", it.label.c_str(), "ok");
+        // What a clicked item does (top level or in a submenu such as Link Axes / Export).
+        auto run_item = [&](const AxesMenuItem& it)
+        {
             switch (it.kind)
             {
                 case AxesMenuItemKind::Command:
@@ -1942,6 +1878,102 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::SpectrumTimeUnit:
                     break;   // submenu choices run through apply_axes_menu_choice()
             }
+        };
+
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            const auto& it = items[i];
+            if (it.kind == AxesMenuItemKind::Separator)
+            {
+                draw_separator();
+                continue;
+            }
+
+            if (it.kind == AxesMenuItemKind::LinkGroupsInfo)
+            {
+                draw_link_groups();
+                continue;
+            }
+
+            if (it.kind == AxesMenuItemKind::Submenu)
+            {
+                // Same row pitch as the Selectable items around it.
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+                ImGui::PushStyleColor(ImGuiCol_Text,
+                                      ImVec4(colors.text_primary.r,
+                                             colors.text_primary.g,
+                                             colors.text_primary.b,
+                                             1.0f));
+                const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
+                if (ImGui::BeginMenu(menu_id.c_str()))
+                {
+                    for (const auto& child : it.children)
+                    {
+                        if (child.kind == AxesMenuItemKind::Separator)
+                        {
+                            ImGui::Separator();
+                            continue;
+                        }
+                        if (child.kind == AxesMenuItemKind::LinkGroupsInfo)
+                        {
+                            draw_link_groups();
+                            continue;
+                        }
+                        const bool choice = child.kind == AxesMenuItemKind::XScale
+                                            || child.kind == AxesMenuItemKind::YScale
+                                            || child.kind == AxesMenuItemKind::LegendVisible
+                                            || child.kind == AxesMenuItemKind::LegendPosition
+                                            || child.kind == AxesMenuItemKind::SpectrumTimeUnit;
+                        if (child.danger)
+                            ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.error));
+                        const bool picked = ImGui::MenuItem(
+                            child.label.c_str(),
+                            child.shortcut.empty() ? nullptr : child.shortcut.c_str(),
+                            child.checked);
+                        if (child.danger)
+                            ImGui::PopStyleColor();
+                        if (!picked)
+                            continue;
+                        ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
+                        if (choice)
+                            apply_axes_menu_choice(figure, ax_2d, child);
+                        else
+                            run_item(child);
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                continue;
+            }
+
+            const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
+            const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
+            const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
+            ImGui::PopStyleColor();
+
+            if (!it.shortcut.empty())
+            {
+                ImVec2 rmin = ImGui::GetItemRectMin();
+                ImVec2 rmax = ImGui::GetItemRectMax();
+                ImVec2 ts   = ImGui::CalcTextSize(it.shortcut.c_str());
+                ImGui::GetWindowDrawList()->AddText(
+                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f,
+                           rmin.y + (rmax.y - rmin.y - ts.y) * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_tertiary.r,
+                                                          colors.text_tertiary.g,
+                                                          colors.text_tertiary.b,
+                                                          1.0f)),
+                    it.shortcut.c_str());
+            }
+
+            if (!clicked)
+                continue;
+
+            ui::log_ui_action("axes_context_menu", it.label.c_str(), "ok");
+            run_item(it);
         }
 
         ImGui::PopStyleVar();      // SelectableTextAlign

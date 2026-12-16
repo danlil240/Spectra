@@ -238,35 +238,56 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     m.separator();
 
     // ── Axis linking (only meaningful with several axes) ─────────────────
+    // One "Link Axes" row instead of five, so the menu fits an 800 px window (QA S7-13).
     if (state.has_multiple_axes)
     {
-        if (state.is_3d)
+        std::vector<AxesMenuItem> link;
+        auto                      add = [&](AxesMenuItemKind kind, const char* label, bool danger)
         {
-            m.action(AxesMenuItemKind::Link3D, "Link 3D Axes (XYZ)");
-        }
+            AxesMenuItem item;
+            item.kind   = kind;
+            item.label  = label;
+            item.danger = danger;
+            link.push_back(std::move(item));
+        };
+        if (state.is_3d)
+            add(AxesMenuItemKind::Link3D, "Link 3D Axes (XYZ)", false);
         else
         {
-            m.action(AxesMenuItemKind::LinkX, "Link X Axes");
-            m.action(AxesMenuItemKind::LinkY, "Link Y Axes");
-            m.action(AxesMenuItemKind::LinkBoth, "Link All Axes");
+            add(AxesMenuItemKind::LinkX, "Link X Axes", false);
+            add(AxesMenuItemKind::LinkY, "Link Y Axes", false);
+            add(AxesMenuItemKind::LinkBoth, "Link All Axes", false);
         }
+        link.push_back(AxesMenuItem{});
         if (state.is_linked)
         {
-            m.separator();
-            m.action(AxesMenuItemKind::LinkGroupsInfo, "");
-            m.action(AxesMenuItemKind::UnlinkThis, "Unlink This Subplot", nullptr, true);
+            add(AxesMenuItemKind::LinkGroupsInfo, "", false);
+            add(AxesMenuItemKind::UnlinkThis, "Unlink This Subplot", true);
         }
-        m.action(AxesMenuItemKind::UnlinkAll, "Unlink All", nullptr, true);
+        add(AxesMenuItemKind::UnlinkAll, "Unlink All", true);
+        m.submenu("Link Axes", std::move(link));
         m.separator();
     }
 
     // ── Image / export ───────────────────────────────────────────────────
     m.command("file.copy_to_clipboard");
-    m.command("file.export_png", "Export PNG...");
-    if (!state.is_3d)
+    if (state.is_3d)
+        m.command("file.export_png", "Export PNG...");
+    else
     {
-        m.command("file.export_svg", "Export SVG...");
-        m.command("file.export_pdf", "Export PDF...");
+        // The three formats in one "Export" row.
+        MenuBuilder exports(registry);
+        exports.command("file.export_png", "PNG...");
+        exports.command("file.export_svg", "SVG...");
+        exports.command("file.export_pdf", "PDF...");
+        std::vector<AxesMenuItem> children = exports.finish();
+        if (children.size() == 1)
+        {
+            const std::string label = "Export " + children[0].label;
+            m.command(children[0].command_id.c_str(), label.c_str());
+        }
+        else if (!children.empty())
+            m.submenu("Export", std::move(children));
     }
     return m.finish();
 }

@@ -9,6 +9,7 @@
     #include "imgui_internal.h"
     #include "io/export_registry.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
@@ -33,6 +34,7 @@
 
     #include <cfloat>
     #include <filesystem>
+    #include <utility>
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -1585,12 +1587,52 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     tools.add(command("Command Palette", "app.command_palette"));
 
     auto& plot = bar.menu("Plot");
+    add_plot_as_section(plot, imgui);
+    plot.add_separator();
     plot.add(command("Y = 0 Line", "plot.hline_zero"));
     plot.add(command("X = 0 Line", "plot.vline_zero"));
     plot.add_separator();
     plot.add(command("Horizontal Line...", "plot.hline"));
     plot.add(command("Vertical Line...", "plot.vline"));
     plot.add(command("Plot Function...", "plot.function"));
+}
+
+// Plot > Line / Scatter / Bar / Histogram (S2-38): act on the selected
+// series (or the only one of the current plot), like the Transforms menu;
+// greyed out with the reason while there is nothing to act on.
+void SpectraAppShell::add_plot_as_section(Menu& plot, spectra::ImGuiIntegration* imgui)
+{
+    static constexpr std::pair<spectra::PlotKind, Icon> ITEMS[] = {
+        {spectra::PlotKind::Line, Icon::ChartLine},
+        {spectra::PlotKind::Scatter, Icon::ScatterChart},
+        {spectra::PlotKind::Bar, Icon::BarChart},
+        {spectra::PlotKind::Histogram, Icon::BarChart},
+    };
+    MenuAction section;
+    section.label           = "Plot Selected Series As";
+    section.section_heading = true;
+    MenuAction applies;
+    applies.label         = "Applies to";
+    applies.dynamic_label = [imgui]() { return imgui->plot_as_applies_to(); };
+    applies.enabled       = []() { return false; };
+    section.submenu.push_back(std::move(applies));
+    for (const auto& item : ITEMS)
+    {
+        const spectra::PlotKind kind = item.first;
+        MenuAction              action;
+        action.label      = spectra::plot_kind_name(kind);
+        action.command_id = spectra::plot_as_command_id(kind);
+        action.icon       = static_cast<uint16_t>(item.second);
+        action.on_click   = [imgui, id = action.command_id]()
+        {
+            if (imgui->command_registry_)
+                imgui->command_registry_->execute(id);
+        };
+        action.enabled = [imgui, kind]() { return imgui->plot_as_menu_reason(kind).empty(); };
+        action.tooltip = [imgui, kind]() { return imgui->plot_as_menu_reason(kind); };
+        section.submenu.push_back(std::move(action));
+    }
+    plot.add(std::move(section));
 }
 
 const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels()

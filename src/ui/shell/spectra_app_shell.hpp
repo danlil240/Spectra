@@ -91,6 +91,8 @@ class SpectraAppShell : public AppShell
     static void populate_core_menus(MenuBar&                   bar,
                                     spectra::ImGuiIntegration* imgui,
                                     const CoreMenuHooks&       hooks);
+    // Plot > Line / Scatter / Bar / Histogram section.
+    static void add_plot_as_section(Menu& plot, spectra::ImGuiIntegration* imgui);
     // The core panels in menu / nav-rail order.
     static const std::vector<CorePanelEntry>& core_panels();
     // View > Panels section for hosts without a PanelRegistry (fallback path).

@@ -6,14 +6,19 @@
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 
+#include <utility>
+
 #include "ui/app/window_ui_context.hpp"
+#include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_clipboard.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/overlay/plot_overlay_dialog.hpp"
 #include "ui/plot/plot_annotations.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/theme/icons.hpp"
 #endif
 
 namespace spectra
@@ -172,6 +177,29 @@ std::vector<CommandDescriptor> make_plot_commands(CommandContext& ctx)
                                 ui::PlotOverlayDialog::Mode::Function,
                                 &undo_mgr);
                     }});
+
+    // Plot as Line / Scatter / Bar / Histogram (S2-38): the selected series,
+    // else the only series of the current plot (as the Transforms menu).
+    static constexpr std::pair<PlotKind, ui::Icon> PLOT_AS[] = {
+        {PlotKind::Line, ui::Icon::ChartLine},
+        {PlotKind::Scatter, ui::Icon::ScatterChart},
+        {PlotKind::Bar, ui::Icon::BarChart},
+        {PlotKind::Histogram, ui::Icon::BarChart},
+    };
+    for (const auto& item : PLOT_AS)
+    {
+        const PlotKind kind = item.first;
+        cmds.push_back({plot_as_command_id(kind),
+                        plot_as_command_label(kind),
+                        "",
+                        "Plot",
+                        static_cast<uint16_t>(item.second),
+                        [&imgui_ui, kind]()
+                        {
+                            if (imgui_ui && imgui_ui->is_initialized())
+                                imgui_ui->plot_targets_as(kind);
+                        }});
+    }
 #else
     (void)ctx;
 #endif

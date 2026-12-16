@@ -33,6 +33,7 @@
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -277,6 +278,26 @@ class ImGuiIntegration
     bool  is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
     ui::PlotOverlayDialog&       plot_overlay_dialog() { return plot_overlay_dialog_; }
     const ui::PlotOverlayDialog& plot_overlay_dialog() const { return plot_overlay_dialog_; }
+
+    // ── Plot as Line / Scatter / Bar / Histogram (imgui_plot_types.cpp) ──
+    // What Plot > <kind> acts on: the selected series, else the only one of
+    // the current plot.
+    PlotAsTargets plot_as_targets();
+    // Why Plot > <kind> does nothing now ("Select the series first"), "" when
+    // it acts.
+    std::string plot_as_menu_reason(PlotKind kind);
+    // Plot > <kind> and the plot.as_* commands (a toast says why when not).
+    void plot_targets_as(PlotKind kind);
+    // Draw `series` as `kind`, one undo step: line / scatter / bar in place,
+    // a histogram in a new subplot below (a new figure when there is no room).
+    bool plot_series_as(Figure& figure, const std::vector<PlotAsTarget>& series, PlotKind kind);
+    // The series context menu's "Plot as" submenu.
+    void draw_series_plot_as_menu(Figure& figure, AxesBase* owner, Series* target, float item_h);
+    // "Applies to: ..." line of the Plot menu's Plot Selected Series As section.
+    std::string plot_as_applies_to();
+    // The Inspector's Type switch on the current figure's series `s`.
+    void plot_inspected_series_as(Series& s, PlotKind kind);
+
     // Appearance is the Settings modal's first tab (the former Theme Settings).
     bool is_theme_settings_visible() const;
 

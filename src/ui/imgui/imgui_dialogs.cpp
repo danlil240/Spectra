@@ -1569,6 +1569,8 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                     ImGui::CloseCurrentPopup();
                 }
             }
+            // Plot as > Line / Scatter / Bar / Histogram (S2-38).
+            draw_series_plot_as_menu(figure, series_owner, target, item_h);
             // Style of the clicked series, without a trip to the inspector.
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
                                 ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));

@@ -26,6 +26,7 @@
     #include "measure_math.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
@@ -337,6 +338,7 @@ void DataInteraction::draw_overlays(float       window_width,
     if (overlay_figure)
     {
         draw_legend_for_figure(*overlay_figure);
+        offview_hints_drawn_ = draw_offview_hints(*overlay_figure, dl);
     }
 
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
@@ -441,6 +443,84 @@ void DataInteraction::draw_overlays(float       window_width,
         tooltip_.set_top_limit(top);
         tooltip_.draw(nearest_, window_width, window_height, dl);
     }
+}
+
+int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
+{
+    int drawn = 0;
+    for (const auto& axes_ptr : figure.axes())
+    {
+        if (!axes_ptr || axes_ptr->twin_host())
+            continue;
+        const Axes& axes = *axes_ptr;
+        const Rect& vp   = axes.viewport();
+        if (vp.w < 40.0f || vp.h < 40.0f)
+            continue;
+        // Cached: runs the search only when the view or the data changed.
+        const offview::Result& r = offview_.get(axes);
+        if (!r.show())
+            continue;
+        ++drawn;
+        if (!dl)
+            continue;
+
+        const auto&  c = ui::theme();
+        const ImVec2 mid(vp.x + vp.w * 0.5f, vp.y + vp.h * 0.5f);
+        // One arrow per series at the plot border, on the line from the
+        // centre toward the nearest part of that series, in its colour.
+        constexpr float margin = 14.0f;
+        constexpr float len    = 12.0f;
+        constexpr float half   = 6.0f;
+        const float     hw     = vp.w * 0.5f - margin;
+        const float     hh     = vp.h * 0.5f - margin;
+        for (const offview::Target& t : r.targets)
+        {
+            const double tx = vp.x + t.fx * vp.w;
+            const double ty = vp.y + (1.0 - t.fy) * vp.h;
+            float        dx = static_cast<float>(tx - mid.x);
+            float        dy = static_cast<float>(ty - mid.y);
+            const float  n  = std::sqrt(dx * dx + dy * dy);
+            if (!(n > 0.0f) || !std::isfinite(n))
+                continue;
+            dx /= n;
+            dy /= n;
+            const float s = std::min(std::abs(dx) > 1e-6f ? hw / std::abs(dx) : 1e9f,
+                                     std::abs(dy) > 1e-6f ? hh / std::abs(dy) : 1e9f);
+            const ImVec2 tip(mid.x + dx * s, mid.y + dy * s);
+            const ImVec2 base(tip.x - dx * len, tip.y - dy * len);
+            const ImVec2 p1(base.x - dy * half, base.y + dx * half);
+            const ImVec2 p2(base.x + dy * half, base.y - dx * half);
+            dl->AddTriangleFilled(
+                tip,
+                p1,
+                p2,
+                ImGui::ColorConvertFloat4ToU32(ImVec4(t.color.r, t.color.g, t.color.b, 0.95f)));
+            dl->AddTriangle(tip,
+                            p1,
+                            p2,
+                            ImGui::ColorConvertFloat4ToU32(
+                                ImVec4(c.bg_primary.r, c.bg_primary.g, c.bg_primary.b, 0.9f)),
+                            1.0f);
+        }
+
+        // One line in the middle of the plot: what happened and the way back.
+        const char*  hint = "No data in view \xc2\xb7 press A to fit";
+        const ImVec2 ts   = ImGui::CalcTextSize(hint);
+        const float  pad  = 8.0f;
+        const ImVec2 b0(mid.x - ts.x * 0.5f - pad, mid.y - ts.y * 0.5f - pad * 0.5f);
+        const ImVec2 b1(mid.x + ts.x * 0.5f + pad, mid.y + ts.y * 0.5f + pad * 0.5f);
+        dl->AddRectFilled(
+            b0,
+            b1,
+            ImGui::ColorConvertFloat4ToU32(
+                ImVec4(c.tooltip_bg.r, c.tooltip_bg.g, c.tooltip_bg.b, 0.85f * c.tooltip_bg.a)),
+            ui::tokens::RADIUS_MD);
+        dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(
+                        ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 1.0f)),
+                    hint);
+    }
+    return drawn;
 }
 
 CursorReadout DataInteraction::crosshair_cursor() const

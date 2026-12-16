@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <limits>
 #include <gtest/gtest.h>
@@ -10,6 +12,7 @@
 #include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/readout_format.hpp"
 #include "data/sorted_x_query.hpp"
+#include "ui/overlay/offview_hint.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_HOVER 1
@@ -683,6 +686,129 @@ TEST(StatusCursorFormat, ShowsXYZOver3D)
 }
 
 // ─── Real DataInteraction picking on log axes ───────────────────────────────
+
+// ─── QA S3-11: where the data went when the view holds none ─────────────────
+
+TEST(OffViewHint, PointsTowardDataAboveOrBelowTheView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(200), y(200);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = 20.0f + std::sin(static_cast<float>(i) * 0.05f);
+    }
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    ax.xlim(0.0, 199.0);
+    ax.ylim(18.0, 22.0);
+    EXPECT_FALSE(offview::find(ax).show());   // data in view: no hint
+
+    ax.ylim(30.0, 40.0);   // the data is below
+    offview::Result below = offview::find(ax);
+    ASSERT_TRUE(below.show());
+    ASSERT_EQ(below.targets.size(), 1u);
+    EXPECT_LT(below.targets[0].fy, 0.0);
+    EXPECT_GE(below.targets[0].fx, 0.0);
+    EXPECT_LE(below.targets[0].fx, 1.0);
+
+    ax.ylim(0.0, 10.0);   // the data is above
+    offview::Result above = offview::find(ax);
+    ASSERT_TRUE(above.show());
+    EXPECT_GT(above.targets[0].fy, 1.0);
+
+    ax.xlim(500.0, 600.0);   // right of all samples: point left
+    ax.ylim(18.0, 22.0);
+    offview::Result left = offview::find(ax);
+    ASSERT_TRUE(left.show());
+    EXPECT_LT(left.targets[0].fx, 0.0);
+}
+
+TEST(OffViewHint, ALineCrossingTheViewCountsAsInView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 10.0f};
+    std::vector<float> y  = {0.0f, 10.0f};
+    auto&              ln = ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(4.0, 6.0);
+    ax.ylim(4.0, 6.0);
+    // No sample in the view, but the line between them is drawn across it.
+    EXPECT_FALSE(offview::find(ax).show());
+
+    // Two samples above and below a narrow Y band: the line crosses it.
+    ax.xlim(-1.0, 11.0);
+    ax.ylim(4.9, 5.1);
+    EXPECT_FALSE(offview::find(ax).show());
+
+    // Not drawn: nothing to point at.
+    ln.visible(false);
+    EXPECT_FALSE(offview::find(ax).show());
+}
+
+TEST(OffViewHint, ScatterAndUnsortedXUseThePointsOnly)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 10.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 10.0f, 1.0f};
+    ax.scatter(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(4.0, 6.0);
+    ax.ylim(4.0, 6.0);
+    offview::Result r = offview::find(ax);
+    ASSERT_TRUE(r.show());   // markers only: nothing between the points
+    ASSERT_EQ(r.targets.size(), 1u);
+    // The nearest point is (3, 1): left of and below the view.
+    EXPECT_LT(r.targets[0].fx, 0.0);
+    EXPECT_LT(r.targets[0].fy, 0.0);
+}
+
+// 2M samples: the search runs once per view (not per frame), a deep zoom
+// looks at a handful of samples, and the worst case (every sample in the
+// visible X range is off-screen in Y) stays a few milliseconds.
+TEST(OffViewHint, TwoMillionSamplesCostOneSearchPerView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    const size_t       n  = 2'000'000;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(i) * 1e-3f;
+        y[i] = 20.0f + 3.0f * std::sin(static_cast<float>(i) * 1e-5f);
+    }
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    offview::OffViewTracker tracker;
+    ax.xlim(1000.0, 1000.05);   // deep zoom, then into empty Y
+    ax.ylim(100.0, 101.0);
+    ASSERT_TRUE(tracker.get(ax).show());
+    EXPECT_LT(tracker.last_samples_examined(), 200u);
+    for (int frame = 0; frame < 100; ++frame)
+        (void)tracker.get(ax);
+    EXPECT_EQ(tracker.recomputes(), 1u);   // unchanged view: cached
+
+    // Worst case: all of X visible, the band empty.
+    ax.xlim(0.0, 2000.0);
+    ax.ylim(100.0, 101.0);
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_TRUE(tracker.get(ax).show());
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_EQ(tracker.recomputes(), 2u);
+    std::printf("off-view search over 2M samples (worst case): %.2f ms\n", ms);
+    EXPECT_LT(ms, 500.0);   // generous: sanitizer / debug builds
+
+    // Data in view: the scan stops at the first visible sample.
+    ax.ylim(15.0, 25.0);
+    EXPECT_FALSE(tracker.get(ax).show());
+    EXPECT_LT(tracker.last_samples_examined(), 10u);
+}
 
 #ifdef SPECTRA_TEST_HOVER
 namespace

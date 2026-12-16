@@ -15,6 +15,7 @@
     #include "data_marker.hpp"
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
+    #include "offview_hint.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
     #include "ui/workspace/overlay_snapshot.hpp"
@@ -359,6 +360,18 @@ class DataInteraction
     void draw_marker_deltas(Figure& figure, ImDrawList* dl);
     // Spike lines of the hovered 3D point (spikes3d_active()); true when drawn.
     bool draw_spikes_3d(ImDrawList* dl);
+    // Plot areas whose view holds no data: arrows toward it and an "A to fit"
+    // hint (QA S3-11).  Returns how many plot areas got the hint.
+    int draw_offview_hints(Figure& figure, ImDrawList* dl);
+
+   public:
+    // Off-view search cache (tests read recomputes()).
+    const offview::OffViewTracker& offview_tracker() const { return offview_; }
+    int                            offview_hints_drawn() const { return offview_hints_drawn_; }
+
+   private:
+    offview::OffViewTracker offview_;
+    int                     offview_hints_drawn_ = 0;
 
     // Tip being dragged (-1: none) and the sample it started on.
     int    drag_marker_      = -1;

@@ -412,6 +412,7 @@ foreach(_ui_src
     src/ui/overlay/overlay_registry.cpp
     src/ui/overlay/series_probe.cpp
     src/ui/overlay/measure_math.cpp
+    src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
     src/adapters/data_source_topics.cpp
     src/embed/embed_surface.cpp

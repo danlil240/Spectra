@@ -33,6 +33,8 @@ summarise the main changes rather than listing every commit.
 - An automatic outside legend takes at most a quarter of the plot width.
 - PX4 Auto Plot keeps two columns up to 8 plots.
 - Each command has one name in menus, palette and right-click menu.
+- A line's right-click menu is about the line; its subplot's commands are one submenu away
+  ("Subplot N"), so the menu fits the window.
 - PX4 support moved out of core Spectra into the PX4 add-on library (`spectra_px4`), which the
   `spectra` app and the window agent load as a built-in plugin, so the app works as before.
   C++ programs that link `libspectra` directly no longer get the MAVLink panel or the ULog
@@ -48,6 +50,10 @@ summarise the main changes rather than listing every commit.
   are exact inverses; formula errors say where they are; Log10/Ln leave gaps for values <= 0;
   MCAP fields plot on seconds from the start; the ROS 2 adapter builds without warnings.
 - Closed figures and removed subplots free their GPU buffers.
+- Menus: submenus open beside and above their parent; the mouse wheel over an open menu no
+  longer zooms the plot; one right-click on a line selects it and opens its menu, also while
+  another menu is open.
+- Stacked plots line up when one has a right Y axis, colour bar or outside legend.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
 
 ## [0.5.3] - 2026-12-13

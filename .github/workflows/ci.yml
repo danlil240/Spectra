@@ -49,6 +49,16 @@ jobs:
       - name: Check core includes no add-on code
         run: python3 tools/check_core_addon_free.py
 
+      # Rendering, file export and the headless core should not depend on the
+      # UI: the counts of such includes may only go down.
+      - name: Check layer include limits
+        run: python3 tools/check_layer_includes.py
+
+      # Every Series subclass is saved to .spectra files (and so to savefig and
+      # export copies) and is part of the every-type round-trip tests.
+      - name: Check every series type is saved and tested
+        run: python3 tools/check_series_coverage.py
+
       # Scripts must stay LF (see .gitattributes); a CRLF shebang breaks them
       # under WSL / Linux with "env: 'bash\r': No such file or directory".
       - name: Check scripts have LF line endings

@@ -72,6 +72,12 @@ class NavRail
 
     virtual void draw();
 
+    // Whether a rail button shows its tooltip on hover: only when it says more
+    // than the label drawn under the icon, and not while the button is active
+    // (its panel is open beside the rail and the tooltip would cover it,
+    // QA S1-35).
+    static bool tooltip_wanted(std::string_view tooltip, std::string_view label, bool active);
+
    protected:
     static bool matches_filter(std::string_view title, std::string_view filter);
 

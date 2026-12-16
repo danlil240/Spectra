@@ -83,6 +83,11 @@ void NavRail::set_show_registry_panels(bool show)
     show_registry_panels_ = show;
 }
 
+bool NavRail::tooltip_wanted(std::string_view tooltip, std::string_view label, bool active)
+{
+    return !active && !tooltip.empty() && tooltip != label;
+}
+
 bool NavRail::matches_filter(std::string_view title, std::string_view filter)
 {
     if (filter.empty())

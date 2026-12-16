@@ -65,10 +65,18 @@ static bool icon_label_button(const char* icon_codepoint,
     bool clicked = ImGui::IsItemClicked();
     bool hovered = ImGui::IsItemHovered();
     // The label is drawn under the icon; a tooltip only adds something when it
-    // says more (e.g. the tool's key).
-    if (tooltip && *tooltip && std::strcmp(tooltip, label) != 0
+    // says more (e.g. the tool's key).  It sits right of the rail, level with
+    // the button, not at the pointer.
+    if (tooltip && ui::shell::NavRail::tooltip_wanted(tooltip, label, active)
         && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+    {
+        const ImVec2 bmin = ImGui::GetItemRectMin();
+        const ImVec2 bmax = ImGui::GetItemRectMax();
+        ImGui::SetNextWindowPos(ImVec2(bmax.x + ui::tokens::SPACE_1, (bmin.y + bmax.y) * 0.5f),
+                                ImGuiCond_Always,
+                                ImVec2(0.0f, 0.5f));
         ImGui::SetTooltip("%s", tooltip);
+    }
     float dt       = ImGui::GetIO().DeltaTime;
     float hover_t  = storage->GetFloat(hover_anim_id, hovered ? 1.0f : 0.0f);
     float active_t = storage->GetFloat(active_anim_id, active ? 1.0f : 0.0f);

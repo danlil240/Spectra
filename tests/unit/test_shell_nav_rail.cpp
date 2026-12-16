@@ -160,6 +160,16 @@ TEST(ShellNavRail, MatchesFilter)
     EXPECT_FALSE(TestNavRail::matches_filter("Hello World", "xyz"));
 }
 
+// QA S1-35: "Data (Ctrl+B)" was drawn over the open Data sidebar.  An
+// active button (its panel open beside the rail) shows no tooltip.
+TEST(ShellNavRail, ActiveButtonShowsNoTooltip)
+{
+    EXPECT_TRUE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", false));
+    EXPECT_FALSE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", true));
+    EXPECT_FALSE(NavRail::tooltip_wanted("Data", "Data", false)) << "says nothing more";
+    EXPECT_FALSE(NavRail::tooltip_wanted("", "Data", false));
+}
+
 TEST(ShellNavRail, ExpandedAndSearchEnabledRoundTrip)
 {
     NavRail rail;

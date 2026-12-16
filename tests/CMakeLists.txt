@@ -905,6 +905,24 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_window_file_drop_glfw.cpp AND SP
         RESOURCE_LOCK gpu)
 endif()
 
+# Large text on the X11 clipboard (INCR), read back the way Tk does.  Needs an
+# X display: xvfb-run when available; skips otherwise.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_USE_GLFW
+   AND DEFINED _spectra_glfw_link AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    find_package(X11 QUIET)
+    add_spectra_test(unit test_x11_clipboard)
+    target_link_libraries(unit_test_x11_clipboard PRIVATE ${_spectra_glfw_link})
+    if(X11_FOUND)
+        target_link_libraries(unit_test_x11_clipboard PRIVATE X11::X11)
+        target_compile_definitions(unit_test_x11_clipboard PRIVATE SPECTRA_TEST_HAS_X11)
+    endif()
+    find_program(SPECTRA_XVFB_RUN xvfb-run)
+    if(SPECTRA_XVFB_RUN)
+        add_test(NAME unit_test_x11_clipboard_xvfb
+            COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_x11_clipboard>)
+    endif()
+endif()
+
 # Same, through SDL3's SDL_EVENT_DROP_FILE (SDL3 builds only).
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_window_file_drop_sdl3.cpp AND SPECTRA_USE_IMGUI
    AND SPECTRA_USE_SDL3 AND DEFINED SPECTRA_SDL3_TARGET)

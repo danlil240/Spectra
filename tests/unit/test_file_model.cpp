@@ -1050,9 +1050,9 @@ TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
     fs::remove_all(dir);
 }
 
-// On X11 the clipboard hands over a large copy in one piece, which apps such
-// as Tk cannot read (S6-17): a large copy says so and names the export.
-TEST(CopyTable, LargeCopyPointsToTheCsvExport)
+// A large copy is served with INCR on X11, so it pastes everywhere (S6-17):
+// no "some apps cannot paste this" note any more.
+TEST(CopyTable, LargeCopyIsAPlainCopy)
 {
     Figure             fig({.width = 320, .height = 240});
     std::vector<float> xs(40000);
@@ -1068,17 +1068,10 @@ TEST(CopyTable, LargeCopyPointsToTheCsvExport)
     std::string    copied;
     const auto     set_clip = [&copied](const char* text) { copied = text; };
     ASSERT_TRUE(CsvExportDialog::copy_table(fig, CsvExportOptions{}, &toasts, set_clip));
-    ASSERT_GT(copied.size(), CsvExportDialog::LARGE_PASTE_BYTES);
+    ASSERT_GT(copied.size(), 256u * 1024u);
     ASSERT_FALSE(toasts.empty());
-    const std::string detail = toasts.toasts().back().detail;
-    if (CsvExportDialog::large_paste_may_fail())
-    {
-        EXPECT_NE(detail.find("File > Export > CSV Data"), std::string::npos) << detail;
-    }
-    else
-    {
-        EXPECT_EQ(detail.find("File > Export"), std::string::npos) << detail;
-    }
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
+    EXPECT_EQ(toasts.toasts().back().detail, "All rows, tab-separated");
 
     // A small copy keeps the short message.
     Figure             small({.width = 320, .height = 240});

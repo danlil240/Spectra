@@ -13,6 +13,8 @@
     #ifdef SPECTRA_USE_GLFW
         #include <GLFW/glfw3.h>
         #include <cmath>
+
+        #include "platform/text_clipboard.hpp"
     #endif
     #ifdef SPECTRA_USE_SDL3
         #include <SDL3/SDL.h>
@@ -200,6 +202,9 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     data_editor_.set_fonts(font_body_, font_heading_, font_title_);
 
     ImGui_ImplGlfw_InitForVulkan(window, install_callbacks);
+    // Large copies need INCR on X11 to paste into other apps (GLFW has none).
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+    { platform::set_clipboard_text(text); };
 
     // ImGui has no crosshair cursor; GLFW does.  Applied by hand over the plot
     // for the zoom / measure / ROI tools (see apply_os_cursor_after_backend).

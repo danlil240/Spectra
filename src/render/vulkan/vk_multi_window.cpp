@@ -19,6 +19,8 @@
     #include <imgui.h>
     #ifdef SPECTRA_USE_GLFW
         #include <imgui_impl_glfw.h>
+
+        #include "platform/text_clipboard.hpp"
     #elif defined(SPECTRA_USE_SDL3)
         #include <imgui_impl_sdl3.h>
     #endif
@@ -231,6 +233,8 @@ bool VulkanBackend::init_window_context_with_imgui(WindowContext& wctx,
     #ifdef SPECTRA_USE_GLFW
     auto* glfw_win = static_cast<GLFWwindow*>(wctx.glfw_window);
     ImGui_ImplGlfw_InitForVulkan(glfw_win, true);
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+    { platform::set_clipboard_text(text); };
     #elif defined(SPECTRA_USE_SDL3)
     auto* sdl_win = static_cast<SDL_Window*>(wctx.glfw_window);
     ImGui_ImplSDL3_InitForVulkan(sdl_win);

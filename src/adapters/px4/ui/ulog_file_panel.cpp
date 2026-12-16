@@ -449,9 +449,10 @@ void ULogFilePanel::draw_topic_tree()
     bool any_shown = false;
     if (comparison_reader_ && comparison_mgr_)
     {
-        // Two logs: one root per file, named by file name.
+        // Two logs: one root per file, named by file name and the tag the comparison
+        // log's series carry in legends ("B: roll").
         const std::string primary_label =
-            primary_name_.empty() ? std::string("Log A") : primary_name_;
+            primary_name_.empty() ? std::string("Log A") : "A: " + primary_name_;
         ImGui::PushID(0);
         if (ImGui::TreeNodeEx(primary_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -460,7 +461,7 @@ void ULogFilePanel::draw_topic_tree()
         }
         ImGui::PopID();
         const std::string comparison_label =
-            comparison_name_.empty() ? std::string("Comparison") : comparison_name_;
+            comparison_name_.empty() ? std::string("Log B") : "B: " + comparison_name_;
         ImGui::PushID(1);
         if (ImGui::TreeNodeEx(comparison_label.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
         {

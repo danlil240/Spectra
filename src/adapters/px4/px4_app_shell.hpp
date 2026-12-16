@@ -252,6 +252,10 @@ class Px4AppShell
     double load_progress() const;
     // "Loading name.ulg 42 %" while a load is in flight, else empty.
     std::string load_status_text() const;
+    // Left status bar column: the load progress, the open log(s) and the duration.  With a
+    // comparison log open both files are named with the tag their series carry ("A: x.ulg",
+    // "B: y.ulg"), so a "B: ..." legend entry can be traced to its file.
+    std::vector<StatusItem> log_status_items() const;
 
     // OS drag-and-drop: a dropped .ulg/.ulog file is queued and opened on the
     // next poll() (outside the windowing backend's event callback).  Returns

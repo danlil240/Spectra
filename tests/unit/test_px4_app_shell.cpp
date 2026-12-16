@@ -2753,6 +2753,35 @@ TEST(Px4AppShellTest, AddingSubplotsKeepsTwoColumnsSoLegendsStayBeside)
     EXPECT_EQ(fig.grid_rows(), 4);
 }
 
+// QA S7-07: with a comparison log open the status bar named only the primary log, so
+// nothing said which file the "B: ..." series came from.
+TEST(Px4AppShellTest, StatusBarNamesBothLogsWithTheirTags)
+{
+    const std::string a = write_flight_ulog("status_a", 1, true);
+    const std::string b = write_flight_ulog("status_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    auto texts = [&]()
+    {
+        std::vector<std::string> out;
+        for (const auto& item : shell.log_status_items())
+            out.push_back(item.text);
+        return out;
+    };
+    const std::string name_a = std::filesystem::path(a).filename().string();
+    const std::string name_b = std::filesystem::path(b).filename().string();
+    auto              one    = texts();
+    ASSERT_FALSE(one.empty());
+    EXPECT_EQ(one[0], "ULog: " + name_a);
+
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    auto two = texts();
+    ASSERT_GE(two.size(), 2u);
+    EXPECT_EQ(two[0], "A: " + name_a);
+    EXPECT_EQ(two[1], "B: " + name_b);
+}
+
 TEST(Px4AppShellTest, SecondLogPlotsBesideTheFirstWithItsOwnKeyLabelAndDashes)
 {
     const std::string a = write_flight_ulog("cmp_a", 1, true);

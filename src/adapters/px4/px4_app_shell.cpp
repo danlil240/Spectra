@@ -833,6 +833,35 @@ double Px4AppShell::load_progress() const
     return std::min(1.0, static_cast<double>(parsed) / static_cast<double>(total));
 }
 
+std::vector<StatusItem> Px4AppShell::log_status_items() const
+{
+    std::vector<StatusItem> items;
+    if (loading())
+        items.push_back({load_status_text(), 0});
+    if (!reader_.is_open())
+        return items;
+    const std::string primary = display_name(reader_.metadata().path);
+    if (comparison_open())
+    {
+        std::string tag = cfg_.comparison_label_prefix;
+        while (!tag.empty() && (tag.back() == ' ' || tag.back() == ':'))
+            tag.pop_back();
+        items.push_back({"A: " + primary, 0});
+        items.push_back({(tag.empty() ? std::string("B") : tag) + ": "
+                             + display_name(comparison_reader_.metadata().path),
+                         0});
+    }
+    else
+        items.push_back({"ULog: " + primary, 0});
+    if (const auto span = px4_log_time_span(reader_))
+    {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "Duration: %.1f s", span->duration_s());
+        items.push_back({buf, 1});
+    }
+    return items;
+}
+
 std::string Px4AppShell::load_status_text() const
 {
     if (!load_job_)

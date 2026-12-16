@@ -1023,26 +1023,8 @@ void Px4AppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
         };
     };
 
-    bar.add_segment(
-        {.align   = spectra::ui::shell::StatusAlign::Left,
-         .draw_fn = column(
-             [this]()
-             {
-                 std::vector<StatusItem> items;
-                 if (loading())
-                     items.push_back({load_status_text(), 0});
-                 if (reader_.is_open())
-                 {
-                     items.push_back({"ULog: " + file_display_name(reader_.metadata().path), 0});
-                     if (const auto span = px4_log_time_span(reader_))
-                     {
-                         char buf[48];
-                         std::snprintf(buf, sizeof(buf), "Duration: %.1f s", span->duration_s());
-                         items.push_back({buf, 1});
-                     }
-                 }
-                 return items;
-             })});
+    bar.add_segment({.align   = spectra::ui::shell::StatusAlign::Left,
+                     .draw_fn = column([this]() { return log_status_items(); })});
 
     bar.add_segment(
         {.align   = spectra::ui::shell::StatusAlign::Center,

@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include <chrono>
+#include <limits>
 #include <gtest/gtest.h>
 #include <memory>
 #include <spectra/axes.hpp>
@@ -29,6 +30,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -319,6 +321,40 @@ class ViewInputFixture : public ::testing::Test
     InputHandler            handler_;
 };
 }   // namespace
+
+// QA S3-09: the wheel stops zooming while the view still spans thousands of
+// ulps, so the ticks stay evenly spaced, and says so with a toast.
+TEST_F(ViewInputFixture, WheelZoomStopsBeforeTicksBreakUp)
+{
+    const double c = 249.580224302;
+    axes().xlim(c - 125.0, c + 125.0);
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    for (int i = 0; i < 180; ++i)
+        handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);
+    const auto   x    = axes().x_limits();
+    const double span = x.max - x.min;
+    EXPECT_GE(span, c * std::numeric_limits<double>::epsilon() * 2000.0);
+    EXPECT_LT(span, 1e-6);
+
+    const auto t = axes().compute_x_ticks();
+    ASSERT_GE(t.positions.size(), 3u);
+    const double step = t.positions[1] - t.positions[0];
+    for (size_t i = 1; i < t.positions.size(); ++i)
+    {
+        EXPECT_NEAR(t.positions[i] - t.positions[i - 1], step, 0.02 * step) << i;
+    }
+    for (size_t i = 1; i < t.labels.size(); ++i)
+    {
+        EXPECT_NE(t.labels[i], t.labels[i - 1]);
+    }
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Maximum zoom");
+#endif
+}
 
 TEST_F(ViewInputFixture, ShiftWheelZoomsXOnly)
 {

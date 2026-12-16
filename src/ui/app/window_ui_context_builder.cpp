@@ -449,6 +449,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->input_handler.set_shortcut_manager(&ui->shortcut_mgr);
     ui->input_handler.set_undo_manager(&ui->undo_mgr);
     ui->input_handler.set_axis_link_manager(&ui->axis_link_mgr);
+    ui->input_handler.set_toast_queue(&ui->toasts);
 
     auto* imgui_raw = ui->imgui_ui.get();
     ui->data_interaction->set_on_series_selected(

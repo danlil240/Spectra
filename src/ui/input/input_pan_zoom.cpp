@@ -17,6 +17,7 @@
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/overlay/view_cube.hpp"
 
 namespace spectra
@@ -1235,22 +1236,34 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     // space so the cursor stays fixed on screen.
     if (y_offset != 0.0)
     {
+        bool at_limit = false;
         if (zoom_x)
         {
-            const AxisLimits zx = clamp_min_span(zoom_limits_about(active_axes_->xscale(),
-                                                                   active_axes_->x_limits(),
-                                                                   data_x,
-                                                                   factor));
+            bool             clamped = false;
+            const AxisLimits zx      = clamp_min_span(
+                zoom_limits_about(active_axes_->xscale(), active_axes_->x_limits(), data_x, factor),
+                &clamped);
             active_axes_->xlim(zx.min, zx.max);
+            at_limit = at_limit || clamped;
         }
         if (zoom_y)
         {
-            const AxisLimits zy = clamp_min_span(zoom_limits_about(active_axes_->yscale(),
-                                                                   active_axes_->y_limits(),
-                                                                   data_y,
-                                                                   factor));
+            bool             clamped = false;
+            const AxisLimits zy      = clamp_min_span(
+                zoom_limits_about(active_axes_->yscale(), active_axes_->y_limits(), data_y, factor),
+                &clamped);
             active_axes_->ylim(zy.min, zy.max);
+            at_limit = at_limit || clamped;
         }
+        // Zooming further would only blur the numbers: say so (S3-09).
+#ifdef SPECTRA_USE_IMGUI
+        if (at_limit && toasts_)
+            toasts_->info_replacing("view.max_zoom",
+                                    "Maximum zoom",
+                                    "The view cannot get narrower at these values");
+#else
+        (void)at_limit;
+#endif
         label = axes == ViewAxes::X ? "Zoom X" : (axes == ViewAxes::Y ? "Zoom Y" : "Zoom");
         key   = "zoom";
     }

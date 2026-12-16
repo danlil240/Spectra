@@ -23,6 +23,10 @@ class GestureRecognizer;
 class ShortcutManager;
 class TransitionEngine;
 class UndoManager;
+namespace ui
+{
+class ToastQueue;
+}
 
 // Tool mode (selected by toolbar buttons)
 enum class ToolMode
@@ -171,6 +175,8 @@ class InputHandler
     // Set the undo manager (owned externally by App)
     void         set_undo_manager(UndoManager* um) { undo_mgr_ = um; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // Feedback such as "Maximum zoom" when the wheel reaches the zoom limit.
+    void set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
 
     // Set the figure view model (ViewModel-based limit mutations)
     void             set_figure_view_model(FigureViewModel* vm) { figure_vm_ = vm; }
@@ -492,7 +498,8 @@ class InputHandler
     ShortcutManager* shortcut_mgr_ = nullptr;
 
     // Undo manager (not owned)
-    UndoManager* undo_mgr_ = nullptr;
+    UndoManager*    undo_mgr_ = nullptr;
+    ui::ToastQueue* toasts_   = nullptr;
 
     // 3D axes whose orthographic projection was switched on by a view preset
     // (compared by address only, never dereferenced).

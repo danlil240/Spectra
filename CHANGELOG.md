@@ -57,6 +57,12 @@ summarise the main changes rather than listing every commit.
 - The hover tooltip and status-bar readout show as soon as the pointer moves from a window
   (a dialog, menu or panel) onto the plot, instead of after a second move.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
+- GPU benchmarks no longer report a failed App start as a time. `bench_render` renders in one
+  shared App and no longer includes App start-up, so its times cannot be compared with earlier
+  runs; start-up is timed in `bench_startup`.
+- "Failed to create Vulkan instance" names the VkResult. The App documentation describes why, on
+  Linux with NVIDIA and glibc 2.39 (Ubuntu 24.04), about 26 Apps created one after another is the
+  limit in one process.
 
 ## [0.5.3] - 2026-12-13
 

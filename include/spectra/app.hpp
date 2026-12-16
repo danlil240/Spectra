@@ -89,6 +89,22 @@ class WindowManager;
 /// @endcode
 /// The app runs in-process unless AppConfig::socket_path or the SPECTRA_SOCKET environment
 /// variable names a `spectra-backend` socket, in which case it runs in multi-process mode.
+///
+/// @par Many Apps in one process (Linux, NVIDIA)
+/// Each in-process App creates its own VkInstance and destroys it again.  The
+/// Vulkan loader loads the NVIDIA driver when an instance is created and
+/// unloads it when the last one is destroyed.  The driver's libnvidia-tls
+/// needs static TLS, and glibc 2.39 (Ubuntu 24.04) does not give that space
+/// back when the library is unloaded.  After about 26 Apps created one after
+/// another, the driver no longer loads: vkCreateInstance fails with
+/// VK_ERROR_INCOMPATIBLE_DRIVER, the loader logs "cannot allocate memory in
+/// static TLS block", and ok() is false for every later App.  Raising
+/// `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=<bytes>` (default 512)
+/// raises the count but does not remove the limit.  Measured with NVIDIA
+/// 620.70.10: 26 Apps on glibc 2.39 with loader 1.3.275, no failure in 300
+/// instances on glibc 2.43 with loader 1.4.341; lavapipe never fails.  A
+/// process that needs many figures should keep one App and create figures in
+/// it, and should check ok() after creating an App.
 class App
 {
    public:

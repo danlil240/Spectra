@@ -20,6 +20,11 @@ inline constexpr size_t X11_CLIPBOARD_CHUNK_BYTES = 64u * 1024u;
 // the caller then uses its normal clipboard path.
 bool x11_serve_clipboard_text(std::string text);
 
+// Same for a PNG image, offered as image/png (with INCR for large images), so
+// Copy as Image works on X11 without xclip or xsel.  Replaces what this server
+// held before.
+bool x11_serve_clipboard_png(std::string png);
+
 // Stop serving (the selection is dropped if this server still owns it).
 void x11_stop_clipboard_server();
 

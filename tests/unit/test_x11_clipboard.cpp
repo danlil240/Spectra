@@ -3,6 +3,8 @@
 // The reader below behaves like Tk (clipboard_get): it reads at most 400 KB
 // from one property and needs INCR for anything larger.  GLFW writes the whole
 // text into one property, so a large Copy Data could not be pasted there.
+// Copy as Image is served the same way, as image/png, so it works without
+// xclip or xsel.
 // Needs an X display (xvfb-run); skips without one.
 
 #include <gtest/gtest.h>
@@ -11,10 +13,13 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include "platform/clipboard_image.hpp"
 #include "platform/text_clipboard.hpp"
 #include "platform/x11_clipboard.hpp"
 
@@ -74,14 +79,15 @@ bool read_property(Display* dpy, Window win, Atom prop, Atom& type, std::string&
     const bool fits = after == 0;
     if (data && fits)
         out.assign(reinterpret_cast<const char*>(data),
-                   nitems * static_cast<unsigned long>(format / 8));
+                   nitems * (format == 32 ? sizeof(long) : static_cast<unsigned long>(format / 8)));
     if (data)
         XFree(data);
     return fits;
 }
 
-// Paste the CLIPBOARD as UTF8_STRING the way another X11 app does.
-std::optional<std::string> paste_like_tk()
+// Paste the CLIPBOARD as `target` (UTF8_STRING, image/png, TARGETS) the way
+// another X11 app does.
+std::optional<std::string> paste_like_tk(const char* target_name = "UTF8_STRING")
 {
     Display* dpy = XOpenDisplay(nullptr);
     if (!dpy)
@@ -89,10 +95,10 @@ std::optional<std::string> paste_like_tk()
     const Window win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, 1, 1, 0, 0, 0);
     XSelectInput(dpy, win, PropertyChangeMask);
     const Atom clipboard = XInternAtom(dpy, "CLIPBOARD", False);
-    const Atom utf8      = XInternAtom(dpy, "UTF8_STRING", False);
+    const Atom target    = XInternAtom(dpy, target_name, False);
     const Atom incr      = XInternAtom(dpy, "INCR", False);
     const Atom prop      = XInternAtom(dpy, "SPECTRA_TEST_PASTE", False);
-    XConvertSelection(dpy, clipboard, utf8, prop, win, CurrentTime);
+    XConvertSelection(dpy, clipboard, target, prop, win, CurrentTime);
     XFlush(dpy);
 
     std::optional<std::string> result;
@@ -147,6 +153,83 @@ std::string big_table(size_t bytes)
     return s;
 }
 
+// The target names a TARGETS reply lists.
+std::vector<std::string> target_names(const std::string& reply)
+{
+    std::vector<std::string> names;
+    Display*                 dpy = XOpenDisplay(nullptr);
+    if (!dpy)
+        return names;
+    // 32-bit property items arrive as longs.
+    const size_t n = reply.size() / sizeof(long);
+    for (size_t i = 0; i < n; ++i)
+    {
+        long atom = 0;
+        std::memcpy(&atom, reply.data() + i * sizeof(long), sizeof(long));
+        if (char* name = XGetAtomName(dpy, static_cast<Atom>(atom)))
+        {
+            names.emplace_back(name);
+            XFree(name);
+        }
+    }
+    XCloseDisplay(dpy);
+    return names;
+}
+
+bool has_name(const std::vector<std::string>& names, const std::string& name)
+{
+    for (const auto& n : names)
+        if (n == name)
+            return true;
+    return false;
+}
+
+// Bytes that start like a PNG, larger than one INCR piece.
+std::string fake_png(size_t bytes)
+{
+    std::string png("\x89PNG\r\n\x1a\n", 8);
+    png.reserve(bytes);
+    for (size_t i = 0; png.size() < bytes; ++i)
+        png.push_back(static_cast<char>((i * 131u + 7u) & 0xFF));   // includes NUL bytes
+    return png;
+}
+
+// Set an environment variable for one test, put back afterwards.
+class ScopedEnv
+{
+   public:
+    ScopedEnv(const char* name, const char* value) : name_(name)
+    {
+        if (const char* old = std::getenv(name))
+            old_ = old;
+        if (value)
+            ::setenv(name, value, 1);
+        else
+            ::unsetenv(name);
+    }
+    ~ScopedEnv()
+    {
+        if (old_)
+            ::setenv(name_, old_->c_str(), 1);
+        else
+            ::unsetenv(name_);
+    }
+    ScopedEnv(const ScopedEnv&)            = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+   private:
+    const char*                name_;
+    std::optional<std::string> old_;
+};
+
+// A PATH with no xclip, xsel or wl-copy in it, like a fresh desktop install.
+std::string empty_path_dir()
+{
+    const auto dir = std::filesystem::temp_directory_path() / "spectra-test-empty-path";
+    std::filesystem::create_directories(dir);
+    return dir.string();
+}
+
 bool have_display()
 {
     const char* d = std::getenv("DISPLAY");
@@ -189,6 +272,62 @@ TEST_F(X11Clipboard, ServerSendsSmallTextInOnePiece)
     const auto pasted = paste_like_tk();
     ASSERT_TRUE(pasted.has_value());
     EXPECT_EQ(*pasted, "x\ty\n1\t2\n");
+}
+
+TEST_F(X11Clipboard, ServerOffersAPngAsImagePng)
+{
+    const std::string png = fake_png(300 * 1024);
+    ASSERT_TRUE(spectra::platform::x11_serve_clipboard_png(png));
+
+    const auto targets = paste_like_tk("TARGETS");
+    ASSERT_TRUE(targets.has_value());
+    const auto names = target_names(*targets);
+    EXPECT_TRUE(has_name(names, "image/png"));
+    EXPECT_FALSE(has_name(names, "UTF8_STRING"));   // an image is not offered as text
+
+    const auto pasted = paste_like_tk("image/png");
+    ASSERT_TRUE(pasted.has_value()) << "another X11 app could not paste the image";
+    EXPECT_EQ(pasted->size(), png.size());
+    EXPECT_TRUE(*pasted == png);
+    EXPECT_FALSE(paste_like_tk("UTF8_STRING").has_value());
+}
+
+// Copy as Image (Ctrl+Shift+C) on an X11 desktop without xclip or xsel: it
+// used to fail there ("the clipboard did not accept the image").
+TEST_F(X11Clipboard, CopyAsImageWorksWithoutXclip)
+{
+    ScopedEnv no_wayland("WAYLAND_DISPLAY", nullptr);
+    ScopedEnv no_tools("PATH", empty_path_dir().c_str());
+
+    const std::string png = fake_png(200 * 1024);
+    std::string       error;
+    ASSERT_TRUE(
+        spectra::platform::copy_image_to_clipboard(reinterpret_cast<const uint8_t*>(png.data()),
+                                                   png.size(),
+                                                   &error))
+        << error;
+    EXPECT_TRUE(error.empty()) << error;
+
+    const auto pasted = paste_like_tk("image/png");
+    ASSERT_TRUE(pasted.has_value()) << "another X11 app could not paste the copied image";
+    EXPECT_TRUE(*pasted == png);
+}
+
+// Wayland without wl-copy: the copy fails, and the reason says what to install.
+TEST_F(X11Clipboard, CopyAsImageOnWaylandWithoutWlCopySaysWhatToInstall)
+{
+    ScopedEnv wayland("WAYLAND_DISPLAY", "spectra-test-no-compositor");
+    ScopedEnv no_tools("PATH", empty_path_dir().c_str());
+
+    const std::string png = fake_png(1024);
+    std::string       error;
+    EXPECT_FALSE(
+        spectra::platform::copy_image_to_clipboard(reinterpret_cast<const uint8_t*>(png.data()),
+                                                   png.size(),
+                                                   &error));
+    EXPECT_NE(error.find("wl-copy"), std::string::npos) << error;
+    EXPECT_NE(error.find("wl-clipboard"), std::string::npos) << error;
+    EXPECT_FALSE(spectra::platform::x11_clipboard_server_active());
 }
 
 // The path ImGui::SetClipboardText takes in the app (Copy Data, Ctrl+Shift+D).

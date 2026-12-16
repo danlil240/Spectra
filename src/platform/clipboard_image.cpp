@@ -1,5 +1,7 @@
 #include "clipboard_image.hpp"
 
+#include "x11_clipboard.hpp"
+
 #include <spectra/logger.hpp>
 
 #include <cerrno>
@@ -33,28 +35,37 @@ struct SigpipeGuard
 };
 #endif
 
+[[maybe_unused]] bool fail(std::string* error, const std::string& why)
+{
+    SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: " + why);
+    if (error)
+        *error = why;
+    return false;
+}
+
 }   // namespace
 
-bool copy_image_to_clipboard(const uint8_t* png_bytes, size_t size)
+bool copy_image_to_clipboard(const uint8_t* png_bytes, size_t size, std::string* error)
 {
 #if defined(__linux__) || defined(__unix__)
     if (png_bytes == nullptr || size == 0)
-    {
-        SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: empty PNG payload");
-        return false;
-    }
+        return fail(error, "there is no image to copy");
 
     const char* wayland = std::getenv("WAYLAND_DISPLAY");
     const char* x11     = std::getenv("DISPLAY");
 
     if ((!wayland || wayland[0] == '\0') && (!x11 || x11[0] == '\0'))
-    {
-        SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: no WAYLAND_DISPLAY or DISPLAY set");
-        return false;
-    }
+        return fail(error, "there is no display (neither WAYLAND_DISPLAY nor DISPLAY is set)");
 
-    const bool  use_wl_copy = wayland && wayland[0] != '\0';
-    const char* tool_name   = use_wl_copy ? "wl-copy" : "xclip";
+    const bool use_wl_copy = wayland && wayland[0] != '\0';
+
+    // X11: the app owns the selection itself and serves image/png, so no
+    // xclip/xsel is needed.  xclip is the fallback where libX11 is missing.
+    if (!use_wl_copy
+        && x11_serve_clipboard_png(std::string(reinterpret_cast<const char*>(png_bytes), size)))
+        return true;
+
+    const char* tool_name = use_wl_copy ? "wl-copy" : "xclip";
 
     SigpipeGuard sigpipe_guard;
 
@@ -125,29 +136,23 @@ bool copy_image_to_clipboard(const uint8_t* png_bytes, size_t size)
     pid_t      wait_pid = ::waitpid(pid, &status, 0);
     const bool child_ok = wait_pid == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 
-    if (total_written != size)
+    // 127: the helper could not be started (not installed).
+    if (wait_pid == pid && WIFEXITED(status) && WEXITSTATUS(status) == 127)
     {
-        SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: incomplete write to {}", tool_name);
-        return false;
+        return fail(error,
+                    use_wl_copy ? "copying images on Wayland needs wl-copy: install the "
+                                  "wl-clipboard package"
+                                : "copying images needs libX11 or xclip: install xclip");
     }
-
-    if (!child_ok)
-    {
-        SPECTRA_LOG_WARN("clipboard",
-                         "copy_image_to_clipboard: {} failed (is it installed?)",
-                         tool_name);
-        return false;
-    }
+    if (total_written != size || !child_ok)
+        return fail(error, std::string(tool_name) + " did not take the image");
 
     return true;
 #elif defined(__APPLE__)
     // macOS: pbcopy only handles text, so stage the PNG in a private temp file
     // and let AppleScript place it on the pasteboard as PNG data.
     if (png_bytes == nullptr || size == 0)
-    {
-        SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: empty PNG payload");
-        return false;
-    }
+        return fail(error, "there is no image to copy");
 
     std::error_code ec;
     auto            tmp_dir = std::filesystem::temp_directory_path(ec);
@@ -201,11 +206,13 @@ bool copy_image_to_clipboard(const uint8_t* png_bytes, size_t size)
     }
     ::unlink(tmpl.c_str());
     if (!ok)
-        SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: osascript failed");
+        return fail(error, "osascript did not take the image");
     return ok;
 #else
     (void)png_bytes;
     (void)size;
+    if (error)
+        *error = "copying images is not supported on this platform";
     SPECTRA_LOG_WARN("clipboard", "copy_image_to_clipboard: not supported on this platform");
     return false;
 #endif

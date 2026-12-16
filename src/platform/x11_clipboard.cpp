@@ -124,7 +124,15 @@ class Server
    public:
     ~Server() { stop(); }
 
-    bool serve(std::string text)
+    // What the selection holds: text (offered as UTF8_STRING and friends) or
+    // a PNG image (offered as image/png).
+    struct Payload
+    {
+        std::string data;
+        bool        png = false;
+    };
+
+    bool serve(Payload payload)
     {
         std::lock_guard lock(mutex_);
         stop_locked();
@@ -147,6 +155,7 @@ class Server
         atoms_.mime_utf8  = x->InternAtom(dpy, "text/plain;charset=utf-8", False);
         atoms_.mime_plain = x->InternAtom(dpy, "text/plain", False);
         atoms_.incr       = x->InternAtom(dpy, "INCR", False);
+        atoms_.png        = x->InternAtom(dpy, "image/png", False);
         const Window root = x->DefaultRoot(dpy);
         const Window win  = x->CreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
         x->SelectInput(dpy, win, PropertyChangeMask);
@@ -169,8 +178,8 @@ class Server
         g_server_display.store(dpy);
         active_.store(true);
         stop_requested_.store(false);
-        thread_ = std::thread([this, dpy, win, t = std::move(text)]() mutable
-                              { run(dpy, win, std::move(t)); });
+        thread_ = std::thread([this, dpy, win, p = std::move(payload)]() mutable
+                              { run(dpy, win, std::move(p)); });
         return true;
     }
 
@@ -192,6 +201,7 @@ class Server
         Atom mime_utf8  = 0;
         Atom mime_plain = 0;
         Atom incr       = 0;
+        Atom png        = 0;
     };
 
     struct Transfer
@@ -223,7 +233,7 @@ class Server
                || target == atoms_.mime_utf8 || target == atoms_.mime_plain;
     }
 
-    void run(Display* dpy, Window win, std::string text)
+    void run(Display* dpy, Window win, Payload payload)
     {
         XlibApi*              x = xlib();
         std::vector<Transfer> transfers;
@@ -243,11 +253,15 @@ class Server
                 }
                 else if (ev.type == SelectionRequest && owner)
                 {
-                    answer(dpy, ev.xselectionrequest, text, transfers);
+                    answer(dpy, ev.xselectionrequest, payload, transfers);
                 }
                 else if (ev.type == PropertyNotify && ev.xproperty.state == PropertyDelete)
                 {
-                    continue_transfer(dpy, ev.xproperty.window, ev.xproperty.atom, text, transfers);
+                    continue_transfer(dpy,
+                                      ev.xproperty.window,
+                                      ev.xproperty.atom,
+                                      payload.data,
+                                      transfers);
                 }
             }
             x->Flush(dpy);
@@ -273,10 +287,11 @@ class Server
 
     void answer(Display*                      dpy,
                 const XSelectionRequestEvent& req,
-                const std::string&            text,
+                const Payload&                payload,
                 std::vector<Transfer>&        transfers)
     {
-        XlibApi* x = xlib();
+        const std::string& data = payload.data;
+        XlibApi*           x    = xlib();
         // Obsolete clients pass None: ICCCM says to use the target as the property.
         Atom property = req.property != None ? req.property : req.target;
 
@@ -286,12 +301,16 @@ class Server
         }
         else if (req.target == atoms_.targets)
         {
-            const Atom list[] = {atoms_.targets,
-                                 atoms_.utf8,
-                                 atoms_.mime_utf8,
-                                 atoms_.mime_plain,
-                                 atoms_.text,
-                                 XA_STRING};
+            const Atom  text_list[]  = {atoms_.targets,
+                                        atoms_.utf8,
+                                        atoms_.mime_utf8,
+                                        atoms_.mime_plain,
+                                        atoms_.text,
+                                        XA_STRING};
+            const Atom  image_list[] = {atoms_.targets, atoms_.png};
+            const Atom* list         = payload.png ? image_list : text_list;
+            const int   count        = payload.png ? static_cast<int>(std::size(image_list))
+                                                   : static_cast<int>(std::size(text_list));
             x->ChangeProperty(dpy,
                               req.requestor,
                               property,
@@ -299,12 +318,12 @@ class Server
                               32,
                               PropModeReplace,
                               reinterpret_cast<const unsigned char*>(list),
-                              static_cast<int>(std::size(list)));
+                              count);
         }
-        else if (is_text_target(req.target))
+        else if (payload.png ? req.target == atoms_.png : is_text_target(req.target))
         {
             const Atom type = req.target == atoms_.text ? atoms_.utf8 : req.target;
-            if (text.size() <= X11_CLIPBOARD_CHUNK_BYTES)
+            if (data.size() <= X11_CLIPBOARD_CHUNK_BYTES)
             {
                 x->ChangeProperty(dpy,
                                   req.requestor,
@@ -312,15 +331,15 @@ class Server
                                   type,
                                   8,
                                   PropModeReplace,
-                                  reinterpret_cast<const unsigned char*>(text.data()),
-                                  static_cast<int>(text.size()));
+                                  reinterpret_cast<const unsigned char*>(data.data()),
+                                  static_cast<int>(data.size()));
             }
             else
             {
                 // INCR: announce the size; the requestor deletes the property,
                 // and each delete asks for the next piece (an empty one ends it).
                 x->SelectInput(dpy, req.requestor, PropertyChangeMask);
-                const long size = static_cast<long>(text.size());
+                const long size = static_cast<long>(data.size());
                 x->ChangeProperty(dpy,
                                   req.requestor,
                                   property,
@@ -409,7 +428,12 @@ Server& server()
 
 bool x11_serve_clipboard_text(std::string text)
 {
-    return server().serve(std::move(text));
+    return server().serve({.data = std::move(text), .png = false});
+}
+
+bool x11_serve_clipboard_png(std::string png)
+{
+    return server().serve({.data = std::move(png), .png = true});
 }
 
 void x11_stop_clipboard_server()
@@ -425,6 +449,11 @@ bool x11_clipboard_server_active()
 #else
 
 bool x11_serve_clipboard_text(std::string)
+{
+    return false;
+}
+
+bool x11_serve_clipboard_png(std::string)
 {
     return false;
 }

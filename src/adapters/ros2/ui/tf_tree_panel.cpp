@@ -2,6 +2,8 @@
 
 #include "ui/tf_tree_panel.hpp"
 
+#include "ui/floating_window_placement.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -343,7 +345,20 @@ void TfTreePanel::draw(bool* p_open)
 {
     if (!ImGui::GetCurrentContext())
         return;
-    if (!ImGui::Begin(title_.c_str(), p_open))
+    const bool open = ImGui::Begin(title_.c_str(), p_open);
+    // Opened from View > TF Tree it floats: give it room for the tree and the lookup
+    // section instead of the two rows ImGui's default size shows (QA S7-36).
+    const ImVec2 first_size(520.0f, 620.0f);
+    place_new_floating_window(first_size);
+    if (!first_sized_ && ImGui::IsWindowAppearing() && !ImGui::IsWindowDocked())
+    {
+        const ImVec2 size = ImGui::GetWindowSize();
+        if (size.x < first_size.x || size.y < first_size.y)
+            ImGui::SetWindowSize(
+                ImVec2(std::max(size.x, first_size.x), std::max(size.y, first_size.y)));
+        first_sized_ = true;
+    }
+    if (!open)
     {
         ImGui::End();
         return;

@@ -5,7 +5,7 @@
 
 #include <gtest/gtest.h>
 
-#include "io/mavlink/px4_bridge.hpp"
+#include "adapters/px4/mavlink/px4_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>

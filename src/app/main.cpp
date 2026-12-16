@@ -16,6 +16,10 @@
 #include "ui/workspace/host_build_id.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+    #include "adapters/px4/px4_plugin.hpp"
+#endif
+
 #ifndef _WIN32
     #include "ipc/codec.hpp"
     #include "ipc/message.hpp"
@@ -330,6 +334,11 @@ int main(int argc, char* argv[])
         maybe_attach_to_running_daemon();
     else if (!layout_path.empty())
         SPECTRA_LOG_INFO("app", "Opening layout {} (in-process)", layout_path);
+
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+    // The PX4 add-on (ULog flight-log view, live MAVLink), built in.
+    spectra::px4::register_px4_builtin_plugin();
+#endif
 
     spectra::AppConfig app_cfg;
     app_cfg.install_signal_handlers = true;   // Ctrl+C / SIGTERM → graceful shutdown

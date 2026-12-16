@@ -56,9 +56,6 @@
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/app/launch_files.hpp"
     #include "../settings/settings_store.hpp"
-    #ifdef SPECTRA_HAS_MAVLINK
-        #include "ui/live/mavlink_live.hpp"
-    #endif
 
     #ifndef M_PI
         #define M_PI 3.14159265358979323846
@@ -997,14 +994,18 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (command_bar_visible_)
         draw_command_bar();
     draw_nav_rail();
-    // Flight-mode bands and event lines of open ULogs follow the plots' Y ranges.
+    // Overlays of open logs follow the plots' Y ranges.
     if (log_browser_panel_)
         log_browser_panel_->update_figure(figure);
-    #ifdef SPECTRA_HAS_MAVLINK
-    // New samples of live MAVLink series.
-    if (mavlink_live_)
-        mavlink_live_->update(figure);
-    #endif
+    // Plugins: new samples of live series, their overlays.  A copy: an update
+    // may add or remove updates.
+    if (!frame_updates_.empty())
+    {
+        const auto updates = frame_updates_;
+        for (const auto& [id, fn] : updates)
+            if (fn)
+                fn(figure);
+    }
     if (canvas_visible_)
     {
         draw_canvas(figure);
@@ -1020,7 +1021,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     {
         draw_topic_drop_target(figure);
         draw_log_field_drop_target(figure);
-        draw_px4_field_drop_target(figure);
         draw_data_field_drop_target(figure);
         draw_series_drop_target();
         draw_plugin_drop_targets(figure);
@@ -1307,10 +1307,6 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
             topics_panel_->draw();
         if (log_browser_panel_)
             log_browser_panel_->draw(current_figure_);
-    #ifdef SPECTRA_HAS_MAVLINK
-        if (mavlink_live_)
-            mavlink_live_->draw();
-    #endif
     }
 
     // Colour vision preview indicator (only while a preview is on).
@@ -1739,6 +1735,31 @@ bool ImGuiIntegration::remove_canvas_drop_target(uint64_t id)
     return std::erase_if(canvas_drop_targets_, [id](const auto& t) { return t.id == id; }) > 0;
 }
 
+uint64_t ImGuiIntegration::add_welcome_drop_target(std::string payload_type, WelcomeDropFn fn)
+{
+    // Same id sequence as the canvas targets: an id names one target.
+    const uint64_t id = next_canvas_drop_id_++;
+    welcome_drop_targets_.push_back({id, std::move(payload_type), std::move(fn)});
+    return id;
+}
+
+bool ImGuiIntegration::remove_welcome_drop_target(uint64_t id)
+{
+    return std::erase_if(welcome_drop_targets_, [id](const auto& t) { return t.id == id; }) > 0;
+}
+
+uint64_t ImGuiIntegration::add_frame_update(FrameUpdateFn fn)
+{
+    const uint64_t id = next_scene_render_cb_id_++;
+    frame_updates_.emplace_back(id, std::move(fn));
+    return id;
+}
+
+bool ImGuiIntegration::remove_frame_update(uint64_t id)
+{
+    return std::erase_if(frame_updates_, [id](const auto& u) { return u.first == id; }) > 0;
+}
+
 void ImGuiIntegration::update_dock_space()
 {
     if (!app_shell_ || !layout_manager_)
@@ -1830,12 +1851,6 @@ void ImGuiIntegration::build_empty_ui()
     if (log_browser_panel_)
         log_browser_panel_->draw();
 
-    #ifdef SPECTRA_HAS_MAVLINK
-    // And the MAVLink panel (connect first, plot later).
-    if (mavlink_live_)
-        mavlink_live_->draw();
-    #endif
-
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
         settings_panel_->draw();
@@ -1847,7 +1862,7 @@ void ImGuiIntegration::build_empty_ui()
     // Welcome-state drop target: allows dragging a topic to auto-create a new figure.
     draw_topic_drop_target_welcome();
     draw_log_field_drop_target_welcome();
-    draw_px4_field_drop_target_welcome();
+    draw_plugin_drop_targets_welcome();
 
     // Toasts, unsaved-changes and recovery prompts (imgui_file_model.cpp).
     draw_file_model_overlays();

@@ -15,11 +15,11 @@
 //   mgr.add_live_field("ATTITUDE", "roll");
 //   mgr.poll();                  // per-frame update
 
-#include "io/mavlink/live_gap.hpp"
-#include "io/mavlink/px4_bridge.hpp"
-#include "io/logs/px4/px4_instances.hpp"
-#include "io/logs/px4/px4_log_fields.hpp"
-#include "io/logs/px4/px4_derived.hpp"
+#include "data/live_gap.hpp"
+#include "adapters/px4/mavlink/px4_bridge.hpp"
+#include "adapters/px4/logs/px4_instances.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "ulog_reader.hpp"
 
 #include <cstdint>
@@ -44,7 +44,7 @@ namespace spectra::adapters::px4
 {
 
 // Px4TopicInstance, px4_choose_instance() and px4_default_field_label() are in
-// io/logs/px4/px4_instances.hpp.
+// adapters/px4/logs/px4_instances.hpp.
 
 // ---------------------------------------------------------------------------
 // PlotField — one plotted field.

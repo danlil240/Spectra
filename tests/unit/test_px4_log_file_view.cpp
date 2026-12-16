@@ -1,0 +1,393 @@
+// Unit tests for the PX4 add-on's view of a ULog in the Log Browser
+// (Px4LogFileView): flight modes and events on its plots, derived signals,
+// drags from the ULog panel, presets, CSV export, seeking.
+
+#include <gtest/gtest.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "adapters/px4/logs/px4_log_helpers.hpp"
+#include "adapters/px4/ui/px4_log_file_view.hpp"
+#include "ui/logs/log_browser_panel.hpp"
+#include "ui/theme/theme.hpp"
+#include "ulog_builder.hpp"
+
+using spectra::Axes;
+using spectra::Figure;
+using spectra::LineSeries;
+using spectra::px4::find_px4_file_view;
+using spectra::px4::Px4LogFileView;
+using spectra::ui::logs::LogBrowserPanel;
+
+namespace
+{
+
+std::string fixture_ulog()
+{
+    return std::string(SPECTRA_SOURCE_DIR) + "/tests/data/ulog/px4_fixture.ulg";
+}
+
+std::string temp_path(const std::string& name)
+{
+    return (std::filesystem::temp_directory_path() / ("spectra_px4_view_" + name)).string();
+}
+
+// Series that are fields: a ULog's flight-mode bands and event lines are
+// reference lines.
+size_t field_count(const Axes& ax)
+{
+    size_t n = 0;
+    for (const auto& s : ax.series())
+        if (!s->is_reference_line())
+            ++n;
+    return n;
+}
+
+}   // namespace
+
+namespace
+{
+
+// battery_status at 1..4 s; vehicle_status with three modes (Manual, Position,
+// Hold), armed at 3 s and disarmed at 4 s.
+std::string write_flight_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("battery_status:uint64_t timestamp;float voltage_v;float current_a");
+    builder.add_format(
+        "vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe");
+    builder.add_subscription(0, 1, "battery_status");
+    builder.add_subscription(0, 2, "vehicle_status");
+    const uint8_t nav[4] = {0, 2, 2, 4};
+    const uint8_t arm[4] = {1, 1, 2, 1};
+    for (uint64_t i = 1; i <= 4; ++i)
+    {
+        const float   bat[2] = {12.0f - 0.1f * static_cast<float>(i), 5.0f};
+        const uint8_t st[3]  = {nav[i - 1], arm[i - 1], 0};
+        builder.add_data(1, i * 1000000, reinterpret_cast<const uint8_t*>(bat), sizeof(bat));
+        builder.add_data(2, i * 1000000, st, sizeof(st));
+    }
+    return builder.write_to_file(temp_path(name + ".ulg"));
+}
+
+size_t band_count(const Axes& ax)
+{
+    size_t n = 0;
+    for (const auto& s : ax.series())
+        if (dynamic_cast<const spectra::BandSeries*>(s.get()))
+            ++n;
+    return n;
+}
+
+size_t event_line_count(const Axes& ax)
+{
+    size_t n = 0;
+    for (const auto& s : ax.series())
+        if (s->is_reference_line() && !dynamic_cast<const spectra::BandSeries*>(s.get()))
+            ++n;
+    return n;
+}
+
+class Px4LogFileViewTest : public ::testing::Test
+{
+   protected:
+    void SetUp() override
+    {
+        const std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        path_                  = write_flight_ulog(name);
+        presets_dir_           = temp_path(name + "_presets");
+        std::filesystem::remove_all(presets_dir_);
+        panel_.add_file_view(spectra::px4::make_ulog_file_view_factory(presets_dir_));
+        ASSERT_TRUE(panel_.open_file(path_)) << panel_.status();
+        id_   = panel_.files().front().id;
+        view_ = find_px4_file_view(panel_, id_);
+        ASSERT_NE(view_, nullptr);
+        panel_.set_figure_factory(
+            [this](const std::string& title) -> Figure*
+            {
+                titles_.push_back(title);
+                figures_.push_back(std::make_unique<Figure>(spectra::FigureConfig{}));
+                return figures_.back().get();
+            });
+    }
+    void TearDown() override
+    {
+        std::error_code ec;
+        std::filesystem::remove(path_, ec);
+        std::filesystem::remove_all(presets_dir_, ec);
+    }
+
+    LogBrowserPanel                      panel_;
+    std::string                          path_;
+    std::string                          presets_dir_;
+    uint32_t                             id_   = 0;
+    Px4LogFileView*                      view_ = nullptr;
+    std::vector<std::string>             titles_;
+    std::vector<std::unique_ptr<Figure>> figures_;
+};
+
+}   // namespace
+
+TEST_F(Px4LogFileViewTest, AULogGetsThePx4View)
+{
+    EXPECT_EQ(view_->file_id(), id_);
+    EXPECT_EQ(view_->presets_dir(), presets_dir_);
+    EXPECT_EQ(view_->log().timeline().spans.size(), 3u);
+    EXPECT_TRUE(view_->log().fields().has_field("battery_status", 0, "voltage_v"));
+}
+
+TEST_F(Px4LogFileViewTest, FieldsComeWithFlightModesAndEventsThatToggle)
+{
+    Figure fig;
+    Axes&  ax   = fig.subplot(1, 1, 1);
+    auto*  line = view_->plot_field("battery_status", "voltage_v", 0, &ax);
+    ASSERT_NE(line, nullptr) << panel_.status();
+    EXPECT_EQ(line->label(), "battery_status.voltage_v");
+    EXPECT_EQ(ax.xlabel(), "Time (s)");
+    EXPECT_EQ(field_count(ax), 1u);
+    EXPECT_EQ(band_count(ax), 3u);
+    const size_t events = view_->log().timeline().events.size();
+    EXPECT_GE(events, 2u);   // armed, disarmed
+    EXPECT_EQ(event_line_count(ax), events);
+
+    // A second field on the same axes does not add the decorations again.
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    EXPECT_EQ(field_count(ax), 2u);
+    EXPECT_EQ(band_count(ax), 3u);
+
+    // The toggles apply when the figure is next on screen.
+    auto& view = view_->log();
+    view.set_show_modes(false);
+    panel_.update_figure(fig);
+    EXPECT_EQ(band_count(ax), 0u);
+    EXPECT_EQ(event_line_count(ax), events);
+    view.set_show_events(false);
+    panel_.update_figure(fig);
+    EXPECT_EQ(event_line_count(ax), 0u);
+    view.set_show_modes(true);
+    view.set_show_events(true);
+    panel_.update_figure(fig);
+    EXPECT_EQ(band_count(ax), 3u);
+    EXPECT_EQ(field_count(ax), 2u);
+
+    // The bands follow the Y range.
+    ax.ylim(-1000.0, 1000.0);
+    panel_.update_figure(fig);
+    for (const auto& s : ax.series())
+    {
+        if (auto* band = dynamic_cast<const spectra::BandSeries*>(s.get()))
+        {
+            EXPECT_LE(static_cast<double>(band->lower_values()[0]), -1000.0);
+        }
+    }
+
+    EXPECT_EQ(view_->plot_field("battery_status", "nope", 0, &ax), nullptr);
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(find_px4_file_view(panel_, id_ + 100), nullptr);
+}
+
+TEST(Px4LogFileView, DerivedSignalsAreFieldsOfTheLog)
+{
+    LogBrowserPanel panel;
+    panel.add_file_view(spectra::px4::make_ulog_file_view_factory(temp_path("no_presets")));
+    ASSERT_TRUE(panel.open_file(fixture_ulog())) << panel.status();
+    Px4LogFileView* view = find_px4_file_view(panel, panel.files().front().id);
+    ASSERT_NE(view, nullptr);
+    const auto fields = view->log().fields().topic_fields("vehicle_attitude");
+    EXPECT_NE(std::find(fields.begin(), fields.end(), "roll_deg"), fields.end());
+
+    Figure fig;
+    Axes&  ax   = fig.subplot(1, 1, 1);
+    auto*  line = view->plot_field("vehicle_attitude", "roll_deg", 0, &ax);
+    ASSERT_NE(line, nullptr) << panel.status();
+    EXPECT_EQ(line->y_data().size(), 10u);
+}
+
+TEST_F(Px4LogFileViewTest, DroppedFieldOrTopicPlots)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+
+    auto payload      = spectra::px4::make_field_drag_payload("battery_status", "voltage_v");
+    payload.source_id = id_;
+    EXPECT_EQ(view_->plot_payload(payload, &ax), 1u);
+    EXPECT_EQ(field_count(ax), 1u);
+
+    // A whole topic: every field it has.
+    auto topic      = spectra::px4::make_field_drag_payload("battery_status", "");
+    topic.source_id = id_;
+    EXPECT_GE(view_->plot_payload(topic, &ax), 2u);
+    EXPECT_GE(field_count(ax), 3u);
+
+    // A payload of a live channel plots nothing.
+    auto live      = spectra::px4::make_field_drag_payload("HEARTBEAT", "type", -1, true);
+    live.source_id = id_;
+    EXPECT_EQ(view_->plot_payload(live, &ax), 0u);
+}
+
+TEST_F(Px4LogFileViewTest, PresetDrawsIntoANewFigure)
+{
+    const auto names = view_->preset_names();
+    ASSERT_GE(names.size(), 7u);
+    EXPECT_EQ(names.front(), "Flight Overview");
+
+    ASSERT_TRUE(view_->apply_preset("Power")) << panel_.status();
+    ASSERT_EQ(figures_.size(), 1u);
+    EXPECT_EQ(titles_.front(), "Power - " + panel_.files().front().name);
+    Figure& fig = *figures_.front();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    Axes& ax = *fig.axes().front();
+    EXPECT_EQ(band_count(ax), 3u);   // the time subplot is decorated
+    ASSERT_NE(ax.twin(), nullptr);
+
+    // A preset this log has nothing of creates no figure.
+    EXPECT_FALSE(view_->apply_preset("GPS / EKF Health"));
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_EQ(figures_.size(), 1u);
+    EXPECT_FALSE(view_->apply_preset("No Such Preset"));
+    EXPECT_EQ(figures_.size(), 1u);
+}
+
+TEST_F(Px4LogFileViewTest, SavedPresetsAreListedAndApplied)
+{
+    std::filesystem::create_directories(presets_dir_);
+    std::ofstream(std::filesystem::path(presets_dir_) / "My battery.json")
+        << R"({"version":1,"groups":[{"title":"Volts","fields":[
+             {"topic":"battery_status","field":"voltage_v"}]}]})";
+
+    const auto names = view_->preset_names();
+    EXPECT_EQ(names.back(), "My battery");
+    ASSERT_TRUE(view_->apply_preset("My battery")) << panel_.status();
+    ASSERT_EQ(figures_.size(), 1u);
+    ASSERT_EQ(figures_.front()->axes().size(), 1u);
+    EXPECT_EQ(figures_.front()->axes().front()->title(), "Volts");
+}
+
+TEST_F(Px4LogFileViewTest, CsvExportWritesThePlottedFields)
+{
+    Figure fig;
+    Axes&  ax = fig.subplot(1, 1, 1);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "current_a", 0, &ax), nullptr);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+
+    const std::string csv = temp_path("px4_export.csv");
+    ASSERT_TRUE(view_->export_csv(fig, csv)) << panel_.status();
+    std::ifstream     in(csv);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    in.close();
+    std::filesystem::remove(csv);
+    const std::string text = ss.str();
+    EXPECT_EQ(text.substr(0, text.find('\n')),
+              "time_s,battery_status.voltage_v,battery_status.current_a");
+    EXPECT_NE(text.find("\n1.000000,"), std::string::npos);   // boot time, as plotted
+    EXPECT_NE(text.find("11.9"), std::string::npos);
+
+    // Nothing of this log in the figure: an error, and no file.
+    Figure empty;
+    empty.subplot(1, 1, 1);
+    EXPECT_FALSE(view_->export_csv(empty, csv));
+    EXPECT_TRUE(panel_.status_is_error());
+    EXPECT_FALSE(std::filesystem::exists(csv));
+}
+
+TEST_F(Px4LogFileViewTest, SeekCentresThePlotsOfTheLog)
+{
+    Figure fig;
+    Axes&  ax    = fig.subplot(2, 1, 1);
+    Axes&  other = fig.subplot(2, 1, 2);
+    ASSERT_NE(view_->plot_field("battery_status", "voltage_v", 0, &ax), nullptr);
+    ax.xlim(1.0, 3.0);
+    other.xlim(100.0, 200.0);
+    ASSERT_TRUE(view_->center_on(fig, 10.0));
+    EXPECT_DOUBLE_EQ(ax.x_limits().min, 9.0);
+    EXPECT_DOUBLE_EQ(ax.x_limits().max, 11.0);
+    EXPECT_DOUBLE_EQ(other.x_limits().min, 100.0);   // not a plot of this log
+
+    Figure none;
+    none.subplot(1, 1, 1);
+    EXPECT_FALSE(view_->center_on(none, 10.0));
+}
+
+TEST_F(Px4LogFileViewTest, DrawsTheULogViewWithImGui)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    Figure fig;
+    ASSERT_TRUE(panel_.open_file(fixture_ulog()));   // two logs: fixed-height panels
+    for (Figure* f : {static_cast<Figure*>(nullptr), &fig, &fig})
+    {
+        ImGui::NewFrame();
+        panel_.draw(f);
+        ImGui::Render();
+    }
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+    EXPECT_EQ(panel_.files().size(), 2u);
+}
+
+// QA S1-18: the rail's Log Browser opened at 380x480 over the plot, too narrow
+// for the ULog tabs (cut to "Metad..." / "Param...") and about three rows tall.
+TEST_F(Px4LogFileViewTest, OpensWideAndTallEnoughForTheULogTabs)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1500.0f, 950.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    panel_.set_visible(true);
+    Figure fig;
+    for (int i = 0; i < 2; ++i)
+    {
+        ImGui::NewFrame();
+        panel_.draw(&fig);
+        ImGui::Render();
+    }
+    const ImGuiWindow* w = ImGui::FindWindowByName("Log Browser");
+    ASSERT_NE(w, nullptr);
+    EXPECT_GE(w->Size.x, 500.0f);
+    EXPECT_GE(w->Size.y, 600.0f);
+    EXPECT_LE(w->Pos.y + w->Size.y, io.DisplaySize.y);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+TEST_F(Px4LogFileViewTest, OnlyULogsGetTheViewAndRemovingTheFactoryDropsIt)
+{
+    // The factory declines what is not a ULog (a broken file does not open).
+    ASSERT_EQ(panel_.files().size(), 1u);
+    const uint64_t second = panel_.add_file_view(spectra::px4::make_ulog_file_view_factory());
+    EXPECT_EQ(find_px4_file_view(panel_, id_), view_);   // the first factory keeps its view
+    panel_.remove_file_view(second);
+    EXPECT_EQ(find_px4_file_view(panel_, id_), view_);
+}

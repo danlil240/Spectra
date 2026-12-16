@@ -71,10 +71,6 @@ namespace data_sidebar
 {
 class DataSidebar;
 }
-namespace live
-{
-class MavlinkLive;
-}
 namespace settings
 {
 class SettingsPanel;
@@ -485,11 +481,6 @@ class ImGuiIntegration
     void set_data_sidebar(ui::data_sidebar::DataSidebar* s) { data_sidebar_ = s; }
     ui::data_sidebar::DataSidebar* data_sidebar() const { return data_sidebar_; }
 
-    // Live MAVLink connections and their plots (owned by WindowUIContext; null
-    // in builds without MAVLink).  Fed once per frame for the figure on screen.
-    void                   set_mavlink_live(ui::live::MavlinkLive* m) { mavlink_live_ = m; }
-    ui::live::MavlinkLive* mavlink_live() const { return mavlink_live_; }
-
     // Native "Open Log" dialog (File > Open Log...); opens the chosen file in
     // the log browser.  No-op without a log browser or native dialogs.
     void open_log_with_dialog();
@@ -652,6 +643,17 @@ class ImGuiIntegration
     uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn);
     bool     remove_canvas_drop_target(uint64_t id);
     size_t   canvas_drop_target_count() const { return canvas_drop_targets_.size(); }
+    // The same on the empty window (no figure yet): `fn` gets the payload
+    // bytes when it is released over the background.
+    using WelcomeDropFn = std::function<void(const void* data, size_t size)>;
+    uint64_t add_welcome_drop_target(std::string payload_type, WelcomeDropFn fn);
+    bool     remove_welcome_drop_target(uint64_t id);
+
+    // Run once per drawn frame with the figure on screen, before it is drawn
+    // (plugins keep live series and overlays current).  Ids are never reused.
+    using FrameUpdateFn = std::function<void(Figure&)>;
+    uint64_t add_frame_update(FrameUpdateFn fn);
+    bool     remove_frame_update(uint64_t id);
 
     // Panel visibility toggles
     bool is_timeline_visible() const { return show_timeline_; }
@@ -938,16 +940,15 @@ class ImGuiIntegration
     void draw_topic_drop_target_welcome();
     void draw_log_field_drop_target(Figure& figure);
     void draw_log_field_drop_target_welcome();
-    // The same for fields dragged from a ULog panel (px4::PX4_FIELD_DRAG_TYPE).
-    void draw_px4_field_drop_target(Figure& figure);
-    void draw_px4_field_drop_target_welcome();
     // Data sidebar fields without a native drop target (DATA_FIELD_DRAG_TYPE).
     void draw_data_field_drop_target(Figure& figure);
     // A legend entry dragged onto another plot, of any visible pane: the
     // series moves there (Ctrl: is copied), as one undo step.
     void draw_series_drop_target();
-    // The plugins' canvas drop targets (add_canvas_drop_target).
+    // The plugins' canvas drop targets (add_canvas_drop_target), and those of
+    // the empty window (add_welcome_drop_target).
     void draw_plugin_drop_targets(Figure& figure);
+    void draw_plugin_drop_targets_welcome();
     // Invisible canvas-wide drop overlay shared by the topic and log-field
     // drop targets: highlights the axes under the mouse, in whichever pane,
     // while a `payload_type` payload is dragged and calls
@@ -1162,7 +1163,6 @@ class ImGuiIntegration
     // Log browser panel — not owned.
     ui::logs::LogBrowserPanel*     log_browser_panel_ = nullptr;
     ui::data_sidebar::DataSidebar* data_sidebar_      = nullptr;
-    ui::live::MavlinkLive*         mavlink_live_      = nullptr;
 
     // Settings panel — not owned.
     ui::settings::SettingsPanel* settings_panel_ = nullptr;
@@ -1417,6 +1417,14 @@ class ImGuiIntegration
     };
     std::vector<CanvasDropTarget> canvas_drop_targets_;
     uint64_t                      next_canvas_drop_id_ = 1;
+    struct WelcomeDropTarget
+    {
+        uint64_t      id = 0;
+        std::string   type;
+        WelcomeDropFn fn;
+    };
+    std::vector<WelcomeDropTarget>                  welcome_drop_targets_;
+    std::vector<std::pair<uint64_t, FrameUpdateFn>> frame_updates_;
 
     // CSV column picker dialog state (file selected via native OS dialog)
     bool pending_open_csv_ = false;   // Set by welcome screen, handled in draw()

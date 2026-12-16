@@ -2,10 +2,10 @@
 
 #include "ui/commands/undo_manager.hpp"
 
-#include "io/logs/px4/px4_plot_kinds.hpp"
-#include "io/logs/px4/px4_presets.hpp"
-#include "io/logs/px4/px4_session.hpp"
-#include "ui/logs/px4/px4_log_plots.hpp"
+#include "adapters/px4/logs/px4_plot_kinds.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
+#include "adapters/px4/logs/px4_session.hpp"
+#include "adapters/px4/ui/px4_log_plots.hpp"
 #include "px4_ulog_binding.hpp"
 
 #include <spectra/axes.hpp>
@@ -3398,7 +3398,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
 // Timeline: flight-mode bands and event lines
 // ---------------------------------------------------------------------------
 
-// Bands and event lines come from ui/logs/px4/px4_log_plots.hpp (shared with
+// Bands and event lines come from adapters/px4/ui/px4_log_plots.hpp (shared with
 // the main app): excluded from autoscale, and the bands are re-fitted by
 // update_timeline_bands() when the visible Y range changes.
 

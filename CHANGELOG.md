@@ -11,6 +11,14 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Changed
+
+- PX4 support moved out of core Spectra into the PX4 add-on library (`spectra_px4`), which the
+  `spectra` app and the window agent load as a built-in plugin, so the app works as before.
+  C++ programs that link `libspectra` directly no longer get the MAVLink panel or the ULog
+  flight-log view. Build without PX4 with
+  `-DSPECTRA_PX4_PLUGIN=OFF -DSPECTRA_USE_PX4=OFF`.
+
 ### Fixed
 
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.

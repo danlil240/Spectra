@@ -26,8 +26,8 @@ constexpr int64_t kNsPerS = 1'000'000'000;
 
 // Silence longer than this (and kGapFactor usual intervals) faults a topic,
 // the same rule that breaks its lines.
-constexpr double kMinSilenceS   = px4::LiveGapDetector::kMinGapS;
-constexpr double kSilenceFactor = px4::LiveGapDetector::kGapFactor;
+constexpr double kMinSilenceS   = LiveGapDetector::kMinGapS;
+constexpr double kSilenceFactor = LiveGapDetector::kGapFactor;
 
 template <class Fn>
 void for_each_axes(Figure& figure, Fn&& fn)

@@ -42,6 +42,10 @@ namespace ui::data_sidebar
 {
 class DataSidebarModel;
 }
+namespace ui::logs
+{
+class LogBrowserPanel;
+}
 
 // One window, valid between NativePlugin::attach_window and detach_window.
 // Everything a plugin adds through it, it removes again in detach_window.
@@ -53,6 +57,9 @@ class WindowHost
     // An ImGui drag-drop payload released over a figure: its bytes and the
     // axes under the mouse (the figure's first axes when not over one).
     using CanvasDropFn = std::function<void(const void* data, size_t size, Axes* axes)>;
+    // The same released over the empty window (no figure yet).
+    using WelcomeDropFn = std::function<void(const void* data, size_t size)>;
+    using FrameUpdateFn = std::function<void(Figure&)>;
 
     virtual ~WindowHost() = default;
 
@@ -75,6 +82,19 @@ class WindowHost
     // Drops of ImGui payloads of `payload_type` on the window's figures.
     virtual uint64_t add_canvas_drop_target(std::string payload_type, CanvasDropFn fn) = 0;
     virtual void     remove_canvas_drop_target(uint64_t id)                            = 0;
+    // Drops of `payload_type` on the empty window, which has no figure yet.
+    virtual uint64_t add_welcome_drop_target(std::string /*payload_type*/, WelcomeDropFn)
+    {
+        return 0;
+    }
+    virtual void remove_welcome_drop_target(uint64_t /*id*/) {}
+    // Run once per drawn frame with the figure on screen, before it is drawn
+    // (live series, overlays that follow the plot).
+    virtual uint64_t add_frame_update(FrameUpdateFn) { return 0; }
+    virtual void     remove_frame_update(uint64_t /*id*/) {}
+    // The window's Log Browser (file views: LogBrowserPanel::add_file_view);
+    // null when the window has none.
+    virtual ui::logs::LogBrowserPanel* log_browser() { return nullptr; }
 
     // Opens `path` as File > Open would (plugins' file handlers first, then
     // the built-in types).  False when nothing opened it.

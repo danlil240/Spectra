@@ -14,11 +14,6 @@
 #include <span>
 #include <utility>
 
-#include "io/logs/px4/px4_presets.hpp"
-#include "io/logs/px4/px4_session.hpp"
-#include "io/logs/ulog_log_reader.hpp"
-#include "ui/logs/px4/ulog_file_panel.hpp"
-
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
@@ -28,11 +23,15 @@
 namespace spectra::ui::logs
 {
 
-namespace sl  = spectra::logs;
-namespace px4 = spectra::px4;
+namespace sl = spectra::logs;
 
-LogBrowserPanel::LogBrowserPanel() : px4_presets_dir_(px4::Px4Session::default_presets_dir()) {}
-LogBrowserPanel::~LogBrowserPanel() = default;
+LogBrowserPanel::LogBrowserPanel() = default;
+LogBrowserPanel::~LogBrowserPanel()
+{
+    // Views first: they may refer to their files' readers.
+    for (auto& f : files_)
+        f.view.reset();
+}
 
 void LogBrowserPanel::set_registry(const sl::LogReaderRegistry* r)
 {
@@ -96,43 +95,72 @@ bool LogBrowserPanel::open_file(const std::string& path)
         msg += ". " + f.reader->warnings().front();
     set_status(std::move(msg), false);
 
-    if (const auto* ulog = dynamic_cast<const sl::ULogLogReader*>(f.reader.get()))
-        f.px4 = std::make_unique<px4::Px4LogView>(*ulog);
-
     files_.push_back(std::move(f));
-    if (files_.back().px4)
-        wire_px4_panel(files_.back());
+    make_view(files_.back());
     return true;
 }
 
-void LogBrowserPanel::wire_px4_panel(OpenFile& file)
+void LogBrowserPanel::make_view(OpenFile& file)
 {
-    px4::ULogFilePanel& panel = file.px4->panel();
-    const uint32_t      id    = file.id;
-    panel.set_drag_source_id(id);
-    panel.set_primary_name(file.name);
-    // One search box: the browser's own filters the log's topic tree too.
-    panel.set_external_filter(filter_buf_);
-    panel.set_field_callback(
-        [this, id](const std::string& topic,
-                   const std::string& field,
-                   int                array_idx,
-                   uint8_t            multi_id,
-                   uint8_t            log_id,
-                   bool /*new_subplot*/)
+    if (file.view || !file.reader)
+        return;
+    const LogFileInfo info{file.id, file.path, file.name, file.reader.get()};
+    for (const ViewFactory& factory : view_factories_)
+    {
+        if (!factory.make)
+            continue;
+        if (auto view = factory.make(*this, info))
         {
-            if (log_id != 0)   // no comparison log here
-                return;
-            const std::string path =
-                array_idx >= 0 ? field + "[" + std::to_string(array_idx) + "]" : field;
-            plot_px4_field(id, topic, path, multi_id);
-        });
-    panel.set_seek_callback(
-        [this, id](double t)
+            file.view         = std::move(view);
+            file.view_factory = factory.id;
+            return;
+        }
+    }
+}
+
+uint64_t LogBrowserPanel::add_file_view(LogFileViewFactory factory)
+{
+    const uint64_t id = next_view_factory_++;
+    view_factories_.push_back({id, std::move(factory)});
+    for (auto& f : files_)
+        make_view(f);
+    return id;
+}
+
+void LogBrowserPanel::remove_file_view(uint64_t id)
+{
+    std::erase_if(view_factories_, [id](const ViewFactory& f) { return f.id == id; });
+    for (auto& f : files_)
+    {
+        if (f.view_factory == id)
         {
-            if (draw_figure_)
-                center_px4_plots(id, *draw_figure_, t);
-        });
+            f.view.reset();
+            f.view_factory = 0;
+        }
+    }
+}
+
+LogFileView* LogBrowserPanel::file_view(uint32_t file_id) const
+{
+    const OpenFile* f = find_file(file_id);
+    return f ? f->view.get() : nullptr;
+}
+
+Axes* LogBrowserPanel::axes_for(Axes* target) const
+{
+    if (target)
+        return target;
+    return axes_provider_ ? axes_provider_() : nullptr;
+}
+
+Figure* LogBrowserPanel::new_figure(const std::string& title) const
+{
+    return figure_factory_ ? figure_factory_(title) : nullptr;
+}
+
+std::string LogBrowserPanel::ask_save_path(const std::string& default_name) const
+{
+    return save_path_cb_ ? save_path_cb_(default_name) : std::string();
 }
 
 void LogBrowserPanel::close_file(uint32_t file_id)
@@ -206,13 +234,8 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     line.label(field.full_name());
     if (first_series && ax->xlabel().empty())
         ax->xlabel("Time (s)");
-    if (file->px4)
-    {
-        // A ULog field (e.g. from the data sidebar): the log's flight modes and
-        // events go on the axes, and the field counts for CSV export.
-        auto [topic, multi_id] = px4::Px4LogFields::split_topic_key(field.topic);
-        file->px4->adopt(*ax, line, std::move(topic), field.path, multi_id);
-    }
+    if (file->view)
+        file->view->field_plotted(*ax, line, field);
     if (!keep_view)
         ax->auto_fit();
 
@@ -222,194 +245,11 @@ LineSeries* LogBrowserPanel::plot_field(uint32_t file_id, size_t field_index, Ax
     return &line;
 }
 
-// ─── PX4 ULog ────────────────────────────────────────────────────────────────
-
-LineSeries* LogBrowserPanel::plot_px4_field(uint32_t           file_id,
-                                            const std::string& topic,
-                                            const std::string& path,
-                                            uint8_t            multi_id,
-                                            Axes*              target)
-{
-    OpenFile* file = find_file(file_id);
-    if (!file || !file->px4)
-    {
-        set_status("That log file is no longer open", true);
-        return nullptr;
-    }
-    Axes* ax = target ? target : (axes_provider_ ? axes_provider_() : nullptr);
-    if (!ax)
-    {
-        set_status("No plot to add " + topic + "." + path + " to", true);
-        return nullptr;
-    }
-    std::string error;
-    LineSeries* line = file->px4->plot_field(*ax, topic, path, multi_id, error);
-    if (!line)
-    {
-        set_status(error, true);
-        return nullptr;
-    }
-    set_status(
-        "Plotted " + line->label() + " (" + std::to_string(line->y_data().size()) + " samples)",
-        false);
-    return line;
-}
-
-size_t LogBrowserPanel::plot_px4_payload(const px4::Px4FieldDragPayload& payload, Axes* target)
-{
-    // The payload buffers are always NUL-terminated.
-    const std::string topic(payload.topic);
-    const std::string field(payload.field);
-    if (payload.live || topic.empty())
-        return 0;
-    OpenFile* file = find_file(payload.source_id);
-    if (!file || !file->px4)
-    {
-        set_status("That log file is no longer open", true);
-        return 0;
-    }
-
-    std::vector<std::string> paths;
-    if (!field.empty())
-        paths.push_back(
-            payload.array_idx >= 0 ? field + "[" + std::to_string(payload.array_idx) + "]" : field);
-    else
-        paths = file->px4->fields().topic_fields(topic, payload.multi_id);
-    if (paths.empty())
-    {
-        set_status("Topic " + topic + " has no fields to plot", true);
-        return 0;
-    }
-
-    // One axes for all of them: a drop on the welcome screen creates one figure.
-    Axes* ax = target ? target : (axes_provider_ ? axes_provider_() : nullptr);
-    if (!ax)
-    {
-        set_status("No plot to add " + topic + " to", true);
-        return 0;
-    }
-    size_t added = 0;
-    for (const auto& p : paths)
-        if (plot_px4_field(payload.source_id, topic, p, payload.multi_id, ax))
-            ++added;
-    if (added > 1)
-        set_status("Plotted " + std::to_string(added) + " fields of " + topic, false);
-    return added;
-}
-
-std::vector<std::string> LogBrowserPanel::px4_preset_names() const
-{
-    std::vector<std::string> names;
-    for (const auto& p : px4::builtin_presets())
-        names.push_back(p.name);
-    for (auto& n : px4::list_preset_files(px4_presets_dir_))
-        if (std::find(names.begin(), names.end(), n) == names.end())
-            names.push_back(std::move(n));
-    return names;
-}
-
-bool LogBrowserPanel::apply_px4_preset(uint32_t file_id, const std::string& name)
-{
-    OpenFile* file = find_file(file_id);
-    if (!file || !file->px4)
-    {
-        set_status("That log file is no longer open", true);
-        return false;
-    }
-
-    // A preset saved under a built-in name (from spectra-px4) replaces it.
-    px4::Px4Session s;
-    std::string     error;
-    std::error_code ec;
-    const auto      saved  = std::filesystem::path(px4_presets_dir_) / (name + ".json");
-    bool            loaded = false;
-    if (!px4_presets_dir_.empty() && std::filesystem::is_regular_file(saved, ec))
-        loaded = s.load(saved.string(), error);
-    else if (const px4::BuiltinPreset* b = px4::find_builtin_preset(name))
-        loaded = s.from_json_text(b->json, error);
-    else
-        error = "no such preset";
-    if (!loaded)
-    {
-        set_status("Could not load preset " + name + ": " + error, true);
-        return false;
-    }
-
-    // Nothing to draw: say so without leaving an empty figure behind.
-    const px4::Px4LogFields& log = file->px4->fields();
-    {
-        std::vector<px4::SubplotGroup> probe = s.groups;
-        px4::resolve_preset_fields(
-            probe,
-            [&log](const std::string& topic, uint8_t multi_id, const std::string& path)
-            { return log.has_field(topic, multi_id, path); },
-            /*drop_missing=*/true,
-            {},
-            [&log](const std::string& topic) { return log.best_instance(topic); });
-        if (probe.empty())
-        {
-            set_status(file->name + " has none of the fields of preset " + name, true);
-            return false;
-        }
-    }
-
-    Figure* figure = figure_factory_ ? figure_factory_(name + " - " + file->name) : nullptr;
-    if (!figure)
-    {
-        set_status("No figure to draw preset " + name + " in", true);
-        return false;
-    }
-    const px4::Px4PresetPlot out = file->px4->plot_preset(*figure, std::move(s.groups));
-    std::string              msg = name + ": " + std::to_string(out.groups) + " plots";
-    if (out.missing > 0)
-        msg += ", " + std::to_string(out.missing) + " fields not in this log";
-    if (!out.warnings.empty())
-        msg += ". " + out.warnings.front();
-    set_status(std::move(msg), false);
-    return true;
-}
-
-bool LogBrowserPanel::export_px4_csv(uint32_t           file_id,
-                                     const Figure&      figure,
-                                     const std::string& path)
-{
-    const OpenFile* file = find_file(file_id);
-    if (!file || !file->px4)
-    {
-        set_status("That log file is no longer open", true);
-        return false;
-    }
-    std::string            error;
-    px4::Px4CsvExportStats stats;
-    if (!file->px4->export_csv(figure, path, error, &stats))
-    {
-        set_status("CSV export failed: " + error, true);
-        return false;
-    }
-    set_status("Wrote " + std::to_string(stats.rows) + " rows of " + std::to_string(stats.columns)
-                   + " fields to " + std::filesystem::path(path).filename().string(),
-               false);
-    return true;
-}
-
-bool LogBrowserPanel::center_px4_plots(uint32_t file_id, Figure& figure, double t)
-{
-    const OpenFile* file = find_file(file_id);
-    if (!file || !file->px4)
-        return false;
-    if (!file->px4->center_on(figure, t))
-    {
-        set_status("No plot of " + file->name + " in the current figure", true);
-        return false;
-    }
-    return true;
-}
-
 void LogBrowserPanel::update_figure(Figure& figure)
 {
     for (auto& f : files_)
-        if (f.px4)
-            f.px4->update(figure);
+        if (f.view)
+            f.view->update_figure(figure);
 }
 
 // ─── UI ──────────────────────────────────────────────────────────────────────
@@ -437,7 +277,6 @@ bool LogBrowserPanel::subtree_matches(const OpenFile& file, const sl::LogFieldNo
 
 void LogBrowserPanel::draw(Figure*) {}
 void LogBrowserPanel::draw_file(OpenFile&, bool) {}
-void LogBrowserPanel::draw_px4_file(OpenFile&) {}
 bool LogBrowserPanel::draw_node(const OpenFile&, const sl::LogFieldNode&, bool)
 {
     return false;
@@ -449,7 +288,6 @@ void LogBrowserPanel::draw(Figure* figure)
 {
     if (!visible_)
         return;
-    // For the callbacks the ULog panels run while they draw (seek to a message).
     draw_figure_ = figure;
     struct ClearFigure
     {
@@ -541,9 +379,9 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
             ImGui::PopStyleColor();
         }
 
-        if (file.px4)
+        if (file.view)
         {
-            draw_px4_file(file);
+            file.view->draw(draw_figure_);
             ImGui::PopID();
             return;
         }
@@ -557,60 +395,6 @@ void LogBrowserPanel::draw_file(OpenFile& file, bool filtering)
             ImGui::TextDisabled("No plottable fields.");
     }
     ImGui::PopID();
-}
-
-void LogBrowserPanel::draw_px4_file(OpenFile& file)
-{
-    px4::Px4LogView& view = *file.px4;
-
-    if (ImGui::Button("Preset..."))
-    {
-        px4_preset_menu_ = px4_preset_names();
-        ImGui::OpenPopup("##px4_presets");
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draw a plot preset of this log in a new figure");
-    if (ImGui::BeginPopup("##px4_presets"))
-    {
-        for (const auto& name : px4_preset_menu_)
-            if (ImGui::MenuItem(name.c_str()))
-                apply_px4_preset(file.id, name);
-        ImGui::EndPopup();
-    }
-
-    ImGui::SameLine();
-    bool modes = view.show_modes();
-    if (ImGui::Checkbox("Flight modes", &modes))
-        view.set_show_modes(modes);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Shade each flight mode on the plots of this log");
-    ImGui::SameLine();
-    bool events = view.show_events();
-    if (ImGui::Checkbox("Events", &events))
-        view.set_show_events(events);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Mark arming, failsafes, parameter changes and warnings");
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(draw_figure_ == nullptr || !save_path_cb_);
-    if (ImGui::Button("Export CSV..."))
-    {
-        const std::string name = std::filesystem::path(file.name).stem().string() + ".csv";
-        const std::string path = save_path_cb_(name);
-        if (!path.empty())
-            export_px4_csv(file.id, *draw_figure_, path);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Write the fields of this log plotted in the current figure to a CSV file\n"
-            "(time in seconds since boot, one row per logged timestamp)");
-
-    // With one log the panel fills the window; with several each gets a fixed height.
-    const float height = files_.size() == 1 ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 24.0f;
-    ImGui::BeginChild("##ulog_panel", ImVec2(0.0f, height), 0);
-    view.panel().draw_tabs();
-    ImGui::EndChild();
 }
 
 bool LogBrowserPanel::draw_node(const OpenFile& file, const sl::LogFieldNode& node, bool filtering)

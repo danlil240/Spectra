@@ -9,10 +9,10 @@
 #include <gtest/gtest.h>
 
 #include "px4_app_shell.hpp"
-#include "io/logs/px4/px4_derived.hpp"
+#include "adapters/px4/logs/px4_derived.hpp"
 #include "px4_plot_manager.hpp"
-#include "io/logs/px4/px4_presets.hpp"
-#include "io/logs/px4/px4_session.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
+#include "adapters/px4/logs/px4_session.hpp"
 #include "ulog_builder.hpp"
 #include "ulog_reader.hpp"
 

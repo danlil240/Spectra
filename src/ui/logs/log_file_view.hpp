@@ -1,0 +1,69 @@
+#pragma once
+
+// LogFileView — what a plugin adds to the Log Browser for one open log file
+// (the PX4 add-on's ULog view: flight modes, events, parameters, presets).
+//
+// A plugin registers a factory with LogBrowserPanel::add_file_view(); the
+// panel offers it every log it opens (and those already open), and a view the
+// factory returns draws that file in place of the plain field tree.  The view
+// lives as long as the file stays open, or until its factory is removed.
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace spectra
+{
+class Axes;
+class Figure;
+class LineSeries;
+}   // namespace spectra
+
+namespace spectra::logs
+{
+class LogReader;
+struct LogField;
+}   // namespace spectra::logs
+
+namespace spectra::ui::logs
+{
+
+class LogBrowserPanel;
+
+class LogFileView
+{
+   public:
+    virtual ~LogFileView() = default;
+
+    // Draws the file below its header (inside the Log Browser window), in
+    // place of the plain field tree.  `figure` is the one on screen, null on
+    // the empty window.
+    virtual void draw(Figure* figure) = 0;
+
+    // A plain field of the file was plotted into `ax` (double-click or drag in
+    // the field tree, the data sidebar).
+    virtual void field_plotted(Axes& /*ax*/,
+                               LineSeries& /*line*/,
+                               const spectra::logs::LogField& /*field*/)
+    {
+    }
+
+    // Once per frame with the figure on screen, before it is drawn.
+    virtual void update_figure(Figure& /*figure*/) {}
+};
+
+// The file a factory is offered.  `reader` outlives the view.
+struct LogFileInfo
+{
+    uint32_t                        id = 0;   // the file id of drag payloads
+    std::string                     path;
+    std::string                     name;   // without directories
+    const spectra::logs::LogReader* reader = nullptr;
+};
+
+// Null when the factory has nothing to add for this file.
+using LogFileViewFactory =
+    std::function<std::unique_ptr<LogFileView>(LogBrowserPanel& panel, const LogFileInfo& file)>;
+
+}   // namespace spectra::ui::logs

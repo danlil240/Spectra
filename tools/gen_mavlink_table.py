@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/io/mavlink/mavlink_message_table.hpp from the MAVLink XML.
+"""Generate src/adapters/px4/mavlink/mavlink_message_table.hpp from the MAVLink XML.
 
 The table describes every message of development.xml and what it includes
 (common.xml, standard.xml, minimal.xml), which is the dialect PX4 builds: name,

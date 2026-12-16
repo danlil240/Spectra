@@ -57,10 +57,10 @@ class WindowRuntime
     bool render(WindowUIContext& ui_ctx, FrameState& fs, FrameProfiler* profiler = nullptr);
 
     // Work that must run every loop iteration, also while the window is idle
-    // and update() is skipped: the autosave debounce, and live MAVLink data for
-    // the figures on screen (`active_figure` and the other split panes).
-    // Cheap when nothing is due.  Returns true when the window must be drawn
-    // again because live data or a link state changed.
+    // and update() is skipped: the autosave debounce, and the plugins'
+    // background ticks (live data for the figures on screen).  Cheap when
+    // nothing is due.  Returns true when the window must be drawn again because
+    // live data or a link state changed.
     static bool background_tick(WindowUIContext& ui_ctx, Figure* active_figure);
 
     // The figures this window shows: `active_figure` first, then the other

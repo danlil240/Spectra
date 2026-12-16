@@ -182,6 +182,8 @@ std::string Px4Session::to_json_text() const
             gj["kind"] = subplot_kind_name(g.kind);
         if (!g.xlabel.empty())
             gj["xlabel"] = g.xlabel;
+        if (g.has_range())
+            gj["range_s"] = json::array({g.range_from, g.range_to});
         json fields = json::array();
         for (const auto& f : g.fields)
             fields.push_back(field_to_json(f));
@@ -249,11 +251,18 @@ bool Px4Session::from_json_text(const std::string& text, std::string& error)
             if (!gj.is_object())
                 continue;
             SubplotGroup group;
-            group.title          = get_string(gj, "title");
-            group.ylabel         = get_string(gj, "ylabel");
-            group.ylabel_right   = get_string(gj, "ylabel_right");
-            group.kind           = subplot_kind_from_name(get_string(gj, "kind"));
-            group.xlabel         = get_string(gj, "xlabel");
+            group.title        = get_string(gj, "title");
+            group.ylabel       = get_string(gj, "ylabel");
+            group.ylabel_right = get_string(gj, "ylabel_right");
+            group.kind         = subplot_kind_from_name(get_string(gj, "kind"));
+            group.xlabel       = get_string(gj, "xlabel");
+            if (const auto range = gj.find("range_s");
+                range != gj.end() && range->is_array() && range->size() == 2
+                && (*range)[0].is_number() && (*range)[1].is_number())
+            {
+                group.range_from = (*range)[0].get<double>();
+                group.range_to   = (*range)[1].get<double>();
+            }
             const auto fields_it = gj.find("fields");
             if (fields_it != gj.end() && fields_it->is_array())
             {

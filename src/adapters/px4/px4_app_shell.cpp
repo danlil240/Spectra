@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <format>
 #include <memory>
 #include <cstring>
 #include <map>
@@ -1253,6 +1254,8 @@ void Px4AppShell::auto_plot_ulog()
         group.ylabel_right = src.ylabel_right;
         group.kind         = src.kind;
         group.xlabel       = src.xlabel;
+        group.range_from   = src.range_from;
+        group.range_to     = src.range_to;
 
         for (auto& apf : src.fields)
         {
@@ -1489,6 +1492,8 @@ Px4Session Px4AppShell::capture_session() const
         out.ylabel_right = g.ylabel_right;
         out.kind         = g.kind;
         out.xlabel       = g.xlabel;
+        out.range_from   = g.range_from;
+        out.range_to     = g.range_to;
         for (const auto& f : g.fields)
             out.fields.push_back(key_only(f));
         // Live fields still waiting for a bridge rejoin the subplot they came from.
@@ -1665,6 +1670,8 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
         group.ylabel_right          = src.ylabel_right;
         group.kind                  = src.kind;
         group.xlabel                = src.xlabel;
+        group.range_from            = src.range_from;
+        group.range_to              = src.range_to;
         const bool          is_time = src.kind == SubplotKind::Time;
         std::vector<size_t> orig;   // position in `src` of each field kept in `group`
         size_t              src_index = 0;
@@ -2615,7 +2622,22 @@ void Px4AppShell::compute_derived(SubplotGroup& group)
         {
             if (f.live)
                 continue;
-            SpectrumSeries sp = spectrum_series(f.times, f.values);
+            SpectrumSeries sp;
+            if (group.has_range())
+            {
+                // Only the samples of the part of the log the spectrum is for.
+                const auto b  = std::lower_bound(f.times.begin(), f.times.end(), group.range_from);
+                const auto e  = std::upper_bound(b, f.times.end(), group.range_to);
+                const auto i0 = static_cast<size_t>(b - f.times.begin());
+                const auto i1 = static_cast<size_t>(e - f.times.begin());
+                const std::vector<double> t(b, e);
+                const std::vector<float>  v(
+                    f.values.begin() + static_cast<ptrdiff_t>(i0),
+                    f.values.begin() + static_cast<ptrdiff_t>(std::min(i1, f.values.size())));
+                sp = spectrum_series(t, v);
+            }
+            else
+                sp = spectrum_series(f.times, f.values);
             if (!sp.ok())
             {
                 toasts_->warning("No spectrum for " + f.label, sp.error);
@@ -2748,7 +2770,10 @@ bool Px4AppShell::sync_derived_group(FigurePlots&   fp,
     return true;
 }
 
-bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kind)
+bool Px4AppShell::add_frequency_view(const AutoPlotField& field,
+                                     SubplotKind          kind,
+                                     double               from,
+                                     double               to)
 {
     const std::string what = subplot_kind_name(kind);   // "spectrum" or "spectrogram"
     if (field.live)
@@ -2764,9 +2789,45 @@ bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kin
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
 
+    // A range that holds the whole field is the whole log.  A spectrogram is always of the
+    // whole log: it has the time axis.
+    if (kind != SubplotKind::Spectrum || !(to > from)
+        || (from <= field.times.front() && to >= field.times.back()))
+        from = to = 0.0;
     SubplotGroup group;
-    group.kind  = kind;
-    group.title = field.label + " " + what;
+    group.kind       = kind;
+    group.range_from = from;
+    group.range_to   = to;
+    group.title      = field.label + " " + what;
+    if (group.has_range())
+    {
+        // In the time the plots show (from the time origin).
+        const double off = offset_for_log(field.log_id);
+        group.title += std::format(" ({:.1f}-{:.1f} s)", from - off, to - off);
+    }
+
+    // The field's view of this kind is shown already: update it rather than adding the
+    // same subplot again (QA S7-16, S7-20).
+    for (auto& g : fp.groups)
+    {
+        if (g.kind != kind || g.fields.size() != 1 || !(g.fields.front().key() == field.key()))
+            continue;
+        if (g.range_from == group.range_from && g.range_to == group.range_to)
+        {
+            toasts_->info("The " + what + " of " + field.label + " is shown already",
+                          "Zoom its subplot to another part of the log for the spectrum of it.");
+            return true;
+        }
+        g.range_from    = group.range_from;
+        g.range_to      = group.range_to;
+        g.title         = group.title;
+        g.style_dirty   = true;
+        g.derived_dirty = true;
+        compute_derived(g);
+        sync_figure(fp, true);
+        return true;
+    }
+
     group.fields.push_back(field);
     compute_derived(group);
     if (group.derived.empty() && !group.image.ok())
@@ -2776,9 +2837,9 @@ bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kin
     return true;
 }
 
-bool Px4AppShell::add_spectrum(const AutoPlotField& field)
+bool Px4AppShell::add_spectrum(const AutoPlotField& field, double from, double to)
 {
-    return add_frequency_view(field, SubplotKind::Spectrum);
+    return add_frequency_view(field, SubplotKind::Spectrum, from, to);
 }
 
 bool Px4AppShell::add_spectrogram(const AutoPlotField& field)
@@ -2812,7 +2873,22 @@ const AutoPlotField* Px4AppShell::field_of_series(const spectra::Series* s) cons
 bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
 {
     const AutoPlotField* f = field_of_series(s);
-    return f && add_spectrum(AutoPlotField(*f));
+    if (!f)
+        return false;
+    // The part of the log its subplot shows (in log time).
+    double from = 0.0;
+    double to   = 0.0;
+    for (const auto& fp : plots_)
+        if (fp->figure)
+            for (const auto& axp : fp->figure->axes())
+                if (axp && axes_hold(*axp, s))
+                {
+                    const spectra::AxisLimits xl  = axp->x_limits();
+                    const double              off = offset_for_log(f->log_id);
+                    from                          = xl.min + off;
+                    to                            = xl.max + off;
+                }
+    return add_spectrum(AutoPlotField(*f), from, to);
 }
 
 bool Px4AppShell::show_spectrogram_for_series(const spectra::Series* s)
@@ -2838,6 +2914,14 @@ bool Px4AppShell::add_trajectory_xy()
     }
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
+    // One trajectory per figure: asking again does not add the same subplot (QA S7-20).
+    if (std::any_of(fp.groups.begin(),
+                    fp.groups.end(),
+                    [](const SubplotGroup& g) { return g.kind == SubplotKind::Trajectory; }))
+    {
+        toasts_->info("The trajectory is shown already");
+        return true;
+    }
     if (!fp.mgr.has_ulog_data())
         fp.mgr.load_ulog(reader_);
 
@@ -3151,6 +3235,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             ax.grid(true);
             ax.show_border(true);
             ax.show_colorbar(group.kind == SubplotKind::Spectrogram);
+            ax.set_colorbar_label(group.kind == SubplotKind::Spectrogram ? "PSD [dB]" : "");
             group.style_dirty = false;
             group.styled_axes = &ax;
         }

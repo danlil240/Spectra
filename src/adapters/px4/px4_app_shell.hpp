@@ -179,11 +179,15 @@ class Px4AppShell
     bool add_formula(const std::string& label, const std::string& expression, std::string& error);
 
     // Adds a Spectrum subplot (Welch PSD in dB against frequency) for the plotted field that
-    // `s` shows, titled "<label> spectrum".  False (with a toast) when `s` is not a plotted
-    // log field or has too few samples.  Live (MAVLink) fields are not supported.
+    // `s` shows, titled "<label> spectrum".  When its subplot is zoomed in on part of the log,
+    // the spectrum is of that part ("<label> spectrum (12.0-18.5 s)").  The field's spectrum
+    // subplot, when there is one, is updated instead of adding another.  False (with a toast)
+    // when `s` is not a plotted log field or has too few samples.  Live (MAVLink) fields are
+    // not supported.
     bool show_spectrum_for_series(const spectra::Series* s);
-    // Same, for a field with samples (as held by a group).
-    bool add_spectrum(const AutoPlotField& field);
+    // Same, for a field with samples (as held by a group), over log times [from, to] (the
+    // whole log when to <= from).
+    bool add_spectrum(const AutoPlotField& field, double from = 0.0, double to = 0.0);
     // The same for a Spectrogram subplot (PSD in dB over time and frequency).
     bool show_spectrogram_for_series(const spectra::Series* s);
     bool add_spectrogram(const AutoPlotField& field);
@@ -621,7 +625,10 @@ class Px4AppShell
     bool sync_derived_group(FigurePlots& fp, SubplotGroup& group, spectra::Axes& ax, bool rebuild);
     // Adds a subplot of `kind` made from one plotted log field; false (with a toast) when the
     // field cannot supply it.
-    bool add_frequency_view(const AutoPlotField& field, SubplotKind kind);
+    bool add_frequency_view(const AutoPlotField& field,
+                            SubplotKind          kind,
+                            double               from = 0.0,
+                            double               to   = 0.0);
     // The logged field that the plotted series `s` shows, or null.
     const AutoPlotField* field_of_series(const spectra::Series* s) const;
     // Re-evaluates the origin against the log that just loaded.

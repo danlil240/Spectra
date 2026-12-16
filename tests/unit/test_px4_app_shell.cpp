@@ -3206,3 +3206,100 @@ TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
     std::remove(b.c_str());
 }
 #endif
+
+namespace
+{
+
+// 4 s of a 10 Hz sine at 100 Hz in sensor_test.a, and a local position track.
+std::string write_spectrum_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("sensor_test:uint64_t timestamp;float a;float b");
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float x;float y");
+    builder.add_subscription(0, 1, "sensor_test");
+    builder.add_subscription(0, 2, "vehicle_local_position");
+    for (uint32_t i = 0; i < 400; ++i)
+    {
+        const uint64_t t      = 1000000u + static_cast<uint64_t>(i) * 10000u;
+        const float    ts     = static_cast<float>(i) * 0.01f;
+        const float    v[2]   = {std::sin(2.0f * 3.14159265f * 10.0f * ts), 0.0f};
+        const float    pos[2] = {ts, 2.0f * ts};
+        builder.add_data(1, t, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        builder.add_data(2, t, reinterpret_cast<const uint8_t*>(pos), sizeof(pos));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+size_t count_kind(const Px4AppShell& shell, SubplotKind kind)
+{
+    const auto groups = shell.capture_session().groups;
+    return static_cast<size_t>(std::count_if(groups.begin(),
+                                             groups.end(),
+                                             [&](const SubplotGroup& g)
+                                             { return g.kind == kind; }));
+}
+
+}   // namespace
+
+// QA S7-16 / S7-20: Show Spectrum, Show Spectrogram and Add Trajectory added the same
+// subplot again each time, the spectrum ignored the zoomed part of the log, and the
+// spectrogram's colour bar had no unit.
+TEST(Px4AppShellTest, FrequencyViewsAndTrajectoryAreNotAddedTwiceAndSpectrumUsesTheZoom)
+{
+    const std::string path = write_spectrum_ulog("spectrum_reuse");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 1200, .height = 900});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.close_all_plots();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    spectra::Axes*   time_ax = fig.axes()[0].get();
+    spectra::Series* s       = find_series(*time_ax, "sensor_test.a");
+    ASSERT_NE(s, nullptr);
+
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    const size_t axes_after_one = fig.axes().size();
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));   // the same again: nothing new
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    EXPECT_EQ(fig.axes().size(), axes_after_one);
+
+    // Zoomed in on one second: the spectrum subplot is updated to that part.
+    time_ax                      = fig.axes()[0].get();
+    const spectra::AxisLimits xl = time_ax->x_limits();
+    const double              lo = xl.min + (xl.max - xl.min) * 0.25;
+    time_ax->xlim(lo, lo + 1.0);
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    EXPECT_EQ(fig.axes().size(), axes_after_one);
+    const auto groups = shell.capture_session().groups;
+    const auto spec =
+        std::find_if(groups.begin(),
+                     groups.end(),
+                     [](const SubplotGroup& g) { return g.kind == SubplotKind::Spectrum; });
+    ASSERT_NE(spec, groups.end());
+    EXPECT_TRUE(spec->has_range());
+    EXPECT_NEAR(spec->range_to - spec->range_from, 1.0, 1e-9);
+    EXPECT_NE(spec->title.find(" s)"), std::string::npos) << spec->title;
+    EXPECT_NE(shell.capture_session().to_json_text().find("\"range_s\""), std::string::npos);
+
+    ASSERT_TRUE(shell.show_spectrogram_for_series(s));
+    ASSERT_TRUE(shell.show_spectrogram_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrogram), 1u);
+    bool labelled = false;
+    for (const auto& ax : fig.axes())
+        labelled = labelled || (ax->colorbar_visible() && ax->colorbar_label() == "PSD [dB]");
+    EXPECT_TRUE(labelled);
+
+    ASSERT_TRUE(shell.add_trajectory_xy());
+    ASSERT_TRUE(shell.add_trajectory_xy());
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Trajectory), 1u);
+    std::remove(path.c_str());
+}

@@ -58,6 +58,10 @@ const AxesView* find_axes3d_view(const ViewState& state, const Axes3D* ax);
 // Set (or add) @p ax's limits in @p state.
 void set_axes_view(ViewState& state, Axes* ax, AxisLimits x, AxisLimits y);
 
+// True when @p ax is one of @p fig's 2D axes or the twinx() twin (right Y
+// axis) of one.  Compares addresses only.
+bool figure_has_2d_axes(const Figure& fig, const Axes* ax);
+
 // True when both states hold the same axes with identical limits.
 bool same_view(const ViewState& a, const ViewState& b);
 

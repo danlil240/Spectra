@@ -1310,8 +1310,22 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
 {
     ViewState state;
     for (const auto& ax : fig.axes())
-        if (ax)
-            state.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
+    {
+        if (!ax)
+            continue;
+        state.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
+        if (const Axes* tw = ax->twin())   // the right Y axis (twinx)
+            state.push_back({ax->twin(), tw->x_limits(), tw->y_limits()});
+    }
+    return state;
+}
+
+ViewState InputHandler::capture_view_with_twin(Axes* ax) const
+{
+    Axes*     host  = ax && ax->is_twin() ? ax->twin_host() : ax;
+    ViewState state = capture_view(host);
+    if (host && host->twin() && !find_axes_view(state, host->twin()))
+        state.push_back({host->twin(), host->twin()->x_limits(), host->twin()->y_limits()});
     return state;
 }
 
@@ -1380,8 +1394,7 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
             set_axes3d_auto_ortho(v.axes3d, v.auto_ortho);
             continue;
         }
-        const auto& all = fig->axes();
-        if (std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; }))
+        if (figure_has_2d_axes(*fig, v.axes))
             cancel_view_animations(v.axes);
     }
     apply_view_state(*fig, state);
@@ -1389,11 +1402,9 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
     // take the restored range too, so linked axes stay in step.
     if (!axis_link_mgr_)
         return;
-    const auto& all = fig->axes();
     for (const auto& v : state)
     {
-        const bool live =
-            std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; });
+        const bool live = figure_has_2d_axes(*fig, v.axes);
         if (live && axis_link_mgr_->is_linked(v.axes))
             axis_link_mgr_->propagate_limits(v.axes, v.axes->x_limits(), v.axes->y_limits());
     }
@@ -1520,12 +1531,8 @@ void InputHandler::commit_axes_limits_edit(Figure*     fig,
     // The axes must belong to the figure whose history records it.
     if (!fig)
         fig = figure_;
-    if (fig)
-    {
-        const auto& all = fig->axes();
-        if (std::none_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == ax; }))
-            fig = nullptr;
-    }
+    if (fig && !figure_has_2d_axes(*fig, ax))
+        fig = nullptr;
     if (!fig)
         return;
     record_view_change(fig, "Edit axis limits", std::move(before), std::move(after), coalesce_key);
@@ -1541,7 +1548,6 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
     pending_view_figure_ = nullptr;
     if (!fig || !view_history_.find(fig))
         return;
-    const auto& all = fig->axes();
     for (auto& v : entry->after)
     {
         if (const AxesView* known = end_state ? find_axes_view(*end_state, v.axes) : nullptr)
@@ -1549,9 +1555,7 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
             v.x = known->x;
             v.y = known->y;
         }
-        else if (std::any_of(all.begin(),
-                             all.end(),
-                             [&](const auto& p) { return p.get() == v.axes; }))
+        else if (figure_has_2d_axes(*fig, v.axes))
         {
             v.x = v.axes->x_limits();
             v.y = v.axes->y_limits();
@@ -1656,6 +1660,13 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
             if (out_axes)
                 *out_axes = ax.get();
             return g;
+        }
+        // Right of the plot: the right Y axis' (twinx) tick labels.
+        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y))
+        {
+            if (out_axes)
+                *out_axes = ax->twin();
+            return AxisGutter::Y;
         }
     }
     return AxisGutter::None;

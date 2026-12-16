@@ -78,6 +78,19 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             if (!ax)
                                 continue;
+                            if (ax->twin())
+                            {
+                                // Both y axes fit at once, without the
+                                // animation (it would drag the right one
+                                // along, Axes::sync_twin_y).
+                                ax->auto_fit();
+                                set_axes_view(after2d, ax.get(), ax->x_limits(), ax->y_limits());
+                                set_axes_view(after2d,
+                                              ax->twin(),
+                                              ax->twin()->x_limits(),
+                                              ax->twin()->y_limits());
+                                continue;
+                            }
                             auto old_xlim = ax->x_limits();
                             auto old_ylim = ax->y_limits();
                             ax->auto_fit();
@@ -131,13 +144,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 auto before = input_handler.capture_view(ax);
+                 // The subplot, with its right Y axis (twinx) when it has one.
+                 if (ax->is_twin())
+                     ax = ax->twin_host();
+                 auto before = input_handler.capture_view_with_twin(ax);
                  ax->auto_fit();
                  axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
                  input_handler.record_view_change(nullptr,
                                                   "Auto-fit axes",
                                                   std::move(before),
-                                                  input_handler.capture_view(ax));
+                                                  input_handler.capture_view_with_twin(ax));
              }
          }});
 
@@ -555,6 +571,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                  {
                      ax->xlim(it->second.x.min, it->second.x.max);
                      ax->ylim(it->second.y.min, it->second.y.max);
+                     // The right Y axis (twinx) fits its data.
+                     if (ax->twin())
+                     {
+                         ax->twin()->clear_ylim();
+                         ax->mark_twin_y_synced();
+                     }
                  }
                  else
                  {

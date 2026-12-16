@@ -263,6 +263,47 @@ void Inspector::draw_series_y_axis_field(Series& s)
         on_series_y_axis_(owner, s, side == 1);
 }
 
+void Inspector::draw_right_y_axis_section(Axes& host)
+{
+    Axes& tw = *host.twin();
+    if (!widgets::section_header("RIGHT Y AXIS", &sec_axis_y2_, font_heading_))
+        return;
+    if (!widgets::begin_animated_section("RIGHT Y AXIS"))
+        return;
+    const AxesPropsState before = capture_axes_props(tw);
+    widgets::begin_group("yaxis2");
+    ImGui::PushID("y2");
+    const AxisLimits ylim          = tw.y_limits();
+    double           ymin_d        = ylim.min;
+    double           ymax_d        = ylim.max;
+    bool             yrange_active = false;
+    if (widgets::range_field("Range", ymin_d, ymax_d, &yrange_active))
+    {
+        const AxisLimits old_x = tw.x_limits();
+        const AxisLimits old_y = tw.y_limits();
+        tw.ylim(ymin_d, ymax_d);
+        if (!y2lim_edit_active_)
+            ++limits_edit_serial_;
+        y2lim_edit_active_ = true;
+        if (on_limits_edited_)
+            on_limits_edited_(tw,
+                              old_x,
+                              old_y,
+                              "inspector-y2lim:" + std::to_string(limits_edit_serial_));
+    }
+    if (!yrange_active)
+        y2lim_edit_active_ = false;
+    draw_scale_field(tw, false);
+    std::string ylabel = tw.get_ylabel();
+    if (widgets::text_field("Label", ylabel))
+        tw.ylabel(ylabel);
+    ImGui::PopID();
+    widgets::end_group();
+    widgets::small_spacing();
+    widgets::end_animated_section();
+    track_axes_edit(tw, before);
+}
+
 // ─── Figure Properties ──────────────────────────────────────────────────────
 
 void Inspector::draw_figure_properties(Figure& fig)
@@ -1413,6 +1454,9 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             widgets::end_animated_section();
         }
     }
+
+    if (ax.twin())
+        draw_right_y_axis_section(ax);
 
     // ── Grid & Border
     if (widgets::section_header("GRID & BORDER", &sec_grid_, font_heading_))

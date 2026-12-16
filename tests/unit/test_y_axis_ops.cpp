@@ -14,6 +14,8 @@
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/y_axis_ops.hpp"
+#include "ui/input/view_history.hpp"
+#include "ui/input/view_nav.hpp"
 #include "ui/overlay/legend_layout.hpp"
 #include "ui/overlay/series_probe.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -305,4 +307,42 @@ TEST(YAxisOps, CompareAtXReadsRightAxisSeriesInTheirOwnUnits)
     EXPECT_EQ(rows[1].series, &temp);
     EXPECT_TRUE(rows[1].right_axis);
     EXPECT_DOUBLE_EQ(rows[1].sample.y, 26.0);
+}
+
+// ─── Zoom, pan and view history ────────────────────────────────────────────
+
+TEST(YAxisOps, RightGutterIsTheBandRightOfThePlot)
+{
+    const Rect vp{100.0f, 50.0f, 800.0f, 400.0f};
+    EXPECT_TRUE(hit_test_right_y_gutter(vp, 920.0, 200.0));
+    EXPECT_FALSE(hit_test_right_y_gutter(vp, 880.0, 200.0));   // inside the plot
+    EXPECT_FALSE(hit_test_right_y_gutter(vp, 920.0, 20.0));    // above it
+    EXPECT_FALSE(hit_test_right_y_gutter(vp, 900.0 + AXIS_GUTTER_Y_BAND + 5.0, 200.0));
+}
+
+TEST(YAxisOps, ViewStatesRestoreBothYRanges)
+{
+    Fixture f;
+    f.add(0.0f, 3500.0f, "motor_rpm");
+    auto& temp = f.add(14.0f, 26.0f, "temp_c");
+    y_axis_ops::move_to_side(f.host, {f.ref(temp, &f.ax())}, Side::Right, "Right");
+    Axes& host = f.ax();
+    Axes* tw   = host.twin();
+    ASSERT_NE(tw, nullptr);
+    EXPECT_TRUE(figure_has_2d_axes(*f.figures[1], tw));
+
+    host.xlim(0.0, 3.0);
+    host.ylim(0.0, 4000.0);
+    tw->ylim(10.0, 30.0);
+    host.sync_twin_y();
+
+    ViewState state;
+    set_axes_view(state, &host, {0.0, 3.0}, {1000.0, 2000.0});
+    set_axes_view(state, tw, {0.0, 3.0}, {20.0, 25.0});
+    EXPECT_EQ(apply_view_state(*f.figures[1], state), 2u);
+    // Next frame: the left axis change must not move the right axis again.
+    host.sync_twin_y();
+    EXPECT_DOUBLE_EQ(tw->y_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(tw->y_limits().max, 25.0);
+    EXPECT_DOUBLE_EQ(host.y_limits().min, 1000.0);
 }

@@ -8,6 +8,16 @@
 namespace spectra
 {
 
+bool figure_has_2d_axes(const Figure& fig, const Axes* ax)
+{
+    if (!ax)
+        return false;
+    for (const auto& p : fig.axes())
+        if (p && (p.get() == ax || p->twin() == ax))
+            return true;
+    return false;
+}
+
 const AxesView* find_axes_view(const ViewState& state, const Axes* ax)
 {
     if (!ax)
@@ -104,17 +114,19 @@ size_t apply_view_state(Figure& fig, const ViewState& state)
             ++applied;
             continue;
         }
-        if (!v.axes)
-            continue;
-        const auto& all = fig.axes();
-        const bool  live =
-            std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; });
-        if (!live)
+        if (!v.axes || !figure_has_2d_axes(fig, v.axes))
             continue;
         v.axes->xlim(v.x.min, v.x.max);
         v.axes->ylim(v.y.min, v.y.max);
         ++applied;
     }
+    // A state holding both y ranges of an axes with a right Y axis (twinx)
+    // set them both: the left one's change must not move the right one again
+    // (Axes::sync_twin_y).
+    for (const auto& v : state)
+        if (v.axes && figure_has_2d_axes(fig, v.axes) && v.axes->twin()
+            && find_axes_view(state, v.axes->twin()))
+            v.axes->mark_twin_y_synced();
     return applied;
 }
 

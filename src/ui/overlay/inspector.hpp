@@ -180,10 +180,13 @@ class Inspector
     SeriesYAxisFn    on_series_y_axis_;
     Figure*          drawn_figure_ = nullptr;   // the figure draw() is drawing
     void             draw_series_y_axis_field(Series& s);
+    // RIGHT Y AXIS section of a 2D axes with a twinx() twin.
+    void draw_right_y_axis_section(Axes& host);
 
     // Axis range edit in progress (one key per drag / typed edit).
     bool     xlim_edit_active_   = false;
     bool     ylim_edit_active_   = false;
+    bool     y2lim_edit_active_  = false;
     uint64_t limits_edit_serial_ = 0;
 
     // Collapsible section states
@@ -193,6 +196,7 @@ class Inspector
     bool sec_legend_     = true;
     bool sec_axis_x_     = true;
     bool sec_axis_y_     = true;
+    bool sec_axis_y2_    = true;
     bool sec_axis_z_     = true;
     bool sec_lighting_   = true;
     bool sec_camera_     = true;

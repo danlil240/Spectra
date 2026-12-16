@@ -84,6 +84,20 @@ inline AxisGutter hit_test_axis_gutter(const Rect& vp,
     return AxisGutter::None;
 }
 
+// True when (x, y) is in the band right of the data area @p vp, where a
+// right Y axis (twinx) draws its tick labels.
+inline bool hit_test_right_y_gutter(const Rect& vp,
+                                    double      x,
+                                    double      y,
+                                    float       y_band = AXIS_GUTTER_Y_BAND)
+{
+    if (vp.w <= 0.0f || vp.h <= 0.0f)
+        return false;
+    const double right  = static_cast<double>(vp.x) + vp.w;
+    const double bottom = static_cast<double>(vp.y) + vp.h;
+    return y >= vp.y && y <= bottom && x > right && x <= right + y_band;
+}
+
 // What a released box-zoom drag of @p dx × @p dy screen pixels does.
 enum class BoxZoomKind : uint8_t
 {

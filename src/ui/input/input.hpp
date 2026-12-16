@@ -285,7 +285,10 @@ class InputHandler
 
     // Limits of @p ax and every axes linked to it.
     ViewState capture_view(Axes* ax) const;
-    // Limits of every 2D axes of @p fig.
+    // capture_view() of the 2D axes @p ax belongs to, plus its right Y axis
+    // (twinx) when it has one: for changes that set both y ranges at once.
+    ViewState capture_view_with_twin(Axes* ax) const;
+    // Limits of every 2D axes of @p fig (right Y axes included).
     static ViewState capture_figure_view(const Figure& fig);
     // Camera, ranges and automatic-orthographic mark of a 3D axes.
     ViewState capture_view_3d(Axes3D* ax) const;

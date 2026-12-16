@@ -35,6 +35,7 @@
     #include "spectra_icon_embedded.hpp"
 
     #include "ui/overlay/measure_math.hpp"
+    #include "ui/overlay/submenu_placement.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -2659,6 +2660,7 @@ void ImGuiIntegration::render(VulkanBackend& backend) const
 {
     if (!initialized_)
         return;
+    ui::keep_submenus_above_parents();
     ImGui::Render();
     auto* dd = ImGui::GetDrawData();
     if (!dd)

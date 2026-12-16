@@ -17,6 +17,7 @@
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
+    #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/docking/split_view.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -1296,7 +1297,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
     if (ImGui::BeginPopup("##axes_context_menu"))
     {
-        AxesBase* ax_base = context_menu_axes_;
+        // Taller than the window, the menu scrolls: its submenus open beside the scrollbar.
+        const ui::SubmenusBesideScrollbar submenus_beside_scrollbar;
+        AxesBase*                         ax_base = context_menu_axes_;
         if (!ax_base)
         {
             ImGui::EndPopup();

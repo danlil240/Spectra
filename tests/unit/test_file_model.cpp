@@ -200,6 +200,44 @@ TEST(DocumentTracker, DetectFlagsUserChangesAbsorbKeepsProgramChanges)
     EXPECT_FALSE(t.is_figure_modified(99));
 }
 
+// QA S2-32: Ctrl+V into a new figure, then Ctrl+Z back to the empty figure,
+// left the tab's modified dot on.  A figure that is back in its saved state
+// is not modified.
+TEST(DocumentTracker, UndoingBackToTheSavedStateClearsModified)
+{
+    auto            fig = figure_with_line();
+    DocumentTracker t;
+    t.detect(snapshot_of({{1, fig.get()}}));
+    auto& ax = *fig->axes()[0];
+
+    // Paste a series: modified.
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 2.0f}).label("pasted");
+    EXPECT_TRUE(t.detect(snapshot_of({{1, fig.get()}})));
+    EXPECT_TRUE(t.is_figure_modified(1));
+
+    // Undo removes it again: back to the saved state.
+    ax.remove_series(ax.series().size() - 1);
+    EXPECT_TRUE(t.detect(snapshot_of({{1, fig.get()}})));
+    EXPECT_FALSE(t.is_figure_modified(1));
+    EXPECT_FALSE(t.is_modified());
+
+    // Same for an edit that is typed back.
+    const std::string title = ax.get_title();
+    ax.title("edited");
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_TRUE(t.is_modified());
+    ax.title(title);
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_FALSE(t.is_modified());
+
+    // A new tab closed again: the tab set is as saved.
+    auto fig2 = figure_with_line();
+    t.detect(snapshot_of({{1, fig.get()}, {2, fig2.get()}}));
+    EXPECT_TRUE(t.is_modified());
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_FALSE(t.is_modified());
+}
+
 // ─── Quit / close prompt state machine ───────────────────────────────────────
 
 TEST(UnsavedChangesPrompt, UnmodifiedProceedsImmediately)

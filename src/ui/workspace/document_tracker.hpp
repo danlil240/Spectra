@@ -34,8 +34,9 @@ class DocumentTracker
         uint64_t                                   structure = 0;   // tab set, order, titles
     };
 
-    // Compares @p now with the baseline; parts that differ become modified
-    // (sticky until mark_saved()).  Returns true if anything newly changed.
+    // Compares @p now with the baseline; parts that differ from their saved
+    // state are modified (until mark_saved(), or until they match the saved
+    // state again, e.g. after undo).  Returns true if anything changed.
     bool detect(const Snapshot& now);
     // Moves the baseline of every part that is not modified to @p now.
     void absorb(const Snapshot& now);
@@ -53,7 +54,8 @@ class DocumentTracker
    private:
     struct Entry
     {
-        uint64_t baseline = 0;
+        uint64_t saved    = 0;   // as last saved (program changes absorbed)
+        uint64_t baseline = 0;   // as last seen
         bool     modified = false;
     };
     std::unordered_map<FigureId, Entry> figures_;

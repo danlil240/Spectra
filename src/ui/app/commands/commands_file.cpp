@@ -35,7 +35,9 @@
 
     #include <algorithm>
     #include <cctype>
+    #include <chrono>
     #include <cstdlib>
+    #include <ctime>
     #include <filesystem>
     #include <fstream>
     #include <iterator>
@@ -46,6 +48,32 @@
 
 namespace spectra
 {
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+// "2026-12-16 14:03" (local time) of @p path's last write, "" if unknown.
+std::string file_written_at(const std::string& path)
+{
+    std::error_code ec;
+    const auto      mtime = std::filesystem::last_write_time(path, ec);
+    if (ec)
+        return {};
+    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        mtime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+    const std::time_t t = std::chrono::system_clock::to_time_t(sys);
+    std::tm           tm{};
+    #ifdef _WIN32
+    localtime_s(&tm, &t);
+    #else
+    localtime_r(&t, &tm);
+    #endif
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm);
+    return buf;
+}
+}   // namespace
+#endif
 
 std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
 {
@@ -513,7 +541,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                                                        return std::nullopt;
                                                    return static_cast<FigureId>(it - ids.begin());
                                                });
-                        Workspace::save(Workspace::default_path(), data);
+                        // Says where it went: nothing else shows this save.
+                        const std::string path = Workspace::default_path();
+                        if (Workspace::save(path, data))
+                            toasts.success("Saved session state",
+                                           "Window layout, no data: " + path);
+                        else
+                            toasts.error("Could not save session state", "Cannot write " + path);
                     }});
 
     // ─── File > Save / Save As: the whole window, data included ──────────
@@ -1023,8 +1057,15 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
          static_cast<uint16_t>(ui::Icon::FolderOpen),
          [&]()
          {
-             WorkspaceData data;
-             if (Workspace::load(Workspace::default_path(), data))
+             WorkspaceData     data;
+             const std::string state_path = Workspace::default_path();
+             if (!Workspace::load(state_path, data))
+             {
+                 toasts.info("No saved session state",
+                             "Legacy: Save Session State writes one; File > Save keeps the "
+                             "data too");
+                 return;
+             }
              {
                  // With no figure open (welcome screen) the workspace brings its
                  // figures back: same size and subplot layout, empty axes (series
@@ -1164,6 +1205,13 @@ std::vector<CommandDescriptor> make_file_commands(CommandContext& ctx)
                      ui_ctx.plugin_manager->deserialize_state(data.plugin_state);
                  if (!data.last_export_dir.empty())
                      ui_ctx.last_export_dir = data.last_export_dir;
+                 // Session state has no data: say what came back, and from when.
+                 const std::string when = file_written_at(state_path);
+                 const size_t      n    = data.figures.size();
+                 toasts.success("Restored session state",
+                                std::to_string(n) + (n == 1 ? " figure" : " figures")
+                                    + " (layout only, no data)"
+                                    + (when.empty() ? std::string() : ", saved " + when));
              }
          }});
 

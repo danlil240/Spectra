@@ -1440,6 +1440,31 @@ TEST_F(FileModelFixture, CommandsThatCannotRunSayWhy)
     EXPECT_EQ(last_title(), "No spectrum");
 }
 
+// Legacy: Save / Restore Session State were silent, and Restore on the start
+// page swapped in an empty figure without a word (QA S6-30).
+TEST_F(FileModelFixture, SessionStateSaveAndRestoreSayWhatHappened)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    active_figure_    = registry_.get(id);
+    auto last_title   = [&ui]() -> std::string
+    { return ui.toasts.empty() ? std::string() : ui.toasts.toasts().back().title; };
+
+    // Nothing saved yet, then saved (with its path), then restored.
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.load_workspace"));
+    EXPECT_EQ(last_title(), "No saved session state");
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save_workspace"));
+    EXPECT_EQ(last_title(), "Saved session state");
+    EXPECT_NE(ui.toasts.toasts().back().detail.find("workspace.spectra"), std::string::npos);
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.load_workspace"));
+    EXPECT_EQ(last_title(), "Restored session state");
+    EXPECT_EQ(ui.toasts.toasts().back().detail.rfind("1 figure (layout only, no data)", 0), 0u)
+        << ui.toasts.toasts().back().detail;
+}
+
 // ─── Review fixes: idle autosave, tab close, overlays ────────────────────────
 
 TEST_F(FileModelFixture, AutosaveRunsWhileTheWindowIsIdle)

@@ -345,6 +345,13 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
 
     // Anchor popup at button's bottom-left corner (not at mouse position)
     ImGui::SetNextWindowPos(ImVec2(btn_pos.x, btn_max.y + 2.0f));
+    // A menu taller than the room below the button scrolls inside the window
+    // instead of running off its bottom edge (QA S3-33).
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(0.0f, 0.0f),
+        ImVec2(FLT_MAX,
+               std::max(ImGui::GetIO().DisplaySize.y - (btn_max.y + 2.0f) - ui::tokens::SPACE_2,
+                        4.0f * ImGui::GetFrameHeight())));
 
     // Modern popup styling
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,

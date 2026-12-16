@@ -23,6 +23,7 @@
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
     #endif
@@ -599,6 +600,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->shortcut_mgr.set_command_registry(&ui->cmd_registry);
     ui->cmd_palette.set_command_registry(&ui->cmd_registry);
     ui->cmd_palette.set_shortcut_manager(&ui->shortcut_mgr);
+    // The start page suggests ways to get data in; recent files are palette
+    // items (QA S1-32, S1-33).
+    ui->cmd_palette.set_has_figure_fn([fm = ui->fig_mgr]()
+                                      { return fm && !fm->figure_ids().empty(); });
+    ui->cmd_palette.set_before_open(
+        [ui_raw]()
+        {
+            ui::shell::SpectraAppShell::sync_recent_file_commands(ui_raw->cmd_registry,
+                                                                  ui_raw->imgui_ui.get());
+        });
 
     Figure* initial_figure          = options.registry->get(options.initial_figure_id);
     ui->per_window_active_figure    = initial_figure;

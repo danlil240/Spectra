@@ -14,6 +14,7 @@
 
 namespace spectra
 {
+class CommandRegistry;
 class Figure;
 class ImGuiIntegration;
 }   // namespace spectra
@@ -104,6 +105,12 @@ class SpectraAppShell : public AppShell
     // File > Export submenu (PNG, SVG, PDF, CSV, layout, plugin formats).
     static constexpr const char* EXPORT_MENU = "Export";
     static void sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui);
+    // The same recent files as commands for the command palette (QA S1-32):
+    // "file.recent.0".. labelled "Open Recent: <name>", replacing the ones
+    // registered before.
+    static constexpr const char* RECENT_FILE_COMMAND_PREFIX = "file.recent.";
+    static void                  sync_recent_file_commands(spectra::CommandRegistry&  registry,
+                                                           spectra::ImGuiIntegration* imgui);
 
    protected:
     void                        on_register_panels() override;

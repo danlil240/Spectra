@@ -33,6 +33,7 @@
     #include "ui/imgui/nav_request.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/tooltip.hpp"
+    #include "ui/settings/settings_store.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -312,6 +313,42 @@ TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
     ASSERT_TRUE(ui.app_shell->toggle_panel("core.data"));
     EXPECT_FALSE(lm.is_left_panel_visible());
     EXPECT_FALSE(lm.is_inspector_visible());
+}
+
+// QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,
+// Toggle Grid and the like, which do nothing there, and recent files could
+// not be reached from the palette.
+TEST_F(UiShellFixture, StartPagePaletteSuggestsOpeningDataAndRecentFiles)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ASSERT_TRUE(ui.fig_mgr->figure_ids().empty());
+    ui::settings::SettingsStore store;
+    ui.imgui_ui->set_settings_store(&store);
+    const std::string recent =
+        (std::filesystem::temp_directory_path() / "spectra_palette_recent.csv").string();
+    store.add_recent_file(recent);
+
+    ui.cmd_palette.open();
+    ASSERT_GE(ui.cmd_palette.result_count(), 3u);
+    EXPECT_EQ(ui.cmd_palette.result_id(0), "file.open");
+    EXPECT_EQ(ui.cmd_palette.result_id(1), "file.recent.0");
+    for (size_t i = 0; i < 6; ++i)
+    {
+        EXPECT_NE(ui.cmd_palette.result_id(i), "view.autofit");
+        EXPECT_NE(ui.cmd_palette.result_id(i), "view.toggle_grid");
+    }
+    const Command* item = ui.cmd_registry.find("file.recent.0");
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->label, "Open Recent: spectra_palette_recent.csv");
+    ui.cmd_palette.close();
+
+    // A shorter list next time drops the stale item.
+    store.clear_recent_files();
+    ui.cmd_palette.open();
+    EXPECT_EQ(ui.cmd_registry.find("file.recent.0"), nullptr);
+    ui.cmd_palette.close();
+    ui.imgui_ui->set_settings_store(nullptr);
 }
 
 TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)

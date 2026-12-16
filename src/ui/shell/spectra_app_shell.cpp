@@ -1641,6 +1641,45 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
     }
 }
 
+void SpectraAppShell::sync_recent_file_commands(spectra::CommandRegistry&  registry,
+                                                spectra::ImGuiIntegration* imgui)
+{
+    spectra::LayoutSession*               session = imgui ? imgui->layout_session() : nullptr;
+    spectra::ui::settings::SettingsStore* store   = imgui ? imgui->settings_store() : nullptr;
+    static const std::vector<std::string> none;
+    const std::vector<spectra::WelcomeRecentItem> recent =
+        imgui ? spectra::build_welcome_recent(store ? store->data().recent_files : none,
+                                              session ? session->recent().entries() : none)
+              : std::vector<spectra::WelcomeRecentItem>{};
+
+    size_t i = 0;
+    for (; i < recent.size(); ++i)
+    {
+        const auto&       item = recent[i];
+        const std::string path = item.path;
+        // Deferred, as in the menu: opening edits the recent lists.
+        std::function<void()> open =
+            item.layout && session
+                ? std::function<void()>([session, path]() { session->request_open(path); })
+                : std::function<void()>([imgui, path]() { imgui->request_open_path(path); });
+        registry.register_command(
+            RECENT_FILE_COMMAND_PREFIX + std::to_string(i),
+            "Open Recent: " + item.name,
+            std::move(open),
+            "",
+            "File",
+            static_cast<uint16_t>(item.layout ? Icon::Layout : Icon::FileText));
+    }
+    // Drop the ones past the end of a shorter list.
+    for (;; ++i)
+    {
+        const std::string id = RECENT_FILE_COMMAND_PREFIX + std::to_string(i);
+        if (!registry.find(id))
+            break;
+        registry.unregister_command(id);
+    }
+}
+
 void SpectraAppShell::sync_plugin_export_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui)
 {
     if (!imgui)

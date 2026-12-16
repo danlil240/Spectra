@@ -32,6 +32,8 @@ void CommandPalette::open()
     scroll_target_   = 0.0f;
     scroll_velocity_ = 0.0f;
     content_height_  = 0.0f;
+    if (before_open_)
+        before_open_();
     update_search();
 }
 
@@ -50,6 +52,11 @@ void CommandPalette::close()
 size_t CommandPalette::result_count() const
 {
     return results_.size();
+}
+
+std::string CommandPalette::result_id(size_t i) const
+{
+    return i < results_.size() && results_[i].command ? results_[i].command->id : std::string();
 }
 
 void CommandPalette::toggle()
@@ -74,17 +81,31 @@ std::string_view group_label(const CommandSearchResult& result)
 
 }   // namespace
 
-CommandListingOptions CommandPalette::default_listing_options()
+CommandListingOptions CommandPalette::default_listing_options(bool has_figure)
 {
     CommandListingOptions options;
-    options.featured_ids       = {"view.autofit",
-                                  "view.reset",
-                                  "view.toggle_grid",
-                                  "view.toggle_legend",
-                                  "file.export_png",
-                                  "panel.open_settings"};
+    if (has_figure)
+        options.featured_ids = {"view.autofit",
+                                "view.reset",
+                                "view.toggle_grid",
+                                "view.toggle_legend",
+                                "file.export_png",
+                                "panel.open_settings"};
+    else
+        // The start page (QA S1-33): view commands would do nothing.
+        options.featured_ids = {"file.open",
+                                "file.recent.0",
+                                "file.recent.1",
+                                "file.recent.2",
+                                "file.open_log",
+                                "figure.new",
+                                "file.open_layout",
+                                "panel.open_settings"};
     options.recent_exclude_ids = {"app.command_palette", "app.cancel"};
-    options.max_recent         = 5;
+    // A recent-file item names another file once the list changes.
+    for (int i = 0; i < 16; ++i)
+        options.recent_exclude_ids.push_back("file.recent." + std::to_string(i));
+    options.max_recent = 5;
     return options;
 }
 
@@ -100,7 +121,8 @@ void CommandPalette::update_search()
 
     if (query.empty())
     {
-        results_ = registry_->default_listing(default_listing_options());
+        results_ = registry_->default_listing(
+            default_listing_options(has_figure_fn_ ? has_figure_fn_() : true));
     }
     else
     {

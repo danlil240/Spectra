@@ -1180,8 +1180,13 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
 // True when a Best legend of @p axes in layout cell @p cell should be placed
 // outside (see AUTO_OUTSIDE_COVERAGE).  Pure function of the cell, the
 // entries and the config (plus, for the data test, the previous layout), so
-// it does not oscillate between frames.
-inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Rect& cell)
+// it does not oscillate between frames.  @p column_strip: width another
+// subplot's strip already takes from this cell (stacked plots line up), so
+// the data test scores the plot as it will be drawn.
+inline bool auto_outside(const AxesBase&     axes,
+                         const LegendConfig& cfg,
+                         const Rect&         cell,
+                         float               column_strip = 0.0f)
 {
     if (!cfg.visible || cfg.position != LegendPosition::Best || !(cell.w > 0.0f)
         || !(cell.h > 0.0f))
@@ -1192,10 +1197,12 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
     // Outside when the legend is large, or when every inside corner would
     // cover data.  The data test is sticky (an axes already given an outside
     // strip keeps it) so panning and zooming do not make the plot jump.
+    Rect plot = cell;
+    plot.w -= std::min(std::max(0.0f, column_strip), 0.5f * cell.w);
     const bool large   = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
     const bool crowded = !large
                          && (axes.outside_legend_area().w > 0.0f
-                             || best_inside_overlap(axes, cfg, cell) >= AUTO_OUTSIDE_CROWDED);
+                             || best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED);
     if (!large && !crowded)
         return false;
     const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
@@ -1208,11 +1215,15 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
 // Width the figure layout reserves right of layout cell @p cell for the
 // legend of @p axes: outside_reserved_width() for OutsideRight, the same
 // strip for a Best legend that auto_outside() moves out, else 0.
-inline float reserved_width(const AxesBase& axes, const LegendConfig& cfg, const Rect& cell)
+// @p column_strip: see auto_outside().
+inline float reserved_width(const AxesBase&     axes,
+                            const LegendConfig& cfg,
+                            const Rect&         cell,
+                            float               column_strip = 0.0f)
 {
     if (cfg.position == LegendPosition::OutsideRight)
         return outside_reserved_width(axes, cfg, cell.w);
-    if (!auto_outside(axes, cfg, cell))
+    if (!auto_outside(axes, cfg, cell, column_strip))
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;

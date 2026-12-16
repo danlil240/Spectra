@@ -493,6 +493,32 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
         if (fig.axes()[i])
             col_strip[i % static_cast<size_t>(cols)] =
                 std::max(col_strip[i % static_cast<size_t>(cols)], legend_w[i]);
+    // A Best legend left inside is checked again in the narrower plot the
+    // column's strip leaves it: when its data now runs under every corner
+    // it moves out to the strip too (QA: a split pane put humidity_pct's
+    // legend on its line).  A wider strip narrows the others: check again.
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        bool changed = false;
+        for (size_t i = 0; i < slots && i < fig.axes().size(); ++i)
+        {
+            const size_t col = i % static_cast<size_t>(cols);
+            if (!fig.axes()[i] || legend_w[i] > 0.0f || !(col_strip[col] > 0.0f))
+                continue;
+            const float w = legend_layout::reserved_width(*fig.axes()[i],
+                                                          fig.legend(),
+                                                          rects[i],
+                                                          col_strip[col]);
+            if (w > 0.0f)
+            {
+                legend_w[i]    = w;
+                col_strip[col] = std::max(col_strip[col], w);
+                changed        = true;
+            }
+        }
+        if (!changed)
+            break;
+    }
 
     // Pass 2: final viewports (3D axes keep the plain cell).
     for (size_t i = 0; i < slots; ++i)

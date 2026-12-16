@@ -1007,6 +1007,51 @@ TEST(LegendAutoOutside, StripOfOneLongLabelIsCapped)
               legend_layout::detail::outside_strip_width(small.legend(), label_w) - 0.5f);
 }
 
+// Stacked subplots line up, so a strip one subplot reserves narrows the plot
+// of the others in its column.  A Best legend left inside is judged in that
+// narrower plot: a curve that clears the bottom-left corner of the full cell
+// runs under every corner once narrowed, and the legend moves out too (QA: in
+// a split pane humidity_pct's legend sat on its line).
+TEST(LegendAutoOutside, NarrowedByTheColumnStripIsCheckedAgain)
+{
+    Figure             fig({.width = 635, .height = 650});
+    constexpr size_t   N = 5000;
+    std::vector<float> t(N), dense(N), step(N), ramp(N);
+    for (size_t i = 0; i < N; ++i)
+    {
+        t[i]     = static_cast<float>(i) * 0.1f;
+        dense[i] = std::sin(static_cast<float>(i) * 0.37f);
+        // High and flat for the first third, then swinging over the full range.
+        step[i] = t[i] < 170.0f ? 48.5f : 45.0f + 5.0f * std::sin(t[i] * 3.0f);
+        // Drops early, then flat along the bottom: the top-right stays clear.
+        ramp[i] = t[i] < 100.0f ? 12.6f - t[i] * 0.01f : 11.6f;
+    }
+    fig.subplot(5, 1, 1).line(t, dense).label("temp_c");
+    auto& humidity = fig.subplot(5, 1, 2);
+    humidity.line(t, step).label("humidity_pct");
+    fig.subplot(5, 1, 3).line(t, dense).label("pressure_kpa");
+    fig.subplot(5, 1, 4).line(t, dense).label("accel_x");
+    fig.subplot(5, 1, 5).line(t, ramp).label("battery_v");
+    for (auto& ax : fig.axes())
+        ax->auto_fit();
+    fig.compute_layout();
+    const float strip = fig.axes()[0]->outside_legend_area().w;
+    ASSERT_GT(strip, 0.0f);   // the dense ones moved out
+    // The full cell has a clear corner, the plot as drawn has none...
+    Rect cell = humidity.viewport();
+    cell.w += strip;
+    const LegendConfig& cfg = fig.legend();
+    const auto          ov = legend_layout::best_inside_overlap(humidity, cfg, humidity.viewport());
+    ASSERT_LT(legend_layout::best_inside_overlap(humidity, cfg, cell),
+              legend_layout::AUTO_OUTSIDE_CROWDED);
+    ASSERT_GE(ov, legend_layout::AUTO_OUTSIDE_CROWDED);
+    // ...so its legend moved out as well.
+    EXPECT_GT(humidity.outside_legend_area().w, 0.0f);
+    EXPECT_EQ(legend_layout::effective_position(humidity, cfg), LegendPosition::OutsideRight);
+    // A curve that clears a corner of the narrowed plot keeps its legend inside.
+    EXPECT_EQ(fig.axes()[4]->outside_legend_area().w, 0.0f);
+}
+
 TEST(LegendAutoOutside, ExplicitPositionsAndSmallLegendsAreNotMoved)
 {
     for (LegendPosition pos : {LegendPosition::TopRight,

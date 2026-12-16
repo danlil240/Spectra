@@ -4,6 +4,7 @@
 #include <spectra/axes3d.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
 
 #include "../workspace/series_color_source.hpp"
 
@@ -66,6 +67,29 @@ SeriesSnapshot SeriesClipboard::snapshot(const Series& series)
         snap.y_data.assign(yd.begin(), yd.end());
         snap.z_data.assign(zd.begin(), zd.end());
     }
+    // Bars and histograms (S2-38: Plot as Bar / Histogram is undoable)
+    else if (const auto* bars = dynamic_cast<const BarSeries*>(&series))
+    {
+        snap.type            = SeriesSnapshot::Type::Bar;
+        snap.fill            = bars->fill_style();
+        snap.gradient        = bars->gradient();
+        snap.bar_width       = bars->bar_width();
+        snap.bar_baseline    = bars->baseline();
+        snap.bar_orientation = bars->orientation();
+        snap.bar_categories  = bars->categories();
+        snap.x_data          = bars->bar_positions();
+        snap.y_data          = bars->bar_heights();
+    }
+    else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&series))
+    {
+        snap.type            = SeriesSnapshot::Type::Histogram;
+        snap.fill            = hist->fill_style();
+        snap.gradient        = hist->gradient();
+        snap.hist_bins       = hist->bins();
+        snap.hist_cumulative = hist->cumulative();
+        snap.hist_density    = hist->density();
+        snap.y_data          = hist->raw_values();
+    }
 
     return snap;
 }
@@ -124,6 +148,27 @@ Series* SeriesClipboard::paste_to(AxesBase& axes_base, const SeriesSnapshot& sna
             auto& s = axes_2d->scatter(snap.x_data, snap.y_data);
             apply_style(s, snap);
             s.size(snap.point_size);
+            return &s;
+        }
+        if (snap.type == SeriesSnapshot::Type::Bar)
+        {
+            auto& s = axes_2d->bar(snap.x_data, snap.y_data);
+            apply_style(s, snap);
+            s.bar_width(snap.bar_width)
+                .baseline(snap.bar_baseline)
+                .orientation(snap.bar_orientation)
+                .gradient(snap.gradient);
+            s.fill_style(snap.fill);
+            if (!snap.bar_categories.empty())
+                s.categories(snap.bar_categories);
+            return &s;
+        }
+        if (snap.type == SeriesSnapshot::Type::Histogram)
+        {
+            auto& s = axes_2d->histogram(snap.y_data, snap.hist_bins);
+            apply_style(s, snap);
+            s.cumulative(snap.hist_cumulative).density(snap.hist_density).gradient(snap.gradient);
+            s.fill_style(snap.fill);
             return &s;
         }
     }

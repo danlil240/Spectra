@@ -1,0 +1,482 @@
+#include "plot_kind.hpp"
+
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "ui/figures/subplot_ops.hpp"
+#include "ui/input/selection_context.hpp"
+
+namespace spectra
+{
+
+const char* plot_kind_name(PlotKind kind)
+{
+    switch (kind)
+    {
+        case PlotKind::Line:
+            return "Line";
+        case PlotKind::Scatter:
+            return "Scatter";
+        case PlotKind::Bar:
+            return "Bar";
+        case PlotKind::Histogram:
+            return "Histogram";
+    }
+    return "Line";
+}
+
+const char* plot_as_command_id(PlotKind kind)
+{
+    switch (kind)
+    {
+        case PlotKind::Line:
+            return "plot.as_line";
+        case PlotKind::Scatter:
+            return "plot.as_scatter";
+        case PlotKind::Bar:
+            return "plot.as_bar";
+        case PlotKind::Histogram:
+            return "plot.as_histogram";
+    }
+    return "plot.as_line";
+}
+
+const char* plot_as_command_label(PlotKind kind)
+{
+    switch (kind)
+    {
+        case PlotKind::Line:
+            return "Plot as Line";
+        case PlotKind::Scatter:
+            return "Plot as Scatter";
+        case PlotKind::Bar:
+            return "Plot as Bar Chart";
+        case PlotKind::Histogram:
+            return "Plot as Histogram";
+    }
+    return "Plot as Line";
+}
+
+std::optional<PlotKind> plot_kind_of(const Series& s)
+{
+    if (s.is_reference_line())
+        return std::nullopt;
+    if (dynamic_cast<const LineSeries*>(&s))
+        return PlotKind::Line;
+    if (dynamic_cast<const ScatterSeries*>(&s))
+        return PlotKind::Scatter;
+    if (dynamic_cast<const BarSeries*>(&s))
+        return PlotKind::Bar;
+    if (dynamic_cast<const HistogramSeries*>(&s))
+        return PlotKind::Histogram;
+    return std::nullopt;
+}
+
+namespace
+{
+
+// Quantile of sorted values, linear interpolation (numpy's default).
+double quantile(const std::vector<float>& sorted, double q)
+{
+    const double pos = q * static_cast<double>(sorted.size() - 1);
+    const auto   lo  = static_cast<size_t>(std::floor(pos));
+    const size_t hi  = std::min(lo + 1, sorted.size() - 1);
+    const double t   = pos - static_cast<double>(lo);
+    return static_cast<double>(sorted[lo]) * (1.0 - t) + static_cast<double>(sorted[hi]) * t;
+}
+
+int clamp_bins(double bins)
+{
+    if (!std::isfinite(bins) || bins < 1.0)
+        return 1;
+    return static_cast<int>(std::min(bins, static_cast<double>(HISTOGRAM_MAX_BINS)));
+}
+
+// Samples (x stored, y stored) of a line / scatter / bar; false for others.
+bool samples_of(const Series& s, std::span<const float>& x, std::span<const float>& y)
+{
+    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
+    {
+        x = line->x_data();
+        y = line->y_data();
+        return true;
+    }
+    if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
+    {
+        x = sc->x_data();
+        y = sc->y_data();
+        return true;
+    }
+    if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
+    {
+        x = bars->bar_positions();
+        y = bars->bar_heights();
+        return true;
+    }
+    return false;
+}
+
+size_t finite_pairs(std::span<const float> x, std::span<const float> y)
+{
+    const size_t n     = std::min(x.size(), y.size());
+    size_t       count = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (std::isfinite(x[i]) && std::isfinite(y[i]))
+            ++count;
+    return count;
+}
+
+}   // namespace
+
+int histogram_auto_bins(std::span<const float> values)
+{
+    std::vector<float> sorted;
+    sorted.reserve(values.size());
+    for (float v : values)
+        if (std::isfinite(v))
+            sorted.push_back(v);
+    const size_t n = sorted.size();
+    if (n < 2)
+        return 1;
+    std::sort(sorted.begin(), sorted.end());
+    const double range = static_cast<double>(sorted.back()) - static_cast<double>(sorted.front());
+    if (!(range > 0.0))
+        return 1;
+    const double nd = static_cast<double>(n);
+    // Sturges' count is the floor, so a dozen samples still get a few bars
+    // (NumPy's "auto" rule does the same).
+    const double sturges = std::ceil(std::log2(nd) + 1.0 - 1e-9);
+    const double iqr     = quantile(sorted, 0.75) - quantile(sorted, 0.25);
+    if (iqr > 0.0)
+    {
+        const double width = 2.0 * iqr / std::cbrt(nd);
+        if (width > 0.0 && std::isfinite(width))
+            return clamp_bins(std::max(std::ceil(range / width - 1e-9), sturges));
+    }
+    return clamp_bins(std::max(std::ceil(std::sqrt(nd)), sturges));
+}
+
+std::vector<float> finite_values(const Series& s)
+{
+    std::vector<float> out;
+    if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+    {
+        for (float v : hist->raw_values())
+            if (std::isfinite(v))
+                out.push_back(v);
+        return out;
+    }
+    std::span<const float> x;
+    std::span<const float> y;
+    if (!samples_of(s, x, y))
+        return out;
+    const double y_off = s.y_offset();
+    out.reserve(y.size());
+    for (float v : y)
+    {
+        const double logical = static_cast<double>(v) + y_off;
+        if (std::isfinite(v) && std::isfinite(logical))
+            out.push_back(static_cast<float>(logical));
+    }
+    return out;
+}
+
+float bar_width_for(std::span<const float> positions)
+{
+    std::vector<float> sorted;
+    sorted.reserve(positions.size());
+    for (float p : positions)
+        if (std::isfinite(p))
+            sorted.push_back(p);
+    std::sort(sorted.begin(), sorted.end());
+    float gap = std::numeric_limits<float>::infinity();
+    for (size_t i = 1; i < sorted.size(); ++i)
+    {
+        const float d = sorted[i] - sorted[i - 1];
+        if (d > 0.0f)
+            gap = std::min(gap, d);
+    }
+    return std::isfinite(gap) ? BAR_FILL_FRACTION * gap : 1.0f;
+}
+
+std::string plot_as_blocked_reason(const Series& s, PlotKind kind)
+{
+    const auto from = plot_kind_of(s);
+    if (!from)
+        return s.is_reference_line() ? "Reference lines are always drawn as lines"
+                                     : "Only line, scatter, bar and histogram series can change";
+    if (*from == kind)
+        return std::string("Already plotted as ") + plot_kind_name(kind);
+    if (*from == PlotKind::Histogram)
+        return "A histogram has no x values to plot against";
+    std::span<const float> x;
+    std::span<const float> y;
+    samples_of(s, x, y);
+    if (kind == PlotKind::Histogram)
+    {
+        if (finite_values(s).empty())
+            return "No finite values to count";
+        return {};
+    }
+    if (std::min(x.size(), y.size()) == 0)
+        return "The series has no data";
+    if (kind == PlotKind::Bar)
+    {
+        const size_t n = finite_pairs(x, y);
+        if (n == 0)
+            return "No finite values to draw";
+        if (n > BAR_MAX_POINTS)
+            return std::to_string(n) + " samples are too many for one bar each (at most "
+                   + std::to_string(BAR_MAX_POINTS) + "): use Histogram or Line";
+    }
+    return {};
+}
+
+std::optional<SeriesSnapshot> snapshot_as(const Series& s, PlotKind kind)
+{
+    if (!plot_as_blocked_reason(s, kind).empty())
+        return std::nullopt;
+    SeriesSnapshot snap = SeriesClipboard::snapshot(s);
+    // Fields of the old type that mean nothing for the new one go back to
+    // their defaults; label, colour, visibility, opacity and offsets stay.
+    const SeriesSnapshot defaults;
+    snap.fill           = defaults.fill;
+    snap.gradient       = false;
+    snap.bar_categories = {};
+    std::span<const float> x;
+    std::span<const float> y;
+    samples_of(s, x, y);
+    const size_t n = std::min(x.size(), y.size());
+
+    switch (kind)
+    {
+        case PlotKind::Line:
+        case PlotKind::Scatter:
+            snap.type =
+                kind == PlotKind::Line ? SeriesSnapshot::Type::Line : SeriesSnapshot::Type::Scatter;
+            snap.x_data.assign(x.begin(), x.begin() + static_cast<std::ptrdiff_t>(n));
+            snap.y_data.assign(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(n));
+            if (kind == PlotKind::Line && snap.style.line_style == LineStyle::None)
+                snap.style.line_style = LineStyle::Solid;
+            break;
+        case PlotKind::Bar:
+        {
+            // Bars grow from 0, so the y offset is folded into the heights
+            // (the x offset stays: epoch-time positions keep their precision).
+            snap.type = SeriesSnapshot::Type::Bar;
+            snap.x_data.clear();
+            snap.y_data.clear();
+            const double y_off = s.y_offset();
+            for (size_t i = 0; i < n; ++i)
+            {
+                const double h = static_cast<double>(y[i]) + y_off;
+                if (!std::isfinite(x[i]) || !std::isfinite(h))
+                    continue;
+                snap.x_data.push_back(x[i]);
+                snap.y_data.push_back(static_cast<float>(h));
+            }
+            snap.y_offset        = 0.0;
+            snap.bar_width       = bar_width_for(snap.x_data);
+            snap.bar_baseline    = 0.0f;
+            snap.bar_orientation = BarOrientation::Vertical;
+            break;
+        }
+        case PlotKind::Histogram:
+            snap.type   = SeriesSnapshot::Type::Histogram;
+            snap.y_data = finite_values(s);
+            snap.x_data.clear();
+            snap.x_offset        = 0.0;
+            snap.y_offset        = 0.0;
+            snap.hist_bins       = histogram_auto_bins(snap.y_data);
+            snap.hist_cumulative = false;
+            snap.hist_density    = false;
+            break;
+    }
+    return snap;
+}
+
+bool histogram_fits_on(const Axes& ax, const Series* ignore)
+{
+    for (const auto& sp : ax.series())
+    {
+        if (!sp || sp.get() == ignore)
+            continue;
+        if (!dynamic_cast<const HistogramSeries*>(sp.get()))
+            return false;
+    }
+    return true;
+}
+
+bool figure_has_room_for_subplot(const Figure& fig)
+{
+    for (const auto& ab : fig.all_axes())
+        if (ab)
+            return false;   // add_subplot() refuses figures with 3D axes
+    // A new subplot would join a shared x axis (time, for a column of
+    // signals): the histogram's values axis must not.
+    if (fig.share_x() != ShareAxes::None)
+        return false;
+    return fig.grid_rows() < HISTOGRAM_MAX_ROWS;
+}
+
+Axes* histogram_axes(Figure& fig, Axes* near, const Series* ignore)
+{
+    if (near && histogram_fits_on(*near, ignore))
+        return near;
+    if (!figure_has_room_for_subplot(fig))
+        return nullptr;
+    return add_subplot(fig, near, false);
+}
+
+void prepare_histogram_axes(Axes& ax, const std::string& values_label)
+{
+    ax.xaxis_datetime(false);
+    ax.xlabel(values_label);
+    ax.ylabel("Count");
+}
+
+Series* convert_series_now(Axes& ax, Series& s, PlotKind kind)
+{
+    std::optional<size_t> at;
+    for (size_t i = 0; i < ax.series().size(); ++i)
+        if (ax.series()[i].get() == &s)
+            at = i;
+    if (!at)
+        return nullptr;
+    const auto snap = snapshot_as(s, kind);
+    if (!snap)
+        return nullptr;
+    Series* made = SeriesClipboard::paste_to(ax, *snap);
+    if (!made)
+        return nullptr;
+    if (kind == PlotKind::Line || kind == PlotKind::Scatter)
+        made->set_data_binding(s.data_binding());
+    ax.move_series(ax.series().size() - 1, *at);
+    ax.remove_series(*at + 1);
+    return made;
+}
+
+Series* histogram_now(Figure& fig, Axes& ax, Series& s, const std::function<Axes*()>& open_figure)
+{
+    std::optional<size_t> at;
+    for (size_t i = 0; i < ax.series().size(); ++i)
+        if (ax.series()[i].get() == &s)
+            at = i;
+    const auto snap = at ? snapshot_as(s, PlotKind::Histogram) : std::nullopt;
+    if (!snap)
+        return nullptr;
+    Axes* hax = histogram_axes(fig, &ax, &s);
+    if (!hax && open_figure)
+        hax = open_figure();
+    if (!hax)
+        return nullptr;
+    const std::string label = s.label();
+    ax.remove_series(*at);
+    const bool fresh = hax->series().empty();
+    Series*    made  = SeriesClipboard::paste_to(*hax, *snap);
+    if (fresh)
+        prepare_histogram_axes(*hax, label);
+    // A date/time x column may have turned the axes to dates since.
+    hax->xaxis_datetime(false);
+    // Overlaid histograms see through each other.
+    size_t count = 0;
+    for (const auto& sp : hax->series())
+        if (dynamic_cast<const HistogramSeries*>(sp.get()))
+            ++count;
+    if (count > 1)
+        for (auto& sp : hax->series_mut())
+            if (auto* h = dynamic_cast<HistogramSeries*>(sp.get()))
+                h->fill_alpha(0.5f);
+    hax->auto_fit();
+    return made;
+}
+
+PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* figure, Axes* active)
+{
+    PlotAsTargets out;
+    if (!figure)
+        return out;
+    auto owns = [figure](const Axes* ax)
+    {
+        if (!ax)
+            return false;
+        for (const auto& a : figure->axes())
+            if (a.get() == ax)
+                return true;
+        return false;
+    };
+    auto lists = [](const Axes& ax, const Series* s)
+    {
+        for (const auto& sp : ax.series())
+            if (sp.get() == s)
+                return true;
+        return false;
+    };
+    auto is_target = [](const Series* s)
+    {
+        const auto kind = plot_kind_of(*s);
+        return kind && *kind != PlotKind::Histogram && !finite_values(*s).empty();
+    };
+
+    if (sel.type == ui::SelectionType::Series && sel.figure == figure)
+    {
+        for (const auto& e : sel.selected_series)
+        {
+            Axes* ax = e.axes ? e.axes : dynamic_cast<Axes*>(e.axes_base);
+            // The owner is checked first: only a live axes may be read.
+            if (!owns(ax) || !e.series || !lists(*ax, e.series) || !is_target(e.series))
+                continue;
+            out.targets.push_back({ax, e.series});
+        }
+        if (!out.targets.empty())
+        {
+            out.from_selection = true;
+            return out;
+        }
+    }
+
+    Axes* plot = nullptr;
+    if (sel.type == ui::SelectionType::Axes && sel.figure == figure && owns(sel.axes))
+        plot = sel.axes;
+    else if (owns(active))
+        plot = active;
+    else
+        for (const auto& ax : figure->axes())
+            if (ax)
+            {
+                plot = ax.get();
+                break;
+            }
+    if (!plot)
+        return out;
+    out.plot = plot;
+    for (const auto& sp : plot->series())
+        if (sp && sp->visible() && is_target(sp.get()))
+            out.targets.push_back({plot, sp.get()});
+    return out;
+}
+
+std::string describe_plot_as_targets(const PlotAsTargets& t)
+{
+    if (t.from_selection)
+    {
+        if (t.targets.size() == 1 && !t.targets[0].series->label().empty())
+            return "Applies to: " + t.targets[0].series->label();
+        return "Applies to: " + std::to_string(t.targets.size()) + " selected series";
+    }
+    if (t.targets.empty())
+        return "Applies to: no line, scatter or bar series in current plot";
+    if (t.needs_selection())
+        return "Applies to: nothing selected - click a series first";
+    if (!t.targets[0].series->label().empty())
+        return "Applies to: " + t.targets[0].series->label() + " (the only series)";
+    return "Applies to: the only series in current plot";
+}
+
+}   // namespace spectra

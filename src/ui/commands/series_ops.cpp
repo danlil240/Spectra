@@ -5,9 +5,11 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "ui/commands/undo_manager.hpp"
@@ -73,7 +75,9 @@ bool can_snapshot(const Series& series)
 {
     return dynamic_cast<const LineSeries*>(&series) || dynamic_cast<const ScatterSeries*>(&series)
            || dynamic_cast<const LineSeries3D*>(&series)
-           || dynamic_cast<const ScatterSeries3D*>(&series);
+           || dynamic_cast<const ScatterSeries3D*>(&series)
+           || dynamic_cast<const BarSeries*>(&series)
+           || dynamic_cast<const HistogramSeries*>(&series);
 }
 
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel)
@@ -112,6 +116,9 @@ struct Item
     AxesRef                     owner;
     SeriesSnapshot              snap;
     std::shared_ptr<SeriesCell> cell = std::make_shared<SeriesCell>();
+    // Position in the owner's series list (legend order), for replacements:
+    // recorded when the series is removed, restored when it is created.
+    size_t index = 0;
 };
 
 }   // namespace
@@ -156,7 +163,18 @@ struct Transaction
 {
     Host              host;
     std::vector<Item> items;
+    // Items go back to Item::index instead of the end of the list.
+    bool keep_place = false;
 };
+
+std::optional<size_t> index_in(const AxesBase& axes, const Series* series)
+{
+    const auto& list = axes.series();
+    for (size_t i = 0; i < list.size(); ++i)
+        if (list[i].get() == series)
+            return i;
+    return std::nullopt;
+}
 
 void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& before)
 {
@@ -176,8 +194,12 @@ void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& befor
 // Create every item that is not there.
 void make_present(Transaction& t)
 {
-    for (Item& it : t.items)
+    // Kept places are restored last to first, so each recorded index means
+    // the same slot it did when the items were removed in order.
+    const size_t n = t.items.size();
+    for (size_t k = 0; k < n; ++k)
     {
+        Item& it = t.items[t.keep_place ? n - 1 - k : k];
         if (it.cell->live)
             continue;
         AxesBase* axes = resolve(t.host, it.owner);
@@ -190,6 +212,11 @@ void make_present(Transaction& t)
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {
+            if (t.keep_place)
+            {
+                if (const auto at = index_in(*axes, made); at && *at > it.index)
+                    axes->move_series(*at, it.index);
+            }
             set_live(t.host, it.cell, made);
             fit_after_add(*axes, was_empty, before);
         }
@@ -209,6 +236,8 @@ void make_absent(Transaction& t)
         if (!axes || !axes_owns_series(*axes, live))
             continue;
         it.snap = SeriesClipboard::snapshot(*live);
+        if (t.keep_place)
+            it.index = index_in(*axes, live).value_or(axes->series().size());
         // Hidden first: an auto-fitted view re-fits to what remains even
         // though the removal itself is deferred to the end of the frame.
         ui::change_visibility_refit(axes, [&]() { live->visible(false); });
@@ -320,6 +349,42 @@ size_t remove_series(const Host&                   host,
     make_absent(*t);
     push(host, description, t, nullptr);
     return n;
+}
+
+std::vector<Series*> replace_series(const Host&                     host,
+                                    const std::vector<Replacement>& replacements,
+                                    const std::string&              description)
+{
+    std::vector<Series*> created;
+    auto                 removed = std::make_shared<Transaction>();
+    auto                 added   = std::make_shared<Transaction>();
+    removed->host = added->host = host;
+    removed->keep_place = added->keep_place = true;
+    for (const Replacement& r : replacements)
+    {
+        AxesBase* axes = resolve(host, r.series.owner);
+        if (!axes || !axes_owns_series(*axes, r.series.series) || !can_snapshot(*r.series.series))
+            continue;
+        Item old;
+        old.owner = r.series.owner;
+        old.cell  = cell_of(host, r.series.series);
+        removed->items.push_back(std::move(old));
+        Item made;
+        made.owner = r.series.owner;
+        made.snap  = r.with;
+        added->items.push_back(std::move(made));
+    }
+    if (removed->items.empty())
+        return created;
+    make_absent(*removed);
+    for (size_t k = 0; k < added->items.size(); ++k)
+        added->items[k].index = removed->items[k].index;
+    make_present(*added);
+    for (const Item& it : added->items)
+        if (it.cell->live)
+            created.push_back(it.cell->live);
+    push(host, description, removed, added);
+    return created;
 }
 
 size_t transfer_series(const Host&                   host,

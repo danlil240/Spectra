@@ -88,7 +88,8 @@ AxesBase* resolve(const Host& host, const AxesRef& ref);
 AxesRef find_axes(const Host& host, const AxesBase* axes);
 
 // True when a series of this type survives a snapshot / paste round trip
-// (line and scatter, 2D and 3D).  Other types are left where they are.
+// (line and scatter, 2D and 3D; bars and histograms).  Other types are left
+// where they are.
 bool can_snapshot(const Series& series);
 
 // The selected series that are still alive: every entry of the selection is
@@ -118,6 +119,19 @@ void record_added(const Host&                 host,
 size_t remove_series(const Host&                   host,
                      const std::vector<SeriesRef>& series,
                      const std::string&            description);
+
+// Replace series by new ones made from snapshots (Plot as > Scatter: the
+// same data drawn another way), as one undo step.  Each new series takes the
+// place of the one it replaces in its axes' list (legend order).  Returns the
+// new series; stale refs and unsupported types are skipped.
+struct Replacement
+{
+    SeriesRef      series;
+    SeriesSnapshot with;
+};
+std::vector<Series*> replace_series(const Host&                     host,
+                                    const std::vector<Replacement>& replacements,
+                                    const std::string&              description);
 
 // Move (`copy` false) or copy series into `target` as one undo step.
 size_t transfer_series(const Host&                   host,

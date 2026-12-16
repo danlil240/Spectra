@@ -1,0 +1,436 @@
+// Line / scatter / bar / histogram views of a series (S2-38): bin counts,
+// type conversion, undo of a conversion, and the .spectra round trip.
+
+#include <gtest/gtest.h>
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
+
+#include <cmath>
+#include <limits>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <vector>
+
+#include "ui/commands/command_registry.hpp"
+#include "ui/commands/plot_kind.hpp"
+#include "ui/commands/series_ops.hpp"
+#include "ui/commands/undo_manager.hpp"
+#include "ui/input/selection_context.hpp"
+#include "ui/workspace/figure_serializer.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+struct Fixture
+{
+    std::map<FigureId, std::unique_ptr<Figure>> figures;
+    UndoManager                                 undo;
+    series_ops::Host                            host;
+
+    Fixture()
+    {
+        figures[1] = std::make_unique<Figure>();
+        figures[1]->subplot(1, 1, 1);
+        host.figure_ids = [this]()
+        {
+            std::vector<FigureId> ids;
+            for (const auto& [id, fig] : figures)
+                ids.push_back(id);
+            return ids;
+        };
+        host.figure = [this](FigureId id) -> Figure*
+        {
+            auto it = figures.find(id);
+            return it != figures.end() ? it->second.get() : nullptr;
+        };
+        host.remove = [](AxesBase* owner, Series* series)
+        {
+            auto& list = owner->series_mut();
+            for (size_t i = 0; i < list.size(); ++i)
+                if (list[i].get() == series)
+                {
+                    owner->remove_series(i);
+                    return;
+                }
+        };
+        host.undo = &undo;
+    }
+
+    Figure&             fig() { return *figures[1]; }
+    Axes&               ax() { return *figures[1]->axes_mut()[0]; }
+    series_ops::AxesRef ref() { return {1, &ax()}; }
+};
+
+std::vector<float> ramp(size_t n, float step = 1.0f)
+{
+    std::vector<float> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = static_cast<float>(i) * step;
+    return v;
+}
+
+}   // namespace
+
+// ─── Bin count ──────────────────────────────────────────────────────────────
+
+TEST(PlotKindBins, FreedmanDiaconisForSpreadData)
+{
+    // 0..7999: IQR = 3999.5, width = 2 * 3999.5 / 20 = 399.95, range 7999
+    // -> 20 bins (Sturges would give 14).
+    EXPECT_EQ(histogram_auto_bins(ramp(8000)), 20);
+}
+
+TEST(PlotKindBins, SturgesIsTheFloorForSmallSamples)
+{
+    // 12 values: Freedman-Diaconis asks for 3 bins, Sturges for
+    // ceil(log2(12) + 1) = 5.
+    EXPECT_EQ(histogram_auto_bins(ramp(12)), 5);
+    // 0..999: FD 10, Sturges ceil(10.97) = 11.
+    EXPECT_EQ(histogram_auto_bins(ramp(1000)), 11);
+}
+
+TEST(PlotKindBins, SqrtWhenTheInterquartileRangeIsZero)
+{
+    // 100 values, 98 of them equal: IQR 0, so sqrt(100) = 10 bins.
+    std::vector<float> v(100, 5.0f);
+    v[0]  = 0.0f;
+    v[99] = 10.0f;
+    EXPECT_EQ(histogram_auto_bins(v), 10);
+}
+
+TEST(PlotKindBins, SkipsNonFiniteAndHandlesDegenerateInput)
+{
+    const float        nan = std::numeric_limits<float>::quiet_NaN();
+    const float        inf = std::numeric_limits<float>::infinity();
+    std::vector<float> v   = ramp(1000);
+    v.push_back(nan);
+    v.push_back(inf);
+    EXPECT_EQ(histogram_auto_bins(v), 11);
+    EXPECT_EQ(histogram_auto_bins({}), 1);
+    EXPECT_EQ(histogram_auto_bins(std::vector<float>{3.0f}), 1);
+    EXPECT_EQ(histogram_auto_bins(std::vector<float>(50, 2.0f)), 1);
+}
+
+TEST(PlotKindBins, ClampedToTheMaximum)
+{
+    // Two far outliers around a tight cluster: FD asks for millions of bins.
+    std::vector<float> v = ramp(1000, 1e-3f);
+    v.push_back(-1e6f);
+    v.push_back(1e6f);
+    EXPECT_EQ(histogram_auto_bins(v), HISTOGRAM_MAX_BINS);
+}
+
+// ─── Conversion ─────────────────────────────────────────────────────────────
+
+TEST(PlotKindConvert, LineToScatterKeepsDataLabelColourAndOffsets)
+{
+    Fixture f;
+    auto&   line = f.ax().line(ramp(5), ramp(5, 2.0f));
+    line.label("speed").x_offset(1.7e9).y_offset(3.0);
+    line.set_auto_color_index(3);
+    line.opacity(0.5f);
+
+    const auto snap = snapshot_as(line, PlotKind::Scatter);
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_EQ(snap->type, SeriesSnapshot::Type::Scatter);
+    EXPECT_EQ(snap->label, "speed");
+    EXPECT_EQ(snap->auto_color_index, 3);
+    EXPECT_FLOAT_EQ(snap->style.opacity, 0.5f);
+    EXPECT_DOUBLE_EQ(snap->x_offset, 1.7e9);
+    EXPECT_DOUBLE_EQ(snap->y_offset, 3.0);
+    EXPECT_EQ(snap->x_data, ramp(5));
+    EXPECT_EQ(snap->y_data, ramp(5, 2.0f));
+}
+
+TEST(PlotKindConvert, BarIsOneBarPerFiniteSampleFromZero)
+{
+    Fixture            f;
+    std::vector<float> x = {0.0f, 0.5f, 1.0f, 2.0f};
+    std::vector<float> y = {1.0f, std::nanf(""), 3.0f, 4.0f};
+    auto&              s = f.ax().scatter(x, y);
+    s.y_offset(10.0);
+
+    const auto snap = snapshot_as(s, PlotKind::Bar);
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_EQ(snap->type, SeriesSnapshot::Type::Bar);
+    EXPECT_EQ(snap->x_data, (std::vector<float>{0.0f, 1.0f, 2.0f}));
+    // The y offset is folded into the heights: bars grow from 0.
+    EXPECT_EQ(snap->y_data, (std::vector<float>{11.0f, 13.0f, 14.0f}));
+    EXPECT_DOUBLE_EQ(snap->y_offset, 0.0);
+    EXPECT_FLOAT_EQ(snap->bar_width, BAR_FILL_FRACTION * 1.0f);   // smallest gap 1
+}
+
+TEST(PlotKindConvert, BarRefusesTooManySamples)
+{
+    Fixture f;
+    auto&   many = f.ax().line(ramp(BAR_MAX_POINTS + 1), ramp(BAR_MAX_POINTS + 1));
+    EXPECT_FALSE(snapshot_as(many, PlotKind::Bar).has_value());
+    EXPECT_NE(plot_as_blocked_reason(many, PlotKind::Bar).find("too many"), std::string::npos);
+    auto& ok = f.ax().line(ramp(BAR_MAX_POINTS), ramp(BAR_MAX_POINTS));
+    EXPECT_TRUE(plot_as_blocked_reason(ok, PlotKind::Bar).empty());
+}
+
+TEST(PlotKindConvert, HistogramCountsFiniteValuesWithAutoBins)
+{
+    Fixture            f;
+    std::vector<float> y = ramp(1000);
+    y[10]                = std::nanf("");
+    auto& line           = f.ax().line(ramp(1000), y);
+    line.y_offset(100.0);
+
+    const auto snap = snapshot_as(line, PlotKind::Histogram);
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_EQ(snap->type, SeriesSnapshot::Type::Histogram);
+    ASSERT_EQ(snap->y_data.size(), 999u);   // the NaN is skipped
+    EXPECT_FLOAT_EQ(snap->y_data.front(), 100.0f);
+    EXPECT_EQ(snap->hist_bins, histogram_auto_bins(snap->y_data));
+
+    Series* made = SeriesClipboard::paste_to(f.ax(), *snap);
+    auto*   hist = dynamic_cast<HistogramSeries*>(made);
+    ASSERT_NE(hist, nullptr);
+    float total = 0.0f;
+    for (float c : hist->bin_counts())
+        total += c;
+    EXPECT_FLOAT_EQ(total, 999.0f);
+    EXPECT_FLOAT_EQ(hist->bin_edges().front(), 100.0f);
+}
+
+TEST(PlotKindConvert, BlockedCases)
+{
+    Fixture f;
+    auto&   line = f.ax().line(ramp(3), ramp(3));
+    EXPECT_FALSE(plot_as_blocked_reason(line, PlotKind::Line).empty());   // already
+    auto& hist = f.ax().histogram(ramp(10), 3);
+    EXPECT_FALSE(plot_as_blocked_reason(hist, PlotKind::Line).empty());
+    EXPECT_FALSE(plot_as_blocked_reason(hist, PlotKind::Bar).empty());
+    std::vector<float> nans(3, std::nanf(""));
+    auto&              empty = f.ax().line(ramp(3), nans);
+    EXPECT_FALSE(plot_as_blocked_reason(empty, PlotKind::Histogram).empty());
+    auto& ref = f.ax().line(ramp(2), ramp(2));
+    ref.set_reference_line(true);
+    EXPECT_FALSE(plot_kind_of(ref).has_value());
+    EXPECT_FALSE(plot_as_blocked_reason(ref, PlotKind::Scatter).empty());
+}
+
+// ─── Undoable replacement ───────────────────────────────────────────────────
+
+TEST(PlotKindUndo, ReplaceKeepsTheLegendPlaceAndUndoes)
+{
+    Fixture f;
+    f.ax().line(ramp(3), ramp(3)).label("a");
+    auto& b = f.ax().line(ramp(3), ramp(3, 2.0f)).label("b");
+    f.ax().line(ramp(3), ramp(3, 3.0f)).label("c");
+
+    const auto snap = snapshot_as(b, PlotKind::Scatter);
+    ASSERT_TRUE(snap.has_value());
+    const auto made =
+        series_ops::replace_series(f.host, {{{f.ref(), &b}, *snap}}, "Plot as Scatter");
+    ASSERT_EQ(made.size(), 1u);
+    ASSERT_EQ(f.ax().series().size(), 3u);
+    EXPECT_EQ(f.ax().series()[1].get(), made[0]);
+    EXPECT_NE(dynamic_cast<ScatterSeries*>(f.ax().series()[1].get()), nullptr);
+    EXPECT_EQ(f.ax().series()[1]->label(), "b");
+    EXPECT_EQ(f.undo.undo_description(), "Plot as Scatter");
+
+    ASSERT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax().series().size(), 3u);
+    EXPECT_NE(dynamic_cast<LineSeries*>(f.ax().series()[1].get()), nullptr);
+    EXPECT_EQ(f.ax().series()[1]->label(), "b");
+    EXPECT_EQ(f.ax().series()[2]->label(), "c");
+
+    ASSERT_TRUE(f.undo.redo());
+    EXPECT_NE(dynamic_cast<ScatterSeries*>(f.ax().series()[1].get()), nullptr);
+}
+
+TEST(PlotKindUndo, ReplacingSeveralKeepsTheirOrder)
+{
+    Fixture f;
+    auto&   a = f.ax().line(ramp(3), ramp(3)).label("a");
+    auto&   b = f.ax().line(ramp(3), ramp(3)).label("b");
+    f.ax().line(ramp(3), ramp(3)).label("c");
+    series_ops::replace_series(f.host,
+                               {{{f.ref(), &a}, *snapshot_as(a, PlotKind::Bar)},
+                                {{f.ref(), &b}, *snapshot_as(b, PlotKind::Bar)}},
+                               "Plot as Bar");
+    ASSERT_EQ(f.ax().series().size(), 3u);
+    EXPECT_EQ(f.ax().series()[0]->label(), "a");
+    EXPECT_EQ(f.ax().series()[1]->label(), "b");
+    EXPECT_NE(dynamic_cast<BarSeries*>(f.ax().series()[0].get()), nullptr);
+    EXPECT_NE(dynamic_cast<BarSeries*>(f.ax().series()[1].get()), nullptr);
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.ax().series()[0]->label(), "a");
+    EXPECT_EQ(f.ax().series()[1]->label(), "b");
+    EXPECT_EQ(f.ax().series()[2]->label(), "c");
+    EXPECT_NE(dynamic_cast<LineSeries*>(f.ax().series()[0].get()), nullptr);
+}
+
+TEST(PlotKindUndo, BarsAndHistogramsAreRemovableWithUndo)
+{
+    Fixture f;
+    auto&   bars = f.ax().bar(ramp(4), ramp(4, 2.0f));
+    bars.label("bars").bar_width(0.3f);
+    auto& hist = f.ax().histogram(ramp(100), 7);
+    hist.label("hist").cumulative(true);
+    EXPECT_TRUE(series_ops::can_snapshot(bars));
+    EXPECT_TRUE(series_ops::can_snapshot(hist));
+
+    EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(), &bars}, {f.ref(), &hist}}, "Delete"),
+              2u);
+    EXPECT_TRUE(f.ax().series().empty());
+    ASSERT_TRUE(f.undo.undo());
+    ASSERT_EQ(f.ax().series().size(), 2u);
+    auto* b2 = dynamic_cast<BarSeries*>(f.ax().series()[0].get());
+    auto* h2 = dynamic_cast<HistogramSeries*>(f.ax().series()[1].get());
+    ASSERT_NE(b2, nullptr);
+    ASSERT_NE(h2, nullptr);
+    EXPECT_FLOAT_EQ(b2->bar_width(), 0.3f);
+    EXPECT_EQ(b2->bar_heights(), ramp(4, 2.0f));
+    EXPECT_EQ(h2->bins(), 7);
+    EXPECT_TRUE(h2->cumulative());
+    EXPECT_EQ(h2->raw_values().size(), 100u);
+}
+
+TEST(PlotKindConvert, ConvertNowKeepsPlaceAndBinding)
+{
+    Fixture f;
+    f.ax().line(ramp(3), ramp(3)).label("a");
+    auto& b = f.ax().line(ramp(3), ramp(3)).label("b");
+    b.set_data_binding("csv://f.csv?x=t#b");
+    Series* made = convert_series_now(f.ax(), b, PlotKind::Scatter);
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(f.ax().series().size(), 2u);
+    EXPECT_EQ(f.ax().series()[1].get(), made);
+    EXPECT_EQ(made->data_binding(), "csv://f.csv?x=t#b");
+}
+
+// ─── Where a histogram goes ─────────────────────────────────────────────────
+
+TEST(PlotKindHistogramAxes, NewSubplotUnlessTheAxesHoldsOnlyHistograms)
+{
+    Fixture f;
+    EXPECT_EQ(histogram_axes(f.fig(), &f.ax()), &f.ax());   // empty axes
+    auto& line = f.ax().line(ramp(3), ramp(3));
+    // The line being replaced does not count.
+    EXPECT_EQ(histogram_axes(f.fig(), &f.ax(), &line), &f.ax());
+    f.ax().xaxis_datetime(true);
+    Axes* below = histogram_axes(f.fig(), &f.ax());
+    ASSERT_NE(below, nullptr);
+    EXPECT_NE(below, &f.ax());
+    EXPECT_EQ(f.fig().axes().size(), 2u);
+    prepare_histogram_axes(*below, "speed");
+    EXPECT_FALSE(below->xaxis_datetime());
+    EXPECT_EQ(below->xlabel(), "speed");
+    EXPECT_EQ(below->ylabel(), "Count");
+}
+
+TEST(PlotKindHistogramAxes, NoRoomMeansNewFigure)
+{
+    Figure shared;
+    shared.subplot(2, 1, 1).line(ramp(3), ramp(3));
+    shared.subplot(2, 1, 2).line(ramp(3), ramp(3));
+    shared.share_x(ShareAxes::All);
+    EXPECT_EQ(histogram_axes(shared, shared.axes_mut()[0].get()), nullptr);
+
+    Figure tall;
+    for (int i = 1; i <= HISTOGRAM_MAX_ROWS; ++i)
+        tall.subplot(HISTOGRAM_MAX_ROWS, 1, i).line(ramp(3), ramp(3));
+    EXPECT_EQ(histogram_axes(tall, tall.axes_mut()[0].get()), nullptr);
+}
+
+// ─── Targets ────────────────────────────────────────────────────────────────
+
+TEST(PlotKindTargets, SelectionFirstElseTheOnlySeriesOfThePlot)
+{
+    Fixture f;
+    auto&   a = f.ax().line(ramp(3), ramp(3));
+    a.label("speed");
+    auto t = resolve_plot_as_targets({}, &f.fig(), nullptr);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_FALSE(t.needs_selection());
+    EXPECT_EQ(describe_plot_as_targets(t), "Applies to: speed (the only series)");
+    f.ax().line(ramp(3), ramp(3));
+    f.ax().histogram(ramp(10), 3);   // never a target
+    t = resolve_plot_as_targets({}, &f.fig(), nullptr);
+    EXPECT_EQ(t.targets.size(), 2u);
+    EXPECT_TRUE(t.needs_selection());
+    EXPECT_EQ(describe_plot_as_targets(t), "Applies to: nothing selected - click a series first");
+
+    ui::SelectionContext sel;
+    sel.select_series(&f.fig(), &f.ax(), 0, &a, 0);
+    t = resolve_plot_as_targets(sel, &f.fig(), nullptr);
+    ASSERT_EQ(t.targets.size(), 1u);
+    EXPECT_TRUE(t.from_selection);
+    EXPECT_EQ(t.targets[0].series, &a);
+    EXPECT_EQ(describe_plot_as_targets(t), "Applies to: speed");
+}
+
+// ─── Save / load ────────────────────────────────────────────────────────────
+
+TEST(PlotKindSerializer, ConvertedSeriesRoundTrip)
+{
+    Fixture f;
+    auto&   s1 = f.ax().line(ramp(20), ramp(20, 0.5f));
+    s1.label("pts");
+    auto& s2 = f.ax().line(ramp(20), ramp(20, 2.0f));
+    s2.label("bars");
+    convert_series_now(f.ax(), s1, PlotKind::Scatter);
+    convert_series_now(f.ax(), s2, PlotKind::Bar);
+    Axes* hax = histogram_axes(f.fig(), &f.ax());
+    ASSERT_NE(hax, nullptr);
+    auto& src  = *f.ax().series()[0];
+    auto  snap = snapshot_as(src, PlotKind::Histogram);
+    ASSERT_TRUE(snap.has_value());
+    auto* hist = dynamic_cast<HistogramSeries*>(SeriesClipboard::paste_to(*hax, *snap));
+    ASSERT_NE(hist, nullptr);
+    hist->bins(6);
+
+    std::stringstream buf;
+    ASSERT_TRUE(FigureSerializer::save(buf, f.fig()));
+    Figure loaded;
+    ASSERT_TRUE(FigureSerializer::load(buf, loaded));
+    ASSERT_EQ(loaded.axes().size(), 2u);
+    const auto& top = loaded.axes()[0]->series();
+    ASSERT_EQ(top.size(), 2u);
+    auto* sc = dynamic_cast<ScatterSeries*>(top[0].get());
+    auto* br = dynamic_cast<BarSeries*>(top[1].get());
+    ASSERT_NE(sc, nullptr);
+    ASSERT_NE(br, nullptr);
+    EXPECT_EQ(sc->label(), "pts");
+    EXPECT_EQ(br->label(), "bars");
+    EXPECT_FLOAT_EQ(br->bar_width(), BAR_FILL_FRACTION);
+    EXPECT_EQ(br->bar_heights(), ramp(20, 2.0f));
+    ASSERT_EQ(loaded.axes()[1]->series().size(), 1u);
+    auto* h2 = dynamic_cast<HistogramSeries*>(loaded.axes()[1]->series()[0].get());
+    ASSERT_NE(h2, nullptr);
+    EXPECT_EQ(h2->bins(), 6);
+    EXPECT_EQ(h2->raw_values().size(), 20u);
+}
+
+// ─── Command palette ────────────────────────────────────────────────────────
+
+TEST(PlotKindPalette, ScatterBarHistFindThePlotAsCommands)
+{
+    CommandRegistry reg;
+    for (PlotKind kind : ALL_PLOT_KINDS)
+        reg.register_command(plot_as_command_id(kind), plot_as_command_label(kind), []() {});
+    reg.register_command("view.toggle_status_bar", "Toggle Status Bar", []() {});
+    reg.register_command("view.toggle_nav_rail", "Toggle Navigation Rail", []() {});
+    auto first = [&](const char* query)
+    {
+        const auto hits = reg.search(query);
+        return hits.empty() ? std::string() : hits.front().command->id;
+    };
+    EXPECT_EQ(first("scatter"), "plot.as_scatter");
+    EXPECT_EQ(first("hist"), "plot.as_histogram");
+    EXPECT_EQ(first("bar chart"), "plot.as_bar");
+    bool bar_found = false;
+    for (const auto& hit : reg.search("bar"))
+        bar_found = bar_found || hit.command->id == "plot.as_bar";
+    EXPECT_TRUE(bar_found);
+}

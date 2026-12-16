@@ -4,6 +4,7 @@
 #include <spectra/color.hpp>
 #include <spectra/fwd.hpp>
 #include <spectra/plot_style.hpp>
+#include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,9 @@ struct SeriesSnapshot
         Line,
         Scatter,
         Line3D,
-        Scatter3D
+        Scatter3D,
+        Bar,         // x_data: positions, y_data: heights
+        Histogram,   // y_data: the raw values (x_data empty)
     };
 
     Type               type = Type::Line;
@@ -39,8 +42,21 @@ struct SeriesSnapshot
     double x_offset = 0.0;
     double y_offset = 0.0;
 
+    // BarSeries / HistogramSeries: fill and outline.
+    StatFillStyle fill;
+    bool          gradient = false;
+    // BarSeries
+    float                    bar_width       = 0.8f;
+    float                    bar_baseline    = 0.0f;
+    BarOrientation           bar_orientation = BarOrientation::Vertical;
+    std::vector<std::string> bar_categories;
+    // HistogramSeries
+    int  hist_bins       = 30;
+    bool hist_cumulative = false;
+    bool hist_density    = false;
+
     bool is_3d() const { return type == Type::Line3D || type == Type::Scatter3D; }
-    bool is_2d() const { return type == Type::Line || type == Type::Scatter; }
+    bool is_2d() const { return !is_3d(); }
 };
 
 // Manages copy/cut/paste of series data across figures and tabs.

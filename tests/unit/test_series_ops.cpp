@@ -358,9 +358,9 @@ TEST(SeriesOps, UndoAfterFigureClosedIsHarmless)
 
 TEST(SeriesOps, UnsupportedTypesAreLeftAlone)
 {
-    Fixture            f;
-    std::vector<float> values = {1.0f, 2.0f, 2.0f, 3.0f};
-    auto&              h      = f.ax(1).histogram(values, 3);
+    // Bars and histograms are supported since S2-38; box plots are not.
+    Fixture f;
+    auto&   h = f.ax(1).box_plot();
     EXPECT_FALSE(series_ops::can_snapshot(h));
     EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Cut series"), 0u);
     EXPECT_EQ(f.ax(1).series().size(), 1u);

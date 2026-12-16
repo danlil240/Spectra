@@ -442,6 +442,45 @@ TEST(Px4PresetsTest, PowerPresetPutsCurrentOnATwinAxisAndDropsWhatTheLogLacks)
     EXPECT_EQ(fig.axes()[0]->twin()->series().size(), 1u);
 }
 
+// QA S7-03: the twin made for Power's current stayed on the subplot as an empty 0..1
+// right Y axis when a later layout put a group without a right-axis field there, and on
+// the empty figure after Close All Plots.
+TEST(Px4PresetsTest, ALayoutWithoutARightAxisFieldDropsTheEmptyTwin)
+{
+    TempDir         dir("twin_drop");
+    const auto      log = write_basic_log(dir.path("flight.ulg"));
+    Px4AppShell     shell(Px4AppConfig{});
+    spectra::Figure fig({.width = 800, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+
+    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
+
+    SubplotGroup g;
+    g.title  = "Position";
+    g.ylabel = "m";
+    AutoPlotField f;
+    f.topic = "vehicle_local_position";
+    f.field = "z";
+    g.fields.push_back(f);
+    shell.apply_groups({g});
+    shell.poll();
+    ASSERT_EQ(fig.axes().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_EQ(fig.axes()[0]->twin(), nullptr);
+
+    ASSERT_TRUE(shell.apply_builtin_preset("Power"));
+    shell.poll();
+    ASSERT_NE(fig.axes()[0]->twin(), nullptr);
+    shell.close_all_plots();
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    EXPECT_EQ(fig.axes()[0]->twin(), nullptr);
+}
+
 TEST(Px4PresetsTest, AVibrationPresetFallsBackToTheTopicTheLogHas)
 {
     TempDir         dir("vibration");

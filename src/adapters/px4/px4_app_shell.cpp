@@ -3017,6 +3017,8 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     if (n == 0)
     {
         auto& ax = *axes_vec[0];
+        if (spectra::Axes* twin = ax.twin(); twin && twin->series().empty())
+            ax.remove_twin();   // the empty figure has no right Y axis either
         if (!fp.placeholder_styled)
         {
             ax.title(reader_.is_open() ? "PX4 ULog — no data" : "PX4");
@@ -3098,6 +3100,16 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     {
         auto& group = fp.groups[i];
         auto& ax    = *axes_vec[i];
+
+        // A twin made for the right-axis field of the group that had this subplot before (an
+        // earlier preset) goes once nothing is plotted on it and this group has no such field.
+        if (spectra::Axes* twin = ax.twin();
+            twin && twin->series().empty()
+            && !(group.kind == SubplotKind::Time
+                 && std::any_of(group.fields.begin(),
+                                group.fields.end(),
+                                [](const AutoPlotField& f) { return f.right_axis; })))
+            ax.remove_twin();
 
         const bool restyle = group.style_dirty || group.styled_axes != &ax;
         if (restyle)

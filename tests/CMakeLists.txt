@@ -178,6 +178,7 @@ set(SPECTRA_UNIT_TESTS
     test_undo_redo
     test_workspace
     test_figure_serializer
+    test_doc_state
     test_native_dialog_policy
     test_file_dialog
     test_clipboard_image

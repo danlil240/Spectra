@@ -401,6 +401,11 @@ class Axes : public AxesBase
     void clear_xlim();
     /// @brief Remove the fixed y limits and return to autoscale.
     void clear_ylim();
+    /// @brief The fixed x limits (xlim(), or frozen by AutoscaleMode::Manual),
+    /// or nothing while x is autoscaled.
+    std::optional<AxisLimits> explicit_xlim() const { return xlim_; }
+    /// @brief The fixed y limits, or nothing while y is autoscaled.
+    std::optional<AxisLimits> explicit_ylim() const { return ylim_; }
     /// @brief Set the axes title.
     void title(const std::string& t);
     /// @brief Set the x-axis label.

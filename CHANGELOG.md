@@ -24,6 +24,8 @@ summarise the main changes rather than listing every commit.
 - Help menu (Keyboard Shortcuts, Documentation, About) in Spectra and spectra-px4.
 - `ShapeSeries::add_shape()`, `ShapeSeries3D::shapes()` and `ShapeSeries3D::add_shape()` copy
   shape definitions between series; `ChunkedLineSeries::chunk_size()` reads the storage chunk size.
+- `Axes::explicit_xlim()` and `explicit_ylim()` return the fixed limits, or nothing while the
+  axis is autoscaled.
 
 ### Changed
 

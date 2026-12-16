@@ -315,6 +315,7 @@ file(GLOB_RECURSE SPECTRA_ANIM_SOURCES   src/anim/*.cpp)
 file(GLOB_RECURSE SPECTRA_IO_SOURCES     src/io/*.cpp)
 file(GLOB_RECURSE SPECTRA_DATA_SOURCES  src/data/*.cpp)
 file(GLOB_RECURSE SPECTRA_MATH_SOURCES  src/math/*.cpp)
+file(GLOB_RECURSE SPECTRA_DOC_SOURCES   src/doc/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
 file(GLOB SPECTRA_DAEMON_SOURCES
     src/daemon/session_graph.cpp
@@ -498,6 +499,7 @@ add_library(spectra-core
     ${SPECTRA_IO_SOURCES}
     ${SPECTRA_DATA_SOURCES}
     ${SPECTRA_MATH_SOURCES}
+    ${SPECTRA_DOC_SOURCES}
     src/ui/overlay/knob_manager.cpp
     src/ui/camera/camera.cpp
 )
@@ -517,11 +519,14 @@ target_include_directories(spectra-core PUBLIC
 target_include_directories(spectra-core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/generated
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
 )
 target_include_directories(spectra-core SYSTEM PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (MCAP json messages)
+    ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS}
 )
+add_dependencies(spectra-core spectra_flatbuffers_gen)
 if(SPECTRA_USE_MCAP)
     target_include_directories(spectra-core SYSTEM PRIVATE
         ${SPECTRA_MCAP_INCLUDE_DIR} ${SPECTRA_MCAP_SYSTEM_INCLUDE_DIRS})

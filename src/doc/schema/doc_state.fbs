@@ -1,0 +1,109 @@
+// Document state of a figure, one table per node type.
+//
+// tools/generate_doc_state.py reads this schema (through flatc's binary
+// schema export) and writes src/doc/generated/: property IDs, property
+// metadata, a per-property diff and the round-trip tests.  The C++ state types
+// themselves are flatc's object API (fb::AxesStateT, ...), compiled at build
+// time by cmake/CompileFlatBuffers.cmake.
+//
+// Rules for editing:
+// - Append fields; never reorder, retype or remove one (mark it deprecated).
+//   A field's position is its property ID and its slot in saved files.
+// - Every field of a node table says how it behaves:
+//     save            written to files and sent to other processes
+//     undo            changes are undoable
+//     affects: "..."  what a change invalidates: "layout" (sizes and positions
+//                     of axes elements), "view" (data-to-screen mapping),
+//                     "style" (a redraw only) or "none"
+// - A table or struct field that is absent means "automatic" (for example
+//   x_limits: autoscaled limits); give it no default.
+// - An enum with cpp_type mirrors that C++ enum value for value; the generated
+//   tests check it.
+
+namespace spectra.doc.fb;
+
+attribute "save";
+attribute "undo";
+attribute "affects";
+attribute "node";       // table: a document node, mapped to the named C++ class
+attribute "cpp_type";   // enum: the C++ enum it mirrors
+
+// ─── Values ──────────────────────────────────────────────────────────────────
+
+struct Color
+{
+    r: float;
+    g: float;
+    b: float;
+    a: float;
+}
+
+// Not min / max: flatc makes them accessor functions, which the Windows
+// min() / max() macros break.
+struct Limits
+{
+    lower: double;
+    upper: double;
+}
+
+// Fixed tick marks: labels empty (formatted values) or one per position.
+table Ticks
+{
+    positions: [double];
+    labels: [string];
+}
+
+enum ScaleType : ubyte (cpp_type: "spectra::ScaleType") { Linear, Log10, Log2, Sqrt }
+
+enum AutoscaleMode : ubyte (cpp_type: "spectra::AutoscaleMode") { Fit, Tight, Padded, Manual }
+
+enum TickDirection : ubyte (cpp_type: "spectra::TickDirection") { Out, In }
+
+enum BarMode : ubyte (cpp_type: "spectra::BarMode") { Grouped, Stacked, Overlay }
+
+// ─── Nodes ───────────────────────────────────────────────────────────────────
+
+// 2D axes (spectra::Axes).  Not here yet: annotations (child nodes), twin and
+// shared axes (structure), the live-data follow settings (presented buffer,
+// topic auto-zoom: window state) and everything derived (autoscaled range,
+// ticks, layout).
+table AxesState (node: "spectra::Axes")
+{
+    title: string (save, undo, affects: "layout");
+    xlabel: string (save, undo, affects: "layout");
+    ylabel: string (save, undo, affects: "layout");
+    x_limits: Limits (save, undo, affects: "view");   // absent = autoscaled
+    y_limits: Limits (save, undo, affects: "view");
+    autoscale_mode: AutoscaleMode = Padded (save, undo, affects: "view");
+    xscale: ScaleType = Linear (save, undo, affects: "layout");
+    yscale: ScaleType = Linear (save, undo, affects: "layout");
+    x_datetime: bool = false (save, undo, affects: "layout");
+    y_datetime: bool = false (save, undo, affects: "layout");
+    x_time_origin: double = 0 (save, undo, affects: "none");
+    grid: bool = true (save, undo, affects: "style");
+    minor_grid: bool = true (save, undo, affects: "style");
+    minor_ticks: bool = false (save, undo, affects: "style");
+    border: bool = true (save, undo, affects: "style");
+    despine: bool = false (save, undo, affects: "style");
+    tick_direction: TickDirection = Out (save, undo, affects: "layout");
+    x_tick_labels_visible: bool = true (save, undo, affects: "layout");
+    y_tick_labels_visible: bool = true (save, undo, affects: "layout");
+    xticks: Ticks (save, undo, affects: "layout");   // absent = automatic
+    yticks: Ticks (save, undo, affects: "layout");
+    bar_mode: BarMode = Grouped (save, undo, affects: "style");
+    colorbar_visible: bool = false (save, undo, affects: "layout");
+    colorbar_label: string (save, undo, affects: "layout");
+    tick_color: Color (native_inline, save, undo, affects: "style");    // alpha 0 = theme
+    label_color: Color (native_inline, save, undo, affects: "style");
+    grid_color: Color (native_inline, save, undo, affects: "style");
+    tick_length: float = 5 (save, undo, affects: "layout");
+    label_size: float = 15 (save, undo, affects: "layout");   // <= 0 = theme
+    title_size: float = 18 (save, undo, affects: "layout");
+    grid_width: float = 1 (save, undo, affects: "style");
+    tick_size: float = 0 (save, undo, affects: "layout");
+    default_line_width: float = 2 (save, undo, affects: "none");   // of new series
+    default_marker_size: float = 6 (save, undo, affects: "none");
+    readout_x_name: string (save, undo, affects: "none");
+    readout_y_name: string (save, undo, affects: "none");
+    readout_slope: bool = true (save, undo, affects: "none");
+}

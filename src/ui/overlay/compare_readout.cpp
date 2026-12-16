@@ -129,7 +129,8 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
                                    float       window_height,
                                    ImDrawList* dl)
 {
-    const std::vector<probe::CompareRow> rows = probe::compare_at_x(axes, data_x, mode_, sort_);
+    const std::vector<probe::CompareRow> rows =
+        probe::compare_at_x_both_axes(axes, data_x, mode_, sort_);
     if (rows.empty())
         return false;
 
@@ -137,16 +138,19 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
     ImDrawList*       fg     = dl ? dl : ImGui::GetForegroundDrawList();
     const Rect&       vp     = axes.viewport();
     const AxisMapping map(axes);
+    // Right Y axis (twinx) rows: placed and formatted on its own scale.
+    const Axes*       twin      = axes.twin();
+    const AxisMapping right_map = twin ? AxisMapping(*twin) : map;
 
     // ── Markers: each series' point at X ────────────────────────────────
     constexpr float DOT_R = 4.0f;
     for (const auto& r : rows)
     {
-        if (!std::isfinite(r.sample.y) || !map.x_drawable(r.sample.x)
-            || !map.y_drawable(r.sample.y))
+        const AxisMapping& m = r.right_axis ? right_map : map;
+        if (!std::isfinite(r.sample.y) || !m.x_drawable(r.sample.x) || !m.y_drawable(r.sample.y))
             continue;
-        const auto px = static_cast<float>(map.to_screen_x(r.sample.x));
-        const auto py = static_cast<float>(map.to_screen_y(r.sample.y));
+        const auto px = static_cast<float>(m.to_screen_x(r.sample.x));
+        const auto py = static_cast<float>(m.to_screen_y(r.sample.y));
         if (px < vp.x - 0.5f || px > vp.x + vp.w + 0.5f || py < vp.y - 0.5f
             || py > vp.y + vp.h + 0.5f)
             continue;
@@ -185,13 +189,16 @@ bool CompareReadout::draw_for_axes(const Axes& axes,
     float                    value_w = 0.0f;
     for (size_t i = 0; i < shown; ++i)
     {
-        const auto& r = rows[i];
-        names[i]      = ui::overlay_fit::ellipsize(series_display_name(*r.series, r.series_index),
-                                              MAX_NAME_W,
-                                              measure);
-        values[i]     = ui::format_axis_value(&axes, ui::ReadoutAxis::Y, r.sample.y);
-        name_w        = std::max(name_w, measure(names[i]));
-        value_w       = std::max(value_w, measure(values[i]));
+        const auto& r    = rows[i];
+        std::string name = series_display_name(*r.series, r.series_index);
+        if (r.right_axis)
+            name += " (R)";   // as the legend (legend_layout::RIGHT_AXIS_SUFFIX)
+        names[i]  = ui::overlay_fit::ellipsize(name, MAX_NAME_W, measure);
+        values[i] = ui::format_axis_value(r.right_axis && twin ? twin : &axes,
+                                          ui::ReadoutAxis::Y,
+                                          r.sample.y);
+        name_w  = std::max(name_w, measure(names[i]));
+        value_w = std::max(value_w, measure(values[i]));
     }
     const std::string more_text = more > 0 ? std::format("+{} more", more) : std::string();
 

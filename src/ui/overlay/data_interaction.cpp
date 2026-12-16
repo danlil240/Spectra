@@ -18,6 +18,7 @@
 
     #include "core/axes3d_box.hpp"
     #include "core/axis_scale.hpp"
+    #include "core/figure_layout.hpp"
     #include "axes3d_pick.hpp"
     #include "crosshair_mapping.hpp"
     #include "series_probe.hpp"
@@ -91,15 +92,13 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     const Axes* target_axes = nullptr;
     if (last_figure_)
     {
-        for (auto& axes_ptr : last_figure_->axes())
+        for (Axes* axes_ptr : axes_with_twins(*last_figure_))
         {
-            if (!axes_ptr)
-                continue;
             for (auto& s : axes_ptr->series())
             {
                 if (s.get() == series)
                 {
-                    target_axes = axes_ptr.get();
+                    target_axes = axes_ptr;
                     break;
                 }
             }
@@ -342,12 +341,8 @@ void DataInteraction::draw_overlays(float       window_width,
     // markers stay in their correct subplot regardless of cursor position.
     if (overlay_figure && !markers_.markers().empty())
     {
-        for (auto& axes_ptr : overlay_figure->axes())
-        {
-            if (!axes_ptr)
-                continue;
-            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
-        }
+        for (Axes* axes_ptr : axes_with_twins(*overlay_figure))
+            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr, dl);
         for (auto& axes_ptr : overlay_figure->all_axes())
         {
             if (!axes_ptr)
@@ -539,6 +534,9 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
     {
         if (dispatch_for_axes(axes_ptr.get(), ax_idx))
             return true;
+        // A series on the right Y axis (twinx) belongs to the same subplot.
+        if (axes_ptr && axes_ptr->twin() && dispatch_for_axes(axes_ptr->twin(), ax_idx))
+            return true;
         ax_idx++;
     }
 
@@ -586,12 +584,10 @@ void DataInteraction::clear_figure_cache(Figure* fig)
 
     // Remove ONLY markers and annotations owned by @p fig so closing Tab 2
     // never wipes pinned markers or annotations on Tab 1.
-    for (const auto& ax : fig->axes())
+    for (Axes* ax : axes_with_twins(*fig))
     {
-        if (!ax)
-            continue;
-        annotations_.remove_for_axes(ax.get());
-        markers_.remove_for_axes(ax.get());
+        annotations_.remove_for_axes(ax);
+        markers_.remove_for_axes(ax);
         for (const auto& sp : ax->series())
         {
             if (sp)
@@ -1203,16 +1199,14 @@ void DataInteraction::draw_marker_deltas(Figure& figure, ImDrawList* dl)
         return;
     ImDrawList*            fg     = dl ? dl : ImGui::GetForegroundDrawList();
     const ui::ThemeColors& colors = theme_mgr_->colors();
-    for (auto& axes_ptr : figure.axes())
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-            continue;
         const DataMarker* a     = nullptr;
         const DataMarker* b     = nullptr;
         int               count = 0;
         for (const auto& m : markers_.markers())
         {
-            if (m.is_3d || !m.selected || m.axes != axes_ptr.get())
+            if (m.is_3d || !m.selected || m.axes != axes_ptr)
                 continue;
             ++count;
             (a ? b : a) = &m;
@@ -1354,14 +1348,14 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
     double rx1 = std::max(rect.x0, rect.x1);
     double ry1 = std::max(rect.y0, rect.y1);
 
-    int ax_idx = 0;
-    for (auto& axes_ptr : figure.axes())
+    // Subplot index of each 2D axes; a right Y axis (twinx) shares its host's.
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-        {
-            ax_idx++;
-            continue;
-        }
+        const Axes* subplot = axes_ptr->is_twin() ? axes_ptr->twin_host() : axes_ptr;
+        int         ax_idx  = 0;
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            if (figure.axes()[i].get() == subplot)
+                ax_idx = static_cast<int>(i);
         // Map through the axis scale (log axes are linear in log(v)).
         const AxisMapping map(*axes_ptr);
 
@@ -1505,11 +1499,10 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
 
             if (hit)
             {
-                hits.push_back({&figure, axes_ptr.get(), ax_idx, series_ptr.get(), s_idx});
+                hits.push_back({&figure, axes_ptr, ax_idx, series_ptr.get(), s_idx});
             }
             s_idx++;
         }
-        ax_idx++;
     }
 
     if (on_rect_series_selected_)
@@ -1660,10 +1653,10 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     NearestPointResult seg_best;
     NearestPointResult area_best;
 
-    for (auto& axes_ptr : figure.axes())
+    // A twinx() twin (right Y axis) shares its host's plot area: its series
+    // are searched on its own y scale.
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-            continue;
         const auto& vp = axes_ptr->viewport();
 
         // Only search axes the cursor is inside
@@ -1700,7 +1693,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             r.found        = true;
             r.series       = s;
             r.series_index = idx;
-            r.axes         = axes_ptr.get();
+            r.axes         = axes_ptr;
             r.kind         = kind;
             return r;
         };
@@ -2141,8 +2134,8 @@ namespace
 {
 bool figure_owns_axes(const Figure& figure, const AxesBase* axes)
 {
-    for (const auto& ax : figure.axes())
-        if (static_cast<const AxesBase*>(ax.get()) == axes)
+    for (const Axes* ax : axes_with_twins(figure))   // right Y axes (twinx) too
+        if (static_cast<const AxesBase*>(ax) == axes)
             return true;
     for (const auto& ax : figure.all_axes())
         if (ax.get() == axes)
@@ -2152,10 +2145,8 @@ bool figure_owns_axes(const Figure& figure, const AxesBase* axes)
 
 bool figure_owns_series(const Figure& figure, const Series* series)
 {
-    for (const auto& ax : figure.axes())
+    for (const Axes* ax : axes_with_twins(figure))
     {
-        if (!ax)
-            continue;
         for (const auto& sp : ax->series())
             if (sp.get() == series)
                 return true;
@@ -2300,6 +2291,16 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
             me.axes_index   = resolve_axes3d_index(m.axes3d);
             me.series_index = resolve_series_index(m.axes3d, m.series);
         }
+        else if (m.axes && m.axes->is_twin())
+        {
+            // A tip on the right Y axis (twinx): its host's index, and the
+            // series counted after the host's own (an older reader falls back
+            // to the label).
+            const Axes* host = m.axes->twin_host();
+            const int   si   = resolve_series_index(m.axes, m.series);
+            me.axes_index    = resolve_axes_index(host);
+            me.series_index  = si < 0 ? -1 : static_cast<int>(host->series().size()) + si;
+        }
         else
         {
             me.axes_index   = resolve_axes_index(m.axes);
@@ -2435,19 +2436,33 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
         const Axes*   axes_ptr   = resolve_axes_ptr(me.axes_index);
         if (axes_ptr)
         {
-            if (me.series_index >= 0
-                && static_cast<size_t>(me.series_index) < axes_ptr->series().size())
+            const size_t n_left = axes_ptr->series().size();
+            const Axes*  twin   = axes_ptr->twin();
+            if (me.series_index >= 0 && static_cast<size_t>(me.series_index) < n_left)
             {
                 series_ptr = axes_ptr->series()[static_cast<size_t>(me.series_index)].get();
             }
+            else if (me.series_index >= 0 && twin
+                     && static_cast<size_t>(me.series_index) - n_left < twin->series().size())
+            {
+                // On the right Y axis (twinx): counted after the host's series.
+                axes_ptr   = twin;
+                series_ptr = twin->series()[static_cast<size_t>(me.series_index) - n_left].get();
+            }
             if (!series_ptr)
             {
-                for (const auto& sp : axes_ptr->series())
+                for (const Axes* side : {axes_ptr, twin})
                 {
-                    if (sp->label() == me.series_label)
+                    if (!side || series_ptr)
+                        continue;
+                    for (const auto& sp : side->series())
                     {
-                        series_ptr = sp.get();
-                        break;
+                        if (sp->label() == me.series_label)
+                        {
+                            series_ptr = sp.get();
+                            axes_ptr   = side;
+                            break;
+                        }
                     }
                 }
             }

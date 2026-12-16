@@ -493,6 +493,23 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
     return rows;
 }
 
+std::vector<CompareRow> compare_at_x_both_axes(const Axes& axes,
+                                               double      abs_x,
+                                               ProbeMode   mode,
+                                               CompareSort sort)
+{
+    std::vector<CompareRow> rows = compare_at_x(axes, abs_x, mode, sort);
+    if (const Axes* tw = axes.twin())
+    {
+        for (CompareRow& r : compare_at_x(*tw, abs_x, mode, sort))
+        {
+            r.right_axis = true;
+            rows.push_back(r);
+        }
+    }
+    return rows;
+}
+
 SegmentClosest closest_on_segment(double ax, double ay, double bx, double by, double px, double py)
 {
     const double dx  = bx - ax;

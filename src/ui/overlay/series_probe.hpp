@@ -109,8 +109,9 @@ ProbeSample sample_series_at_x(const Series& s,
 struct CompareRow
 {
     const Series* series       = nullptr;
-    int           series_index = -1;   // position in Axes::series()
-    ProbeSample   sample;              // absolute coordinates
+    int           series_index = -1;    // position in Axes::series()
+    ProbeSample   sample;               // absolute coordinates
+    bool          right_axis = false;   // on the axes' twinx() twin (right Y axis)
 };
 
 /// Every visible, non-reference series of @p axes that has a value at
@@ -119,6 +120,14 @@ std::vector<CompareRow> compare_at_x(const Axes& axes,
                                      double      abs_x,
                                      ProbeMode   mode,
                                      CompareSort sort);
+
+/// compare_at_x() of @p axes followed by that of its twinx() twin (the right
+/// Y axis, rows marked right_axis), each side in the requested order: values
+/// in different units are not sorted against each other.
+std::vector<CompareRow> compare_at_x_both_axes(const Axes& axes,
+                                               double      abs_x,
+                                               ProbeMode   mode,
+                                               CompareSort sort);
 
 /// Order @p rows in place (exposed for tests).
 void sort_compare_rows(std::vector<CompareRow>& rows, CompareSort sort);

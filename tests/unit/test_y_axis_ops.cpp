@@ -15,6 +15,7 @@
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/y_axis_ops.hpp"
 #include "ui/overlay/legend_layout.hpp"
+#include "ui/overlay/series_probe.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 using namespace spectra;
@@ -282,4 +283,26 @@ TEST(YAxisOps, LegendMarksRightAxisSeries)
     EXPECT_EQ(entries[1], &temp);
     EXPECT_EQ(legend_layout::entry_label(f.ax(), rpm), "motor_rpm");
     EXPECT_EQ(legend_layout::entry_label(f.ax(), temp), "temp_c (R)");
+}
+
+// ─── Reading values on the right axis ───────────────────────────────────────
+
+TEST(YAxisOps, CompareAtXReadsRightAxisSeriesInTheirOwnUnits)
+{
+    Fixture f;
+    f.add(0.0f, 3500.0f, "motor_rpm");
+    auto& temp = f.add(14.0f, 26.0f, "temp_c");
+    y_axis_ops::move_to_side(f.host, {f.ref(temp, &f.ax())}, Side::Right, "Right");
+
+    const auto rows = probe::compare_at_x_both_axes(f.ax(),
+                                                    1.0,
+                                                    probe::ProbeMode::Nearest,
+                                                    probe::CompareSort::ValueDescending);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].series->label(), "motor_rpm");
+    EXPECT_FALSE(rows[0].right_axis);
+    EXPECT_DOUBLE_EQ(rows[0].sample.y, 3500.0);
+    EXPECT_EQ(rows[1].series, &temp);
+    EXPECT_TRUE(rows[1].right_axis);
+    EXPECT_DOUBLE_EQ(rows[1].sample.y, 26.0);
 }

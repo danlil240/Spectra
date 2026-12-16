@@ -8,12 +8,14 @@
 #include <limits>
 #include <gtest/gtest.h>
 #include <memory>
+#include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
+#include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
@@ -448,6 +450,53 @@ TEST_F(ViewInputFixture, DragInGutterPansThatAxisOnly)
     EXPECT_NEAR(axes().y_limits().min, -1.0, 1e-6);
     EXPECT_NEAR(axes().x_limits().min, -1.0, 1e-6);
     EXPECT_EQ(history()->back_label(), "Pan Y");
+}
+
+// QA S3-36: double-click on the tick labels fits that axis only: Y to the data
+// visible in the current X range, X to all the data.
+TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));   // y = x
+    }
+    axes().line(x, y);
+    axes().xlim(20.0, 40.0);
+    axes().ylim(-500.0, 500.0);
+
+    auto click = [&](double cx, double cy)
+    {
+        handler_.on_mouse_button(kLeft, kPress, 0, cx, cy);
+        handler_.on_mouse_button(kLeft, kRelease, 0, cx, cy);
+    };
+    const double gx = vp().x - 20.0;
+    click(gx, py(0.5));
+    click(gx, py(0.5));
+    // Y fits 20..40 (the visible samples) with 5% padding; X is unchanged.
+    EXPECT_NEAR(axes().y_limits().min, 19.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().max, 41.0, 1e-6);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 40.0);
+    ASSERT_NE(history(), nullptr);
+    EXPECT_EQ(history()->back_label(), "Fit Y");
+
+    // X gutter: X fits all the data, Y stays.
+    gesture.cancel_click();
+    const double gy = vp().y + vp().h + 15.0;
+    click(px(0.5), gy);
+    click(px(0.5), gy);
+    EXPECT_NEAR(axes().x_limits().min, -5.0, 1e-6);
+    EXPECT_NEAR(axes().x_limits().max, 105.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().min, 19.0, 1e-6);
+    EXPECT_EQ(history()->back_label(), "Fit X");
+
+    // Undo / Back returns the previous view.
+    handler_.view_back();
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
 }
 
 TEST_F(ViewInputFixture, EscCancelsAGutterDrag)

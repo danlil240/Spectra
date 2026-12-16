@@ -410,6 +410,8 @@ class InputHandler
     void handle_gutter_press(AxisGutter gutter, Axes* axes, int button, double x, double y);
     void handle_gutter_move(double x, double y);
     void end_gutter_drag(bool commit);
+    // Double-click on an axis gutter: fit that axis only (S3-36).
+    void fit_gutter_axis(AxisGutter gutter, Axes* axes);
 
     // ─── Select/ROI helpers (input_select.cpp) ──────────────────────────
     void handle_mouse_button_select(int action, double x, double y);

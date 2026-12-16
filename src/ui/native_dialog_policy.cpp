@@ -1,5 +1,7 @@
 #include "ui/native_dialog_policy.hpp"
 
+#include "ui/automation/automation_security.hpp"
+
 #include <spectra/logger.hpp>
 
 #include <atomic>
@@ -10,14 +12,6 @@ namespace spectra
 
 namespace
 {
-
-bool env_truthy(const char* name)
-{
-    const char* value = std::getenv(name);
-    if (value == nullptr || value[0] == '\0')
-        return false;
-    return value[0] != '0';
-}
 
 // Seeded from the environment on first use, so every program linking Spectra
 // (examples, embedders, the QA agent), not only those that call
@@ -32,7 +26,10 @@ std::atomic<bool>& enabled_flag()
 
 bool native_dialogs_disabled_by_env()
 {
-    return env_truthy("SPECTRA_NO_NATIVE_DIALOGS") || env_truthy("SPECTRA_AUTOMATION");
+    // The same parser as the automation switch: 1/true/yes/on, so "false",
+    // "no" or "off" keep the dialogs (QA S1-34).
+    return automation_security::env_flag_enabled("SPECTRA_NO_NATIVE_DIALOGS")
+           || automation_security::env_flag_enabled("SPECTRA_AUTOMATION");
 }
 
 bool native_dialogs_enabled()

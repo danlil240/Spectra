@@ -116,9 +116,14 @@ struct Item
     AxesRef                     owner;
     SeriesSnapshot              snap;
     std::shared_ptr<SeriesCell> cell = std::make_shared<SeriesCell>();
-    // Position in the owner's series list (legend order), for replacements:
-    // recorded when the series is removed, restored when it is created.
-    size_t index = 0;
+    // Position in the owner's series list (legend order): recorded when the
+    // series is removed, restored when it is created again, so undo puts a
+    // moved, cut or deleted series back where it was (X2) and a replacement
+    // takes the place of the series it replaces.  It is the position in the
+    // list before the step removed anything; restoring lowest first puts
+    // every item back at it.  NO_PLACE (a new series): appended.
+    static constexpr size_t NO_PLACE = static_cast<size_t>(-1);
+    size_t                  index    = NO_PLACE;
 };
 
 }   // namespace
@@ -163,9 +168,12 @@ struct Transaction
 {
     Host              host;
     std::vector<Item> items;
-    // Items go back to Item::index instead of the end of the list.
-    bool keep_place = false;
 };
+
+// Series a step has removed but that are still in their axes until the
+// host's deferred removal runs (end of the frame): positions do not count
+// them.
+using Pending = std::vector<const Series*>;
 
 std::optional<size_t> index_in(const AxesBase& axes, const Series* series)
 {
@@ -191,15 +199,41 @@ void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& befor
     }
 }
 
-// Create every item that is not there.
-void make_present(Transaction& t)
+// Where an item recorded at `index` goes in `axes` now: past `index` series,
+// not counting the ones pending removal (and `made` itself, which was just
+// appended).
+size_t raw_position(const AxesBase& axes, size_t index, const Series* made, const Pending& pending)
 {
-    // Kept places are restored last to first, so each recorded index means
-    // the same slot it did when the items were removed in order.
-    const size_t n = t.items.size();
-    for (size_t k = 0; k < n; ++k)
+    const auto& list = axes.series();
+    if (index == Item::NO_PLACE)
+        return list.size();
+    size_t kept = 0;
+    for (size_t i = 0; i < list.size(); ++i)
     {
-        Item& it = t.items[t.keep_place ? n - 1 - k : k];
+        const Series* s = list[i].get();
+        if (s == made || std::find(pending.begin(), pending.end(), s) != pending.end())
+            continue;
+        if (kept == index)
+            return i;
+        ++kept;
+    }
+    return list.size();
+}
+
+// Create every item that is not there, each at its recorded place: lowest
+// place first, so every place counts the series restored before it.
+void make_present(Transaction& t, const Pending& pending = {})
+{
+    std::vector<Item*> order;
+    order.reserve(t.items.size());
+    for (Item& it : t.items)
+        order.push_back(&it);
+    std::stable_sort(order.begin(),
+                     order.end(),
+                     [](const Item* a, const Item* b) { return a->index < b->index; });
+    for (Item* itp : order)
+    {
+        Item& it = *itp;
         if (it.cell->live)
             continue;
         AxesBase* axes = resolve(t.host, it.owner);
@@ -212,10 +246,13 @@ void make_present(Transaction& t)
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {
-            if (t.keep_place)
+            if (const auto at = index_in(*axes, made))
             {
-                if (const auto at = index_in(*axes, made); at && *at > it.index)
-                    axes->move_series(*at, it.index);
+                size_t to = raw_position(*axes, it.index, made, pending);
+                if (to > *at)
+                    --to;   // `made` leaves its slot first
+                if (to < *at)
+                    axes->move_series(*at, to);
             }
             set_live(t.host, it.cell, made);
             fit_after_add(*axes, was_empty, before);
@@ -224,8 +261,20 @@ void make_present(Transaction& t)
 }
 
 // Remove every item that is there, keeping its latest data and style.
-void make_absent(Transaction& t)
+// Returns the removed series that the host has not taken out yet (deferred).
+Pending make_absent(Transaction& t)
 {
+    // Places first, all against the list before this step: a host that
+    // removes at once would otherwise shift the later ones.
+    for (Item& it : t.items)
+    {
+        AxesBase* axes = it.cell->live ? resolve(t.host, it.owner) : nullptr;
+        if (axes)
+            if (const auto at = index_in(*axes, it.cell->live))
+                it.index = *at;
+    }
+
+    Pending pending;
     for (Item& it : t.items)
     {
         if (!it.cell->live)
@@ -236,14 +285,15 @@ void make_absent(Transaction& t)
         if (!axes || !axes_owns_series(*axes, live))
             continue;
         it.snap = SeriesClipboard::snapshot(*live);
-        if (t.keep_place)
-            it.index = index_in(*axes, live).value_or(axes->series().size());
         // Hidden first: an auto-fitted view re-fits to what remains even
         // though the removal itself is deferred to the end of the frame.
         ui::change_visibility_refit(axes, [&]() { live->visible(false); });
         if (t.host.remove)
             t.host.remove(axes, live);
+        if (axes_owns_series(*axes, live))
+            pending.push_back(live);
     }
+    return pending;
 }
 
 void push(const Host&                         host,
@@ -256,17 +306,16 @@ void push(const Host&                         host,
     host.undo->push(UndoAction{description,
                                [removed, added]()
                                {
-                                   if (added)
-                                       make_absent(*added);
+                                   const Pending pending = added ? make_absent(*added) : Pending{};
                                    if (removed)
-                                       make_present(*removed);
+                                       make_present(*removed, pending);
                                },
                                [removed, added]()
                                {
-                                   if (removed)
-                                       make_absent(*removed);
+                                   const Pending pending =
+                                       removed ? make_absent(*removed) : Pending{};
                                    if (added)
-                                       make_present(*added);
+                                       make_present(*added, pending);
                                }});
 }
 
@@ -359,7 +408,6 @@ std::vector<Series*> replace_series(const Host&                     host,
     auto                 removed = std::make_shared<Transaction>();
     auto                 added   = std::make_shared<Transaction>();
     removed->host = added->host = host;
-    removed->keep_place = added->keep_place = true;
     for (const Replacement& r : replacements)
     {
         AxesBase* axes = resolve(host, r.series.owner);
@@ -376,10 +424,10 @@ std::vector<Series*> replace_series(const Host&                     host,
     }
     if (removed->items.empty())
         return created;
-    make_absent(*removed);
+    const Pending pending = make_absent(*removed);
     for (size_t k = 0; k < added->items.size(); ++k)
         added->items[k].index = removed->items[k].index;
-    make_present(*added);
+    make_present(*added, pending);
     for (const Item& it : added->items)
         if (it.cell->live)
             created.push_back(it.cell->live);

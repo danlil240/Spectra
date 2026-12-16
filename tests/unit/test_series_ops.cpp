@@ -9,6 +9,8 @@
 
 #include <map>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/commands/series_ops.hpp"
@@ -88,7 +90,7 @@ TEST(SeriesOps, RemoveIsUndoableAndRedoable)
 
     EXPECT_TRUE(f.undo.undo());
     ASSERT_EQ(f.ax(1).series().size(), 2u);
-    EXPECT_EQ(f.ax(1).series()[1]->label(), "a");
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");   // back at its place (X2)
 
     EXPECT_TRUE(f.undo.redo());
     ASSERT_EQ(f.ax(1).series().size(), 1u);
@@ -260,6 +262,109 @@ TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
     }
     ASSERT_EQ(f.ax(1).series().size(), 2u);
     EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
+}
+
+namespace
+{
+
+std::vector<std::string> labels_of(const Axes& ax)
+{
+    std::vector<std::string> out;
+    for (const auto& s : ax.series())
+        out.push_back(s->label());
+    return out;
+}
+
+// The app's host: removal waits for the end of the frame (flush()).
+struct DeferredFixture : Fixture
+{
+    std::vector<std::pair<AxesBase*, Series*>> pending;
+
+    DeferredFixture()
+    {
+        host.remove = [this](AxesBase* owner, Series* series)
+        { pending.emplace_back(owner, series); };
+    }
+    void flush()
+    {
+        for (auto& [owner, series] : pending)
+        {
+            auto& list = owner->series_mut();
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                if (list[i].get() == series)
+                {
+                    owner->remove_series(i);
+                    break;
+                }
+            }
+        }
+        pending.clear();
+    }
+};
+
+const std::vector<std::string> ABCD = {"a", "b", "c", "d"};
+
+}   // namespace
+
+// X2: undoing a Move / Cut / Delete puts each series back at its old legend
+// place, not at the end; whatever order the series were selected in.
+TEST(SeriesOps, UndoRestoresLegendOrder)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");
+    auto& b = f.add_line(1, 1.0f, 2.0f, "b");
+    f.add_line(1, 2.0f, 3.0f, "c");
+    auto& d = f.add_line(1, 3.0f, 4.0f, "d");
+
+    series_ops::remove_series(f.host, {{f.ref(1), &d}, {f.ref(1), &b}}, "Delete");
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "c"}));
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+    f.undo.redo();
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+
+    Series* a = f.ax(1).series()[0].get();
+    series_ops::transfer_series(f.host, {{f.ref(1), a}}, f.ref(2), false, "Move");
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"b", "c", "d"}));
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+}
+
+// X2 with the app's deferred removal, for removals and for replacements
+// (Plot as ...) of series that are not next to each other.
+TEST(SeriesOps, UndoRestoresLegendOrderWithDeferredRemoval)
+{
+    DeferredFixture f;
+    auto&           a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&           b = f.add_line(1, 1.0f, 2.0f, "b");
+    auto&           c = f.add_line(1, 2.0f, 3.0f, "c");
+    f.add_line(1, 3.0f, 4.0f, "d");
+
+    series_ops::remove_series(f.host, {{f.ref(1), &c}, {f.ref(1), &a}, {f.ref(1), &b}}, "Delete");
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"d"}));
+    f.undo.undo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+
+    // Replace b and d by copies named B and D.
+    Series* b2 = f.ax(1).series()[1].get();
+    Series* d2 = f.ax(1).series()[3].get();
+    auto    sb = SeriesClipboard::snapshot(*b2);
+    auto    sd = SeriesClipboard::snapshot(*d2);
+    sb.label   = "B";
+    sd.label   = "D";
+    series_ops::replace_series(f.host, {{{f.ref(1), b2}, sb}, {{f.ref(1), d2}, sd}}, "Plot as");
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "B", "c", "D"}));
+    f.undo.undo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+    f.undo.redo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "B", "c", "D"}));
 }
 
 TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)

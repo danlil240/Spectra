@@ -209,11 +209,20 @@ class ImGuiIntegration
     bool has_active_chrome_animations() const;
 
     bool wants_capture_mouse() const;
+    // Same decision from this frame's hover only, once the frame's UI is
+    // built.  wants_capture_mouse() also counts the item hovered last frame,
+    // so the frame after the pointer leaves a button still reports it.
+    bool wants_capture_mouse_this_frame() const;
     // Same decision for a pointer jumping to (x, y) right now, before ImGui has
     // seen it there (automation clicks): a modal, an active item, the chrome
     // outside the canvas or an ImGui window (menu, popup, panel) at the point.
     bool wants_capture_mouse_at(float x, float y) const;
     bool wants_capture_keyboard() const;
+
+   private:
+    bool capture_mouse(bool count_last_frame_item) const;
+
+   public:
     // A popup modal (Settings, export dialog, confirm prompt) is open.
     bool               modal_open() const;
     bool               is_tab_interacting() const;

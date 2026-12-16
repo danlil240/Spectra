@@ -214,6 +214,7 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
 
     if (ui.cmd_palette.is_open())
     {
+        ui.pointer_move_pending = true;
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
@@ -225,10 +226,14 @@ void WindowManager::glfw_cursor_pos_callback(GLFWwindow* window, double x, doubl
     if (!input_is_dragging && imgui_ui
         && (imgui_ui->wants_capture_mouse() || imgui_ui->is_tab_interacting()))
     {
+        // Hover here is last frame's: a move off a window onto the plot ends
+        // up here too.  The frame replays it once ImGui lets go.
+        ui.pointer_move_pending = true;
         if (prev_ctx)
             ImGui::SetCurrentContext(prev_ctx);
         return;
     }
+    ui.pointer_move_pending = false;
 
     if (!input_is_dragging && dock_system.is_split())
     {

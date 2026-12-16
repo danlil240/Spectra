@@ -2697,6 +2697,16 @@ void ImGuiIntegration::render_viewports()
 
 bool ImGuiIntegration::wants_capture_mouse() const
 {
+    return capture_mouse(true);
+}
+
+bool ImGuiIntegration::wants_capture_mouse_this_frame() const
+{
+    return capture_mouse(false);
+}
+
+bool ImGuiIntegration::capture_mouse(bool count_last_frame_item) const
+{
     if (!initialized_)
         return false;
 
@@ -2710,8 +2720,10 @@ bool ImGuiIntegration::wants_capture_mouse() const
     // then, and the wheel scrolled the menu and zoomed the plot under it.
     bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow
                                                      | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
-    bool any_item_hovered   = ImGui::IsAnyItemHovered();
-    bool any_item_active    = ImGui::IsAnyItemActive();
+    // IsAnyItemHovered() also counts the item hovered last frame.
+    bool any_item_hovered = count_last_frame_item ? ImGui::IsAnyItemHovered()
+                                                  : ImGui::GetCurrentContext()->HoveredId != 0;
+    bool any_item_active  = ImGui::IsAnyItemActive();
 
     // If an ImGui item is actively being interacted with (e.g. dragging a slider),
     // always capture — regardless of cursor position.

@@ -166,8 +166,12 @@ void WindowManager::process_sdl3_events()
                             auto& imgui_ui      = ui.imgui_ui;
                             auto& dock_system   = ui.dock_system;
 
+                            ui.event_cursor_x     = event.motion.x;
+                            ui.event_cursor_y     = event.motion.y;
+                            ui.event_cursor_valid = true;
                             if (ui.cmd_palette.is_open())
                             {
+                                ui.pointer_move_pending = true;
                                 request_redraw("sdl_mouse_move");
                                 break;
                             }
@@ -184,11 +188,13 @@ void WindowManager::process_sdl3_events()
                                 && (imgui_ui->wants_capture_mouse()
                                     || imgui_ui->is_tab_interacting()))
                             {
+                                ui.pointer_move_pending = true;
                                 if (prev_ctx)
                                     ImGui::SetCurrentContext(prev_ctx);
                                 request_redraw("sdl_mouse_move");
                                 break;
                             }
+                            ui.pointer_move_pending = false;
 
                             if (!input_is_dragging && dock_system.is_split())
                             {

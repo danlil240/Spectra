@@ -54,6 +54,8 @@ summarise the main changes rather than listing every commit.
   longer zooms the plot; one right-click on a line selects it and opens its menu, also while
   another menu is open.
 - Stacked plots line up when one has a right Y axis, colour bar or outside legend.
+- The hover tooltip and status-bar readout show as soon as the pointer moves from a window
+  (a dialog, menu or panel) onto the plot, instead of after a second move.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
 
 ## [0.5.3] - 2026-12-13

@@ -395,6 +395,49 @@ TEST_F(X11Clipboard, AbandonedPasteDoesNotKillOrHangTheApp)
     EXPECT_EQ(WEXITSTATUS(status), 0) << "an X error ended the app (Xlib's default handler)";
 }
 
+// Which clipboard Copy as Image uses follows the app's window platform, not
+// the session: on a Wayland desktop Spectra runs under XWayland by default.
+TEST(ClipboardRoute, FollowsTheWindowPlatform)
+{
+    using spectra::platform::clipboard_route;
+    using spectra::platform::ClipboardRoute;
+    // An X11 window on a Wayland session (XWayland): the app's own owner.
+    EXPECT_EQ(clipboard_route(true, true, GLFW_PLATFORM_X11), ClipboardRoute::X11First);
+    EXPECT_EQ(clipboard_route(false, true, GLFW_PLATFORM_X11), ClipboardRoute::X11First);
+    // A native Wayland window (SPECTRA_WAYLAND_NATIVE): wl-copy.
+    EXPECT_EQ(clipboard_route(true, true, GLFW_PLATFORM_WAYLAND), ClipboardRoute::WaylandFirst);
+    // No window: by the session.
+    EXPECT_EQ(clipboard_route(true, true, 0), ClipboardRoute::WaylandFirst);
+    EXPECT_EQ(clipboard_route(false, true, 0), ClipboardRoute::X11First);
+}
+
+// The user's desktop: a Wayland session (WAYLAND_DISPLAY and DISPLAY set)
+// without wl-copy, Spectra's window on XWayland.  Copy as Image went to
+// wl-copy because WAYLAND_DISPLAY was set, and failed.
+TEST_F(X11Clipboard, CopyAsImageFromAnXWaylandWindowWorksWithoutWlCopy)
+{
+    ScopedEnv wayland("WAYLAND_DISPLAY", "spectra-test-no-compositor");
+    ScopedEnv no_tools("PATH", empty_path_dir().c_str());
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);   // as configure_glfw_platform() does
+    ASSERT_TRUE(glfwInit());
+    ASSERT_EQ(glfwGetPlatform(), GLFW_PLATFORM_X11);
+
+    const std::string png = fake_png(150 * 1024);
+    std::string       error;
+    const bool        copied =
+        spectra::platform::copy_image_to_clipboard(reinterpret_cast<const uint8_t*>(png.data()),
+                                                   png.size(),
+                                                   &error);
+    EXPECT_TRUE(copied) << error;
+    if (copied)
+    {
+        const auto pasted = paste_like_tk("image/png");
+        ASSERT_TRUE(pasted.has_value()) << "another X11 app could not paste the copied image";
+        EXPECT_TRUE(*pasted == png);
+    }
+    glfwTerminate();
+}
+
 // The path ImGui::SetClipboardText takes in the app (Copy Data, Ctrl+Shift+D).
 TEST_F(X11Clipboard, LargeCopyFromTheAppPastesInOtherX11Apps)
 {

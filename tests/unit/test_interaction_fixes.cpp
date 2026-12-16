@@ -455,6 +455,30 @@ TEST_F(WindowUiFixture, AnnotationDragCancelRestoresTheStartOffset)
 
 // ─── Keyboard pan / zoom: log axes, linked axes, undo ───────────────────────
 
+// 3D spike lines on a 2D figure showed nothing but added an undo step each
+// time, so Ctrl+Z undid an invisible toggle (QA S6-22).  Without 3D axes the
+// command now only says why; with them it still toggles and is undoable.
+TEST_F(WindowUiFixture, SpikeLinesToggleOnA2DFigureChangesNothing)
+{
+    auto&        di    = *ui_->data_interaction;
+    const bool   on    = di.spikes3d_active();
+    const size_t undos = ui_->undo_mgr.undo_count();
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.toggle_spikes_3d"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.toggle_spikes_3d"));
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), undos);
+    EXPECT_EQ(di.spikes3d_active(), on);
+    ASSERT_FALSE(ui_->toasts.empty());
+    EXPECT_EQ(ui_->toasts.toasts().back().title, "No 3D axes");
+
+    Figure fig3d({.width = 400, .height = 300});
+    fig3d.subplot3d(1, 1, 1);
+    active_figure_ = &fig3d;
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.toggle_spikes_3d"));
+    EXPECT_EQ(di.spikes3d_active(), !on);
+    EXPECT_EQ(ui_->undo_mgr.undo_count(), undos + 1);
+    active_figure_ = figure_;
+}
+
 TEST_F(WindowUiFixture, ArrowPanOnLogAxisNeverGoesNonPositive)
 {
     top()->yscale(ScaleType::Log10);

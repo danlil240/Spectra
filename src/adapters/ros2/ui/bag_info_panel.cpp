@@ -385,7 +385,11 @@ void BagInfoPanel::draw_topic_table()
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Topic", ImGuiTableColumnFlags_WidthStretch, 0.50f);
     ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.35f);
-    ImGui::TableSetupColumn("Messages", ImGuiTableColumnFlags_WidthStretch, 0.15f);
+    // The count column is as wide as its header, which no longer reads "Messa..." (QA S7-34).
+    ImGui::TableSetupColumn(
+        "Messages",
+        ImGuiTableColumnFlags_WidthFixed,
+        ImGui::CalcTextSize("Messages").x + 2.0f * ImGui::GetStyle().CellPadding.x);
     ImGui::TableHeadersRow();
 
     for (int i = 0; i < static_cast<int>(summary_.topics.size()); ++i)

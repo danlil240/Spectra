@@ -189,10 +189,14 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                                double y  = json_get_number(req.params_json, "y");
                                double dx = json_get_number(req.params_json, "dx", 0.0);
                                double dy = json_get_number(req.params_json, "dy", 1.0);
+                               // Like a real wheel: over a menu or panel it
+                               // goes to the UI only, not also to the plot.
+                               const bool ui_scroll = ui_owns_click(ui_ctx, x, y);
 #ifdef SPECTRA_USE_IMGUI
                                automation::inject_scroll(ui_ctx, x, y, dx, dy);
 #endif
-                               ui_ctx->input_handler.on_scroll(dx, dy, x, y);
+                               if (!ui_scroll)
+                                   ui_ctx->input_handler.on_scroll(dx, dy, x, y);
                                wake_renderer(app, "scroll");
                                req.response_json = json_ok(req.id);
                            }));

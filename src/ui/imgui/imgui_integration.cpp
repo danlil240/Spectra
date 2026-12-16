@@ -2705,8 +2705,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
     if (ImGui::GetTopMostPopupModal() != nullptr)
         return true;
 
-    bool wants_capture      = ImGui::GetIO().WantCaptureMouse;
-    bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+    bool wants_capture = ImGui::GetIO().WantCaptureMouse;
+    // Also a menu whose submenu has the focus: ImGui reports it as not hovered
+    // then, and the wheel scrolled the menu and zoomed the plot under it.
+    bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow
+                                                     | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
     bool any_item_hovered   = ImGui::IsAnyItemHovered();
     bool any_item_active    = ImGui::IsAnyItemActive();
 

@@ -139,6 +139,7 @@ constexpr float kPlotAreaTimeSliderMinWidth = 120.0f;
 constexpr float kPlotAreaTimeSliderMaxWidth = 220.0f;
 constexpr float kPlotAreaMinViewportHeight  = 96.0f;
 constexpr float kPlotAreaButtonSpacing      = 4.0f;
+constexpr float kPlotSlotHeaderInset        = 10.0f;
 
 #ifdef SPECTRA_USE_IMGUI
 ImVec4 theme_to_imvec4(const spectra::ui::Color& c)
@@ -1856,8 +1857,13 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 const int  n_series = subplot_mgr_->slot_series_count(s);
 
                 const bool show_slot_header = multi_slot || has;
+                // The canvas frame is drawn along the content edge: keep the header text
+                // clear of its rounded border ("Plot 1" read "lot 1", QA S7-33).
                 if (show_slot_header)
+                {
+                    ImGui::Indent(kPlotSlotHeaderInset);
                     ImGui::BeginGroup();
+                }
 
                 const std::string ylim_popup_id  = std::format("ylim_{}", s);
                 const std::string style_popup_id = std::format("style_{}", s);
@@ -2180,7 +2186,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 }
 
                 if (show_slot_header)
+                {
                     ImGui::EndGroup();
+                    ImGui::Unindent(kPlotSlotHeaderInset);
+                }
 
                 // Right-click context menu on subplot slot.
                 if (has && ImGui::BeginPopupContextItem("##slot_ctx"))

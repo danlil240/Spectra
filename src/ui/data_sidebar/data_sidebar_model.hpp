@@ -105,6 +105,21 @@ class DataSidebarModel
     // Where Plot / double-click / Enter put a field (the active plot).
     void set_target_provider(TargetFn fn) { target_fn_ = std::move(fn); }
 
+    // Context menu "Plot in New Subplot / New Figure" (QA S2-16).  The host
+    // makes the new subplot or figure, calls `plot` with it and wraps the
+    // whole as one undo step; without a placer those items are not offered.
+    enum class PlotPlace
+    {
+        NewSubplot,
+        NewFigure,
+    };
+    using PlotFn  = std::function<PlotResult(const PlotTarget&)>;
+    using PlaceFn = std::function<PlotResult(PlotPlace, const PlotFn& plot)>;
+    void set_placer(PlaceFn fn) { place_fn_ = std::move(fn); }
+    bool has_placer() const { return static_cast<bool>(place_fn_); }
+    // Plot field row `row` into a new subplot or figure.
+    PlotResult plot_row_in(size_t row, PlotPlace place);
+
     // Re-list every provider's sources and rebuild the rows.
     void                           refresh();
     const std::vector<DataSource>& sources(size_t provider) const;
@@ -221,6 +236,7 @@ class DataSidebarModel
     PlotKind                                   plot_as_kind_ = PlotKind::Line;
     std::vector<std::vector<DataSource>>       sources_;
     TargetFn                                   target_fn_;
+    PlaceFn                                    place_fn_;
 
     std::string                           query_;
     std::unordered_map<std::string, bool> expanded_;

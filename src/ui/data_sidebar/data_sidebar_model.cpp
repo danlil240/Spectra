@@ -500,6 +500,20 @@ PlotResult DataSidebarModel::plot_row_as(size_t row, PlotKind kind)
     return r;
 }
 
+PlotResult DataSidebarModel::plot_row_in(size_t row, PlotPlace place)
+{
+    if (row >= rows_.size() || rows_[row].kind != RowKind::Field)
+        return {false, "Not a field"};
+    if (!place_fn_)
+        return plot_row(row);
+    PlotResult result =
+        place_fn_(place, [this, row](const PlotTarget& t) { return plot_row(row, t); });
+    // A placer that did not get to plot (e.g. a 3D figure) still reports.
+    if (!result.ok && !result.message.empty())
+        set_status(result.message, true);
+    return result;
+}
+
 PlotResult DataSidebarModel::plot_field(size_t            provider,
                                         uint64_t          source_key,
                                         uint64_t          field_key,

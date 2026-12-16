@@ -113,6 +113,8 @@ class DataSidebar
         PlotRow,
         PlotAgain,   // context menu "Plot": always adds a series
         PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
+        PlotInNewSubplot,
+        PlotInNewFigure,
         ToggleRow,
         StartSource,
         StopSource,

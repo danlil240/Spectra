@@ -367,6 +367,46 @@ TEST(SeriesOps, UndoRestoresLegendOrderWithDeferredRemoval)
     EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "B", "c", "D"}));
 }
 
+// QA S2-16 / X3: "Plot in New Subplot" from the Data panel.  The subplot
+// goes away when nothing was plotted into it, and with the plot's undo.
+TEST(SeriesOps, FillNewSubplotIsOneStepAndLeavesNoEmptySubplot)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");
+    EXPECT_EQ(
+        series_ops::fill_new_subplot(f.host, 1, &f.ax(1), "Plot", [](Axes&) { return false; }),
+        nullptr);
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+    EXPECT_EQ(f.undo.undo_count(), 0u);
+
+    const auto counts = series_ops::count_series(f.host);
+    Axes*      made   = series_ops::fill_new_subplot(
+        f.host,
+        1,
+        &f.ax(1),
+        "Plot in New Subplot",
+        [&](Axes& ax)
+        {
+            ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{2.0f, 3.0f});
+            series_ops::record_added_since(f.host, counts, "Plot");
+            return true;
+        });
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(made->series().size(), 1u);
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+    EXPECT_EQ(f.undo.undo_description(), "Plot in New Subplot");
+
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    EXPECT_EQ(made->series().size(), 1u);
+}
+
 TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)
 {
     Fixture f;

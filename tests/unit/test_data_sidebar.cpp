@@ -334,6 +334,65 @@ TEST(DataSidebarModel, PlotFailuresSetErrorStatus)
     EXPECT_EQ(logs->plotted.size(), 1u);
 }
 
+// QA S2-16: the field menu offers "Plot in New Subplot / New Figure".  The
+// host's placer makes the target and plots into it; without one, nothing
+// is offered and plot_row_in() plots into the current target.
+TEST(DataSidebarModel, PlotInNewSubplotOrFigureGoesThroughThePlacer)
+{
+    DataSidebarModel model;
+    auto*            logs = add_logs(model);
+    Figure           fig({.width = 320, .height = 240});
+    Axes&            current = fig.subplot(2, 1, 1);
+    Axes&            other   = fig.subplot(2, 1, 2);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &current;
+            return t;
+        });
+    model.refresh();
+    const int alt = find_row(model, "alt");
+    ASSERT_GE(alt, 0);
+
+    EXPECT_FALSE(model.has_placer());
+    EXPECT_TRUE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(logs->last_target.axes, &current);
+
+    std::vector<DataSidebarModel::PlotPlace> asked;
+    model.set_placer(
+        [&](DataSidebarModel::PlotPlace place, const DataSidebarModel::PlotFn& plot)
+        {
+            asked.push_back(place);
+            if (place == DataSidebarModel::PlotPlace::NewFigure)
+                return PlotResult{false, "no room"};
+            PlotTarget t;
+            t.axes      = &other;
+            t.figure_id = 5;
+            return plot(t);
+        });
+    EXPECT_TRUE(model.has_placer());
+    EXPECT_TRUE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(logs->last_target.axes, &other);
+    EXPECT_EQ(logs->last_target.figure_id, 5u);
+    EXPECT_EQ(model.status(), "plotted 0");
+
+    const size_t plots = logs->plotted.size();
+    EXPECT_FALSE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewFigure).ok);
+    EXPECT_EQ(logs->plotted.size(), plots);
+    EXPECT_EQ(model.status(), "no room");
+    EXPECT_TRUE(model.status_is_error());
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_EQ(asked[1], DataSidebarModel::PlotPlace::NewFigure);
+
+    // Not a field: the placer is not asked.
+    EXPECT_FALSE(model.plot_row_in(0, DataSidebarModel::PlotPlace::NewFigure).ok);
+    EXPECT_EQ(asked.size(), 2u);
+}
+
 TEST(DataSidebarModel, DragPayloadsNativeOrGeneric)
 {
     DataSidebarModel model;

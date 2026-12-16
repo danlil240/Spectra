@@ -515,16 +515,22 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                               "plot");
         }
 
-        // Context menu.  The panel's zero item spacing must not reach it:
-        // ImGui takes the gap between a label and its shortcut ("Remove from
-        // Plot   Enter") from ItemSpacing.x when the popup begins.
-        const ImVec2 menu_spacing(ui::tokens::SPACE_2, ui::tokens::SPACE_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, menu_spacing);
-        const bool menu_open = ImGui::BeginPopupContextItem("##ctx");
-        ImGui::PopStyleVar();
-        if (menu_open)
+        // Context menu, styled like the app's other menus (S2-16): the
+        // panel's own zero item spacing made the rows touch.  The style
+        // stays pushed for the "Plot as" submenu too.
+        const auto& menu_colors = ui::theme();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(menu_colors.bg_elevated, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(menu_colors.border_subtle, 0.4f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(ui::tokens::SPACE_8 * 5.0f, 0.0f),
+                                            ImVec2(FLT_MAX, FLT_MAX));
+        if (ImGui::BeginPopupContextItem("##ctx"))
         {
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, menu_spacing);
             model_.select(static_cast<size_t>(i));
             auto pick = [&](Pending what)
             {
@@ -548,8 +554,19 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         }
                     ImGui::EndMenu();
                 }
+                if (model_.has_placer())
+                {
+                    // Live topics subscribe through the topic monitor,
+                    // which picks the subplot itself.
+                    const bool live = prov && prov->id() == "topics";
+                    if (!live && ImGui::MenuItem("Plot in New Subplot", nullptr, false, !disabled))
+                        pick(Pending::PlotInNewSubplot);
+                    if (ImGui::MenuItem("Plot in New Figure", nullptr, false, !disabled))
+                        pick(Pending::PlotInNewFigure);
+                }
                 if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
                     pick(Pending::PlotRow);
+                ImGui::Separator();
                 if (ImGui::MenuItem("Copy Name") && src)
                 {
                     const DataField&  f    = src->fields[r.field];
@@ -618,9 +635,10 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         break;
                 }
             }
-            ImGui::PopStyleVar();
             ImGui::EndPopup();
         }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(4);
 
         // ── Row contents ──
         dl->PushClipRect(p, ImVec2(p.x + avail, p.y + row_h), true);
@@ -762,6 +780,14 @@ void DataSidebar::run_pending_actions()
         case Pending::PlotAs:
             if (r.kind == RowKind::Field)
                 model_.plot_row_as(pending_row_, pending_kind_);
+            break;
+        case Pending::PlotInNewSubplot:
+        case Pending::PlotInNewFigure:
+            if (r.kind == RowKind::Field)
+                model_.plot_row_in(pending_row_,
+                                   what == Pending::PlotInNewFigure
+                                       ? DataSidebarModel::PlotPlace::NewFigure
+                                       : DataSidebarModel::PlotPlace::NewSubplot);
             break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);

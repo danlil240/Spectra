@@ -21,6 +21,7 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/series_ops.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
@@ -368,6 +369,56 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr]() { return ui::data_sidebar::active_figure_target(*fm); });
+            // "Plot in New Subplot / New Figure" (S2-16).  A new subplot
+            // goes below the last one of the active figure and is taken away
+            // again by the plot's undo step.
+            ui->data_sidebar.model().set_placer(
+                [fm = ui->fig_mgr, imgui = ui->imgui_ui.get()](
+                    ui::data_sidebar::DataSidebarModel::PlotPlace     place,
+                    const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
+                {
+                    using Place = ui::data_sidebar::DataSidebarModel::PlotPlace;
+                    if (place == Place::NewFigure)
+                    {
+                        const FigureId id  = fm->create_figure(FigureConfig{});
+                        Figure*        fig = fm->registry().get(id);
+                        if (!fig)
+                            return ui::data_sidebar::PlotResult{false, "Could not open a figure"};
+                        ui::data_sidebar::PlotTarget t;
+                        t.axes      = &fig->subplot(1, 1, 1);
+                        t.figure_id = id;
+                        return plot(t);
+                    }
+                    const ui::data_sidebar::PlotTarget cur =
+                        ui::data_sidebar::active_figure_target(*fm);
+                    Figure* fig = fm->registry().get(cur.figure_id);
+                    if (!fig || !cur.axes)
+                        return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
+                    // An empty single plot is used as it is.
+                    if (fig->axes().size() == 1 && cur.axes->series().empty())
+                        return plot(cur);
+                    const Axes* last = nullptr;
+                    for (const auto& ax : fig->axes())
+                        if (ax)
+                            last = ax.get();
+                    ui::data_sidebar::PlotResult result{
+                        false,
+                        "A 3D figure has no subplot grid to add to"};
+                    series_ops::fill_new_subplot(imgui->series_ops_host(),
+                                                 cur.figure_id,
+                                                 last,
+                                                 "Plot in New Subplot",
+                                                 [&](Axes& made)
+                                                 {
+                                                     ui::data_sidebar::PlotTarget t;
+                                                     t.axes      = &made;
+                                                     t.figure_id = cur.figure_id;
+                                                     result      = plot(t);
+                                                     // Only when the series is in it.
+                                                     return result.ok && !made.series().empty();
+                                                 });
+                    return result;
+                });
             // Plotted fields carry their series colour; activating one again
             // removes the series (deferred, like every other removal).
             ui->data_sidebar.model().set_series_hooks(

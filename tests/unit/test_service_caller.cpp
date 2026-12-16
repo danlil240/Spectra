@@ -571,6 +571,19 @@ TEST_F(PanelTest, SetCallerPointer)
     EXPECT_EQ(&caller_, p.caller());
 }
 
+// QA S7-38: in bag review the list held only Spectra's own parameter services.
+TEST(ServiceCallerPanelStatic, OwnNodeServicesAreRecognised)
+{
+    EXPECT_TRUE(ServiceCallerPanel::is_node_service("/spectra_ros/get_parameters", "/spectra_ros"));
+    EXPECT_TRUE(
+        ServiceCallerPanel::is_node_service("/ns/spectra_ros/list_parameters", "/ns/spectra_ros"));
+    EXPECT_FALSE(
+        ServiceCallerPanel::is_node_service("/spectra_ros2/get_parameters", "/spectra_ros"));
+    EXPECT_FALSE(ServiceCallerPanel::is_node_service("/talker/get_parameters", "/spectra_ros"));
+    EXPECT_FALSE(ServiceCallerPanel::is_node_service("/spectra_ros", "/spectra_ros"));
+    EXPECT_FALSE(ServiceCallerPanel::is_node_service("/spectra_ros/x", ""));
+}
+
 TEST_F(PanelTest, RequestRefreshFlag)
 {
     // Just verifies it doesn't crash; actual service list requires ROS2.

@@ -133,6 +133,12 @@ struct WindowUIContext
     // autosave (wired by make_file_commands / build_window_ui_context).
     DocumentSession document;
 
+    // OS window title.  spectra-px4 and spectra-ros name themselves here and
+    // supply what they have open (log, session, bag) as the title's document;
+    // their windows show one app view, so the internal "Figure 1" is left out.
+    std::string                  title_app_name = "Spectra";
+    std::function<std::string()> title_document;
+
     // Opens any file the user hands to this window (File > Open..., drag and
     // drop): .spectra, CSV/TSV, ULog/MCAP.  Set by make_file_commands().
     std::function<bool(const std::string&)> open_file_fn;

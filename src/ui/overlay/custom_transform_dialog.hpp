@@ -23,6 +23,8 @@ class SettingsStore;
 namespace spectra::ui
 {
 
+class ToastQueue;
+
 // True when `formula` reads other series (s0_y, a series name): such a
 // preset needs the series of a figure.
 bool formula_reads_series(const std::string& formula);
@@ -97,6 +99,11 @@ class CustomTransformDialog
     const std::string& validation_error() const { return validation_error_; }   // why not valid
     // Applies the formula as the Apply button does; false when nothing applied.
     bool apply();
+    // After apply(): "3999 of 3999 samples have no value and are left as gaps"
+    // when the formula gave NaN where the series had values (sqrt(-1)), else "".
+    // Also shown as a warning toast when a toast queue is set.
+    const std::string& apply_gaps() const { return apply_gaps_; }
+    void               set_toast_queue(ToastQueue* toasts) { toasts_ = toasts; }
 
    private:
     void draw_formula_input();
@@ -120,6 +127,8 @@ class CustomTransformDialog
     char        formula_buf_[1024] = {};
     char        name_buf_[256]     = {};
     std::string validation_error_;
+    std::string apply_gaps_;
+    ToastQueue* toasts_ = nullptr;
     std::string preset_status_;
     bool        preset_status_is_warn_ = false;
     bool        formula_valid_         = false;

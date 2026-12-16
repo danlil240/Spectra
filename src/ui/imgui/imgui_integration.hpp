@@ -27,12 +27,14 @@
     #include "ui/input/plot_cursor.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
+    #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/inspector.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/commands/series_ops.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/shell/fps_badge.hpp"
 
     #ifdef SPECTRA_USE_GLFW
@@ -207,6 +209,10 @@ class ImGuiIntegration
     bool has_active_chrome_animations() const;
 
     bool wants_capture_mouse() const;
+    // Same decision for a pointer jumping to (x, y) right now, before ImGui has
+    // seen it there (automation clicks): a modal, an active item, the chrome
+    // outside the canvas or an ImGui window (menu, popup, panel) at the point.
+    bool wants_capture_mouse_at(float x, float y) const;
     bool wants_capture_keyboard() const;
     // A popup modal (Settings, export dialog, confirm prompt) is open.
     bool               modal_open() const;
@@ -244,10 +250,16 @@ class ImGuiIntegration
     // Interaction state getters
     bool     should_reset_view() const { return reset_view_; }
     void     clear_reset_view() { reset_view_ = false; }
-    ToolMode get_interaction_mode() const { return interaction_mode_; }
+    ToolMode get_interaction_mode() const
+    {
+        return shared_tool_mode_ ? *shared_tool_mode_ : interaction_mode_;
+    }
     // The active tool.  ImGuiIntegration owns it (nav rail, tool commands and
     // shortcuts all set it here) and mirrors it to the input handler.
     void set_interaction_mode(ToolMode mode);
+    // One tool for every window of the app (QA S2-27): windows given the same
+    // cell follow each other's tool, and a new window starts with it.
+    void set_shared_tool_mode(std::shared_ptr<ToolMode> cell);
     // Cursor the plot area asks for this frame (set by build_ui).  Hosts that
     // have no ImGui platform backend (Qt, embed) map it to their own cursors.
     PlotCursor plot_cursor() const { return plot_cursor_; }
@@ -270,6 +282,10 @@ class ImGuiIntegration
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
+    // The Axes menu: date/time X, add subplot, link / unlink axes.
+    std::vector<MenuItem> axes_menu_items();
+    // Right-click menu of the pane splitter `splitter` (a split node id).
+    std::vector<MenuItem> splitter_menu_items(SplitPane::PaneId splitter);
     SeriesTransformHooks  series_transform_hooks();
     // Plot the Transforms menu targets when nothing is selected.
     Axes* transform_current_plot() const;
@@ -277,6 +293,28 @@ class ImGuiIntegration
     bool  is_plot_overlay_dialog_open() const { return plot_overlay_dialog_.is_open(); }
     ui::PlotOverlayDialog&       plot_overlay_dialog() { return plot_overlay_dialog_; }
     const ui::PlotOverlayDialog& plot_overlay_dialog() const { return plot_overlay_dialog_; }
+
+    // ── Plot as Line / Scatter / Bar / Histogram (imgui_plot_types.cpp) ──
+    // What Plot > <kind> acts on: the selected series, else the only one of
+    // the current plot.
+    PlotAsTargets plot_as_targets();
+    // Why Plot > <kind> does nothing now ("Select the series first"), "" when
+    // it acts.
+    std::string plot_as_menu_reason(PlotKind kind);
+    // Plot > <kind> and the plot.as_* commands (a toast says why when not).
+    void plot_targets_as(PlotKind kind);
+    // Draw `series` as `kind`, one undo step: line / scatter / bar in place,
+    // a histogram in a new subplot below (a new figure when there is no room).
+    bool plot_series_as(Figure& figure, const std::vector<PlotAsTarget>& series, PlotKind kind);
+    // The series context menu's "Plot as" submenu.
+    void draw_series_plot_as_menu(Figure& figure, AxesBase* owner, Series* target, float item_h);
+    // "Applies to: ..." line of the Plot menu's Plot Selected Series As section.
+    std::string plot_as_applies_to();
+    // The Inspector's Type switch on the current figure's series `s`.
+    void plot_inspected_series_as(Series& s, PlotKind kind);
+    // The CSV Column Picker's "Plot as" combo.
+    void draw_csv_plot_as_combo(bool is_3d);
+
     // Appearance is the Settings modal's first tab (the former Theme Settings).
     bool is_theme_settings_visible() const;
 
@@ -299,6 +337,7 @@ class ImGuiIntegration
         cursor_data_3d_    = true;
     }
     void set_zoom_level(float zoom) { zoom_level_ = zoom; }
+    void set_zoom_level_y(float zoom) { zoom_level_y_ = zoom; }
     void set_gpu_time(float ms) { gpu_time_ms_ = ms; }
 
     // Injected ThemeManager (not owned). Must be set before init().
@@ -408,7 +447,14 @@ class ImGuiIntegration
 
     // Undoable add / remove / move of series (cut, paste, delete, legend
     // "Move to", drops): figure lookup, deferred removal and the undo stack.
-    void set_series_ops_host(series_ops::Host host) { series_ops_host_ = std::move(host); }
+    void set_series_ops_host(series_ops::Host host)
+    {
+        series_ops_host_ = std::move(host);
+        // Inspector > Series "Y Axis" field: left / right, undoable.
+        inspector_.set_on_series_y_axis(
+            [this](AxesBase* owner, Series& s, bool right)
+            { move_series_y_axis({series_ops::find_axes(series_ops_host_, owner), &s}, right); });
+    }
     const series_ops::Host& series_ops_host() const { return series_ops_host_; }
 
     // The figure and axes under a screen point, among the figures on screen:
@@ -461,8 +507,17 @@ class ImGuiIntegration
     // gestures, with a link to the online documentation.
     bool is_shortcut_sheet_open() const { return shortcut_sheet_open_; }
     void set_shortcut_sheet_open(bool open) { shortcut_sheet_open_ = open; }
-    bool is_plugins_panel_visible() const { return show_plugins_panel_; }
-    void set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
+    // Help > About: a small window naming the app, its version and docs.
+    void show_about(std::string app_name, std::string tagline)
+    {
+        about_app_name_ = std::move(app_name);
+        about_tagline_  = std::move(tagline);
+        about_open_     = true;
+    }
+    bool               is_about_open() const { return about_open_; }
+    const std::string& about_app_name() const { return about_app_name_; }
+    bool               is_plugins_panel_visible() const { return show_plugins_panel_; }
+    void               set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
 
     // Topics panel.
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
@@ -685,6 +740,10 @@ class ImGuiIntegration
     void                    set_spectrum_settings(const SpectrumSettings& s);
     void                    open_spectrum_options();
     bool                    is_spectrum_options_open() const { return spectrum_options_open_; }
+    // Statistics window (Tools > Statistics..., S5-27): the active figure's
+    // series, or the selection.
+    void                 open_statistics() { statistics_panel_.set_open(true); }
+    ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
     void set_spectrum_redraw_handler(std::function<bool(const SpectrumSettings&)> redraw,
                                      std::function<bool()> active_is_spectrum)
     {
@@ -747,6 +806,11 @@ class ImGuiIntegration
     // Select @p series and show its properties in the inspector's Series tab
     // (opens the inspector when hidden).
     void show_series_in_inspector(Figure& figure, Series* series);
+    // Move @p target to the left or right Y axis (with the rest of the series
+    // selection when it is part of it), as one undo step.
+    void move_series_y_axis(const series_ops::SeriesRef& target, bool right);
+    // A series changed axes (left <-> right Y axis): selection and data tips follow it.
+    void on_series_changed_axes(Series* series, Axes* from, Axes* to);
     // Make @p series of @p figure the only selected series; false when not found.
     bool select_only_series(Figure& figure, Series* series);
     // Show the inspector panel; no-op when it is visible.
@@ -916,6 +980,7 @@ class ImGuiIntegration
     void draw_inspector_toggle();
     void draw_status_bar();
     void draw_split_view_splitters();
+    void draw_splitter_menu();
     void draw_pane_tab_headers();
     void draw_axes_context_menu(Figure& figure);
     void draw_series_rename_popup(Figure& figure);
@@ -930,6 +995,7 @@ class ImGuiIntegration
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
     void draw_shortcut_sheet();
+    void draw_about_window();
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
@@ -1023,11 +1089,12 @@ class ImGuiIntegration
     bool render_figure_        = true;    // Vulkan figure rendering (independent of canvas UI)
     bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
     bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
-    SpectrumTimeUnit spectrum_time_unit_ = SpectrumTimeUnit::Auto;
-    SpectrumSettings spectrum_settings_;
-    SpectrumSettings spectrum_options_edit_;   // what the open dialog shows
-    bool             spectrum_options_open_ = false;
-    std::string      spectrum_options_status_;
+    SpectrumTimeUnit    spectrum_time_unit_ = SpectrumTimeUnit::Auto;
+    SpectrumSettings    spectrum_settings_;
+    SpectrumSettings    spectrum_options_edit_;   // what the open dialog shows
+    bool                spectrum_options_open_ = false;
+    std::string         spectrum_options_status_;
+    ui::StatisticsPanel statistics_panel_;
 
     std::function<bool(const SpectrumSettings&)> spectrum_redraw_;
     std::function<bool()>                        spectrum_is_active_;
@@ -1064,6 +1131,8 @@ class ImGuiIntegration
     // Interaction state
     bool     reset_view_       = false;
     ToolMode interaction_mode_ = ToolMode::Pan;
+    // The tool shared with the app's other windows (S2-27); null: own tool.
+    std::shared_ptr<ToolMode> shared_tool_mode_;
 
     // Plot-area cursor (see plot_cursor()).  The GLFW crosshair cursor is
     // applied by hand since ImGui has no crosshair; crosshair_applied_ tracks
@@ -1083,6 +1152,7 @@ class ImGuiIntegration
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
     float  zoom_level_        = 1.0f;
+    float  zoom_level_y_      = 1.0f;
     float  gpu_time_ms_       = 0.0f;
 
     // Status-bar FPS badge: "Idle" when rendering on demand, live FPS otherwise.
@@ -1152,6 +1222,9 @@ class ImGuiIntegration
     // Plugins panel state
     bool                     show_plugins_panel_  = false;
     bool                     shortcut_sheet_open_ = false;
+    bool                     about_open_          = false;
+    std::string              about_app_name_;
+    std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
     std::string              plugin_panel_status_;
@@ -1269,6 +1342,8 @@ class ImGuiIntegration
     };
     PaneTabDragState pane_tab_drag_;
     bool             pane_tab_hovered_ = false;   // True when mouse is over a pane tab header
+    // The splitter whose right-click menu is open (S2-21).
+    SplitPane::PaneId splitter_menu_pane_ = 0;
 
     // Animated tab positions: keyed by (pane_id, figure_index) so each
     // pane gets independent animation state (prevents shaking after splits)
@@ -1334,6 +1409,17 @@ class ImGuiIntegration
 
    private:
     NewFigureFn new_figure_fn_;
+
+   public:
+    // Closes a figure (undo of a histogram that opened one).  Unset: such a
+    // figure stays open on undo.
+    void set_close_figure_callback(std::function<void(FigureId)> fn)
+    {
+        close_figure_fn_ = std::move(fn);
+    }
+
+   private:
+    std::function<void(FigureId)> close_figure_fn_;
 
    public:
     // ── File model: unsaved changes, recovery, toasts (imgui_file_model.cpp) ──
@@ -1438,6 +1524,9 @@ class ImGuiIntegration
     CsvPickerModel          csv_picker_;   // data + X / Y / Z selection, filter, layout
     bool                    csv_data_loaded_      = false;
     bool                    csv_dialog_appearing_ = false;   // focus filter, reset scroll
+    // Window size the picker was last placed for: a resize centres it again.
+    float csv_dialog_display_w_ = 0.0f;
+    float csv_dialog_display_h_ = 0.0f;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

@@ -9,11 +9,14 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "math/spectrum_view.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 namespace spectra
 {
@@ -72,9 +75,31 @@ std::string lower(std::string_view s)
     return out;
 }
 
+// The PSD of a signal in "unit" is in unit^2/Hz; in dB it is relative to 1 unit^2/Hz.
+constexpr const char* PSD_UNIT = "unit\xC2\xB2/Hz";   // U+00B2 superscript two
+
+std::string psd_db_label()
+{
+    return std::string("PSD [dB re 1 ") + PSD_UNIT + "]";
+}
+
+// The series label, with the stem of the CSV file it was read from when the
+// label does not name it yet: spectra of "sig" from two files are told apart
+// by their tab and legend, "sig (logA_200hz)" and "sig (logB_50hz)" (S5-13).
 std::string series_name(const Series& series)
 {
-    return series.label().empty() ? std::string("series") : series.label();
+    std::string name = series.label().empty() ? std::string("series") : series.label();
+    const auto  b    = parse_data_binding(series.data_binding());
+    if (!b || b->scheme != BindingScheme::Csv || b->source.empty())
+        return name;
+    std::string_view stem = b->source;
+    const size_t     dot  = stem.find_last_of('.');
+    if (dot != std::string_view::npos && dot > 0)
+        stem = stem.substr(0, dot);
+    const std::string tag = " (" + std::string(stem) + ")";
+    if (name.find(tag) == std::string::npos)
+        name += tag;
+    return name;
 }
 
 }   // namespace
@@ -193,10 +218,22 @@ bool spectrum_source(const Series&    series,
             return false;
         }
     }
-    out.name = series_name(series);
-    out.view = view;
-    out.unit = unit;
+    out.name   = series_name(series);
+    out.view   = view;
+    out.unit   = unit;
+    out.series = &series;
     return true;
+}
+
+std::string spectrum_snapshot_note(const SpectrumSource& source)
+{
+    if (!source.live)
+        return {};
+    const double span = source.t.size() >= 2 ? source.t.back() - source.t.front() : 0.0;
+    std::string  note = " (snapshot: " + std::format("{:.1f}", span) + " s of data";
+    if (!source.taken.empty())
+        note += ", taken " + source.taken;
+    return note + ")";
 }
 
 bool build_spectrum_figure(Figure&                 figure,
@@ -247,11 +284,14 @@ bool build_spectrum_figure(Figure&                 figure,
         else
             line.set_y(std::span<const float>(sp.db));
         line.label(name);
-        ax.title(
-            "Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
-            + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : ""));
+        ax.title("Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
+                 + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : "")
+                 + spectrum_snapshot_note(source));
         ax.xlabel("Frequency [Hz]");
-        ax.ylabel(settings.linear ? "PSD [units\xC2\xB2/Hz]" : "PSD [dB]");
+        ax.ylabel(settings.linear ? std::string("PSD [") + PSD_UNIT + "]" : psd_db_label());
+        // Hover and data tips: "f [Hz]" / "PSD [dB]", no dy/dx (S5-15).
+        ax.readout(
+            {"f [Hz]", settings.linear ? std::string("PSD") : std::string("PSD [dB]"), false});
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
         return true;
@@ -270,7 +310,9 @@ bool build_spectrum_figure(Figure&                 figure,
     image.label(name + " [dB]");
     image.set_show_in_legend(false);   // the colorbar says what the colours mean
     ax.show_colorbar(true);
-    ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg));
+    ax.set_colorbar_label(psd_db_label());
+    ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg)
+             + spectrum_snapshot_note(source));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");
     ax.auto_fit();
@@ -302,6 +344,15 @@ FigureId open_spectrum_figure(FigureManager&          figures,
     SpectrumSource source;
     if (!spectrum_source(series, view, unit, source, error))
         return INVALID_FIGURE_ID;   // nothing created yet
+    return open_spectrum_figure(figures, std::move(source), error, settings, source_out);
+}
+
+FigureId open_spectrum_figure(FigureManager&          figures,
+                              SpectrumSource          source,
+                              std::string&            error,
+                              const SpectrumSettings& settings,
+                              SpectrumSource*         source_out)
+{
     const FigureId previous = figures.active_index();
     const FigureId id       = figures.create_figure(FigureConfig{});
     Figure*        figure   = figures.get_figure(id);
@@ -324,6 +375,24 @@ FigureId open_spectrum_figure(FigureManager&          figures,
     if (source_out)
         *source_out = std::move(source);
     return id;
+}
+
+bool refresh_spectrum_source(SpectrumSource&    source,
+                             const std::string& taken_now,
+                             std::string&       error)
+{
+    if (!source.series)
+    {
+        error = "the spectrum has no source series";
+        return false;
+    }
+    SpectrumSource fresh;
+    if (!spectrum_source(*source.series, source.view, source.unit, fresh, error))
+        return false;
+    fresh.live  = source.live;
+    fresh.taken = taken_now;
+    source      = std::move(fresh);
+    return true;
 }
 
 }   // namespace spectra

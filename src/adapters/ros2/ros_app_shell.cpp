@@ -133,12 +133,10 @@ bool env_flag_is_truthy(const char* value)
            || text == "on" || text == "ON";
 }
 
-constexpr float kPlotAreaMinWindowWidth     = 900.0f;
-constexpr float kPlotAreaMinWindowHeight    = 200.0f;
-constexpr float kPlotAreaTimeSliderMinWidth = 120.0f;
-constexpr float kPlotAreaTimeSliderMaxWidth = 220.0f;
-constexpr float kPlotAreaMinViewportHeight  = 96.0f;
-constexpr float kPlotAreaButtonSpacing      = 4.0f;
+constexpr float kPlotAreaMinWindowWidth    = 900.0f;
+constexpr float kPlotAreaMinWindowHeight   = 200.0f;
+constexpr float kPlotAreaMinViewportHeight = 96.0f;
+constexpr float kPlotSlotHeaderInset       = 10.0f;
 
 #ifdef SPECTRA_USE_IMGUI
 ImVec4 theme_to_imvec4(const spectra::ui::Color& c)
@@ -1147,7 +1145,10 @@ bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
     // fields) it keeps its normal copy meaning.
     if (shortcut.mods == spectra::KeyMod::Control && shortcut.key == KEY_C)
         return !text_input_active && plot_area_focused;
-    if (shortcut.mods != spectra::KeyMod::None || shortcut.key == KEY_ESCAPE)
+    constexpr int KEY_F1  = 290;
+    constexpr int KEY_F25 = 314;
+    if (shortcut.mods != spectra::KeyMod::None || shortcut.key == KEY_ESCAPE
+        || (shortcut.key >= KEY_F1 && shortcut.key <= KEY_F25))
         return true;
     return !text_input_active && plot_area_focused;
 }
@@ -1206,8 +1207,9 @@ void RosAppShell::unregister_commands()
     forget_commands();
 }
 
-// Keys the ROS shell handles, and what the core table bound to the same key.
-// Binding a ROS shortcut replaces the core binding for that key.
+// Keys the ROS shell handles: each is the key of the main-app command it
+// stands for (the same action has the same key in Spectra, spectra-px4 and
+// spectra-ros).  Binding a ROS shortcut replaces the core binding for that key.
 //
 //   Key           ROS command            Core binding (replaced)
 //   R             ros.plot.reset         view.reset
@@ -1219,24 +1221,50 @@ void RosAppShell::unregister_commands()
 //                 ros.bag.step_forward   view.pan_right      only with a bag open)
 //   End           ros.bag.seek_end       view.follow_live   (bag end; only with a bag open)
 //   Escape        ros.plot.cancel        app.cancel (still run by ros.plot.cancel)
-//   Ctrl+Shift+S  ros.screenshot         file.save_as
 //   Ctrl+C        ros.export.copy_tsv    series.copy        (plot data as TSV; Plot Area only)
-//   Ctrl+Shift+W  ros.session.save       app.close_window (hidden below)
+//   Ctrl+O        ros.session.load       file.open
+//   Ctrl+S        ros.session.save       file.save
+//   Ctrl+Shift+S  ros.session.save_as    file.save_as
+//   F12           ros.screenshot         tools.screenshot_window
 //   Ctrl+K        (core command)         app.command_palette (kept)
+std::span<const spectra::CommandEquivalent> RosAppShell::core_command_equivalents()
+{
+    static constexpr spectra::CommandEquivalent kEquivalents[] = {
+        {"view.reset", "ros.plot.reset"},
+        {"view.autofit", "ros.plot.autofit"},
+        {"view.toggle_grid", "ros.plot.toggle_grid"},
+        {"anim.toggle_play", "ros.live_pause"},
+        {"view.home", "ros.plot.resume_all"},
+        {"view.pan_left", "ros.bag.step_back"},
+        {"view.pan_right", "ros.bag.step_forward"},
+        {"view.follow_live", "ros.bag.seek_end"},
+        {"app.cancel", "ros.plot.cancel"},
+        {"series.copy", "ros.export.copy_tsv"},
+        {"file.open", "ros.session.load"},
+        {"file.save", "ros.session.save"},
+        {"file.save_as", "ros.session.save_as"},
+        {"tools.screenshot_window", "ros.screenshot"},
+        {"help.about", "ros.app.about"},
+    };
+    return kEquivalents;
+}
+
 void RosAppShell::hide_core_commands(spectra::CommandRegistry& registry,
                                      spectra::ShortcutManager& shortcuts)
 {
     // The app has no inspector: the first four would open an empty panel
     // beside its own.  The ROS panels live in the first window only, so a new
     // window, or a figure moved to one, would be a plain Spectra window, and
-    // closing the window is File > Exit (its Ctrl+Shift+W saves the session).
+    // closing the window is File > Exit.  Help > About names spectra-ros
+    // (ros.app.about).
     for (const char* id : {"view.fullscreen",
                            "panel.toggle_inspector",
                            "series.edit_style",
                            "axes.edit_properties",
                            "app.new_window",
                            "figure.move_to_window",
-                           "app.close_window"})
+                           "app.close_window",
+                           "help.about"})
     {
         shortcuts.unbind_command(id);
         registry.unregister_command(id);
@@ -1403,21 +1431,34 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
     registry.register_command("ros.bag.close", "Close Bag", [this]() { close_bag(); }, "", "Bag");
 
     // ── Session commands ──
+    // The session is this app's document: Ctrl+S / Ctrl+Shift+S / Ctrl+O as
+    // Save / Save As / Open in Spectra (it was Ctrl+Shift+W, the close-window
+    // chord elsewhere).
     registry.register_command(
         "ros.session.save",
         "Save Session",
         [this]() { show_session_save_dialog_ = true; },
-        "Ctrl+Shift+W",
+        "Ctrl+S",
+        "Session");
+    registry.register_command(
+        "ros.session.save_as",
+        "Save Session As...",
+        [this]()
+        {
+            session_save_path_buf_    = RosSessionManager::default_session_path(cfg_.node_name);
+            show_session_save_dialog_ = true;
+        },
+        "Ctrl+Shift+S",
         "Session");
     registry.register_command(
         "ros.session.load",
-        "Load Session",
+        "Open Session...",
         [this]() { show_session_load_dialog_ = true; },
-        "",
+        "Ctrl+O",
         "Session");
     registry.register_command(
         "ros.session.merge",
-        "Merge Session",
+        "Import Session...",
         [this]() { show_session_merge_dialog_ = true; },
         "",
         "Session");
@@ -1489,7 +1530,7 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
             const std::string path = RosScreenshotExport::make_screenshot_path("", "spectra_ros");
             screenshot_export_->take_screenshot(path);
         },
-        "Ctrl+Shift+S",
+        "F12",   // as Spectra's Screenshot (Window)...; Ctrl+Shift+S is Save Session As
         "Tools");
 
     // ── Export (CSV, TSV) and bag recording ──
@@ -1503,9 +1544,10 @@ void RosAppShell::register_commands(spectra::CommandRegistry& registry,
         [this]() { open_about_popup_ = true; },
         "",
         "App");
+    // The ROS keys alone; Help > Keyboard Shortcuts (F1) lists every key.
     registry.register_command(
         "ros.app.shortcuts",
-        "Keyboard Shortcuts",
+        "ROS Keyboard Shortcuts",
         [this]() { open_shortcuts_popup_ = true; },
         "",
         "App");
@@ -1856,8 +1898,13 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 const int  n_series = subplot_mgr_->slot_series_count(s);
 
                 const bool show_slot_header = multi_slot || has;
+                // The canvas frame is drawn along the content edge: keep the header text
+                // clear of its rounded border ("Plot 1" read "lot 1", QA S7-33).
                 if (show_slot_header)
+                {
+                    ImGui::Indent(kPlotSlotHeaderInset);
                     ImGui::BeginGroup();
+                }
 
                 const std::string ylim_popup_id  = std::format("ylim_{}", s);
                 const std::string style_popup_id = std::format("style_{}", s);
@@ -2180,7 +2227,10 @@ void RosAppShell::draw_plot_area(bool* p_open)
                 }
 
                 if (show_slot_header)
+                {
                     ImGui::EndGroup();
+                    ImGui::Unindent(kPlotSlotHeaderInset);
+                }
 
                 // Right-click context menu on subplot slot.
                 if (has && ImGui::BeginPopupContextItem("##slot_ctx"))
@@ -2290,7 +2340,7 @@ void RosAppShell::draw_plot_area(bool* p_open)
                             {.label   = bag_prompt ? "Browse bag topics" : "Browse topics",
                              .id      = "browse",
                              .primary = true},
-                            {.label = "Load session", .id = "load", .primary = false},
+                            {.label = "Open session", .id = "load", .primary = false},
                         };
                         const int action = spectra::ui::widgets::empty_state(
                             spectra::ui::Icon::ChartLine,
@@ -3857,9 +3907,21 @@ void RosAppShell::draw_service_caller(bool* p_open)
         ros_panels_->draw_service_caller(p_open);
 }
 
-std::string RosAppShell::window_title() const
+std::string RosAppShell::window_document_name() const
 {
-    return "Spectra ROS2 \xe2\x80\x94 " + cfg_.node_name;
+    auto name_of = [](const std::string& path)
+    {
+        std::filesystem::path p(path);
+        if (!p.has_filename())   // a bag folder given as "dir/"
+            p = p.parent_path();
+        const std::string name = p.filename().string();
+        return name.empty() ? path : name;
+    };
+    if (!session_path_.empty())
+        return name_of(session_path_);
+    if (core_ && core_->bag_player() && core_->bag_player()->is_open())
+        return name_of(core_->bag_player()->bag_path());
+    return {};
 }
 
 bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::string& type_hint)
@@ -4576,7 +4638,10 @@ SaveResult RosAppShell::save_session(const std::string& path)
         r.error = "session manager not initialised";
         return r;
     }
-    return session_mgr_->save(capture_session(), path);
+    SaveResult r = session_mgr_->save(capture_session(), path);
+    if (r.ok)
+        session_path_ = r.path.empty() ? path : r.path;
+    return r;
 }
 
 LoadResult RosAppShell::load_session(const std::string& path)
@@ -4592,6 +4657,8 @@ LoadResult RosAppShell::load_session(const std::string& path)
     if (lr.ok)
     {
         apply_session(lr.session);
+        if (path != autosave_path_)
+            session_path_ = path;
         session_status_msg_   = "Session loaded";
         session_status_timer_ = 3.0f;
     }
@@ -4712,7 +4779,7 @@ void RosAppShell::draw_session_load_dialog()
                             ImVec2(0.5f, 0.5f));
 
     bool open = true;
-    if (ImGui::Begin("Load Session##g3",
+    if (ImGui::Begin("Open Session##g3",
                      &open,
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar))
     {
@@ -4734,7 +4801,7 @@ void RosAppShell::draw_session_load_dialog()
                                                    ImGuiInputTextFlags_EnterReturnsTrue);
 
         ImGui::Spacing();
-        if (ImGui::Button("Load", ImVec2(80, 0)) || enter_submit)
+        if (ImGui::Button("Open", ImVec2(80, 0)) || enter_submit)
         {
             LoadResult lr = load_session(load_buf);
             if (!lr.ok)

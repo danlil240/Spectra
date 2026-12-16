@@ -800,7 +800,7 @@ void RobotModelDisplay::ensure_description()
         description_sub_ = node_->create_subscription<std_msgs::msg::String>(
             topic_,
             description_qos_.choose(*node_, topic_, 1),
-            [inbox = inbox_](const std_msgs::msg::String::SharedPtr msg)
+            [inbox = inbox_](const std_msgs::msg::String::ConstSharedPtr msg)
             {
                 std::lock_guard<std::mutex> lock(inbox->mutex);
                 inbox->description = msg->data;
@@ -843,7 +843,7 @@ void RobotModelDisplay::ensure_parameter()
                 "/parameter_events",
                 rclcpp::ParameterEventsQoS(),
                 [inbox = inbox_, node, name = parameter_name_](
-                    const rcl_interfaces::msg::ParameterEvent::SharedPtr event)
+                    const rcl_interfaces::msg::ParameterEvent::ConstSharedPtr event)
                 {
                     if (event->node != node)
                         return;
@@ -924,7 +924,7 @@ void RobotModelDisplay::ensure_joint_states()
         joint_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
             joint_state_topic_,
             joint_qos_.choose(*node_, joint_state_topic_, 10),
-            [inbox = inbox_](const sensor_msgs::msg::JointState::SharedPtr msg)
+            [inbox = inbox_](const sensor_msgs::msg::JointState::ConstSharedPtr msg)
             {
                 const JointStateFrame       frame = adapt_joint_state(*msg);
                 std::lock_guard<std::mutex> lock(inbox->mutex);

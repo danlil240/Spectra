@@ -339,6 +339,31 @@ Axes* csv_axes_at(Figure& fig, float x, float y)
     return nullptr;
 }
 
+namespace
+{
+
+// The picker's "Plot as" choice for a column just plotted as `line` on `ax`.
+// A blocked conversion (too many rows for bars) keeps the line.  Returns the
+// axes the result is on (a histogram may go to a new subplot).
+Axes* draw_as(Figure& fig, Axes& ax, LineSeries& line, PlotKind kind)
+{
+    if (kind != PlotKind::Histogram)
+    {
+        if (kind != PlotKind::Line)
+            convert_series_now(ax, line, kind);
+        return &ax;
+    }
+    const Series* made = histogram_now(fig, ax, line);
+    for (auto& a : fig.axes_mut())
+        if (a && made)
+            for (const auto& sp : a->series())
+                if (sp.get() == made)
+                    return a.get();
+    return &ax;
+}
+
+}   // namespace
+
 size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request)
 {
     if (!request.data)
@@ -415,14 +440,23 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         for (size_t k = 0; k < y_cols.size(); ++k)
         {
             Axes& ax = fig.subplot(rows, 1, static_cast<int>(used + k + 1));
-            if (plot_csv_column(ax, data, file, request.x_col, static_cast<size_t>(y_cols[k])))
+            if (LineSeries* line =
+                    plot_csv_column(ax, data, file, request.x_col, static_cast<size_t>(y_cols[k])))
             {
                 if (ax.ylabel().empty())
                     ax.ylabel(data.header(static_cast<size_t>(y_cols[k])));
+                // Each column's histogram is alone on its subplot: the next
+                // palette colour per column, as lines on one axes get.
+                if (request.kind == PlotKind::Histogram && line->has_auto_color())
+                    line->set_auto_color_index(static_cast<int>(k));
+                draw_as(fig, ax, *line, request.kind);
                 made.push_back(&ax);
                 ++added;
             }
         }
+        // Histograms: each subplot keeps its own values axis.
+        if (request.kind == PlotKind::Histogram)
+            return added;
         // One x axis for the column: zoom and pan move every subplot, and only
         // the bottom one carries the x label.
         fig.share_x(ShareAxes::All);
@@ -438,12 +472,20 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
         ax = (!fig.axes().empty() && fig.axes().front()) ? fig.axes().front().get()
                                                          : &fig.subplot(1, 1, 1);
     const bool was_empty = ax->series().empty();
+    // Histograms of several columns overlay on the axes the first one went to.
+    Axes* col_ax = ax;
     for (int c : y_cols)
     {
-        if (plot_csv_column(*ax, data, file, request.x_col, static_cast<size_t>(c)))
+        if (LineSeries* line =
+                plot_csv_column(*col_ax, data, file, request.x_col, static_cast<size_t>(c)))
+        {
+            Axes* on = draw_as(fig, *col_ax, *line, request.kind);
+            if (request.kind == PlotKind::Histogram)
+                col_ax = on;
             ++added;
+        }
     }
-    if (was_empty && ax->ylabel().empty())
+    if (was_empty && ax->ylabel().empty() && request.kind != PlotKind::Histogram)
         ax->ylabel(shared_y_label(data, y_cols));
     return added;
 }

@@ -15,6 +15,7 @@
     #include "data_marker.hpp"
     #include "ui/input/input.hpp"
     #include "legend_interaction.hpp"
+    #include "offview_hint.hpp"
     #include "ui/input/region_select.hpp"
     #include "tooltip.hpp"
     #include "ui/workspace/overlay_snapshot.hpp"
@@ -66,6 +67,14 @@ class DataInteraction
 
     // Nearest-point result from the last update
     const NearestPointResult& nearest_point() const { return nearest_; }
+    // The nearest point to a screen position, found now (a right-click acts
+    // on the line under it, also when no pointer move reached the plot since
+    // the pointer came off a window).
+    const NearestPointResult& nearest_point_at(double screen_x, double screen_y)
+    {
+        refresh_pointer_state(screen_x, screen_y);
+        return nearest_;
+    }
 
     // Status-bar X/Y/Z of the 3D pick of the last update(): the scatter / line
     // point or surface / mesh vertex the 3D tooltip shows.  False when the
@@ -86,6 +95,11 @@ class DataInteraction
     float crosshair_opacity() const { return crosshair_.opacity(); }
     // Cursor readout of the last update() (what the overlays were drawn for).
     const CursorReadout& last_cursor() const { return last_cursor_; }
+    // Where the crosshair is drawn: on the sample the hover tooltip reads
+    // while it reads one (so both show the same X and Y, S3-18), else at the
+    // pointer.  The compare-at-X readout (when shown instead of the tooltip)
+    // reads at the pointer, so it keeps it there.
+    CursorReadout crosshair_cursor() const;
     // Screen-space viewport of the axes under the cursor at the last update().
     const Rect& active_viewport() const { return active_viewport_; }
     void        toggle_crosshair() { crosshair_.toggle(); }
@@ -118,6 +132,8 @@ class DataInteraction
 
     // Tooltip control
     bool tooltip_active() const { return tooltip_.enabled(); }
+    // The hover tooltip is fading in or out: keep drawing frames (S5-12).
+    bool tooltip_animating() const { return tooltip_.animating(); }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
     // True while something else has the pointer, such as a panel that lies over the axes or hides
@@ -135,6 +151,12 @@ class DataInteraction
     void clear_markers();
     void insert_marker(size_t idx, DataMarker m) { markers_.insert(idx, std::move(m)); }
     const std::vector<DataMarker>& markers() const { return markers_.markers(); }
+    // @p series moved from @p from to @p to (left <-> right Y axis): its data
+    // tips follow it.
+    void retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
+    {
+        markers_.retarget_series_axes(series, from, to);
+    }
 
     // Toggle a data label (datatip) on a point: adds if absent, removes if present.
     // Returns true if a label was added.
@@ -346,6 +368,18 @@ class DataInteraction
     void draw_marker_deltas(Figure& figure, ImDrawList* dl);
     // Spike lines of the hovered 3D point (spikes3d_active()); true when drawn.
     bool draw_spikes_3d(ImDrawList* dl);
+    // Plot areas whose view holds no data: arrows toward it and an "A to fit"
+    // hint (QA S3-11).  Returns how many plot areas got the hint.
+    int draw_offview_hints(Figure& figure, ImDrawList* dl);
+
+   public:
+    // Off-view search cache (tests read recomputes()).
+    const offview::OffViewTracker& offview_tracker() const { return offview_; }
+    int                            offview_hints_drawn() const { return offview_hints_drawn_; }
+
+   private:
+    offview::OffViewTracker offview_;
+    int                     offview_hints_drawn_ = 0;
 
     // Tip being dragged (-1: none) and the sample it started on.
     int    drag_marker_      = -1;

@@ -2,6 +2,7 @@
 
     #include "imgui_integration_internal.hpp"
 
+    #include <cstdio>
     #include <cstring>
     #include <format>
 
@@ -11,6 +12,7 @@
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -61,14 +63,28 @@ static bool icon_label_button(const char* icon_codepoint,
     ImGuiStorage* storage        = ImGui::GetStateStorage();
     ImGuiID       hover_anim_id  = ImGui::GetID("hover_anim");
     ImGuiID       active_anim_id = ImGui::GetID("active_anim");
+    ImGuiID       tip_off_id     = ImGui::GetID("tip_off");
     ImGui::InvisibleButton("##btn", ImVec2(width, cell_h));
     bool clicked = ImGui::IsItemClicked();
     bool hovered = ImGui::IsItemHovered();
+    // A click dismisses the tooltip until the pointer leaves the button: the
+    // panel it opens is right next to the rail and the tooltip would sit on
+    // its rows (S2-35).
+    if (clicked || !hovered)
+        storage->SetBool(tip_off_id, clicked);
     // The label is drawn under the icon; a tooltip only adds something when it
-    // says more (e.g. the tool's key).
-    if (tooltip && *tooltip && std::strcmp(tooltip, label) != 0
-        && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+    // says more (e.g. the tool's key).  It sits right of the rail, level with
+    // the button, not at the pointer, and a click hides it until the pointer leaves.
+    if (tooltip && ui::shell::NavRail::tooltip_wanted(tooltip, label, active)
+        && !storage->GetBool(tip_off_id) && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+    {
+        const ImVec2 bmin = ImGui::GetItemRectMin();
+        const ImVec2 bmax = ImGui::GetItemRectMax();
+        ImGui::SetNextWindowPos(ImVec2(bmax.x + ui::tokens::SPACE_1, (bmin.y + bmax.y) * 0.5f),
+                                ImGuiCond_Always,
+                                ImVec2(0.0f, 0.5f));
         ImGui::SetTooltip("%s", tooltip);
+    }
     float dt       = ImGui::GetIO().DeltaTime;
     float hover_t  = storage->GetFloat(hover_anim_id, hovered ? 1.0f : 0.0f);
     float active_t = storage->GetFloat(active_anim_id, active ? 1.0f : 0.0f);
@@ -261,11 +277,8 @@ void ImGuiIntegration::draw_fallback_menus()
     ui::shell::MenuBar& bar = fallback_menu_bar();
     ui::shell::SpectraAppShell::sync_plugin_export_menu(bar, this);
     ui::shell::SpectraAppShell::sync_recent_layouts_menu(bar, this);
-    bar.draw_inline(
-        [this, &bar](const char* label, const std::vector<ui::shell::MenuAction>& items) {
-            draw_menubar_menu(label,
-                              ui::shell::to_imgui_menu_items(items, bar.shortcut_resolver()));
-        });
+    bar.draw_inline([this](const char* label, const std::vector<MenuItem>& items)
+                    { draw_menubar_menu(label, items); });
 }
 
 // ─── Legacy Methods (removed — use SpectraAppShell / draw_command_bar) ────────
@@ -335,6 +348,13 @@ void ImGuiIntegration::draw_menubar_menu(const char* label, const std::vector<Me
 
     // Anchor popup at button's bottom-left corner (not at mouse position)
     ImGui::SetNextWindowPos(ImVec2(btn_pos.x, btn_max.y + 2.0f));
+    // A menu taller than the room below the button scrolls inside the window
+    // instead of running off its bottom edge (QA S3-33).
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(0.0f, 0.0f),
+        ImVec2(FLT_MAX,
+               std::max(ImGui::GetIO().DisplaySize.y - (btn_max.y + 2.0f) - ui::tokens::SPACE_2,
+                        4.0f * ImGui::GetFrameHeight())));
 
     // Modern popup styling
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
@@ -1037,106 +1057,102 @@ void ImGuiIntegration::draw_command_bar()
             draw_fallback_menus();
         }
 
-        ImGui::SameLine();
-
-        // Axes menu — link/unlink axes across subplots (2D and 3D).  Every
-        // item runs the axes.* registry command (also in the palette).
-        {
-            std::vector<MenuItem> axes_items;
-
-            // Commands that act on the current plot (the last one clicked).
-            auto run = [this](const char* id)
-            {
-                return [this, id]()
-                {
-                    if (command_registry_)
-                        command_registry_->execute(id);
-                };
-            };
-            if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
-            {
-                axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
-                axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
-                axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
-                axes_items.emplace_back("", nullptr);
-            }
-
-            std::vector<Axes*> axes2d;
-            size_t             n3d = 0;
-            if (current_figure_)
-            {
-                for (auto& ax : current_figure_->axes_mut())
-                    if (ax)
-                        axes2d.push_back(ax.get());
-                for (auto& ab : current_figure_->all_axes_mut())
-                    if (dynamic_cast<Axes3D*>(ab.get()))
-                        ++n3d;
-            }
-            const bool can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
-            const bool can_link_3d = axis_link_mgr_ && n3d >= 2;
-
-            auto link_item = [&](const char* label, const char* id, LinkAxis axis, bool enabled)
-            {
-                MenuItem item(label,
-                              enabled ? std::function<void()>(
-                                            [this, id]()
-                                            {
-                                                if (command_registry_)
-                                                    command_registry_->execute(id);
-                                            })
-                                      : nullptr);
-                if (shortcut_manager_ && command_registry_)
-                    item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, id);
-                const bool linked = axis_link_mgr_ && axes2d.size() >= 2
-                                    && axes_all_linked(*axis_link_mgr_, axes2d, axis);
-                item.checked = [linked]() { return linked; };
-                if (!enabled)
-                    item.tooltip = [axis]() -> std::string
-                    {
-                        return axis == LinkAxis::Z ? "Needs two or more 3D subplots in the figure"
-                                                   : "Needs two or more subplots in the figure";
-                    };
-                axes_items.push_back(std::move(item));
-            };
-            link_item("Link X Axes", "axes.link_x", LinkAxis::X, can_link);
-            link_item("Link Y Axes", "axes.link_y", LinkAxis::Y, can_link);
-            link_item("Link Z Axes", "axes.link_z", LinkAxis::Z, can_link_3d);
-            link_item("Link All Axes", "axes.link_all", LinkAxis::Both, can_link);
-            axes_items.emplace_back("", nullptr);
-            {
-                MenuItem item("Link X Across All Figures",
-                              [this]()
-                              {
-                                  if (command_registry_)
-                                      command_registry_->execute("axes.link_x_all_figures");
-                              });
-                axes_items.push_back(std::move(item));
-            }
-            {
-                const bool any_links =
-                    axis_link_mgr_ && (axis_link_mgr_->group_count() > 0 || n3d >= 2);
-                MenuItem item("Unlink All",
-                              any_links ? std::function<void()>(
-                                              [this]()
-                                              {
-                                                  if (command_registry_)
-                                                      command_registry_->execute("axes.unlink_all");
-                                              })
-                                        : nullptr);
-                axes_items.push_back(std::move(item));
-            }
-
-            draw_menubar_menu("Axes", axes_items);
-        }
-
-        ImGui::SameLine();
-
-        draw_menubar_menu("Transforms", transforms_menu_items());
-
+        // Axes and Transforms are menus of the app shell (after Plot, before
+        // Tools and Help): see SpectraAppShell::populate_core_menus.
         (void)font_heading_;
     }
 
     end_command_bar();
+}
+
+// Axes menu — link/unlink axes across subplots (2D and 3D).  Every item runs
+// the axes.* registry command (also in the palette).
+std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::axes_menu_items()
+{
+    std::vector<MenuItem> axes_items;
+
+    // Commands that act on the current plot (the last one clicked).
+    auto run = [this](const char* id)
+    {
+        return [this, id]()
+        {
+            if (command_registry_)
+                command_registry_->execute(id);
+        };
+    };
+    if (command_registry_ && command_registry_->find("axes.toggle_x_datetime"))
+    {
+        axes_items.emplace_back("X Axis as Date/Time", run("axes.toggle_x_datetime"));
+        axes_items.emplace_back("Add Subplot Below", run("figure.add_subplot_below"));
+        axes_items.emplace_back("Add Subplot Right", run("figure.add_subplot_right"));
+        axes_items.emplace_back("", nullptr);
+    }
+
+    std::vector<Axes*> axes2d;
+    size_t             n3d = 0;
+    if (current_figure_)
+    {
+        for (auto& ax : current_figure_->axes_mut())
+            if (ax)
+                axes2d.push_back(ax.get());
+        for (auto& ab : current_figure_->all_axes_mut())
+            if (dynamic_cast<Axes3D*>(ab.get()))
+                ++n3d;
+    }
+    const bool can_link    = axis_link_mgr_ && (axes2d.size() >= 2 || n3d >= 2);
+    const bool can_link_3d = axis_link_mgr_ && n3d >= 2;
+
+    auto link_item = [&](const char* label, const char* id, LinkAxis axis, bool enabled)
+    {
+        MenuItem item(label,
+                      enabled ? std::function<void()>(
+                                    [this, id]()
+                                    {
+                                        if (command_registry_)
+                                            command_registry_->execute(id);
+                                    })
+                              : nullptr);
+        if (shortcut_manager_ && command_registry_)
+            item.shortcut = menu_shortcut_text(shortcut_manager_, command_registry_, id);
+        const bool linked =
+            axis_link_mgr_ && axes2d.size() >= 2 && axes_all_linked(*axis_link_mgr_, axes2d, axis);
+        item.checked = [linked]() { return linked; };
+        if (!enabled)
+            item.tooltip = [axis]() -> std::string
+            {
+                return axis == LinkAxis::Z ? "Needs two or more 3D subplots in the figure"
+                                           : "Needs two or more subplots in the figure";
+            };
+        axes_items.push_back(std::move(item));
+    };
+    link_item("Link X Axes", "axes.link_x", LinkAxis::X, can_link);
+    link_item("Link Y Axes", "axes.link_y", LinkAxis::Y, can_link);
+    link_item("Link Z Axes", "axes.link_z", LinkAxis::Z, can_link_3d);
+    link_item("Link All Axes", "axes.link_all", LinkAxis::Both, can_link);
+    axes_items.emplace_back("", nullptr);
+    {
+        MenuItem item("Link X Across All Figures",
+                      [this]()
+                      {
+                          if (command_registry_)
+                              command_registry_->execute("axes.link_x_all_figures");
+                      });
+        axes_items.push_back(std::move(item));
+    }
+    {
+        const bool any_links = axis_link_mgr_ && (axis_link_mgr_->group_count() > 0 || n3d >= 2);
+        MenuItem   item("Unlink All",
+                      any_links ? std::function<void()>(
+                                      [this]()
+                                      {
+                                          if (command_registry_)
+                                              command_registry_->execute("axes.unlink_all");
+                                      })
+                                  : nullptr);
+        axes_items.push_back(std::move(item));
+    }
+
+    return axes_items;
 }
 
 std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items()
@@ -1194,23 +1210,41 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                              nullptr);
     xform_items.emplace_back("", nullptr);
 
-    for (const auto& name : names)
+    // Grouped under headings (Math, Scale, Calculus, Signal, Plugins), each
+    // item saying what it does on hover (S5-23).
+    for (const auto& group : transform_menu_groups(names))
     {
-        if (name == "Identity")
-            continue;   // No-op transform hidden from menu
-        const bool parameterized =
-            (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT");
-        const std::string label = parameterized ? (name + "...") : name;
-        if (has_targets)
-            xform_items.emplace_back(label, [this, name]() { apply_menu_transform(name); });
-        else
+        MenuItem heading(group.heading, nullptr);
+        heading.heading = true;
+        xform_items.push_back(std::move(heading));
+        for (const auto& entry : group.entries)
         {
-            MenuItem item(label, nullptr);
+            MenuItem item(entry.label,
+                          has_targets ? std::function<void()>([this, name = entry.name]()
+                                                              { apply_menu_transform(name); })
+                                      : nullptr);
             if (targets.needs_selection())
                 item.tooltip = []() -> std::string
                 { return "Select the series to transform first (click a line)"; };
+            else
+                item.tooltip = [tip = entry.tooltip]() { return tip; };
             xform_items.push_back(std::move(item));
         }
+    }
+    // A first-order low-pass is a formula: open it ready to edit the cutoff.
+    {
+        MenuItem heading("Filter", nullptr);
+        heading.heading = true;
+        xform_items.push_back(std::move(heading));
+        MenuItem lowpass("Low-pass...",
+                         [this]()
+                         {
+                             open_transform_dialog();
+                             custom_transform_dialog_.set_formula("lowpass(y, 5)");
+                         });
+        lowpass.tooltip = []() -> std::string
+        { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
+        xform_items.push_back(std::move(lowpass));
     }
 
     xform_items.emplace_back("", nullptr);
@@ -1238,6 +1272,12 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                 { return "Select one line or scatter series first (click a line)"; };
             xform_items.push_back(std::move(item));
         }
+        // On a spectrum tab: read its source again (a live series grew, S5-32).
+        if (spectrum_is_active_ && spectrum_is_active_()
+            && command_registry_->find("data.refresh_spectrum"))
+            xform_items.emplace_back("Refresh Spectrum",
+                                     [this]()
+                                     { command_registry_->execute("data.refresh_spectrum"); });
     }
 
     return xform_items;
@@ -1300,7 +1340,7 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
     if (targets.needs_selection())
         return;   // the menu item is disabled; never guess which series
-    if (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT")
+    if (transform_asks_parameters(name))
     {
         xform_param_name_ = name;
         xform_param_open_ = true;
@@ -1321,6 +1361,9 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
                      name,
                      result.applied,
                      transform_overwrite_ ? "overwrite" : "copy");
+    // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
+    if (const auto gaps = transform_gaps_message(result, name); !gaps.empty() && toasts_)
+        toasts_->warning(name + ": some samples have no value", gaps);
 }
 
 void ImGuiIntegration::open_transform_dialog()
@@ -1333,6 +1376,7 @@ void ImGuiIntegration::open_transform_dialog()
                                                    [this](bool v) { set_transform_overwrite(v); });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
+    custom_transform_dialog_.set_toast_queue(toasts_);
     custom_transform_dialog_.open(current_figure_);
     custom_transform_dialog_.preselect(
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot()));
@@ -1443,13 +1487,30 @@ void ImGuiIntegration::draw_plugins_panel()
                                + ", failed/skipped " + std::to_string(failed);
     }
 
+    // Where "Rescan Default" looks (S5-30): plugins are found only there and
+    // in the folders added below.
+    ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
+
     ImGui::Spacing();
     ImGui::TextUnformatted("Custom scan directories:");
-    ImGui::PushItemWidth(-120.0f);
+    ImGui::PushItemWidth(-200.0f);
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
     ImGui::PopItemWidth();
     ImGui::SameLine();
-    if (ImGui::Button("Add Dir"))
+    bool add_dir = false;
+    if (ImGui::Button("Browse...") && native_dialogs_enabled())
+    {
+        DialogEnvGuard env_guard;
+        const char*    chosen = tinyfd_selectFolderDialog("Plugin folder to scan",
+                                                       PluginManager::default_plugin_dir().c_str());
+        if (chosen && chosen[0] != '\0')
+        {
+            std::snprintf(plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_), "%s", chosen);
+            add_dir = true;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Add Dir") || add_dir)
     {
         std::string dir = plugin_scan_dir_buf_;
         if (!dir.empty())
@@ -1549,6 +1610,7 @@ void ImGuiIntegration::draw_plugins_panel()
         ImGui::TextWrapped("Description: %s",
                            plugin.description.empty() ? "(none)" : plugin.description.c_str());
         ImGui::TextWrapped("Path: %s", plugin.path.c_str());
+        ImGui::TextWrapped("%s", plugin_manager_->contributions(plugin).c_str());
 
         const auto& pc = theme_colors();
         if (plugin.diagnostics.quarantined)
@@ -1806,7 +1868,8 @@ void ImGuiIntegration::draw_nav_rail()
                                   font_icon_,
                                   label_font,
                                   btn_w,
-                                  btn_scale))
+                                  btn_scale,
+                                  label))
             {
                 on_click();
             }
@@ -1828,7 +1891,7 @@ void ImGuiIntegration::draw_nav_rail()
 
         // ── Group 3: Data tools ──
         toggle_btn(ui::Icon::MapPin,
-                   "Markers",
+                   "Data Tips",
                    (data_interaction_ != nullptr) && !data_interaction_->markers().empty(),
                    [this]()
                    {

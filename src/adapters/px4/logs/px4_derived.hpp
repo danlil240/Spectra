@@ -202,6 +202,11 @@ struct ParsedFormula
 // unknown variable or does not parse.
 bool parse_formula(const std::string& text, ParsedFormula& out, std::string& error);
 
+// Default label of a formula: its text with each operand written as its field path
+// ("battery_status.voltage_v * battery_status.current_a" -> "voltage_v * current_a").  The
+// whole text when two operands have the same path or the formula does not parse.
+std::string formula_short_label(const std::string& text);
+
 // Evaluates a parsed formula.  Operands are linearly resampled onto the first
 // operand's times; samples where an operand is missing or the result is not
 // finite are dropped.  `t` inside a formula is the time since the first sample

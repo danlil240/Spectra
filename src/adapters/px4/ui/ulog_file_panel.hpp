@@ -196,6 +196,22 @@ class ULogFilePanel
     std::string           load_error_;
     const char*           external_filter_{nullptr};
 
+    // Hover text of the field row under the mouse, computed once per field (QA S7-09).
+    struct FieldHover
+    {
+        uint64_t    generation{static_cast<uint64_t>(-1)};
+        uint8_t     log_id{0};
+        std::string key;   // "topic[N].path"
+        std::string text;
+    };
+    FieldHover         field_hover_;
+    const std::string& field_hover_text(const ULogReader&     reader,
+                                        const Px4TopicLister& mgr,
+                                        uint8_t               log_id,
+                                        const std::string&    topic,
+                                        uint8_t               multi_id,
+                                        const std::string&    path);
+
     // Topic tree filter.
     char topic_filter_buf_[128]{};
     // Topics without a single sample ("(0)") are hidden unless asked for.

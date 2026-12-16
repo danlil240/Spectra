@@ -15,7 +15,9 @@
     #include "../data_sidebar/data_sidebar.hpp"
     #include "axes_context_menu_model.hpp"
     #include "ui/commands/axis_scale_actions.hpp"
+    #include "ui/commands/y_axis_ops.hpp"
     #include "ui/overlay/inspector_undo.hpp"
+    #include "ui/overlay/submenu_placement.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/docking/split_view.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -85,7 +87,13 @@ void ImGuiIntegration::draw_csv_dialog()
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
     csv_dialog_appearing_ = false;
-    const ImGuiCond place = appearing ? ImGuiCond_Always : ImGuiCond_Appearing;
+    // After the window is resized the picker is centred and sized again, so
+    // it never sits off-centre or runs past the edge (QA S1-39).
+    const bool resized =
+        io.DisplaySize.x != csv_dialog_display_w_ || io.DisplaySize.y != csv_dialog_display_h_;
+    csv_dialog_display_w_ = io.DisplaySize.x;
+    csv_dialog_display_h_ = io.DisplaySize.y;
+    const ImGuiCond place = appearing || resized ? ImGuiCond_Always : ImGuiCond_Appearing;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             place,
                             ImVec2(0.5f, 0.5f));
@@ -249,8 +257,9 @@ void ImGuiIntegration::draw_csv_dialog()
             // The button row is as tall as the "Plot into" combo next to it.
             const float button_h  = std::max(32.0f * ui_s, frame_h);
             const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
-            const float footer_h  = line_h + spacing_y   // summary / reason
-                                   + button_h;           // layout + buttons
+            const float footer_h  = frame_h + spacing_y   // plot as
+                                   + line_h + spacing_y   // summary / reason
+                                   + button_h;            // layout + buttons
             const float below_h = spacing_y + preview_h + spacing_y + 1.0f + spacing_y + footer_h;
             const float list_h = std::max(ROW_H * 3.0f, ImGui::GetContentRegionAvail().y - below_h);
 
@@ -423,6 +432,7 @@ void ImGuiIntegration::draw_csv_dialog()
             static constexpr const char* LAYOUT_SHORT[] = {"Same axes", "Subplots", "New figure"};
             const std::string            reason         = csv_picker_.blocked_reason();
             const bool                   can_plot       = reason.empty();
+            draw_csv_plot_as_combo(is_3d);
             {
                 // One line, clipped: the summary must not push the buttons around.
                 const std::string line = can_plot ? csv_picker_.summary() : reason;
@@ -511,15 +521,53 @@ void ImGuiIntegration::draw_csv_dialog()
         csv_dialog_open_ = false;
 }
 
+// "Plot as" next to "Plot into" (S2-38): Line, Scatter (each column against
+// the X column), Bar (one bar per row) or Histogram (of each column).
+void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Plot as");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(is_3d);
+    const float w = ImGui::CalcTextSize("Histogram").x + ImGui::GetFrameHeight()
+                    + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(w);
+    const PlotKind current = is_3d ? PlotKind::Line : csv_picker_.kind();
+    if (ImGui::BeginCombo("##csv_plot_as", is_3d ? "3D line" : plot_kind_name(current)))
+    {
+        for (PlotKind kind : ALL_PLOT_KINDS)
+            if (ImGui::Selectable(plot_kind_name(kind), kind == current))
+                csv_picker_.set_kind(kind);
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    // What the choice does, in words, next to it.
+    const CsvData* data = csv_picker_.data();
+    std::string    hint;
+    if (is_3d)
+        hint = "A Z column plots 3D lines";
+    else if (current == PlotKind::Histogram)
+        hint = "Counts of each column's values";
+    else if (current == PlotKind::Bar)
+        hint = "One bar per row";
+    else if (data && csv_picker_.x_col() >= 0)
+        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
+               + data->header(static_cast<size_t>(csv_picker_.x_col()));
+    else
+        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines")
+               + " against the row number";
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f), "%s", hint.c_str());
+}
+
 bool ImGuiIntegration::plot_csv_selection()
 {
     if (!csv_data_loaded_ || !csv_picker_.can_plot())
         return false;
     if (csv_plot_cb_)
     {
-        // Every series the callback creates is one undo step.
-        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
-        CsvPlotRequest                        request =
+        CsvPlotRequest request =
             csv_picker_.make_request(csv_file_path_, csv_target_has_other_data());
         if (auto it = csv_drop_points_.find(csv_file_path_); it != csv_drop_points_.end())
         {
@@ -534,7 +582,21 @@ bool ImGuiIntegration::plot_csv_selection()
             auto* csv = data_sidebar_->csv_provider();
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
-        csv_plot_cb_(request);
+        // Every series the callback creates is one undo step.  Histograms go
+        // to subplots or a figure of their own: undo takes those away too.
+        if (request.kind == PlotKind::Histogram && request.z_col < 0)
+        {
+            plot_as_one_step(series_ops_host_,
+                             new_figure_fn_,
+                             close_figure_fn_,
+                             "Plot CSV columns",
+                             [&]() { csv_plot_cb_(request); });
+        }
+        else
+        {
+            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
+            csv_plot_cb_(request);
+        }
     }
     csv_dialog_open_ = false;
     return true;
@@ -815,7 +877,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     if (ImGui::SliderInt("Overlap", &overlap_pct, 0, 90, "%d %%"))
         e.overlap = static_cast<double>(overlap_pct) / 100.0;
     int scale = e.linear ? 1 : 0;
-    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (units\xC2\xB2/Hz)\0");
+    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0");
     e.linear = scale == 1;
     ImGui::PopItemWidth();
 
@@ -940,6 +1002,40 @@ void ImGuiIntegration::draw_shortcut_sheet()
         shortcut_sheet_open_ = false;
 }
 
+void ImGuiIntegration::draw_about_window()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
+    bool              open  = true;
+    const std::string title = "About " + about_app_name_ + "###about_window";
+    if (ImGui::Begin(title.c_str(),
+                     &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings
+                         | ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetWindowFocus();
+    #ifdef SPECTRA_VERSION_STRING
+        ImGui::Text("%s %s", about_app_name_.c_str(), SPECTRA_VERSION_STRING);
+    #else
+        ImGui::TextUnformatted(about_app_name_.c_str());
+    #endif
+        if (!about_tagline_.empty())
+            ImGui::TextWrapped("%s", about_tagline_.c_str());
+        ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_2));
+        if (command_registry_ && command_registry_->find("help.show")
+            && ImGui::Button("Online Documentation"))
+            command_registry_->execute("help.show");
+        ImGui::SameLine();
+        if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            open = false;
+    }
+    ImGui::End();
+    if (!open)
+        about_open_ = false;
+}
+
 void ImGuiIntegration::draw_cvd_preview_badge()
 {
     if (!theme_mgr_ || theme_mgr_->cvd_preview() == ui::CVDType::None || !layout_manager_)
@@ -1025,6 +1121,40 @@ AxesBase* find_series_owner(Figure& figure, const Series* series)
 constexpr float kSeriesContextSnapPx = 16.0f;
 }   // namespace
 
+void ImGuiIntegration::move_series_y_axis(const series_ops::SeriesRef& target, bool right)
+{
+    const auto side = right ? y_axis_ops::Side::Right : y_axis_ops::Side::Left;
+    std::vector<series_ops::SeriesRef> list;
+    if (selection_ctx_.type == ui::SelectionType::Series
+        && selection_ctx_.is_selected(target.series))
+        list = series_ops::live_selection(series_ops_host_, selection_ctx_);
+    if (list.empty())
+        list.push_back(target);
+    y_axis_ops::move_to_side(
+        series_ops_host_,
+        list,
+        side,
+        side == y_axis_ops::Side::Right ? "Move to right Y axis" : "Move to left Y axis",
+        [this](Series* s, Axes* from, Axes* to) { on_series_changed_axes(s, from, to); });
+}
+
+void ImGuiIntegration::on_series_changed_axes(Series* series, Axes* from, Axes* to)
+{
+    auto follow = [&](Series* s, Axes*& ax, AxesBase*& ab)
+    {
+        if (s == series && (ax == from || ab == from))
+        {
+            ax = to;
+            ab = to;
+        }
+    };
+    follow(selection_ctx_.series, selection_ctx_.axes, selection_ctx_.axes_base);
+    for (auto& e : selection_ctx_.selected_series)
+        follow(e.series, e.axes, e.axes_base);
+    if (data_interaction_)
+        data_interaction_->retarget_series_axes(series, from, to);
+}
+
 void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 {
     if (!input_handler_)
@@ -1090,8 +1220,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     // Detect right-click context intent on PRESS, but only open on RELEASE
     // when there was no drag. This prevents right-drag zoom from spawning a
     // popup that steals the next left click (e.g. first play click after zoom).
+    // A press that only closes an open menu or popup (it is off them) still
+    // counts: one right-click elsewhere on the plot closes the old menu and
+    // opens a new one, as in any desktop app.
     ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !io.WantCaptureMouse)
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !io.WantCaptureMouseUnlessPopupClose)
     {
         AxesBase* hit       = input_handler_->hit_test_all_axes(static_cast<double>(io.MousePos.x),
                                                           static_cast<double>(io.MousePos.y));
@@ -1122,24 +1255,26 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 context_menu_axes_   = context_menu_pressed_axes_;
                 context_menu_series_ = nullptr;
 
+                // The line nearest to where the button went down, looked up
+                // there: the last hover update may predate the pointer
+                // reaching the plot (a move off a window is not the plot's).
+                const NearestPointResult* np = nullptr;
+                if (data_interaction_)
+                    np = &data_interaction_->nearest_point_at(context_menu_press_x_,
+                                                              context_menu_press_y_);
+
                 // A line close to the pointer is the series the menu acts on.
-                if (series_context_menu_enabled_ && data_interaction_)
-                {
-                    const auto& np = data_interaction_->nearest_point();
-                    if (np.found && np.series && np.distance_px <= kSeriesContextSnapPx
-                        && (!series_context_accepts_ || series_context_accepts_(np.series)))
-                        context_menu_series_ = const_cast<Series*>(np.series);
-                }
+                if (series_context_menu_enabled_ && np && np->found && np->series
+                    && np->distance_px <= kSeriesContextSnapPx
+                    && (!series_context_accepts_ || series_context_accepts_(np->series)))
+                    context_menu_series_ = const_cast<Series*>(np->series);
 
                 // The clicked line is selected in every mode; in Select mode a
                 // line up to 40 px away is too (MATLAB-like), never deselected.
                 Series* pick = context_menu_series_;
-                if (!pick && data_interaction_ && interaction_mode_ == ToolMode::Select)
-                {
-                    const auto& np = data_interaction_->nearest_point();
-                    if (np.found && np.distance_px <= 40.0f && np.series)
-                        pick = const_cast<Series*>(np.series);
-                }
+                if (!pick && np && interaction_mode_ == ToolMode::Select && np->found
+                    && np->distance_px <= 40.0f && np->series)
+                    pick = const_cast<Series*>(np->series);
                 select_for_menu(pick);
 
                 ImGui::OpenPopup("##axes_context_menu");
@@ -1167,7 +1302,9 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
 
     if (ImGui::BeginPopup("##axes_context_menu"))
     {
-        AxesBase* ax_base = context_menu_axes_;
+        // Taller than the window, the menu scrolls: its submenus open beside the scrollbar.
+        const ui::SubmenusBesideScrollbar submenus_beside_scrollbar;
+        AxesBase*                         ax_base = context_menu_axes_;
         if (!ax_base)
         {
             ImGui::EndPopup();
@@ -1202,8 +1339,12 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (figure.all_axes()[i].get() == ax_base)
                 axes_idx = static_cast<int>(i);
         }
+        // The subplot's title names it best ("Pitch (deg)"); untitled ones go by number.
         std::string axes_label =
-            (axes_idx >= 0 && axes_count > 1) ? "Subplot " + std::to_string(axes_idx + 1) : "Axes";
+            !ax_base->title().empty()
+                ? ax_base->title()
+                : ((axes_idx >= 0 && axes_count > 1) ? "Subplot " + std::to_string(axes_idx + 1)
+                                                     : "Axes");
         if (ax_3d)
             axes_label += " (3D)";
 
@@ -1249,7 +1390,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         }
         menu_state.legend_visible  = figure.legend().visible;
         menu_state.legend_position = static_cast<int>(figure.legend().position);
-        const auto items           = build_axes_context_menu(menu_state, command_registry_);
+        // On a series the subplot's items fold into one "Subplot 1" submenu.
+        if (context_menu_series_)
+            menu_state.subplot_submenu = axes_label;
+        const auto items = build_axes_context_menu(menu_state, command_registry_);
 
         // Header: the series name over a menu opened on a series, else the axes.
         auto draw_caption = [&colors](const std::string& text)
@@ -1262,22 +1406,75 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopStyleColor();
         };
+        // The series of this subplot the series items can act on (its legend entries, twin
+        // included): a menu opened beside a line, or on one of two close lines, picks the
+        // series here instead of needing a pixel-exact right-click (QA S7-14).
+        std::vector<Series*> pickable;
+        {
+            auto collect = [&pickable](AxesBase* a)
+            {
+                if (!a)
+                    return;
+                for (auto& sp : a->series_mut())
+                    if (sp && sp->show_in_legend() && !sp->label().empty())
+                        pickable.push_back(sp.get());
+            };
+            collect(ax_base);
+            if (ax_2d)
+                collect(ax_2d->twin());
+        }
+        auto fit_name = [](const std::string& text)
+        {
+            return fit_label_middle(text,
+                                    300.0f,
+                                    LabelFont::Label,
+                                    [](const std::string& t, LabelFont)
+                                    { return ImGui::CalcTextSize(t.c_str()).x; })
+                .text;
+        };
+        // Lists `pickable`; choosing one keeps the menu open on that series.
+        auto draw_series_picker = [&](const char* label)
+        {
+            if (!ImGui::BeginMenu(label))
+                return;
+            for (size_t k = 0; k < pickable.size(); ++k)
+            {
+                Series*           s    = pickable[k];
+                const std::string name = fit_name(s->label()) + "##pick" + std::to_string(k);
+                if (ImGui::Selectable(name.c_str(),
+                                      s == context_menu_series_,
+                                      ImGuiSelectableFlags_NoAutoClosePopups))
+                {
+                    // No CloseCurrentPopup(): in a submenu it closes the whole menu.
+                    context_menu_series_ = s;
+                    select_only_series(figure, s);
+                }
+            }
+            ImGui::EndMenu();
+        };
         ImGui::PushFont(font_heading_);
         if (context_menu_series_)
         {
-            const std::string name = fit_label_middle(context_menu_series_->label(),
-                                                      300.0f,
-                                                      LabelFont::Label,
-                                                      [](const std::string& t, LabelFont)
-                                                      { return ImGui::CalcTextSize(t.c_str()).x; })
-                                         .text;
-            draw_caption(name.empty() ? std::string("Series") : name);
+            const std::string name = fit_name(context_menu_series_->label());
+            if (pickable.size() > 1)
+                draw_series_picker(
+                    ((name.empty() ? std::string("Series") : name) + "##series_ctx_pick").c_str());
+            else
+                draw_caption(name.empty() ? std::string("Series") : name);
         }
         else
         {
             draw_caption(axes_label);
+            if (!pickable.empty())
+            {
+                ImGui::PopFont();
+                draw_series_picker("Series##series_ctx_pick");
+                ImGui::PushFont(font_heading_);
+            }
         }
         ImGui::PopFont();
+        if (context_menu_series_)   // the picker may have changed it
+            series_owner = find_series_owner(figure, context_menu_series_);
 
         auto draw_separator = [&colors]()
         {
@@ -1516,6 +1713,20 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 transfer_menu("Move to", false);
                 transfer_menu("Copy to", true);
             }
+            // Left / right Y axis (MATLAB yyaxis, Excel secondary axis).
+            if (y_axis_ops::can_move(series_ops_host_, target_ref))
+            {
+                const auto side = y_axis_ops::side_of(series_owner);
+                if (series_item(y_axis_ops::toggle_label(side), "y_axis", false))
+                {
+                    ui::log_ui_action("axes_context_menu", "series_y_axis", "ok");
+                    move_series_y_axis(target_ref, side == y_axis_ops::Side::Left);
+                    context_menu_series_ = nullptr;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            // Plot as > Line / Scatter / Bar / Histogram (S2-38).
+            draw_series_plot_as_menu(figure, series_owner, target, item_h);
             // Style of the clicked series, without a trip to the inspector.
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
                                 ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
@@ -1639,112 +1850,47 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 context_menu_series_ = nullptr;
             }
             draw_separator();
-            draw_caption(axes_label);
         }
 
-        for (size_t i = 0; i < items.size(); ++i)
+        auto draw_link_groups = [&]()
         {
-            const auto& it = items[i];
-            if (it.kind == AxesMenuItemKind::Separator)
+            // Show which link groups this axes belongs to
+            if (!ax_2d || !axis_link_mgr_)
+                return;
+            for (auto gid : axis_link_mgr_->groups_for(ax_2d))
             {
-                draw_separator();
-                continue;
-            }
-
-            if (it.kind == AxesMenuItemKind::LinkGroupsInfo)
-            {
-                // Show which link groups this axes belongs to
-                if (!ax_2d || !axis_link_mgr_)
+                const auto* grp = axis_link_mgr_->group(gid);
+                if (!grp)
                     continue;
-                for (auto gid : axis_link_mgr_->groups_for(ax_2d))
-                {
-                    const auto* grp = axis_link_mgr_->group(gid);
-                    if (!grp)
-                        continue;
-                    std::string axis_str = (grp->axis == LinkAxis::X)   ? "X"
-                                           : (grp->axis == LinkAxis::Y) ? "Y"
-                                                                        : "XY";
-                    ImU32       grp_col  = IM_COL32(static_cast<uint8_t>(grp->color.r * 255),
-                                             static_cast<uint8_t>(grp->color.g * 255),
-                                             static_cast<uint8_t>(grp->color.b * 255),
-                                             255);
+                std::string axis_str = (grp->axis == LinkAxis::X)   ? "X"
+                                       : (grp->axis == LinkAxis::Y) ? "Y"
+                                                                    : "XY";
+                ImU32       grp_col  = IM_COL32(static_cast<uint8_t>(grp->color.r * 255),
+                                         static_cast<uint8_t>(grp->color.g * 255),
+                                         static_cast<uint8_t>(grp->color.b * 255),
+                                         255);
 
-                    ImVec2      cursor = ImGui::GetCursorScreenPos();
-                    ImDrawList* dl     = ImGui::GetWindowDrawList();
-                    dl->AddCircleFilled(ImVec2(cursor.x + 8, cursor.y + 10), 5.0f, grp_col);
-                    ImGui::Dummy(ImVec2(20, 0));
-                    ImGui::SameLine();
-                    ImGui::PushStyleColor(ImGuiCol_Text,
-                                          ImVec4(colors.text_secondary.r,
-                                                 colors.text_secondary.g,
-                                                 colors.text_secondary.b,
-                                                 0.8f));
-                    ImGui::Text("%s (%s, %zu axes)",
-                                grp->name.c_str(),
-                                axis_str.c_str(),
-                                grp->members.size());
-                    ImGui::PopStyleColor();
-                }
-                continue;
-            }
-
-            if (it.kind == AxesMenuItemKind::Submenu)
-            {
-                // Same row pitch as the Selectable items around it.
-                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+                ImVec2      cursor = ImGui::GetCursorScreenPos();
+                ImDrawList* dl     = ImGui::GetWindowDrawList();
+                dl->AddCircleFilled(ImVec2(cursor.x + 8, cursor.y + 10), 5.0f, grp_col);
+                ImGui::Dummy(ImVec2(20, 0));
+                ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text,
-                                      ImVec4(colors.text_primary.r,
-                                             colors.text_primary.g,
-                                             colors.text_primary.b,
-                                             1.0f));
-                const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
-                if (ImGui::BeginMenu(menu_id.c_str()))
-                {
-                    for (const auto& child : it.children)
-                    {
-                        if (child.kind == AxesMenuItemKind::Separator)
-                        {
-                            ImGui::Separator();
-                            continue;
-                        }
-                        if (!ImGui::MenuItem(child.label.c_str(), nullptr, child.checked))
-                            continue;
-                        ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
-                        apply_axes_menu_choice(figure, ax_2d, child);
-                    }
-                    ImGui::EndMenu();
-                }
+                                      ImVec4(colors.text_secondary.r,
+                                             colors.text_secondary.g,
+                                             colors.text_secondary.b,
+                                             0.8f));
+                ImGui::Text("%s (%s, %zu axes)",
+                            grp->name.c_str(),
+                            axis_str.c_str(),
+                            grp->members.size());
                 ImGui::PopStyleColor();
-                ImGui::PopStyleVar();
-                continue;
             }
+        };
 
-            const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
-            const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
-            const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
-            ImGui::PopStyleColor();
-
-            if (!it.shortcut.empty())
-            {
-                ImVec2 rmin = ImGui::GetItemRectMin();
-                ImVec2 rmax = ImGui::GetItemRectMax();
-                ImVec2 ts   = ImGui::CalcTextSize(it.shortcut.c_str());
-                ImGui::GetWindowDrawList()->AddText(
-                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f,
-                           rmin.y + (rmax.y - rmin.y - ts.y) * 0.5f),
-                    ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_tertiary.r,
-                                                          colors.text_tertiary.g,
-                                                          colors.text_tertiary.b,
-                                                          1.0f)),
-                    it.shortcut.c_str());
-            }
-
-            if (!clicked)
-                continue;
-
-            ui::log_ui_action("axes_context_menu", it.label.c_str(), "ok");
+        // What a clicked item does (top level or in a submenu such as Link Axes / Export).
+        auto run_item = [&](const AxesMenuItem& it)
+        {
             switch (it.kind)
             {
                 case AxesMenuItemKind::Command:
@@ -1845,6 +1991,118 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 case AxesMenuItemKind::SpectrumTimeUnit:
                     break;   // submenu choices run through apply_axes_menu_choice()
             }
+        };
+
+        // The rows of a submenu; a row with children (a series menu's "Subplot 1" >
+        // "Y Scale") opens a nested submenu.
+        auto draw_submenu_items = [&](auto& self, const std::vector<AxesMenuItem>& children) -> void
+        {
+            for (const auto& child : children)
+            {
+                if (child.kind == AxesMenuItemKind::Separator)
+                {
+                    ImGui::Separator();
+                    continue;
+                }
+                if (child.kind == AxesMenuItemKind::LinkGroupsInfo)
+                {
+                    draw_link_groups();
+                    continue;
+                }
+                if (child.kind == AxesMenuItemKind::Submenu)
+                {
+                    if (ImGui::BeginMenu(child.label.c_str()))
+                    {
+                        self(self, child.children);
+                        ImGui::EndMenu();
+                    }
+                    continue;
+                }
+                const bool choice = child.kind == AxesMenuItemKind::XScale
+                                    || child.kind == AxesMenuItemKind::YScale
+                                    || child.kind == AxesMenuItemKind::LegendVisible
+                                    || child.kind == AxesMenuItemKind::LegendPosition
+                                    || child.kind == AxesMenuItemKind::SpectrumTimeUnit;
+                if (child.danger)
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.error));
+                const bool picked =
+                    ImGui::MenuItem(child.label.c_str(),
+                                    child.shortcut.empty() ? nullptr : child.shortcut.c_str(),
+                                    child.checked);
+                if (child.danger)
+                    ImGui::PopStyleColor();
+                if (!picked)
+                    continue;
+                ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
+                if (choice)
+                    apply_axes_menu_choice(figure, ax_2d, child);
+                else
+                    run_item(child);
+            }
+        };
+
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            const auto& it = items[i];
+            if (it.kind == AxesMenuItemKind::Separator)
+            {
+                draw_separator();
+                continue;
+            }
+
+            if (it.kind == AxesMenuItemKind::LinkGroupsInfo)
+            {
+                draw_link_groups();
+                continue;
+            }
+
+            if (it.kind == AxesMenuItemKind::Submenu)
+            {
+                // Same row pitch as the Selectable items around it.
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                                    ImVec2(ui::tokens::SPACE_2, 10.0f + ui::tokens::SPACE_1));
+                ImGui::PushStyleColor(ImGuiCol_Text,
+                                      ImVec4(colors.text_primary.r,
+                                             colors.text_primary.g,
+                                             colors.text_primary.b,
+                                             1.0f));
+                const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
+                if (ImGui::BeginMenu(menu_id.c_str()))
+                {
+                    draw_submenu_items(draw_submenu_items, it.children);
+                    ImGui::EndMenu();
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                continue;
+            }
+
+            const ui::Color& tc = it.danger ? colors.error : colors.text_primary;
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(tc.r, tc.g, tc.b, 1.0f));
+            const std::string id = it.label + "##axes_ctx_" + std::to_string(i);
+            const bool clicked   = ImGui::Selectable(id.c_str(), false, 0, ImVec2(item_w, item_h));
+            ImGui::PopStyleColor();
+
+            if (!it.shortcut.empty())
+            {
+                ImVec2 rmin = ImGui::GetItemRectMin();
+                ImVec2 rmax = ImGui::GetItemRectMax();
+                ImVec2 ts   = ImGui::CalcTextSize(it.shortcut.c_str());
+                ImGui::GetWindowDrawList()->AddText(
+                    ImVec2(rmax.x - ts.x - kItemPadX * 0.5f,
+                           rmin.y + (rmax.y - rmin.y - ts.y) * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(colors.text_tertiary.r,
+                                                          colors.text_tertiary.g,
+                                                          colors.text_tertiary.b,
+                                                          1.0f)),
+                    it.shortcut.c_str());
+            }
+
+            if (!clicked)
+                continue;
+
+            ui::log_ui_action("axes_context_menu", it.label.c_str(), "ok");
+            run_item(it);
         }
 
         ImGui::PopStyleVar();      // SelectableTextAlign

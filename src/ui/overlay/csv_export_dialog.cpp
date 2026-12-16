@@ -68,24 +68,14 @@ bool CsvExportDialog::copy_table(const Figure&                           figure,
     }
     if (set_clipboard)
         set_clipboard(tsv.c_str());
+    // A large copy pastes into other X11 apps too: it is served with INCR
+    // (platform/text_clipboard.hpp).
     if (toasts)
     {
-        std::string detail = options.x_range_set          ? "Selected x-range, tab-separated"
+        const char* detail = options.x_range_set          ? "Selected x-range, tab-separated"
                              : options.visible_range_only ? "Visible x-range, tab-separated"
                                                           : "All rows, tab-separated";
-        if (large_paste_may_fail() && tsv.size() > LARGE_PASTE_BYTES)
-        {
-            // Pasting still works in most apps, so the copy is made; Tk-based
-            // and older X11 apps get nothing, and this says where to go instead.
-            detail += ". Some apps cannot paste this much; File > Export > CSV Data "
-                      "writes it to a file.";
-            const uint64_t id = toasts->info("Copied " + describe_table(stats), detail);
-            toasts->set_lifetime(id, 8.0f);
-        }
-        else
-        {
-            toasts->success("Copied " + describe_table(stats), detail);
-        }
+        toasts->success("Copied " + describe_table(stats), detail);
     }
     return true;
 }

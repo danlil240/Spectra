@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/series.hpp>
+#include <vector>
 
 #include "math/expression_engine.hpp"
 #include "ui/plot/plot_annotations.hpp"
@@ -60,4 +61,41 @@ TEST(PlotAnnotations, FunctionPlotParabola)
     EXPECT_FLOAT_EQ(line.x_data()[0], -2.0f);
     EXPECT_FLOAT_EQ(line.y_data()[0], 4.0f);
     EXPECT_FLOAT_EQ(line.y_data()[2], 0.0f);
+}
+
+// QA S2-41: Plot Function offered the padded view range (-24.9995 ..
+// 524.98949 for 0..500 data) as its X range.  It now offers the data range.
+TEST(PlotAnnotations, FunctionDefaultRangeIsTheDataRange)
+{
+    spectra::Axes ax;
+    double        lo = 0.0, hi = 0.0;
+    EXPECT_FALSE(spectra::ui::data_x_range(ax, lo, hi));   // nothing plotted
+
+    std::vector<float> x(501), y(501);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i % 7);
+    }
+    ax.line(x, y);
+    spectra::ui::add_horizontal_reference_line(ax, 3.0);   // spans the view: ignored
+    ASSERT_TRUE(spectra::ui::data_x_range(ax, lo, hi));
+    EXPECT_DOUBLE_EQ(lo, 0.0);
+    EXPECT_DOUBLE_EQ(hi, 500.0);
+
+    // Hidden series do not count; scatter does.
+    ax.scatter(std::vector<float>{-10.0f, 600.0f}, std::vector<float>{0.0f, 1.0f}).visible(false);
+    ASSERT_TRUE(spectra::ui::data_x_range(ax, lo, hi));
+    EXPECT_DOUBLE_EQ(hi, 500.0);
+    ax.series().back()->visible(true);
+    ASSERT_TRUE(spectra::ui::data_x_range(ax, lo, hi));
+    EXPECT_DOUBLE_EQ(lo, -10.0);
+    EXPECT_DOUBLE_EQ(hi, 600.0);
+
+    // Float data is offered as typed (499.99, not 499.98999023...).
+    spectra::Axes ax2;
+    ax2.line(std::vector<float>{0.01f, 499.99f}, std::vector<float>{0.0f, 1.0f});
+    ASSERT_TRUE(spectra::ui::data_x_range(ax2, lo, hi));
+    EXPECT_DOUBLE_EQ(lo, 0.01);
+    EXPECT_DOUBLE_EQ(hi, 499.99);
 }

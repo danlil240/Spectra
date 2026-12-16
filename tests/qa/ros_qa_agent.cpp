@@ -1090,8 +1090,10 @@ class RosQAAgent
             return fail("boot", "One or more shell panels/backends were not created");
         }
 
-        if (shell_->window_title().find(shell_cfg_.node_name) == std::string::npos)
-            return fail("boot", "Window title did not include the shell node name");
+        // The window is titled "<session or bag> — Spectra ROS" (S7-39); the
+        // shell supplies only the document part, never the core "Figure N".
+        if (shell_->window_document_name().find("Figure") != std::string::npos)
+            return fail("boot", "Window title names a figure instead of the session or bag");
 
         if (!shell_->panel_visible("ros.topic_list") || !shell_->panel_visible("ros.topic_echo")
             || !shell_->panel_visible("ros.topic_stats") || !shell_->panel_visible("ros.plot_area"))

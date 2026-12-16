@@ -67,7 +67,18 @@ struct SpectrumSource
     std::string         name;
     SpectrumView        view{SpectrumView::Spectrum};
     SpectrumTimeUnit    unit{SpectrumTimeUnit::Seconds};
+    // The series the samples were read from, to read it again (Refresh
+    // Spectrum); only compared and dereferenced while it is still plotted.
+    const Series* series{nullptr};
+    // Read from a live series (its axes follow new data): the spectrum is a
+    // snapshot, and the title says of how much data and when ("taken" is a
+    // clock time such as "12:01:03", set by the caller).
+    bool        live{false};
+    std::string taken;
 };
+
+// " (snapshot: 40.0 s of data, taken 12:01:03)" for a live source, else "".
+std::string spectrum_snapshot_note(const SpectrumSource& source);
 
 // The samples of `series` (a line or scatter series) with x read in `unit`.
 // False with `error` set for another series type, or when x goes back in time
@@ -107,5 +118,21 @@ FigureId open_spectrum_figure(FigureManager&          figures,
                               SpectrumTimeUnit        unit       = SpectrumTimeUnit::Seconds,
                               const SpectrumSettings& settings   = {},
                               SpectrumSource*         source_out = nullptr);
+
+// The same, from samples already read (spectrum_source()); `source_out`, when
+// given, receives them.
+FigureId open_spectrum_figure(FigureManager&          figures,
+                              SpectrumSource          source,
+                              std::string&            error,
+                              const SpectrumSettings& settings   = {},
+                              SpectrumSource*         source_out = nullptr);
+
+// Reads `source.series` again (Refresh Spectrum: a live series has new
+// samples), keeping the view, time unit and live flag; `taken` becomes
+// `taken_now`.  The caller makes sure the series is still plotted.  False
+// with `error` set, `source` unchanged, when it can no longer be read.
+bool refresh_spectrum_source(SpectrumSource&    source,
+                             const std::string& taken_now,
+                             std::string&       error);
 
 }   // namespace spectra

@@ -29,4 +29,11 @@ LineSeries& add_function_plot(Axes&             ax,
                               std::string_view  label = {},
                               std::string_view  fmt   = "g-");
 
+// The x range [lo, hi] of the visible line and scatter data of `ax` (x
+// offsets included; reference lines and non-finite values skipped).  The
+// default range of Plot > Plot Function (QA S2-41): the padded view range
+// made the function run past the data and widened the axes.  False when
+// there is no such data or it is a single x value.
+bool data_x_range(const Axes& ax, double& lo, double& hi);
+
 }   // namespace spectra::ui

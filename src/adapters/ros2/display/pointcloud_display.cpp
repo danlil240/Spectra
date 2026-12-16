@@ -381,7 +381,7 @@ void PointCloudDisplay::ensure_subscription()
     subscription_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
         topic_,
         rclcpp::QoS(rclcpp::KeepLast(4)).best_effort(),
-        [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+        [this](const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
         {
             auto frame = adapt_pointcloud_message(*msg,
                                                   topic_,

@@ -62,6 +62,12 @@ class CsvPickerModel
     std::string blocked_reason() const;
     bool        can_plot() const { return blocked_reason().empty(); }
 
+    // "Plot as" (S2-38): Line (default), Scatter (an XY scatter of each
+    // column against the x column), Bar (one bar per row, at most
+    // BAR_MAX_POINTS rows) or Histogram (of each column's values).
+    PlotKind kind() const { return kind_; }
+    void     set_kind(PlotKind kind) { kind_ = kind; }
+
     // Layout: follows suggested_layout() until the user picks one.
     void          choose_layout(CsvPlotLayout layout);
     bool          layout_chosen() const { return layout_chosen_; }
@@ -85,6 +91,7 @@ class CsvPickerModel
     mutable bool ranges_differ_       = false;
     mutable bool ranges_differ_valid_ = false;
     bool         sort_by_x_           = false;
+    PlotKind     kind_                = PlotKind::Line;
     // x_in_order() scans the x column: cached per column.
     mutable int  x_order_col_ = -2;
     mutable bool x_in_order_  = true;

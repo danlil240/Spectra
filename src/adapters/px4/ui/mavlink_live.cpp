@@ -30,6 +30,15 @@ std::string format_rate(double hz)
     return buf;
 }
 
+// "udp//14561: \"udp//14561\" is not ..." said the link twice: prefix the
+// link only when the error does not name it already.
+std::string link_error(const std::string& link, const std::string& error)
+{
+    if (!link.empty() && error.find(link) != std::string::npos)
+        return error;
+    return link + ": " + error;
+}
+
 }   // namespace
 
 MavlinkLive::MavlinkLive()
@@ -82,16 +91,27 @@ uint32_t MavlinkLive::connect(const std::string& link, std::string& error)
     const uint32_t id = add(link, error);
     if (id == 0)
     {
-        set_status(link + ": " + error, true);
+        set_status(link_error(link, error), true);
         return 0;
     }
     if (!start(id, error))
     {
         remove(id);
-        set_status(link + ": " + error, true);
+        set_status(link_error(link, error), true);
         return 0;
     }
-    set_status("Connected " + find(id)->link, false);
+    // A UDP port only listens: nothing is connected until a vehicle sends.
+    const Connection&           c  = *find(id);
+    const px4::MavlinkEndpoint& ep = c.bridge->endpoint();
+    if (ep.type == px4::MavlinkLinkType::UdpListen)
+    {
+        std::string text = "Listening on " + c.link;
+        if (ep.port != 14540 && ep.port != 14550)
+            text += " (PX4 SITL sends to 14540 and 14550)";
+        set_status(text, false);
+    }
+    else
+        set_status("Opened " + c.link, false);
     return id;
 }
 
@@ -179,9 +199,9 @@ std::string MavlinkLive::status_text(const Connection& c)
             return err.empty() ? std::string("connecting...") : "connecting: " + err;
         }
         case LinkState::Waiting:
-            return "waiting for data";
+            return "no messages yet (" + std::to_string(static_cast<long>(b.silent_s())) + " s)";
         case LinkState::LinkLost:
-            return "link lost " + std::to_string(static_cast<long>(b.silent_s())) + " s ago";
+            return "link lost " + px4::format_silence(b.silent_s()) + " ago";
         case LinkState::Receiving:
             break;
     }
@@ -192,6 +212,9 @@ std::string MavlinkLive::status_text(const Connection& c)
         std::snprintf(buf, sizeof(buf), ", %.1f%% lost", b.loss_percent());
         text += buf;
     }
+    // A pause shorter than the link-lost timeout: say how long it has been.
+    if (const double silent = b.silent_s(); silent >= 1.0)
+        text += ", last message " + std::to_string(static_cast<long>(silent)) + " s ago";
     return text;
 }
 
@@ -432,7 +455,7 @@ void MavlinkLive::draw()
             {
                 std::string error;
                 if (!start(c.id, error))
-                    set_status(c.link + ": " + error, true);
+                    set_status(link_error(c.link, error), true);
             }
         }
         else if (ImGui::SmallButton("Stop"))

@@ -205,18 +205,37 @@ void RegionSelect::dismiss()
 void RegionSelect::collect_points(const Axes* axes)
 {
     selected_points_.clear();
+    right_axis_series_.clear();
     if (!axes)
         return;
 
     const double xmin = std::min(data_x0_, data_x1_);
     const double xmax = std::max(data_x0_, data_x1_);
-    const double ymin = std::min(data_y0_, data_y1_);
-    const double ymax = std::max(data_y0_, data_y1_);
+    collect_points(*axes, xmin, xmax, std::min(data_y0_, data_y1_), std::max(data_y0_, data_y1_));
 
-    for (auto& series_ptr : axes->series())
+    // The right Y axis (twinx) shares the plot area: its series inside the
+    // same box, read on its own y scale.
+    if (const Axes* tw = axes->twin())
+    {
+        const AxisMapping map(*tw);
+        const double      y0 = map.to_data_y(screen_start_y_);
+        const double      y1 = map.to_data_y(screen_end_y_);
+        collect_points(*tw, xmin, xmax, std::min(y0, y1), std::max(y0, y1));
+    }
+}
+
+void RegionSelect::collect_points(const Axes& axes,
+                                  double      xmin,
+                                  double      xmax,
+                                  double      ymin,
+                                  double      ymax)
+{
+    for (auto& series_ptr : axes.series())
     {
         if (!series_ptr || !series_ptr->visible())
             continue;
+        if (axes.is_twin())
+            right_axis_series_.push_back(series_ptr.get());
 
         const float* x_data = nullptr;
         const float* y_data = nullptr;
@@ -314,7 +333,10 @@ void RegionSelect::compute_statistics()
     for (const Series* sp : order)
     {
         RegionStatistics::PerSeries ps;
-        ps.label  = (sp && !sp->label().empty()) ? sp->label() : "Series";
+        ps.label = (sp && !sp->label().empty()) ? sp->label() : "Series";
+        if (std::find(right_axis_series_.begin(), right_axis_series_.end(), sp)
+            != right_axis_series_.end())
+            ps.label += " (R)";   // in the right Y axis' units
         double sy = 0.0, ssq = 0.0;
         bool   first = true;
         for (const auto& pt : selected_points_)

@@ -18,6 +18,25 @@
 namespace spectra
 {
 
+namespace
+{
+// "X: 1.5   Y: 2", or with the axes' readout names ("f [Hz]: 12.5   PSD [dB]: -3").
+std::string marker_coord_text(const DataMarker& m)
+{
+    const Axes::Readout* r = m.axes ? &m.axes->readout() : nullptr;
+    const std::string    x = r && !r->x_name.empty() ? r->x_name : std::string("X");
+    const std::string    y = r && !r->y_name.empty() ? r->y_name : std::string("Y");
+    return x + ": " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6) + "   " + y
+           + ": " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
+}
+
+// dy/dx, unless the axes say a slope means nothing there (a spectrum).
+bool marker_shows_slope(const DataMarker& m)
+{
+    return m.dy_dx_valid && (!m.axes || m.axes->readout().slope);
+}
+}   // namespace
+
 void DataMarkerManager::add(double        data_x,
                             double        data_y,
                             const Series* series,
@@ -122,6 +141,13 @@ void DataMarkerManager::remove_for_axes(const Axes* axes)
                    markers_.end());
 }
 
+void DataMarkerManager::retarget_series_axes(const Series* series, const Axes* from, const Axes* to)
+{
+    for (auto& m : markers_)
+        if (m.series == series && m.axes == from)
+            m.axes = to;
+}
+
 void DataMarkerManager::remove_for_axes3d(const Axes3D* axes3d)
 {
     if (!axes3d)
@@ -148,7 +174,10 @@ void DataMarkerManager::refresh_from_series()
             {
                 m.data_x      = x;
                 m.data_y      = y;
-                m.dy_dx_valid = measure::point_derivative(*m.series, m.point_index, m.dy_dx);
+                m.dy_dx_valid = measure::point_derivative(*m.series,
+                                                          m.point_index,
+                                                          m.dy_dx,
+                                                          measure::slope_half_window(m.axes, x));
                 if (!m.dy_dx_valid)
                     m.dy_dx = 0.0f;
             }
@@ -238,7 +267,10 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
     m.data_x      = x;
     m.data_y      = y;
     m.point_index = point_index;
-    m.dy_dx_valid = measure::point_derivative(*m.series, point_index, m.dy_dx);
+    m.dy_dx_valid = measure::point_derivative(*m.series,
+                                              point_index,
+                                              m.dy_dx,
+                                              measure::slope_half_window(m.axes, x));
     if (!m.dy_dx_valid)
         m.dy_dx = 0.0f;
     return true;
@@ -316,12 +348,10 @@ void DataMarkerManager::draw(const AxisMapping& map,
 
         // ── Build label text ────────────────────────────────────────────
         // Large values (epoch timestamps, big offsets) use fixed notation.
-        const std::string coord_buf =
-            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6)
-            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
+        const std::string coord_buf = marker_coord_text(m);
 
         std::string deriv_buf;
-        bool        has_deriv = m.dy_dx_valid;
+        bool        has_deriv = marker_shows_slope(m);
         if (has_deriv)
             deriv_buf = std::format("dy/dx: {:.4g}", m.dy_dx);
 
@@ -522,12 +552,10 @@ int DataMarkerManager::hit_test(float              screen_x,
         }
 
         // 2) Check the label box (replicate geometry from draw)
-        const std::string coord_buf =
-            "X: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::X, m.data_x, 6)
-            + "   Y: " + ui::format_axis_value(m.axes, ui::ReadoutAxis::Y, m.data_y, 6);
+        const std::string coord_buf = marker_coord_text(m);
 
         std::string deriv_buf;
-        bool        has_deriv = m.dy_dx_valid;
+        bool        has_deriv = marker_shows_slope(m);
         if (has_deriv)
             deriv_buf = std::format("dy/dx: {:.4g}", m.dy_dx);
 

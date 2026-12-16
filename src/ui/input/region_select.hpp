@@ -169,6 +169,8 @@ class RegionSelect
 
     // Collect all data points inside the selection rectangle
     void collect_points(const Axes* axes);
+    // The points of @p axes' series inside the data box.
+    void collect_points(const Axes& axes, double xmin, double xmax, double ymin, double ymax);
 
     // Compute statistics from selected_points_
     void compute_statistics();
@@ -185,8 +187,10 @@ class RegionSelect
     // Cached screen coordinates of drag start (for drawing during drag)
     double screen_start_x_ = 0.0;
     double screen_start_y_ = 0.0;
-    double screen_end_x_   = 0.0;
-    double screen_end_y_   = 0.0;
+    // Series of the selection plotted on a right Y axis (twinx).
+    std::vector<const Series*> right_axis_series_;
+    double                     screen_end_x_ = 0.0;
+    double                     screen_end_y_ = 0.0;
 
     RegionStatistics           stats_;
     std::vector<SelectedPoint> selected_points_;

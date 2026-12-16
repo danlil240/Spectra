@@ -201,12 +201,19 @@ TEST(LogBrowserPanel, McapEpochTimestampsKeepPrecision)
     LogBrowserPanel panel;
     ASSERT_TRUE(panel.open_file(path)) << panel.status();
     Figure      fig({.width = 640, .height = 480});
-    LineSeries* line = panel.plot_field(panel.files()[0].id, 0, &fig.subplot(1, 1, 1));
+    Axes&       ax   = fig.subplot(1, 1, 1);
+    LineSeries* line = panel.plot_field(panel.files()[0].id, 0, &ax);
     ASSERT_NE(line, nullptr) << panel.status();
-    EXPECT_NE(line->x_offset(), 0.0);
+    // QA S1-21: the X axis reads seconds from the first message, as for a
+    // ULog, not Unix time with a "+1.7x10^9" offset; the axes keep the start.
+    EXPECT_DOUBLE_EQ(ax.xaxis_time_origin(), 1'700'000'000.123);
+    EXPECT_NEAR(x_at(*line, 0), 0.0, 1e-9);
+    EXPECT_LT(ax.x_limits().max, 1.0);
     // 1 ms steps on top of ~1.7e9 s survive (float alone would round to 128 s).
     for (size_t i = 0; i < 4; ++i)
-        EXPECT_NEAR(x_at(*line, i), 1'700'000'000.123 + 0.001 * static_cast<double>(i), 1e-6);
+        EXPECT_NEAR(ax.xaxis_time_origin() + x_at(*line, i),
+                    1'700'000'000.123 + 0.001 * static_cast<double>(i),
+                    1e-6);
     std::filesystem::remove(path);
 }
 #endif

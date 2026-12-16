@@ -9,6 +9,7 @@
     #include <cstring>
     #include <format>
     #include <imgui.h>
+    #include <imgui_internal.h>
     #include <span>
     #include <unordered_map>
     #include <vector>
@@ -549,6 +550,31 @@ bool color_field(const char* label, spectra::Color& color)
 
 // ─── Slider Field ───────────────────────────────────────────────────────────
 
+// ─── Typed numbers ──────────────────────────────────────────────────────────
+
+// A drag or slider turns into a text box on double-click / Ctrl+click (ImGui's
+// "temp input").  Unlike InputFloat, that box takes any character, and text
+// that is not a number is dropped on Enter without a word (QA S4-03).  While
+// such a box is active, keep only the characters of a number (digits, sign,
+// decimal point, exponent), as InputFloat does: "abc" cannot be typed, and
+// "120 px" becomes 120.  Call before the widget that may own the box.
+static void filter_typed_number_input()
+{
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g || g->ActiveId == 0 || g->TempInputId != g->ActiveId)
+        return;
+    auto& queue = ImGui::GetIO().InputQueueCharacters;
+    int   kept  = 0;
+    for (int i = 0; i < queue.Size; ++i)
+    {
+        const ImWchar ch = queue[i];
+        if ((ch >= '0' && ch <= '9') || ch == '.' || ch == '+' || ch == '-' || ch == 'e'
+            || ch == 'E')
+            queue[kept++] = ch;
+    }
+    queue.resize(kept);
+}
+
 static std::string format_slider_value(const char* fmt, float value)
 {
     if (std::strcmp(fmt, "%.2f") == 0)
@@ -610,6 +636,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     // The value is shown in the box, not over the 4 px track.
     // Ctrl+click turns the track into a text box: typed values are clamped
     // like the value box's.
+    filter_typed_number_input();
     bool changed = ImGui::SliderFloat("##slider",
                                       &value,
                                       min,
@@ -731,6 +758,7 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
 
     // A typed value (double-click or Ctrl+click) is clamped to [min, max]
     // like a dragged one; ImGui leaves typed values unclamped by default.
+    filter_typed_number_input();
     bool changed =
         ImGui::DragFloat("##drag", &value, speed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
 
@@ -765,6 +793,7 @@ bool drag_field2(const char* label, float& v0, float& v1, float speed, const cha
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
+    filter_typed_number_input();
     float v[2]    = {v0, v1};
     bool  changed = ImGui::DragFloat2("##drag2", v, speed, 0.0f, 0.0f, fmt);
     if (changed)
@@ -854,6 +883,7 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
                                 : 0.01f;
     }
 
+    filter_typed_number_input();
     double v[2]    = {v0, v1};
     bool   changed = ImGui::DragScalarN("##drag2d",
                                       ImGuiDataType_Double,
@@ -938,9 +968,17 @@ bool toggle_field(const char* label, bool& value)
     ImGui::TextUnformatted(label, visible_label_end(label));
     ImGui::PopStyleColor();
     if (row.stacked)
+    {
         ImGui::SetCursorPosX(row_x + row.value_x);
+    }
     else
+    {
         ImGui::SameLine(row_x + row.value_x);
+        // Centre the switch on the label: the label sits at frame-padding
+        // height, the switch is shorter than a frame (QA S4-07).
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY()
+                             + std::max(0.0f, (ImGui::GetFrameHeight() - height) * 0.5f));
+    }
 
     // Draw a toggle switch using ImGui draw list
     ImVec2      pos    = ImGui::GetCursorScreenPos();
@@ -1014,9 +1052,105 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     return changed;
 }
 
+bool combo_field_with_samples(const char*          label,
+                              int&                 current,
+                              const char* const*   items,
+                              int                  count,
+                              const ComboSampleFn& draw_sample)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+
+    field_label(label);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG);
+
+    ImGuiID wid = ImGui::GetID("##combo");
+    float   ht  = widget_hover_t(wid);
+    float   hr  = c.bg_tertiary.r + 0.03f * ht;
+    float   hg  = c.bg_tertiary.g + 0.03f * ht;
+    float   hb  = c.bg_tertiary.b + 0.03f * ht;
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushItemWidth(-1);
+
+    // Sample column before each name: wide enough for a dash pattern to repeat.
+    const float sample_w = ImGui::GetFontSize() * 2.0f;
+    const float gap      = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float line_h   = ImGui::GetTextLineHeight();
+    // Sample, then the name, from the top-left corner of a text line.
+    auto draw_entry = [&](ImDrawList* dl, ImVec2 at, int index)
+    {
+        const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+        draw_sample(dl, at, ImVec2(at.x + sample_w, at.y + line_h), index, col);
+        dl->AddText(ImVec2(at.x + sample_w + gap, at.y), col, items[index]);
+    };
+
+    // The names are drawn, not laid out: size the list for the longest one.
+    float list_w = ImGui::CalcItemWidth();
+    for (int i = 0; i < count; ++i)
+        list_w = std::max(list_w,
+                          sample_w + gap + ImGui::CalcTextSize(items[i]).x
+                              + ImGui::GetStyle().WindowPadding.x * 2.0f
+                              + ImGui::GetStyle().ItemSpacing.x);
+    // At most 12 rows high, then the list scrolls.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float       list_h =
+        (line_h + st.ItemSpacing.y) * 12.0f - st.ItemSpacing.y + st.WindowPadding.y * 2.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(list_w, 0.0f), ImVec2(FLT_MAX, list_h));
+
+    // The closed box shows the current item the same way, drawn over the
+    // frame (also while the list is open, when the list is the current window).
+    bool         changed  = false;
+    const bool   valid    = current >= 0 && current < count;
+    ImDrawList*  box_dl   = ImGui::GetWindowDrawList();
+    const ImVec2 box_min  = ImGui::GetCursorScreenPos();
+    const ImVec2 box_max  = ImVec2(box_min.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight(),
+                                  box_min.y + ImGui::GetFrameHeight());
+    const ImVec2 box_text = ImVec2(box_min.x + st.FramePadding.x, box_min.y + st.FramePadding.y);
+    const bool   open     = ImGui::BeginCombo("##combo", "");
+    if (!open)
+    {
+        update_widget_hover(wid, ImGui::IsItemHovered());
+        draw_focus_ring_if_needed();
+    }
+    if (valid)
+    {
+        box_dl->PushClipRect(box_min, box_max, true);
+        draw_entry(box_dl, box_text, current);
+        box_dl->PopClipRect();
+    }
+    if (open)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ImGui::PushID(i);
+            const bool   selected = (i == current);
+            const ImVec2 at       = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##item", selected, 0, ImVec2(0.0f, line_h)))
+            {
+                changed = (i != current);
+                current = i;
+            }
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+            draw_entry(ImGui::GetWindowDrawList(), at, i);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::PopItemWidth();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+    ImGui::PopID();
+    return changed;
+}
+
 // ─── Text Field ─────────────────────────────────────────────────────────────
 
-bool text_field(const char* label, std::string& value)
+bool text_field(const char* label, std::string& value, const char* hint)
 {
     const auto& c = theme();
     ImGui::PushID(label);
@@ -1033,13 +1167,18 @@ bool text_field(const char* label, std::string& value)
     float   hb  = c.bg_tertiary.b + 0.03f * ht;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    // The fill is ~1.1:1 on the panel: an empty field showed as nothing but a
+    // faint rectangle (QA S4-29).  Outline it like a checkbox (3:1).
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
     ImGui::PushItemWidth(-1);
 
     char buf[256];
     std::strncpy(buf, value.c_str(), sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
 
-    bool changed = ImGui::InputText("##text", buf, sizeof(buf));
+    bool changed = hint ? ImGui::InputTextWithHint("##text", hint, buf, sizeof(buf))
+                        : ImGui::InputText("##text", buf, sizeof(buf));
     if (changed)
     {
         value = buf;
@@ -1049,8 +1188,8 @@ bool text_field(const char* label, std::string& value)
     draw_focus_ring_if_needed();
 
     ImGui::PopItemWidth();
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(2);
     ImGui::PopID();
     return changed;
 }
@@ -1209,6 +1348,29 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
 
     ImGui::PopID();
     return clicked;
+}
+
+// ─── Tooltip above an item ───────────────────────────────────────────────────
+
+void item_tooltip_above(const char* text)
+{
+    const ImVec2         lo  = ImGui::GetItemRectMin();
+    const ImVec2         hi  = ImGui::GetItemRectMax();
+    const ImGuiStyle&    st  = ImGui::GetStyle();
+    const ImGuiViewport* vp  = ImGui::GetWindowViewport();
+    const ImVec2         sz  = ImGui::CalcTextSize(text);
+    const float          w   = sz.x + st.WindowPadding.x * 2.0f;
+    const float          h   = sz.y + st.WindowPadding.y * 2.0f;
+    const float          gap = st.ItemSpacing.y;
+    const float          x_max =
+        std::max(vp->WorkPos.x, vp->WorkPos.x + vp->WorkSize.x - w - st.WindowPadding.x);
+    const float x = std::clamp(lo.x, vp->WorkPos.x, x_max);
+    // Above the item; below it only when there is no room above.
+    const bool above = lo.y - gap - h >= vp->WorkPos.y;
+    ImGui::SetNextWindowPos(ImVec2(x, above ? lo.y - gap : hi.y + gap),
+                            ImGuiCond_Always,
+                            ImVec2(0.0f, above ? 1.0f : 0.0f));
+    ImGui::SetTooltip("%s", text);
 }
 
 // ─── Card / Sub-panel ─────────────────────────────────────────────────────────
@@ -1862,18 +2024,31 @@ void sparkline(const char*            id,
     float  step       = w / static_cast<float>(n > 1 ? n - 1 : 1);
     float  baseline_y = pos.y + height;
 
-    // Build polyline for fill
-    std::vector<ImVec2> fill_pts;
-    fill_pts.reserve(n + 2);
-    fill_pts.emplace_back(pos.x, baseline_y);
-    for (size_t i = 0; i < n; ++i)
+    // Fill under the curve, one quad (convex) per segment down to the
+    // baseline.  The area under a curve is not convex: filled as one convex
+    // polygon it was drawn as a fan of streaks across the dips (S2-28).
+    // No anti-aliasing fringe, so neighbouring quads leave no seams.
+    if (n > 1)
     {
-        float x = pos.x + static_cast<float>(i) * step;
-        float y = pos.y + height - ((values[i] - vmin) / range) * height;
-        fill_pts.emplace_back(x, y);
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        draw->PrimReserve(static_cast<int>(n - 1) * 6, static_cast<int>(n - 1) * 4);
+        for (size_t i = 0; i + 1 < n; ++i)
+        {
+            const float x0 = pos.x + static_cast<float>(i) * step;
+            const float x1 = pos.x + static_cast<float>(i + 1) * step;
+            const float y0 = pos.y + height - ((values[i] - vmin) / range) * height;
+            const float y1 = pos.y + height - ((values[i + 1] - vmin) / range) * height;
+            draw->PrimQuadUV(ImVec2(x0, baseline_y),
+                             ImVec2(x0, y0),
+                             ImVec2(x1, y1),
+                             ImVec2(x1, baseline_y),
+                             uv,
+                             uv,
+                             uv,
+                             uv,
+                             fill_col);
+        }
     }
-    fill_pts.emplace_back(pos.x + w, baseline_y);
-    draw->AddConvexPolyFilled(fill_pts.data(), static_cast<int>(fill_pts.size()), fill_col);
 
     // Draw line
     for (size_t i = 0; i + 1 < n; ++i)
@@ -2023,6 +2198,7 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
 
     auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
+    filter_typed_number_input();
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
 

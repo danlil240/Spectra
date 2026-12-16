@@ -576,10 +576,31 @@ TEST(CommandRegistry, LabelHitOutranksIdHitAndSynonymsFindUiScale)
     reg.register_command("reset.something", "Clear Markers", []() {});
 
     auto results = reg.search("reset");
-    ASSERT_EQ(results.size(), 2u);
+    ASSERT_EQ(results.size(), 1u) << "a plain word does not match ids";
     EXPECT_EQ(results[0].command->id, "view.reset");
+    // A query written like an id still finds the command by its id.
+    results = reg.search("reset.some");
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results[0].command->id, "reset.something");
 
     results = reg.search("font");
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0].command->id, "view.ui_scale_increase");
+}
+
+// QA S1-32: "open" listed Settings and Appearance Settings through their ids
+// (panel.open_settings, panel.open_appearance).
+TEST(CommandRegistry, OpenDoesNotListSettingsThroughItsId)
+{
+    CommandRegistry reg;
+    reg.register_command("file.open", "Open...", []() {});
+    reg.register_command("file.open_log", "Open Log...", []() {});
+    reg.register_command("panel.open_settings", "Settings", []() {});
+    reg.register_command("panel.open_appearance", "Appearance Settings", []() {});
+
+    const auto results = reg.search("open");
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].command->id, "file.open");
+    EXPECT_EQ(results[1].command->id, "file.open_log");
+    EXPECT_EQ(reg.search("open_settings").size(), 1u);
 }

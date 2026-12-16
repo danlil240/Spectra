@@ -501,6 +501,19 @@ TEST(DatetimeReadout, FormatsAtResolution)
     EXPECT_EQ(format_datetime_readout(std::numeric_limits<double>::quiet_NaN()), "nan");
 }
 
+// QA S3-38: integers of seven or more digits (sample index, volume) print
+// without three useless decimals; real fractions keep up to three.
+TEST(ReadoutValueFormat, LargeIntegersHaveNoTrailingDecimals)
+{
+    EXPECT_EQ(ui::format_readout_value(3577567.0, 6), "3577567");
+    EXPECT_EQ(ui::format_readout_value(1411316.0, 6), "1411316");
+    EXPECT_EQ(ui::format_readout_value(-1411316.0, 6), "-1411316");
+    EXPECT_EQ(ui::format_readout_value(1411316.5, 6), "1411316.5");
+    EXPECT_EQ(ui::format_readout_value(1704326760.125, 6), "1704326760.125");
+    EXPECT_EQ(ui::format_readout_value(12.0, 6), "12");
+    EXPECT_EQ(ui::format_readout_value(12.036, 6), "12.036");
+}
+
 TEST(DatetimeReadout, AxisFormattersFollowDatetimeMode)
 {
     Figure fig({.width = 1000, .height = 500});
@@ -510,7 +523,7 @@ TEST(DatetimeReadout, AxisFormattersFollowDatetimeMode)
     ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
 
     // Numeric axis: raw epoch number.
-    EXPECT_EQ(ui::format_axis_value(&ax, ui::ReadoutAxis::X, 1709649012.0), "1709649012.000");
+    EXPECT_EQ(ui::format_axis_value(&ax, ui::ReadoutAxis::X, 1709649012.0), "1709649012");
     ax.xaxis_datetime(true);
     EXPECT_TRUE(ui::axis_is_datetime(&ax, ui::ReadoutAxis::X));
     EXPECT_FALSE(ui::axis_is_datetime(&ax, ui::ReadoutAxis::Y));
@@ -633,6 +646,32 @@ TEST(HoverHit, ReferenceLineTooltipHasNoInterpolatedRow)
     ASSERT_EQ(hrows.size(), 1u);
     EXPECT_EQ(hrows[0].label, "Y");
     EXPECT_EQ(hrows[0].value, "4");
+}
+
+// S5-15: a spectrum's tooltip names its values and shows no slope.
+TEST(HoverHit, AxesReadoutNamesTheRowsAndCanHideTheSlope)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 0.0, 10.0, 0.0, 10.0);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 2.0f, 2.0f, 6.0f};
+    ax.line(x, y);
+
+    const auto plain = hover_pick(fig, 200.0, 400.0);   // the sample (2, 2)
+    ASSERT_TRUE(plain.found);
+    ASSERT_TRUE(plain.dy_dx_valid);
+    EXPECT_EQ(tooltip_rows(plain).size(), 3u);   // X, Y, dy/dx
+
+    ax.readout({"f [Hz]", "PSD [dB]", false});
+    const auto np = hover_pick(fig, 200.0, 400.0);
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(np.kind, HoverHitKind::Vertex);
+    const auto rows = tooltip_rows(np);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].label, "f [Hz]");
+    EXPECT_EQ(rows[0].value, "2");
+    EXPECT_EQ(rows[1].label, "PSD [dB]");
+    EXPECT_EQ(rows[1].value, "2");
 }
 
 TEST(HoverHit, LargeSortedLineUsesWindowedSearch)

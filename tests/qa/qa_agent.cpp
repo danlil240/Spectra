@@ -4303,7 +4303,7 @@ class QAAgent
     }
 
     // The zoom command targeted `ax` (still the input target at capture) and
-    // its spans shrank by view.zoom_in's factor 0.75 per step.
+    // its spans shrank by view.zoom_in's factor 0.8 per step (= and - are exact inverses).
     void expect_zoomed_on(DesignCheck&     c,
                           const Axes&      ax,
                           bool             targeted,
@@ -4317,7 +4317,7 @@ class QAAgent
         c.expect(design_active_figure() && !design_active_figure()->axes().empty()
                      && design_active_figure()->axes()[0].get() == &ax,
                  "measured axes is the active figure's plot");
-        const double    expected = std::pow(0.75, steps);
+        const double    expected = std::pow(0.8, steps);
         const AxesSpans now      = axes_spans(ax);
         fprintf(stderr,
                 "[QA/Design] zoom: target_is_measured_axes=%d spans x %.6f -> %.6f (ratio %.6f) "

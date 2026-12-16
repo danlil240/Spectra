@@ -77,7 +77,13 @@ class ServiceCallerPanel
 
     // ---------- configuration ------------------------------------------------
 
-    void               set_title(const std::string& t) { title_ = t; }
+    void set_title(const std::string& t) { title_ = t; }
+
+    // Spectra's own node ("/spectra_ros"): its parameter services are hidden from the list
+    // unless "Own" is ticked, so a bag review does not list only them (QA S7-38).
+    void set_own_node(const std::string& fully_qualified_name) { own_node_ = fully_qualified_name; }
+    // True when `service` belongs to node `node_fqn` ("/spectra_ros/get_parameters").
+    static bool        is_node_service(const std::string& service, const std::string& node_fqn);
     const std::string& title() const { return title_; }
 
     // Trigger a service refresh on the next draw() call.
@@ -170,6 +176,8 @@ class ServiceCallerPanel
     char                      filter_buf_[256]{};
     std::string               filter_str_;
     bool                      refresh_requested_{true};
+    std::string               own_node_;
+    bool                      show_own_services_{false};
 
     // Request form state (render-thread only).
     std::vector<ServiceFieldValue> request_fields_;
@@ -184,12 +192,9 @@ class ServiceCallerPanel
     // Last dispatched call.
     CallHandle last_call_handle_{INVALID_CALL_HANDLE};
 
-    // Response/JSON viewer scroll position.
-    float json_scroll_{0.0f};
-
     // Layout ratios (normalized 0-1).
     float list_ratio_{0.28f};
-    float form_ratio_{0.42f};
+    float form_ratio_{0.36f};
     // history gets the rest
 };
 

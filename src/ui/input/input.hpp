@@ -23,6 +23,10 @@ class GestureRecognizer;
 class ShortcutManager;
 class TransitionEngine;
 class UndoManager;
+namespace ui
+{
+class ToastQueue;
+}
 
 // Tool mode (selected by toolbar buttons)
 enum class ToolMode
@@ -59,6 +63,9 @@ struct CursorReadout
     // to); the status bar reads X/Y/Z from the 3D pick instead
     // (DataInteraction::readout_3d).
     bool over_3d = false;
+    // The crosshair sits on the sample the hover tooltip reads (data_x/y are
+    // that sample's exact values), not at the pointer.
+    bool snapped = false;
 };
 
 // Box zoom selection rectangle (screen coordinates)
@@ -82,8 +89,15 @@ class InputHandler
     InputHandler();
     ~InputHandler();
 
-    // Set the figure for multi-axes hit-testing
-    void    set_figure(Figure* fig) { figure_ = fig; }
+    // Set the figure for multi-axes hit-testing.  Another figure drops the
+    // cursor readout: it was read off the old figure's axes, and the status
+    // bar shows none until the pointer moves over the new one (S2-31).
+    void set_figure(Figure* fig)
+    {
+        if (fig != figure_)
+            clear_cursor_readout();
+        figure_ = fig;
+    }
     Figure* figure() const { return figure_; }
 
     // Set the active axes that input events will affect
@@ -171,6 +185,8 @@ class InputHandler
     // Set the undo manager (owned externally by App)
     void         set_undo_manager(UndoManager* um) { undo_mgr_ = um; }
     UndoManager* undo_manager() const { return undo_mgr_; }
+    // Feedback such as "Maximum zoom" when the wheel reaches the zoom limit.
+    void set_toast_queue(ui::ToastQueue* toasts) { toasts_ = toasts; }
 
     // Set the figure view model (ViewModel-based limit mutations)
     void             set_figure_view_model(FigureViewModel* vm) { figure_vm_ = vm; }
@@ -285,7 +301,10 @@ class InputHandler
 
     // Limits of @p ax and every axes linked to it.
     ViewState capture_view(Axes* ax) const;
-    // Limits of every 2D axes of @p fig.
+    // capture_view() of the 2D axes @p ax belongs to, plus its right Y axis
+    // (twinx) when it has one: for changes that set both y ranges at once.
+    ViewState capture_view_with_twin(Axes* ax) const;
+    // Limits of every 2D axes of @p fig (right Y axes included).
     static ViewState capture_figure_view(const Figure& fig);
     // Camera, ranges and automatic-orthographic mark of a 3D axes.
     ViewState capture_view_3d(Axes3D* ax) const;
@@ -401,6 +420,8 @@ class InputHandler
     void handle_gutter_press(AxisGutter gutter, Axes* axes, int button, double x, double y);
     void handle_gutter_move(double x, double y);
     void end_gutter_drag(bool commit);
+    // Double-click on an axis gutter: fit that axis only (S3-36).
+    void fit_gutter_axis(AxisGutter gutter, Axes* axes);
 
     // ─── Select/ROI helpers (input_select.cpp) ──────────────────────────
     void handle_mouse_button_select(int action, double x, double y);
@@ -489,7 +510,8 @@ class InputHandler
     ShortcutManager* shortcut_mgr_ = nullptr;
 
     // Undo manager (not owned)
-    UndoManager* undo_mgr_ = nullptr;
+    UndoManager*    undo_mgr_ = nullptr;
+    ui::ToastQueue* toasts_   = nullptr;
 
     // 3D axes whose orthographic projection was switched on by a view preset
     // (compared by address only, never dereferenced).

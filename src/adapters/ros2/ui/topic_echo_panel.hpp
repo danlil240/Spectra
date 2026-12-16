@@ -363,9 +363,6 @@ class TopicEchoPanel
     // Selected message index for detail view (-1 = latest).
     int selected_msg_idx_{-1};
 
-    // Whether to show the detail pane (vs just the list).
-    bool show_detail_{true};
-
     // Drag-and-drop controller (optional, not owned).
     FieldDragDrop* drag_drop_{nullptr};
 

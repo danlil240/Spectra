@@ -18,6 +18,7 @@
 
     #include "core/axes3d_box.hpp"
     #include "core/axis_scale.hpp"
+    #include "core/figure_layout.hpp"
     #include "axes3d_pick.hpp"
     #include "crosshair_mapping.hpp"
     #include "series_probe.hpp"
@@ -25,6 +26,7 @@
     #include "measure_math.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/data/axis_link.hpp"
+    #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/theme.hpp"
     #include "ui/theme/theme_imgui.hpp"
 
@@ -91,15 +93,13 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     const Axes* target_axes = nullptr;
     if (last_figure_)
     {
-        for (auto& axes_ptr : last_figure_->axes())
+        for (Axes* axes_ptr : axes_with_twins(*last_figure_))
         {
-            if (!axes_ptr)
-                continue;
             for (auto& s : axes_ptr->series())
             {
                 if (s.get() == series)
                 {
-                    target_axes = axes_ptr.get();
+                    target_axes = axes_ptr;
                     break;
                 }
             }
@@ -109,11 +109,14 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     }
 
     // dy/dx at the selected point (line series with monotonic x only).
-    float      dy_dx       = 0.0f;
-    const bool dy_dx_valid = measure::point_derivative(*series, point_index, dy_dx);
-
     // Absolute x/y = series x_offset/y_offset + stored relative float.
     const double abs_x = static_cast<double>(x_data[point_index]) + series->x_offset();
+    float        dy_dx = 0.0f;
+    const bool   dy_dx_valid =
+        measure::point_derivative(*series,
+                                  point_index,
+                                  dy_dx,
+                                  measure::slope_half_window(target_axes, abs_x));
     const double abs_y = static_cast<double>(y_data[point_index]) + series->y_offset();
 
     markers_.clear();
@@ -335,6 +338,7 @@ void DataInteraction::draw_overlays(float       window_width,
     if (overlay_figure)
     {
         draw_legend_for_figure(*overlay_figure);
+        offview_hints_drawn_ = draw_offview_hints(*overlay_figure, dl);
     }
 
     // Draw markers (data tips) — always visible, even when cursor is outside the figure.
@@ -342,12 +346,8 @@ void DataInteraction::draw_overlays(float       window_width,
     // markers stay in their correct subplot regardless of cursor position.
     if (overlay_figure && !markers_.markers().empty())
     {
-        for (auto& axes_ptr : overlay_figure->axes())
-        {
-            if (!axes_ptr)
-                continue;
-            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr.get(), dl);
-        }
+        for (Axes* axes_ptr : axes_with_twins(*overlay_figure))
+            markers_.draw(AxisMapping(*axes_ptr), 1.0f, axes_ptr, dl);
         for (auto& axes_ptr : overlay_figure->all_axes())
         {
             if (!axes_ptr)
@@ -370,13 +370,14 @@ void DataInteraction::draw_overlays(float       window_width,
     }
 
     // Draw crosshair: use multi-axes mode if figure has multiple axes
+    const CursorReadout cross = crosshair_cursor();
     if (overlay_figure && overlay_figure->axes().size() > 1)
     {
-        crosshair_.draw_all_axes(last_cursor_, *overlay_figure, axis_link_mgr_, dl);
+        crosshair_.draw_all_axes(cross, *overlay_figure, axis_link_mgr_, dl);
     }
     else if (active_axes_)
     {
-        crosshair_.draw(last_cursor_,
+        crosshair_.draw(cross,
                         active_viewport_,
                         xlim_min_,
                         xlim_max_,
@@ -442,6 +443,109 @@ void DataInteraction::draw_overlays(float       window_width,
         tooltip_.set_top_limit(top);
         tooltip_.draw(nearest_, window_width, window_height, dl);
     }
+}
+
+int DataInteraction::draw_offview_hints(Figure& figure, ImDrawList* dl)
+{
+    int drawn = 0;
+    for (const auto& axes_ptr : figure.axes())
+    {
+        if (!axes_ptr || axes_ptr->twin_host())
+            continue;
+        const Axes& axes = *axes_ptr;
+        const Rect& vp   = axes.viewport();
+        if (vp.w < 40.0f || vp.h < 40.0f)
+            continue;
+        // Cached: runs the search only when the view or the data changed.
+        const offview::Result& r = offview_.get(axes);
+        if (!r.show())
+            continue;
+        ++drawn;
+        if (!dl)
+            continue;
+
+        const auto&  c = ui::theme();
+        const ImVec2 mid(vp.x + vp.w * 0.5f, vp.y + vp.h * 0.5f);
+        // One arrow per series at the plot border, on the line from the
+        // centre toward the nearest part of that series, in its colour.
+        constexpr float margin = 14.0f;
+        constexpr float len    = 12.0f;
+        constexpr float half   = 6.0f;
+        const float     hw     = vp.w * 0.5f - margin;
+        const float     hh     = vp.h * 0.5f - margin;
+        for (const offview::Target& t : r.targets)
+        {
+            const double tx = vp.x + t.fx * vp.w;
+            const double ty = vp.y + (1.0 - t.fy) * vp.h;
+            float        dx = static_cast<float>(tx - mid.x);
+            float        dy = static_cast<float>(ty - mid.y);
+            const float  n  = std::sqrt(dx * dx + dy * dy);
+            if (!(n > 0.0f) || !std::isfinite(n))
+                continue;
+            dx /= n;
+            dy /= n;
+            const float s = std::min(std::abs(dx) > 1e-6f ? hw / std::abs(dx) : 1e9f,
+                                     std::abs(dy) > 1e-6f ? hh / std::abs(dy) : 1e9f);
+            const ImVec2 tip(mid.x + dx * s, mid.y + dy * s);
+            const ImVec2 base(tip.x - dx * len, tip.y - dy * len);
+            const ImVec2 p1(base.x - dy * half, base.y + dx * half);
+            const ImVec2 p2(base.x + dy * half, base.y - dx * half);
+            dl->AddTriangleFilled(
+                tip,
+                p1,
+                p2,
+                ImGui::ColorConvertFloat4ToU32(ImVec4(t.color.r, t.color.g, t.color.b, 0.95f)));
+            dl->AddTriangle(tip,
+                            p1,
+                            p2,
+                            ImGui::ColorConvertFloat4ToU32(
+                                ImVec4(c.bg_primary.r, c.bg_primary.g, c.bg_primary.b, 0.9f)),
+                            1.0f);
+        }
+
+        // One line in the middle of the plot: what happened and the way back.
+        const char*  hint = "No data in view \xc2\xb7 press A to fit";
+        const ImVec2 ts   = ImGui::CalcTextSize(hint);
+        const float  pad  = 8.0f;
+        const ImVec2 b0(mid.x - ts.x * 0.5f - pad, mid.y - ts.y * 0.5f - pad * 0.5f);
+        const ImVec2 b1(mid.x + ts.x * 0.5f + pad, mid.y + ts.y * 0.5f + pad * 0.5f);
+        dl->AddRectFilled(
+            b0,
+            b1,
+            ImGui::ColorConvertFloat4ToU32(
+                ImVec4(c.tooltip_bg.r, c.tooltip_bg.g, c.tooltip_bg.b, 0.85f * c.tooltip_bg.a)),
+            ui::tokens::RADIUS_MD);
+        dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(
+                        ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, 1.0f)),
+                    hint);
+    }
+    return drawn;
+}
+
+CursorReadout DataInteraction::crosshair_cursor() const
+{
+    CursorReadout c             = last_cursor_;
+    const bool    compare_shown = compare_.enabled() && !compare_suppressed_;
+    if (!c.valid || !crosshair_.enabled() || compare_shown || !tooltip_.enabled())
+        return c;
+    const NearestPointResult& n = nearest_;
+    if (!n.found || n.is_3d || !n.axes || n.axes != active_axes_
+        || (n.kind != HoverHitKind::Vertex && n.kind != HoverHitKind::Segment)
+        || !(n.distance_px <= tooltip_.snap_radius()) || !std::isfinite(n.data_x)
+        || !std::isfinite(n.data_y))
+        return c;
+    // A sample just past the plot edge: keep the crosshair at the pointer.
+    const Rect& vp = n.axes->viewport();
+    if (n.screen_x < vp.x || n.screen_x > vp.x + vp.w || n.screen_y < vp.y
+        || n.screen_y > vp.y + vp.h)
+        return c;
+    c.screen_x = n.screen_x;
+    c.screen_y = n.screen_y;
+    c.data_x   = n.data_x;
+    c.data_y   = n.data_y;
+    c.snapped  = true;
+    return c;
 }
 
 bool DataInteraction::draw_spikes_3d(ImDrawList* dl)
@@ -539,6 +643,9 @@ bool DataInteraction::dispatch_series_selection_from_nearest()
     {
         if (dispatch_for_axes(axes_ptr.get(), ax_idx))
             return true;
+        // A series on the right Y axis (twinx) belongs to the same subplot.
+        if (axes_ptr && axes_ptr->twin() && dispatch_for_axes(axes_ptr->twin(), ax_idx))
+            return true;
         ax_idx++;
     }
 
@@ -586,12 +693,10 @@ void DataInteraction::clear_figure_cache(Figure* fig)
 
     // Remove ONLY markers and annotations owned by @p fig so closing Tab 2
     // never wipes pinned markers or annotations on Tab 1.
-    for (const auto& ax : fig->axes())
+    for (Axes* ax : axes_with_twins(*fig))
     {
-        if (!ax)
-            continue;
-        annotations_.remove_for_axes(ax.get());
-        markers_.remove_for_axes(ax.get());
+        annotations_.remove_for_axes(ax);
+        markers_.remove_for_axes(ax);
         for (const auto& sp : ax->series())
         {
             if (sp)
@@ -643,6 +748,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
     constexpr float SELECT_SNAP_PX = 30.0f;
     if (!nearest_.found || nearest_.distance_px > SELECT_SNAP_PX)
         return false;
+    if (nearest_.kind == HoverHitKind::Gap)
+        return false;   // nothing drawn there to pin a tip on
 
     auto push_toggle_undo = [&](bool added, size_t idx, DataMarker snap)
     {
@@ -1030,17 +1137,30 @@ void DataInteraction::cancel_marker_drag()
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
 {
     auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
+    // The preferred series, else the first usable one, on the axes or on its
+    // right Y axis (twinx); the tip goes on the axes that owns it, in its units.
     const Series* target = nullptr;
-    for (const auto& sp : axes.series())
+    Axes*         owner  = nullptr;
+    auto          pick   = [&](bool preferred_only)
     {
-        if (sp.get() == series && usable(series))
-            target = series;
-    }
-    for (const auto& sp : axes.series())
-    {
-        if (!target && usable(sp.get()))
-            target = sp.get();
-    }
+        for (Axes* side : {&axes, axes.twin()})
+        {
+            if (!side)
+                continue;
+            for (const auto& sp : side->series())
+            {
+                if (usable(sp.get()) && (!preferred_only || sp.get() == series))
+                {
+                    target = sp.get();
+                    owner  = side;
+                    return;
+                }
+            }
+        }
+    };
+    pick(true);
+    if (!target)
+        pick(false);
     if (!target)
         return false;
 
@@ -1072,7 +1192,7 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     }
     double px = 0.0, py = 0.0;
     measure::point_at(*target, best, px, py);
-    markers_.add(px, py, target, best, &axes);
+    markers_.add(px, py, target, best, owner);
     const size_t idx = markers_.count() - 1;
     markers_.move_to_point(idx, best);   // derivative for the readout
     markers_.select_only(idx);
@@ -1095,6 +1215,24 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
             x = m.data_x;
             y = m.data_y;
             return true;
+        }
+        // A tip on the right Y axis: its height in the left axis' units, so
+        // zooming the left axis about it (the right one follows) keeps it put.
+        if (m.selected && !m.is_3d && m.axes && m.axes == axes.twin())
+        {
+            const Axes&      tw = *axes.twin();
+            const AxisLimits tl = tw.y_limits();
+            const AxisLimits hl = axes.y_limits();
+            const double     t0 = to_axis_space(tw.yscale(), tl.min);
+            const double     t1 = to_axis_space(tw.yscale(), tl.max);
+            const double     h0 = to_axis_space(axes.yscale(), hl.min);
+            const double     h1 = to_axis_space(axes.yscale(), hl.max);
+            if (!(t1 != t0))
+                return false;
+            const double f = (to_axis_space(tw.yscale(), m.data_y) - t0) / (t1 - t0);
+            x              = m.data_x;
+            y              = from_axis_space(axes.yscale(), h0 + f * (h1 - h0));
+            return std::isfinite(y);
         }
     }
     return false;
@@ -1203,16 +1341,14 @@ void DataInteraction::draw_marker_deltas(Figure& figure, ImDrawList* dl)
         return;
     ImDrawList*            fg     = dl ? dl : ImGui::GetForegroundDrawList();
     const ui::ThemeColors& colors = theme_mgr_->colors();
-    for (auto& axes_ptr : figure.axes())
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-            continue;
         const DataMarker* a     = nullptr;
         const DataMarker* b     = nullptr;
         int               count = 0;
         for (const auto& m : markers_.markers())
         {
-            if (m.is_3d || !m.selected || m.axes != axes_ptr.get())
+            if (m.is_3d || !m.selected || m.axes != axes_ptr)
                 continue;
             ++count;
             (a ? b : a) = &m;
@@ -1354,14 +1490,14 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
     double rx1 = std::max(rect.x0, rect.x1);
     double ry1 = std::max(rect.y0, rect.y1);
 
-    int ax_idx = 0;
-    for (auto& axes_ptr : figure.axes())
+    // Subplot index of each 2D axes; a right Y axis (twinx) shares its host's.
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-        {
-            ax_idx++;
-            continue;
-        }
+        const Axes* subplot = axes_ptr->is_twin() ? axes_ptr->twin_host() : axes_ptr;
+        int         ax_idx  = 0;
+        for (size_t i = 0; i < figure.axes().size(); ++i)
+            if (figure.axes()[i].get() == subplot)
+                ax_idx = static_cast<int>(i);
         // Map through the axis scale (log axes are linear in log(v)).
         const AxisMapping map(*axes_ptr);
 
@@ -1505,11 +1641,10 @@ void DataInteraction::select_series_in_rect(const BoxZoomRect& rect, Figure& fig
 
             if (hit)
             {
-                hits.push_back({&figure, axes_ptr.get(), ax_idx, series_ptr.get(), s_idx});
+                hits.push_back({&figure, axes_ptr, ax_idx, series_ptr.get(), s_idx});
             }
             s_idx++;
         }
-        ax_idx++;
     }
 
     if (on_rect_series_selected_)
@@ -1659,11 +1794,15 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     bool               area_found = false;
     NearestPointResult seg_best;
     NearestPointResult area_best;
+    // A NaN / inf sample of a line within the radius horizontally: the gap
+    // the cursor is in (S3-22), used when nothing else is under the cursor.
+    NearestPointResult gap_best;
+    float              gap_dx = std::numeric_limits<float>::max();
 
-    for (auto& axes_ptr : figure.axes())
+    // A twinx() twin (right Y axis) shares its host's plot area: its series
+    // are searched on its own y scale.
+    for (Axes* axes_ptr : axes_with_twins(figure))
     {
-        if (!axes_ptr)
-            continue;
         const auto& vp = axes_ptr->viewport();
 
         // Only search axes the cursor is inside
@@ -1700,7 +1839,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             r.found        = true;
             r.series       = s;
             r.series_index = idx;
-            r.axes         = axes_ptr.get();
+            r.axes         = axes_ptr;
             r.kind         = kind;
             return r;
         };
@@ -1713,6 +1852,16 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 return std::nullopt;
             return ImVec2(static_cast<float>(map.to_screen_x(ax_x)),
                           static_cast<float>(map.to_screen_y(ax_y)));
+        };
+
+        // Only what is drawn inside the plot area can be read: a sample just
+        // past the edge (above or below the Y range, say) is not on screen,
+        // so the tooltip must not report it.
+        auto in_view = [&](float px, float py)
+        {
+            constexpr float tol = 0.5f;
+            return px >= vp.x - tol && px <= vp.x + vp.w + tol && py >= vp.y - tol
+                   && py <= vp.y + vp.h + tol;
         };
 
         // Vertex + segment pass over samples [b, e) of a polyline given by
@@ -1737,7 +1886,22 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 const double abs_x = static_cast<double>(get_x(i)) + xoff;
                 const double abs_y = static_cast<double>(get_y(i)) + yoff;
                 const auto   p     = to_screen(abs_x, abs_y);
-                if (p && vertices)
+                if (!p && vertices && segments && !std::isfinite(abs_y) && std::isfinite(abs_x)
+                    && map.x_drawable(abs_x))
+                {
+                    const auto gx = static_cast<float>(map.to_screen_x(abs_x));
+                    if (std::abs(gx - cx) <= snap_px && std::abs(gx - cx) < gap_dx)
+                    {
+                        gap_best             = make_hit(s, idx, HoverHitKind::Gap);
+                        gap_best.point_index = i;
+                        gap_best.data_x      = abs_x;
+                        gap_best.data_y      = abs_y;
+                        gap_best.screen_x    = gx;
+                        gap_best.screen_y    = cy;
+                        gap_dx               = std::abs(gx - cx);
+                    }
+                }
+                if (p && vertices && in_view(p->x, p->y))
                 {
                     const float dx    = cx - p->x;
                     const float dy    = cy - p->y;
@@ -1755,11 +1919,11 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 }
                 if (p && prev && segments)
                 {
-                    const auto c = probe::closest_on_segment(prev->x, prev->y, p->x, p->y, cx, cy);
-                    if (c.dist2 < seg_dist2 && c.dist2 <= snap2)
+                    const auto c  = probe::closest_on_segment(prev->x, prev->y, p->x, p->y, cx, cy);
+                    const auto sx = static_cast<float>(prev->x + c.t * (p->x - prev->x));
+                    const auto sy = static_cast<float>(prev->y + c.t * (p->y - prev->y));
+                    if (c.dist2 < seg_dist2 && c.dist2 <= snap2 && in_view(sx, sy))
                     {
-                        const auto sx        = static_cast<float>(prev->x + c.t * (p->x - prev->x));
-                        const auto sy        = static_cast<float>(prev->y + c.t * (p->y - prev->y));
                         seg_best             = make_hit(s, idx, seg_kind);
                         seg_best.point_index = c.t < 0.5 ? i - 1 : i;
                         // Interpolate in axis space (what the renderer draws).
@@ -2068,6 +2232,12 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
         best_dist2 = 0.0f;
     }
 
+    if (gap_best.found && !area_found && !(best.found && best_dist2 <= snap2))
+    {
+        best       = gap_best;
+        best_dist2 = gap_dx * gap_dx;
+    }
+
     if (best.found)
         best.distance_px = std::sqrt(best_dist2);
 
@@ -2129,8 +2299,13 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     }
 
     // dy/dx at the nearest point (2D line samples with monotonic x only).
+    // Over the samples within a few pixels, so noise does not swamp it (S3-16).
     if (best.found && !best.is_3d && best.series && best.kind == HoverHitKind::Vertex)
-        best.dy_dx_valid = measure::point_derivative(*best.series, best.point_index, best.dy_dx);
+        best.dy_dx_valid =
+            measure::point_derivative(*best.series,
+                                      best.point_index,
+                                      best.dy_dx,
+                                      measure::slope_half_window(best.axes, best.data_x));
 
     return best;
 }
@@ -2141,8 +2316,8 @@ namespace
 {
 bool figure_owns_axes(const Figure& figure, const AxesBase* axes)
 {
-    for (const auto& ax : figure.axes())
-        if (static_cast<const AxesBase*>(ax.get()) == axes)
+    for (const Axes* ax : axes_with_twins(figure))   // right Y axes (twinx) too
+        if (static_cast<const AxesBase*>(ax) == axes)
             return true;
     for (const auto& ax : figure.all_axes())
         if (ax.get() == axes)
@@ -2152,10 +2327,8 @@ bool figure_owns_axes(const Figure& figure, const AxesBase* axes)
 
 bool figure_owns_series(const Figure& figure, const Series* series)
 {
-    for (const auto& ax : figure.axes())
+    for (const Axes* ax : axes_with_twins(figure))
     {
-        if (!ax)
-            continue;
         for (const auto& sp : ax->series())
             if (sp.get() == series)
                 return true;
@@ -2300,6 +2473,16 @@ OverlaySnapshot DataInteraction::capture_overlay_snapshot(const Figure& figure) 
             me.axes_index   = resolve_axes3d_index(m.axes3d);
             me.series_index = resolve_series_index(m.axes3d, m.series);
         }
+        else if (m.axes && m.axes->is_twin())
+        {
+            // A tip on the right Y axis (twinx): its host's index, and the
+            // series counted after the host's own (an older reader falls back
+            // to the label).
+            const Axes* host = m.axes->twin_host();
+            const int   si   = resolve_series_index(m.axes, m.series);
+            me.axes_index    = resolve_axes_index(host);
+            me.series_index  = si < 0 ? -1 : static_cast<int>(host->series().size()) + si;
+        }
         else
         {
             me.axes_index   = resolve_axes_index(m.axes);
@@ -2435,19 +2618,33 @@ void DataInteraction::append_overlay_snapshot(const OverlaySnapshot& snapshot, F
         const Axes*   axes_ptr   = resolve_axes_ptr(me.axes_index);
         if (axes_ptr)
         {
-            if (me.series_index >= 0
-                && static_cast<size_t>(me.series_index) < axes_ptr->series().size())
+            const size_t n_left = axes_ptr->series().size();
+            const Axes*  twin   = axes_ptr->twin();
+            if (me.series_index >= 0 && static_cast<size_t>(me.series_index) < n_left)
             {
                 series_ptr = axes_ptr->series()[static_cast<size_t>(me.series_index)].get();
             }
+            else if (me.series_index >= 0 && twin
+                     && static_cast<size_t>(me.series_index) - n_left < twin->series().size())
+            {
+                // On the right Y axis (twinx): counted after the host's series.
+                axes_ptr   = twin;
+                series_ptr = twin->series()[static_cast<size_t>(me.series_index) - n_left].get();
+            }
             if (!series_ptr)
             {
-                for (const auto& sp : axes_ptr->series())
+                for (const Axes* side : {axes_ptr, twin})
                 {
-                    if (sp->label() == me.series_label)
+                    if (!side || series_ptr)
+                        continue;
+                    for (const auto& sp : side->series())
                     {
-                        series_ptr = sp.get();
-                        break;
+                        if (sp->label() == me.series_label)
+                        {
+                            series_ptr = sp.get();
+                            axes_ptr   = side;
+                            break;
+                        }
                     }
                 }
             }

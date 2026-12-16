@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ui/commands/plot_kind.hpp"
 #include "ui/data/csv_loader.hpp"
 
 namespace spectra
@@ -41,6 +42,9 @@ struct CsvPlotRequest
     std::vector<int>               y_cols;        // in plot order
     int                            z_col  = -1;   // >= 0: 3D lines (x, y, z)
     CsvPlotLayout                  layout = CsvPlotLayout::SameAxes;
+    // How each column is drawn (2D only): lines, an XY scatter against the x
+    // column, one bar per row, or a histogram of the column's values.
+    PlotKind kind = PlotKind::Line;
     // Sort the rows by the x column before plotting (for an x column that is
     // not in increasing order; otherwise the line joins the rows in file
     // order, which is right for a path but a scribble for a shuffled table).
@@ -105,6 +109,10 @@ LineSeries* plot_csv_column(Axes&              ax,
 //  - Subplots: the figure becomes a column of subplots with a shared x axis,
 //    one per selected column (existing subplots are kept above them).
 //  - z_col >= 0: 3D lines on a 3D axes of the figure.
+//  - kind: each column is plotted as a line, then drawn as a scatter / bar in
+//    its place, or replaced by a histogram (histogram_now(): on the axes
+//    when it shows nothing else, else in a new subplot; histogram subplots
+//    do not share x).
 // Sets the y label when one column (or one common unit) goes on an axes.
 // Returns the number of series added.
 size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& request);

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <string_view>
+#include <unordered_set>
 
 namespace spectra
 {
@@ -603,6 +604,30 @@ std::string CsvData::header(size_t column) const
     return "Column " + std::to_string(column + 1);
 }
 
+static void disambiguate_headers(std::vector<std::string>& headers)
+{
+    // "t,value,value" -> "t", "value", "value (2)": the picker, legend and
+    // Data sidebar can tell the columns apart.  Empty names stay empty
+    // (header() shows "Column N" for them).
+    std::unordered_set<std::string> taken(headers.begin(), headers.end());
+    std::unordered_set<std::string> seen;
+    for (auto& h : headers)
+    {
+        if (h.empty() || seen.insert(h).second)
+            continue;
+        for (int n = 2;; ++n)
+        {
+            std::string name = h + " (" + std::to_string(n) + ")";
+            if (taken.insert(name).second)
+            {
+                h = std::move(name);
+                seen.insert(h);
+                break;
+            }
+        }
+    }
+}
+
 CsvData parse_csv(const std::string& path, std::atomic<float>* progress)
 {
     std::ifstream file(path, std::ios::binary);
@@ -715,6 +740,7 @@ CsvData parse_csv_text(std::string_view text, std::atomic<float>* progress)
     {
         for (std::string_view f : fields)
             result.headers.emplace_back(f);
+        disambiguate_headers(result.headers);
     }
     else
     {

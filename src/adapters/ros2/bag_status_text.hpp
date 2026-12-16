@@ -3,6 +3,7 @@
 // Text the status bar shows while a bag is open: which bag, and where the
 // playhead is in it.
 
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -37,6 +38,16 @@ inline std::string bag_display_name(const std::string& path)
 inline std::string bag_position_text(double playhead_sec, double duration_sec)
 {
     return std::format("t={:.2f} / {:.2f} s", playhead_sec, duration_sec);
+}
+
+// "2 plots · 126 msgs", singular for one ("1 plot · 1 msg").
+inline std::string plot_message_count_text(int plots, uint64_t messages)
+{
+    return std::format("{} plot{} \xC2\xB7 {} msg{}",
+                       plots,
+                       plots == 1 ? "" : "s",
+                       messages,
+                       messages == 1 ? "" : "s");
 }
 
 }   // namespace spectra::adapters::ros2

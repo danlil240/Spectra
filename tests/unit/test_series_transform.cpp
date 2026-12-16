@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <cctype>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -274,6 +275,37 @@ TEST(SeriesTransformApply, UsesLogicalYWithOffset)
     EXPECT_NEAR(s.y_data()[1], 2.0f, 1e-5);
 }
 
+// S5-22: Log10 of values <= 0 leaves gaps at their own x and says how many.
+TEST(SeriesTransformApply, Log10CountsTheGapsItLeaves)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = add_line(ax, "sig", {0, 1, 2, 3}, {-1, 0, 1, 10});
+    auto   r  = apply_series_transform({{&ax, &s}},
+                                    registry_spec("Log10"),
+                                    SeriesTransformMode::Copy,
+                                    nullptr);
+    ASSERT_EQ(r.created.size(), 1u);
+    const auto* copy = dynamic_cast<const LineSeries*>(r.created.front());
+    ASSERT_NE(copy, nullptr);
+    ASSERT_EQ(copy->y_data().size(), 4u);
+    EXPECT_TRUE(std::isnan(copy->y_data()[0]));
+    EXPECT_TRUE(std::isnan(copy->y_data()[1]));
+    EXPECT_NEAR(copy->y_data()[3], 1.0f, 1e-6f);
+    EXPECT_EQ(r.gaps, 2u);
+    EXPECT_EQ(r.samples, 4u);
+    EXPECT_EQ(transform_gaps_message(r, "Log10"),
+              "2 of 4 samples (values <= 0) have no value and are left as gaps");
+
+    // Nothing lost: no message.
+    r = apply_series_transform({{&ax, &s}},
+                               registry_spec("Abs"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_EQ(r.gaps, 0u);
+    EXPECT_TRUE(transform_gaps_message(r, "Abs").empty());
+}
+
 TEST(SeriesTransformApply, AutoscalesOnlyWhenRangeChangesALot)
 {
     TwoPlots p;
@@ -493,6 +525,32 @@ TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
     EXPECT_TRUE(dlg.validation_error().empty());
 }
 
+// S5-28: a parse error says at which column; a valid formula that has no
+// value at some samples (sqrt of a negative) says how many became gaps.
+TEST(SeriesTransformDialog, ErrorColumnAndGapsAreReported)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+
+    dlg.set_formula("y +* 2");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_NE(dlg.validation_error().find("(column 4)"), std::string::npos)
+        << dlg.validation_error();
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, p.bottom, 1, p.temp, 0);
+    dlg.preselect(resolve_transform_targets(sel, &p.fig, nullptr));
+    dlg.set_formula("sqrt(-1) + y");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(dlg.apply_gaps(), "4 of 4 samples have no value and are left as gaps");
+
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_TRUE(dlg.apply_gaps().empty());
+}
+
 // S5-17: series recorded at different rates are combined by time.
 TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
 {
@@ -692,3 +750,77 @@ TEST(SeriesTransformSetting, PluginScanDirsRoundTrip)
               (std::vector<std::string>{"/opt/my plugins", "C:\\plugins"}));
 }
 #endif
+
+// S5-23: the Transforms menu groups its items, names them consistently and
+// says what each does; Identity is not in it, plugin transforms come last.
+TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
+{
+    auto& reg = TransformRegistry::instance();
+    reg.register_transform("Zz Test Smooth", [](float v) { return v; }, "test plugin item");
+    const auto groups = transform_menu_groups(reg.available_transforms());
+    reg.unregister_transform("Zz Test Smooth");
+
+    std::vector<std::string> headings;
+    for (const auto& g : groups)
+        headings.push_back(g.heading);
+    ASSERT_EQ(headings,
+              (std::vector<std::string>{"Math", "Scale", "Calculus", "Signal", "Plugins"}));
+
+    auto find = [&](const std::string& name) -> std::pair<std::string, TransformMenuEntry>
+    {
+        for (const auto& g : groups)
+            for (const auto& e : g.entries)
+                if (e.name == name)
+                    return {g.heading, e};
+        return {"<none>", {}};
+    };
+    EXPECT_EQ(find("Identity").first, "<none>");
+    EXPECT_EQ(find("sin").first, "Math");
+    EXPECT_EQ(find("sin").second.label, "Sin");
+    EXPECT_FALSE(find("sin").second.tooltip.empty());
+    EXPECT_EQ(find("CumulativeSum").first, "Calculus");
+    EXPECT_EQ(find("CumulativeSum").second.label, "Cumulative Sum");
+    EXPECT_EQ(find("Normalize").second.label, "Normalize 0-1");
+    EXPECT_EQ(find("Scale").second.label, "Scale...");
+    EXPECT_TRUE(find("Scale").second.asks_parameters);
+    EXPECT_EQ(find("FFT").first, "Signal");
+    EXPECT_EQ(find("Zz Test Smooth").first, "Plugins");
+    EXPECT_EQ(find("Zz Test Smooth").second.tooltip, "test plugin item");
+    // Math starts with the everyday ones, whatever order the registry has.
+    EXPECT_EQ(groups.front().entries.front().name, "Abs");
+}
+
+// QA S2-09: one naming style, the app's menu style (Title Case, as in
+// "Custom Formula..." under them): "Square root" and "Cumulative sum" were
+// sentence case next to "Custom Formula...".
+TEST(TransformMenu, BuiltInLabelsAreTitleCase)
+{
+    const auto groups = transform_menu_groups(TransformRegistry::instance().available_transforms());
+    int        checked = 0;
+    for (const auto& g : groups)
+    {
+        if (g.heading == "Plugins")
+            continue;   // named by their authors
+        for (const auto& e : g.entries)
+        {
+            size_t start = 0;
+            while (start < e.label.size())
+            {
+                const size_t end = e.label.find(' ', start);
+                const auto   word =
+                    e.label.substr(start,
+                                   end == std::string::npos ? std::string::npos : end - start);
+                if (!word.empty() && std::isalpha(static_cast<unsigned char>(word[0])))
+                {
+                    EXPECT_TRUE(std::isupper(static_cast<unsigned char>(word[0])))
+                        << "\"" << e.label << "\"";
+                }
+                if (end == std::string::npos)
+                    break;
+                start = end + 1;
+            }
+            ++checked;
+        }
+    }
+    EXPECT_GT(checked, 15);
+}

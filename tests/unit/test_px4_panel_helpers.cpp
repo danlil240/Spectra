@@ -5,6 +5,7 @@
 
 #include "adapters/px4/logs/px4_log_helpers.hpp"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -310,6 +311,25 @@ TEST(Px4PanelHelpers, FilterMatchesTopicsAndFields)
     EXPECT_TRUE(match_topic("vehicle_command", {}, "command").shown);
 }
 
+// QA S1-22: each space-separated word must match, as in the Data sidebar.
+TEST(Px4PanelHelpers, FilterMatchesEveryWordOfAMultiWordQuery)
+{
+    const std::vector<std::string> fields{"timestamp", "x", "vx", "vy"};
+
+    auto m = match_topic("vehicle_local_position", fields, "local_position vx");
+    EXPECT_TRUE(m.shown);
+    EXPECT_TRUE(m.by_field);
+    EXPECT_EQ(m.fields, (std::vector<size_t>{2}));
+
+    // All words in the topic name: the whole topic.
+    m = match_topic("vehicle_local_position", fields, "vehicle  position");
+    EXPECT_TRUE(m.shown);
+    EXPECT_FALSE(m.by_field);
+    EXPECT_EQ(m.fields.size(), 4u);
+
+    EXPECT_FALSE(match_topic("vehicle_local_position", fields, "local gyro").shown);
+}
+
 // ---------------------------------------------------------------------------
 // Log messages
 // ---------------------------------------------------------------------------
@@ -379,4 +399,16 @@ TEST(Px4PanelHelpers, BuildParameterRowsOuterJoinsComparisonOnlyParameters)
     EXPECT_TRUE(rows[2].has_other);
     EXPECT_TRUE(rows[2].differs_from_other);
     EXPECT_DOUBLE_EQ(rows[2].other_value, 1.25);
+}
+
+// QA S7-09: the hover text of a field row.
+TEST(Px4PanelHelpers, LogFieldSummaryGivesTypeCountRateAndRange)
+{
+    const std::vector<double> t{0.0, 0.5, 1.0, 1.5, 2.0};
+    const std::vector<float>  v{1.0f, -2.5f, std::nanf(""), 4.0f, 0.25f};
+    EXPECT_EQ(log_field_summary("float", t, v), "float, 5 samples, 2.0 Hz\nmin -2.5, max 4");
+    EXPECT_EQ(log_field_summary("", {}, {}), "derived, 0 samples");
+    const std::vector<double> slow{0.0, 25.0};
+    const std::vector<float>  sv{3.0f, 3.0f};
+    EXPECT_EQ(log_field_summary("uint8_t", slow, sv), "uint8_t, 2 samples, 0.04 Hz\nmin 3, max 3");
 }

@@ -52,6 +52,10 @@ void PlotOverlayDialog::open(Axes* axes, Mode mode, UndoManager* undo)
             else
                 value_ = 0.5 * (xl.min + xl.max);
         }
+        else if (data_x_range(*axes_, xmin_, xmax_))
+        {
+            // Function: over the plotted data, not the padded view (S2-41).
+        }
         else if (xmin_ == xmax_)
         {
             xmin_ = -1.0;

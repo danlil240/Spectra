@@ -20,6 +20,7 @@
 //     reports when the badge is stale (still live but past the hold); the
 //     caller requests one redraw so the badge can switch to Idle.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -82,13 +83,19 @@ class FpsBadgeState
     // Smoothed frame rate over continuous frames (0 when idle).
     double fps() const { return live_ ? fps_ : 0.0; }
 
-    // "Idle" or e.g. "60 fps".
+    // "Idle" or e.g. "60 fps" (at most "999 fps").
     std::string label() const
     {
         if (!live_)
             return "Idle";
-        return std::to_string(static_cast<int>(std::lround(fps_))) + " fps";
+        const long shown = std::min(std::lround(fps_), kMaxShownFps);
+        return std::to_string(shown) + " fps";
     }
+
+    // The widest label() can be: the status bar sizes the badge for it, so
+    // the badge keeps its width and place between "Idle" and "120 fps".
+    static constexpr const char* kWidestLabel = "000 fps";
+    static constexpr long        kMaxShownFps = 999;
 
     // True when the badge still reads live but rendering stopped longer than
     // the hold time ago: one more frame is needed to show "Idle".

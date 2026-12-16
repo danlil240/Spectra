@@ -78,6 +78,19 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                         {
                             if (!ax)
                                 continue;
+                            if (ax->twin())
+                            {
+                                // Both y axes fit at once, without the
+                                // animation (it would drag the right one
+                                // along, Axes::sync_twin_y).
+                                ax->auto_fit();
+                                set_axes_view(after2d, ax.get(), ax->x_limits(), ax->y_limits());
+                                set_axes_view(after2d,
+                                              ax->twin(),
+                                              ax->twin()->x_limits(),
+                                              ax->twin()->y_limits());
+                                continue;
+                            }
                             auto old_xlim = ax->x_limits();
                             auto old_ylim = ax->y_limits();
                             ax->auto_fit();
@@ -131,13 +144,16 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 auto before = input_handler.capture_view(ax);
+                 // The subplot, with its right Y axis (twinx) when it has one.
+                 if (ax->is_twin())
+                     ax = ax->twin_host();
+                 auto before = input_handler.capture_view_with_twin(ax);
                  ax->auto_fit();
                  axis_link_mgr.propagate_limits(ax, ax->x_limits(), ax->y_limits());
                  input_handler.record_view_change(nullptr,
                                                   "Auto-fit axes",
                                                   std::move(before),
-                                                  input_handler.capture_view(ax));
+                                                  input_handler.capture_view_with_twin(ax));
              }
          }});
 
@@ -286,31 +302,45 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                     }});
 
     // ─── 3D spike lines (hover guides to the back panes) ─────────────────
-    cmds.push_back({"view.toggle_spikes_3d",
-                    "Toggle 3D Spike Lines",
-                    "",
-                    "View",
-                    static_cast<uint16_t>(ui::Icon::Crosshair),
-                    [&]()
-                    {
-                        if (!data_interaction)
-                            return;
-                        const bool old_val = data_interaction->spikes3d_active();
-                        const bool new_val = !old_val;
-                        data_interaction->set_spikes3d(new_val);
-                        undo_mgr.push(
-                            UndoAction{new_val ? "Show 3D spike lines" : "Hide 3D spike lines",
-                                       [&data_interaction, old_val]()
-                                       {
-                                           if (data_interaction)
-                                               data_interaction->set_spikes3d(old_val);
-                                       },
-                                       [&data_interaction, new_val]()
-                                       {
-                                           if (data_interaction)
-                                               data_interaction->set_spikes3d(new_val);
-                                       }});
-                    }});
+    cmds.push_back(
+        {"view.toggle_spikes_3d",
+         "Toggle 3D Spike Lines",
+         "",
+         "View",
+         static_cast<uint16_t>(ui::Icon::Crosshair),
+         [&]()
+         {
+             if (!data_interaction)
+                 return;
+             // Nothing to show without 3D axes (the View menu greys
+             // it out): say so, change nothing, push no undo step.
+             const bool has_3d = active_figure
+                                 && std::any_of(active_figure->all_axes().begin(),
+                                                active_figure->all_axes().end(),
+                                                [](const auto& ax)
+                                                { return dynamic_cast<const Axes3D*>(ax.get()); });
+             if (!has_3d)
+             {
+                 ui_ctx.toasts.info_replacing("view.toggle_spikes_3d",
+                                              "No 3D axes",
+                                              "Spike lines are drawn in 3D plots only");
+                 return;
+             }
+             const bool old_val = data_interaction->spikes3d_active();
+             const bool new_val = !old_val;
+             data_interaction->set_spikes3d(new_val);
+             undo_mgr.push(UndoAction{new_val ? "Show 3D spike lines" : "Hide 3D spike lines",
+                                      [&data_interaction, old_val]()
+                                      {
+                                          if (data_interaction)
+                                              data_interaction->set_spikes3d(old_val);
+                                      },
+                                      [&data_interaction, new_val]()
+                                      {
+                                          if (data_interaction)
+                                              data_interaction->set_spikes3d(new_val);
+                                      }});
+         }});
 
     // ─── Compare at X (crosshair readout of every series) ────────────────
     cmds.push_back({"view.toggle_compare_at_x",
@@ -555,6 +585,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
                  {
                      ax->xlim(it->second.x.min, it->second.x.max);
                      ax->ylim(it->second.y.min, it->second.y.max);
+                     // The right Y axis (twinx) fits its data.
+                     if (ax->twin())
+                     {
+                         ax->twin()->clear_ylim();
+                         ax->mark_twin_y_synced();
+                     }
                  }
                  else
                  {
@@ -595,7 +631,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // double precision (epoch-scale limits).
     // A selected data tip on the axes is the centre instead, so = / - zoom
     // in on the value being read.
-    auto zoom_about_data_center =
+    // = and - are exact inverses (0.8 x 1.25 = 1), so Zoom In then Zoom Out
+    // returns to the same view (S3-14).
+    constexpr double KEY_ZOOM_IN  = 0.8;
+    constexpr double KEY_ZOOM_OUT = 1.0 / KEY_ZOOM_IN;
+    auto             zoom_about_data_center =
         [&data_interaction](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
     {
         // No data: NaN centre keeps the current view centre.
@@ -665,12 +705,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              {
                  // The camera moves, like the wheel (S3-24).
                  ViewState before = input_handler.capture_view_3d(ax3d);
-                 ax3d->camera().zoom(0.75f);
+                 ax3d->camera().zoom(static_cast<float>(KEY_ZOOM_IN));
                  input_handler.record_view_change_3d(ax3d, "Zoom in 3D", std::move(before));
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 0.75);
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, KEY_ZOOM_IN);
                  set_view_limits(*ax, new_x, new_y, "Zoom in");
              }
          }});
@@ -688,12 +728,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              {
                  // The camera moves, like the wheel (S3-24).
                  ViewState before = input_handler.capture_view_3d(ax3d);
-                 ax3d->camera().zoom(1.25f);
+                 ax3d->camera().zoom(static_cast<float>(KEY_ZOOM_OUT));
                  input_handler.record_view_change_3d(ax3d, "Zoom out 3D", std::move(before));
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 1.25);
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, KEY_ZOOM_OUT);
                  set_view_limits(*ax, new_x, new_y, "Zoom out");
              }
          }});
@@ -859,14 +899,14 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     auto history_figure = [&input_handler, &active_figure]() -> Figure*
     { return input_handler.figure() ? input_handler.figure() : active_figure; };
     cmds.push_back({"view.back",
-                    "Back (Previous View)",
+                    "Previous View",
                     "Alt+Left",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ArrowLeft),
                     [&input_handler, history_figure]()
                     { input_handler.view_back(history_figure()); }});
     cmds.push_back({"view.forward",
-                    "Forward (Next View)",
+                    "Next View",
                     "Alt+Right",
                     "View",
                     static_cast<uint16_t>(ui::Icon::ArrowRight),
@@ -1028,9 +1068,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
          }});
 
     // The pane's tabs move to the neighbouring pane; no figure is closed.
+    // No key: Ctrl+Shift+W is Close Window (app.close_window), as in other
+    // desktop apps; the two shared it and only Close Window ever ran.
     cmds.push_back({"view.close_split",
                     "Close Pane",
-                    "Ctrl+Shift+W",
+                    "",
                     "View",
                     0,
                     [&, dock_step]()

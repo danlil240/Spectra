@@ -234,7 +234,7 @@ void PoseDisplay::ensure_subscription()
     subscription_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
         topic_,
         rclcpp::QoS(rclcpp::KeepLast(8)).best_effort(),
-        [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg)
+        [this](const geometry_msgs::msg::PoseStamped::ConstSharedPtr msg)
         {
             auto frame = adapt_pose_stamped_message(*msg, topic_);
             if (frame.has_value())

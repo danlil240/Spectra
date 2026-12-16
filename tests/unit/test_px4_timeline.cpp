@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace spectra::adapters::px4;
@@ -367,6 +368,17 @@ TEST(Px4TimelineTest, MessageEventTextIsTrimmedAndKeepsOneLevel)
     EXPECT_EQ(px4_message_event_text("WARN", "warn: gps lost\r\n"), "WARN: gps lost");
     EXPECT_EQ(px4_message_event_text("WARN", "Warning: tilt\tlimit"), "WARN: Warning: tilt limit");
     EXPECT_EQ(px4_message_event_text("ERROR", " \t "), "ERROR");
+}
+
+// Runs of blanks inside a message become one space and other control
+// characters (NUL padding, bell, escape) are dropped (QA S7-28).
+TEST(Px4TimelineTest, MessageEventTextCollapsesBlanksAndDropsControlChars)
+{
+    EXPECT_EQ(px4_message_event_text("WARN", "WARN  [ekf2]  GPS\t\tdata stopped\x07"),
+              "WARN: [ekf2] GPS data stopped");
+    EXPECT_EQ(px4_message_event_text("ERROR", std::string_view("low battery\0\0", 13)),
+              "ERROR: low battery");
+    EXPECT_EQ(px4_message_event_text("ERROR", "\x1b\v\f "), "ERROR");
 }
 
 TEST(Px4TimelineTest, SelectMessagesKeepsWarningsAndWorseOnly)

@@ -17,6 +17,7 @@
     #include "math/data_transform.hpp"
     #include "math/expression_engine.hpp"
     #include "math/expression_points.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/imgui/widgets.hpp"
     #include "ui/theme/design_tokens.hpp"
@@ -1097,6 +1098,9 @@ void CustomTransformDialog::validate_formula()
     {
         formula_valid_    = false;
         validation_error_ = result.error;
+        // Where: "(column 4)", counted from 1 as an editor shows it.
+        if (result.error_col >= 0)
+            validation_error_ += " (column " + std::to_string(result.error_col + 1) + ")";
         return;
     }
 
@@ -1266,7 +1270,8 @@ bool CustomTransformDialog::apply()
     spec.description = "Transform: " + formula;
 
     const bool overwrite = get_overwrite_ ? get_overwrite_() : local_overwrite_;
-    const auto result    = apply_series_transform(
+    apply_gaps_.clear();
+    const auto result = apply_series_transform(
         current_targets(),
         spec,
         overwrite ? SeriesTransformMode::Overwrite : SeriesTransformMode::Copy,
@@ -1277,6 +1282,11 @@ bool CustomTransformDialog::apply()
                      formula,
                      result.applied,
                      overwrite ? "overwrite" : "copy");
+    // A formula that is valid can still have no value at some samples
+    // (sqrt of a negative): they are gaps, and the user is told (S5-28).
+    apply_gaps_ = transform_gaps_message(result, formula);
+    if (!apply_gaps_.empty() && toasts_)
+        toasts_->warning(formula + ": some samples have no value", apply_gaps_);
     return result.applied > 0;
 }
 

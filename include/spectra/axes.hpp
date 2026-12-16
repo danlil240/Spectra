@@ -13,6 +13,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_shapes.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -66,7 +67,7 @@ struct AxisStyle
     Color label_color = {0.0f, 0.0f, 0.0f, 0.0f};   ///< axis label colour; alpha=0 → theme
     Color grid_color  = {0.0f, 0.0f, 0.0f, 0.0f};   ///< alpha=0 → use theme grid_line color
     float tick_length = 5.0f;
-    float label_size  = 14.0f;   ///< axis label font size (px); <= 0 → theme (14)
+    float label_size  = 15.0f;   ///< axis label font size (px); <= 0 → theme (15)
     float title_size  = 18.0f;   ///< axes title font size (px); <= 0 → theme (18)
     float grid_width  = 1.0f;
     float tick_size   = 0.0f;   ///< tick label font size (px); <= 0 → theme (13)
@@ -93,7 +94,7 @@ struct TickResult
 class AxesBase
 {
    public:
-    virtual ~AxesBase() = default;
+    virtual ~AxesBase();
 
     /// @brief Fit axis limits to the data of all visible series.
     virtual void auto_fit() = 0;
@@ -120,6 +121,13 @@ class AxesBase
     }
     bool has_series_removed_callback() const { return static_cast<bool>(on_series_removed_); }
     const SeriesRemovedCallback& series_removed_callback() const { return on_series_removed_; }
+
+    /// Called by the framework (the renderer) to free what it keeps for these
+    /// axes when they are destroyed.  Runs from ~AxesBase, while series() is
+    /// still intact.
+    using DestroyedCallback = std::function<void(const AxesBase*)>;
+    void set_destroyed_callback(DestroyedCallback cb) { on_destroyed_ = std::move(cb); }
+    const DestroyedCallback& destroyed_callback() const { return on_destroyed_; }
 
     // ── Event system integration ──
     void         set_event_system(EventSystem* es) { event_system_ = es; }
@@ -229,6 +237,7 @@ class AxesBase
     Rect                                 outside_legend_area_{0.0f, 0.0f, 0.0f, 0.0f};
     float                                text_scale_ = 1.0f;
     SeriesRemovedCallback                on_series_removed_;
+    DestroyedCallback                    on_destroyed_;
     EventSystem*                         event_system_ = nullptr;
 };
 
@@ -437,6 +446,18 @@ class Axes : public AxesBase
     void yaxis_datetime(bool enabled) { y_datetime_ = enabled; }
     bool yaxis_datetime() const { return y_datetime_; }
 
+    /// What the hover tooltip and data tips call the x and y values ("X" and
+    /// "Y" when empty), and whether they show the slope dy/dx.  A spectrum
+    /// says "f [Hz]" / "PSD [dB]" and has no slope: dB per Hz means nothing.
+    struct Readout
+    {
+        std::string x_name;
+        std::string y_name;
+        bool        slope = true;
+    };
+    void           readout(Readout r) { readout_ = std::move(r); }
+    const Readout& readout() const { return readout_; }
+
     /// Unix time (seconds) that x = 0 stands for while the axis shows a time
     /// span as "seconds from start" instead of dates; 0 when the x values are
     /// not shifted.  Bookkeeping only (ticks and limits do not read it): the
@@ -476,6 +497,18 @@ class Axes : public AxesBase
     bool  is_twin() const { return twin_host_ != nullptr; }
     /// @brief Delete the twin and its series.
     void remove_twin();
+    /// @brief Detach the twin and hand it over (nullptr without one): the axes
+    /// no longer draws or lays out a right y axis.  The twin keeps its series,
+    /// limits and label, so restore_twin() can put it back as it was (undo).
+    std::unique_ptr<Axes> release_twin();
+    /// @brief Put back a twin that release_twin() took from this axes.  False
+    /// (and @p twin left as it is) when this axes has a twin already or
+    /// @p twin was not this axes' twin.
+    bool restore_twin(std::unique_ptr<Axes>& twin);
+    /// @brief Take this axes' current y limits as already carried over to the
+    /// twin, so the next sync_twin_y() leaves the twin alone.  For code that
+    /// sets both y ranges itself (undo of a view change).
+    void mark_twin_y_synced() { twin_seen_ylim_ = y_limits(); }
     /// @brief Carry a change of this axes' y view over to its twin, so pan and
     /// zoom move both y axes together.  Called once per frame by the renderer:
     /// when this axes' explicit y limits changed since the last call, the
@@ -678,6 +711,7 @@ class Axes : public AxesBase
     bool                      x_datetime_    = false;
     double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
     bool                      y_datetime_    = false;
+    Readout                   readout_;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;
     AutoscaleMode             autoscale_mode_ = AutoscaleMode::Padded;

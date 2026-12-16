@@ -149,9 +149,7 @@ TEST(TfBuffer, InverseLookupChildToParent)
 TEST(TfBuffer, CrossTreeCommonAncestorLookup)
 {
     TfBuffer buffer;
-    //     world
-    //    /      \
-    //  arm    sensor
+    // world -> arm, world -> sensor
     buffer.inject_transform(make_ts("world", "arm", 1.0, 0.0, 0.0, 0, 0, 0, 1, false, 100));
     buffer.inject_transform(make_ts("world", "sensor", 0.0, 3.0, 0.0, 0, 0, 0, 1, false, 100));
 
@@ -321,9 +319,13 @@ TEST(TfBuffer, CachePruningDropsOldHistory)
     const auto at_2s = buffer.lookup_transform("map", "base_link", 2'000'000'000);
     // Both return the sole remaining entry (tx=3.0) since only 1 sample survives
     if (at_1s.ok)
+    {
         EXPECT_NEAR(at_1s.tx, 3.0, 1e-6);
+    }
     if (at_2s.ok)
+    {
         EXPECT_NEAR(at_2s.tx, 3.0, 1e-6);
+    }
 
     // Verify cache_duration_s reflects the setting
     EXPECT_DOUBLE_EQ(buffer.cache_duration_s(), 1.0);

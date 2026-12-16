@@ -356,10 +356,14 @@ TickFormat choose_tick_format(const std::vector<double>& positions,
     const bool   one_side = (lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0);
     if (number_format == TickNumberFormat::Auto && one_side && abs_max >= OFFSET_MIN_RATIO * span)
     {
-        // Round the centre to the decade above the span so the labels count
-        // from a short, round offset (1e7 ± 3 -> -3..3 with "+10⁷").
-        const double p = pow10i(static_cast<int>(std::floor(std::log10(span))) + 1);
-        fmt.offset     = clean(std::round(0.5 * (lo + hi) / p) * p);
+        // A short, round offset at the decade above the span: the one round
+        // value inside the range when there is one (1e7 ± 3 -> -3..3 with
+        // "+10⁷"), else the one just below the range, so the labels count up
+        // from 0 and never all read negative (S3-10: "+20.24" over
+        // 20.2356..20.2372 gave -0.0044..-0.0028; now "+20.23", 0.0056..).
+        const double p      = pow10i(static_cast<int>(std::floor(std::log10(span))) + 1);
+        const double inside = std::ceil(lo / p) * p;
+        fmt.offset          = clean(inside < hi ? inside : std::floor(lo / p) * p);
     }
 
     double mag = 0.0;

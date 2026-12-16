@@ -25,6 +25,7 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/inspector.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
@@ -720,6 +721,56 @@ TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
     EXPECT_EQ(width, 16384);
 }
 
+// QA S4-03: the text box of a drag field (double-click / Ctrl+click) took any
+// character and dropped non-numbers on Enter without a word.  It now keeps
+// only the characters of a number, like InputFloat.
+TEST_F(InspectorImGui, TypedDragValueKeepsOnlyNumberCharacters)
+{
+    float row_h  = 100.0f;
+    auto  min_rh = [&]()
+    { widgets::drag_field("Min Row H", row_h, 1.0f, 0.0f, 1000.0f, "%.0f px"); };
+    type_into_drag_field(min_rh, "abc42");
+    EXPECT_FLOAT_EQ(row_h, 42.0f);
+    type_into_drag_field(min_rh, "120 px");
+    EXPECT_FLOAT_EQ(row_h, 120.0f);
+    type_into_drag_field(min_rh, "1.5e2");
+    EXPECT_FLOAT_EQ(row_h, 150.0f);
+
+    int width = 800;
+    type_into_drag_field([&]() { widgets::int_drag_field("Width", width, 4, 16, 16384, "%d px"); },
+                         "x640");
+    EXPECT_EQ(width, 640);
+
+    float lw = 1.0f;   // a slider's track turns into the same kind of box
+    type_into_drag_field([&]() { widgets::slider_field("Line Width", lw, 0.5f, 12.0f); }, "w3");
+    EXPECT_FLOAT_EQ(lw, 3.0f);
+}
+
+// QA S4-07: the Visible switch sat ~10 px above its label: it was drawn at
+// the top of the row while the label sits at frame-padding height.
+TEST_F(InspectorImGui, ToggleSwitchIsCentredOnItsLabel)
+{
+    ImGui::GetStyle().FramePadding = ImVec2(tokens::SPACE_3, tokens::SPACE_2 + 2.0f);   // app
+    bool  visible                  = true;
+    float label_cy                 = 0.0f;
+    float switch_y                 = 0.0f;
+    for (int i = 0; i < 2; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 200));
+        ImGui::Begin("toggle_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        // The label is text aligned to frame padding: its centre is half a
+        // frame below the row's top.
+        label_cy = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+        widgets::toggle_field("Visible", visible);
+        switch_y = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f;
+        ImGui::End();
+        ImGui::Render();
+    }
+    EXPECT_NEAR(switch_y, label_cy, 1.0f);
+}
+
 TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
 {
     // An unchecked Inspector checkbox (Minor Ticks, Hide Top/Right Spines)
@@ -759,6 +810,325 @@ TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
         }
         EXPECT_GE(best, 3.0f);
     }
+}
+
+// QA S2-28: the series PREVIEW sparkline filled the area under its curve as
+// one convex polygon, which drew fan-shaped streaks above every dip.  The
+// fill now covers exactly the area under the curve.
+TEST_F(InspectorImGui, SparklineFillStaysUnderTheCurve)
+{
+    const std::vector<float> values = {0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.5f, 0.0f};
+    const float              w = 300.0f, h = 40.0f;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 200.0f));
+    ImGui::Begin("spark");
+    widgets::sparkline("##s", values, w, h, spectra::Color{0.2f, 0.6f, 1.0f, 1.0f});
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    // Fill triangles: all three vertices in the fill colour (alpha 0.15);
+    // anti-aliasing fringes fade to alpha 0 and the line is opaque.
+    auto is_fill = [](ImU32 c)
+    {
+        const unsigned a = (c >> IM_COL32_A_SHIFT) & 0xFF;
+        return a >= 30 && a <= 45;
+    };
+    double fill_area = 0.0;
+    for (int i = 0; i + 2 < dl->IdxBuffer.Size; i += 3)
+    {
+        const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[i]];
+        const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[i + 1]];
+        const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[i + 2]];
+        if (!is_fill(a.col) || !is_fill(b.col) || !is_fill(c.col))
+            continue;
+        fill_area += std::abs((b.pos.x - a.pos.x) * (c.pos.y - a.pos.y)
+                              - (c.pos.x - a.pos.x) * (b.pos.y - a.pos.y))
+                     * 0.5;
+    }
+    ImGui::End();
+    ImGui::EndFrame();
+
+    // Area under the curve: trapezoids of width w / 6.
+    const double step  = w / static_cast<double>(values.size() - 1);
+    double       under = 0.0;
+    for (size_t i = 0; i + 1 < values.size(); ++i)
+        under += 0.5 * (values[i] + values[i + 1]) * h * step;
+    EXPECT_NEAR(fill_area, under, under * 0.01);
+}
+
+// QA S4-29: an empty Title / Label field was a ~1.1:1 rectangle on the panel,
+// with no border and no placeholder.  The field now has a 3:1 outline in
+// every theme, and the Inspector's fields show a hint while empty.
+TEST_F(InspectorImGui, EmptyTextFieldHasVisibleOutlineAndHint)
+{
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        SCOPED_TRACE(name);
+        tm_.set_theme(name);
+        const ui::Color panel = tm_.colors().bg_secondary.with_alpha(1.0f);
+        float           best  = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+            ImGui::Begin("text_test",
+                         nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            std::string value;
+            widgets::text_field("Title", value);   // the label itself is drawn first
+            const ImVec2 lo = ImGui::GetItemRectMin();
+            const ImVec2 hi = ImGui::GetItemRectMax();
+            best            = 0.0f;
+            for (const ImDrawVert& v : dl->VtxBuffer)
+            {
+                if (v.pos.x < lo.x - 1.0f || v.pos.x > hi.x + 1.0f || v.pos.y < lo.y - 1.0f
+                    || v.pos.y > hi.y + 1.0f)
+                    continue;
+                const ImVec4    f = ImGui::ColorConvertU32ToFloat4(v.col);
+                const ui::Color col(f.x, f.y, f.z, f.w);
+                best = std::max(best, col.composite_over(panel).contrast_ratio(panel));
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::Render();
+        }
+        EXPECT_GE(best, 3.0f);
+    }
+
+    // The hint is drawn (not logged as text): an empty field with a hint
+    // draws more than one without.
+    auto vertices = [](const char* hint)
+    {
+        int n = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::Begin("hint_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            std::string value;
+            widgets::text_field("Title", value, hint);
+            n = dl->VtxBuffer.Size - first;
+            ImGui::End();
+            ImGui::Render();
+        }
+        return n;
+    };
+    EXPECT_GT(vertices("Add a title"), vertices(nullptr));
+}
+
+// QA S4-13: picking a marker inserted a Marker Size row and pushed every row
+// below down under the pointer.  The row is always there (greyed out without
+// a marker), so the rows below stay put.
+TEST_F(InspectorImGui, MarkerSizeRowIsAlwaysThere)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+    ASSERT_EQ(s.marker_style(), MarkerStyle::None);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string none = draw(insp, fig);
+    EXPECT_NE(none.find("Marker Size"), std::string::npos) << none;
+
+    s.marker_style(MarkerStyle::Circle);
+    const std::string circle = draw(insp, fig);
+    // The same rows above Opacity in both states.
+    auto lines_before = [](const std::string& text, const char* what)
+    {
+        const size_t at = text.find(what);
+        EXPECT_NE(at, std::string::npos) << text;
+        return std::count(text.begin(), text.begin() + static_cast<long>(at), '\n');
+    };
+    EXPECT_NE(circle.find("Marker Size"), std::string::npos) << circle;
+    EXPECT_EQ(lines_before(none, "Opacity"), lines_before(circle, "Opacity"));
+}
+
+// QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
+// "Line Series" row.
+TEST_F(InspectorImGui, FigureAndSeriesWording)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+    ax.hline(0.5);
+
+    SelectionContext ctx;
+    ctx.select_figure(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string figure = draw(insp, fig);
+    EXPECT_NE(figure.find("1 plot, 1 series, 1 reference line"), std::string::npos) << figure;
+    EXPECT_EQ(figure.find("axes,"), std::string::npos) << figure;
+
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    insp.set_context(ctx);
+    const std::string series = draw(insp, fig);
+    const size_t      first  = series.find("Line Series");
+    ASSERT_NE(first, std::string::npos) << series;
+    EXPECT_EQ(series.find("Line Series", first + 1), std::string::npos) << series;
+    EXPECT_NE(series.find("temp_c"), std::string::npos) << series;
+}
+
+// QA S4-14: REFERENCE LINES said "No reference lines" with no way to add
+// one; the Plot menu only adds lines at 0.  The section has a value field
+// and + Horizontal / + Vertical buttons; an added line is undoable.
+TEST_F(InspectorImGui, ReferenceLinesSectionCanAddLines)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x);
+
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    UndoManager undo;
+    Inspector   insp;
+    insp.set_context(ctx);
+    insp.set_undo_manager(&undo);
+    const std::string out = draw(insp, fig);
+    const size_t      sec = out.find("REFERENCE LINES");
+    ASSERT_NE(sec, std::string::npos) << out;
+    EXPECT_NE(out.find("+ Horizontal", sec), std::string::npos) << out;
+    EXPECT_NE(out.find("+ Vertical", sec), std::string::npos) << out;
+
+    Series& h = insp.add_reference_line(ax, true, 2.5);
+    EXPECT_TRUE(h.is_reference_line());
+    EXPECT_EQ(h.label(), "y = 2.5");
+    insp.add_reference_line(ax, false, -1.0);
+    ASSERT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[2]->label(), "x = -1");
+    const std::string listed = draw(insp, fig);
+    EXPECT_NE(listed.find("y = 2.5"), std::string::npos) << listed;
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(ax.series().size(), 1u);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_TRUE(ax.series()[1]->is_reference_line());
+}
+
+// QA S4-28: the Style chips' tooltips sat at the pointer, over the chip row
+// below, and the right-most one ran to the window edge.  item_tooltip_above()
+// puts the tooltip above the item and inside the viewport.
+TEST_F(InspectorImGui, ItemTooltipAboveStaysClearOfTheRowBelow)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2   lo, hi;
+    for (int i = 0; i < 5; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 400));
+        ImGui::Begin("chip_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::SetCursorScreenPos(ImVec2(340.0f, 200.0f));   // right-most chip
+        ImGui::Button("Paper", ImVec2(50.0f, 22.0f));
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        if (ImGui::IsItemHovered())
+            widgets::item_tooltip_above("Apply the Paper plot style to this figure");
+        ImGui::End();
+        ImGui::Render();
+        io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    }
+    const ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+    ASSERT_NE(tip, nullptr);
+    ASSERT_TRUE(tip->Active);
+    EXPECT_LE(tip->Pos.y + tip->Size.y, lo.y) << "the tooltip covers the item or the row below";
+    EXPECT_LE(tip->Pos.x + tip->Size.x, io.DisplaySize.x) << "the tooltip runs off the right edge";
+    EXPECT_GE(tip->Pos.x, 0.0f);
+}
+
+// QA S4-31: the Line Style and Marker pickers listed names only.  Their
+// combo draws a sample before each name: in the closed box (the current
+// item) and for every item of the open list.
+TEST_F(InspectorImGui, SampleComboDrawsASampleForEveryItem)
+{
+    static const char* names[] = {"None", "Solid", "Dashed", "Dotted"};
+    int                current = 2;
+    std::vector<int>   drawn;
+    ImVec2             lo, hi;
+    ImGuiIO&           io    = ImGui::GetIO();
+    auto               frame = [&]()
+    {
+        drawn.clear();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 400));
+        ImGui::Begin("combo_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        widgets::combo_field_with_samples(
+            "Line Style",
+            current,
+            names,
+            4,
+            [&](ImDrawList*, const ImVec2&, const ImVec2&, int i, unsigned int)
+            { drawn.push_back(i); });
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    EXPECT_EQ(drawn, std::vector<int>({2})) << "closed box: the current item's sample";
+
+    io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    std::sort(drawn.begin(), drawn.end());
+    EXPECT_EQ(drawn, std::vector<int>({0, 1, 2, 2, 3})) << "open list: every item";
+}
+
+// QA S4-26: on the Data tab's highlighted row the greyed row number fell to
+// ~2.5:1 on the accent tint.  It is drawn in the values' text colour there.
+TEST_F(InspectorImGui, HighlightedDataRowNumberIsNotGreyed)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+
+    // Vertices drawn in the greyed (TextDisabled) colour.
+    auto greyed = [&](ui::DataEditor& editor)
+    {
+        int n = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 2000));
+            ImGui::Begin("data_test");
+            editor.draw(fig);
+            ImGui::End();
+            const ImU32 grey = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            n                = 0;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && w->DrawList)
+                    for (const ImDrawVert& v : w->DrawList->VtxBuffer)
+                        n += (v.col == grey);
+            ImGui::Render();
+        }
+        return n;
+    };
+    ui::DataEditor plain;
+    ui::DataEditor highlighted;
+    highlighted.set_highlighted_point(&s, 2);
+    EXPECT_LT(greyed(highlighted), greyed(plain));
 }
 
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

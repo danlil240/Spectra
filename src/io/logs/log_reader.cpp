@@ -94,15 +94,33 @@ LogFieldNode build_field_tree(const std::vector<LogField>& fields)
 
 bool field_matches_filter(const LogField& field, std::string_view filter)
 {
-    if (filter.empty())
-        return true;
-    const std::string hay = field.full_name();
-    const auto        it  = std::search(hay.begin(),
-                                hay.end(),
-                                filter.begin(),
-                                filter.end(),
-                                [](char a, char b) { return ascii_lower(a) == ascii_lower(b); });
-    return it != hay.end();
+    const std::string hay      = field.full_name();
+    const auto        is_space = [](char c) { return std::isspace(static_cast<unsigned char>(c)); };
+    // Every whitespace-separated word must occur ("odom position.x"), as in
+    // the Data sidebar's search.
+    size_t i = 0;
+    while (i < filter.size())
+    {
+        while (i < filter.size() && is_space(filter[i]))
+            ++i;
+        size_t j = i;
+        while (j < filter.size() && !is_space(filter[j]))
+            ++j;
+        if (j > i)
+        {
+            const std::string_view word = filter.substr(i, j - i);
+            const auto             it =
+                std::search(hay.begin(),
+                            hay.end(),
+                            word.begin(),
+                            word.end(),
+                            [](char a, char b) { return ascii_lower(a) == ascii_lower(b); });
+            if (it == hay.end())
+                return false;
+        }
+        i = j;
+    }
+    return true;
 }
 
 }   // namespace spectra::logs

@@ -98,7 +98,7 @@ std::vector<CommandDescriptor> make_axes_commands(CommandContext& ctx)
     cmds.push_back({"axes.link_z", "Link Z Axes (3D)", "", "Axes", 0, [toggle_link]() {
                         toggle_link(LinkAxis::Z, "Z");
                     }});
-    cmds.push_back({"axes.link_all", "Link All Axes (X and Y)", "", "Axes", 0, [toggle_link]() {
+    cmds.push_back({"axes.link_all", "Link All Axes", "", "Axes", 0, [toggle_link]() {
                         toggle_link(LinkAxis::All, "X and Y");
                     }});
 

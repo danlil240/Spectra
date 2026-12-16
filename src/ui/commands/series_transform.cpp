@@ -390,6 +390,90 @@ std::string transform_suffix(const std::string& name)
     return name;
 }
 
+bool transform_asks_parameters(const std::string& name)
+{
+    return name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT";
+}
+
+std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::string>& names)
+{
+    struct Known
+    {
+        const char* name;
+        const char* group;
+        const char* label;
+        const char* tooltip;
+    };
+    static constexpr Known KNOWN[] = {
+        {"Abs", "Math", "Abs", "|y| of each sample"},
+        {"Negate", "Math", "Negate", "-y of each sample"},
+        {"Log10", "Math", "Log10", "log10(y); samples <= 0 become gaps"},
+        {"Ln", "Math", "Ln", "Natural log ln(y); samples <= 0 become gaps"},
+        {"exp", "Math", "Exp", "e^y of each sample"},
+        {"sqrt", "Math", "Square Root", "sqrt(y); negative samples become gaps"},
+        {"square", "Math", "Square", "y\xC2\xB2 of each sample"},
+        {"reciprocal", "Math", "Reciprocal", "1/y; samples = 0 become gaps"},
+        {"sin", "Math", "Sin", "sin(y) of each sample (y in radians)"},
+        {"cos", "Math", "Cos", "cos(y) of each sample (y in radians)"},
+        {"Normalize", "Scale", "Normalize 0-1", "Maps the series' min..max to 0..1"},
+        {"Standardize", "Scale", "Standardize (z-score)", "(y - mean) / standard deviation"},
+        {"Scale", "Scale", "Scale", "y * factor"},
+        {"Offset", "Scale", "Offset", "y + offset"},
+        {"Clamp", "Scale", "Clamp", "Limits y to a min..max range"},
+        {"Derivative", "Calculus", "Derivative", "dy/dx between neighbouring samples"},
+        {"Diff", "Calculus", "Difference", "y[i+1] - y[i] between neighbouring samples"},
+        {"CumulativeSum", "Calculus", "Cumulative Sum", "Running sum of y"},
+        {"FFT", "Signal", "FFT", "Magnitude spectrum of y against frequency"},
+    };
+    static constexpr const char* GROUPS[] = {"Math", "Scale", "Calculus", "Signal"};
+
+    std::vector<TransformMenuGroup> groups;
+    for (const char* g : GROUPS)
+        groups.push_back({g, {}});
+    TransformMenuGroup plugins{"Plugins", {}};
+    for (const auto& name : names)
+    {
+        if (name == "Identity")
+            continue;   // no-op
+        const bool asks = transform_asks_parameters(name);
+        const auto it   = std::find_if(std::begin(KNOWN),
+                                     std::end(KNOWN),
+                                     [&](const Known& k) { return name == k.name; });
+        if (it == std::end(KNOWN))
+        {
+            const std::string desc = TransformRegistry::instance().custom_description(name);
+            plugins.entries.push_back({name, name, desc.empty() ? "From a plugin" : desc, asks});
+            continue;
+        }
+        TransformMenuEntry e{name, it->label, it->tooltip, asks};
+        if (asks)
+            e.label += "...";
+        for (auto& g : groups)
+            if (g.heading == it->group)
+                g.entries.push_back(std::move(e));
+    }
+    // Entries in the order of KNOWN, whatever order the registry lists them in.
+    auto rank = [](const std::string& name)
+    {
+        for (size_t i = 0; i < std::size(KNOWN); ++i)
+            if (name == KNOWN[i].name)
+                return i;
+        return std::size(KNOWN);
+    };
+    for (auto& g : groups)
+        std::stable_sort(g.entries.begin(),
+                         g.entries.end(),
+                         [&](const TransformMenuEntry& a, const TransformMenuEntry& b)
+                         { return rank(a.name) < rank(b.name); });
+    std::sort(plugins.entries.begin(),
+              plugins.entries.end(),
+              [](const TransformMenuEntry& a, const TransformMenuEntry& b)
+              { return a.label < b.label; });
+    groups.push_back(std::move(plugins));
+    std::erase_if(groups, [](const TransformMenuGroup& g) { return g.entries.empty(); });
+    return groups;
+}
+
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
                                     size_t             series_index)
@@ -446,6 +530,21 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
         out.fn_at          = it != origin_transforms().end() ? it->second : nullptr;
     }
     return true;
+}
+
+std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name)
+{
+    if (result.gaps == 0)
+        return {};
+    std::string why;
+    if (name == "Log10" || name == "Ln")
+        why = " (values <= 0)";
+    else if (name == "sqrt")
+        why = " (negative values)";
+    else if (name == "reciprocal")
+        why = " (values = 0)";
+    return std::to_string(result.gaps) + " of " + std::to_string(result.samples) + " samples" + why
+           + " have no value and are left as gaps";
 }
 
 // ─── Apply ──────────────────────────────────────────────────────────────────
@@ -521,6 +620,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);
+        // Sample by sample: values that had a value and lost it.
+        if (n == y_in.size())
+        {
+            result.samples += n;
+            for (size_t i = 0; i < n; ++i)
+                if (std::isfinite(y_in[i]) && !std::isfinite(p.y[i]))
+                    ++result.gaps;
+        }
         pending.push_back(std::move(p));
     }
     if (pending.empty())

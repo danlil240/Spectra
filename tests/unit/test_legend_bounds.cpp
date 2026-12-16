@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+
 #include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -207,12 +208,14 @@ TEST(LegendCoverageCap, DenseExplicitLegendIsCappedToAShareOfThePlot)
         const auto after  = dense_grid(pos, plot, true);
         // Uncapped, the legend covers most of the plot (the reported defect).
         EXPECT_GT(legend_layout::grid_coverage(before, plot), 0.6f);
-        // Capped: at most INSIDE_MAX_COVERAGE, same width, no scrolling, and
-        // every entry is either shown or counted by "+N more".
+        // Capped: at most INSIDE_MAX_COVERAGE, within half the plot width
+        // (one 226 px column here), no scrolling, and every entry is either
+        // shown or counted by "+N more".
         EXPECT_LE(legend_layout::grid_coverage(after, plot),
                   legend_layout::INSIDE_MAX_COVERAGE + 1e-4f);
         EXPECT_LE(after.height, legend_layout::INSIDE_MAX_HEIGHT * plot.h + 1e-3f);
-        EXPECT_FLOAT_EQ(after.width, before.width);
+        EXPECT_LE(after.width, 0.5f * plot.w + 1e-3f);
+        EXPECT_EQ(after.cols, 1);
         EXPECT_FALSE(after.scroll);
         EXPECT_GT(after.overflow, before.overflow);
         EXPECT_EQ(after.shown + after.overflow, 50);
@@ -279,6 +282,46 @@ TEST(LegendCoverageCap, SummarisedTallColumnIsCappedToHalfThePlotHeight)
     EXPECT_GT(full.height, legend_layout::INSIDE_MAX_HEIGHT * short_plot.h);
     EXPECT_EQ(full.overflow, 0);
     EXPECT_EQ(full.cols, 1);
+}
+
+TEST(LegendCoverageCap, SummarisedLegendInNarrowPaneKeepsToOneQuadrant)
+{
+    // QA S2-40: 61 short labels ("ch00") in the plot of a narrow split pane
+    // at 1024x768.  The legend used two columns, a band across ~85% of the
+    // plot width; now it is one column in a corner quadrant.
+    const Rect plot{420.0f, 112.0f, 235.0f, 560.0f};
+    const auto g = legend_layout::compute_legend_grid(61,
+                                                      82.0f,
+                                                      22.0f,
+                                                      18.0f,
+                                                      70.0f,
+                                                      10.0f,
+                                                      8.0f,
+                                                      legend_layout::COL_GAP,
+                                                      plot,
+                                                      LegendPosition::Best);
+    EXPECT_EQ(g.cols, 1);
+    EXPECT_LE(g.width, 0.5f * plot.w);
+    EXPECT_LE(g.height, legend_layout::INSIDE_MAX_HEIGHT * plot.h + 0.02f);
+    EXPECT_LE(legend_layout::grid_coverage(g, plot), 0.25f);
+    EXPECT_FALSE(g.scroll);
+    EXPECT_GT(g.shown, legend_layout::INSIDE_MIN_ROWS);
+    EXPECT_EQ(g.shown + g.overflow, 61);
+
+    // A column wider than half the plot is still given in full (labels are
+    // not cut further than the plot itself requires).
+    const auto wide = legend_layout::compute_legend_grid(61,
+                                                         160.0f,
+                                                         22.0f,
+                                                         18.0f,
+                                                         70.0f,
+                                                         10.0f,
+                                                         8.0f,
+                                                         legend_layout::COL_GAP,
+                                                         plot,
+                                                         LegendPosition::TopRight);
+    EXPECT_EQ(wide.cols, 1);
+    EXPECT_FLOAT_EQ(wide.width, 180.0f);
 }
 
 TEST(LegendCoverageCap, SmallLegendsAndOutsideStripsAreUnchanged)
@@ -1010,6 +1053,154 @@ TEST(LegendBoundsImGui, LegendWindowsAreReusedAfterFigureIsForgotten)
     EXPECT_EQ(legend.legend_window_pool_size(), 2u);
     EXPECT_EQ(ImGui::GetCurrentContext()->Windows.Size, windows);
     ImGui::DestroyContext();
+}
+
+// X1: a press anywhere on the plot (or the rail, the status bar) dragged
+// the first legend from a stale start point, so the first click after a plot
+// moved its legend and marked the figure modified.  Only a press on the
+// legend itself may drag it, and only for as long as that press lasts.
+TEST(LegendBoundsImGui, OnlyAPressOnTheLegendDragsIt)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io                     = ImGui::GetIO();
+    io.DisplaySize                  = ImVec2(1000.0f, 700.0f);
+    io.DeltaTime                    = 1.0f / 60.0f;
+    io.ConfigInputTrickleEventQueue = false;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager  theme;
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    ax.line(x, x).label("a");
+    ax.line(x, x).label("b");
+    const Rect vp{20.0f, 30.0f, 600.0f, 400.0f};
+    ax.set_viewport(vp);
+    LegendConfig cfg;
+    cfg.position = LegendPosition::TopLeft;
+
+    auto frame = [&](float mx, float my, bool down)
+    {
+        io.AddMousePosEvent(mx, my);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+    };
+    auto moved = [&]()
+    {
+        float dx = 0.0f, dy = 0.0f;
+        return legend.drag_offset(1, 0, dx, dy);
+    };
+
+    frame(-100.0f, -100.0f, false);
+    frame(-100.0f, -100.0f, false);
+    ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+    ASSERT_NE(win, nullptr);
+    const float lx = win->Pos.x + win->Size.x - 6.0f;   // on the card, off the rows' text
+    const float ly = win->Pos.y + 4.0f;
+
+    // A click elsewhere on the plot does not move the legend.
+    frame(400.0f, 300.0f, true);
+    frame(410.0f, 310.0f, true);
+    frame(410.0f, 310.0f, false);
+    EXPECT_FALSE(moved()) << "a press off the legend dragged it";
+
+    // Press on the legend without moving, release, then press elsewhere.
+    frame(lx, ly, false);
+    frame(lx, ly, true);
+    frame(lx, ly, false);
+    frame(400.0f, 300.0f, false);
+    frame(400.0f, 300.0f, true);
+    frame(450.0f, 320.0f, true);
+    frame(450.0f, 320.0f, false);
+    EXPECT_FALSE(moved()) << "a later press elsewhere dragged the legend pressed before";
+
+    // A real drag of the legend still moves it.
+    frame(lx, ly, false);
+    frame(lx, ly, true);
+    frame(lx + 40.0f, ly + 20.0f, true);
+    frame(lx + 40.0f, ly + 20.0f, false);
+    float dx = 0.0f, dy = 0.0f;
+    ASSERT_TRUE(legend.drag_offset(1, 0, dx, dy));
+    EXPECT_NEAR(dx, 40.0f, 1.0f);
+    EXPECT_NEAR(dy, 20.0f, 1.0f);
+
+    ImGui::DestroyContext();
+}
+
+// X4: at 125% UI scale the window legend draws its labels at 20 px but the
+// outside strip is reserved for the 14 px layout font; the automatic font did
+// not shrink far enough and "accel_x" was cut to "accel...".
+TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFullAtLargerUiScale)
+{
+    // Prefixes of a few names, so the check does not depend on one label
+    // happening to hit the rounding.
+    std::vector<std::string> labels;
+    for (const std::string name : {"accel_x_body", "pressure_kpa", "humidity_pct"})
+        for (size_t n = 3; n <= name.size(); ++n)
+            labels.push_back(name.substr(0, n));
+    for (const float scale : {1.1f, 1.25f, 1.5f})
+        for (const std::string& label : labels)
+        {
+            ImGui::CreateContext();
+            ImGuiIO& io    = ImGui::GetIO();
+            io.DisplaySize = ImVec2(1500.0f, 900.0f);
+            io.DeltaTime   = 1.0f / 60.0f;
+            // Dynamic fonts like the app's renderer: every size is baked with
+            // its own pixel-snapped advances, so widths are not proportional.
+            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            ImGui::GetStyle().AntiAliasedLinesUseTex = false;
+            ImFontConfig fcfg;
+            fcfg.FontDataOwnedByAtlas = false;
+            fcfg.OversampleH          = 4;   // as the app bakes it
+            fcfg.OversampleV          = 2;
+            fcfg.PixelSnapH           = true;
+            ImFont* inter = io.Fonts->AddFontFromMemoryCompressedTTF(InterFont_compressed_data,
+                                                                     InterFont_compressed_size,
+                                                                     16.0f,
+                                                                     &fcfg);
+            ASSERT_NE(inter, nullptr);
+
+            ui::ThemeManager theme;
+            theme.set_ui_scale(scale);
+            LegendInteraction legend;
+            legend.set_theme_manager(&theme);
+            legend.set_fonts(inter, nullptr);
+
+            Figure             fig({.width = 1000, .height = 900});
+            auto&              ax = fig.subplot(1, 1, 1);
+            std::vector<float> x  = {0.0f, 1.0f};
+            ax.line(x, x).label(label);
+            ax.set_text_scale(scale);
+            fig.legend().position = LegendPosition::OutsideRight;
+            fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};
+            fig.compute_layout();
+            ASSERT_GT(ax.outside_legend_area().w, 0.0f);
+
+            ImGui::NewFrame();
+            ImGui::PushFont(inter);
+            legend.draw(ax, ax.viewport(), 0, fig.legend(), 1);
+            ImGui::PopFont();
+            ImGui::Render();
+
+            ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+            ASSERT_NE(win, nullptr);
+            const ImVec2 white  = io.Fonts->TexUvWhitePixel;
+            size_t       glyphs = 0;
+            for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+                if (v.uv.x != white.x || v.uv.y != white.y)
+                    ++glyphs;
+            EXPECT_EQ(glyphs, 4 * label.size()) << label << " at " << scale;
+            const Rect strip = ax.outside_legend_area();
+            EXPECT_LE(win->Pos.x + win->Size.x, strip.x + strip.w + 0.5f) << label;
+            ImGui::DestroyContext();
+        }
 }
 
 #endif

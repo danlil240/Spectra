@@ -66,11 +66,19 @@ struct Host
     // frame (on_frame callbacks may hold the series); tests remove at once.
     std::function<void(AxesBase* owner, Series* series)> remove;
     UndoManager*                                         undo = nullptr;
+    // Called when undo takes a subplot out of its figure (the subplot made
+    // by transfer_to_new_subplot); drop links and selections that name it.
+    std::function<void(AxesBase* axes)> axes_detached;
     // Live series -> its cell; shared by every copy of the host.
     std::shared_ptr<SeriesCells> cells = std::make_shared<SeriesCells>();
 };
 
-// True when `fig` owns an axes (2D or 3D) at address `axes`.
+// The cell of a live series (shared by every undo step that names it): the
+// one an earlier step made, or a new one.
+std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series);
+
+// True when `fig` owns an axes (2D, a 2D axes' twinx() twin, or 3D) at
+// address `axes`.
 bool figure_owns_axes(Figure& fig, const AxesBase* axes);
 // True when `axes` lists a series at address `series`.
 bool axes_owns_series(const AxesBase& axes, const Series* series);
@@ -83,7 +91,8 @@ AxesBase* resolve(const Host& host, const AxesRef& ref);
 AxesRef find_axes(const Host& host, const AxesBase* axes);
 
 // True when a series of this type survives a snapshot / paste round trip
-// (line and scatter, 2D and 3D).  Other types are left where they are.
+// (line and scatter, 2D and 3D; bars and histograms).  Other types are left
+// where they are.
 bool can_snapshot(const Series& series);
 
 // The selected series that are still alive: every entry of the selection is
@@ -114,6 +123,19 @@ size_t remove_series(const Host&                   host,
                      const std::vector<SeriesRef>& series,
                      const std::string&            description);
 
+// Replace series by new ones made from snapshots (Plot as > Scatter: the
+// same data drawn another way), as one undo step.  Each new series takes the
+// place of the one it replaces in its axes' list (legend order).  Returns the
+// new series; stale refs and unsupported types are skipped.
+struct Replacement
+{
+    SeriesRef      series;
+    SeriesSnapshot with;
+};
+std::vector<Series*> replace_series(const Host&                     host,
+                                    const std::vector<Replacement>& replacements,
+                                    const std::string&              description);
+
 // Move (`copy` false) or copy series into `target` as one undo step.
 size_t transfer_series(const Host&                   host,
                        const std::vector<SeriesRef>& series,
@@ -123,12 +145,23 @@ size_t transfer_series(const Host&                   host,
 
 // Move (`copy` false) or copy one 2D series into a new subplot added below
 // the one it is on (subplot_ops add_subplot), as one undo step.  Undo puts
-// the series back and leaves the new subplot empty.  Returns the new axes;
-// nullptr for a stale ref, a 3D series or a figure with 3D axes.
+// the series back and takes the new subplot away again; redo restores both.
+// Returns the new axes; nullptr for a stale ref, a 3D series or a figure
+// with 3D axes.
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
                               const std::string& description);
+
+// Add a subplot below `near` in figure `figure` (subplot_ops add_subplot)
+// and let `fill` put something in it, as one undo step whose undo also takes
+// the subplot away again.  When `fill` returns false the subplot is removed
+// at once.  Returns the new axes, or nullptr.
+Axes* fill_new_subplot(const Host&                       host,
+                       FigureId                          figure,
+                       const Axes*                       near,
+                       const std::string&                description,
+                       const std::function<bool(Axes&)>& fill);
 
 // Where a series can be moved or copied to: every axes of every open figure
 // that plots the same dimension (2D into 2D, 3D into 3D), except its owner.

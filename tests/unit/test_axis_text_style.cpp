@@ -75,12 +75,21 @@ TEST(AxisTextStyle, DefaultsResolveToTheThemeSizes)
     const AxisTextMetrics m = axis_text_metrics(def);
     EXPECT_EQ(m.scale, 1.0f);
     EXPECT_EQ(m.tick_px, 13.0f);
-    EXPECT_EQ(m.label_px, 14.0f);
+    EXPECT_EQ(m.label_px, 15.0f);
     EXPECT_EQ(m.title_px, 18.0f);
     EXPECT_EQ(m.tick_length, def.tick_length);
     EXPECT_EQ(m.font_px(LabelFont::Tick), 13.0f);
-    EXPECT_EQ(m.font_px(LabelFont::Label), 14.0f);
+    EXPECT_EQ(m.font_px(LabelFont::Label), 15.0f);
     EXPECT_EQ(m.font_px(LabelFont::Title), 18.0f);
+}
+
+// QA S4-33: axis labels at 14 px looked the same size as the 13 px tick
+// labels.  The default label is at least 15% larger than the ticks.
+TEST(AxisTextStyle, DefaultLabelIsVisiblyLargerThanTicks)
+{
+    const AxisTextMetrics m = axis_text_metrics(AxisStyle{});
+    EXPECT_GE(m.label_px, m.tick_px * 1.15f);
+    EXPECT_LT(m.label_px, m.title_px);
 }
 
 TEST(AxisTextStyle, CustomSizesAndScaleMultiply)
@@ -327,7 +336,7 @@ TEST(AxisTextStyleSvg, DefaultSizesAndThemeColours)
     plot_axes(fig);
     fig.compute_layout();
     const std::string svg = SvgExporter::to_string(fig);
-    EXPECT_FLOAT_EQ(svg_font_size(svg, "time \\(s\\)"), 14.0f);
+    EXPECT_FLOAT_EQ(svg_font_size(svg, "time \\(s\\)"), 15.0f);
     EXPECT_FLOAT_EQ(svg_font_size(svg, "Title"), 18.0f);
     EXPECT_FLOAT_EQ(svg_font_size(svg, "1\\.0"), 13.0f);
     EXPECT_NE(svg_fill(svg, "time \\(s\\)"), "#ff0000");

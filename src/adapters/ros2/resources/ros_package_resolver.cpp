@@ -5,7 +5,14 @@
 #include <system_error>
 
 #ifdef SPECTRA_USE_ROS2
-    #include <ament_index_cpp/get_package_share_directory.hpp>
+    // get_package_share_directory() is deprecated from Lyrical on; Humble lacks the
+    // replacement.
+    #if __has_include(<ament_index_cpp/get_package_share_path.hpp>)
+        #include <ament_index_cpp/get_package_share_path.hpp>
+        #define SPECTRA_AMENT_SHARE_PATH 1
+    #else
+        #include <ament_index_cpp/get_package_share_directory.hpp>
+    #endif
 #endif
 
 namespace spectra::adapters::ros2
@@ -90,9 +97,13 @@ PackageResolveResult resolve_ros_resource_uri(const std::string& uri)
     const std::string rel     = rest.substr(slash + 1);
     try
     {
+    #ifdef SPECTRA_AMENT_SHARE_PATH
+        const std::string share = ament_index_cpp::get_package_share_path(package).string();
+    #else
         const std::string share = ament_index_cpp::get_package_share_directory(package);
-        result.path             = (std::filesystem::path(share) / rel).string();
-        result.ok               = exists(result.path);
+    #endif
+        result.path = (std::filesystem::path(share) / rel).string();
+        result.ok   = exists(result.path);
         if (!result.ok)
             result.error = "Resolved path missing: " + result.path;
     }

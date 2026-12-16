@@ -375,3 +375,17 @@ TEST_F(PluginTransformLoadTest, LoadPluginTwiceFails)
 
 // NOTE: Explicit unload + transform cleanup is tested in E3 (integration tests)
 // once PluginManager tracks and removes transforms registered by each plugin.
+
+// S5-30: the Plugins panel says what a loaded plugin added and where it is.
+TEST_F(PluginTransformLoadTest, ContributionsSayWhatThePluginAddsAndWhere)
+{
+    ASSERT_TRUE(mgr_.load_plugin(plugin_path_));
+    const PluginEntry* entry = mgr_.find_plugin("MockTransformPlugin");
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(mgr_.contributions(*entry), "Adds 2 transforms (Transforms menu, Plugins)");
+
+    PluginEntry nothing;
+    EXPECT_EQ(mgr_.contributions(nothing), "Adds nothing yet");
+    nothing.registered_commands = {"a.cmd"};
+    EXPECT_EQ(mgr_.contributions(nothing), "Adds 1 command (command palette, Ctrl+K)");
+}

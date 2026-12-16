@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ui/figures/spectrum_figure.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 using namespace spectra;
 
@@ -67,6 +68,10 @@ TEST(SpectrumFigure, SpectrumPeaksAtTheToneFrequency)
     EXPECT_NEAR(line->x_offset() + static_cast<double>(fx.back()), 100.0, df);   // Nyquist
 
     EXPECT_EQ(ax.xlabel(), "Frequency [Hz]");
+    // S5-15: the hover tooltip says "f [Hz]" / "PSD [dB]" and shows no dy/dx.
+    EXPECT_EQ(ax.readout().x_name, "f [Hz]");
+    EXPECT_EQ(ax.readout().y_name, "PSD [dB]");
+    EXPECT_FALSE(ax.readout().slope);
     EXPECT_EQ(ax.title(), "Spectrum of gyro");
     EXPECT_EQ(out.tab_title(), "Spectrum: gyro");
 }
@@ -156,7 +161,34 @@ TEST(SpectrumFigure, SpectrogramIsAnImageWithAColorbar)
     EXPECT_GT(image->x1(), 19.0);
     EXPECT_NEAR(image->y1(), 100.0, 5.0);
     EXPECT_EQ(ax.ylabel(), "Frequency [Hz]");
+    // S5-11: the colorbar says what its colours are.
+    EXPECT_EQ(ax.colorbar_label(), "PSD [dB re 1 unit\xC2\xB2/Hz]");
     EXPECT_EQ(out.tab_title(), "Spectrogram: series");   // no label
+}
+
+// S5-13: spectra of the same column from two CSV files are told apart by
+// the file, in the tab, the title and the legend.
+TEST(SpectrumFigure, NamedByTheCsvFileItCameFrom)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& a = source.subplot(1, 1, 1).line(x, y);
+    a.label("sig");
+    a.set_data_binding(csv_binding_uri("logA_200hz.csv", "t", "sig"));
+    auto& b = source.subplot(1, 1, 1).line(x, y);
+    b.label("sig (logB_50hz)");   // already named by its file (S5-19)
+    b.set_data_binding(csv_binding_uri("logB_50hz.csv", "t", "sig"));
+
+    Figure      out_a;
+    Figure      out_b;
+    std::string error;
+    ASSERT_TRUE(build_spectrum_figure(out_a, a, SpectrumView::Spectrum, error)) << error;
+    ASSERT_TRUE(build_spectrum_figure(out_b, b, SpectrumView::Spectrogram, error)) << error;
+    EXPECT_EQ(out_a.tab_title(), "Spectrum: sig (logA_200hz)");
+    EXPECT_EQ(out_a.axes().front()->title(), "Spectrum of sig (logA_200hz)");
+    EXPECT_EQ(out_a.axes().front()->series().front()->label(), "sig (logA_200hz)");
+    EXPECT_EQ(out_b.tab_title(), "Spectrogram: sig (logB_50hz)");
 }
 
 TEST(SpectrumFigure, TooFewSamplesIsAnError)
@@ -238,7 +270,8 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     Figure fig;
     ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
     EXPECT_EQ(bins(fig)->y_data().size(), 257u);   // 512-sample segments
-    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [dB]");
+    // S5-11: the dB scale names its reference.
+    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [dB re 1 unit\xC2\xB2/Hz]");
     EXPECT_EQ(fig.axes().front()->title(), "Spectrum of sig");
 
     // Redrawn in place with 256-sample Hamming segments, linear PSD.
@@ -252,7 +285,7 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     ASSERT_EQ(fig.axes().front()->series().size(), 1u);
     const auto* line = bins(fig);
     ASSERT_EQ(line->y_data().size(), 129u);
-    EXPECT_NE(fig.axes().front()->ylabel().find("Hz"), std::string::npos);
+    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [unit\xC2\xB2/Hz]");
     EXPECT_NE(fig.axes().front()->title().find("Hamming, 256-sample segments, 75 % overlap"),
               std::string::npos)
         << fig.axes().front()->title();
@@ -273,4 +306,43 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
         dynamic_cast<const ImageSeries*>(fig.axes().front()->series().front().get());
     ASSERT_NE(image, nullptr);
     EXPECT_EQ(image->rows(), 33u);
+}
+
+// S5-32: the spectrum of a live series says it is a snapshot (how much data,
+// taken when), and Refresh reads the series again with its new samples.
+TEST(SpectrumFigure, LiveSourceIsASnapshotThatRefreshes)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);   // 20 s at 200 Hz
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("roll");
+
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+    EXPECT_EQ(src.series, &series);
+    EXPECT_EQ(spectrum_snapshot_note(src), "");   // a file: no note
+
+    src.live  = true;
+    src.taken = "12:01:03";
+    Figure fig;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    EXPECT_EQ(fig.axes().front()->title(),
+              "Spectrum of roll (snapshot: 20.0 s of data, taken 12:01:03)");
+
+    // 20 s more data arrive; Refresh reads all 40 s.
+    std::vector<float> x2, y2;
+    sine(x2, y2, 8000, 200.0, 12.5);
+    series.set_x(x2);
+    series.set_y(y2);
+    ASSERT_TRUE(refresh_spectrum_source(src, "12:01:30", error)) << error;
+    EXPECT_EQ(src.t.size(), 8000u);
+    EXPECT_TRUE(src.live);
+    EXPECT_EQ(src.series, &series);
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    EXPECT_EQ(fig.axes().front()->title(),
+              "Spectrum of roll (snapshot: 40.0 s of data, taken 12:01:30)");
 }

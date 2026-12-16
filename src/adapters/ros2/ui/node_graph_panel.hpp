@@ -294,7 +294,6 @@ class NodeGraphPanel
     float             view_oy_{0.0f};
     float             view_scale_{1.0f};
     std::atomic<bool> recenter_view_pending_{false};
-    bool              dragging_canvas_{false};
 
     // Callbacks (protected by mutex_)
     SelectCallback     select_cb_;

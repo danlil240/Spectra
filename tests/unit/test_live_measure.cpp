@@ -257,6 +257,53 @@ TEST(MeasureMath, LinesCarryUnitsPerAxis)
     EXPECT_EQ(lines[2], "slope  -60.35 V/s");
 }
 
+// QA S3-19: the Measure tool label leads with the two endpoint values and,
+// on a time axis, gives 1/Δx as a frequency.
+TEST(MeasureMath, MeasureToolLinesShowEndpoints)
+{
+    const auto m     = measure::compute_measurement(1.0,
+                                                10.0,
+                                                5.0,
+                                                -193.229,
+                                                ScaleType::Linear,
+                                                ScaleType::Linear,
+                                                "s",
+                                                "V");
+    const auto lines = measure::measurement_lines(m,
+                                                  {.x_unit       = "s",
+                                                   .y_unit       = "V",
+                                                   .x_resolution = 0.01,
+                                                   .y_resolution = 0.5,
+                                                   .endpoints    = true});
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[0], "start  1.00, 10");
+    EXPECT_EQ(lines[1], "end  5.00, -193");
+    EXPECT_EQ(lines[2], "\xCE\x94x  4.00 s");
+    EXPECT_EQ(lines[3], "1/\xCE\x94x  0.25 Hz");
+    EXPECT_EQ(lines[4], "\xCE\x94y  -203 V");
+    EXPECT_EQ(lines[5], "slope  -50.81 V/s");
+
+    // A date-time X axis prints the endpoints as date-times, no frequency.
+    const auto t  = measure::compute_measurement(1709649012.0,
+                                                0.0,
+                                                1709649072.0,
+                                                1.0,
+                                                ScaleType::Linear,
+                                                ScaleType::Linear,
+                                                "s",
+                                                "");
+    const auto tl = measure::measurement_lines(t,
+                                               {.x_unit       = "s",
+                                                .x_resolution = 1.0,
+                                                .y_resolution = 0.01,
+                                                .x_datetime   = true,
+                                                .endpoints    = true});
+    ASSERT_GE(tl.size(), 4u);
+    EXPECT_EQ(tl[0], "start  2024-03-05 14:30:12, 0");
+    EXPECT_EQ(tl[2], "\xCE\x94x  60 s");
+    EXPECT_EQ(tl[3].find("1/"), std::string::npos) << tl[3];
+}
+
 TEST(MeasureMath, FormatValueFollowsResolution)
 {
     EXPECT_EQ(measure::format_value(3.3677, 0.01), "3.37");
@@ -347,6 +394,41 @@ TEST(DataTipNav, PointDerivativeNeedsACurveWithMonotonicX)
     LineSeries rev(std::vector<float>{2, 1, 0}, std::vector<float>{6, 2, 0});
     ASSERT_TRUE(measure::point_derivative(rev, 1, d));
     EXPECT_FLOAT_EQ(d, 3.0f);
+}
+
+// QA S3-16: on dense noisy data the readout slope is fitted over the samples
+// within a few pixels, so it follows the curve instead of jumping between
+// -0.75 and -13 from one sample to the next.
+TEST(DataTipNav, PointDerivativeOverAFewPixelsIgnoresSampleNoise)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i <= 10000; ++i)
+    {
+        x.push_back(static_cast<float>(i) * 0.001f);
+        const float noise = (i / 2) % 2 == 0 ? 0.01f : -0.01f;   // +, +, -, -
+        y.push_back(x.back() + noise);
+    }
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = ax.line(x, y);
+    ax.xlim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+
+    const double w = measure::slope_half_window(&ax, 5.0);
+    EXPECT_NEAR(w, measure::SLOPE_HALF_WINDOW_PX * 0.01, 1e-9);
+    for (size_t i : {4000u, 4001u, 4002u, 4003u})
+    {
+        float adjacent = 0.0f;
+        ASSERT_TRUE(measure::point_derivative(s, i, adjacent));
+        EXPECT_GT(std::abs(adjacent - 1.0f), 5.0f) << i;   // the noise, not the curve
+        float fitted = 0.0f;
+        ASSERT_TRUE(measure::point_derivative(s, i, fitted, w));
+        EXPECT_NEAR(fitted, 1.0f, 0.1f) << i;
+    }
+    // At the ends the window is one-sided.
+    float end = 0.0f;
+    ASSERT_TRUE(measure::point_derivative(s, 0, end, w));
+    EXPECT_NEAR(end, 1.0f, 0.2f);
 }
 
 #ifdef SPECTRA_USE_IMGUI

@@ -29,14 +29,14 @@ void TfListener::start()
     sub_tf_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
         "/tf",
         rclcpp::QoS(rclcpp::KeepLast(100)),
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) { on_tf_message(*msg, false); });
+        [this](const tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { on_tf_message(*msg, false); });
 
     rclcpp::QoS static_qos(rclcpp::KeepLast(100));
     static_qos.transient_local();
     sub_tf_static_ = node_->create_subscription<tf2_msgs::msg::TFMessage>(
         "/tf_static",
         static_qos,
-        [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) { on_tf_message(*msg, true); });
+        [this](const tf2_msgs::msg::TFMessage::ConstSharedPtr msg) { on_tf_message(*msg, true); });
 #endif
 
     started_.store(true, std::memory_order_release);

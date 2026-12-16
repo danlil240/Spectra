@@ -3,6 +3,11 @@
     #include <memory>
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include <string>
+    #include <vector>
+    #include "ui/commands/undo_manager.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/panel_registry.hpp"
@@ -442,6 +447,128 @@ TEST(ShellMenuBar, RemoveItemByCommand)
     ASSERT_EQ(m.items().size(), 1u);
     EXPECT_EQ(m.items()[0].command_id, "cmd.b");
     EXPECT_FALSE(m.remove_item("cmd.a"));
+}
+
+// ─── Shared skeleton of Spectra, spectra-px4 and spectra-ros (S7-39) ────────
+
+TEST(ShellMenuSkeleton, TopLevelOrderPerApp)
+{
+    using Names = std::vector<std::string>;
+    EXPECT_EQ(app_menu_order({"Axes", "Transforms"}),
+              (Names{"File", "Edit", "View", "Plot", "Axes", "Transforms", "Tools", "Help"}));
+    EXPECT_EQ(app_menu_order({"Connection"}),
+              (Names{"File", "Edit", "View", "Plot", "Connection", "Tools", "Help"}));
+    EXPECT_EQ(app_menu_order({}), (Names{"File", "Edit", "View", "Plot", "Tools", "Help"}));
+
+    // Menus a builder fills later keep their place.
+    MenuBar bar;
+    add_menu_skeleton(bar, {"Connection"});
+    bar.menu("Help");
+    bar.menu("Connection");
+    bar.menu("File");
+    EXPECT_EQ(bar.menu_names(), app_menu_order({"Connection"}));
+}
+
+TEST(ShellMenuSkeleton, HelpItemsRunTheirCommands)
+{
+    spectra::CommandRegistry registry;
+    const RegistrySource     source = [&registry]() { return &registry; };
+
+    MenuBar bar;
+    Menu&   help = bar.menu("Help");
+    add_help_items(help,
+                   source,
+                   {.about_label   = "About Spectra PX4",
+                    .about_command = "px4.help.about",
+                    .app_items     = {command_menu_item("PX4 Guide", "px4.guide", source)}});
+
+    std::vector<std::string> labels;
+    for (const MenuAction& item : help.items())
+        labels.push_back(item.separator ? "---" : item.label);
+    EXPECT_EQ(labels,
+              (std::vector<std::string>{"Keyboard Shortcuts and Mouse Gestures",
+                                        "Online Documentation",
+                                        "PX4 Guide",
+                                        "---",
+                                        "About Spectra PX4"}));
+
+    const MenuAction& about = help.items().back();
+    EXPECT_EQ(about.command_id, "px4.help.about");
+    ASSERT_TRUE(about.enabled);
+    EXPECT_FALSE(about.enabled());   // not registered in this app
+
+    int runs = 0;
+    registry.register_command("px4.help.about", "About Spectra PX4", [&runs]() { ++runs; });
+    EXPECT_TRUE(about.enabled());
+    about.on_click();
+    EXPECT_EQ(runs, 1);
+}
+
+TEST(ShellMenuSkeleton, UndoRedoNameTheStep)
+{
+    spectra::CommandRegistry registry;
+    spectra::UndoManager     undo;
+    registry.register_command("edit.undo", "Undo", [&undo]() { undo.undo(); });
+    registry.register_command("edit.redo", "Redo", [&undo]() { undo.redo(); });
+
+    MenuBar bar;
+    Menu&   edit = bar.menu("Edit");
+    add_undo_redo_items(edit, [&registry]() { return &registry; }, [&undo]() { return &undo; });
+    ASSERT_EQ(edit.items().size(), 2u);
+    const MenuAction& undo_item = edit.items()[0];
+    const MenuAction& redo_item = edit.items()[1];
+    EXPECT_EQ(undo_item.command_id, "edit.undo");
+    EXPECT_EQ(redo_item.command_id, "edit.redo");
+    EXPECT_FALSE(undo_item.enabled());
+    EXPECT_EQ(undo_item.dynamic_label(), "Undo");
+
+    int value = 0;
+    undo.push_value<int>("Change Color", 0, 1, [&value](const int& v) { value = v; });
+    EXPECT_TRUE(undo_item.enabled());
+    EXPECT_EQ(undo_item.dynamic_label(), "Undo Change Color");
+    undo_item.on_click();
+    EXPECT_EQ(redo_item.dynamic_label(), "Redo Change Color");
+    EXPECT_FALSE(undo_item.enabled());
+}
+
+TEST(ShellMenuSkeleton, ExportCascadeIsTheSameInEveryApp)
+{
+    spectra::CommandRegistry registry;
+    const MenuAction         exp =
+        figure_export_menu([&registry]() { return &registry; }, "px4.file.export_csv");
+    EXPECT_EQ(exp.label, EXPORT_MENU_LABEL);
+    EXPECT_TRUE(exp.cascade);
+    std::vector<std::string> ids;
+    for (const MenuAction& item : exp.submenu)
+        if (!item.separator)
+            ids.push_back(item.command_id);
+    EXPECT_EQ(ids,
+              (std::vector<std::string>{"file.export_dialog",
+                                        "file.export_again",
+                                        "file.export_png",
+                                        "file.export_svg",
+                                        "file.export_pdf",
+                                        "px4.file.export_csv",
+                                        "data.export_html_table",
+                                        "file.save_layout"}));
+}
+
+TEST(ShellMenuSkeleton, ItemSourceReplacesStaticItems)
+{
+    MenuBar bar;
+    Menu&   axes = bar.menu("Axes");
+    axes.add({.label = "Static"});
+    EXPECT_EQ(bar.imgui_items(axes).front().label, "Static");
+
+    axes.set_item_source(
+        []()
+        {
+            return std::vector<spectra::ImGuiIntegration::MenuItem>{
+                spectra::ImGuiIntegration::MenuItem("Link X Axes")};
+        });
+    const auto items = bar.imgui_items(axes);
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items.front().label, "Link X Axes");
 }
 
 #else

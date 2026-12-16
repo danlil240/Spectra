@@ -232,7 +232,8 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
     top_menu.remove_submenu(submenu_label);
 
     MenuAction panels_action;
-    panels_action.label = std::string(submenu_label);
+    panels_action.label   = std::string(submenu_label);
+    panels_action.cascade = hooks.cascade;
 
     PanelRegistry* reg_ptr = &registry;
     for (Panel* panel : registry.all())
@@ -270,17 +271,25 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
 }
 
 void MenuBar::draw_inline(
-    const std::function<void(const char* label, const std::vector<MenuAction>& items)>& draw_fn)
-    const
+    const std::function<void(const char*                                             label,
+                             const std::vector<spectra::ImGuiIntegration::MenuItem>& items)>&
+        draw_fn) const
 {
     if (!draw_fn)
         return;
 
     for (const Menu& m : menus_)
     {
-        draw_fn(m.name().c_str(), m.items());
+        draw_fn(m.name().c_str(), imgui_items(m));
         ImGui::SameLine();
     }
+}
+
+std::vector<spectra::ImGuiIntegration::MenuItem> MenuBar::imgui_items(const Menu& menu) const
+{
+    if (menu.item_source())
+        return menu.item_source()();
+    return to_imgui_menu_items(menu.items(), shortcut_resolver_);
 }
 
 void MenuBar::draw()
@@ -292,7 +301,25 @@ void MenuBar::draw()
     {
         if (ImGui::BeginMenu(m.name().c_str()))
         {
-            render_menu_items(m.items(), shortcut_resolver_);
+            if (m.item_source())
+            {
+                for (const ImGuiMenuItem& item : m.item_source()())
+                {
+                    if (item.label.empty())
+                        ImGui::Separator();
+                    else if (ImGui::MenuItem(
+                                 item.label.c_str(),
+                                 item.shortcut.empty() ? nullptr : item.shortcut.c_str(),
+                                 item.checked && item.checked(),
+                                 static_cast<bool>(item.callback))
+                             && item.callback)
+                        item.callback();
+                }
+            }
+            else
+            {
+                render_menu_items(m.items(), shortcut_resolver_);
+            }
             ImGui::EndMenu();
         }
     }
@@ -323,7 +350,7 @@ void MenuBar::draw_command_bar(spectra::ImGuiIntegration* imgui)
 
     for (const Menu& m : menus_)
     {
-        const auto items = to_imgui_menu_items(m.items(), shortcut_resolver_);
+        const auto items = imgui_items(m);
         imgui->render_menubar_menu(m.name().c_str(), items);
         ImGui::SameLine();
     }

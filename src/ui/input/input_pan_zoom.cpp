@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <spectra/logger.hpp>
 
@@ -17,6 +18,7 @@
 #include "ui/data/axis_link.hpp"
 #include "ui/overlay/axes3d_axis_pick.hpp"
 #include "ui/overlay/data_interaction.hpp"
+#include "ui/overlay/toast_queue.hpp"
 #include "ui/overlay/view_cube.hpp"
 
 namespace spectra
@@ -1235,22 +1237,34 @@ void InputHandler::handle_scroll_2d(double   x_offset,
     // space so the cursor stays fixed on screen.
     if (y_offset != 0.0)
     {
+        bool at_limit = false;
         if (zoom_x)
         {
-            const AxisLimits zx = clamp_min_span(zoom_limits_about(active_axes_->xscale(),
-                                                                   active_axes_->x_limits(),
-                                                                   data_x,
-                                                                   factor));
+            bool             clamped = false;
+            const AxisLimits zx      = clamp_min_span(
+                zoom_limits_about(active_axes_->xscale(), active_axes_->x_limits(), data_x, factor),
+                &clamped);
             active_axes_->xlim(zx.min, zx.max);
+            at_limit = at_limit || clamped;
         }
         if (zoom_y)
         {
-            const AxisLimits zy = clamp_min_span(zoom_limits_about(active_axes_->yscale(),
-                                                                   active_axes_->y_limits(),
-                                                                   data_y,
-                                                                   factor));
+            bool             clamped = false;
+            const AxisLimits zy      = clamp_min_span(
+                zoom_limits_about(active_axes_->yscale(), active_axes_->y_limits(), data_y, factor),
+                &clamped);
             active_axes_->ylim(zy.min, zy.max);
+            at_limit = at_limit || clamped;
         }
+        // Zooming further would only blur the numbers: say so (S3-09).
+#ifdef SPECTRA_USE_IMGUI
+        if (at_limit && toasts_)
+            toasts_->info_replacing("view.max_zoom",
+                                    "Maximum zoom",
+                                    "The view cannot get narrower at these values");
+#else
+        (void)at_limit;
+#endif
         label = axes == ViewAxes::X ? "Zoom X" : (axes == ViewAxes::Y ? "Zoom Y" : "Zoom");
         key   = "zoom";
     }
@@ -1310,8 +1324,22 @@ ViewState InputHandler::capture_figure_view(const Figure& fig)
 {
     ViewState state;
     for (const auto& ax : fig.axes())
-        if (ax)
-            state.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
+    {
+        if (!ax)
+            continue;
+        state.push_back({ax.get(), ax->x_limits(), ax->y_limits()});
+        if (const Axes* tw = ax->twin())   // the right Y axis (twinx)
+            state.push_back({ax->twin(), tw->x_limits(), tw->y_limits()});
+    }
+    return state;
+}
+
+ViewState InputHandler::capture_view_with_twin(Axes* ax) const
+{
+    Axes*     host  = ax && ax->is_twin() ? ax->twin_host() : ax;
+    ViewState state = capture_view(host);
+    if (host && host->twin() && !find_axes_view(state, host->twin()))
+        state.push_back({host->twin(), host->twin()->x_limits(), host->twin()->y_limits()});
     return state;
 }
 
@@ -1380,8 +1408,7 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
             set_axes3d_auto_ortho(v.axes3d, v.auto_ortho);
             continue;
         }
-        const auto& all = fig->axes();
-        if (std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; }))
+        if (figure_has_2d_axes(*fig, v.axes))
             cancel_view_animations(v.axes);
     }
     apply_view_state(*fig, state);
@@ -1389,11 +1416,9 @@ void InputHandler::apply_view(Figure* fig, const ViewState& state)
     // take the restored range too, so linked axes stay in step.
     if (!axis_link_mgr_)
         return;
-    const auto& all = fig->axes();
     for (const auto& v : state)
     {
-        const bool live =
-            std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == v.axes; });
+        const bool live = figure_has_2d_axes(*fig, v.axes);
         if (live && axis_link_mgr_->is_linked(v.axes))
             axis_link_mgr_->propagate_limits(v.axes, v.axes->x_limits(), v.axes->y_limits());
     }
@@ -1520,12 +1545,8 @@ void InputHandler::commit_axes_limits_edit(Figure*     fig,
     // The axes must belong to the figure whose history records it.
     if (!fig)
         fig = figure_;
-    if (fig)
-    {
-        const auto& all = fig->axes();
-        if (std::none_of(all.begin(), all.end(), [&](const auto& p) { return p.get() == ax; }))
-            fig = nullptr;
-    }
+    if (fig && !figure_has_2d_axes(*fig, ax))
+        fig = nullptr;
     if (!fig)
         return;
     record_view_change(fig, "Edit axis limits", std::move(before), std::move(after), coalesce_key);
@@ -1541,7 +1562,6 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
     pending_view_figure_ = nullptr;
     if (!fig || !view_history_.find(fig))
         return;
-    const auto& all = fig->axes();
     for (auto& v : entry->after)
     {
         if (const AxesView* known = end_state ? find_axes_view(*end_state, v.axes) : nullptr)
@@ -1549,9 +1569,7 @@ void InputHandler::finalize_pending_view(const ViewState* end_state)
             v.x = known->x;
             v.y = known->y;
         }
-        else if (std::any_of(all.begin(),
-                             all.end(),
-                             [&](const auto& p) { return p.get() == v.axes; }))
+        else if (figure_has_2d_axes(*fig, v.axes))
         {
             v.x = v.axes->x_limits();
             v.y = v.axes->y_limits();
@@ -1657,6 +1675,13 @@ AxisGutter InputHandler::hit_test_gutter(double screen_x, double screen_y, Axes*
                 *out_axes = ax.get();
             return g;
         }
+        // Right of the plot: the right Y axis' (twinx) tick labels.
+        if (ax->twin() && hit_test_right_y_gutter(ax->viewport(), screen_x, screen_y))
+        {
+            if (out_axes)
+                *out_axes = ax->twin();
+            return AxisGutter::Y;
+        }
     }
     return AxisGutter::None;
 }
@@ -1671,6 +1696,13 @@ void InputHandler::handle_gutter_press(AxisGutter gutter,
     active_axes_base_  = axes;
     last_pressed_axes_ = axes;
     cancel_view_animations(axes);
+    // Double-click on the tick labels fits that axis only, like the
+    // double-click on the plot fits both.
+    if (button == MOUSE_BUTTON_LEFT && gesture_ && gesture_->on_click(x, y))
+    {
+        fit_gutter_axis(gutter, axes);
+        return;
+    }
     begin_view_gesture();
     gutter_drag_        = gutter;
     gutter_drag_button_ = button;
@@ -1700,6 +1732,116 @@ void InputHandler::handle_gutter_move(double x, double y)
         axis_link_mgr_->propagate_limits(active_axes_,
                                          active_axes_->x_limits(),
                                          active_axes_->y_limits());
+}
+
+namespace
+{
+// Y extent of the line / scatter samples whose x lies in @p xr (absolute data
+// coordinates, finite values only; positive only on a log Y axis).  False
+// when there are none.
+bool y_extent_in_x_range(const Axes& axes, AxisLimits xr, AxisLimits& out)
+{
+    const bool log_y = is_log_scale(axes.yscale());
+    double     lo    = std::numeric_limits<double>::infinity();
+    double     hi    = -lo;
+    for (const auto& sp : axes.series())
+    {
+        if (!sp || !sp->visible() || sp->excluded_from_autoscale() || sp->is_reference_line())
+            continue;
+        std::span<const float> xs;
+        std::span<const float> ys;
+        bool                   sorted = false;
+        if (const auto* ls = dynamic_cast<const LineSeries*>(sp.get()))
+        {
+            xs     = ls->x_data();
+            ys     = ls->y_data();
+            sorted = ls->x_is_sorted();
+        }
+        else if (const auto* sc = dynamic_cast<const ScatterSeries*>(sp.get()))
+        {
+            xs     = sc->x_data();
+            ys     = sc->y_data();
+            sorted = sc->x_is_sorted();
+        }
+        const size_t n    = std::min(xs.size(), ys.size());
+        const double xoff = sp->x_offset();
+        const double yoff = sp->y_offset();
+        size_t       b    = 0;
+        size_t       e    = n;
+        if (sorted && n > 0)
+        {
+            const auto first = xs.begin();
+            b                = static_cast<size_t>(std::lower_bound(first,
+                                                     first + n,
+                                                     xr.min - xoff,
+                                                     [](float v, double t)
+                                                     { return static_cast<double>(v) < t; })
+                                    - first);
+            e                = static_cast<size_t>(std::upper_bound(first,
+                                                     first + n,
+                                                     xr.max - xoff,
+                                                     [](double t, float v)
+                                                     { return t < static_cast<double>(v); })
+                                    - first);
+        }
+        for (size_t i = b; i < e; ++i)
+        {
+            const double xv = static_cast<double>(xs[i]) + xoff;
+            const double yv = static_cast<double>(ys[i]) + yoff;
+            if (!(xv >= xr.min && xv <= xr.max) || !std::isfinite(yv) || (log_y && !(yv > 0.0)))
+                continue;
+            lo = std::min(lo, yv);
+            hi = std::max(hi, yv);
+        }
+    }
+    if (!(lo <= hi))
+        return false;
+    out = {lo, hi};
+    return true;
+}
+}   // namespace
+
+void InputHandler::fit_gutter_axis(AxisGutter gutter, Axes* axes)
+{
+    if (!axes || gutter == AxisGutter::None)
+        return;
+    const ViewState before = capture_view(axes);
+    AxisLimits      fx;
+    AxisLimits      fy;
+    axes->fitted_limits(fx, fy);
+    if (gutter == AxisGutter::X)
+    {
+        // X: the whole data, as Fit does.
+        axes->xlim(fx.min, fx.max);
+    }
+    else
+    {
+        // Y: the data inside the visible X range (what is on screen), padded
+        // the way autoscale pads; the full fit when none is visible.
+        AxisLimits vis;
+        if (y_extent_in_x_range(*axes, axes->x_limits(), vis))
+        {
+            const ScaleType  ys = axes->yscale();
+            const AxisLimits a  = axis_space_limits(ys, vis);
+            const double     pad =
+                axes->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : 0.05 * (a.max - a.min);
+            fy = {from_axis_space(ys, a.min - pad), from_axis_space(ys, a.max + pad)};
+            if (!(fy.max > fy.min))
+            {
+                // A flat line: centre it in a span of one unit (or a decade).
+                const double half = is_log_scale(ys) ? 0.5 : 0.5 * std::max(1.0, std::abs(vis.min));
+                fy = {from_axis_space(ys, a.min - half), from_axis_space(ys, a.max + half)};
+            }
+        }
+        if (std::isfinite(fy.min) && std::isfinite(fy.max) && fy.max > fy.min)
+            axes->ylim(fy.min, fy.max);
+    }
+    if (axis_link_mgr_)
+        axis_link_mgr_->propagate_limits(axes, axes->x_limits(), axes->y_limits());
+    record_view_change(figure_,
+                       gutter == AxisGutter::X ? "Fit X" : "Fit Y",
+                       before,
+                       capture_view(axes));
 }
 
 void InputHandler::end_gutter_drag(bool commit)

@@ -1054,6 +1054,35 @@ TEST_F(SubplotManagerLiveTest, RemovePlotUnlinksAxes)
     EXPECT_EQ(mgr.link_manager().group_count(), 0u);
 }
 
+// QA S7-33: with Link on, an added row showed 0..1 while the plot above showed its range.
+TEST_F(SubplotManagerLiveTest, AddedRowStartsOnTheLinkedTimeRange)
+{
+    auto pub_node = std::make_shared<rclcpp::Node>("test_add_row_link_pub");
+    auto pub1     = pub_node->create_publisher<std_msgs::msg::Float64>("/add_row_link/a", 10);
+    spin_until(pub_node, [] { return false; }, std::chrono::milliseconds(300));
+
+    SubplotManager mgr(bridge_, intr_, 1, 1);
+    mgr.set_x_links_enabled(true);
+    auto h1 = mgr.add_plot(1, "/add_row_link/a", "data", "std_msgs/msg/Float64");
+    ASSERT_TRUE(h1.valid());
+    // A bag plot or a paused plot does not follow the clock.
+    h1.axes->xlim(2.0, 7.0);
+    ASSERT_FALSE(h1.axes->is_presented_buffer_following());
+
+    const int first_new = mgr.add_row();
+    auto*     se        = mgr.slot_entry_pub(first_new);
+    ASSERT_NE(se, nullptr);
+    ASSERT_NE(se->axes, nullptr);
+    EXPECT_DOUBLE_EQ(se->axes->x_limits().min, 2.0);
+    EXPECT_DOUBLE_EQ(se->axes->x_limits().max, 7.0);
+
+    // Without Link the new row keeps its own range.
+    mgr.set_x_links_enabled(false);
+    auto* se3 = mgr.slot_entry_pub(mgr.add_row());
+    ASSERT_NE(se3, nullptr);
+    EXPECT_NE(se3->axes->x_limits().min, 2.0);
+}
+
 TEST_F(SubplotManagerLiveTest, ThreeSubplotsAllLinked)
 {
     auto pub_node = std::make_shared<rclcpp::Node>("test_three_link_pub");

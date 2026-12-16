@@ -175,7 +175,17 @@ void Figure::apply_style(const StyleSheet& style)
     style_.background          = style.background;
     style_.palette             = style.palette;
     legend_.font_size          = style.legend_font_size;
-    for_each_axes([&](AxesBase* ax) { ax->apply_style(style); });
+    for_each_axes(
+        [&](AxesBase* ax)
+        {
+            ax->apply_style(style);
+            // A right Y axis (twinx) draws over its host's grid: keep it off.
+            if (auto* a2 = dynamic_cast<Axes*>(ax); a2 && a2->is_twin())
+            {
+                a2->grid(false);
+                a2->minor_grid(false);
+            }
+        });
 }
 
 bool Figure::apply_style(std::string_view name)

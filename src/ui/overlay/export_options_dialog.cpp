@@ -197,9 +197,10 @@ bool ExportOptionsDialog::copy_image(const Figure&               figure,
         std::ifstream              in(job.out_path, std::ios::binary);
         const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
                                          std::istreambuf_iterator<char>());
-        ok = !bytes.empty() && platform::copy_image_to_clipboard(bytes.data(), bytes.size());
+        std::string                why;
+        ok = !bytes.empty() && platform::copy_image_to_clipboard(bytes.data(), bytes.size(), &why);
         if (!ok)
-            *error = "the clipboard did not accept the image";
+            *error = why.empty() ? "the clipboard did not accept the image" : why;
     }
     std::error_code ec;
     std::filesystem::remove(job.figure_file, ec);

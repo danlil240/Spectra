@@ -11,8 +11,30 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+### Added
+
+- Scatter, bar and histogram plots from the GUI: "Plot as" in the CSV column picker, the Plot
+  menu, the series and Data panel menus and the command palette, and a series Type switch in the
+  Inspector (histograms get a Bins field). All undoable and saved with the workspace.
+- A right Y axis in the app: "Move to Right Y Axis" in the series menu and Inspector, with its own
+  ticks, range and label; readouts, data tips, ROI stats and exports use its units.
+- Tools > Statistics: a table of n, min, max, mean, median, std, RMS and percentiles for every
+  series, over the visible range or all data, with Copy as TSV.
+- An empty view points to where the data is, with arrows at the plot border.
+- Help menu (Keyboard Shortcuts, Documentation, About) in Spectra and spectra-px4.
+
 ### Changed
 
+- Spectra, spectra-px4 and spectra-ros share one menu layout (File, Edit, View, Plot, app menus,
+  Tools, Help) and one shortcut table. Moved keys: spectra-ros Save Session is Ctrl+S (was
+  Ctrl+Shift+W), Open Session Ctrl+O, Save Session As Ctrl+Shift+S, Screenshot F12; in
+  spectra-px4 Ctrl+O is File > Open (ULogs included); in Spectra, Screenshot (Window) is F12.
+- Axis labels are 15 px (were 14) so they stand out from tick labels.
+- An automatic outside legend takes at most a quarter of the plot width.
+- PX4 Auto Plot keeps two columns up to 8 plots.
+- Each command has one name in menus, palette and right-click menu.
+- A line's right-click menu is about the line; its subplot's commands are one submenu away
+  ("Subplot N"), so the menu fits the window.
 - PX4 support moved out of core Spectra into the PX4 add-on library (`spectra_px4`), which the
   `spectra` app and the window agent load as a built-in plugin, so the app works as before.
   C++ programs that link `libspectra` directly no longer get the MAVLink panel or the ULog
@@ -21,6 +43,17 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- About 150 findings from the round-2 UI/UX QA (IDs in each commit), among them: large Copy Data
+  and Copy as Image work on X11 and XWayland without xclip, xsel or wl-copy; undo puts series
+  back at their legend place and removes subplots it created; the unsaved dot no longer appears
+  after the first plot; the hover tooltip and crosshair read the same in-view sample; = and - zoom
+  are exact inverses; formula errors say where they are; Log10/Ln leave gaps for values <= 0;
+  MCAP fields plot on seconds from the start; the ROS 2 adapter builds without warnings.
+- Closed figures and removed subplots free their GPU buffers.
+- Menus: submenus open beside and above their parent; the mouse wheel over an open menu no
+  longer zooms the plot; one right-click on a line selects it and opens its menu, also while
+  another menu is open.
+- Stacked plots line up when one has a right Y axis, colour bar or outside legend.
 - ROS 2: closing a window could hang the app when the parameter editor was closed right after it opened.
 
 ## [0.5.3] - 2026-12-13

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 
@@ -25,6 +26,32 @@ namespace spectra::ui::data_sidebar
 {
 
 class CsvProvider;
+
+// The part of a source / provider row's context menu below the field items,
+// in menu order.  Close (it removes the source from the list) comes last,
+// after a separator, so it is never the item under the pointer when the
+// menu opens (QA S1-14).
+enum class RowMenuItem
+{
+    Start,
+    Stop,
+    ExpandOrCollapse,
+    Open,      // the provider's open_label(), e.g. "Open CSV..."
+    Details,   // the provider's details_label()
+    Separator,
+    Close,
+};
+struct RowMenuState
+{
+    bool              source_row       = false;   // a Source row (Start/Stop/Close apply)
+    DataSource::State state            = DataSource::State::Static;
+    bool              can_close        = false;
+    bool              can_expand       = false;   // a container row while not searching
+    bool              provider_actions = false;   // a Provider or Source row
+    bool              has_open         = false;
+    bool              has_details      = false;
+};
+std::vector<RowMenuItem> row_menu_items(const RowMenuState& s);
 
 class DataSidebar
 {
@@ -74,6 +101,9 @@ class DataSidebar
     bool   scroll_to_sel_     = false;
     bool   was_visible_       = false;
     double last_refresh_time_ = -1.0;
+    // When the current status message was first drawn (it fades, S2-17).
+    uint64_t status_seen_serial_ = 0;
+    double   status_shown_at_    = 0.0;
 
     // Actions picked in this frame's rows / menus, run after drawing so the
     // provider lists are not changed while they are being drawn.
@@ -82,6 +112,9 @@ class DataSidebar
         None,
         PlotRow,
         PlotAgain,   // context menu "Plot": always adds a series
+        PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
+        PlotInNewSubplot,
+        PlotInNewFigure,
         ToggleRow,
         StartSource,
         StopSource,
@@ -91,6 +124,8 @@ class DataSidebar
     };
     Pending pending_     = Pending::None;
     size_t  pending_row_ = 0;
+
+    PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
 };
 
 }   // namespace spectra::ui::data_sidebar

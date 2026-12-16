@@ -33,6 +33,7 @@ void CsvPickerModel::reset(std::shared_ptr<const CsvData> data)
     layout_chosen_       = false;
     ranges_differ_valid_ = false;
     sort_by_x_           = false;
+    kind_                = PlotKind::Line;
     x_order_col_         = -2;
     if (!data_)
         return;
@@ -215,6 +216,9 @@ std::string CsvPickerModel::blocked_reason() const
         return "The file has no numeric columns";
     if (selected_.empty())
         return "Select at least one column to plot";
+    if (kind_ == PlotKind::Bar && z_col_ < 0 && data_->num_rows > BAR_MAX_POINTS)
+        return std::to_string(data_->num_rows) + " rows are too many for one bar each (at most "
+               + std::to_string(BAR_MAX_POINTS) + "): plot as Histogram or Line";
     return {};
 }
 
@@ -252,6 +256,7 @@ CsvPlotRequest CsvPickerModel::make_request(const std::string& path,
     r.z_col     = z_col_;
     r.layout    = layout(figure_has_other_data);
     r.sort_by_x = sort_by_x_ && !x_in_order();
+    r.kind      = z_col_ >= 0 ? PlotKind::Line : kind_;
     return r;
 }
 

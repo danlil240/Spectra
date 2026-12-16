@@ -914,6 +914,36 @@ TEST(Px4SessionShellTest, ApplyingAPresetNeedsAnOpenLogForLogFields)
     EXPECT_TRUE(shell.capture_session().groups.empty());
 }
 
+// QA S7-22: saved presets could not be renamed, and a preset file copied into the folder
+// while the app ran was only listed after a restart.
+TEST(Px4SessionShellTest, SavedPresetsCanBeRenamedAndTheFolderIsLookedAtAgain)
+{
+    TempDir     dir("preset_rename");
+    const auto  log = write_log(dir.path("flight.ulg"), true);
+    const auto  cfg = make_config(dir);
+    Px4AppShell shell(cfg);
+    ASSERT_TRUE(shell.init());
+    plot_attitude_only(shell, log);
+    ASSERT_TRUE(shell.save_preset("roll"));
+    ASSERT_TRUE(shell.save_preset("other"));
+    shell.rescan_presets();
+
+    EXPECT_FALSE(shell.rename_preset("roll", "other"));   // taken
+    EXPECT_FALSE(shell.rename_preset("roll", "  "));      // no name
+    ASSERT_TRUE(shell.rename_preset("roll", "My rates"));
+    EXPECT_EQ(shell.list_presets(), (std::vector<std::string>{"My rates", "other"}));
+    EXPECT_TRUE(fs::exists(fs::path(cfg.presets_dir) / "My rates.json"));
+    EXPECT_FALSE(fs::exists(fs::path(cfg.presets_dir) / "roll.json"));
+    EXPECT_FALSE(shell.rescan_presets());   // the rename is known already
+
+    // Another program adds a preset file: the next look finds it.
+    fs::copy_file(fs::path(cfg.presets_dir) / "other.json",
+                  fs::path(cfg.presets_dir) / "copied.json");
+    EXPECT_TRUE(shell.rescan_presets());
+    EXPECT_FALSE(shell.rescan_presets());
+    ASSERT_TRUE(shell.apply_preset("copied"));
+}
+
 TEST(Px4SessionShellTest, PresetsAreOffWithoutAFolder)
 {
     Px4AppShell shell(Px4AppConfig{});

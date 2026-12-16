@@ -9,6 +9,8 @@
 
 #include <map>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "ui/commands/series_ops.hpp"
@@ -88,7 +90,7 @@ TEST(SeriesOps, RemoveIsUndoableAndRedoable)
 
     EXPECT_TRUE(f.undo.undo());
     ASSERT_EQ(f.ax(1).series().size(), 2u);
-    EXPECT_EQ(f.ax(1).series()[1]->label(), "a");
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");   // back at its place (X2)
 
     EXPECT_TRUE(f.undo.redo());
     ASSERT_EQ(f.ax(1).series().size(), 1u);
@@ -211,8 +213,198 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
     EXPECT_EQ(f.undo.undo_description(), "Move series to new subplot");
 
     EXPECT_TRUE(f.undo.undo());
-    EXPECT_EQ(f.ax(1).series().size(), 2u);
-    EXPECT_TRUE(made->series().empty());
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
+    // X3: the new subplot goes away again.
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+
+    // Redo brings the same subplot back with the series in it.
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 2);
+    ASSERT_EQ(made->series().size(), 1u);
+    EXPECT_EQ(made->series()[0]->label(), "a");
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+}
+
+// X3 with the app's deferred removal and shared x axes: undo still takes the
+// subplot out, and it leaves no share group pointing at it.
+TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
+{
+    Fixture f;
+    f.figures[1]->share_x(ShareAxes::All);
+    auto& a = f.add_line(1, 0.0f, 1.0f, "a");
+    f.add_line(1, 5.0f, 6.0f, "b");
+    std::vector<std::pair<AxesBase*, Series*>> pending;
+    f.host.remove = [&](AxesBase* owner, Series* series) { pending.emplace_back(owner, series); };
+    AxesBase* detached   = nullptr;
+    f.host.axes_detached = [&](AxesBase* axes) { detached = axes; };
+
+    Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");
+    ASSERT_NE(made, nullptr);
+    EXPECT_TRUE(f.ax(1).x_shared());
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(detached, made);
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_FALSE(f.ax(1).x_shared());   // the only subplot left
+    // The deferred removals run on axes that are still alive.
+    for (auto& [owner, series] : pending)
+    {
+        auto& list = owner->series_mut();
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].get() == series)
+            {
+                owner->remove_series(i);
+                break;
+            }
+    }
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
+}
+
+namespace
+{
+
+std::vector<std::string> labels_of(const Axes& ax)
+{
+    std::vector<std::string> out;
+    for (const auto& s : ax.series())
+        out.push_back(s->label());
+    return out;
+}
+
+// The app's host: removal waits for the end of the frame (flush()).
+struct DeferredFixture : Fixture
+{
+    std::vector<std::pair<AxesBase*, Series*>> pending;
+
+    DeferredFixture()
+    {
+        host.remove = [this](AxesBase* owner, Series* series)
+        { pending.emplace_back(owner, series); };
+    }
+    void flush()
+    {
+        for (auto& [owner, series] : pending)
+        {
+            auto& list = owner->series_mut();
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                if (list[i].get() == series)
+                {
+                    owner->remove_series(i);
+                    break;
+                }
+            }
+        }
+        pending.clear();
+    }
+};
+
+const std::vector<std::string> ABCD = {"a", "b", "c", "d"};
+
+}   // namespace
+
+// X2: undoing a Move / Cut / Delete puts each series back at its old legend
+// place, not at the end; whatever order the series were selected in.
+TEST(SeriesOps, UndoRestoresLegendOrder)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");
+    auto& b = f.add_line(1, 1.0f, 2.0f, "b");
+    f.add_line(1, 2.0f, 3.0f, "c");
+    auto& d = f.add_line(1, 3.0f, 4.0f, "d");
+
+    series_ops::remove_series(f.host, {{f.ref(1), &d}, {f.ref(1), &b}}, "Delete");
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "c"}));
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+    f.undo.redo();
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+
+    Series* a = f.ax(1).series()[0].get();
+    series_ops::transfer_series(f.host, {{f.ref(1), a}}, f.ref(2), false, "Move");
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"b", "c", "d"}));
+    f.undo.undo();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+}
+
+// X2 with the app's deferred removal, for removals and for replacements
+// (Plot as ...) of series that are not next to each other.
+TEST(SeriesOps, UndoRestoresLegendOrderWithDeferredRemoval)
+{
+    DeferredFixture f;
+    auto&           a = f.add_line(1, 0.0f, 1.0f, "a");
+    auto&           b = f.add_line(1, 1.0f, 2.0f, "b");
+    auto&           c = f.add_line(1, 2.0f, 3.0f, "c");
+    f.add_line(1, 3.0f, 4.0f, "d");
+
+    series_ops::remove_series(f.host, {{f.ref(1), &c}, {f.ref(1), &a}, {f.ref(1), &b}}, "Delete");
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"d"}));
+    f.undo.undo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+
+    // Replace b and d by copies named B and D.
+    Series* b2 = f.ax(1).series()[1].get();
+    Series* d2 = f.ax(1).series()[3].get();
+    auto    sb = SeriesClipboard::snapshot(*b2);
+    auto    sd = SeriesClipboard::snapshot(*d2);
+    sb.label   = "B";
+    sd.label   = "D";
+    series_ops::replace_series(f.host, {{{f.ref(1), b2}, sb}, {{f.ref(1), d2}, sd}}, "Plot as");
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "B", "c", "D"}));
+    f.undo.undo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), ABCD);
+    f.undo.redo();
+    f.flush();
+    EXPECT_EQ(labels_of(f.ax(1)), (std::vector<std::string>{"a", "B", "c", "D"}));
+}
+
+// QA S2-16 / X3: "Plot in New Subplot" from the Data panel.  The subplot
+// goes away when nothing was plotted into it, and with the plot's undo.
+TEST(SeriesOps, FillNewSubplotIsOneStepAndLeavesNoEmptySubplot)
+{
+    Fixture f;
+    f.add_line(1, 0.0f, 1.0f, "a");
+    EXPECT_EQ(
+        series_ops::fill_new_subplot(f.host, 1, &f.ax(1), "Plot", [](Axes&) { return false; }),
+        nullptr);
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+    EXPECT_EQ(f.undo.undo_count(), 0u);
+
+    const auto counts = series_ops::count_series(f.host);
+    Axes*      made   = series_ops::fill_new_subplot(
+        f.host,
+        1,
+        &f.ax(1),
+        "Plot in New Subplot",
+        [&](Axes& ax)
+        {
+            ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{2.0f, 3.0f});
+            series_ops::record_added_since(f.host, counts, "Plot");
+            return true;
+        });
+    ASSERT_NE(made, nullptr);
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(made->series().size(), 1u);
+    EXPECT_EQ(f.undo.undo_count(), 1u);
+    EXPECT_EQ(f.undo.undo_description(), "Plot in New Subplot");
+
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    EXPECT_EQ(made->series().size(), 1u);
 }
 
 TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)
@@ -358,9 +550,9 @@ TEST(SeriesOps, UndoAfterFigureClosedIsHarmless)
 
 TEST(SeriesOps, UnsupportedTypesAreLeftAlone)
 {
-    Fixture            f;
-    std::vector<float> values = {1.0f, 2.0f, 2.0f, 3.0f};
-    auto&              h      = f.ax(1).histogram(values, 3);
+    // Bars and histograms are supported since S2-38; box plots are not.
+    Fixture f;
+    auto&   h = f.ax(1).box_plot();
     EXPECT_FALSE(series_ops::can_snapshot(h));
     EXPECT_EQ(series_ops::remove_series(f.host, {{f.ref(1), &h}}, "Cut series"), 0u);
     EXPECT_EQ(f.ax(1).series().size(), 1u);

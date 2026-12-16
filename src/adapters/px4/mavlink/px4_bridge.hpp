@@ -63,6 +63,11 @@ enum class BridgeState
 
 const char* bridge_state_name(BridgeState s);
 
+// How long ago the last packet came, for the "link lost" text: whole seconds
+// up to two minutes ("45 s"), then minutes ("12 min"), then hours and minutes
+// ("4 h 41 min").
+std::string format_silence(double seconds);
+
 // ---------------------------------------------------------------------------
 // TelemetryChannel — ring buffer for one message of one source.
 // ---------------------------------------------------------------------------

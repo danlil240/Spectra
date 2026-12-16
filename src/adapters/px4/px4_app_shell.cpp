@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <format>
 #include <memory>
 #include <cstring>
 #include <map>
@@ -557,6 +558,17 @@ bool Px4AppShell::handle_file_drop(const std::string& path)
     return true;
 }
 
+std::function<bool(const std::string&)> Px4AppShell::app_file_open(
+    std::function<bool(const std::string&)> next)
+{
+    return [this, next = std::move(next)](const std::string& path)
+    {
+        if (is_ulog_path(path))
+            return handle_file_drop(path);
+        return next && next(path);
+    };
+}
+
 bool Px4AppShell::process_pending_file_drop()
 {
     if (pending_drop_path_.empty())
@@ -618,12 +630,20 @@ void Px4AppShell::draw()
     // Rebuild File > Open Recent here, outside menu iteration: a menu click that
     // opens a file must not edit the item list it is being drawn from.
     refresh_recent_menu();
+    // Preset files copied into (or removed from) the folder while the app runs show up in
+    // Plots > Presets without a restart (QA S7-22).
+    if (const double now = ImGui::GetTime(); presets_scan_s_ < 0.0 || now - presets_scan_s_ > 2.0)
+    {
+        presets_scan_s_ = now;
+        rescan_presets();
+    }
     refresh_presets_menu();
     draw_frame();
     track_subplot_click();
     draw_mode_strip();
     draw_field_drop_target();
     draw_preset_popup();
+    draw_rename_preset_popup();
     draw_formula_popup();
     draw_comparison_offset_popup();
 #endif
@@ -831,6 +851,45 @@ double Px4AppShell::load_progress() const
         return 0.0;
     const uint64_t parsed = load_job_->bytes_parsed.load(std::memory_order_relaxed);
     return std::min(1.0, static_cast<double>(parsed) / static_cast<double>(total));
+}
+
+std::string Px4AppShell::window_document_name() const
+{
+    if (!reader_.is_open())
+        return {};
+    std::string name = display_name(reader_.metadata().path);
+    if (comparison_open())
+        name += " vs " + display_name(comparison_reader_.metadata().path);
+    return name;
+}
+
+std::vector<StatusItem> Px4AppShell::log_status_items() const
+{
+    std::vector<StatusItem> items;
+    if (loading())
+        items.push_back({load_status_text(), 0});
+    if (!reader_.is_open())
+        return items;
+    const std::string primary = display_name(reader_.metadata().path);
+    if (comparison_open())
+    {
+        std::string tag = cfg_.comparison_label_prefix;
+        while (!tag.empty() && (tag.back() == ' ' || tag.back() == ':'))
+            tag.pop_back();
+        items.push_back({"A: " + primary, 0});
+        items.push_back({(tag.empty() ? std::string("B") : tag) + ": "
+                             + display_name(comparison_reader_.metadata().path),
+                         0});
+    }
+    else
+        items.push_back({"ULog: " + primary, 0});
+    if (const auto span = px4_log_time_span(reader_))
+    {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "Duration: %.1f s", span->duration_s());
+        items.push_back({buf, 1});
+    }
+    return items;
 }
 
 std::string Px4AppShell::load_status_text() const
@@ -1224,6 +1283,8 @@ void Px4AppShell::auto_plot_ulog()
         group.ylabel_right = src.ylabel_right;
         group.kind         = src.kind;
         group.xlabel       = src.xlabel;
+        group.range_from   = src.range_from;
+        group.range_to     = src.range_to;
 
         for (auto& apf : src.fields)
         {
@@ -1460,6 +1521,8 @@ Px4Session Px4AppShell::capture_session() const
         out.ylabel_right = g.ylabel_right;
         out.kind         = g.kind;
         out.xlabel       = g.xlabel;
+        out.range_from   = g.range_from;
+        out.range_to     = g.range_to;
         for (const auto& f : g.fields)
             out.fields.push_back(key_only(f));
         // Live fields still waiting for a bridge rejoin the subplot they came from.
@@ -1636,6 +1699,8 @@ Px4AppShell::LayoutResult Px4AppShell::apply_groups(const std::vector<SubplotGro
         group.ylabel_right          = src.ylabel_right;
         group.kind                  = src.kind;
         group.xlabel                = src.xlabel;
+        group.range_from            = src.range_from;
+        group.range_to              = src.range_to;
         const bool          is_time = src.kind == SubplotKind::Time;
         std::vector<size_t> orig;   // position in `src` of each field kept in `group`
         size_t              src_index = 0;
@@ -1921,6 +1986,48 @@ bool Px4AppShell::apply_builtin_preset(const std::string& name)
 std::vector<std::string> Px4AppShell::list_presets() const
 {
     return list_preset_files(cfg_.presets_dir);
+}
+
+bool Px4AppShell::rename_preset(const std::string& from, const std::string& to)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(to);
+    if (clean.empty())
+    {
+        toasts_->warning("Enter a new name for the preset");
+        return false;
+    }
+    if (clean == from)
+        return true;
+    const auto names = list_presets();
+    if (std::find(names.begin(), names.end(), clean) != names.end())
+    {
+        toasts_->warning("Preset " + clean + " already exists", "Pick another name.");
+        return false;
+    }
+    const std::filesystem::path dir(cfg_.presets_dir);
+    std::error_code             ec;
+    std::filesystem::rename(dir / (from + ".json"), dir / (clean + ".json"), ec);
+    if (ec)
+    {
+        toasts_->error("Could not rename preset " + from, ec.message());
+        return false;
+    }
+    presets_menu_dirty_ = true;
+    presets_seen_       = list_presets();
+    toasts_->success("Renamed preset " + from + " to " + clean);
+    return true;
+}
+
+bool Px4AppShell::rescan_presets()
+{
+    std::vector<std::string> names = list_presets();
+    if (names == presets_seen_)
+        return false;
+    presets_seen_       = std::move(names);
+    presets_menu_dirty_ = true;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2241,7 +2348,9 @@ bool Px4AppShell::add_formula(const std::string& label,
     AutoPlotField apf;
     apf.topic = kFormulaTopic;
     apf.field = expression.substr(first, last - first + 1);
-    apf.label = label.empty() ? apf.field : label;
+    // Without a label the title, Y label and legend name the fields, not the whole
+    // "topic.field" text that does not fit (QA S7-12).
+    apf.label = label.empty() ? formula_short_label(apf.field) : label;
     if (has_key(fp, apf.key()))
     {
         error = "This formula is already plotted";
@@ -2584,7 +2693,22 @@ void Px4AppShell::compute_derived(SubplotGroup& group)
         {
             if (f.live)
                 continue;
-            SpectrumSeries sp = spectrum_series(f.times, f.values);
+            SpectrumSeries sp;
+            if (group.has_range())
+            {
+                // Only the samples of the part of the log the spectrum is for.
+                const auto b  = std::lower_bound(f.times.begin(), f.times.end(), group.range_from);
+                const auto e  = std::upper_bound(b, f.times.end(), group.range_to);
+                const auto i0 = static_cast<size_t>(b - f.times.begin());
+                const auto i1 = static_cast<size_t>(e - f.times.begin());
+                const std::vector<double> t(b, e);
+                const std::vector<float>  v(
+                    f.values.begin() + static_cast<ptrdiff_t>(i0),
+                    f.values.begin() + static_cast<ptrdiff_t>(std::min(i1, f.values.size())));
+                sp = spectrum_series(t, v);
+            }
+            else
+                sp = spectrum_series(f.times, f.values);
             if (!sp.ok())
             {
                 toasts_->warning("No spectrum for " + f.label, sp.error);
@@ -2717,7 +2841,10 @@ bool Px4AppShell::sync_derived_group(FigurePlots&   fp,
     return true;
 }
 
-bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kind)
+bool Px4AppShell::add_frequency_view(const AutoPlotField& field,
+                                     SubplotKind          kind,
+                                     double               from,
+                                     double               to)
 {
     const std::string what = subplot_kind_name(kind);   // "spectrum" or "spectrogram"
     if (field.live)
@@ -2733,9 +2860,45 @@ bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kin
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
 
+    // A range that holds the whole field is the whole log.  A spectrogram is always of the
+    // whole log: it has the time axis.
+    if (kind != SubplotKind::Spectrum || !(to > from)
+        || (from <= field.times.front() && to >= field.times.back()))
+        from = to = 0.0;
     SubplotGroup group;
-    group.kind  = kind;
-    group.title = field.label + " " + what;
+    group.kind       = kind;
+    group.range_from = from;
+    group.range_to   = to;
+    group.title      = field.label + " " + what;
+    if (group.has_range())
+    {
+        // In the time the plots show (from the time origin).
+        const double off = offset_for_log(field.log_id);
+        group.title += std::format(" ({:.1f}-{:.1f} s)", from - off, to - off);
+    }
+
+    // The field's view of this kind is shown already: update it rather than adding the
+    // same subplot again (QA S7-16, S7-20).
+    for (auto& g : fp.groups)
+    {
+        if (g.kind != kind || g.fields.size() != 1 || !(g.fields.front().key() == field.key()))
+            continue;
+        if (g.range_from == group.range_from && g.range_to == group.range_to)
+        {
+            toasts_->info("The " + what + " of " + field.label + " is shown already",
+                          "Zoom its subplot to another part of the log for the spectrum of it.");
+            return true;
+        }
+        g.range_from    = group.range_from;
+        g.range_to      = group.range_to;
+        g.title         = group.title;
+        g.style_dirty   = true;
+        g.derived_dirty = true;
+        compute_derived(g);
+        sync_figure(fp, true);
+        return true;
+    }
+
     group.fields.push_back(field);
     compute_derived(group);
     if (group.derived.empty() && !group.image.ok())
@@ -2745,9 +2908,9 @@ bool Px4AppShell::add_frequency_view(const AutoPlotField& field, SubplotKind kin
     return true;
 }
 
-bool Px4AppShell::add_spectrum(const AutoPlotField& field)
+bool Px4AppShell::add_spectrum(const AutoPlotField& field, double from, double to)
 {
-    return add_frequency_view(field, SubplotKind::Spectrum);
+    return add_frequency_view(field, SubplotKind::Spectrum, from, to);
 }
 
 bool Px4AppShell::add_spectrogram(const AutoPlotField& field)
@@ -2781,7 +2944,22 @@ const AutoPlotField* Px4AppShell::field_of_series(const spectra::Series* s) cons
 bool Px4AppShell::show_spectrum_for_series(const spectra::Series* s)
 {
     const AutoPlotField* f = field_of_series(s);
-    return f && add_spectrum(AutoPlotField(*f));
+    if (!f)
+        return false;
+    // The part of the log its subplot shows (in log time).
+    double from = 0.0;
+    double to   = 0.0;
+    for (const auto& fp : plots_)
+        if (fp->figure)
+            for (const auto& axp : fp->figure->axes())
+                if (axp && axes_hold(*axp, s))
+                {
+                    const spectra::AxisLimits xl  = axp->x_limits();
+                    const double              off = offset_for_log(f->log_id);
+                    from                          = xl.min + off;
+                    to                            = xl.max + off;
+                }
+    return add_spectrum(AutoPlotField(*f), from, to);
 }
 
 bool Px4AppShell::show_spectrogram_for_series(const spectra::Series* s)
@@ -2807,6 +2985,14 @@ bool Px4AppShell::add_trajectory_xy()
     }
     refresh_figure_targets();
     FigurePlots& fp = active_plots();
+    // One trajectory per figure: asking again does not add the same subplot (QA S7-20).
+    if (std::any_of(fp.groups.begin(),
+                    fp.groups.end(),
+                    [](const SubplotGroup& g) { return g.kind == SubplotKind::Trajectory; }))
+    {
+        toasts_->info("The trajectory is shown already");
+        return true;
+    }
     if (!fp.mgr.has_ulog_data())
         fp.mgr.load_ulog(reader_);
 
@@ -3017,10 +3203,15 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
     if (n == 0)
     {
         auto& ax = *axes_vec[0];
+        if (spectra::Axes* twin = ax.twin(); twin && twin->series().empty())
+            ax.remove_twin();   // the empty figure has no right Y axis either
         if (!fp.placeholder_styled)
         {
-            ax.title(reader_.is_open() ? "PX4 ULog — no data" : "PX4");
-            ax.xlabel("time (s)");
+            // The log is still open: say how to plot it (QA S7-19).
+            ax.title(reader_.is_open()
+                         ? "No plots: Plots > Auto Plot, a preset, or drag a field here"
+                         : "PX4");
+            ax.xlabel(reader_.is_open() ? "" : "time (s)");
             ax.ylabel("");
             ax.show_colorbar(false);
             fp.placeholder_styled = true;
@@ -3099,6 +3290,16 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
         auto& group = fp.groups[i];
         auto& ax    = *axes_vec[i];
 
+        // A twin made for the right-axis field of the group that had this subplot before (an
+        // earlier preset) goes once nothing is plotted on it and this group has no such field.
+        if (spectra::Axes* twin = ax.twin();
+            twin && twin->series().empty()
+            && !(group.kind == SubplotKind::Time
+                 && std::any_of(group.fields.begin(),
+                                group.fields.end(),
+                                [](const AutoPlotField& f) { return f.right_axis; })))
+            ax.remove_twin();
+
         const bool restyle = group.style_dirty || group.styled_axes != &ax;
         if (restyle)
         {
@@ -3108,6 +3309,7 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             ax.grid(true);
             ax.show_border(true);
             ax.show_colorbar(group.kind == SubplotKind::Spectrogram);
+            ax.set_colorbar_label(group.kind == SubplotKind::Spectrogram ? "PSD [dB]" : "");
             group.style_dirty = false;
             group.styled_axes = &ax;
         }

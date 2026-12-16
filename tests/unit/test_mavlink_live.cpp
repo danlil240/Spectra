@@ -181,6 +181,19 @@ TEST(MavlinkLive, ABadLinkIsRefused)
     EXPECT_TRUE(live.connections().empty());
 }
 
+// S5-31: a wrong connection string is named once in the panel's status.
+TEST(MavlinkLive, AConnectErrorNamesTheLinkOnce)
+{
+    MavlinkLive live;
+    std::string error;
+    EXPECT_EQ(live.connect("udp//14561", error), 0u);
+    const std::string& status = live.status();
+    ASSERT_FALSE(status.empty());
+    const size_t first = status.find("udp//14561");
+    ASSERT_NE(first, std::string::npos) << status;
+    EXPECT_EQ(status.find("udp//14561", first + 1), std::string::npos) << status;
+}
+
 TEST(MavlinkLive, LinkStateFollowsTheBridge)
 {
     Rig         rig;
@@ -191,12 +204,23 @@ TEST(MavlinkLive, LinkStateFollowsTheBridge)
 
     rig.bridge->begin_listening();
     EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Waiting);
-    EXPECT_EQ(MavlinkLive::status_text(c), "waiting for data");
+    EXPECT_EQ(MavlinkLive::status_text(c), "no messages yet (0 s)");
+    // S5-31: the wait is counted, not "waiting for data" forever.
+    rig.now += 12.0;
+    EXPECT_EQ(MavlinkLive::status_text(c), "no messages yet (12 s)");
 
     rig.run(50);
     rig.bridge->tick();
     EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Receiving);
     EXPECT_NE(MavlinkLive::status_text(c).find("msg/s"), std::string::npos);
+    EXPECT_EQ(MavlinkLive::status_text(c).find("last message"), std::string::npos);
+
+    // A pause shorter than the link-lost timeout says how long it has been.
+    rig.now += 2.5;
+    rig.bridge->tick();
+    EXPECT_EQ(MavlinkLive::link_state(c), MavlinkLive::LinkState::Receiving);
+    EXPECT_NE(MavlinkLive::status_text(c).find(", last message 2 s ago"), std::string::npos)
+        << MavlinkLive::status_text(c);
 
     rig.now += 5.0;
     rig.bridge->tick();

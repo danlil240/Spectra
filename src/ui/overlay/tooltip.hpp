@@ -31,6 +31,7 @@ enum class HoverHitKind : uint8_t
     Bin,       // inside a histogram bin: value = bin height, [range_lo, range_hi) = bin
     Pixel,     // inside an image cell: value = cell value (cell_col / cell_row)
     Contour,   // on a contour line: value = level
+    Gap,       // over a NaN / inf sample of a line (a gap): data_y is that value
 };
 
 // Result of nearest-point spatial query
@@ -117,6 +118,15 @@ class Tooltip
     // Upper edge of the area the tooltip may cover (top of the pane's plot
     // area); keeps it off the tab strip above the canvas.  0 = window top.
     void set_top_limit(float y) { top_limit_ = y; }
+
+    // True while the tooltip still changes without input: fading in or out,
+    // or shown while the 100 ms grace after leaving the snap radius runs.
+    // The app keeps drawing frames until it settles; else an idle app keeps a
+    // half-faded tooltip on screen, e.g. over a figure just switched to (S5-12).
+    bool animating() const
+    {
+        return opacity_ != target_opacity_ || (target_opacity_ > 0.0f && hysteresis_ > 0.0f);
+    }
     void set_theme_manager(ui::ThemeManager* tm) { theme_mgr_ = tm; }
 
    private:

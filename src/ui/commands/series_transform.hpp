@@ -104,6 +104,27 @@ void clear_origin_transform(const std::string& name);
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").
 std::string transform_suffix(const std::string& registry_name);
 
+// The Transforms menu: registry transforms in groups (Math, Scale, Calculus,
+// Signal, then Plugins for names it does not know), each with the label the
+// menu shows ("Cumulative sum", "Scale..." for one that asks for a parameter)
+// and a hover text saying what it does.  Identity is left out.
+struct TransformMenuEntry
+{
+    std::string name;   // registry name, for make_registry_transform_spec()
+    std::string label;
+    std::string tooltip;
+    bool        asks_parameters = false;
+};
+struct TransformMenuGroup
+{
+    std::string                     heading;
+    std::vector<TransformMenuEntry> entries;
+};
+std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::string>& names);
+
+// Registry transforms that open a parameter dialog before they apply.
+bool transform_asks_parameters(const std::string& registry_name);
+
 // "<name> · <suffix>"; an unnamed series is called "series <index + 1>".
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,
@@ -122,7 +143,17 @@ struct SeriesTransformResult
     std::vector<Series*> created;       // copies added (copy mode)
     std::vector<Axes*>   rescaled;      // axes whose view was auto-fitted
     std::vector<Axes*>   relabeled;     // axes whose y label got the suffix
+    // Samples that had a value and have none after the transform (Log10 of a
+    // value <= 0, sqrt of a negative): left as gaps in the line.  `samples`
+    // counts the samples of the series that kept their length.
+    size_t gaps    = 0;
+    size_t samples = 0;
 };
+
+// "1866 of 3999 samples (values <= 0) have no value and are left as gaps", or
+// empty when the result has no new gaps.  `name` is the transform's registry
+// name (it picks the reason in brackets) or a formula.
+std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name);
 
 // Applies `spec` to `targets` and pushes one action to `undo` (when non-null
 // and something changed).  Undo restores data, offsets, names, labels and the

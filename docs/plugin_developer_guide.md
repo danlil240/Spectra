@@ -406,7 +406,7 @@ See `examples/plugins/overlay_crosshair.cpp` for a complete crosshair example.
 
 ### Export format plugins (v1.3)
 
-Register a custom file format that appears in **File → Export As**.
+Register a custom file format that appears at the end of **File → Export**.
 
 ```cpp
 static int my_export(const spectra::SpectraExportContext* ctx, void* /*user_data*/)

@@ -493,8 +493,36 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
         if (fig.axes()[i])
             col_strip[i % static_cast<size_t>(cols)] =
                 std::max(col_strip[i % static_cast<size_t>(cols)], legend_w[i]);
+    // A Best legend left inside is checked again in the narrower plot the
+    // column's strip leaves it: when its data now runs under every corner
+    // it moves out to the strip too (QA: a split pane put humidity_pct's
+    // legend on its line).  A wider strip narrows the others: check again.
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        bool changed = false;
+        for (size_t i = 0; i < slots && i < fig.axes().size(); ++i)
+        {
+            const size_t col = i % static_cast<size_t>(cols);
+            if (!fig.axes()[i] || legend_w[i] > 0.0f || !(col_strip[col] > 0.0f))
+                continue;
+            const float w = legend_layout::reserved_width(*fig.axes()[i],
+                                                          fig.legend(),
+                                                          rects[i],
+                                                          col_strip[col]);
+            if (w > 0.0f)
+            {
+                legend_w[i]    = w;
+                col_strip[col] = std::max(col_strip[col], w);
+                changed        = true;
+            }
+        }
+        if (!changed)
+            break;
+    }
 
     // Pass 2: final viewports (3D axes keep the plain cell).
+    std::vector<Rect>  placed(slots);
+    std::vector<float> placed_strip(slots, 0.0f);
     for (size_t i = 0; i < slots; ++i)
     {
         if (i < fig.axes().size() && fig.axes()[i])
@@ -516,16 +544,56 @@ void apply_subplot_layout(Figure& fig, const std::vector<Rect>& rects, const Sub
             const float strip = col_strip[i % static_cast<size_t>(cols)];
             if (legend_w[i] > 0.0f)
             {
-                fig.axes()[i]->set_viewport(r, strip);
+                placed_strip[i] = strip;
             }
             else
             {
                 r.w -= std::min(strip, r.w * 0.5f);
-                fig.axes()[i]->set_viewport(r, 0.0f);
             }
+            placed[i] = r;
+            fig.axes()[i]->set_viewport(r, placed_strip[i]);
         }
         if (i < fig.all_axes().size() && fig.all_axes()[i])
             fig.all_axes()[i]->set_viewport(rects[i], legend_w[i]);
+    }
+
+    // Pass 3: a right y axis (twinx) or a colorbar narrows only its own plot
+    // area, so the other 2D plots of the grid column give up the same room:
+    // every plot of a column ends at the same x, and stacked subplots (often
+    // sharing their x axis) show one time at one pixel column.  Their cells
+    // shrink, so a colorbar, right axis or legend strip moves along with the
+    // plot.  Repeated because a colorbar reservation follows the cell width.
+    auto plot_right = [](const Rect& vp) { return vp.x + vp.w; };
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        std::vector<float> col_right(static_cast<size_t>(cols), 0.0f);
+        std::vector<bool>  col_seen(static_cast<size_t>(cols), false);
+        for (size_t i = 0; i < slots && i < fig.axes().size(); ++i)
+        {
+            const auto* a2 = dynamic_cast<const Axes*>(fig.axes()[i].get());
+            if (!a2 || !(a2->viewport().w > 0.0f))
+                continue;
+            const size_t col = i % static_cast<size_t>(cols);
+            const float  rx  = plot_right(a2->viewport());
+            col_right[col]   = col_seen[col] ? std::min(col_right[col], rx) : rx;
+            col_seen[col]    = true;
+        }
+        bool changed = false;
+        for (size_t i = 0; i < slots && i < fig.axes().size(); ++i)
+        {
+            auto* a2 = dynamic_cast<Axes*>(fig.axes()[i].get());
+            if (!a2 || !(a2->viewport().w > 0.0f))
+                continue;
+            const float excess =
+                plot_right(a2->viewport()) - col_right[i % static_cast<size_t>(cols)];
+            if (!(excess > 0.01f))
+                continue;
+            placed[i].w = std::max(0.0f, placed[i].w - std::min(excess, a2->viewport().w * 0.5f));
+            a2->set_viewport(placed[i], placed_strip[i]);
+            changed = true;
+        }
+        if (!changed)
+            break;
     }
 }
 

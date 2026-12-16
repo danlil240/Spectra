@@ -371,7 +371,9 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
         float th          = f.pixel_px;
         for (const Series* s : entries)
         {
-            const auto ext = text_renderer_.measure_text(s->label(), f.preset, f.scale);
+            const auto ext = text_renderer_.measure_text(legend_layout::entry_label(axes, *s),
+                                                         f.preset,
+                                                         f.scale);
             max_label_w    = std::max(max_label_w, ext.width);
             if (f.pixel_px <= 0.0f)
                 th = std::max(th, ext.height);
@@ -548,8 +550,12 @@ void Renderer::build_legend(AxesBase& axes, const LegendConfig& requested)
 
         Color text = text_base;
         text.a *= vis_alpha;
-        const FittedText label =
-            fit_text_to_width(s.label(), label_w, font, font, measure, ellipsis);
+        const FittedText label = fit_text_to_width(legend_layout::entry_label(axes, s),
+                                                   label_w,
+                                                   font,
+                                                   font,
+                                                   measure,
+                                                   ellipsis);
         text_renderer_.draw_text(label.text,
                                  x + SWATCH_W + SWATCH_GAP,
                                  cy,

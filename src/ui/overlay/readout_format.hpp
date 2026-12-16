@@ -12,13 +12,21 @@ namespace spectra::ui
 
 // Format a data coordinate for tooltips, data labels and crosshair labels.
 // Large values (Unix timestamps, 1e7 + small variations) use fixed notation
-// with three decimals, because the short %g form would print the same
-// "1e+07" for every point; other values use `sig_digits` significant digits.
+// with up to three decimals, because the short %g form would print the same
+// "1e+07" for every point; trailing zeros are dropped, so an integer reads
+// 3577567, not 3577567.000 (S3-38).  Other values use `sig_digits`
+// significant digits.
 inline std::string format_readout_value(double v, int sig_digits)
 {
     const double av = std::abs(v);
     if (av >= 1e6 && av < 1e12)
-        return std::format("{:.3f}", v);
+    {
+        std::string out = std::format("{:.3f}", v);
+        out.erase(out.find_last_not_of('0') + 1);
+        if (out.back() == '.')
+            out.pop_back();
+        return out;
+    }
     return std::format("{:.{}g}", v, sig_digits);
 }
 
@@ -65,18 +73,36 @@ inline std::string format_compact_value(double v, double resolution = 0.0, size_
     return std::format("{:.0e}", v);
 }
 
+// A 3D coordinate (3D hover tooltip, status bar): the digits that one part
+// in a thousand of the axis span @p span resolves (0.051 on a -1..1 axis, not
+// 0.0512822, S3-25); five significant digits when the span is unknown (0).
+inline std::string format_3d_value(double v, double span)
+{
+    if (span > 0.0 && std::isfinite(span))
+        return format_compact_value(v, span * 1e-3, 16);
+    return format_readout_value(v, 5);
+}
+
 // Status-bar cursor readout: "X: …  Y: …" over a 2D axes, "X: …  Y: …  Z: …"
-// over a 3D one (the picked point), dashes when there is nothing to read.
-inline std::string format_status_cursor(bool valid, bool is_3d, double x, double y, double z)
+// over a 3D one (the picked point, digits from the axis spans when known),
+// dashes when there is nothing to read.
+inline std::string format_status_cursor(bool   valid,
+                                        bool   is_3d,
+                                        double x,
+                                        double y,
+                                        double z,
+                                        double x_span = 0.0,
+                                        double y_span = 0.0,
+                                        double z_span = 0.0)
 {
     if (is_3d)
     {
         if (!valid)
             return "X: —  Y: —  Z: —";
         return std::format("X: {}  Y: {}  Z: {}",
-                           format_readout_value(x, 5),
-                           format_readout_value(y, 5),
-                           format_readout_value(z, 5));
+                           format_3d_value(x, x_span),
+                           format_3d_value(y, y_span),
+                           format_3d_value(z, z_span));
     }
     if (!valid)
         return "X: —  Y: —";

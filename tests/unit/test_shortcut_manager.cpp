@@ -3,6 +3,9 @@
 
 #include "ui/commands/command_registry.hpp"
 #include "ui/commands/shortcut_manager.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/command_palette.hpp"
+#endif
 
 using namespace spectra;
 
@@ -378,6 +381,33 @@ TEST(ShortcutManager, NoBareKeyClosesAFigure)
         }
     }
 }
+
+#ifdef SPECTRA_USE_IMGUI
+// QA S6-26: the palette showed one key per command, so Ctrl+N (New Figure,
+// next to Ctrl+T) and other extra default keys were hidden.  It now lists
+// every key, the menu shortcut first.
+TEST(ShortcutManager, PaletteShowsEveryKeyOfACommand)
+{
+    CommandRegistry reg;
+    reg.register_command("figure.new", "New Figure", []() {}, "Ctrl+T", "Figure");
+    reg.register_command("view.zoom_out", "Zoom Out", []() {}, "", "View");
+    ShortcutManager mgr;
+    mgr.set_command_registry(&reg);
+    mgr.register_defaults();
+    mgr.bind(Shortcut::from_string("Ctrl+T"), "figure.new");   // as register_descriptors does
+
+    CommandPalette palette;
+    palette.set_command_registry(&reg);
+    palette.set_shortcut_manager(&mgr);
+    EXPECT_EQ(palette.shortcut_text("figure.new"),
+              Shortcut::from_string("Ctrl+T").display_string() + ", "
+                  + Shortcut::from_string("Ctrl+N").display_string());
+    const std::string zoom_out = palette.shortcut_text("view.zoom_out");
+    EXPECT_NE(zoom_out.find(Shortcut::from_string("-").display_string()), std::string::npos)
+        << zoom_out;
+    EXPECT_NE(zoom_out.find(", "), std::string::npos) << zoom_out;   // and the keypad minus
+}
+#endif
 
 // QA S4-18: the Settings shortcut list shows every key of a command, the
 // menu shortcut first ("Ctrl+Shift+\, Ctrl+Shift+/").

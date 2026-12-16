@@ -2,6 +2,8 @@
 
 #include <spectra/figure_registry.hpp>
 
+#include <utility>
+
 #include "commands/command_groups.hpp"
 #include "register_commands.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -19,10 +21,12 @@
         #include <SDL3/SDL.h>
     #endif
 
+    #include "ui/commands/series_ops.hpp"
     #include "ui/data_sidebar/builtin_providers.hpp"
     #include "ui/figures/figure_manager.hpp"
     #include "ui/figures/tab_bar.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/shell/spectra_app_shell.hpp"
     #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
         #include "ui/window/window_manager.hpp"
     #endif
@@ -282,6 +286,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_undo_manager(&ui->undo_mgr);
         ui->imgui_ui->set_axis_link_manager(&ui->axis_link_mgr);
         ui->imgui_ui->set_input_handler(&ui->input_handler);
+        if (options.shared_tool_mode)
+            ui->imgui_ui->set_shared_tool_mode(options.shared_tool_mode);
         ui->timeline_editor.set_interpolator(&ui->keyframe_interpolator);
         ui->timeline_editor.set_camera_animator(&ui->camera_animator);
         ui->imgui_ui->set_timeline_editor(&ui->timeline_editor);
@@ -307,6 +313,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 imgui->defer_series_removal(owner, series);
             };
             host.undo = &ui->undo_mgr;
+            // Undo took a subplot away: no link or selection may keep it.
+            host.axes_detached =
+                [imgui = ui->imgui_ui.get(), links = &ui->axis_link_mgr](AxesBase* axes)
+            {
+                if (auto* a2 = dynamic_cast<Axes*>(axes))
+                    links->remove_from_all(a2);
+                auto& sel = imgui->selection_context();
+                if (sel.axes_base == axes || sel.axes == axes)
+                    sel.clear();
+            };
             ui->imgui_ui->set_series_ops_host(std::move(host));
         }
         // Right-click on a line or its legend entry: Hide, Solo, Rename,
@@ -353,6 +369,56 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
             // own active figure.
             ui->data_sidebar.model().set_target_provider(
                 [fm = ui->fig_mgr]() { return ui::data_sidebar::active_figure_target(*fm); });
+            // "Plot in New Subplot / New Figure" (S2-16).  A new subplot
+            // goes below the last one of the active figure and is taken away
+            // again by the plot's undo step.
+            ui->data_sidebar.model().set_placer(
+                [fm = ui->fig_mgr, imgui = ui->imgui_ui.get()](
+                    ui::data_sidebar::DataSidebarModel::PlotPlace     place,
+                    const ui::data_sidebar::DataSidebarModel::PlotFn& plot)
+                {
+                    using Place = ui::data_sidebar::DataSidebarModel::PlotPlace;
+                    if (place == Place::NewFigure)
+                    {
+                        const FigureId id  = fm->create_figure(FigureConfig{});
+                        Figure*        fig = fm->registry().get(id);
+                        if (!fig)
+                            return ui::data_sidebar::PlotResult{false, "Could not open a figure"};
+                        ui::data_sidebar::PlotTarget t;
+                        t.axes      = &fig->subplot(1, 1, 1);
+                        t.figure_id = id;
+                        return plot(t);
+                    }
+                    const ui::data_sidebar::PlotTarget cur =
+                        ui::data_sidebar::active_figure_target(*fm);
+                    Figure* fig = fm->registry().get(cur.figure_id);
+                    if (!fig || !cur.axes)
+                        return ui::data_sidebar::PlotResult{false, "No figure to plot in"};
+                    // An empty single plot is used as it is.
+                    if (fig->axes().size() == 1 && cur.axes->series().empty())
+                        return plot(cur);
+                    const Axes* last = nullptr;
+                    for (const auto& ax : fig->axes())
+                        if (ax)
+                            last = ax.get();
+                    ui::data_sidebar::PlotResult result{
+                        false,
+                        "A 3D figure has no subplot grid to add to"};
+                    series_ops::fill_new_subplot(imgui->series_ops_host(),
+                                                 cur.figure_id,
+                                                 last,
+                                                 "Plot in New Subplot",
+                                                 [&](Axes& made)
+                                                 {
+                                                     ui::data_sidebar::PlotTarget t;
+                                                     t.axes      = &made;
+                                                     t.figure_id = cur.figure_id;
+                                                     result      = plot(t);
+                                                     // Only when the series is in it.
+                                                     return result.ok && !made.series().empty();
+                                                 });
+                    return result;
+                });
             // Plotted fields carry their series colour; activating one again
             // removes the series (deferred, like every other removal).
             ui->data_sidebar.model().set_series_hooks(
@@ -398,10 +464,66 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
+            // Field menu "Plot as" (S2-38): the plotted CSV line becomes a
+            // scatter / bar in its place, or a histogram (on axes of its own).
+            // Counts before a Data panel plot (the plot observer below).
+            auto counts = std::make_shared<series_ops::SeriesCounts>();
+            ui->data_sidebar.model().set_plot_as_converter(
+                [fm    = ui->fig_mgr,
+                 imgui = ui->imgui_ui.get(),
+                 counts](Axes* target, Series* line, PlotKind kind, std::string* why) -> Series*
+                {
+                    if (!target || !line)
+                        return nullptr;
+                    *why = plot_as_blocked_reason(*line, kind);
+                    if (!why->empty())
+                        return nullptr;
+                    if (kind != PlotKind::Histogram)
+                        return convert_series_now(*target, *line, kind);
+                    FigureId fig_id = INVALID_FIGURE_ID;
+                    for (FigureId id : fm->figure_ids())
+                    {
+                        Figure* f = fm->registry().get(id);
+                        if (f && series_ops::figure_owns_axes(*f, target))
+                            fig_id = id;
+                    }
+                    const auto snap = snapshot_as(*line, kind);
+                    if (fig_id == INVALID_FIGURE_ID || !snap)
+                        return nullptr;
+                    // The line was plotted just now: it gives way to the
+                    // histogram, whose step (with the subplot or figure it
+                    // opens) is the undo step of this plot.
+                    const std::string label = line->label();
+                    for (size_t i = 0; i < target->series().size(); ++i)
+                        if (target->series()[i].get() == line)
+                        {
+                            target->remove_series(i);
+                            break;
+                        }
+                    auto       first  = std::make_shared<bool>(true);
+                    const auto placed = plot_histograms(
+                        imgui->series_ops_host(),
+                        fig_id,
+                        target,
+                        {*snap},
+                        label,
+                        [fm, first](std::function<void(FigureId)> on_created)
+                        {
+                            // At once the first time (the field is plotted
+                            // now), from the next frame on for redo.
+                            if (std::exchange(*first, false))
+                                on_created(fm->create_figure(FigureConfig{}));
+                            else
+                                fm->queue_create(std::move(on_created));
+                        },
+                        [fm](FigureId id) { fm->queue_close_keep_window(id); },
+                        "Plot as Histogram");
+                    *counts = series_ops::count_series(imgui->series_ops_host());
+                    return placed.made.empty() ? nullptr : placed.made.front();
+                });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
             // Plotting a field (double-click, Enter, drop) is one undo step.
-            auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
                 { *counts = series_ops::count_series(imgui->series_ops_host()); },
@@ -448,6 +570,7 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->input_handler.set_shortcut_manager(&ui->shortcut_mgr);
     ui->input_handler.set_undo_manager(&ui->undo_mgr);
     ui->input_handler.set_axis_link_manager(&ui->axis_link_mgr);
+    ui->input_handler.set_toast_queue(&ui->toasts);
 
     auto* imgui_raw = ui->imgui_ui.get();
     ui->data_interaction->set_on_series_selected(
@@ -555,6 +678,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_new_figure_callback(
             [fig_mgr_ptr](std::function<void(FigureId)> on_created)
             { fig_mgr_ptr->queue_create(std::move(on_created)); });
+        ui->imgui_ui->set_close_figure_callback([fig_mgr_ptr](FigureId id)
+                                                { fig_mgr_ptr->queue_close_keep_window(id); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId
@@ -599,6 +724,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
     ui->shortcut_mgr.set_command_registry(&ui->cmd_registry);
     ui->cmd_palette.set_command_registry(&ui->cmd_registry);
     ui->cmd_palette.set_shortcut_manager(&ui->shortcut_mgr);
+    // The start page suggests ways to get data in; recent files are palette
+    // items (QA S1-32, S1-33).
+    ui->cmd_palette.set_has_figure_fn([fm = ui->fig_mgr]()
+                                      { return fm && !fm->figure_ids().empty(); });
+    ui->cmd_palette.set_before_open(
+        [ui_raw]()
+        {
+            ui::shell::SpectraAppShell::sync_recent_file_commands(ui_raw->cmd_registry,
+                                                                  ui_raw->imgui_ui.get());
+        });
 
     Figure* initial_figure          = options.registry->get(options.initial_figure_id);
     ui->per_window_active_figure    = initial_figure;

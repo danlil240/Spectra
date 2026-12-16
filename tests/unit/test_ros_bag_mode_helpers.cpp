@@ -227,3 +227,11 @@ TEST(PlayheadGrab, PressNearTheLineGrabsItAndFarDoesNot)
     EXPECT_FALSE(playhead_hit(axis, 30.0, x + 20.0));
     EXPECT_FALSE(playhead_hit(axis, 90.0, x));   // off the visible range
 }
+
+// QA S7-35: the status bar said "1 plots" and counted only live messages.
+TEST(BagStatusText, PlotAndMessageCountsUseTheRightPlural)
+{
+    EXPECT_EQ(plot_message_count_text(1, 1), "1 plot \xC2\xB7 1 msg");
+    EXPECT_EQ(plot_message_count_text(2, 126), "2 plots \xC2\xB7 126 msgs");
+    EXPECT_EQ(plot_message_count_text(0, 0), "0 plots \xC2\xB7 0 msgs");
+}

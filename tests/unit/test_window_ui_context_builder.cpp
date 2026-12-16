@@ -18,6 +18,7 @@
 #include "ui/overlay/overlay_registry.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "shortcut_consistency.hpp"
 
 using namespace spectra;
 
@@ -287,6 +288,59 @@ TEST_F(WindowUIContextBuilderTest, CaptureHomeLimitsStoresAxesExtents)
     EXPECT_DOUBLE_EQ(it->second.x.max, 5.0);
     EXPECT_DOUBLE_EQ(it->second.y.min, -2.0);
     EXPECT_DOUBLE_EQ(it->second.y.max, 3.0);
+}
+
+// S5-27: the Statistics table is a command the palette finds for "stats"
+// and "statistics".
+TEST_F(WindowUIContextBuilderTest, PaletteFindsTheStatisticsTable)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+    auto ui_ctx                    = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+
+    const Command* cmd = ui_ctx->cmd_registry.find("data.statistics");
+    ASSERT_NE(cmd, nullptr);
+    EXPECT_EQ(cmd->label, "Statistics...");
+    for (const char* query : {"stats", "statistics"})
+    {
+        const auto results = ui_ctx->cmd_registry.search(query, 5);
+        ASSERT_FALSE(results.empty()) << query;
+        EXPECT_EQ(results.front().command->id, "data.statistics") << query;
+    }
+}
+
+// S7-39: every key runs the command that shows it in menus and the palette.
+// Close Pane declared Ctrl+Shift+W, which runs Close Window.
+TEST(AppShortcutTable, MainAppKeysRunTheCommandsThatShowThem)
+{
+    spectra::test::MainAppWindow app;
+    EXPECT_EQ(spectra::test::shortcut_table_problems(app.commands(), app.shortcuts()),
+              std::vector<std::string>{});
+
+    // The keys the adapter apps share with this table.
+    auto runs = [&](const char* key)
+    { return app.shortcuts().command_for_shortcut(Shortcut::from_string(key)); };
+    EXPECT_EQ(runs("Ctrl+O"), "file.open");
+    EXPECT_EQ(runs("Ctrl+S"), "file.save");
+    EXPECT_EQ(runs("Ctrl+Shift+S"), "file.save_as");
+    // Close Window exists only where the app has several windows (GLFW); in
+    // an SDL3 build Ctrl+Shift+W is free rather than taken by Close Pane.
+    if (app.commands().find("app.close_window"))
+        EXPECT_EQ(runs("Ctrl+Shift+W"), "app.close_window");
+    else
+        EXPECT_EQ(runs("Ctrl+Shift+W"), "");
+    EXPECT_EQ(runs("F12"), "tools.screenshot_window");
+    EXPECT_EQ(runs("F1"), "help.shortcuts");
+    EXPECT_NE(app.commands().find("help.about"), nullptr);
 }
 
 #endif

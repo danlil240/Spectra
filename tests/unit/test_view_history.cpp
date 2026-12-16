@@ -5,14 +5,17 @@
 #include <cmath>
 
 #include <chrono>
+#include <limits>
 #include <gtest/gtest.h>
 #include <memory>
+#include <vector>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
 
 #include "ui/animation/animation_controller.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/data/axis_link.hpp"
+#include "ui/input/gesture_recognizer.hpp"
 #include "ui/input/input.hpp"
 #include "ui/input/view_history.hpp"
 #include "ui/input/view_nav.hpp"
@@ -29,6 +32,7 @@
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/imgui/imgui_integration.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
 #endif
 
@@ -320,6 +324,40 @@ class ViewInputFixture : public ::testing::Test
 };
 }   // namespace
 
+// QA S3-09: the wheel stops zooming while the view still spans thousands of
+// ulps, so the ticks stay evenly spaced, and says so with a toast.
+TEST_F(ViewInputFixture, WheelZoomStopsBeforeTicksBreakUp)
+{
+    const double c = 249.580224302;
+    axes().xlim(c - 125.0, c + 125.0);
+#ifdef SPECTRA_USE_IMGUI
+    ui::ToastQueue toasts;
+    handler_.set_toast_queue(&toasts);
+#endif
+    for (int i = 0; i < 180; ++i)
+        handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);
+    const auto   x    = axes().x_limits();
+    const double span = x.max - x.min;
+    EXPECT_GE(span, c * std::numeric_limits<double>::epsilon() * 2000.0);
+    EXPECT_LT(span, 1e-6);
+
+    const auto t = axes().compute_x_ticks();
+    ASSERT_GE(t.positions.size(), 3u);
+    const double step = t.positions[1] - t.positions[0];
+    for (size_t i = 1; i < t.positions.size(); ++i)
+    {
+        EXPECT_NEAR(t.positions[i] - t.positions[i - 1], step, 0.02 * step) << i;
+    }
+    for (size_t i = 1; i < t.labels.size(); ++i)
+    {
+        EXPECT_NE(t.labels[i], t.labels[i - 1]);
+    }
+#ifdef SPECTRA_USE_IMGUI
+    ASSERT_EQ(toasts.size(), 1u);
+    EXPECT_EQ(toasts.toasts().front().title, "Maximum zoom");
+#endif
+}
+
 TEST_F(ViewInputFixture, ShiftWheelZoomsXOnly)
 {
     handler_.on_scroll(0.0, 1.0, px(0.5), py(0.5), kShift);
@@ -412,6 +450,53 @@ TEST_F(ViewInputFixture, DragInGutterPansThatAxisOnly)
     EXPECT_NEAR(axes().y_limits().min, -1.0, 1e-6);
     EXPECT_NEAR(axes().x_limits().min, -1.0, 1e-6);
     EXPECT_EQ(history()->back_label(), "Pan Y");
+}
+
+// QA S3-36: double-click on the tick labels fits that axis only: Y to the data
+// visible in the current X range, X to all the data.
+TEST_F(ViewInputFixture, DoubleClickOnAGutterFitsThatAxis)
+{
+    GestureRecognizer gesture;
+    handler_.set_gesture_recognizer(&gesture);
+    std::vector<float> x, y;
+    for (int i = 0; i <= 100; ++i)
+    {
+        x.push_back(static_cast<float>(i));
+        y.push_back(static_cast<float>(i));   // y = x
+    }
+    axes().line(x, y);
+    axes().xlim(20.0, 40.0);
+    axes().ylim(-500.0, 500.0);
+
+    auto click = [&](double cx, double cy)
+    {
+        handler_.on_mouse_button(kLeft, kPress, 0, cx, cy);
+        handler_.on_mouse_button(kLeft, kRelease, 0, cx, cy);
+    };
+    const double gx = vp().x - 20.0;
+    click(gx, py(0.5));
+    click(gx, py(0.5));
+    // Y fits 20..40 (the visible samples) with 5% padding; X is unchanged.
+    EXPECT_NEAR(axes().y_limits().min, 19.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().max, 41.0, 1e-6);
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
+    EXPECT_DOUBLE_EQ(axes().x_limits().max, 40.0);
+    ASSERT_NE(history(), nullptr);
+    EXPECT_EQ(history()->back_label(), "Fit Y");
+
+    // X gutter: X fits all the data, Y stays.
+    gesture.cancel_click();
+    const double gy = vp().y + vp().h + 15.0;
+    click(px(0.5), gy);
+    click(px(0.5), gy);
+    EXPECT_NEAR(axes().x_limits().min, -5.0, 1e-6);
+    EXPECT_NEAR(axes().x_limits().max, 105.0, 1e-6);
+    EXPECT_NEAR(axes().y_limits().min, 19.0, 1e-6);
+    EXPECT_EQ(history()->back_label(), "Fit X");
+
+    // Undo / Back returns the previous view.
+    handler_.view_back();
+    EXPECT_DOUBLE_EQ(axes().x_limits().min, 20.0);
 }
 
 TEST_F(ViewInputFixture, EscCancelsAGutterDrag)
@@ -980,6 +1065,24 @@ TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
     InputHandler fresh;
     fresh.set_figure(figure_);
     EXPECT_EQ(fresh.keyboard_axes(), ax());
+}
+
+// QA S3-14: = then - returns to the same view (the factors are inverses), on
+// the data centre as well as with no data.
+TEST_F(ViewUiFixture, ZoomInThenZoomOutRestoresTheView)
+{
+    ax()->line(std::vector<float>{0.0f, 500.0f}, std::vector<float>{0.0f, 20.0f});
+    ax()->xlim(-25.0, 525.0);
+    ax()->ylim(-1.0, 21.0);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_NEAR(ax()->x_limits().max - ax()->x_limits().min, 440.0, 1e-9);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    EXPECT_NEAR(ax()->x_limits().min, -25.0, 1e-9);
+    EXPECT_NEAR(ax()->x_limits().max, 525.0, 1e-9);
+    EXPECT_NEAR(ax()->y_limits().min, -1.0, 1e-9);
+    EXPECT_NEAR(ax()->y_limits().max, 21.0, 1e-9);
 }
 
 // QA S3-32: D pins a data tip at the view centre from the keyboard; it is

@@ -108,6 +108,16 @@ TEST_F(ExamplePluginTest, TransformSmoothRegistersMovingAverage)
     ASSERT_EQ(y_out.size(), y_in.size());
     for (float v : y_out)
         EXPECT_FLOAT_EQ(v, 2.5f);
+
+    // S5-29: the window is centred, so a ramp comes out unshifted (a trailing
+    // 5-sample average lags it by 2 samples); the ends average what is there.
+    std::vector<float> ramp = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    t.apply_y(x_in, ramp, x_out, y_out);
+    ASSERT_EQ(y_out.size(), ramp.size());
+    for (size_t i = 2; i + 2 < ramp.size(); ++i)
+        EXPECT_FLOAT_EQ(y_out[i], ramp[i]) << "sample " << i;
+    EXPECT_FLOAT_EQ(y_out.front(), 1.0f);   // mean of 0, 1, 2
+    EXPECT_FLOAT_EQ(y_out.back(), 5.0f);    // mean of 4, 5, 6
 }
 
 TEST_F(ExamplePluginTest, OverlayCrosshairRegistersOverlay)

@@ -797,9 +797,12 @@ inline bool fits(const Rect& vp, float w, float h, LegendPosition pos = LegendPo
 // into the "+N more" cell.  Labels keep their font size.  The cap never cuts
 // a legend below INSIDE_MIN_ROWS rows (or the rows it had), so short legends
 // in small subplots stay complete.  Explicit positions are kept: only the box
-// shrinks.
+// shrinks.  A summarised legend is also kept within INSIDE_MAX_WIDTH of the
+// plot width (but always gets one full column), so in a narrow pane it sits
+// in one corner quadrant instead of a band across the whole plot.
 inline constexpr float INSIDE_MAX_COVERAGE = 0.35f;
 inline constexpr float INSIDE_MAX_HEIGHT   = 0.5f;
+inline constexpr float INSIDE_MAX_WIDTH    = 0.5f;
 inline constexpr int   INSIDE_MIN_ROWS     = 4;
 
 // The static legend grid every legend drawer (window, GPU/PNG, SVG) uses:
@@ -842,11 +845,15 @@ inline GridLayout compute_legend_grid(int            n,
     // The small slack keeps float error from dropping a row that exactly fits.
     constexpr float SLACK = 0.01f;
 
-    // 1. A summarised (or oversized) legend stays within INSIDE_MAX_HEIGHT;
-    //    spare width may take extra columns.
-    const float max_h = std::max(min_h(g), INSIDE_MAX_HEIGHT * area.h);
-    if ((g.overflow > 0 || g.width * g.height > limit) && g.height > max_h)
-        g = grid(full_w, max_h + SLACK);
+    // 1. A summarised (or oversized) legend stays within INSIDE_MAX_HEIGHT
+    //    and INSIDE_MAX_WIDTH (one column always fits); spare width within
+    //    that may take extra columns.
+    const float max_h     = std::max(min_h(g), INSIDE_MAX_HEIGHT * area.h);
+    const float one_col_w = 2.0f * pad_x + std::max(col_w, overflow_w);
+    const float max_w     = std::min(full_w, std::max(one_col_w, INSIDE_MAX_WIDTH * area.w));
+    if ((g.overflow > 0 || g.width * g.height > limit)
+        && (g.height > max_h || g.width > max_w + SLACK))
+        g = grid(max_w + SLACK, max_h + SLACK);
 
     // 2. Coverage cap: same width (no extra columns), fewer rows.
     if (g.width * g.height > limit)
@@ -950,6 +957,29 @@ inline std::vector<Series*> legend_entries(const AxesBase& axes)
     return out;
 }
 
+// Marks a legend entry plotted on the right Y axis (twinx() twin), as
+// "temp_c (R)".
+inline constexpr const char* RIGHT_AXIS_SUFFIX = " (R)";
+
+// True when @p s is plotted on @p axes' twinx() twin (the right Y axis).
+inline bool on_right_axis(const AxesBase& axes, const Series* s)
+{
+    const auto* a2 = dynamic_cast<const Axes*>(&axes);
+    if (!a2 || !a2->twin() || !s)
+        return false;
+    for (const auto& sp : a2->twin()->series())
+        if (sp.get() == s)
+            return true;
+    return false;
+}
+
+// Text of @p s's entry in @p axes' legend: its label, marked when it is on
+// the right Y axis.  The window, PNG and SVG / PDF legends all use it.
+inline std::string entry_label(const AxesBase& axes, const Series& s)
+{
+    return on_right_axis(axes, &s) ? s.label() + RIGHT_AXIS_SUFFIX : s.label();
+}
+
 // Base (un-themed) swatch colour of a series.  Colormapped surfaces are drawn
 // from their colormap, not series.color(), so their swatch shows the middle
 // of the map (as in the SVG exporter).
@@ -976,12 +1006,16 @@ inline float column_width(const GridLayout& g, float pad_x, float col_gap)
 
 // Widest legend label of @p entries at @p font_px (Inter metrics, so window,
 // PNG and SVG share one layout decision).
-inline float max_label_width(std::span<Series* const> entries, float font_px)
+inline float max_label_width(std::span<Series* const> entries,
+                             float                    font_px,
+                             const AxesBase*          axes = nullptr)
 {
     float label_w = 0.0f;
     for (const Series* s : entries)
         if (s)
-            label_w = std::max(label_w, inter_text_width(s->label(), font_px));
+            label_w =
+                std::max(label_w,
+                         inter_text_width(axes ? entry_label(*axes, *s) : s->label(), font_px));
     return label_w;
 }
 
@@ -1028,7 +1062,7 @@ inline float outside_reserved_width(const AxesBase& axes, const LegendConfig& cf
     const auto entries = legend_entries(axes);
     if (entries.empty())
         return 0.0f;
-    const float label_w = max_label_width(entries, layout_font_px(cfg));
+    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
     return detail::capped_strip_width(detail::outside_strip_width(cfg, label_w), cell_w);
 }
 
@@ -1048,6 +1082,25 @@ inline constexpr float AUTO_OUTSIDE_MIN_LABEL_W = 48.0f;
 // a hidden marker each).
 inline constexpr size_t AUTO_OUTSIDE_CROWDED  = 20;
 inline constexpr size_t CROWDED_MARKER_WEIGHT = 10;
+// The strip of a legend Best moved outside takes at most this share of the
+// cell, but always room for AUTO_OUTSIDE_KEEP_LABEL_W of label, so short
+// names ("Dash-Dot-Dot") are never cut in small figures.  Longer labels are
+// cut, the full name is the row's tooltip.  An explicit OutsideRight legend
+// keeps the wider caps (OUTSIDE_MAX_FRACTION / OUTSIDE_LONG_MAX_FRACTION).
+inline constexpr float AUTO_OUTSIDE_MAX_FRACTION = 0.25f;
+inline constexpr float AUTO_OUTSIDE_KEEP_LABEL_W = 96.0f;
+
+namespace detail
+{
+// Widest strip Best may reserve for labels up to @p label_w wide in a cell
+// @p cell_w wide: AUTO_OUTSIDE_MAX_FRACTION of it, but never less than a
+// swatch plus AUTO_OUTSIDE_KEEP_LABEL_W of label.
+inline float auto_strip_cap(const LegendConfig& cfg, float label_w, float cell_w)
+{
+    const float min_strip = outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W));
+    return std::max(cell_w * AUTO_OUTSIDE_MAX_FRACTION, min_strip);
+}
+}   // namespace detail
 
 // Fraction of @p plot an inside legend of @p entries would cover, using the
 // static (non-scrolling) grid every legend path sizes itself with and the
@@ -1061,7 +1114,8 @@ inline bool inside_box_size(std::span<Series* const> entries,
                             const LegendConfig&      cfg,
                             const Rect&              plot,
                             float&                   w,
-                            float&                   h)
+                            float&                   h,
+                            const AxesBase*          axes = nullptr)
 {
     const int n = static_cast<int>(entries.size());
     if (n <= 0 || !(plot.w > 0.0f) || !(plot.h > 0.0f))
@@ -1070,7 +1124,7 @@ inline bool inside_box_size(std::span<Series* const> entries,
     const float pad_x   = cfg.padding + 2.0f;
     const float pad_y   = cfg.padding;
     const auto  g       = compute_static_grid(n,
-                                       OUTSIDE_SWATCH_W + max_label_width(entries, font_px),
+                                       OUTSIDE_SWATCH_W + max_label_width(entries, font_px, axes),
                                        font_px + 6.0f,
                                        font_px + 2.0f,
                                        inter_text_width(overflow_text(n), font_px),
@@ -1088,13 +1142,14 @@ inline bool inside_box_size(std::span<Series* const> entries,
 
 inline float inside_coverage(std::span<Series* const> entries,
                              const LegendConfig&      cfg,
-                             const Rect&              plot)
+                             const Rect&              plot,
+                             const AxesBase*          axes = nullptr)
 {
     if (entries.empty() || !(plot.w > 0.0f) || !(plot.h > 0.0f))
         return 0.0f;
     float w = 0.0f;
     float h = 0.0f;
-    if (!inside_box_size(entries, cfg, plot, w, h))
+    if (!inside_box_size(entries, cfg, plot, w, h, axes))
         return 1.0f;
     return std::min(1.0f, (w * h) / (plot.w * plot.h));
 }
@@ -1112,7 +1167,7 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
     const auto entries = legend_entries(axes);
     float      w       = 0.0f;
     float      h       = 0.0f;
-    if (!inside_box_size(entries, cfg, plot, w, h))
+    if (!inside_box_size(entries, cfg, plot, w, h, &axes))
         return 0;
     size_t best = static_cast<size_t>(-1);
     for (LegendPosition pos : BEST_CANDIDATES)
@@ -1125,8 +1180,13 @@ inline size_t best_inside_overlap(const AxesBase& axes, const LegendConfig& cfg,
 // True when a Best legend of @p axes in layout cell @p cell should be placed
 // outside (see AUTO_OUTSIDE_COVERAGE).  Pure function of the cell, the
 // entries and the config (plus, for the data test, the previous layout), so
-// it does not oscillate between frames.
-inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Rect& cell)
+// it does not oscillate between frames.  @p column_strip: width another
+// subplot's strip already takes from this cell (stacked plots line up), so
+// the data test scores the plot as it will be drawn.
+inline bool auto_outside(const AxesBase&     axes,
+                         const LegendConfig& cfg,
+                         const Rect&         cell,
+                         float               column_strip = 0.0f)
 {
     if (!cfg.visible || cfg.position != LegendPosition::Best || !(cell.w > 0.0f)
         || !(cell.h > 0.0f))
@@ -1137,35 +1197,39 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
     // Outside when the legend is large, or when every inside corner would
     // cover data.  The data test is sticky (an axes already given an outside
     // strip keeps it) so panning and zooming do not make the plot jump.
-    const bool large   = inside_coverage(entries, cfg, cell) > AUTO_OUTSIDE_COVERAGE;
+    Rect plot = cell;
+    plot.w -= std::min(std::max(0.0f, column_strip), 0.5f * cell.w);
+    const bool large   = inside_coverage(entries, cfg, cell, &axes) > AUTO_OUTSIDE_COVERAGE;
     const bool crowded = !large
                          && (axes.outside_legend_area().w > 0.0f
-                             || best_inside_overlap(axes, cfg, cell) >= AUTO_OUTSIDE_CROWDED);
+                             || best_inside_overlap(axes, cfg, plot) >= AUTO_OUTSIDE_CROWDED);
     if (!large && !crowded)
         return false;
-    const float label_w = max_label_width(entries, layout_font_px(cfg));
-    // Decided at the plain cap, so long labels (which may widen the strip
-    // afterwards, see capped_strip_width) do not send the legend inside.
-    const float strip =
-        std::min(detail::outside_strip_width(cfg, label_w), cell.w * OUTSIDE_MAX_FRACTION);
-    const float min_strip =
-        detail::outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_MIN_LABEL_W));
-    const float row_h = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
-    return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && strip >= min_strip && cell.h >= row_h;
+    const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
+    const float strip   = std::min(detail::outside_strip_width(cfg, label_w),
+                                 detail::auto_strip_cap(cfg, label_w, cell.w));
+    const float row_h   = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
+    return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && cell.h >= row_h;
 }
 
 // Width the figure layout reserves right of layout cell @p cell for the
 // legend of @p axes: outside_reserved_width() for OutsideRight, the same
 // strip for a Best legend that auto_outside() moves out, else 0.
-inline float reserved_width(const AxesBase& axes, const LegendConfig& cfg, const Rect& cell)
+// @p column_strip: see auto_outside().
+inline float reserved_width(const AxesBase&     axes,
+                            const LegendConfig& cfg,
+                            const Rect&         cell,
+                            float               column_strip = 0.0f)
 {
     if (cfg.position == LegendPosition::OutsideRight)
         return outside_reserved_width(axes, cfg, cell.w);
-    if (!auto_outside(axes, cfg, cell))
+    if (!auto_outside(axes, cfg, cell, column_strip))
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;
-    return outside_reserved_width(axes, outside, cell.w);
+    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg), &axes);
+    return std::min(outside_reserved_width(axes, outside, cell.w),
+                    detail::auto_strip_cap(cfg, label_w, cell.w));
 }
 
 // Position the legend drawers (window, GPU/PNG, SVG) use: OutsideRight for a

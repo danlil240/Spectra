@@ -128,6 +128,19 @@ double topic_rate_hz(size_t samples, uint64_t first_us, uint64_t last_us) noexce
 // when it is 0.
 std::string log_topic_label(std::string_view topic_key, size_t samples, double rate_hz);
 
+// ULog type of field `path` ("q[2]", "accel_vibration_metric") of message `topic` as its
+// FORMAT declares it, without the array size ("float" for "float[4]"); empty when the
+// field is not logged (a derived signal) or the message is unknown.
+std::string log_field_type(const ULogReader&  reader,
+                           const std::string& topic,
+                           std::string_view   path);
+
+// Hover text of a field row: "float, 33 samples, 1.0 Hz" and "min 0.012, max 0.456" (NaN
+// samples are skipped).  `type` empty is shown as "derived".
+std::string log_field_summary(std::string_view        type,
+                              std::span<const double> times,
+                              std::span<const float>  values);
+
 // What the filter text leaves of a topic.
 struct TopicMatch
 {
@@ -136,8 +149,9 @@ struct TopicMatch
     std::vector<size_t> fields;            // indices into the topic's fields
 };
 
-// Case-insensitive.  A topic whose name contains `filter` is shown with all its fields;
-// otherwise with the fields whose "topic.field" contains it.  An empty filter shows everything.
+// Case-insensitive; every whitespace-separated word of `filter` must occur.  A topic whose
+// name contains them is shown with all its fields; otherwise with the fields whose
+// "topic.field" contains them.  An empty filter shows everything.
 TopicMatch match_topic(std::string_view             topic_key,
                        std::span<const std::string> fields,
                        std::string_view             filter);

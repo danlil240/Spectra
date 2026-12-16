@@ -133,3 +133,21 @@ TEST(FpsBadgeState, SettleFrameAndGraceFramesDoNotReenterLive)
     EXPECT_FALSE(badge.is_live());
     EXPECT_FALSE(badge.needs_settle_frame(settle + 5s));
 }
+
+// QA S4-34: the badge changed width between "Idle" and "NN fps" on every
+// interaction.  The status bar sizes it for kWidestLabel: no label is longer.
+TEST(FpsBadgeState, LabelsFitTheWidestLabel)
+{
+    const size_t widest = std::string(FpsBadgeState::kWidestLabel).size();
+    EXPECT_LE(FpsBadgeState{}.label().size(), widest);
+    for (auto step : {std::chrono::microseconds(100000),
+                      std::chrono::microseconds(16667),
+                      std::chrono::microseconds(1000),
+                      std::chrono::microseconds(100)})
+    {
+        FpsBadgeState badge;
+        feed(badge, FpsBadgeState::TimePoint{}, step, 2s);
+        ASSERT_TRUE(badge.is_live());
+        EXPECT_LE(badge.label().size(), widest) << badge.label();
+    }
+}

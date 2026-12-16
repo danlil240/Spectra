@@ -611,11 +611,19 @@ TEST(LogViewerPanel, FormatRowContainsTime)
     EXPECT_NE(row.find("01:01:01"), std::string::npos);
 }
 
+// QA S7-37: the window was titled "ROS2 Log" while the menu said "Log Viewer", and an empty
+// table gave no reason.
+TEST(LogViewerPanel, EmptyTableSaysWhy)
+{
+    EXPECT_NE(LogViewerPanel::empty_state_text(0).find("/rosout"), std::string::npos);
+    EXPECT_NE(LogViewerPanel::empty_state_text(5).find("filters"), std::string::npos);
+}
+
 TEST(LogViewerPanel, TitleDefault)
 {
     auto           v = make_viewer();
     LogViewerPanel panel(*v);
-    EXPECT_EQ(panel.title(), "ROS2 Log");
+    EXPECT_EQ(panel.title(), "Log Viewer");
 }
 
 TEST(LogViewerPanel, SetTitle)

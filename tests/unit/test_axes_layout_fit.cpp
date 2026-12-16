@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <regex>
 #include <spectra/axes.hpp>
+#include <spectra/colormap.hpp>
 #include <spectra/export.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
@@ -402,6 +403,49 @@ TEST(LegendOutside, StackedSubplotsKeepAlignedPlotAreas)
         // Each strip still holds its own legend: it starts right of the plot.
         EXPECT_GE(middle.outside_legend_area().x, right(middle) - 0.5f);
         EXPECT_EQ(legend_layout::effective_position(top, fig.legend()), pos);
+    }
+}
+
+// QA S7-21: a right y axis (twinx) or a colorbar narrows only its own plot,
+// so in a stacked column the others give up the same room and one time still
+// sits at the same x in every subplot (spectra-px4 "GPS / EKF Health").
+TEST(LegendOutside, StackedSubplotsLineUpWithRightAxisOrColorbar)
+{
+    std::vector<float> x(200), y(200);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = static_cast<float>(i % 7);
+    }
+    auto right = [](const Axes& a) { return a.viewport().x + a.viewport().w; };
+
+    for (LegendPosition pos : {LegendPosition::Best, LegendPosition::OutsideRight})
+    {
+        Figure fig({.width = 1400, .height = 800});
+        auto&  top    = fig.subplot(3, 1, 1);
+        auto&  middle = fig.subplot(3, 1, 2);
+        auto&  bottom = fig.subplot(3, 1, 3);
+        top.line(x, y).label("fix type");
+        Axes& tw = top.twinx();
+        tw.line(x, x).label("satellites (R)");
+        tw.ylabel("satellites");
+        middle.scatter(x, y).color_values(x).colormap(ColormapType::Viridis);
+        middle.show_colorbar(true);
+        bottom.line(x, y).label("a much longer series name");
+        fig.share_x(ShareAxes::All);
+        fig.legend().position = pos;
+        fig.compute_layout();
+
+        EXPECT_FLOAT_EQ(right(middle), right(top)) << static_cast<int>(pos);
+        EXPECT_FLOAT_EQ(right(bottom), right(top)) << static_cast<int>(pos);
+        EXPECT_FLOAT_EQ(top.viewport().x, bottom.viewport().x);
+        EXPECT_FLOAT_EQ(right(tw), right(top));   // the twin keeps its host's plot area
+        EXPECT_FLOAT_EQ(tw.viewport().x, top.viewport().x);
+        // The right axis labels still fit between the plot and the legend.
+        if (top.outside_legend_area().w > 0.0f)
+        {
+            EXPECT_GE(top.outside_legend_area().x, right(top) + left_label_extent(tw) - 0.5f);
+        }
     }
 }
 

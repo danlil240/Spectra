@@ -13,6 +13,8 @@
     #ifdef SPECTRA_USE_GLFW
         #include <GLFW/glfw3.h>
         #include <cmath>
+
+        #include "platform/text_clipboard.hpp"
     #endif
     #ifdef SPECTRA_USE_SDL3
         #include <SDL3/SDL.h>
@@ -33,6 +35,7 @@
     #include "spectra_icon_embedded.hpp"
 
     #include "ui/overlay/measure_math.hpp"
+    #include "ui/overlay/submenu_placement.hpp"
     #include "ui/theme/glass_draw.hpp"
     #include "ui/theme/theme_imgui.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -200,6 +203,9 @@ bool ImGuiIntegration::init(VulkanBackend& backend, GLFWwindow* window, bool ins
     data_editor_.set_fonts(font_body_, font_heading_, font_title_);
 
     ImGui_ImplGlfw_InitForVulkan(window, install_callbacks);
+    // Large copies need INCR on X11 to paste into other apps (GLFW has none).
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+    { platform::set_clipboard_text(text); };
 
     // ImGui has no crosshair cursor; GLFW does.  Applied by hand over the plot
     // for the zoom / measure / ROI tools (see apply_os_cursor_after_backend).
@@ -504,6 +510,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
         return true;
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
+        return true;
+    // The hover tooltip fading out: an idle app would keep it half drawn.
+    if (data_interaction_ && data_interaction_->tooltip_animating())
         return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
@@ -923,6 +932,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
 
     current_figure_ = &figure;
+    // Another window may have changed the shared tool (S2-27).
+    if (shared_tool_mode_ && *shared_tool_mode_ != interaction_mode_)
+        set_interaction_mode(*shared_tool_mode_);
     // A series selection belongs to the figure it was made on.  Once another
     // figure is active it is dropped, so Show Spectrum, Delete Series and the
     // other selection actions never reach a series on a hidden tab or pane.
@@ -939,6 +951,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
     inspector_.set_input_handler(input_handler_);
+    if (!inspector_.has_plot_as_fn())
+        inspector_.set_plot_as_fn([this](Series& s, PlotKind kind)
+                                  { plot_inspected_series_as(s, kind); });
     if (input_handler_)
         input_handler_->set_ui_scale(theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
 
@@ -1294,8 +1309,27 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
 
+    // Statistics of the selection (when it is in this figure) or of every
+    // visible series (S5-27).
+    if (statistics_panel_.is_open())
+    {
+        std::vector<const Series*> selected;
+        if (selection_ctx_.figure == current_figure_)
+        {
+            for (const auto& e : selection_ctx_.selected_series)
+                if (e.series)
+                    selected.push_back(e.series);
+            if (selected.empty() && selection_ctx_.type == ui::SelectionType::Series
+                && selection_ctx_.series)
+                selected.push_back(selection_ctx_.series);
+        }
+        statistics_panel_.draw(current_figure_, selected);
+    }
+
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();
+    if (about_open_)
+        draw_about_window();
 
     // Draw plugin / topics panels (legacy path when shell registry is unavailable).
     if (!app_shell_)
@@ -1558,6 +1592,7 @@ void ImGuiIntegration::draw_measure_overlay()
     }
 
     measure::MeasureFormat fmt = measure::measure_format(*ax, ex, ey);
+    fmt.endpoints              = true;
     if (input_handler_->measure_start_snapped() && input_handler_->measure_end_snapped())
     {
         // Both ends are exact samples: full precision, not pixel precision.
@@ -1584,8 +1619,17 @@ void ImGuiIntegration::draw_measure_overlay()
 void ImGuiIntegration::set_interaction_mode(ToolMode mode)
 {
     interaction_mode_ = mode;
+    if (shared_tool_mode_)
+        *shared_tool_mode_ = mode;
     if (input_handler_)
         input_handler_->set_tool_mode(mode);
+}
+
+void ImGuiIntegration::set_shared_tool_mode(std::shared_ptr<ToolMode> cell)
+{
+    shared_tool_mode_ = std::move(cell);
+    if (shared_tool_mode_)
+        set_interaction_mode(*shared_tool_mode_);
 }
 
 void ImGuiIntegration::set_settings_panel(ui::settings::SettingsPanel* p)
@@ -1854,6 +1898,12 @@ void ImGuiIntegration::build_empty_ui()
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
         settings_panel_->draw();
+
+    // So can the Help menu's shortcut sheet and About window.
+    if (shortcut_sheet_open_)
+        draw_shortcut_sheet();
+    if (about_open_)
+        draw_about_window();
 
     // Plugin and adapter panels, too.
     if (app_shell_)
@@ -2610,6 +2660,7 @@ void ImGuiIntegration::render(VulkanBackend& backend) const
 {
     if (!initialized_)
         return;
+    ui::keep_submenus_above_parents();
     ImGui::Render();
     auto* dd = ImGui::GetDrawData();
     if (!dd)
@@ -2654,8 +2705,11 @@ bool ImGuiIntegration::wants_capture_mouse() const
     if (ImGui::GetTopMostPopupModal() != nullptr)
         return true;
 
-    bool wants_capture      = ImGui::GetIO().WantCaptureMouse;
-    bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+    bool wants_capture = ImGui::GetIO().WantCaptureMouse;
+    // Also a menu whose submenu has the focus: ImGui reports it as not hovered
+    // then, and the wheel scrolled the menu and zoomed the plot under it.
+    bool any_window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow
+                                                     | ImGuiHoveredFlags_AllowWhenBlockedByPopup);
     bool any_item_hovered   = ImGui::IsAnyItemHovered();
     bool any_item_active    = ImGui::IsAnyItemActive();
 
@@ -2684,6 +2738,28 @@ bool ImGuiIntegration::wants_capture_mouse() const
 
     return wants_capture && (any_window_hovered || any_item_hovered);
 }
+bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
+{
+    if (!initialized_)
+        return false;
+    if (ImGui::GetTopMostPopupModal() != nullptr || ImGui::IsAnyItemActive())
+        return true;
+    if (layout_manager_)
+    {
+        const Rect canvas = layout_manager_->canvas_rect();
+        const bool in_canvas =
+            x >= canvas.x && x < canvas.x + canvas.w && y >= canvas.y && y < canvas.y + canvas.h;
+        if (!in_canvas)
+            return true;
+    }
+    // The windows of the last frame (an open menu, popup or floating panel),
+    // hit-tested at the new point as ImGui will on the next frame.
+    ImGuiWindow* hovered              = nullptr;
+    ImGuiWindow* hovered_under_moving = nullptr;
+    ImGui::FindHoveredWindowEx(ImVec2(x, y), true, &hovered, &hovered_under_moving);
+    return hovered != nullptr;
+}
+
 bool ImGuiIntegration::modal_open() const
 {
     return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;

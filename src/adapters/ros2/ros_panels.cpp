@@ -38,7 +38,7 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     bag_playback_->set_title("Bag Playback");
 
     log_viewer_ = std::make_unique<LogViewerPanel>(*core_.log_viewer());
-    log_viewer_->set_title("ROS2 Log");
+    log_viewer_->set_title("Log Viewer");
 
     diagnostics_ = std::make_unique<DiagnosticsPanel>();
     diagnostics_->set_title("Diagnostics");
@@ -66,6 +66,11 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
 
     service_caller_ = std::make_unique<ServiceCallerPanel>(core_.service_caller());
     service_caller_->set_title("Service Caller");
+    {
+        const std::string& ns = bridge->node_namespace();
+        service_caller_->set_own_node((ns.empty() || ns == "/" ? std::string("/") : ns + "/")
+                                      + bridge->node_name());
+    }
 
     topic_list_->set_topic_discovery(core_.discovery());
 

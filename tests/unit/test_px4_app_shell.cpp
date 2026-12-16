@@ -18,6 +18,9 @@
 #include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "shortcut_consistency.hpp"
+#endif
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/command_registry.hpp"
@@ -606,6 +609,16 @@ TEST(Px4AppShellTest, NavRailListsEachPanelOnce)
     }
     EXPECT_EQ(ulog_items, 1);
     EXPECT_EQ(live_items, 1);
+
+    // S7-39: the domain panels, then the items every app's rail ends with, named
+    // as in Spectra and spectra-ros.
+    std::vector<std::string> labels;
+    for (const auto& item : items)
+        if (!item.is_section_header)
+            labels.push_back(item.label);
+    EXPECT_EQ(
+        labels,
+        (std::vector<std::string>{"ULog File", "PX4 Live", "Reset Layout", "Settings", "Help"}));
 }
 #endif
 
@@ -728,6 +741,11 @@ TEST(Px4AppShellTest, CloseAllPlotsRevertsToSingleEmptySubplot)
     // Figure should be back to a single empty axes.
     ASSERT_EQ(fig.axes().size(), 1u);
     EXPECT_TRUE(fig.axes()[0]->series().empty());
+    // It says how to plot the log that is still open, not "no data" (QA S7-19).
+    EXPECT_NE(fig.axes()[0]->title().find("Auto Plot"), std::string::npos)
+        << fig.axes()[0]->title();
+    EXPECT_EQ(fig.axes()[0]->title().find("no data"), std::string::npos);
+    EXPECT_EQ(fig.axes()[0]->get_xlabel(), "");
     // Manual fields should also be gone.
     EXPECT_EQ(shell.plot_manager().field_count(), 0u);
 
@@ -828,12 +846,13 @@ TEST(Px4AppShellTest, AutoPlotGridTilesFourOrMoreGroups)
     EXPECT_EQ(Px4AppShell::auto_plot_grid(3), std::make_pair(3, 1));
     EXPECT_EQ(Px4AppShell::auto_plot_grid(4), std::make_pair(2, 2));
     EXPECT_EQ(Px4AppShell::auto_plot_grid(6), std::make_pair(3, 2));
-    EXPECT_EQ(Px4AppShell::auto_plot_grid(8), std::make_pair(3, 3));
-    for (int n = 1; n <= 9; ++n)
+    EXPECT_EQ(Px4AppShell::auto_plot_grid(8), std::make_pair(4, 2));
+    EXPECT_EQ(Px4AppShell::auto_plot_grid(9), std::make_pair(3, 3));
+    for (int n = 1; n <= 12; ++n)
     {
         const auto [rows, cols] = Px4AppShell::auto_plot_grid(n);
         EXPECT_GE(rows * cols, n) << n;
-        EXPECT_LE(rows, 3) << n;
+        EXPECT_LE(rows, 4) << n;
     }
 }
 
@@ -1049,16 +1068,37 @@ struct SharedCommand
     const char* shortcut;
 };
 
+// Same menu and label as in Spectra (S7-39).  Items of a cascade (File >
+// Export) are found inside it.
 constexpr SharedCommand kSharedCommands[] = {
-    {"File", "Export PNG", "file.export_png", ""},
-    {"File", "Export SVG", "file.export_svg", ""},
+    {"File", "New Figure", "figure.new", "Ctrl+T"},
+    {"File", "Open...", "file.open", "Ctrl+O"},
+    {"File", "PNG Image...", "file.export_png", ""},
+    {"File", "SVG Image...", "file.export_svg", ""},
     {"File", "Exit", "app.quit", "Ctrl+Q"},
     {"Edit", "Undo", "edit.undo", ""},
     {"Edit", "Redo", "edit.redo", ""},
-    {"Tools", "Crosshair", "view.toggle_crosshair", ""},
+    {"View", "Crosshair", "view.toggle_crosshair", ""},
     {"Tools", "Measure", "tool.measure", ""},
+    {"Tools", "Appearance...", "panel.open_appearance", ""},
     {"Tools", "Command Palette", "app.command_palette", ""},
+    {"Help", "Keyboard Shortcuts and Mouse Gestures", "help.shortcuts", "F1"},
+    {"Help", "Online Documentation", "help.show", ""},
 };
+
+const spectra::ui::shell::MenuAction* find_action_deep(
+    const std::vector<spectra::ui::shell::MenuAction>& items,
+    const std::string&                                 label)
+{
+    for (const auto& a : items)
+    {
+        if (a.label == label)
+            return &a;
+        if (const auto* inner = find_action_deep(a.submenu, label))
+            return inner;
+    }
+    return nullptr;
+}
 
 void register_shared_commands(spectra::CommandRegistry&    registry,
                               spectra::ShortcutManager&    shortcuts,
@@ -1098,7 +1138,7 @@ TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
 
     for (const SharedCommand& cmd : kSharedCommands)
     {
-        const auto* action = find_action(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
+        const auto* action = find_action_deep(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
         ASSERT_NE(action, nullptr) << cmd.item;
         EXPECT_EQ(action->command_id, cmd.id);
         EXPECT_NE(registry.find(action->command_id), nullptr) << cmd.id;
@@ -1121,6 +1161,21 @@ TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
 
     shell.unregister_commands();
     EXPECT_NE(registry.find("app.quit"), nullptr);   // not the px4 shell's to remove
+}
+
+// QA S7-27: the docs said the --window-s default was 30 while --help and the code use 60.
+TEST(Px4AppShellTest, DocsGiveTheWindowDefaultTheCodeUses)
+{
+    std::ifstream in(std::filesystem::path(SPECTRA_SOURCE_DIR) / "docs/px4-adapter.html");
+    ASSERT_TRUE(in.good());
+    const std::string html{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const size_t      row = html.find("<code>--window-s SEC</code>");
+    ASSERT_NE(row, std::string::npos);
+    const size_t row_end = html.find("</tr>", row);
+    const size_t cell    = html.rfind("<code>", row_end);
+    ASSERT_GT(cell, row);
+    const double documented = std::stod(html.substr(cell + 6));
+    EXPECT_DOUBLE_EQ(documented, spectra::adapters::px4::Px4AppConfig{}.time_window_s);
 }
 
 // The stand-ins above are only meaningful if the main app registers these ids.
@@ -1175,21 +1230,15 @@ TEST(Px4AppShellTest, FileMenuListsRecentFiles)
     std::filesystem::remove_all(dir);
 }
 
-TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
+// S7-39: Ctrl+O ran px4's Open ULog... although Spectra's Open... (shown on
+// the same key in File) declares it.  Ctrl+O is now Open... in every app; a
+// ULog opened that way (or from the start page) loads in the px4 shell.
+TEST(Px4AppShellTest, CtrlOIsOpenAndCtrlQQuits)
 {
     constexpr int kKeyO = 79, kKeyQ = 81, kPress = 1, kModCtrl = 0x2;
 
-    const std::string ulog = write_four_group_ulog("shortcut_open");
-
     Px4AppShell shell(Px4AppConfig{});
     ASSERT_TRUE(shell.init());
-    int chooser_calls = 0;
-    shell.set_file_chooser(
-        [&]()
-        {
-            ++chooser_calls;
-            return ulog;
-        });
 
     spectra::CommandRegistry registry;
     spectra::ShortcutManager shortcuts;
@@ -1198,35 +1247,134 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
 
     // Before registration the menu must not advertise unbound shortcuts.
     const auto& resolve = shell.menu_bar().shortcut_resolver();
-    const auto* open    = find_action(shell.menu_bar().menu("File").items(), "Open ULog...");
+    const auto* open    = find_action(shell.menu_bar().menu("File").items(), "Open...");
+    const auto* ulog    = find_action(shell.menu_bar().menu("File").items(), "Open ULog...");
     const auto* quit    = find_action(shell.menu_bar().menu("File").items(), "Exit");
     ASSERT_NE(open, nullptr);
+    ASSERT_NE(ulog, nullptr);
     ASSERT_NE(quit, nullptr);
-    EXPECT_TRUE(open->shortcut.empty());
     EXPECT_EQ(resolve(open->command_id), "");
     EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
 
     register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
     shell.register_commands(registry, shortcuts);
+    EXPECT_EQ(open->command_id, "file.open");
     EXPECT_EQ(resolve(open->command_id), shown("Ctrl+O"));
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+O")),
+              "file.open");
+    EXPECT_NE(registry.find(ulog->command_id), nullptr);   // still in the palette
+    EXPECT_EQ(resolve(ulog->command_id), "");
     EXPECT_EQ(quit->command_id, "app.quit");
     EXPECT_EQ(resolve(quit->command_id), shown("Ctrl+Q"));
     EXPECT_EQ(registry.find("px4.app.quit"), nullptr);
-
-    EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
-    EXPECT_EQ(chooser_calls, 1);
-    ASSERT_TRUE(pump_until_loaded(shell));
-    EXPECT_TRUE(shell.reader().is_open());
 
     EXPECT_FALSE(shell.shutdown_requested());
     EXPECT_TRUE(shortcuts.on_key(kKeyQ, kPress, kModCtrl));
     EXPECT_TRUE(shell.shutdown_requested());
 
     shell.unregister_commands();
-    EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+O")),
+              "file.open");   // the main app's, not px4's to remove
     EXPECT_EQ(registry.find("px4.file.open_ulog"), nullptr);
+}
 
-    std::remove(ulog.c_str());
+// The window title names the open log ("flight.ulg — Spectra PX4"); it was
+// the core's "Figure 1 — Spectra".
+TEST(Px4AppShellTest, WindowTitleNamesTheOpenLog)
+{
+    const std::string log = write_four_group_ulog("window_title");
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(shell.window_document_name(), "");
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    EXPECT_EQ(shell.window_document_name(), std::filesystem::path(log).filename().string());
+    std::remove(log.c_str());
+}
+
+// The window's open path (Open... on Ctrl+O, the start page) opens a ULog in
+// the px4 shell and passes any other file on.
+TEST(Px4AppShellTest, AppFileOpenLoadsUlogsInTheShell)
+{
+    const std::string log = write_four_group_ulog("app_file_open");
+
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    std::vector<std::string> passed_on;
+    auto                     open = shell.app_file_open(
+        [&passed_on](const std::string& path)
+        {
+            passed_on.push_back(path);
+            return true;
+        });
+
+    EXPECT_TRUE(open("/data/run.csv"));
+    EXPECT_EQ(passed_on, std::vector<std::string>{"/data/run.csv"});
+
+    EXPECT_TRUE(open(log));
+    EXPECT_EQ(passed_on.size(), 1u);
+    ASSERT_TRUE(pump_until_loaded(shell));
+    EXPECT_TRUE(shell.reader().is_open());
+
+    // Without a main-app path other files are not handled.
+    EXPECT_FALSE(shell.app_file_open(nullptr)("/data/run.csv"));
+    std::remove(log.c_str());
+}
+
+// S7-39: one key runs one command, and spectra-px4 uses Spectra's key for
+// every action the two share.
+TEST(Px4AppShellTest, ShortcutsAgreeWithTheMainApp)
+{
+    spectra::test::MainAppWindow       window;
+    const spectra::test::ShortcutTable spectra_keys(window.commands(), window.shortcuts());
+    Px4AppShell                        shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    shell.register_commands(window.commands(), window.shortcuts());
+    Px4AppShell::hide_core_commands(window.commands(), window.shortcuts());
+
+    const auto equivalents = Px4AppShell::core_command_equivalents();
+    EXPECT_EQ(
+        spectra::test::shortcut_table_problems(window.commands(), window.shortcuts(), equivalents),
+        std::vector<std::string>{});
+    EXPECT_EQ(spectra::test::shortcut_disagreements(spectra_keys.commands,
+                                                    spectra_keys.keys,
+                                                    window.commands(),
+                                                    window.shortcuts(),
+                                                    equivalents),
+              std::vector<std::string>{});
+
+    // Every px4 menu item that runs a command runs one this window has.
+    for (const std::string& name : shell.menu_bar().menu_names())
+    {
+        std::vector<const spectra::ui::shell::MenuAction*> stack;
+        for (const auto& item : shell.menu_bar().menu(name).items())
+            stack.push_back(&item);
+        while (!stack.empty())
+        {
+            const auto* item = stack.back();
+            stack.pop_back();
+            for (const auto& sub : item->submenu)
+                stack.push_back(&sub);
+            if (!item->command_id.empty())
+            {
+                EXPECT_NE(window.commands().find(item->command_id), nullptr)
+                    << name << " > " << item->label << " (" << item->command_id << ")";
+            }
+        }
+    }
+    shell.unregister_commands();
+}
+
+// S7-39: the same top-level menus, in the same order, as Spectra and spectra-ros.
+TEST(Px4AppShellTest, MenuBarFollowsTheSharedSkeleton)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(
+        shell.menu_bar().menu_names(),
+        (std::vector<std::string>{"File", "Edit", "View", "Plot", "Connection", "Tools", "Help"}));
+    const auto* about = find_action(shell.menu_bar().menu("Help").items(), "About Spectra PX4");
+    ASSERT_NE(about, nullptr);
+    EXPECT_EQ(about->command_id, "px4.help.about");
 }
 
 // Closing the window frees its command registry and shortcut manager before
@@ -2707,6 +2855,102 @@ size_t count_field_series(const spectra::Axes& ax)
 
 }   // namespace
 
+// QA S7-15: the automatic legend sat outside with two grid columns and jumped inside, over
+// the curves, when a seventh subplot made three narrower columns.  Two columns now hold up to
+// eight subplots.
+TEST(Px4AppShellTest, AddingSubplotsKeepsTwoColumnsSoLegendsStayBeside)
+{
+    const std::string path = write_flight_ulog("legend_outside", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 1000, .height = 800});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+
+    auto groups_of = [](size_t n)
+    {
+        static const std::pair<const char*, const char*> FIELDS[] = {
+            {"sensor_test", "a"},
+            {"sensor_test", "b"},
+            {"battery_status", "voltage_v"},
+            {"battery_status", "current_a"},
+            {"vehicle_status", "nav_state"},
+            {"vehicle_status", "arming_state"},
+            {"vehicle_status", "failsafe"}};
+        std::vector<SubplotGroup> groups;
+        for (size_t k = 0; k < n; ++k)
+        {
+            SubplotGroup g;
+            g.title = "g" + std::to_string(k);
+            AutoPlotField f;
+            f.topic = FIELDS[k].first;
+            f.field = FIELDS[k].second;
+            g.fields.push_back(f);
+            groups.push_back(g);
+        }
+        return groups;
+    };
+    // The legend strip beside each plot is sized from the column width: a third
+    // column moved every automatic legend inside, over the curves.
+    shell.apply_groups(groups_of(4));
+    shell.poll();
+    EXPECT_EQ(fig.grid_cols(), 2);
+    shell.apply_groups(groups_of(7));
+    shell.poll();
+    EXPECT_EQ(fig.grid_cols(), 2);
+    EXPECT_EQ(fig.grid_rows(), 4);
+}
+
+// QA S7-09: hovering a field row said only how to add it; it now gives the type,
+// the sample count and rate, and the value range.
+TEST(Px4AppShellTest, FieldHoverTextGivesTypeSamplesRateAndRange)
+{
+    const std::string path = write_flight_ulog("field_hover", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    const ULogReader* reader = shell.log_reader(0);
+    ASSERT_NE(reader, nullptr);
+    EXPECT_EQ(log_field_type(*reader, "sensor_test", "a"), "float");
+    EXPECT_EQ(log_field_type(*reader, "vehicle_status", "nav_state"), "uint8_t");
+    EXPECT_EQ(log_field_type(*reader, "sensor_test", "roll_deg"), "");
+    EXPECT_EQ(log_field_type(*reader, "no_such_topic", "a"), "");
+
+    std::vector<double>   times;
+    std::vector<float>    values;
+    const Px4TopicLister& lister = shell.plot_manager();
+    ASSERT_TRUE(lister.field_samples("sensor_test", 0, "a", times, values));
+    EXPECT_EQ(log_field_summary(log_field_type(*reader, "sensor_test", "a"), times, values),
+              "float, 4 samples, 1.0 Hz\nmin 0, max 3");
+}
+
+// QA S7-07: with a comparison log open the status bar named only the primary log, so
+// nothing said which file the "B: ..." series came from.
+TEST(Px4AppShellTest, StatusBarNamesBothLogsWithTheirTags)
+{
+    const std::string a = write_flight_ulog("status_a", 1, true);
+    const std::string b = write_flight_ulog("status_b", 11, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    auto texts = [&]()
+    {
+        std::vector<std::string> out;
+        for (const auto& item : shell.log_status_items())
+            out.push_back(item.text);
+        return out;
+    };
+    const std::string name_a = std::filesystem::path(a).filename().string();
+    const std::string name_b = std::filesystem::path(b).filename().string();
+    auto              one    = texts();
+    ASSERT_FALSE(one.empty());
+    EXPECT_EQ(one[0], "ULog: " + name_a);
+
+    ASSERT_TRUE(shell.open_comparison_ulog_blocking(b));
+    shell.poll();
+    auto two = texts();
+    ASSERT_GE(two.size(), 2u);
+    EXPECT_EQ(two[0], "A: " + name_a);
+    EXPECT_EQ(two[1], "B: " + name_b);
+}
+
 TEST(Px4AppShellTest, SecondLogPlotsBesideTheFirstWithItsOwnKeyLabelAndDashes)
 {
     const std::string a = write_flight_ulog("cmp_a", 1, true);
@@ -3046,6 +3290,33 @@ TEST(Px4AppShellTest, OpeningANewPrimaryLogKeepsTheComparisonAndClosingThePrimar
 }
 
 #ifdef SPECTRA_USE_IMGUI
+// QA S7-40: "Follow Live Data" was ticked while a log file was reviewed with no live link.
+TEST(Px4AppShellTest, FollowLiveDataIsOffWithoutALiveLink)
+{
+    const std::string a = write_flight_ulog("follow_menu", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    const spectra::ui::shell::MenuAction* follow = nullptr;
+    const spectra::ui::shell::MenuAction* autop  = nullptr;
+    for (const auto& item : shell.menu_bar().menu("Plot").items())
+    {
+        if (item.label == "Follow Live Data")
+            follow = &item;
+        if (item.label == "Auto Plot")
+            autop = &item;
+    }
+    ASSERT_NE(follow, nullptr);
+    ASSERT_TRUE(follow->enabled && follow->checked && follow->tooltip);
+    EXPECT_FALSE(follow->enabled());
+    EXPECT_FALSE(follow->checked());
+    EXPECT_NE(follow->tooltip().find("Connect"), std::string::npos);
+    ASSERT_NE(autop, nullptr);
+    ASSERT_TRUE(static_cast<bool>(autop->tooltip));
+    EXPECT_FALSE(autop->tooltip().empty());
+    std::remove(a.c_str());
+}
+
 TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
 {
     const std::string a = write_flight_ulog("cmp_menu_a", 1, true);
@@ -3063,7 +3334,7 @@ TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
     };
     const auto* open_cmp  = find(shell.menu_bar().menu("File").items(), "Open Comparison Log...");
     const auto* close_cmp = find(shell.menu_bar().menu("File").items(), "Close Comparison Log");
-    const auto* align     = find(shell.menu_bar().menu("Plots").items(), "Align Logs at Arming");
+    const auto* align     = find(shell.menu_bar().menu("Plot").items(), "Align Logs at Arming");
     ASSERT_NE(open_cmp, nullptr);
     ASSERT_NE(close_cmp, nullptr);
     ASSERT_NE(align, nullptr);
@@ -3109,3 +3380,100 @@ TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
     std::remove(b.c_str());
 }
 #endif
+
+namespace
+{
+
+// 4 s of a 10 Hz sine at 100 Hz in sensor_test.a, and a local position track.
+std::string write_spectrum_ulog(const std::string& name)
+{
+    ULogBuilder builder;
+    builder.add_format("sensor_test:uint64_t timestamp;float a;float b");
+    builder.add_format("vehicle_local_position:uint64_t timestamp;float x;float y");
+    builder.add_subscription(0, 1, "sensor_test");
+    builder.add_subscription(0, 2, "vehicle_local_position");
+    for (uint32_t i = 0; i < 400; ++i)
+    {
+        const uint64_t t      = 1000000u + static_cast<uint64_t>(i) * 10000u;
+        const float    ts     = static_cast<float>(i) * 0.01f;
+        const float    v[2]   = {std::sin(2.0f * 3.14159265f * 10.0f * ts), 0.0f};
+        const float    pos[2] = {ts, 2.0f * ts};
+        builder.add_data(1, t, reinterpret_cast<const uint8_t*>(v), sizeof(v));
+        builder.add_data(2, t, reinterpret_cast<const uint8_t*>(pos), sizeof(pos));
+    }
+    return builder.write_to_file(temp_path(name));
+}
+
+size_t count_kind(const Px4AppShell& shell, SubplotKind kind)
+{
+    const auto groups = shell.capture_session().groups;
+    return static_cast<size_t>(std::count_if(groups.begin(),
+                                             groups.end(),
+                                             [&](const SubplotGroup& g)
+                                             { return g.kind == kind; }));
+}
+
+}   // namespace
+
+// QA S7-16 / S7-20: Show Spectrum, Show Spectrogram and Add Trajectory added the same
+// subplot again each time, the spectrum ignored the zoomed part of the log, and the
+// spectrogram's colour bar had no unit.
+TEST(Px4AppShellTest, FrequencyViewsAndTrajectoryAreNotAddedTwiceAndSpectrumUsesTheZoom)
+{
+    const std::string path = write_spectrum_ulog("spectrum_reuse");
+    Px4AppShell       shell(Px4AppConfig{});
+    spectra::Figure   fig({.width = 1200, .height = 900});
+    shell.set_canvas_figure(&fig);
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    shell.close_all_plots();
+    ASSERT_TRUE(shell.drop_field(make_field_drag_payload("sensor_test", "a")));
+    shell.poll();
+    ASSERT_FALSE(fig.axes().empty());
+    spectra::Axes*   time_ax = fig.axes()[0].get();
+    spectra::Series* s       = find_series(*time_ax, "sensor_test.a");
+    ASSERT_NE(s, nullptr);
+
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    const size_t axes_after_one = fig.axes().size();
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));   // the same again: nothing new
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    EXPECT_EQ(fig.axes().size(), axes_after_one);
+
+    // Zoomed in on one second: the spectrum subplot is updated to that part.
+    time_ax                      = fig.axes()[0].get();
+    const spectra::AxisLimits xl = time_ax->x_limits();
+    const double              lo = xl.min + (xl.max - xl.min) * 0.25;
+    time_ax->xlim(lo, lo + 1.0);
+    ASSERT_TRUE(shell.show_spectrum_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrum), 1u);
+    EXPECT_EQ(fig.axes().size(), axes_after_one);
+    const auto groups = shell.capture_session().groups;
+    const auto spec =
+        std::find_if(groups.begin(),
+                     groups.end(),
+                     [](const SubplotGroup& g) { return g.kind == SubplotKind::Spectrum; });
+    ASSERT_NE(spec, groups.end());
+    EXPECT_TRUE(spec->has_range());
+    EXPECT_NEAR(spec->range_to - spec->range_from, 1.0, 1e-9);
+    EXPECT_NE(spec->title.find(" s)"), std::string::npos) << spec->title;
+    EXPECT_NE(shell.capture_session().to_json_text().find("\"range_s\""), std::string::npos);
+
+    ASSERT_TRUE(shell.show_spectrogram_for_series(s));
+    ASSERT_TRUE(shell.show_spectrogram_for_series(s));
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Spectrogram), 1u);
+    bool labelled = false;
+    for (const auto& ax : fig.axes())
+        labelled = labelled || (ax->colorbar_visible() && ax->colorbar_label() == "PSD [dB]");
+    EXPECT_TRUE(labelled);
+
+    ASSERT_TRUE(shell.add_trajectory_xy());
+    ASSERT_TRUE(shell.add_trajectory_xy());
+    shell.poll();
+    EXPECT_EQ(count_kind(shell, SubplotKind::Trajectory), 1u);
+    std::remove(path.c_str());
+}

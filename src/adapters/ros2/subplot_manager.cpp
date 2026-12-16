@@ -2212,12 +2212,30 @@ int SubplotManager::add_row()
 
     // Add SlotEntries for the new row.
     const int old_n = static_cast<int>(slots_.size());
+
+    // With Link on, a new row starts on the linked time range.  A plot that follows the
+    // clock gets it from set_now(); a bag plot or a paused one does not, and the empty
+    // row showed 0..1 next to the plotted range (QA S7-33).
+    std::optional<spectra::AxisLimits> linked_x;
+    if (x_links_enabled_)
+    {
+        for (int i = 0; i < old_n && !linked_x; ++i)
+        {
+            const auto& se = slots_[static_cast<size_t>(i)];
+            if (se.axes && se.series_count() > 0 && se.axis_mode == AxisMode::TimeSeries
+                && !se.axes->is_presented_buffer_following())
+                linked_x = se.axes->x_limits();
+        }
+    }
+
     for (int i = old_n; i < new_n; ++i)
     {
         slots_.emplace_back();
         slots_.back().slot = i + 1;
         slots_.back().axes = figure_->axes()[static_cast<size_t>(i)].get();
-        slots_.back().axes->presented_buffer(static_cast<float>(scroll_window_s_));
+        apply_slot_presented_buffer(slots_.back());
+        if (linked_x)
+            slots_.back().axes->xlim(linked_x->min, linked_x->max);
     }
 
     return (rows_ - 1) * cols_ + 1;   // first slot in new row

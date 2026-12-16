@@ -156,6 +156,10 @@ class WindowManager
     // Retitle a figure window from its active figure ("<figure> — Spectra").
     // Preview and panel windows are left alone.
     void sync_window_title(WindowContext& wctx);
+    // The title sync_window_title() gives a window with this UI context:
+    // "<figure> — <file> — Spectra", or "<document> — <app>" when an adapter
+    // app set title_document ("flight.ulg — Spectra PX4").
+    static std::string os_title(const WindowUIContext& ui);
 
     // Usable area of the primary monitor; false when unknown (e.g. headless).
     bool primary_work_area(ScreenWorkArea& out) const;
@@ -475,6 +479,8 @@ class WindowManager
 
     // Shared clipboard across all windows (owned here, passed by pointer to each window's UI)
     SeriesClipboard shared_clipboard_;
+    // One tool for all windows (S2-27); made with the first window's UI.
+    std::shared_ptr<ToolMode> shared_tool_mode_;
 
     // Shared overlay registry across all windows (owned here, wired to PluginManager)
     OverlayRegistry shared_overlay_registry_;

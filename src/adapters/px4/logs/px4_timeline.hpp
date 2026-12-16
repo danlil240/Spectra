@@ -161,8 +161,9 @@ int px4_mode_color_slot(int nav_state);
 int px4_event_color_slot(Px4EventKind kind);
 
 // Label of a logged message event: "<LEVEL>: <message>" with the message trimmed,
-// tabs and line breaks shown as spaces, and a level the message already starts
-// with ("WARN  [ekf2] ...") not repeated.
+// each run of blanks (tabs, line breaks) shown as one space, other control
+// characters dropped, and a level the message already starts with
+// ("WARN  [ekf2] ...") not repeated.
 std::string px4_message_event_text(std::string_view level, std::string_view message);
 
 // Modes from vehicle_status.nav_state (the last span ends at the log end),

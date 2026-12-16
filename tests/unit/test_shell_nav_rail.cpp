@@ -160,6 +160,16 @@ TEST(ShellNavRail, MatchesFilter)
     EXPECT_FALSE(TestNavRail::matches_filter("Hello World", "xyz"));
 }
 
+// QA S1-35: "Data (Ctrl+B)" was drawn over the open Data sidebar.  An
+// active button (its panel open beside the rail) shows no tooltip.
+TEST(ShellNavRail, ActiveButtonShowsNoTooltip)
+{
+    EXPECT_TRUE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", false));
+    EXPECT_FALSE(NavRail::tooltip_wanted("Data (Ctrl+B)", "Data", true));
+    EXPECT_TRUE(NavRail::tooltip_wanted("Data", "Data", false)) << "every button has one (S4-37)";
+    EXPECT_FALSE(NavRail::tooltip_wanted("", "Data", false));
+}
+
 TEST(ShellNavRail, ExpandedAndSearchEnabledRoundTrip)
 {
     NavRail rail;
@@ -175,6 +185,28 @@ TEST(ShellNavRail, ExpandedAndSearchEnabledRoundTrip)
     rail.set_search_enabled(false);
     EXPECT_FALSE(rail.expanded());
     EXPECT_FALSE(rail.search_enabled());
+}
+
+// The panel filter of spectra-ros's rail was an unlabelled empty box at the
+// top of the icon-wide rail.  It is drawn only on an expanded rail, and
+// collapsing the rail clears it.
+TEST(ShellNavRail, SearchFieldOnlyOnAnExpandedRail)
+{
+    NavRail rail;
+    rail.set_search_enabled(true);
+    EXPECT_FALSE(rail.search_visible());
+
+    rail.set_expanded(true);
+    EXPECT_TRUE(rail.search_visible());
+    rail.set_search("tf");
+
+    rail.set_expanded(false);
+    EXPECT_FALSE(rail.search_visible());
+    EXPECT_TRUE(rail.search().empty());
+
+    rail.set_search_enabled(false);
+    rail.set_expanded(true);
+    EXPECT_FALSE(rail.search_visible());
 }
 
 TEST(ShellNavRail, CuratedModeOmitsRegistryPanels)

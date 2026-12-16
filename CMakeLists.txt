@@ -366,6 +366,7 @@ foreach(_ui_src
     src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
+    src/ui/shell/app_menu_skeleton.cpp
     src/ui/shell/nav_rail.cpp
     src/ui/shell/status_bar.cpp
     src/ui/shell/canvas_host.cpp
@@ -388,6 +389,7 @@ foreach(_ui_src
     src/ui/data/csv_loader.cpp
     src/ui/data/csv_plot.cpp
     src/ui/data/csv_picker_model.cpp
+    src/ui/data/series_statistics.cpp
     src/ui/data/time_axis.cpp
     src/ui/figures/subplot_ops.cpp
     src/ui/data/clipboard_export.cpp
@@ -402,6 +404,8 @@ foreach(_ui_src
     src/ui/workspace/binding_resolver.cpp
     src/ui/commands/series_clipboard.cpp
     src/ui/commands/series_ops.cpp
+    src/ui/commands/y_axis_ops.cpp
+    src/ui/commands/plot_kind.cpp
     src/ui/overlay/data_editor.cpp
     src/ui/overlay/custom_transform_dialog.cpp
     src/ui/overlay/plot_overlay_dialog.cpp
@@ -409,6 +413,7 @@ foreach(_ui_src
     src/ui/overlay/overlay_registry.cpp
     src/ui/overlay/series_probe.cpp
     src/ui/overlay/measure_math.cpp
+    src/ui/overlay/offview_hint.cpp
     src/adapters/data_source_registry.cpp
     src/adapters/data_source_topics.cpp
     src/embed/embed_surface.cpp
@@ -826,6 +831,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/imgui/imgui_pane_tabs.cpp
         src/ui/imgui/imgui_animation.cpp
         src/ui/imgui/imgui_selection.cpp
+        src/ui/imgui/imgui_plot_types.cpp
         src/ui/imgui/imgui_dialogs.cpp
         src/ui/imgui/imgui_preview.cpp
         src/ui/imgui/imgui_file_model.cpp
@@ -848,6 +854,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/theme/icons.cpp
         src/ui/imgui/widgets.cpp
         src/ui/overlay/inspector.cpp
+        src/ui/overlay/statistics_panel.cpp
         src/ui/overlay/tooltip.cpp
         src/ui/overlay/crosshair.cpp
         src/ui/overlay/compare_readout.cpp
@@ -859,6 +866,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/legend_interaction.cpp
         src/ui/input/box_zoom_overlay.cpp
         src/ui/overlay/canvas_overlay_layer.cpp
+        src/ui/overlay/submenu_placement.cpp
         src/ui/commands/command_palette.cpp
         src/ui/commands/command_registry.cpp
         src/ui/imgui/axes_context_menu_model.cpp

@@ -9,6 +9,7 @@
     #include "imgui_internal.h"
     #include "io/export_registry.hpp"
     #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/commands/shortcut_manager.hpp"
@@ -25,6 +26,7 @@
     #include "ui/overlay/readout_format.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
@@ -33,6 +35,7 @@
 
     #include <cfloat>
     #include <filesystem>
+    #include <utility>
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -174,7 +177,7 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
                              : 0;
         NavItem      markers;
         markers.icon      = Icon::MapPin;
-        markers.label     = "Markers";
+        markers.label     = "Data Tips";   // the app's one name for them (QA S4-37)
         markers.id        = "markers";
         markers.tooltip   = "Data tips (" + std::to_string(n) + ")";
         markers.is_active = [this]() { return markers_popover_open_; };
@@ -232,18 +235,10 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         }
     }
 
-    NavItem help;
-    help.icon       = Icon::Help;
-    help.label      = "Help";
-    help.id         = "help";
-    help.tooltip    = with_key("Shortcuts and help", "help.shortcuts");
+    // Same Help button as the px4 and ROS rails (app_menu_skeleton.hpp).
+    NavItem help    = help_rail_item([imgui = imgui_]() { return imgui->command_registry(); });
+    help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
-    help.is_active  = []() { return false; };
-    help.on_click   = [imgui = imgui_]()
-    {
-        if (imgui->command_registry())
-            imgui->command_registry()->execute("help.shortcuts");
-    };
     out.push_back(std::move(help));
 }
 
@@ -434,12 +429,72 @@ void SpectraNavRail::draw()
         }
         flush_tray();
         dl->ChannelsMerge();
+        draw_overflow_cues(bounds, scale);
     }
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(5);
 
     draw_markers_popover();
+}
+
+void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale)
+{
+    // QA S3-34: on a window too short for every item, even at the smallest
+    // cells, the rail scrolls with the wheel.  A fading band with a chevron at
+    // the edge where items are hidden says so (Settings and Help are at the
+    // bottom, so they used to vanish without a trace).
+    const float scroll_y   = ImGui::GetScrollY();
+    const float scroll_max = ImGui::GetScrollMaxY();
+    if (scroll_max < 1.0f)
+        return;
+
+    const auto& c      = ui::theme();
+    const float band_h = std::max(ui::tokens::SPACE_6 * scale, ui::tokens::SPACE_5);
+    const float half_w = std::max(ui::tokens::SPACE_1 * 1.5f * scale, ui::tokens::SPACE_1 + 1.0f);
+    ImDrawList* dl     = ImGui::GetWindowDrawList();
+    const ImU32 solid  = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.96f));
+    const ImU32 clear = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.0f));
+    const ImU32 arrow = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 0.85f));
+
+    dl->PushClipRect(ImVec2(bounds.x, bounds.y),
+                     ImVec2(bounds.x + bounds.w, bounds.y + bounds.h),
+                     false);
+    auto cue = [&](bool top)
+    {
+        const float  y0 = top ? bounds.y : bounds.y + bounds.h - band_h;
+        const ImVec2 p0(bounds.x, y0);
+        const ImVec2 p1(bounds.x + bounds.w, y0 + band_h);
+        const ImU32  edge  = solid;
+        const ImU32  inner = clear;
+        dl->AddRectFilledMultiColor(p0,
+                                    p1,
+                                    top ? edge : inner,
+                                    top ? edge : inner,
+                                    top ? inner : edge,
+                                    top ? inner : edge);
+        const float cx = bounds.x + bounds.w * 0.5f;
+        const float cy = top ? y0 + band_h * 0.35f : y0 + band_h * 0.65f;
+        const float dy = half_w * 0.6f;
+        if (top)
+            dl->AddTriangleFilled(ImVec2(cx - half_w, cy + dy),
+                                  ImVec2(cx + half_w, cy + dy),
+                                  ImVec2(cx, cy - dy),
+                                  arrow);
+        else
+            dl->AddTriangleFilled(ImVec2(cx - half_w, cy - dy),
+                                  ImVec2(cx, cy + dy),
+                                  ImVec2(cx + half_w, cy - dy),
+                                  arrow);
+    };
+    if (scroll_y > 0.5f)
+        cue(true);
+    if (scroll_y < scroll_max - 0.5f)
+        cue(false);
+    dl->PopClipRect();
 }
 
 void SpectraNavRail::draw_markers_popover()
@@ -686,6 +741,10 @@ bool SpectraAppShell::panel_visible(std::string_view id) const
 
 bool SpectraAppShell::set_panel_visible(std::string_view id, bool visible)
 {
+    // Pushing the registry back to ImGui below writes every core panel: start
+    // from what ImGui shows now, or a panel's stale registry state comes back
+    // (opening a log from the start page opened the Inspector, QA S1-19).
+    sync_panel_state_from_imgui();
     if (!panels_.set_visible(id, visible))
         return false;
     sync_panel_state_to_imgui();
@@ -694,6 +753,7 @@ bool SpectraAppShell::set_panel_visible(std::string_view id, bool visible)
 
 bool SpectraAppShell::toggle_panel(std::string_view id)
 {
+    sync_panel_state_from_imgui();
     if (!panels_.toggle(id))
         return false;
     sync_panel_state_to_imgui();
@@ -731,11 +791,8 @@ void SpectraAppShell::draw_menus_inline()
         return;
 
     menu_bar_.draw_inline(
-        [this](const char* label, const std::vector<MenuAction>& items)
-        {
-            const auto menu_items = to_imgui_menu_items(items, menu_bar_.shortcut_resolver());
-            imgui_->render_menubar_menu(label, menu_items);
-        });
+        [this](const char* label, const std::vector<spectra::ImGuiIntegration::MenuItem>& items)
+        { imgui_->render_menubar_menu(label, items); });
 }
 
 void SpectraAppShell::draw_registered_panels()
@@ -1079,7 +1136,10 @@ PanelMenuHooks SpectraAppShell::panel_menu_hooks()
     PanelMenuHooks hooks;
     hooks.command_id = [](const std::string& id) { return panel_command_id(id); };
     // The general panels; a plugin's own panels go in its own menu.
-    hooks.include    = [](const Panel& p) { return p.category() == "Panels"; };
+    hooks.include = [](const Panel& p) { return p.category() == "Panels"; };
+    // View > Panels ▸: the nav rail lists them too, and nine more rows made the
+    // View menu taller than a 900 px window (QA S3-20, S3-33).
+    hooks.cascade    = true;
     hooks.is_visible = [this](const std::string& id)
     {
         // SettingsPanel keeps its own visibility flag (see SpectraNavRail::build_items).
@@ -1135,6 +1195,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                       command_id);
         });
 
+    // The menu bar all three apps share (File, Edit, View, Plot, then this
+    // app's Axes and Transforms, then Tools, Help), see app_menu_skeleton.hpp.
+    add_menu_skeleton(bar, {"Axes", "Transforms"});
+    const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
+
     // Menu item that runs a registry command and shows that command's shortcut.
     auto command = [imgui](const char* label, const char* command_id)
     {
@@ -1184,26 +1249,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add_separator();
     file.add(figure_command("Save", "file.save"));
     file.add(figure_command("Save As...", "file.save_as"));
-    {
-        MenuAction exp;
-        exp.label   = EXPORT_MENU;
-        exp.icon    = static_cast<uint16_t>(Icon::Export);
-        exp.cascade = true;
-        // Export Figure... is the dialog with size / DPI / theme / style and a
-        // preview; the format items open it with that format selected, and
-        // Export Again repeats the last export of this figure.
-        exp.submenu.push_back(figure_command("Export Figure...", "file.export_dialog"));
-        exp.submenu.push_back(figure_command("Export Again", "file.export_again"));
-        exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(figure_command("PNG Image...", "file.export_png"));
-        exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
-        exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
-        exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
-        exp.submenu.push_back(figure_command("Accessible HTML Table...", "data.export_html_table"));
-        exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(command("Shareable Layout (no data)...", "file.save_layout"));
-        file.add(std::move(exp));
-    }
+    // Export Figure..., Export Again, the formats and the shareable layout,
+    // greyed out while no figure is open.
+    file.add(figure_export_menu(registry,
+                                "file.export_csv",
+                                [imgui](const std::string&)
+                                { return imgui->current_figure_ != nullptr; }));
     file.add(figure_command("Copy as Image", "file.copy_to_clipboard"));
     file.add_separator();
     file.add(command("Data Bindings", "file.data_bindings"));
@@ -1215,29 +1266,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto& edit = bar.menu("Edit");
     // "Undo Paste series" / "Redo Split right": name the step, grey out
     // when there is none.
-    {
-        MenuAction undo    = command("Undo", "edit.undo");
-        undo.dynamic_label = [imgui]() -> std::string
-        {
-            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_undo())
-                return "Undo";
-            return "Undo " + imgui->undo_manager_->undo_description();
-        };
-        undo.enabled = [imgui]()
-        { return imgui->undo_manager_ && imgui->undo_manager_->can_undo(); };
-        edit.add(std::move(undo));
-
-        MenuAction redo    = command("Redo", "edit.redo");
-        redo.dynamic_label = [imgui]() -> std::string
-        {
-            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_redo())
-                return "Redo";
-            return "Redo " + imgui->undo_manager_->redo_description();
-        };
-        redo.enabled = [imgui]()
-        { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
-        edit.add(std::move(redo));
-    }
+    add_undo_redo_items(edit, registry, [imgui]() { return imgui->undo_manager_; });
     // The series clipboard (Ctrl+X / C / V, Delete), greyed out while there
     // is nothing selected or nothing to paste.  Adapter apps without these
     // commands get no items.
@@ -1323,8 +1352,9 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                     imgui->command_registry_->execute("view.toggle_spikes_3d");
             },
             Icon::Crosshair);
-        // Greyed out on a figure without 3D axes, where it shows nothing.
-        spikes.enabled = [imgui]()
+        // Greyed out and unchecked on a figure without 3D axes, where it shows
+        // nothing (QA S3-20).
+        auto has_3d = [imgui]()
         {
             if (!imgui->current_figure_)
                 return false;
@@ -1332,6 +1362,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                 if (dynamic_cast<const Axes3D*>(ax.get()))
                     return true;
             return false;
+        };
+        spikes.enabled = has_3d;
+        spikes.checked = [imgui, has_3d]() {
+            return has_3d() && imgui->data_interaction_
+                   && imgui->data_interaction_->spikes3d_active();
         };
         view.add(std::move(spikes));
     }
@@ -1501,6 +1536,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto& tools = bar.menu("Tools");
     tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
+    tools.add(command("Statistics...", "data.statistics"));
+    tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in
         // Settings; this opens it on that tab.
@@ -1511,12 +1548,58 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     tools.add(command("Command Palette", "app.command_palette"));
 
     auto& plot = bar.menu("Plot");
+    add_plot_as_section(plot, imgui);
+    plot.add_separator();
     plot.add(command("Y = 0 Line", "plot.hline_zero"));
     plot.add(command("X = 0 Line", "plot.vline_zero"));
     plot.add_separator();
     plot.add(command("Horizontal Line...", "plot.hline"));
     plot.add(command("Vertical Line...", "plot.vline"));
     plot.add(command("Plot Function...", "plot.function"));
+
+    // Built when drawn: they follow the current figure and selection.
+    bar.menu("Axes").set_item_source([imgui]() { return imgui->axes_menu_items(); });
+    bar.menu("Transforms").set_item_source([imgui]() { return imgui->transforms_menu_items(); });
+
+    add_help_items(bar.menu("Help"), registry);
+}
+
+// Plot > Line / Scatter / Bar / Histogram (S2-38): act on the selected
+// series (or the only one of the current plot), like the Transforms menu;
+// greyed out with the reason while there is nothing to act on.
+void SpectraAppShell::add_plot_as_section(Menu& plot, spectra::ImGuiIntegration* imgui)
+{
+    static constexpr std::pair<spectra::PlotKind, Icon> ITEMS[] = {
+        {spectra::PlotKind::Line, Icon::ChartLine},
+        {spectra::PlotKind::Scatter, Icon::ScatterChart},
+        {spectra::PlotKind::Bar, Icon::BarChart},
+        {spectra::PlotKind::Histogram, Icon::BarChart},
+    };
+    MenuAction section;
+    section.label           = "Plot Selected Series As";
+    section.section_heading = true;
+    MenuAction applies;
+    applies.label         = "Applies to";
+    applies.dynamic_label = [imgui]() { return imgui->plot_as_applies_to(); };
+    applies.enabled       = []() { return false; };
+    section.submenu.push_back(std::move(applies));
+    for (const auto& item : ITEMS)
+    {
+        const spectra::PlotKind kind = item.first;
+        MenuAction              action;
+        action.label      = spectra::plot_kind_name(kind);
+        action.command_id = spectra::plot_as_command_id(kind);
+        action.icon       = static_cast<uint16_t>(item.second);
+        action.on_click   = [imgui, id = action.command_id]()
+        {
+            if (imgui->command_registry_)
+                imgui->command_registry_->execute(id);
+        };
+        action.enabled = [imgui, kind]() { return imgui->plot_as_menu_reason(kind).empty(); };
+        action.tooltip = [imgui, kind]() { return imgui->plot_as_menu_reason(kind); };
+        section.submenu.push_back(std::move(action));
+    }
+    plot.add(std::move(section));
 }
 
 const std::vector<SpectraAppShell::CorePanelEntry>& SpectraAppShell::core_panels()
@@ -1545,7 +1628,8 @@ void SpectraAppShell::add_core_panel_menu(MenuBar&                   bar,
     view.remove_submenu("Panels");
 
     MenuAction panels_action;
-    panels_action.label = "Panels";
+    panels_action.label   = "Panels";
+    panels_action.cascade = true;   // as bind_panel_registry with panel_menu_hooks()
     for (const CorePanelEntry& entry : core_panels())
     {
         const std::string id = entry.id;
@@ -1633,6 +1717,45 @@ void SpectraAppShell::sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiInteg
             action.submenu = std::move(items);
             break;
         }
+    }
+}
+
+void SpectraAppShell::sync_recent_file_commands(spectra::CommandRegistry&  registry,
+                                                spectra::ImGuiIntegration* imgui)
+{
+    spectra::LayoutSession*               session = imgui ? imgui->layout_session() : nullptr;
+    spectra::ui::settings::SettingsStore* store   = imgui ? imgui->settings_store() : nullptr;
+    static const std::vector<std::string> none;
+    const std::vector<spectra::WelcomeRecentItem> recent =
+        imgui ? spectra::build_welcome_recent(store ? store->data().recent_files : none,
+                                              session ? session->recent().entries() : none)
+              : std::vector<spectra::WelcomeRecentItem>{};
+
+    size_t i = 0;
+    for (; i < recent.size(); ++i)
+    {
+        const auto&       item = recent[i];
+        const std::string path = item.path;
+        // Deferred, as in the menu: opening edits the recent lists.
+        std::function<void()> open =
+            item.layout && session
+                ? std::function<void()>([session, path]() { session->request_open(path); })
+                : std::function<void()>([imgui, path]() { imgui->request_open_path(path); });
+        registry.register_command(
+            RECENT_FILE_COMMAND_PREFIX + std::to_string(i),
+            "Open Recent: " + item.name,
+            std::move(open),
+            "",
+            "File",
+            static_cast<uint16_t>(item.layout ? Icon::Layout : Icon::FileText));
+    }
+    // Drop the ones past the end of a shorter list.
+    for (;; ++i)
+    {
+        const std::string id = RECENT_FILE_COMMAND_PREFIX + std::to_string(i);
+        if (!registry.find(id))
+            break;
+        registry.unregister_command(id);
     }
 }
 

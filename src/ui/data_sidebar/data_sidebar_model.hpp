@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/commands/plot_kind.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
 
 namespace spectra::ui::data_sidebar
@@ -64,6 +65,23 @@ struct DataRow
     bool        expanded = false;
 };
 
+// The status line ("Plotted temp_c (50000 rows)") is a short-lived notice
+// (QA S2-17): it shows at full strength for STATUS_HOLD_S seconds (an error
+// for STATUS_ERROR_HOLD_S), then fades out over STATUS_FADE_S.  Its row
+// stays reserved, so the tree below does not move.
+inline constexpr double STATUS_HOLD_S       = 4.0;
+inline constexpr double STATUS_ERROR_HOLD_S = 8.0;
+inline constexpr double STATUS_FADE_S       = 1.0;
+inline float            status_alpha(double age_s, bool error)
+{
+    const double hold = error ? STATUS_ERROR_HOLD_S : STATUS_HOLD_S;
+    if (age_s <= hold)
+        return 1.0f;
+    if (age_s >= hold + STATUS_FADE_S)
+        return 0.0f;
+    return static_cast<float>(1.0 - (age_s - hold) / STATUS_FADE_S);
+}
+
 class DataSidebarModel
 {
    public:
@@ -86,6 +104,21 @@ class DataSidebarModel
 
     // Where Plot / double-click / Enter put a field (the active plot).
     void set_target_provider(TargetFn fn) { target_fn_ = std::move(fn); }
+
+    // Context menu "Plot in New Subplot / New Figure" (QA S2-16).  The host
+    // makes the new subplot or figure, calls `plot` with it and wraps the
+    // whole as one undo step; without a placer those items are not offered.
+    enum class PlotPlace
+    {
+        NewSubplot,
+        NewFigure,
+    };
+    using PlotFn  = std::function<PlotResult(const PlotTarget&)>;
+    using PlaceFn = std::function<PlotResult(PlotPlace, const PlotFn& plot)>;
+    void set_placer(PlaceFn fn) { place_fn_ = std::move(fn); }
+    bool has_placer() const { return static_cast<bool>(place_fn_); }
+    // Plot field row `row` into a new subplot or figure.
+    PlotResult plot_row_in(size_t row, PlotPlace place);
 
     // Re-list every provider's sources and rebuild the rows.
     void                           refresh();
@@ -142,6 +175,14 @@ class DataSidebarModel
         before_plot_ = std::move(before);
         after_plot_  = std::move(after);
     }
+    // Field menu "Plot as" (S2-38): plot the field, then draw the new series
+    // as `kind` through the host's converter (which returns the new series,
+    // or null with the reason; the line then stays).
+    using PlotAsConverter =
+        std::function<Series*(Axes* target, Series* line, PlotKind kind, std::string* why)>;
+    void       set_plot_as_converter(PlotAsConverter fn) { plot_as_ = std::move(fn); }
+    bool       can_plot_as() const { return static_cast<bool>(plot_as_); }
+    PlotResult plot_row_as(size_t row, PlotKind kind);
     // Plot a dropped generic payload into `target`.
     PlotResult plot_payload(const DataFieldDragPayload& payload, const PlotTarget& target);
 
@@ -176,9 +217,11 @@ class DataSidebarModel
 
     PlotTarget current_target() const { return target_fn_ ? target_fn_() : PlotTarget{}; }
 
-    // Last action's message.
+    // Last action's message.  status_serial() changes with every
+    // set_status(), so the panel can time how long the message has shown.
     const std::string& status() const { return status_; }
     bool               status_is_error() const { return status_error_; }
+    uint64_t           status_serial() const { return status_serial_; }
     void               set_status(std::string message, bool error);
 
    private:
@@ -189,8 +232,11 @@ class DataSidebarModel
     std::vector<std::unique_ptr<DataProvider>> providers_;
     std::function<void()>                      before_plot_;
     std::function<void(const PlotResult&)>     after_plot_;
+    PlotAsConverter                            plot_as_;
+    PlotKind                                   plot_as_kind_ = PlotKind::Line;
     std::vector<std::vector<DataSource>>       sources_;
     TargetFn                                   target_fn_;
+    PlaceFn                                    place_fn_;
 
     std::string                           query_;
     std::unordered_map<std::string, bool> expanded_;
@@ -203,7 +249,8 @@ class DataSidebarModel
     size_t source_count_ = 0;
 
     std::string status_;
-    bool        status_error_ = false;
+    bool        status_error_  = false;
+    uint64_t    status_serial_ = 0;
 
     struct Plotted
     {

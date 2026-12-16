@@ -84,6 +84,20 @@ inline AxisGutter hit_test_axis_gutter(const Rect& vp,
     return AxisGutter::None;
 }
 
+// True when (x, y) is in the band right of the data area @p vp, where a
+// right Y axis (twinx) draws its tick labels.
+inline bool hit_test_right_y_gutter(const Rect& vp,
+                                    double      x,
+                                    double      y,
+                                    float       y_band = AXIS_GUTTER_Y_BAND)
+{
+    if (vp.w <= 0.0f || vp.h <= 0.0f)
+        return false;
+    const double right  = static_cast<double>(vp.x) + vp.w;
+    const double bottom = static_cast<double>(vp.y) + vp.h;
+    return y >= vp.y && y <= bottom && x > right && x <= right + y_band;
+}
+
 // What a released box-zoom drag of @p dx × @p dy screen pixels does.
 enum class BoxZoomKind : uint8_t
 {
@@ -115,20 +129,30 @@ inline BoxZoomKind classify_box_zoom(double dx, double dy)
     return ax >= ay ? BoxZoomKind::X : BoxZoomKind::Y;
 }
 
-// Keep a zoomed range representable: never narrower than ~16 ulp of its
-// magnitude (deep zoom past double precision would collapse the range).
-inline AxisLimits clamp_min_span(AxisLimits lim)
+// Narrowest zoomed range, in ulps of its magnitude (about 1e-12 of it).
+// Below a few thousand ulps one ulp is more than a fraction of a pixel, so
+// tick positions, labels and the cursor readout jitter (S3-09: ticks came in
+// uneven near-duplicate pairs at the old 16-ulp limit).
+inline constexpr double MIN_SPAN_ULPS = 4096.0;
+
+// Keep a zoomed range representable: never narrower than MIN_SPAN_ULPS ulps
+// of its magnitude.  @p clamped (optional) reports whether the range was
+// widened, i.e. the zoom hit its limit.
+inline AxisLimits clamp_min_span(AxisLimits lim, bool* clamped = nullptr)
 {
     const double abs_max   = std::max(std::abs(lim.min), std::abs(lim.max));
-    double       min_range = abs_max * std::numeric_limits<double>::epsilon() * 16.0;
+    double       min_range = abs_max * std::numeric_limits<double>::epsilon() * MIN_SPAN_ULPS;
     if (min_range < 1e-300)
         min_range = 1e-300;
-    if (lim.max - lim.min < min_range)
+    const bool clamp = lim.max - lim.min < min_range;
+    if (clamp)
     {
         const double mid = (lim.min + lim.max) * 0.5;
         lim.min          = mid - min_range * 0.5;
         lim.max          = mid + min_range * 0.5;
     }
+    if (clamped)
+        *clamped = clamp;
     return lim;
 }
 

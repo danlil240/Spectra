@@ -14,7 +14,7 @@
 //   --heartbeat       send a ground station heartbeat (off by default)
 //   --no-heartbeat    do not send it, whatever the last session did
 //   --no-rate-requests  do not offer message rate requests
-//   --window-s SEC    real-time time window (default 30)
+//   --window-s SEC    history window for real-time plots (default 60)
 //   --export-csv OUT  write fields of the log to a CSV file and exit (no window):
 //                     --topics topic.field ... [--t0 S] [--t1 S] [--resample HZ] [--boot-time]
 //
@@ -190,19 +190,18 @@ int main(int argc, char** argv)
             });
         // Reuse the main app's chrome: Vision command bar + icon/label nav rail.
         shell.set_chrome_integration(ui_ctx->imgui_ui.get());
-        // File > Open ULog (Ctrl+O) goes through the app's command registry so
-        // the menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
+        // The px4 menu items go through the app's command registry so the
+        // menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
         // app's app.quit: it closes the windows and ends the loop below.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
-        // The app has no inspector: these would open an empty panel beside its own.
-        for (const char* id : {"view.fullscreen",
-                               "panel.toggle_inspector",
-                               "series.edit_style",
-                               "axes.edit_properties"})
-        {
-            ui_ctx->shortcut_mgr.unbind_command(id);
-            ui_ctx->cmd_registry.unregister_command(id);
-        }
+        Px4AppShell::hide_core_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
+        // File > Open... (Ctrl+O), the start page and the command line open
+        // ULogs in this shell, like a dropped .ulg; other files take the
+        // main app's path.
+        ui_ctx->plugin_file_open = shell.app_file_open(ui_ctx->plugin_file_open);
+        // OS title: "flight.ulg — Spectra PX4", as spectra-ros names itself.
+        ui_ctx->title_app_name = "Spectra PX4";
+        ui_ctx->title_document = [&shell]() { return shell.window_document_name(); };
         // Open results and rejected drops show as the window's toasts; the
         // auto-plot subplots link X through the window's axis link manager.
         shell.set_toast_queue(&ui_ctx->toasts);
@@ -249,6 +248,7 @@ int main(int argc, char** argv)
         if (ctx && ctx == commands_ctx)
         {
             ctx->layout_session.set_ulog_provider(nullptr);
+            ctx->title_document = nullptr;
             if (ctx->imgui_ui)
                 ctx->imgui_ui->set_extra_draw_callback(nullptr);
             shell.unregister_commands();

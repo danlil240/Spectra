@@ -45,6 +45,53 @@ static CrosshairReadoutLabel fit_label(ImFont*            font,
     return out;
 }
 
+// The cursor height read on @p host's right Y axis (its twinx() twin), in a
+// label inside the right edge of the plot area.  Nothing without a twin.
+static void draw_right_y_label(ImDrawList* fg,
+                               ImFont*     font,
+                               const Axes& host,
+                               float       sy,
+                               ImU32       label_bg,
+                               ImU32       label_text)
+{
+    const Axes* tw = host.twin();
+    if (!tw)
+        return;
+    const Rect&                 vp        = host.viewport();
+    constexpr float             label_pad = 3.0f;
+    const double                data_y    = crosshair_mapping::screen_to_data_y(*tw, sy);
+    const std::string           text      = ui::format_axis_cursor(tw,
+                                                    ui::ReadoutAxis::Y,
+                                                    data_y,
+                                                    crosshair_mapping::pixel_resolution_y(*tw, sy));
+    const CrosshairReadoutLabel fl =
+        fit_label(font, font->LegacySize * 0.85f, text, vp.w * 0.5f - label_pad * 2.0f);
+    const float lx = vp.x + vp.w - 4.0f - fl.size.x;
+    const float ly = ui::overlay_fit::clamp_span(sy - fl.size.y * 0.5f - label_pad,
+                                                 fl.size.y + label_pad * 2.0f,
+                                                 vp.y,
+                                                 vp.y + vp.h)
+                     + label_pad;
+    fg->AddRectFilled(ImVec2(lx - label_pad, ly - label_pad),
+                      ImVec2(lx + fl.size.x + label_pad, ly + fl.size.y + label_pad),
+                      label_bg,
+                      3.0f);
+    fg->AddText(font, font->LegacySize * 0.85f, ImVec2(lx, ly), label_text, fl.text.c_str());
+}
+
+// Axis label text: the sample's value as the tooltip prints it while the
+// crosshair sits on a sample, else the digits one pixel resolves.
+static std::string crosshair_axis_label(const CursorReadout& cursor,
+                                        const Axes*          axes,
+                                        ui::ReadoutAxis      which,
+                                        double               v,
+                                        double               resolution)
+{
+    if (cursor.snapped)
+        return ui::format_axis_value(axes, which, v);
+    return ui::format_axis_cursor(axes, which, v, resolution);
+}
+
 // Helper: draw a dashed line on an ImDrawList
 static void draw_dashed_line(ImDrawList* dl,
                              ImVec2      p0,
@@ -192,9 +239,9 @@ void Crosshair::draw(const CursorReadout& cursor,
              : std::abs(static_cast<double>(ylim_max) - ylim_min) / std::max(1.0f, viewport.h);
     // Date-time axes label the cursor as a date-time at the same resolution.
     const std::string x_label =
-        ui::format_axis_cursor(axes, ui::ReadoutAxis::X, cursor.data_x, x_res);
+        crosshair_axis_label(cursor, axes, ui::ReadoutAxis::X, cursor.data_x, x_res);
     const std::string y_label =
-        ui::format_axis_cursor(axes, ui::ReadoutAxis::Y, cursor.data_y, y_res);
+        crosshair_axis_label(cursor, axes, ui::ReadoutAxis::Y, cursor.data_y, y_res);
 
     ImFont*         font      = ImGui::GetFont();
     constexpr float label_pad = 3.0f;
@@ -242,6 +289,10 @@ void Crosshair::draw(const CursorReadout& cursor,
                           3.0f);
         fg->AddText(font, font->LegacySize * 0.85f, ImVec2(lx, ly), label_text, fl.text.c_str());
     }
+
+    // Right Y axis (twinx): the same height in its units, at the right edge.
+    if (axes)
+        draw_right_y_label(fg, font, *axes, sy, label_bg, label_text);
 }
 
 void Crosshair::draw_all_axes(const CursorReadout& cursor,
@@ -296,8 +347,11 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
 
     // Unproject the cursor on the hovered axes through its scale transform
     // (log axes are linear in log(v)); double keeps epoch-scale precision.
-    const double data_x = crosshair_mapping::screen_to_data_x(*hovered_axes, cx);
-    const double data_y = crosshair_mapping::screen_to_data_y(*hovered_axes, cy);
+    // A crosshair snapped to a sample carries the sample's exact values.
+    const double data_x =
+        cursor.snapped ? cursor.data_x : crosshair_mapping::screen_to_data_x(*hovered_axes, cx);
+    const double data_y =
+        cursor.snapped ? cursor.data_y : crosshair_mapping::screen_to_data_y(*hovered_axes, cy);
 
     // Draw on ALL axes
     for (auto& axes_ptr : figure.axes())
@@ -326,10 +380,11 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
 
             // X label at bottom
             const std::string x_label =
-                ui::format_axis_cursor(axes_ptr.get(),
-                                       ui::ReadoutAxis::X,
-                                       data_x,
-                                       crosshair_mapping::pixel_resolution_x(*axes_ptr, sx));
+                crosshair_axis_label(cursor,
+                                     axes_ptr.get(),
+                                     ui::ReadoutAxis::X,
+                                     data_x,
+                                     crosshair_mapping::pixel_resolution_x(*axes_ptr, sx));
             const CrosshairReadoutLabel fl =
                 fit_label(font, font->LegacySize * 0.85f, x_label, (vx1 - vx0) - label_pad * 2.0f);
             const ImVec2 sz = fl.size;
@@ -366,10 +421,11 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
 
                 // Y label inside left edge of viewport
                 const std::string y_label =
-                    ui::format_axis_cursor(axes_ptr.get(),
-                                           ui::ReadoutAxis::Y,
-                                           data_y,
-                                           crosshair_mapping::pixel_resolution_y(*axes_ptr, cy));
+                    crosshair_axis_label(cursor,
+                                         axes_ptr.get(),
+                                         ui::ReadoutAxis::Y,
+                                         data_y,
+                                         crosshair_mapping::pixel_resolution_y(*axes_ptr, cy));
                 const float                 lx2 = vx0 + 4.0f;
                 const CrosshairReadoutLabel fl =
                     fit_label(font, font->LegacySize * 0.85f, y_label, vx1 - lx2 - label_pad);
@@ -389,6 +445,7 @@ void Crosshair::draw_all_axes(const CursorReadout& cursor,
                             ImVec2(lx2, ly2),
                             label_text,
                             fl.text.c_str());
+                draw_right_y_label(fg, font, *axes_ptr, cy, label_bg, label_text);
             }
         }
         // Horizontal line on non-hovered axes ONLY when Y-linked via AxisLinkManager

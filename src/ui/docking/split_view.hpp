@@ -9,6 +9,7 @@
 #include <spectra/fwd.hpp>
 #include <spectra/series.hpp>   // For Rect
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -75,6 +76,8 @@ class SplitPane
     bool                         has_figure(FigureId fig_id) const;
     size_t                       figure_count() const { return figure_indices_.size(); }
     void                         swap_contents(SplitPane& other);
+    // Split node: the two sides change places (the ratio stays).
+    void swap_children() { std::swap(first_, second_); }
 
     // Tab header height (only drawn when pane has >1 figure or view is split)
     static constexpr float PANE_TAB_HEIGHT = 26.0f;

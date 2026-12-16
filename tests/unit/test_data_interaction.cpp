@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
+#include <limits>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -9,6 +12,7 @@
 #include "ui/overlay/axes3d_pick.hpp"
 #include "ui/overlay/readout_format.hpp"
 #include "data/sorted_x_query.hpp"
+#include "ui/overlay/offview_hint.hpp"
 
 #if defined(SPECTRA_USE_IMGUI) && __has_include(<imgui.h>)
     #define SPECTRA_TEST_HOVER 1
@@ -660,6 +664,19 @@ TEST(Axes3DPickTest, PointInFrontOfSurfaceWins)
     EXPECT_FLOAT_EQ(pick.data_z, 4.5f);
 }
 
+// QA S3-25: 3D readouts carry the digits the axis span resolves, not six
+// significant digits (0.0512822 / -0.153846 on a -1..1 surface).
+TEST(StatusCursorFormat, ThreeDDigitsFollowTheAxisSpan)
+{
+    EXPECT_EQ(ui::format_3d_value(0.0512822, 2.0), "0.051");
+    EXPECT_EQ(ui::format_3d_value(-0.153846, 2.0), "-0.154");
+    EXPECT_EQ(ui::format_3d_value(-0.83424, 2.0), "-0.834");
+    EXPECT_EQ(ui::format_3d_value(123.456, 400.0), "123.5");
+    EXPECT_EQ(ui::format_3d_value(0.0512822, 0.0), "0.051282");
+    EXPECT_EQ(ui::format_status_cursor(true, true, 0.0512822, -0.153846, 0.0506543, 2.0, 2.0, 0.2),
+              "X: 0.051  Y: -0.154  Z: 0.0507");
+}
+
 TEST(StatusCursorFormat, ShowsXYZOver3D)
 {
     EXPECT_EQ(ui::format_status_cursor(true, false, 1.5, 2.0, 0.0), "X: 1.5000  Y: 2.0000");
@@ -669,6 +686,129 @@ TEST(StatusCursorFormat, ShowsXYZOver3D)
 }
 
 // ─── Real DataInteraction picking on log axes ───────────────────────────────
+
+// ─── QA S3-11: where the data went when the view holds none ─────────────────
+
+TEST(OffViewHint, PointsTowardDataAboveOrBelowTheView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(200), y(200);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = 20.0f + std::sin(static_cast<float>(i) * 0.05f);
+    }
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    ax.xlim(0.0, 199.0);
+    ax.ylim(18.0, 22.0);
+    EXPECT_FALSE(offview::find(ax).show());   // data in view: no hint
+
+    ax.ylim(30.0, 40.0);   // the data is below
+    offview::Result below = offview::find(ax);
+    ASSERT_TRUE(below.show());
+    ASSERT_EQ(below.targets.size(), 1u);
+    EXPECT_LT(below.targets[0].fy, 0.0);
+    EXPECT_GE(below.targets[0].fx, 0.0);
+    EXPECT_LE(below.targets[0].fx, 1.0);
+
+    ax.ylim(0.0, 10.0);   // the data is above
+    offview::Result above = offview::find(ax);
+    ASSERT_TRUE(above.show());
+    EXPECT_GT(above.targets[0].fy, 1.0);
+
+    ax.xlim(500.0, 600.0);   // right of all samples: point left
+    ax.ylim(18.0, 22.0);
+    offview::Result left = offview::find(ax);
+    ASSERT_TRUE(left.show());
+    EXPECT_LT(left.targets[0].fx, 0.0);
+}
+
+TEST(OffViewHint, ALineCrossingTheViewCountsAsInView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 10.0f};
+    std::vector<float> y  = {0.0f, 10.0f};
+    auto&              ln = ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(4.0, 6.0);
+    ax.ylim(4.0, 6.0);
+    // No sample in the view, but the line between them is drawn across it.
+    EXPECT_FALSE(offview::find(ax).show());
+
+    // Two samples above and below a narrow Y band: the line crosses it.
+    ax.xlim(-1.0, 11.0);
+    ax.ylim(4.9, 5.1);
+    EXPECT_FALSE(offview::find(ax).show());
+
+    // Not drawn: nothing to point at.
+    ln.visible(false);
+    EXPECT_FALSE(offview::find(ax).show());
+}
+
+TEST(OffViewHint, ScatterAndUnsortedXUseThePointsOnly)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 10.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 10.0f, 1.0f};
+    ax.scatter(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+    ax.xlim(4.0, 6.0);
+    ax.ylim(4.0, 6.0);
+    offview::Result r = offview::find(ax);
+    ASSERT_TRUE(r.show());   // markers only: nothing between the points
+    ASSERT_EQ(r.targets.size(), 1u);
+    // The nearest point is (3, 1): left of and below the view.
+    EXPECT_LT(r.targets[0].fx, 0.0);
+    EXPECT_LT(r.targets[0].fy, 0.0);
+}
+
+// 2M samples: the search runs once per view (not per frame), a deep zoom
+// looks at a handful of samples, and the worst case (every sample in the
+// visible X range is off-screen in Y) stays a few milliseconds.
+TEST(OffViewHint, TwoMillionSamplesCostOneSearchPerView)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    const size_t       n  = 2'000'000;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = static_cast<float>(i) * 1e-3f;
+        y[i] = 20.0f + 3.0f * std::sin(static_cast<float>(i) * 1e-5f);
+    }
+    ax.line(x, y);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    offview::OffViewTracker tracker;
+    ax.xlim(1000.0, 1000.05);   // deep zoom, then into empty Y
+    ax.ylim(100.0, 101.0);
+    ASSERT_TRUE(tracker.get(ax).show());
+    EXPECT_LT(tracker.last_samples_examined(), 200u);
+    for (int frame = 0; frame < 100; ++frame)
+        (void)tracker.get(ax);
+    EXPECT_EQ(tracker.recomputes(), 1u);   // unchanged view: cached
+
+    // Worst case: all of X visible, the band empty.
+    ax.xlim(0.0, 2000.0);
+    ax.ylim(100.0, 101.0);
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_TRUE(tracker.get(ax).show());
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_EQ(tracker.recomputes(), 2u);
+    std::printf("off-view search over 2M samples (worst case): %.2f ms\n", ms);
+    EXPECT_LT(ms, 500.0);   // generous: sanitizer / debug builds
+
+    // Data in view: the scan stops at the first visible sample.
+    ax.ylim(15.0, 25.0);
+    EXPECT_FALSE(tracker.get(ax).show());
+    EXPECT_LT(tracker.last_samples_examined(), 10u);
+}
 
 #ifdef SPECTRA_TEST_HOVER
 namespace
@@ -724,6 +864,129 @@ TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
     di.update(cur, fig);
     EXPECT_TRUE(di.nearest_point().found);
     ImGui::DestroyContext();
+}
+
+// QA S3-18: with the crosshair on, it sits on the sample the tooltip reads,
+// so the crosshair labels and the tooltip show the same X and Y.
+TEST(DataInteractionHover, CrosshairSnapsToTheSampleTheTooltipReads)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y).line_style(LineStyle::None);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    di.set_crosshair(true);
+    di.set_compare_suppressed(true);   // Measure: crosshair + single tooltip
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 455.0;   // sample 1 is at (450, 180)
+    cur.screen_y = 183.0;
+    cur.data_x   = 455.0 / 450.0;
+    cur.data_y   = 10.0 - 183.0 / 60.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+
+    CursorReadout c = di.crosshair_cursor();
+    EXPECT_TRUE(c.snapped);
+    EXPECT_DOUBLE_EQ(c.data_x, 1.0);
+    EXPECT_DOUBLE_EQ(c.data_y, 7.0);
+    EXPECT_NEAR(c.screen_x, 450.0, 1e-3);
+    EXPECT_NEAR(c.screen_y, 180.0, 1e-3);
+
+    // Compare-at-X shown instead reads at the pointer: the crosshair stays
+    // there too.
+    di.set_compare_suppressed(false);
+    c = di.crosshair_cursor();
+    EXPECT_FALSE(c.snapped);
+    EXPECT_DOUBLE_EQ(c.screen_x, 455.0);
+    // Compare turned off (Shift+C): the single tooltip, so the snap again.
+    di.set_compare_enabled(false);
+    EXPECT_TRUE(di.crosshair_cursor().snapped);
+
+    // Far from any sample: the pointer.
+    cur.screen_x = 300.0;
+    cur.screen_y = 500.0;
+    di.update(cur, fig);
+    EXPECT_FALSE(di.crosshair_cursor().snapped);
+    EXPECT_DOUBLE_EQ(di.crosshair_cursor().screen_x, 300.0);
+    ImGui::DestroyContext();
+}
+
+// QA S3-22: over a NaN or inf sample of a line (a gap) the tooltip says what
+// the value is instead of vanishing.
+TEST(DataInteractionHover, GapReadsNaNOrInf)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax  = fig.subplot(1, 1, 1);
+    const float        inf = std::numeric_limits<float>::infinity();
+    const float        nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    std::vector<float> y   = {1.0f, 2.0f, inf, 2.0f, nan, 1.0f, -inf};
+    ax.line(x, y);
+    ax.xlim(0.0, 6.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    // x = 2 is at 300 px, x = 4 at 600 px; the curve is near the bottom.
+    auto rows_at = [&](double sx)
+    {
+        const spectra::NearestPointResult n = hover_pick(fig, sx, 100.0);
+        EXPECT_TRUE(n.found);
+        EXPECT_EQ(n.kind, HoverHitKind::Gap);
+        return tooltip_rows(n);
+    };
+    auto y_of = [](const std::vector<TooltipRow>& rows)
+    {
+        for (const auto& r : rows)
+            if (r.label == "Y")
+                return r.value;
+        return std::string("<none>");
+    };
+    EXPECT_EQ(y_of(rows_at(302.0)), "+inf");
+    EXPECT_EQ(y_of(rows_at(598.0)), "NaN (gap)");
+    EXPECT_EQ(y_of(rows_at(897.0)), "-inf");
+
+    // On the curve itself the sample still wins.
+    const spectra::NearestPointResult on = hover_pick(fig, 151.0, 481.0);
+    ASSERT_TRUE(on.found);
+    EXPECT_EQ(on.kind, HoverHitKind::Vertex);
+}
+
+// The tooltip reads only what is drawn: with the view at Y 20..22.25 a sample
+// at 19.98 (5.3 px under the plot) is not picked, even with the pointer 2 px
+// above the bottom edge, inside the 8 px snap radius.  Found in the QA round 2.
+TEST(DataInteractionHover, SamplesOutsideTheViewAreNotRead)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    std::vector<float> y  = {19.98f, 19.98f, 19.98f, 19.98f, 21.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 4.0);
+    ax.ylim(20.0, 22.25);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    // Pointer at x = 1 (225 px), 2 px above the bottom edge: the sample is
+    // 7.3 px away, but under the plot.
+    const spectra::NearestPointResult under = hover_pick(fig, 225.0, 598.0);
+    if (under.found && under.distance_px <= 8.0f)
+    {
+        EXPECT_GE(under.data_y, 20.0) << "read a sample under the plot";
+    }
+
+    // The part of the line that is inside the view still reads: the sample
+    // (4, 21) at (900, 333.3).
+    const spectra::NearestPointResult on = hover_pick(fig, 897.0, 335.0);
+    ASSERT_TRUE(on.found);
+    EXPECT_LE(on.distance_px, 8.0f);
+    EXPECT_NEAR(on.data_y, 21.0, 1e-4);
 }
 
 TEST(DataInteractionLog, PicksPointInLogAxisSpace)
@@ -851,6 +1114,50 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     ASSERT_TRUE(undo.redo());
     ASSERT_EQ(di.markers().size(), 1u);
     EXPECT_EQ(di.markers()[0].series, &t);
+    ImGui::DestroyContext();
+}
+
+// "Add Data Tip at View Centre" (D) looked only at the left axis: a series on
+// the right Y axis (twinx) never got a tip, even when it was the selected one.
+TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1000.0f, 2000.0f, 3000.0f};
+    std::vector<float> yt = {20.0f, 21.0f, 22.0f, 23.0f};
+    ax.line(x, y);
+    Axes& tw   = ax.twinx();
+    auto& temp = tw.line(x, yt);
+    ax.xlim(0.0, 3.0);
+    ax.ylim(0.0, 3000.0);
+    tw.ylim(20.0, 23.0);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    CursorReadout   cur;
+    di.update(cur, fig);
+
+    // The selected series is on the right axis: the tip goes there.
+    ASSERT_TRUE(di.add_tip_near_x(ax, &temp, 2.0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &temp);
+    EXPECT_EQ(di.markers()[0].axes, &tw);
+    EXPECT_DOUBLE_EQ(di.markers()[0].data_y, 22.0);
+
+    // Zooming about it uses its height in the left axis' units.
+    double cx = 0.0, cy = 0.0;
+    ASSERT_TRUE(di.selected_tip_position(ax, cx, cy));
+    EXPECT_DOUBLE_EQ(cx, 2.0);
+    EXPECT_NEAR(cy, 2000.0, 1e-9);
+
+    // With nothing usable on the left, the right axis' first series is used.
+    di.clear_markers();
+    ax.clear_series();
+    ASSERT_TRUE(di.add_tip_near_x(ax, nullptr, 1.0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &temp);
     ImGui::DestroyContext();
 }
 

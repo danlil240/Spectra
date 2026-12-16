@@ -7,6 +7,7 @@
 #include <span>
 
 #include "core/axis_scale.hpp"
+#include "core/datetime_ticks.hpp"
 #include "data/sorted_x_query.hpp"
 
 namespace spectra::measure
@@ -71,7 +72,7 @@ bool point_at(const Series& series, size_t index, double& x, double& y)
     return true;
 }
 
-bool point_derivative(const Series& series, size_t index, float& dy_dx)
+bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window)
 {
     // A slope only means something along a drawn curve: scatter points are
     // unordered samples, so their neighbours in memory are arbitrary.
@@ -91,11 +92,54 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx)
         if (!((a > 0.0f && b > 0.0f) || (a < 0.0f && b < 0.0f)))
             return false;
     }
+    if (half_window > 0.0 && std::isfinite(half_window))
+    {
+        // Least-squares slope over the samples within ±half_window (S3-16:
+        // adjacent noisy samples gave -0.75 then -13.45 a few pixels apart).
+        // Bounded, so a huge window stays cheap.
+        constexpr size_t MAX_SIDE = 4096;
+        const double     xi       = s.x[index];
+        size_t           a        = lo;
+        size_t           b        = hi;
+        while (a > 0 && index - a < MAX_SIDE && std::abs(xi - s.x[a - 1]) <= half_window)
+            --a;
+        while (b + 1 < s.count && b - index < MAX_SIDE && std::abs(s.x[b + 1] - xi) <= half_window)
+            ++b;
+        // The window must not run back on itself (x monotonic at its ends).
+        if (a < index && index < b && (s.x[a] < xi) != (s.x[b] > xi))
+            return false;
+        double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+        for (size_t k = a; k <= b; ++k)
+        {
+            const double x = static_cast<double>(s.x[k]) - xi;
+            const double y = s.y[k];
+            if (!std::isfinite(x) || !std::isfinite(y))
+                continue;
+            n += 1.0;
+            sx += x;
+            sy += y;
+            sxx += x * x;
+            sxy += x * y;
+        }
+        const double den = n * sxx - sx * sx;
+        if (n < 2.0 || !(std::abs(den) > 0.0))
+            return false;
+        dy_dx = static_cast<float>((n * sxy - sx * sy) / den);
+        return std::isfinite(dy_dx);
+    }
     const float dx = s.x[hi] - s.x[lo];
     if (!(std::abs(dx) > 1e-30f))
         return false;
     dy_dx = (s.y[hi] - s.y[lo]) / dx;
     return std::isfinite(dy_dx);
+}
+
+double slope_half_window(const Axes* axes, double x)
+{
+    if (!axes)
+        return 0.0;
+    return SLOPE_HALF_WINDOW_PX
+           * pixel_resolution(axes->xscale(), axes->x_limits(), axes->viewport().w, x);
 }
 
 bool is_local_extremum(const Series& series, size_t index)
@@ -237,6 +281,10 @@ Measurement compute_measurement(double           x0,
                                 std::string_view y_unit)
 {
     Measurement m;
+    m.x0 = x0;
+    m.y0 = y0;
+    m.x1 = x1;
+    m.y1 = y1;
     m.dx = x1 - x0;
     m.dy = y1 - y0;
 
@@ -327,6 +375,8 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
     const Rect& vp = axes.viewport();
     f.x_resolution = pixel_resolution(f.xscale, axes.x_limits(), vp.w, x_at);
     f.y_resolution = pixel_resolution(f.yscale, axes.y_limits(), vp.h, y_at);
+    f.x_datetime   = axes.xaxis_datetime() && f.xscale == ScaleType::Linear;
+    f.y_datetime   = axes.yaxis_datetime() && f.yscale == ScaleType::Linear;
     return f;
 }
 
@@ -342,11 +392,28 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
     { return std::format("  (\xC3\x97{:.3g}, {:.2f} dec)", r, std::log10(r)); };
 
     std::vector<std::string> lines;
-    const std::string        dx_val = format_value(m.dx, fmt.x_resolution);
-    std::string              dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
+    // Start / end values, so reading the peak needs no extra hover (S3-19).
+    if (fmt.endpoints)
+    {
+        auto coord = [](double v, double res, bool datetime)
+        { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
+        auto point = [&](double x, double y)
+        {
+            return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
+                   + coord(y, fmt.y_resolution, fmt.y_datetime);
+        };
+        lines.push_back("start  " + point(m.x0, m.y0));
+        lines.push_back("end  " + point(m.x1, m.y1));
+    }
+    const std::string dx_val = format_value(m.dx, fmt.x_resolution);
+    std::string       dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
     if (m.x_ratio_valid)
         dx += ratio(m.x_ratio);
     lines.push_back(std::move(dx));
+    // A period on a time axis reads as a frequency too.
+    if (fmt.endpoints && !fmt.x_datetime && fmt.x_unit == "s" && dx_val != "0"
+        && std::isfinite(m.dx) && m.dx != 0.0)
+        lines.push_back("1/\xCE\x94x  " + std::format("{:.4g}", 1.0 / std::abs(m.dx)) + " Hz");
 
     std::string dy = "\xCE\x94y  " + with_unit(format_value(m.dy, fmt.y_resolution), fmt.y_unit);
     if (m.y_ratio_valid)

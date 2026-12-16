@@ -33,6 +33,8 @@
     #include "ui/imgui/nav_request.hpp"
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/tooltip.hpp"
+    #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -252,6 +254,51 @@ TEST_F(UiShellFixture, FallbackMenusMatchAppShellMenus)
     EXPECT_EQ(exit_item->command_id, "app.quit");
 }
 
+// S7-39: Spectra, spectra-px4 and spectra-ros share one menu skeleton (File,
+// Edit, View, Plot, the app's own menus, Tools, Help).  Spectra had no Help
+// menu, and drew Axes and Transforms after Tools.
+TEST_F(UiShellFixture, MenuBarFollowsTheSharedSkeleton)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+
+    const std::vector<std::string> expected =
+        {"File", "Edit", "View", "Plot", "Axes", "Transforms", "Tools", "Help"};
+    EXPECT_EQ(ui::shell::app_menu_order({"Axes", "Transforms"}), expected);
+    EXPECT_EQ(ui.app_shell->menu_bar().menu_names(), expected);
+    EXPECT_EQ(ui.imgui_ui->fallback_menu_bar().menu_names(), expected);
+
+    // Axes and Transforms are built each frame from the figure's state.
+    for (const char* name : {"Axes", "Transforms"})
+    {
+        SCOPED_TRACE(name);
+        const auto& source = ui.app_shell->menu_bar().menu(name).item_source();
+        ASSERT_TRUE(source);
+        EXPECT_FALSE(source().empty());
+    }
+
+    const std::pair<const char*, const char*> help_items[] = {
+        {"Keyboard Shortcuts and Mouse Gestures", "help.shortcuts"},
+        {"Online Documentation", "help.show"},
+        {"About Spectra", "help.about"},
+    };
+    for (const auto& [label, id] : help_items)
+    {
+        SCOPED_TRACE(label);
+        const auto* item = find_item(ui.app_shell->menu_bar(), "Help", label);
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(item->command_id, id);
+        EXPECT_NE(ui.cmd_registry.find(id), nullptr);
+    }
+
+    ASSERT_FALSE(ui.imgui_ui->is_about_open());
+    EXPECT_TRUE(ui.cmd_registry.execute("help.about"));
+    EXPECT_TRUE(ui.imgui_ui->is_about_open());
+    EXPECT_EQ(ui.imgui_ui->about_app_name(), "Spectra");
+}
+
 TEST_F(UiShellFixture, CorePanelListMatchesShellRegistry)
 {
     auto& ui = build(true);
@@ -288,6 +335,66 @@ TEST_F(UiShellFixture, DataSidebarTargetsTheWindowsActiveFigure)
     EXPECT_EQ(target.axes, active->axes().front().get());
     EXPECT_EQ(target.figure_id, initial_id_);
     EXPECT_EQ(target.axes_index, 0u);
+}
+
+// QA S1-19 / S1-38: opening a log from the start page shows the Data
+// sidebar through the shell.  The shell's registry still held the Inspector's
+// default (visible) from before the first frame and pushed it too, so the
+// Inspector opened beside the sidebar and squeezed the plot.
+TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+    LayoutManager& lm = ui.imgui_ui->get_layout_manager();
+    ASSERT_FALSE(lm.is_inspector_visible()) << "the Inspector starts hidden (settings default)";
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.data", true));
+    EXPECT_TRUE(lm.is_left_panel_visible());
+    EXPECT_FALSE(lm.is_inspector_visible());
+    EXPECT_FALSE(ui.app_shell->panel_visible("core.inspector"));
+
+    // Toggling a panel likewise starts from what is shown.
+    ASSERT_TRUE(ui.app_shell->toggle_panel("core.data"));
+    EXPECT_FALSE(lm.is_left_panel_visible());
+    EXPECT_FALSE(lm.is_inspector_visible());
+}
+
+// QA S1-33 / S1-32: on the start page (no figure) Ctrl+K suggested Fit Axes,
+// Toggle Grid and the like, which do nothing there, and recent files could
+// not be reached from the palette.
+TEST_F(UiShellFixture, StartPagePaletteSuggestsOpeningDataAndRecentFiles)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ASSERT_TRUE(ui.fig_mgr->figure_ids().empty());
+    ui::settings::SettingsStore store;
+    ui.imgui_ui->set_settings_store(&store);
+    const std::string recent =
+        (std::filesystem::temp_directory_path() / "spectra_palette_recent.csv").string();
+    store.add_recent_file(recent);
+
+    ui.cmd_palette.open();
+    ASSERT_GE(ui.cmd_palette.result_count(), 3u);
+    EXPECT_EQ(ui.cmd_palette.result_id(0), "file.open");
+    EXPECT_EQ(ui.cmd_palette.result_id(1), "file.recent.0");
+    for (size_t i = 0; i < 6; ++i)
+    {
+        EXPECT_NE(ui.cmd_palette.result_id(i), "view.autofit");
+        EXPECT_NE(ui.cmd_palette.result_id(i), "view.toggle_grid");
+    }
+    const Command* item = ui.cmd_registry.find("file.recent.0");
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->label, "Open Recent: spectra_palette_recent.csv");
+    ui.cmd_palette.close();
+
+    // A shorter list next time drops the stale item.
+    store.clear_recent_files();
+    ui.cmd_palette.open();
+    EXPECT_EQ(ui.cmd_registry.find("file.recent.0"), nullptr);
+    ui.cmd_palette.close();
+    ui.imgui_ui->set_settings_store(nullptr);
 }
 
 TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
@@ -385,6 +492,35 @@ TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
     ASSERT_NE(cvd, nullptr);
     EXPECT_TRUE(cvd->cascade);
     EXPECT_EQ(cvd->submenu.size(), 5u);
+}
+
+// QA S3-20 / S3-33: the panels are one cascading "Panels" row of View, and
+// 3D Spike Lines is greyed out and unchecked without 3D axes.
+TEST_F(UiShellFixture, ViewMenuPanelsCascadeAndSpikeLinesNeed3D)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1);
+    initial_id_ = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    ui.app_shell->sync_before_frame();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const auto* panels = find_item(bar, "View", "Panels");
+    ASSERT_NE(panels, nullptr);
+    EXPECT_TRUE(panels->cascade);
+    EXPECT_FALSE(panels->submenu.empty());
+
+    const auto* spikes = find_item(bar, "View", "3D Spike Lines");
+    ASSERT_NE(spikes, nullptr);
+    ASSERT_NE(ui.imgui_ui->data_interaction(), nullptr);
+    ui.imgui_ui->data_interaction()->set_spikes3d(true);
+    ASSERT_TRUE(spikes->enabled);
+    ASSERT_TRUE(spikes->checked);
+    EXPECT_FALSE(spikes->enabled());
+    EXPECT_FALSE(spikes->checked());
 }
 
 // QA S2-20 / S6-21: F hides the side panels and the nav rail (it never opens
@@ -599,6 +735,43 @@ TEST_F(UiShellFixture, LoadWorkspaceWithNoFigureCreatesFigures)
     EXPECT_NE(dynamic_cast<Axes3D*>(second->all_axes()[0].get()), nullptr);
 
     std::filesystem::remove_all(dir);
+}
+
+// ─── Nav rail tooltips ───────────────────────────────────────────────────────
+
+// QA S4-37: rail buttons whose tooltip was just their label (Inspector,
+// Plugins, Log Browser, Settings: no key bound) showed no tooltip at all.
+TEST_F(UiShellFixture, RailButtonWithoutAKeyStillHasATooltip)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ImGuiScope imgui;
+    ImGuiIO&   io = ImGui::GetIO();
+    ImVec2     lo, hi;
+    bool       tip_shown = false;
+    for (int i = 0; i < 30; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(80, 600));
+        ImGui::Begin("rail_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ui.imgui_ui->icon_label_button_rail("I",
+                                            "Inspector",
+                                            false,
+                                            nullptr,
+                                            nullptr,
+                                            72.0f,
+                                            1.0f,
+                                            "Inspector");
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        ImGui::End();
+        const ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+        tip_shown |= tip && tip->Active;
+        ImGui::Render();
+        io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    }
+    EXPECT_TRUE(tip_shown);
 }
 
 // ─── Data tooltip hides while a popup is open ────────────────────────────────
@@ -946,6 +1119,99 @@ TEST(ImGuiFocusRequest, PendingUntilTheNextFrameAppliesIt)
     };
     EXPECT_FALSE(run(false)) << "the click lands in the frame that applies the focus request";
     EXPECT_TRUE(run(true));
+}
+
+// QA S2-27: with the main window in Select, a detached or new window started
+// in Pan (its rail and status bar said Pan).  Windows share one tool now.
+TEST_F(UiShellFixture, WindowsShareTheTool)
+{
+    auto cell = std::make_shared<ToolMode>(ToolMode::Pan);
+    auto make = [&]()
+    {
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry_;
+        options.theme_mgr                = &theme_mgr_;
+        options.initial_figure_id        = initial_id_;
+        options.active_figure            = &active_figure_;
+        options.active_figure_id         = &active_figure_id_;
+        options.session                  = session_.get();
+        options.create_imgui_integration = true;
+        options.shared_tool_mode         = cell;
+        return build_window_ui_context(options);
+    };
+    auto main_window = make();
+    ASSERT_NE(main_window->imgui_ui, nullptr);
+    main_window->imgui_ui->set_interaction_mode(ToolMode::Select);
+
+    // A window opened now starts in Select.
+    auto second = make();
+    ASSERT_NE(second->imgui_ui, nullptr);
+    EXPECT_EQ(second->imgui_ui->get_interaction_mode(), ToolMode::Select);
+
+    // A tool picked in either window is the tool of both.
+    second->imgui_ui->set_interaction_mode(ToolMode::Measure);
+    EXPECT_EQ(main_window->imgui_ui->get_interaction_mode(), ToolMode::Measure);
+}
+
+// QA S2-35: clicking Data in the nav rail and leaving the pointer there left
+// the "Data (Ctrl+B)" tooltip over the panel's rows.  A click dismisses the
+// tooltip until the pointer leaves the button.
+TEST_F(UiShellFixture, RailTooltipHidesAfterAClick)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGuiContext* ctx  = ImGui::CreateContext();
+    ImGui::SetCurrentContext(ctx);
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    auto frame = [&](float mx, float my, bool down)
+    {
+        io.DeltaTime = 0.1f;
+        io.AddMousePosEvent(mx, my);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(200.0f, 200.0f));
+        ImGui::Begin("rail", nullptr, ImGuiWindowFlags_NoDecoration);
+        ui.imgui_ui->icon_label_button_rail("",
+                                            "Data",
+                                            false,
+                                            nullptr,
+                                            nullptr,
+                                            64.0f,
+                                            1.0f,
+                                            "Data (Ctrl+B)");
+        ImGui::End();
+        ImGui::Render();
+        ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+        return tip != nullptr && tip->Active;
+    };
+    const float bx = 20.0f, by = 20.0f;   // over the button
+    bool        shown = false;
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_TRUE(shown) << "hovering shows the tooltip";
+
+    frame(bx, by, true);   // click
+    frame(bx, by, false);
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_FALSE(shown) << "dismissed by the click while the pointer stays";
+
+    frame(150.0f, 150.0f, false);   // leave
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_TRUE(shown) << "back again after leaving and returning";
+
+    ImGui::DestroyContext(ctx);
+    ImGui::SetCurrentContext(prev);
 }
 
 #endif   // SPECTRA_USE_IMGUI

@@ -1191,6 +1191,13 @@ void App::init_runtime()
                     if (!has_series && (request.z_col < 0 || fig->axes().empty()))
                         fresh = false;
                 }
+                // A histogram next to other data needs a subplot of its own:
+                // a new figure when this one has no room for it (S2-38).
+                if (fig && !fresh && request.kind == PlotKind::Histogram && request.z_col < 0
+                    && !fig->axes().empty() && fig->axes().front()
+                    && !histogram_fits_on(*fig->axes().front())
+                    && !figure_has_room_for_subplot(*fig))
+                    fresh = true;
                 if (fresh)
                 {
                     active_id = fig_mgr.create_figure(FigureConfig{});

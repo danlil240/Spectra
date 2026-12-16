@@ -158,6 +158,7 @@ constexpr Synonym k_synonyms[] = {
     {"light mode", "theme"},
     {"fft", "show spectrum"},   // the plot, not Spectrum Options
     {"frequency", "spectrum"},
+    {"stats", "statistics"},   // the Statistics table (S5-27)
     {"screenshot", "export"},
     {"save image", "export"},
     {"quit", "exit"},
@@ -294,12 +295,17 @@ std::vector<CommandSearchResult> CommandRegistry::search(const std::string& quer
         break;
     }
 
+    // Ids are matched only for a query that looks like one ("view.reset",
+    // "toggle_grid"): plain words matched "panel.open_settings", so "open"
+    // listed Settings (QA S1-32).
+    const bool id_like = query.find_first_of("._") != std::string::npos;
+
     for (const auto& [id, cmd] : commands_)
     {
         // Score against label, id, and category.  The label is what the user
         // reads, so an id or category hit never outranks an equal label hit.
         int label_score = fuzzy_score(query, cmd.label);
-        int id_score    = fuzzy_score(query, cmd.id) * 2 / 3;
+        int id_score    = id_like ? fuzzy_score(query, cmd.id) * 2 / 3 : 0;
         int cat_score   = fuzzy_score(query, cmd.category) / 2;   // Category match worth less
         int syn_score   = alt_query.empty() ? 0 : fuzzy_score(alt_query, cmd.label) / 2;
 

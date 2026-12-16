@@ -186,11 +186,12 @@ void WindowPngExport::collect(VulkanBackend* vk)
 
     if (copy_to_clipboard_)
     {
-        auto png = ImageExporter::write_png_to_memory(pixels.data(), out_w, out_h);
-        if (!png.empty() && platform::copy_image_to_clipboard(png.data(), png.size()))
+        auto        png = ImageExporter::write_png_to_memory(pixels.data(), out_w, out_h);
+        std::string why;
+        if (!png.empty() && platform::copy_image_to_clipboard(png.data(), png.size(), &why))
             SPECTRA_LOG_INFO("export", "Figure copied to clipboard");
         else
-            SPECTRA_LOG_WARN("export", "Clipboard image copy failed");
+            SPECTRA_LOG_WARN("export", "Clipboard image copy failed: " + why);
     }
     else if (!path_.empty())
     {
@@ -298,9 +299,10 @@ bool export_figure_png_offscreen(const Figure&      fig,
         std::ifstream              in(job.out_path, std::ios::binary);
         const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)),
                                        std::istreambuf_iterator<char>());
-        ok = !png.empty() && platform::copy_image_to_clipboard(png.data(), png.size());
+        std::string                why;
+        ok = !png.empty() && platform::copy_image_to_clipboard(png.data(), png.size(), &why);
         if (!ok && error)
-            *error = "the clipboard did not accept the image";
+            *error = why.empty() ? "the clipboard did not accept the image" : why;
     }
     if (to_clipboard)
         fs::remove(job.out_path, ec);

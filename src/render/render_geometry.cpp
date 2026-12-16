@@ -1300,7 +1300,8 @@ void Renderer::render_grid_2d(Figure& figure)
             continue;
 
         size_t grid_bytes = grid_scratch_.size() * sizeof(float);
-        auto&  gpu        = axes_gpu_data_[axes2d];
+        watch_axes(*axes2d);
+        auto& gpu = axes_gpu_data_[axes2d];
         if (!gpu.grid_buffer[slot] || gpu.grid_capacity[slot] < grid_bytes)
         {
             if (gpu.grid_buffer[slot])

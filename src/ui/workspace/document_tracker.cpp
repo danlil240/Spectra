@@ -104,7 +104,11 @@ uint64_t figure_fingerprint(const Figure& figure)
     h.str(figure.tab_title());
     h.value(figure.axes().size());
     h.value(figure.all_axes().size());
+    // Includes the right Y axes (twinx): their series, range and label are
+    // saved too.  Which axes has one is part of the document.
     figure.for_each_axes([&h](const AxesBase* ax) { hash_axes(h, *ax); });
+    for (const auto& ax : figure.axes())
+        h.value(ax && ax->twin() ? 1 : 0);
     return h.get();
 }
 
@@ -115,6 +119,17 @@ bool DocumentTracker::detect(const Snapshot& now)
         mark_saved(now);
         return false;
     }
+
+    // A part is modified while it differs from its saved state, so undoing
+    // back to that state clears the mark again (S2-32).
+    auto check = [](Entry& e, uint64_t fp)
+    {
+        if (e.baseline == fp)
+            return false;
+        e.baseline = fp;
+        e.modified = fp != e.saved;
+        return true;   // newly changed, changing on, or back to saved
+    };
     bool changed = false;
     for (const auto& [id, fp] : now.figures)
     {
@@ -122,28 +137,12 @@ bool DocumentTracker::detect(const Snapshot& now)
         if (it == figures_.end())
         {
             // A figure that appeared since the last check (structure tracks it).
-            figures_[id] = Entry{fp, false};
+            figures_[id] = Entry{fp, fp, false};
             continue;
         }
-        if (!it->second.modified && it->second.baseline != fp)
-        {
-            it->second.modified = true;
-            changed             = true;
-        }
-        else if (it->second.modified && it->second.baseline != fp)
-        {
-            // Keeps changing: report so autosave restarts its debounce.
-            changed             = true;
-            it->second.baseline = fp;
-            it->second.modified = true;
-        }
+        changed = check(it->second, fp) || changed;
     }
-    if (structure_.baseline != now.structure)
-    {
-        structure_.baseline = now.structure;
-        structure_.modified = true;
-        changed             = true;
-    }
+    changed = check(structure_, now.structure) || changed;
     return changed;
 }
 
@@ -161,25 +160,25 @@ void DocumentTracker::absorb(const Snapshot& now)
         auto it = figures_.find(id);
         if (it == figures_.end())
         {
-            next[id] = Entry{fp, false};
+            next[id] = Entry{fp, fp, false};
             continue;
         }
         Entry e = it->second;
         if (!e.modified)
-            e.baseline = fp;
+            e.baseline = e.saved = fp;
         next[id] = e;
     }
     figures_ = std::move(next);
     if (!structure_.modified)
-        structure_.baseline = now.structure;
+        structure_.baseline = structure_.saved = now.structure;
 }
 
 void DocumentTracker::mark_saved(const Snapshot& now)
 {
     figures_.clear();
     for (const auto& [id, fp] : now.figures)
-        figures_[id] = Entry{fp, false};
-    structure_   = Entry{now.structure, false};
+        figures_[id] = Entry{fp, fp, false};
+    structure_   = Entry{now.structure, now.structure, false};
     initialized_ = true;
     forced_      = false;
 }

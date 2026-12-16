@@ -30,6 +30,7 @@
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/data/clipboard_export.hpp"
     #include "ui/figures/figure_manager.hpp"
+    #include "ui/imgui/axes_context_menu_model.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/overlay/csv_export_dialog.hpp"
     #include "ui/overlay/data_interaction.hpp"
@@ -38,7 +39,9 @@
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/window/window_manager.hpp"
     #include "ui/window/window_placement.hpp"
+    #include "shortcut_consistency.hpp"
     #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/document_tracker.hpp"
@@ -197,6 +200,44 @@ TEST(DocumentTracker, DetectFlagsUserChangesAbsorbKeepsProgramChanges)
     EXPECT_TRUE(t.is_modified());
     EXPECT_TRUE(t.is_figure_modified(1));   // document-wide mark covers each figure
     EXPECT_FALSE(t.is_figure_modified(99));
+}
+
+// QA S2-32: Ctrl+V into a new figure, then Ctrl+Z back to the empty figure,
+// left the tab's modified dot on.  A figure that is back in its saved state
+// is not modified.
+TEST(DocumentTracker, UndoingBackToTheSavedStateClearsModified)
+{
+    auto            fig = figure_with_line();
+    DocumentTracker t;
+    t.detect(snapshot_of({{1, fig.get()}}));
+    auto& ax = *fig->axes()[0];
+
+    // Paste a series: modified.
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{1.0f, 2.0f}).label("pasted");
+    EXPECT_TRUE(t.detect(snapshot_of({{1, fig.get()}})));
+    EXPECT_TRUE(t.is_figure_modified(1));
+
+    // Undo removes it again: back to the saved state.
+    ax.remove_series(ax.series().size() - 1);
+    EXPECT_TRUE(t.detect(snapshot_of({{1, fig.get()}})));
+    EXPECT_FALSE(t.is_figure_modified(1));
+    EXPECT_FALSE(t.is_modified());
+
+    // Same for an edit that is typed back.
+    const std::string title = ax.get_title();
+    ax.title("edited");
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_TRUE(t.is_modified());
+    ax.title(title);
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_FALSE(t.is_modified());
+
+    // A new tab closed again: the tab set is as saved.
+    auto fig2 = figure_with_line();
+    t.detect(snapshot_of({{1, fig.get()}, {2, fig2.get()}}));
+    EXPECT_TRUE(t.is_modified());
+    t.detect(snapshot_of({{1, fig.get()}}));
+    EXPECT_FALSE(t.is_modified());
 }
 
 // ─── Quit / close prompt state machine ───────────────────────────────────────
@@ -1050,9 +1091,9 @@ TEST(ExportFigureCsv, RegionKeepsOneAxesAndItsXRange)
     fs::remove_all(dir);
 }
 
-// On X11 the clipboard hands over a large copy in one piece, which apps such
-// as Tk cannot read (S6-17): a large copy says so and names the export.
-TEST(CopyTable, LargeCopyPointsToTheCsvExport)
+// A large copy is served with INCR on X11, so it pastes everywhere (S6-17):
+// no "some apps cannot paste this" note any more.
+TEST(CopyTable, LargeCopyIsAPlainCopy)
 {
     Figure             fig({.width = 320, .height = 240});
     std::vector<float> xs(40000);
@@ -1068,17 +1109,10 @@ TEST(CopyTable, LargeCopyPointsToTheCsvExport)
     std::string    copied;
     const auto     set_clip = [&copied](const char* text) { copied = text; };
     ASSERT_TRUE(CsvExportDialog::copy_table(fig, CsvExportOptions{}, &toasts, set_clip));
-    ASSERT_GT(copied.size(), CsvExportDialog::LARGE_PASTE_BYTES);
+    ASSERT_GT(copied.size(), 256u * 1024u);
     ASSERT_FALSE(toasts.empty());
-    const std::string detail = toasts.toasts().back().detail;
-    if (CsvExportDialog::large_paste_may_fail())
-    {
-        EXPECT_NE(detail.find("File > Export > CSV Data"), std::string::npos) << detail;
-    }
-    else
-    {
-        EXPECT_EQ(detail.find("File > Export"), std::string::npos) << detail;
-    }
+    EXPECT_EQ(toasts.toasts().back().kind, ui::ToastKind::Success);
+    EXPECT_EQ(toasts.toasts().back().detail, "All rows, tab-separated");
 
     // A small copy keeps the short message.
     Figure             small({.width = 320, .height = 240});
@@ -1097,6 +1131,21 @@ TEST(WindowTitle, ShowsDocumentAndModifiedMarker)
     EXPECT_EQ(window_title_for_document("Figure 1", "a.spectra", true),
               "• Figure 1 — a.spectra — Spectra");
     EXPECT_EQ(window_title_for_document("", "", true), "• Spectra");
+}
+
+// S7-39 follow-up: spectra-px4 and spectra-ros were titled "Figure 1 —
+// Spectra".  They name themselves and what they have open.
+TEST(WindowTitle, AdapterAppsNameThemselvesAndTheirDocument)
+{
+    spectra::test::MainAppWindow app;
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "Figure 1 — Spectra");
+
+    std::string open_log;
+    app.ui->title_app_name = "Spectra PX4";
+    app.ui->title_document = [&open_log]() { return open_log; };
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "Spectra PX4");
+    open_log = "flight.ulg";
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "flight.ulg — Spectra PX4");
 }
 
 // ─── File menu / command wiring through a real window context ────────────────
@@ -1294,6 +1343,18 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     // The dialog with size / DPI / theme / style comes first.
     ASSERT_FALSE(exp->submenu.empty());
     EXPECT_EQ(exp->submenu.front().command_id, "file.export_dialog");
+    // The empty window (start page) has nothing to export: every item is
+    // greyed, the layout too (QA S6-28); run anyway, the layout says why.
+    for (const auto& sub : exp->submenu)
+    {
+        if (!sub.separator)
+        {
+            EXPECT_TRUE(sub.enabled && !sub.enabled()) << sub.command_id;
+        }
+    }
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save_layout"));
+    ASSERT_FALSE(ui.toasts.empty());
+    EXPECT_EQ(ui.toasts.toasts().back().title, "Nothing to export");
 
     // The command bar draws Export as a cascading submenu with shortcuts.
     const auto items =
@@ -1331,6 +1392,74 @@ TEST_F(FileModelFixture, FileMenuHasOpenSaveAndExportSubmenu)
     }
     ui.layout_session.recent().clear();
     fs::remove_all(dir);
+}
+
+// One name per command (QA S6-24): the plot's right-click menu, the menu bar
+// and the command palette called the same command "Copy as Image" / "Copy
+// Figure to Clipboard" / "Copy Image", "Fit Active Axes" / "Autoscale Axes",
+// "Previous View" / "Back (Previous View)", "Link X Axes" / "Link X-Axis".
+TEST_F(FileModelFixture, CommandsHaveOneNameInMenusPaletteAndContextMenu)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    auto label_of = [&ui](const char* cmd_id) -> std::string
+    {
+        const Command* c = ui.cmd_registry.find(cmd_id);
+        return c ? c->label : std::string();
+    };
+    const std::vector<const char*> ids = {"view.autofit",
+                                          "view.back",
+                                          "view.forward",
+                                          "file.copy_to_clipboard"};
+
+    AxesContextMenuState state;
+    state.has_multiple_axes = true;
+    const auto items        = build_axes_context_menu(state, &ui.cmd_registry);
+    for (const char* cmd_id : ids)
+    {
+        bool found = false;
+        for (const auto& it : items)
+        {
+            if (it.kind == AxesMenuItemKind::Command && it.command_id == cmd_id)
+            {
+                found = true;
+                EXPECT_EQ(it.label, label_of(cmd_id)) << cmd_id;
+            }
+        }
+        EXPECT_TRUE(found) << cmd_id << " is not in the plot's context menu";
+    }
+    for (const auto& it : items)
+    {
+        if (it.kind == AxesMenuItemKind::LinkX)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_x"));
+        }
+        if (it.kind == AxesMenuItemKind::LinkY)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_y"));
+        }
+        if (it.kind == AxesMenuItemKind::LinkBoth)
+        {
+            EXPECT_EQ(it.label, label_of("axes.link_all"));
+        }
+    }
+
+    auto& bar = ui.app_shell->menu_bar();
+    for (const auto& menu : bar.menu_names())
+    {
+        for (const auto& action : bar.menu(menu).items())
+        {
+            for (const char* cmd_id : ids)
+            {
+                if (action.command_id == cmd_id)
+                {
+                    EXPECT_EQ(action.label, label_of(cmd_id)) << menu << " > " << cmd_id;
+                }
+            }
+        }
+    }
 }
 
 TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
@@ -1412,6 +1541,64 @@ TEST_F(FileModelFixture, CloseLastFigureLeavesStartPageNotQuit)
     ui.document.detect_changes();
     EXPECT_FALSE(ui.document.is_modified());
     EXPECT_TRUE(ui.document.confirm_close_window({}));
+}
+
+// Commands that cannot do anything here said nothing (QA S6-23): Play and the
+// other animation commands on a static plot, Move Figure to Window with one
+// figure, and Show Spectrum with nothing selected (a sticky red error).  Each
+// now answers with a short info toast.
+TEST_F(FileModelFixture, CommandsThatCannotRunSayWhy)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id, true);
+    active_figure_    = registry_.get(id);
+    auto last_title   = [&ui]() -> std::string
+    { return ui.toasts.empty() ? std::string() : ui.toasts.toasts().back().title; };
+
+    for (const char* cmd : {"anim.toggle_play", "anim.stop", "anim.step_forward", "anim.go_to_end"})
+    {
+        ui.toasts.clear();
+        ASSERT_TRUE(ui.cmd_registry.execute(cmd)) << cmd;
+        EXPECT_EQ(last_title(), "No animation in this figure") << cmd;
+    }
+
+    if (ui.cmd_registry.find("figure.move_to_window"))
+    {
+        ui.toasts.clear();
+        ASSERT_TRUE(ui.cmd_registry.execute("figure.move_to_window"));
+        EXPECT_EQ(last_title(), "Nothing to move");
+    }
+
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("data.show_spectrum"));
+    ASSERT_FALSE(ui.toasts.empty());
+    EXPECT_EQ(ui.toasts.toasts().back().kind, ui::ToastKind::Info);
+    EXPECT_EQ(last_title(), "No spectrum");
+}
+
+// Legacy: Save / Restore Session State were silent, and Restore on the start
+// page swapped in an empty figure without a word (QA S6-30).
+TEST_F(FileModelFixture, SessionStateSaveAndRestoreSayWhatHappened)
+{
+    const FigureId id = registry_.register_figure(figure_with_line());
+    auto&          ui = build(id);
+    active_figure_    = registry_.get(id);
+    auto last_title   = [&ui]() -> std::string
+    { return ui.toasts.empty() ? std::string() : ui.toasts.toasts().back().title; };
+
+    // Nothing saved yet, then saved (with its path), then restored.
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.load_workspace"));
+    EXPECT_EQ(last_title(), "No saved session state");
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.save_workspace"));
+    EXPECT_EQ(last_title(), "Saved session state");
+    EXPECT_NE(ui.toasts.toasts().back().detail.find("workspace.spectra"), std::string::npos);
+    ui.toasts.clear();
+    ASSERT_TRUE(ui.cmd_registry.execute("file.load_workspace"));
+    EXPECT_EQ(last_title(), "Restored session state");
+    EXPECT_EQ(ui.toasts.toasts().back().detail.rfind("1 figure (layout only, no data)", 0), 0u)
+        << ui.toasts.toasts().back().detail;
 }
 
 // ─── Review fixes: idle autosave, tab close, overlays ────────────────────────

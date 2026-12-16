@@ -214,10 +214,32 @@ void ServiceCallerPanel::draw(bool* p_open)
         refresh_requested_ = true;
     ImGui::SameLine();
     ImGui::SetNextItemWidth(180.0f);
-    if (ImGui::InputText("##svc_filter", filter_buf_, sizeof(filter_buf_)))
+    if (ImGui::InputTextWithHint("##svc_filter",
+                                 "Filter by name or type",
+                                 filter_buf_,
+                                 sizeof(filter_buf_)))
         filter_str_ = filter_buf_;
     ImGui::SameLine();
-    ImGui::TextDisabled("(%zu services)", services_snap_.size());
+    const size_t own_hidden =
+        show_own_services_
+            ? 0
+            : static_cast<size_t>(std::ranges::count_if(
+                  services_snap_,
+                  [this](const ServiceEntry& e) { return is_node_service(e.name, own_node_); }));
+    if (own_hidden > 0)
+        ImGui::TextDisabled("(%zu services, %zu own hidden)",
+                            services_snap_.size() - own_hidden,
+                            own_hidden);
+    else
+        ImGui::TextDisabled("(%zu services)", services_snap_.size());
+    if (!own_node_.empty())
+    {
+        ImGui::SameLine();
+        ImGui::Checkbox("Own##svc_own", &show_own_services_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Also list the services of Spectra's own node (%s)",
+                              own_node_.c_str());
+    }
     ImGui::Separator();
 
     // Three-pane layout using columns.
@@ -272,8 +294,11 @@ void ServiceCallerPanel::draw_service_list(float /*pane_width*/)
     };
     const std::string filter_lower = to_lower(filter_str_);
 
+    size_t shown = 0;
     for (auto& entry : services_snap_)
     {
+        if (!show_own_services_ && is_node_service(entry.name, own_node_))
+            continue;
         if (!filter_lower.empty())
         {
             if (to_lower(entry.name).find(filter_lower) == std::string::npos
@@ -293,8 +318,20 @@ void ServiceCallerPanel::draw_service_list(float /*pane_width*/)
         // Tooltip: full type string.
         if (ImGui::IsItemHovered() && !entry.type.empty())
             ImGui::SetTooltip("%s", entry.type.c_str());
+        ++shown;
     }
+    if (shown == 0)
+        ImGui::TextWrapped(filter_lower.empty()
+                               ? "No other node offers a service. While a bag is reviewed no "
+                                 "node runs; start the nodes, then press Refresh."
+                               : "No service matches the filter.");
 #endif
+}
+
+bool ServiceCallerPanel::is_node_service(const std::string& service, const std::string& node_fqn)
+{
+    return !node_fqn.empty() && service.size() > node_fqn.size() + 1
+           && service.compare(0, node_fqn.size(), node_fqn) == 0 && service[node_fqn.size()] == '/';
 }
 
 // ---------------------------------------------------------------------------
@@ -615,10 +652,14 @@ void ServiceCallerPanel::draw_history_pane()
                               | ImGuiTableFlags_SizingFixedFit,
                           ImVec2(-1.0f, table_h)))
     {
-        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+        // Fixed columns as wide as their header (or widest value), so "Service" keeps the
+        // rest of the narrow history pane.
+        const auto fit = [](const char* widest)
+        { return ImGui::CalcTextSize(widest).x + 2.0f * ImGui::GetStyle().CellPadding.x; };
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, fit("[TIMEOUT]"));
         ImGui::TableSetupColumn("Service", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Latency", ImGuiTableColumnFlags_WidthFixed, 62.0f);
-        ImGui::TableSetupColumn("Replay", ImGuiTableColumnFlags_WidthFixed, 52.0f);
+        ImGui::TableSetupColumn("Latency", ImGuiTableColumnFlags_WidthFixed, fit("Latency"));
+        ImGui::TableSetupColumn("Replay", ImGuiTableColumnFlags_WidthFixed, fit("Replay"));
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
 

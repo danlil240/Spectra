@@ -190,8 +190,10 @@ set(SPECTRA_UNIT_TESTS
     test_legend_font_size
     test_figure_manager
     test_inspector_stats
+    test_series_statistics
     test_box_zoom_overlay
     test_canvas_overlay_layer
+    test_submenu_placement
     test_undo_property
     test_workspace_v2
     test_timeline_editor
@@ -247,6 +249,7 @@ set(SPECTRA_UNIT_TESTS
     test_view_history
     test_live_measure
     test_ui_shell_welcome_gpu
+    test_context_menu_input_gpu
     test_imgui_descriptor_pool_gpu
     test_in_flight_buffers_gpu
     test_plugin_api
@@ -317,6 +320,8 @@ set(SPECTRA_UNIT_TESTS
     test_double_precision_data
     test_series_clipboard
     test_series_ops
+    test_y_axis_ops
+    test_plot_kind
     test_dock_arrange
     test_clipboard_export
     test_series_reorder
@@ -608,6 +613,7 @@ set(SPECTRA_GPU_TESTS
     test_cvd_preview_gpu
     test_embed_annotations_c
     test_ui_shell_welcome_gpu
+    test_context_menu_input_gpu
     test_imgui_descriptor_pool_gpu
     test_in_flight_buffers_gpu
     test_window_export_extent
@@ -674,11 +680,11 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # ImGui context; test_theme checks the ImGui palette apply_to_imgui() writes
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|submenu_placement|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.
-        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|imgui_descriptor_pool_gpu|shell_dock_slot)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(ui_shell_fixes|ui_shell_welcome_gpu|context_menu_input_gpu|imgui_descriptor_pool_gpu|shell_dock_slot)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # The resize case drives the GLFW window directly; glfw is PRIVATE to
@@ -868,6 +874,10 @@ endif()
 # available so the windowed cases get an X display; they skip without one.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_windowed_ui_state.cpp AND SPECTRA_USE_IMGUI)
     add_spectra_test(unit test_windowed_ui_state)
+    # The automation click case reads the open popup from the ImGui context.
+    if(DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_windowed_ui_state SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
     find_program(SPECTRA_XVFB_RUN xvfb-run)
     if(SPECTRA_XVFB_RUN AND NOT WIN32)
         add_test(NAME unit_test_windowed_ui_state_xvfb
@@ -902,6 +912,31 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_window_file_drop_glfw.cpp AND SP
     set_tests_properties(unit_test_window_file_drop_glfw PROPERTIES
         LABELS "gpu"
         RESOURCE_LOCK gpu)
+endif()
+
+# Large text on the X11 clipboard (INCR), read back the way Tk does.  Needs an
+# X display: xvfb-run when available; skips otherwise.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_USE_GLFW
+   AND DEFINED _spectra_glfw_link AND UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    find_package(X11 QUIET)
+    add_spectra_test(unit test_x11_clipboard)
+    target_link_libraries(unit_test_x11_clipboard PRIVATE ${_spectra_glfw_link})
+    if(X11_FOUND)
+        target_link_libraries(unit_test_x11_clipboard PRIVATE X11::X11)
+        target_compile_definitions(unit_test_x11_clipboard PRIVATE SPECTRA_TEST_HAS_X11)
+    endif()
+    # The CLIPBOARD selection is shared by everything on the display, and
+    # parallel `xvfb-run -a` can race for one display number: run these alone,
+    # like the other windowed tests.
+    set_tests_properties(unit_test_x11_clipboard PROPERTIES RESOURCE_LOCK gpu TIMEOUT 120)
+    find_program(SPECTRA_XVFB_RUN xvfb-run)
+    if(SPECTRA_XVFB_RUN)
+        add_test(NAME unit_test_x11_clipboard_xvfb
+            COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_x11_clipboard>)
+        set_tests_properties(unit_test_x11_clipboard_xvfb PROPERTIES
+            RESOURCE_LOCK gpu
+            TIMEOUT 120)
+    endif()
 endif()
 
 # Same, through SDL3's SDL_EVENT_DROP_FILE (SDL3 builds only).
@@ -1251,6 +1286,14 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_ros_bag_analyze PRIVATE SPECTRA_ROS2_BAG)
         add_test(NAME unit_test_ros_bag_analyze COMMAND unit_test_ros_bag_analyze)
         set_tests_properties(unit_test_ros_bag_analyze PROPERTIES LABELS "ros2")
+        if(TARGET spectra-ros-analyze)
+            # The usage line names the command, not the binary behind the wrapper.
+            add_test(NAME cli_ros_analyze_usage_names_the_command
+                COMMAND $<TARGET_FILE:spectra-ros-analyze> --help)
+            set_tests_properties(cli_ros_analyze_usage_names_the_command PROPERTIES
+                LABELS "ros2"
+                PASS_REGULAR_EXPRESSION "Usage: spectra-ros-analyze --bag")
+        endif()
     endif()
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_time_clock.cpp)

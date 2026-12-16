@@ -135,6 +135,18 @@ TEST(Px4BridgeTest, BridgeStateNames)
     EXPECT_STREQ(bridge_state_name(BridgeState::Stopped), "Stopped");
 }
 
+// S7-26: a link lost for hours reads "4 h 41 min", not "16894 s".
+TEST(Px4BridgeTest, FormatSilenceUsesMinutesAndHours)
+{
+    EXPECT_EQ(format_silence(0.0), "0 s");
+    EXPECT_EQ(format_silence(3.4), "3 s");
+    EXPECT_EQ(format_silence(119.0), "119 s");
+    EXPECT_EQ(format_silence(125.0), "2 min");
+    EXPECT_EQ(format_silence(3599.0), "59 min");
+    EXPECT_EQ(format_silence(16894.0), "4 h 41 min");
+    EXPECT_EQ(format_silence(-1.0), "0 s");
+}
+
 TEST(Px4BridgeTest, ShutdownFromDisconnected)
 {
     Px4Bridge bridge;

@@ -35,7 +35,16 @@ bool point_at(const Series& series, size_t index, double& x, double& y);
 // Central-difference dy/dx at sample @p index (one-sided at the ends).
 // Line series only, and only where x is monotonic through the sample;
 // false for scatter series, x reversals and non-finite results.
-bool point_derivative(const Series& series, size_t index, float& dy_dx);
+// With @p half_window > 0 (data X units) the slope is the least-squares fit
+// of the samples within ±half_window of the sample (at least its
+// neighbours), so dense noisy data reads the slope of the curve as drawn,
+// not of two adjacent noisy samples.
+bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window = 0.0);
+
+// Readout slope window: data X distance of SLOPE_HALF_WINDOW_PX screen pixels
+// at @p x on @p axes (0 when unknown, which means adjacent samples).
+inline constexpr double SLOPE_HALF_WINDOW_PX = 5.0;
+double                  slope_half_window(const Axes* axes, double x);
 
 // True when sample @p index of a line series is a local maximum or minimum
 // (higher, or lower, than both neighbours; one side of a flat top counts).
@@ -92,6 +101,10 @@ std::string axis_unit(std::string_view label);
 
 struct Measurement
 {
+    double x0 = 0.0;   // data-space start and end points
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
     double dx = 0.0;   // data-space deltas (end - start)
     double dy = 0.0;
 
@@ -131,12 +144,17 @@ std::string format_value(double v, double resolution);
 
 struct MeasureFormat
 {
-    std::string x_unit;
-    std::string y_unit;
+    std::string x_unit{};
+    std::string y_unit{};
     ScaleType   xscale       = ScaleType::Linear;
     ScaleType   yscale       = ScaleType::Linear;
     double      x_resolution = 0.0;   // data per pixel (0 = full precision)
     double      y_resolution = 0.0;
+    bool        x_datetime   = false;   // endpoints print as date-times
+    bool        y_datetime   = false;
+    // Lead with the start / end values and, on a time axis, add 1/Δx in Hz
+    // (the Measure tool; tip-to-tip labels sit next to tips showing them).
+    bool endpoints = false;
 };
 
 // Units (from the axis labels; seconds on a date-time axis), scales and the
@@ -145,7 +163,9 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at);
 
 // Label lines for a measurement, e.g.
 //   "Δx  3.37 s", "Δy  -203 V", "slope  -60.4 V/s", "dist  5.2 m"
-// with "(×12.5)" appended to a log axis delta.
+// with "(×12.5)" appended to a log axis delta; with fmt.endpoints first
+// "start  1, 10" and "end  4.37, -193", and "1/Δx  0.297 Hz" after Δx when X
+// is in seconds.
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt);
 
 // ─── Screen geometry ────────────────────────────────────────────────────────

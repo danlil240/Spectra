@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -331,6 +332,65 @@ TEST(DataSidebarModel, PlotFailuresSetErrorStatus)
     EXPECT_FALSE(model.plot_row(0).ok);
     EXPECT_FALSE(model.plot_field(99, 0, 0, {}).ok);
     EXPECT_EQ(logs->plotted.size(), 1u);
+}
+
+// QA S2-16: the field menu offers "Plot in New Subplot / New Figure".  The
+// host's placer makes the target and plots into it; without one, nothing
+// is offered and plot_row_in() plots into the current target.
+TEST(DataSidebarModel, PlotInNewSubplotOrFigureGoesThroughThePlacer)
+{
+    DataSidebarModel model;
+    auto*            logs = add_logs(model);
+    Figure           fig({.width = 320, .height = 240});
+    Axes&            current = fig.subplot(2, 1, 1);
+    Axes&            other   = fig.subplot(2, 1, 2);
+    model.set_target_provider(
+        [&]()
+        {
+            PlotTarget t;
+            t.axes = &current;
+            return t;
+        });
+    model.refresh();
+    const int alt = find_row(model, "alt");
+    ASSERT_GE(alt, 0);
+
+    EXPECT_FALSE(model.has_placer());
+    EXPECT_TRUE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(logs->last_target.axes, &current);
+
+    std::vector<DataSidebarModel::PlotPlace> asked;
+    model.set_placer(
+        [&](DataSidebarModel::PlotPlace place, const DataSidebarModel::PlotFn& plot)
+        {
+            asked.push_back(place);
+            if (place == DataSidebarModel::PlotPlace::NewFigure)
+                return PlotResult{false, "no room"};
+            PlotTarget t;
+            t.axes      = &other;
+            t.figure_id = 5;
+            return plot(t);
+        });
+    EXPECT_TRUE(model.has_placer());
+    EXPECT_TRUE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewSubplot).ok);
+    EXPECT_EQ(logs->last_target.axes, &other);
+    EXPECT_EQ(logs->last_target.figure_id, 5u);
+    EXPECT_EQ(model.status(), "plotted 0");
+
+    const size_t plots = logs->plotted.size();
+    EXPECT_FALSE(
+        model.plot_row_in(static_cast<size_t>(alt), DataSidebarModel::PlotPlace::NewFigure).ok);
+    EXPECT_EQ(logs->plotted.size(), plots);
+    EXPECT_EQ(model.status(), "no room");
+    EXPECT_TRUE(model.status_is_error());
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_EQ(asked[1], DataSidebarModel::PlotPlace::NewFigure);
+
+    // Not a field: the placer is not asked.
+    EXPECT_FALSE(model.plot_row_in(0, DataSidebarModel::PlotPlace::NewFigure).ok);
+    EXPECT_EQ(asked.size(), 2u);
 }
 
 TEST(DataSidebarModel, DragPayloadsNativeOrGeneric)
@@ -778,6 +838,43 @@ TEST(DataSidebar, ClosingACsvFileCanBeUndone)
     std::filesystem::remove(path);
 }
 
+// QA S1-14: a source's context menu opened with Close as its first item,
+// under the pointer.  Close is now last, after a separator.
+TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
+{
+    RowMenuState csv_file;
+    csv_file.source_row       = true;
+    csv_file.can_close        = true;
+    csv_file.can_expand       = true;
+    csv_file.provider_actions = true;
+    csv_file.has_open         = true;
+    EXPECT_EQ(row_menu_items(csv_file),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+
+    RowMenuState live = csv_file;
+    live.state        = DataSource::State::Running;
+    live.has_details  = true;
+    const auto items  = row_menu_items(live);
+    ASSERT_FALSE(items.empty());
+    EXPECT_EQ(items.front(), RowMenuItem::Stop);
+    EXPECT_EQ(items.back(), RowMenuItem::Close);
+
+    // Only Close: no separator above it.
+    RowMenuState only_close;
+    only_close.source_row = true;
+    only_close.can_close  = true;
+    EXPECT_EQ(row_menu_items(only_close), (std::vector<RowMenuItem>{RowMenuItem::Close}));
+
+    // A provider row has no Close.
+    RowMenuState provider = csv_file;
+    provider.source_row   = false;
+    EXPECT_EQ(row_menu_items(provider),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse, RowMenuItem::Open}));
+}
+
 TEST(DataSidebarProviders, TopicsGroupBySourceAndSubscribe)
 {
     using spectra::ui::topics::TopicsPanel;
@@ -985,6 +1082,57 @@ TEST(DataSidebar, DrawsWithImGui)
         ImGui::Render();
     }
     EXPECT_EQ(sidebar.model().source_count(), 2u);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// QA S2-17: "Plotted temp_c (50000 rows)" stayed under the field count for the
+// whole session.  The status is now a notice that fades after a few seconds
+// (its row stays reserved, so the tree does not move).
+TEST(DataSidebar, StatusMessageFadesOut)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    add_logs(sidebar.model());
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+
+    // Vertices the sidebar window drew this frame (text adds a quad per glyph).
+    auto frame = [&](float dt)
+    {
+        io.DeltaTime = dt;
+        ImGui::NewFrame();
+        sidebar.draw();
+        ImGui::Render();
+        ImGuiWindow* w = ImGui::FindWindowByName("##data_sidebar");
+        return w ? w->DrawList->VtxBuffer.Size : 0;
+    };
+    frame(1.0f / 60.0f);
+    const int quiet = frame(1.0f / 60.0f);
+    sidebar.model().set_status("Plotted temp_c (50000 rows)", false);
+    const int shown = frame(1.0f / 60.0f);
+    // About four vertices per glyph; other content (a caret) may differ by a
+    // quad between frames.
+    constexpr int TEXT = 40;
+    EXPECT_GT(shown, quiet + TEXT) << "the new status is drawn";
+    EXPECT_GT(frame(1.0f), quiet + TEXT) << "still shown a second later";
+    frame(10.0f);
+    EXPECT_LT(frame(1.0f / 60.0f), quiet + TEXT) << "gone after the hold and fade";
+    sidebar.model().set_status("Plotted battery_v (50000 rows)", false);
+    EXPECT_GT(frame(1.0f / 60.0f), quiet + TEXT) << "a new message shows again";
+
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
 }

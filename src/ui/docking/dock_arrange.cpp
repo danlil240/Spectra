@@ -327,4 +327,72 @@ bool close_pane_keep_tabs(DockSystem& dock, FigureId figure)
     return true;
 }
 
+const char* splitter_action_label(const SplitPane& splitter, SplitterAction action)
+{
+    const bool side_by_side = splitter.split_direction() == SplitDirection::Horizontal;
+    switch (action)
+    {
+        case SplitterAction::Equalize:
+            return "Equal Sizes";
+        case SplitterAction::Swap:
+            return "Swap Panes";
+        case SplitterAction::CloseFirst:
+            return side_by_side ? "Close Left Pane" : "Close Top Pane";
+        case SplitterAction::CloseSecond:
+            return side_by_side ? "Close Right Pane" : "Close Bottom Pane";
+    }
+    return "";
+}
+
+bool splitter_action_available(const SplitPane& splitter, SplitterAction action)
+{
+    if (splitter.is_leaf() || !splitter.first() || !splitter.second())
+        return false;
+    switch (action)
+    {
+        case SplitterAction::Equalize:
+            return std::abs(splitter.split_ratio() - 0.5f) > 1e-4f;
+        case SplitterAction::Swap:
+            return true;
+        case SplitterAction::CloseFirst:
+            return splitter.first()->is_leaf()
+                   && splitter.first()->figure_index() != INVALID_FIGURE_ID;
+        case SplitterAction::CloseSecond:
+            return splitter.second()->is_leaf()
+                   && splitter.second()->figure_index() != INVALID_FIGURE_ID;
+    }
+    return false;
+}
+
+bool apply_splitter_action(DockSystem& dock, SplitPane& splitter, SplitterAction action)
+{
+    if (!splitter_action_available(splitter, action))
+        return false;
+    switch (action)
+    {
+        case SplitterAction::Equalize:
+            splitter.set_split_ratio(0.5f);
+            break;
+        case SplitterAction::Swap:
+        {
+            // Swap the subtrees by swapping each side's contents; inner
+            // splits keep their shape (mirror of the two halves).
+            SplitPane* a = splitter.first();
+            SplitPane* b = splitter.second();
+            if (a->is_leaf() && b->is_leaf())
+                a->swap_contents(*b);
+            else
+                splitter.swap_children();
+            break;
+        }
+        case SplitterAction::CloseFirst:
+            return close_pane_keep_tabs(dock, splitter.first()->figure_index());
+        case SplitterAction::CloseSecond:
+            return close_pane_keep_tabs(dock, splitter.second()->figure_index());
+    }
+    dock.update_layout(dock.split_view().canvas_bounds());
+    dock.notify_layout_changed();
+    return true;
+}
+
 }   // namespace spectra::dock_arrange

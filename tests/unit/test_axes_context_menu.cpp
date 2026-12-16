@@ -16,13 +16,13 @@ void register_menu_commands(CommandRegistry& reg)
 {
     auto add = [&](const char* id, const char* label, const char* shortcut)
     { reg.register_command(id, label, []() {}, shortcut, "Test"); };
-    add("view.autofit", "Auto-Fit Active Axes", "A");
+    add("view.autofit", "Fit Active Axes", "A");
     add("view.reset", "Reset View", "R");
     add("view.toggle_grid", "Toggle Grid", "G");
     add("view.toggle_legend", "Toggle Legend", "L");
     add("view.toggle_crosshair", "Toggle Crosshair", "C");
     add("view.toggle_spikes_3d", "Toggle 3D Spike Lines", "");
-    add("file.copy_to_clipboard", "Copy Figure to Clipboard", "Ctrl+Shift+C");
+    add("file.copy_to_clipboard", "Copy as Image", "Ctrl+Shift+C");
     add("file.export_png", "Export PNG", "Ctrl+S");
     add("file.export_svg", "Export SVG", "Ctrl+Shift+S");
     add("file.export_pdf", "Export PDF", "");
@@ -35,18 +35,35 @@ void register_menu_commands(CommandRegistry& reg)
     add("data.spectrum_options", "Spectrum Options...", "");
 }
 
+// Both look into submenus (Link Axes, Export) too.
 const AxesMenuItem* find_command(const std::vector<AxesMenuItem>& items, const std::string& id)
 {
     for (const auto& it : items)
+    {
         if (it.kind == AxesMenuItemKind::Command && it.command_id == id)
             return &it;
+        if (const AxesMenuItem* in = find_command(it.children, id))
+            return in;
+    }
     return nullptr;
 }
 
 const AxesMenuItem* find_kind(const std::vector<AxesMenuItem>& items, AxesMenuItemKind kind)
 {
     for (const auto& it : items)
+    {
         if (it.kind == kind)
+            return &it;
+        if (const AxesMenuItem* in = find_kind(it.children, kind))
+            return in;
+    }
+    return nullptr;
+}
+
+const AxesMenuItem* find_submenu(const std::vector<AxesMenuItem>& items, const std::string& label)
+{
+    for (const auto& it : items)
+        if (it.kind == AxesMenuItemKind::Submenu && it.label == label)
             return &it;
     return nullptr;
 }
@@ -119,7 +136,7 @@ TEST(AxesContextMenu, CommandItemsCarryRegistryShortcuts)
     const auto* fit = find_command(items, "view.autofit");
     ASSERT_NE(fit, nullptr);
     EXPECT_EQ(fit->shortcut, "A");
-    EXPECT_EQ(fit->label, "Autoscale Axes");
+    EXPECT_EQ(fit->label, "Fit Active Axes");   // the menu and palette name (S6-24)
 }
 
 TEST(AxesContextMenu, MissingCommandsAreSkipped)
@@ -358,4 +375,109 @@ TEST(AxesContextMenu, Axes3DHasNoScaleSubmenus)
     const auto items = build_axes_context_menu(st, nullptr);
     EXPECT_EQ(find_kind(items, AxesMenuItemKind::Submenu), nullptr);
     EXPECT_EQ(items.front().kind, AxesMenuItemKind::AxesProperties);
+}
+
+// QA S7-13: with several subplots the menu had 3 Link, 2 Unlink and 4 image rows and ran
+// past the bottom of an 800 px window.  Linking and the export formats are one row each.
+TEST(AxesContextMenu, LinkAndExportItemsSitInSubmenus)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+
+    AxesContextMenuState st;
+    st.has_multiple_axes    = true;
+    st.is_linked            = true;
+    st.has_series_clipboard = true;
+    const auto items        = build_axes_context_menu(st, &reg);
+    expect_well_formed_separators(items);
+
+    for (const auto& it : items)
+    {
+        EXPECT_NE(it.kind, AxesMenuItemKind::LinkX);
+        EXPECT_NE(it.kind, AxesMenuItemKind::UnlinkAll);
+        EXPECT_NE(it.kind, AxesMenuItemKind::UnlinkThis);
+        EXPECT_NE(it.command_id, "file.export_png");
+        EXPECT_NE(it.command_id, "file.export_svg");
+    }
+    const AxesMenuItem* link = find_submenu(items, "Link Axes");
+    ASSERT_NE(link, nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::LinkX), nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::UnlinkThis), nullptr);
+    EXPECT_NE(find_kind(link->children, AxesMenuItemKind::UnlinkAll), nullptr);
+    const AxesMenuItem* exports = find_submenu(items, "Export");
+    ASSERT_NE(exports, nullptr);
+    ASSERT_EQ(exports->children.size(), 3u);
+    EXPECT_EQ(exports->children[0].label, "PNG...");
+    EXPECT_EQ(exports->children[0].shortcut, "Ctrl+S");
+    EXPECT_NE(find_command(items, "file.copy_to_clipboard"), nullptr);   // still one click
+    EXPECT_LE(count_actions(items), 14u);
+
+    // 3D has one format: a plain row, no one-item submenu.
+    st.is_3d       = true;
+    const auto i3d = build_axes_context_menu(st, &reg);
+    EXPECT_EQ(find_submenu(i3d, "Export"), nullptr);
+    bool png_top = false;
+    for (const auto& it : i3d)
+        png_top = png_top || it.command_id == "file.export_png";
+    EXPECT_TRUE(png_top);
+}
+
+// Smoke test of the QA round 2 batch: opened on a series, the menu listed the
+// series items above the whole subplot menu (~40 rows, taller than a 900 px
+// window) and Show Spectrum / Show Spectrogram twice.  The subplot's items now
+// sit in one submenu named after the subplot; the selection items stay.
+TEST(AxesContextMenu, OnASeriesTheSubplotItemsFoldIntoOneSubmenu)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+    reg.register_command("view.back", "Previous View", []() {}, "Alt+Left", "Test");
+    reg.register_command("figure.add_subplot_below", "Add Subplot Below", []() {}, "", "Test");
+
+    AxesContextMenuState st;
+    st.has_series_clipboard = true;
+    st.selected_series      = 1;
+    st.spectrum_views       = true;
+    st.has_multiple_axes    = true;
+    const auto plain        = build_axes_context_menu(st, &reg);
+
+    st.subplot_submenu = "Subplot 1";
+    const auto items   = build_axes_context_menu(st, &reg);
+    expect_well_formed_separators(items);
+
+    // Top level: the selection actions, the spectrum options, one subplot row.
+    ASSERT_EQ(items.back().kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items.back().label, "Subplot 1");
+    EXPECT_NE(find_submenu(items, "Spectrum Time Unit"), nullptr);
+    for (const auto& it : items)
+    {
+        EXPECT_NE(it.kind, AxesMenuItemKind::AxesProperties);
+        EXPECT_FALSE(it.kind == AxesMenuItemKind::Command && it.command_id.rfind("view.", 0) == 0)
+            << it.label;
+    }
+    // Spectrum options first, under the series' own Show Spectrum, then the selection.
+    EXPECT_EQ(items.front().kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items.front().label, "Spectrum Time Unit");
+    EXPECT_NE(find_kind(items, AxesMenuItemKind::CopySeries), nullptr);
+    // The series items above the list already offer its spectrum.
+    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
+    EXPECT_EQ(find_command(items, "data.show_spectrogram"), nullptr);
+    EXPECT_NE(find_command(items, "data.spectrum_options"), nullptr);
+    EXPECT_LE(count_actions(items), 7u);
+
+    // Everything of the subplot menu is still there, in the submenu.
+    const auto& sub = items.back().children;
+    expect_well_formed_separators(sub);
+    EXPECT_EQ(sub.front().kind, AxesMenuItemKind::AxesProperties);
+    for (const char* id :
+         {"view.autofit", "view.back", "figure.add_subplot_below", "file.copy_to_clipboard"})
+        EXPECT_NE(find_command(sub, id), nullptr) << id;
+    EXPECT_NE(find_submenu(sub, "Y Scale"), nullptr);
+    EXPECT_NE(find_submenu(sub, "Link Axes"), nullptr);
+    EXPECT_NE(find_submenu(sub, "Export"), nullptr);
+    EXPECT_EQ(find_kind(sub, AxesMenuItemKind::CopySeries), nullptr);
+
+    // The plain subplot menu (no series under the click) is unchanged.
+    EXPECT_EQ(find_submenu(plain, "Subplot 1"), nullptr);
+    EXPECT_EQ(plain.front().kind, AxesMenuItemKind::AxesProperties);
+    EXPECT_NE(find_command(plain, "data.show_spectrum"), nullptr);
 }

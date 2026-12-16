@@ -5,9 +5,11 @@
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "ui/commands/undo_manager.hpp"
@@ -23,8 +25,13 @@ bool figure_owns_axes(Figure& fig, const AxesBase* axes)
     if (!axes)
         return false;
     for (auto& ax : fig.axes_mut())
-        if (static_cast<const AxesBase*>(ax.get()) == axes)
+    {
+        // A twinx() twin (right Y axis) belongs to its host's figure.
+        if (ax
+            && (static_cast<const AxesBase*>(ax.get()) == axes
+                || (ax->twin() && static_cast<const AxesBase*>(ax->twin()) == axes)))
             return true;
+    }
     for (auto& ab : fig.all_axes_mut())
         if (ab.get() == axes)
             return true;
@@ -68,7 +75,9 @@ bool can_snapshot(const Series& series)
 {
     return dynamic_cast<const LineSeries*>(&series) || dynamic_cast<const ScatterSeries*>(&series)
            || dynamic_cast<const LineSeries3D*>(&series)
-           || dynamic_cast<const ScatterSeries3D*>(&series);
+           || dynamic_cast<const ScatterSeries3D*>(&series)
+           || dynamic_cast<const BarSeries*>(&series)
+           || dynamic_cast<const HistogramSeries*>(&series);
 }
 
 std::vector<SeriesRef> live_selection(const Host& host, const ui::SelectionContext& sel)
@@ -107,7 +116,17 @@ struct Item
     AxesRef                     owner;
     SeriesSnapshot              snap;
     std::shared_ptr<SeriesCell> cell = std::make_shared<SeriesCell>();
+    // Position in the owner's series list (legend order): recorded when the
+    // series is removed, restored when it is created again, so undo puts a
+    // moved, cut or deleted series back where it was (X2) and a replacement
+    // takes the place of the series it replaces.  It is the position in the
+    // list before the step removed anything; restoring lowest first puts
+    // every item back at it.  NO_PLACE (a new series): appended.
+    static constexpr size_t NO_PLACE = static_cast<size_t>(-1);
+    size_t                  index    = NO_PLACE;
 };
+
+}   // namespace
 
 // The cell of a live series: the one an earlier step made for it, or a new one.
 std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series)
@@ -126,6 +145,9 @@ std::shared_ptr<SeriesCell> cell_of(const Host& host, Series* series)
         (*host.cells)[series] = cell;
     return cell;
 }
+
+namespace
+{
 
 void set_live(const Host& host, const std::shared_ptr<SeriesCell>& cell, Series* series)
 {
@@ -148,6 +170,20 @@ struct Transaction
     std::vector<Item> items;
 };
 
+// Series a step has removed but that are still in their axes until the
+// host's deferred removal runs (end of the frame): positions do not count
+// them.
+using Pending = std::vector<const Series*>;
+
+std::optional<size_t> index_in(const AxesBase& axes, const Series* series)
+{
+    const auto& list = axes.series();
+    for (size_t i = 0; i < list.size(); ++i)
+        if (list[i].get() == series)
+            return i;
+    return std::nullopt;
+}
+
 void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& before)
 {
     if (auto* ax = dynamic_cast<Axes*>(&axes))
@@ -163,11 +199,41 @@ void fit_after_add(AxesBase& axes, bool was_empty, const ui::AutoFitState& befor
     }
 }
 
-// Create every item that is not there.
-void make_present(Transaction& t)
+// Where an item recorded at `index` goes in `axes` now: past `index` series,
+// not counting the ones pending removal (and `made` itself, which was just
+// appended).
+size_t raw_position(const AxesBase& axes, size_t index, const Series* made, const Pending& pending)
 {
-    for (Item& it : t.items)
+    const auto& list = axes.series();
+    if (index == Item::NO_PLACE)
+        return list.size();
+    size_t kept = 0;
+    for (size_t i = 0; i < list.size(); ++i)
     {
+        const Series* s = list[i].get();
+        if (s == made || std::find(pending.begin(), pending.end(), s) != pending.end())
+            continue;
+        if (kept == index)
+            return i;
+        ++kept;
+    }
+    return list.size();
+}
+
+// Create every item that is not there, each at its recorded place: lowest
+// place first, so every place counts the series restored before it.
+void make_present(Transaction& t, const Pending& pending = {})
+{
+    std::vector<Item*> order;
+    order.reserve(t.items.size());
+    for (Item& it : t.items)
+        order.push_back(&it);
+    std::stable_sort(order.begin(),
+                     order.end(),
+                     [](const Item* a, const Item* b) { return a->index < b->index; });
+    for (Item* itp : order)
+    {
+        Item& it = *itp;
         if (it.cell->live)
             continue;
         AxesBase* axes = resolve(t.host, it.owner);
@@ -180,6 +246,14 @@ void make_present(Transaction& t)
         Series* made = SeriesClipboard::paste_to(*axes, it.snap);
         if (made)
         {
+            if (const auto at = index_in(*axes, made))
+            {
+                size_t to = raw_position(*axes, it.index, made, pending);
+                if (to > *at)
+                    --to;   // `made` leaves its slot first
+                if (to < *at)
+                    axes->move_series(*at, to);
+            }
             set_live(t.host, it.cell, made);
             fit_after_add(*axes, was_empty, before);
         }
@@ -187,8 +261,20 @@ void make_present(Transaction& t)
 }
 
 // Remove every item that is there, keeping its latest data and style.
-void make_absent(Transaction& t)
+// Returns the removed series that the host has not taken out yet (deferred).
+Pending make_absent(Transaction& t)
 {
+    // Places first, all against the list before this step: a host that
+    // removes at once would otherwise shift the later ones.
+    for (Item& it : t.items)
+    {
+        AxesBase* axes = it.cell->live ? resolve(t.host, it.owner) : nullptr;
+        if (axes)
+            if (const auto at = index_in(*axes, it.cell->live))
+                it.index = *at;
+    }
+
+    Pending pending;
     for (Item& it : t.items)
     {
         if (!it.cell->live)
@@ -204,7 +290,10 @@ void make_absent(Transaction& t)
         ui::change_visibility_refit(axes, [&]() { live->visible(false); });
         if (t.host.remove)
             t.host.remove(axes, live);
+        if (axes_owns_series(*axes, live))
+            pending.push_back(live);
     }
+    return pending;
 }
 
 void push(const Host&                         host,
@@ -217,17 +306,16 @@ void push(const Host&                         host,
     host.undo->push(UndoAction{description,
                                [removed, added]()
                                {
-                                   if (added)
-                                       make_absent(*added);
+                                   const Pending pending = added ? make_absent(*added) : Pending{};
                                    if (removed)
-                                       make_present(*removed);
+                                       make_present(*removed, pending);
                                },
                                [removed, added]()
                                {
-                                   if (removed)
-                                       make_absent(*removed);
+                                   const Pending pending =
+                                       removed ? make_absent(*removed) : Pending{};
                                    if (added)
-                                       make_present(*added);
+                                       make_present(*added, pending);
                                }});
 }
 
@@ -312,6 +400,41 @@ size_t remove_series(const Host&                   host,
     return n;
 }
 
+std::vector<Series*> replace_series(const Host&                     host,
+                                    const std::vector<Replacement>& replacements,
+                                    const std::string&              description)
+{
+    std::vector<Series*> created;
+    auto                 removed = std::make_shared<Transaction>();
+    auto                 added   = std::make_shared<Transaction>();
+    removed->host = added->host = host;
+    for (const Replacement& r : replacements)
+    {
+        AxesBase* axes = resolve(host, r.series.owner);
+        if (!axes || !axes_owns_series(*axes, r.series.series) || !can_snapshot(*r.series.series))
+            continue;
+        Item old;
+        old.owner = r.series.owner;
+        old.cell  = cell_of(host, r.series.series);
+        removed->items.push_back(std::move(old));
+        Item made;
+        made.owner = r.series.owner;
+        made.snap  = r.with;
+        added->items.push_back(std::move(made));
+    }
+    if (removed->items.empty())
+        return created;
+    const Pending pending = make_absent(*removed);
+    for (size_t k = 0; k < added->items.size(); ++k)
+        added->items[k].index = removed->items[k].index;
+    make_present(*added, pending);
+    for (const Item& it : added->items)
+        if (it.cell->live)
+            created.push_back(it.cell->live);
+    push(host, description, removed, added);
+    return created;
+}
+
 size_t transfer_series(const Host&                   host,
                        const std::vector<SeriesRef>& series,
                        const AxesRef&                target,
@@ -341,6 +464,74 @@ size_t transfer_series(const Host&                   host,
     return added->items.size();
 }
 
+Axes* fill_new_subplot(const Host&                       host,
+                       FigureId                          figure,
+                       const Axes*                       near,
+                       const std::string&                description,
+                       const std::function<bool(Axes&)>& fill)
+{
+    Figure* fig = host.figure ? host.figure(figure) : nullptr;
+    if (!fig || !fill)
+        return nullptr;
+    const int rows_before = fig->grid_rows();
+    Axes*     made        = add_subplot(*fig, near, false);
+    if (!made)
+        return nullptr;
+
+    // One undo step that also takes the new subplot away again (X3): the
+    // contents go first, then the empty subplot is detached.  The detached
+    // axes is kept alive by the step (redo puts it back), so no pointer to
+    // it the UI may still hold (or a deferred removal) dangles.
+    struct Added
+    {
+        FigureId              figure = INVALID_FIGURE_ID;
+        Axes*                 axes   = nullptr;
+        std::unique_ptr<Axes> held;
+        size_t                slot        = 0;
+        int                   rows_before = 1;
+        int                   rows        = 1;
+        int                   cols        = 1;
+    };
+    auto added         = std::make_shared<Added>();
+    added->figure      = figure;
+    added->axes        = made;
+    added->rows_before = rows_before;
+    added->rows        = fig->grid_rows();
+    added->cols        = fig->grid_cols();
+    if (host.undo)
+        host.undo->begin_group(description);
+    const bool filled = fill(*made);
+    if (filled && host.undo)
+        host.undo->push(UndoAction{
+            description,
+            [host, added]()
+            {
+                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
+                if (!f || added->held)
+                    return;
+                added->held = detach_subplot(*f, added->axes, added->slot, added->rows_before);
+                if (added->held && host.axes_detached)
+                    host.axes_detached(added->held.get());
+            },
+            [host, added]()
+            {
+                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
+                if (f && added->held)
+                    reattach_subplot(*f, added->held, added->slot, added->rows, added->cols);
+            }});
+    if (host.undo)
+        host.undo->end_group();
+    if (!filled)
+    {
+        // Nothing went in: no empty subplot is left behind.  It was made
+        // just now, so nothing holds it yet.
+        size_t slot = 0;
+        detach_subplot(*fig, made, slot, rows_before);
+        return nullptr;
+    }
+    return made;
+}
+
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
@@ -349,14 +540,15 @@ Axes* transfer_to_new_subplot(const Host&        host,
     auto* owner = dynamic_cast<Axes*>(resolve(host, series.owner));
     if (!owner || !axes_owns_series(*owner, series.series) || !can_snapshot(*series.series))
         return nullptr;
-    Figure* fig = host.figure ? host.figure(series.owner.figure) : nullptr;
-    if (!fig)
-        return nullptr;
-    Axes* made = add_subplot(*fig, owner, false);
-    if (!made)
-        return nullptr;
-    transfer_series(host, {series}, {series.owner.figure, made}, copy, description);
-    return made;
+    return fill_new_subplot(
+        host,
+        series.owner.figure,
+        owner,
+        description,
+        [&](Axes& made) {
+            return transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
+                   > 0;
+        });
 }
 
 std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series)

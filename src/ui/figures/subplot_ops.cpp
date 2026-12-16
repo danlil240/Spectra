@@ -64,4 +64,52 @@ Axes* add_subplot(Figure& fig, const Axes* near, bool right)
     return adopt(fig.subplot(rows, cols + 1, near_row * (cols + 1) + cols + 1));
 }
 
+std::unique_ptr<Axes> detach_subplot(Figure& fig, const Axes* axes, size_t& slot, int min_rows)
+{
+    auto& list = fig.axes_mut();
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        if (!list[i] || list[i].get() != axes)
+            continue;
+        std::unique_ptr<Axes> out = std::move(list[i]);
+        slot                      = i;
+        // Out of every share group: the figure's other subplots must not
+        // follow (or keep a pointer to) an axes that is not shown.
+        out->unshare_x();
+        out->unshare_y();
+        while (!list.empty() && !list.back())
+            list.pop_back();
+        const int cols   = std::max(1, fig.grid_cols());
+        const int needed = static_cast<int>((list.size() + static_cast<size_t>(cols) - 1)
+                                            / static_cast<size_t>(cols));
+        fig.set_grid(std::max({1, min_rows, needed}), cols);
+        return out;
+    }
+    return nullptr;
+}
+
+bool reattach_subplot(Figure& fig, std::unique_ptr<Axes>& axes, size_t slot, int rows, int cols)
+{
+    if (!axes || fig.grid_cols() != cols || slot >= static_cast<size_t>(rows) * cols)
+        return false;
+    for (const auto& ax : fig.all_axes())
+    {
+        if (ax)
+            return false;   // 3D figure: not a plain 2D grid
+    }
+    auto& list = fig.axes_mut();
+    if (slot < list.size() && list[slot])
+        return false;
+    if (slot >= list.size())
+        list.resize(slot + 1);
+    list[slot] = std::move(axes);
+    fig.set_grid(std::max(rows, fig.grid_rows()), cols);
+    // Rejoin the figure's shared x / y groups.
+    if (fig.share_x() != ShareAxes::None)
+        fig.share_x(fig.share_x());
+    if (fig.share_y() != ShareAxes::None)
+        fig.share_y(fig.share_y());
+    return true;
+}
+
 }   // namespace spectra

@@ -31,12 +31,14 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/shortcut_manager.hpp"
     #include "ui/shell/app_shell.hpp"
 #endif
 
@@ -179,11 +181,15 @@ class Px4AppShell
     bool add_formula(const std::string& label, const std::string& expression, std::string& error);
 
     // Adds a Spectrum subplot (Welch PSD in dB against frequency) for the plotted field that
-    // `s` shows, titled "<label> spectrum".  False (with a toast) when `s` is not a plotted
-    // log field or has too few samples.  Live (MAVLink) fields are not supported.
+    // `s` shows, titled "<label> spectrum".  When its subplot is zoomed in on part of the log,
+    // the spectrum is of that part ("<label> spectrum (12.0-18.5 s)").  The field's spectrum
+    // subplot, when there is one, is updated instead of adding another.  False (with a toast)
+    // when `s` is not a plotted log field or has too few samples.  Live (MAVLink) fields are
+    // not supported.
     bool show_spectrum_for_series(const spectra::Series* s);
-    // Same, for a field with samples (as held by a group).
-    bool add_spectrum(const AutoPlotField& field);
+    // Same, for a field with samples (as held by a group), over log times [from, to] (the
+    // whole log when to <= from).
+    bool add_spectrum(const AutoPlotField& field, double from = 0.0, double to = 0.0);
     // The same for a Spectrogram subplot (PSD in dB over time and frequency).
     bool show_spectrogram_for_series(const spectra::Series* s);
     bool add_spectrogram(const AutoPlotField& field);
@@ -252,6 +258,13 @@ class Px4AppShell
     double load_progress() const;
     // "Loading name.ulg 42 %" while a load is in flight, else empty.
     std::string load_status_text() const;
+    // Left status bar column: the load progress, the open log(s) and the duration.  With a
+    // comparison log open both files are named with the tag their series carry ("A: x.ulg",
+    // "B: y.ulg"), so a "B: ..." legend entry can be traced to its file.
+    std::vector<StatusItem> log_status_items() const;
+    // What the window title names: "flight.ulg", "a.ulg vs b.ulg" with a
+    // comparison log, empty with no log ("Spectra PX4" alone).
+    std::string window_document_name() const;
 
     // OS drag-and-drop: a dropped .ulg/.ulog file is queued and opened on the
     // next poll() (outside the windowing backend's event callback).  Returns
@@ -260,6 +273,11 @@ class Px4AppShell
     bool handle_file_drop(const std::string& path);
     // Opens the queued dropped file, if any.  Called by poll().
     bool process_pending_file_drop();
+    // The window's open path (File > Open... on Ctrl+O, the start page, the
+    // command line) with ULogs opened in this shell, like a dropped .ulg;
+    // other files go to `next` (the main app's path).
+    std::function<bool(const std::string&)> app_file_open(
+        std::function<bool(const std::string&)> next);
     // True for paths with a ULog extension (.ulg / .ulog, any case).
     static bool is_ulog_path(const std::string& path);
 
@@ -409,6 +427,13 @@ class Px4AppShell
     bool                     save_preset(const std::string& name);
     bool                     apply_preset(const std::string& name);
     std::vector<std::string> list_presets() const;
+    // Renames saved preset `from` to `to` (sanitized); false with a toast when `to` is empty,
+    // taken or the file cannot be renamed.
+    bool rename_preset(const std::string& from, const std::string& to);
+    // Looks at the presets folder again: true (and the Presets menu is rebuilt) when files were
+    // added, removed or renamed there since the last look, also by another program.  draw()
+    // calls it every few seconds.
+    bool rescan_presets();
     // Built-in presets (px4_presets.hpp) are applied by name; a name that is
     // not built in, or a log with none of the preset's signals, plots nothing
     // and says so with one toast.
@@ -429,11 +454,19 @@ class Px4AppShell
     void set_file_chooser(std::function<std::string()> chooser);
 
 #ifdef SPECTRA_USE_IMGUI
-    // Register the px4 commands (open ULog, quit) with the app's command
-    // registry and bind their keyboard shortcuts (Ctrl+O).  Both must
+    // Register the px4 commands (open ULog, comparison, plots, live link)
+    // with the app's command registry.  They have no keys of their own: Ctrl+O
+    // is the main app's File > Open..., which opens ULogs here too.  Both must
     // outlive the shell, or call unregister_commands() before they go away.
     void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
     void unregister_commands();
+    // Main-app commands spectra-px4 does not offer (no inspector; its own
+    // About), removed from the window's palette and keys.
+    static void hide_core_commands(spectra::CommandRegistry& registry,
+                                   spectra::ShortcutManager& shortcuts);
+    // px4 commands that do what a main-app command does there (same menu
+    // place, same key); checked by the cross-app shortcut test.
+    static std::span<const spectra::CommandEquivalent> core_command_equivalents();
     // Drop the registry / shortcut pointers without touching them: for when
     // the window that owned them is already destroyed (closing it frees both).
     void forget_commands()
@@ -617,7 +650,10 @@ class Px4AppShell
     bool sync_derived_group(FigurePlots& fp, SubplotGroup& group, spectra::Axes& ax, bool rebuild);
     // Adds a subplot of `kind` made from one plotted log field; false (with a toast) when the
     // field cannot supply it.
-    bool add_frequency_view(const AutoPlotField& field, SubplotKind kind);
+    bool add_frequency_view(const AutoPlotField& field,
+                            SubplotKind          kind,
+                            double               from = 0.0,
+                            double               to   = 0.0);
     // The logged field that the plotted series `s` shows, or null.
     const AutoPlotField* field_of_series(const spectra::Series* s) const;
     // Re-evaluates the origin against the log that just loaded.
@@ -649,6 +685,7 @@ class Px4AppShell
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
+    void        draw_rename_preset_popup();
     void        draw_formula_popup();
 
     void draw_ulog_file(bool* p_open = nullptr);
@@ -737,14 +774,22 @@ class Px4AppShell
     char                                     preset_name_buf_[64]{};
     std::string                              preset_error_;
     bool                                     preset_overwrite_armed_{false};
-    bool                                     formula_popup_requested_{false};
-    char                                     formula_name_buf_[64]{};
-    char                                     formula_expr_buf_[256]{};
-    std::string                              formula_error_;
-    bool                                     comparison_offset_popup_requested_{false};
-    double                                   comparison_offset_edit_{0.0};
-    void                                     draw_comparison_offset_popup();
-    bool                                     export_csv_with_dialog();
+    // Rename Saved Preset popup: the preset being renamed (empty: closed) and the new name.
+    std::string rename_preset_from_;
+    bool        rename_popup_requested_{false};
+    char        rename_name_buf_[64]{};
+    std::string rename_error_;
+    // What rescan_presets() last saw, and when the menu last looked.
+    std::vector<std::string> presets_seen_;
+    double                   presets_scan_s_{-1.0};
+    bool                     formula_popup_requested_{false};
+    char                     formula_name_buf_[64]{};
+    char                     formula_expr_buf_[256]{};
+    std::string              formula_error_;
+    bool                     comparison_offset_popup_requested_{false};
+    double                   comparison_offset_edit_{0.0};
+    void                     draw_comparison_offset_popup();
+    bool                     export_csv_with_dialog();
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

@@ -110,6 +110,11 @@ struct SubplotGroup
     SubplotKind kind{SubplotKind::Time};
     // X axis label of a Trajectory group; empty = "East [m]".  Unused by the other kinds.
     std::string xlabel;
+    // Spectrum: the part of the log it is computed from, in the fields' own (log) time in
+    // seconds; range_to <= range_from means the whole log.
+    double range_from{0.0};
+    double range_to{0.0};
+    bool   has_range() const { return range_to > range_from; }
 
     // The lines of a Spectrum / Trajectory group, computed when the group is built or its
     // fields change (not every frame), and the series that show them.

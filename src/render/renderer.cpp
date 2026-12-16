@@ -444,6 +444,27 @@ void Renderer::notify_axes_removed(const AxesBase* axes)
     legend_best_corner_.erase(axes);
 }
 
+void Renderer::notify_axes_destroyed(const AxesBase* axes)
+{
+    if (!axes)
+        return;
+    // ~AxesBase is running: its series are still listed and go with it.
+    for (const auto& s : axes->series())
+        if (s)
+            notify_series_removed(s.get());
+    notify_axes_removed(axes);
+}
+
+void Renderer::watch_axes(AxesBase& axes)
+{
+    const auto& cb   = axes.destroyed_callback();
+    const auto* hook = cb.target<AxesDestroyedHook>();
+    // Keep a hook of a live renderer (or another owner's callback).
+    if (cb && !(hook && hook->renderer.expired()))
+        return;
+    axes.set_destroyed_callback(AxesDestroyedHook{self_token_});
+}
+
 void Renderer::notify_figure_removed(const Figure* figure)
 {
     // Drop "Best" legend hysteresis for the figure's 2D axes too, so a later
@@ -528,6 +549,8 @@ void Renderer::render_text(float screen_width, float screen_height)
 
 Renderer::~Renderer() noexcept
 {
+    // Axes destroyed from now on must not call back into this renderer.
+    self_token_.reset();
     try
     {
         // Wait for GPU to finish using all resources before destroying them
@@ -1047,6 +1070,7 @@ void Renderer::render_axes(AxesBase&   axes,
                            uint32_t    fig_height,
                            const Rect* scissor)
 {
+    watch_axes(axes);
     // Skip axes entirely outside the framebuffer (scrolled off-screen)
     if (viewport.y + viewport.h < 0.0f || viewport.y > static_cast<float>(fig_height))
         return;

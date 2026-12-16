@@ -159,3 +159,63 @@ TEST(DockArrange, ClosePaneKeepsItsTabs)
     // The neighbour keeps showing its own figure.
     EXPECT_EQ(dock.split_view().pane_for_figure(3)->figure_index(), 2u);
 }
+
+// QA S2-21: right-clicking the splitter between two panes opened no menu.
+// Its menu offers Equal Sizes, Swap Panes and Close Left / Right Pane.
+TEST(DockArrange, SplitterMenuActions)
+{
+    using dock_arrange::SplitterAction;
+    DockSystem dock;
+    with_canvas(dock);
+    ASSERT_NE(dock.split_figure_right(0, 1), nullptr);
+    SplitPane* split = dock.split_view().root();
+    ASSERT_TRUE(split && !split->is_leaf());
+    split->set_split_ratio(0.3f);
+    dock.update_layout(dock.split_view().canvas_bounds());
+
+    EXPECT_STREQ(dock_arrange::splitter_action_label(*split, SplitterAction::CloseFirst),
+                 "Close Left Pane");
+    EXPECT_STREQ(dock_arrange::splitter_action_label(*split, SplitterAction::CloseSecond),
+                 "Close Right Pane");
+
+    // Equal sizes.
+    ASSERT_TRUE(dock_arrange::splitter_action_available(*split, SplitterAction::Equalize));
+    EXPECT_TRUE(dock_arrange::apply_splitter_action(dock, *split, SplitterAction::Equalize));
+    EXPECT_FLOAT_EQ(split->split_ratio(), 0.5f);
+    EXPECT_FALSE(dock_arrange::splitter_action_available(*split, SplitterAction::Equalize));
+
+    // Swap: figure 1 moves to the left pane, 0 to the right.
+    EXPECT_TRUE(dock_arrange::apply_splitter_action(dock, *split, SplitterAction::Swap));
+    EXPECT_EQ(split->first()->figure_index(), 1u);
+    EXPECT_EQ(split->second()->figure_index(), 0u);
+    EXPECT_LT(dock.split_view().pane_for_figure(1)->bounds().x,
+              dock.split_view().pane_for_figure(0)->bounds().x);
+
+    // Close the right pane: its tab moves to the left one.
+    EXPECT_TRUE(dock_arrange::apply_splitter_action(dock, *split, SplitterAction::CloseSecond));
+    EXPECT_EQ(leaves(dock).size(), 1u);
+    EXPECT_EQ(all_tabs(dock), (std::vector<FigureId>{0, 1}));
+}
+
+TEST(DockArrange, SplitterSwapMovesNestedSplits)
+{
+    using dock_arrange::SplitterAction;
+    DockSystem dock;
+    with_canvas(dock);
+    ASSERT_NE(dock.split_figure_right(0, 1), nullptr);
+    ASSERT_NE(dock.split_figure_down(1, 2), nullptr);   // right side: 1 over 2
+    SplitPane* root = dock.split_view().root();
+    ASSERT_TRUE(root->second() && !root->second()->is_leaf());
+    // The right side is a split: it cannot be closed as one pane.
+    EXPECT_FALSE(dock_arrange::splitter_action_available(*root, SplitterAction::CloseSecond));
+    EXPECT_TRUE(dock_arrange::splitter_action_available(*root, SplitterAction::CloseFirst));
+
+    EXPECT_TRUE(dock_arrange::apply_splitter_action(dock, *root, SplitterAction::Swap));
+    const Rect p0 = dock.split_view().pane_for_figure(0)->bounds();
+    const Rect p1 = dock.split_view().pane_for_figure(1)->bounds();
+    const Rect p2 = dock.split_view().pane_for_figure(2)->bounds();
+    EXPECT_GT(p0.x, p1.x);   // figure 0 is now on the right
+    EXPECT_FLOAT_EQ(p1.x, p2.x);
+    EXPECT_LT(p1.y, p2.y);   // 1 still over 2
+    EXPECT_EQ(all_tabs(dock), (std::vector<FigureId>{0, 1, 2}));
+}

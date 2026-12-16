@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "legend_interaction.hpp"
+    #include "legend_swatch.hpp"
     #include "visibility_refit.hpp"
     #include "ui/commands/series_ops.hpp"
 
@@ -84,6 +85,11 @@ float sample_line_width(const Series& s)
         w = l3->width();
     return std::clamp(w, 1.5f, 4.0f);
 }
+
+}   // namespace
+
+// Line and marker samples (legend_swatch.hpp): also drawn by the Inspector's
+// Line Style and Marker pickers.
 
 // Horizontal line sample from x0 to x1 in the dash pattern of @p style.
 void draw_line_sample(ImDrawList* dl,
@@ -218,6 +224,9 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
             break;
     }
 }
+
+namespace
+{
 
 // The swatch of one legend row, in the SWATCH_SIZE wide column starting at
 // (@p x, row centre @p cy).
@@ -532,7 +541,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
     {
         float w = 0.0f;
         for (const Series* s : entries)
-            w = std::max(w, std::min(text_w(s->label()), MAX_LABEL_BUDGET));
+            w = std::max(w,
+                         std::min(text_w(legend_layout::entry_label(axes, *s)), MAX_LABEL_BUDGET));
         return w;
     };
     float max_label_w = widest_label();
@@ -551,8 +561,16 @@ bool LegendInteraction::draw(AxesBase&           axes,
         {
             const float fit = (strip_w - fixed_w) / max_label_w;
             font_size       = std::max(layout_px, std::floor(font_size * fit));
-            row_height      = font_size + 6.0f;
             max_label_w     = widest_label();
+            // Text width is not exactly proportional to the font size (glyph
+            // advances are rounded), so the estimate can be a pixel too wide
+            // and cut the label ("accel..." at 125% UI scale, X4).
+            while (font_size > layout_px && fixed_w + max_label_w > strip_w)
+            {
+                font_size   = std::max(layout_px, font_size - 1.0f);
+                max_label_w = widest_label();
+            }
+            row_height = font_size + 6.0f;
         }
     }
 
@@ -737,6 +755,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
             {
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
+                    drag_armed_      = true;
+                    drag_figure_     = figure_id;
+                    drag_press_time_ = ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left];
+                    dragging_        = false;
                     drag_axes_index_ = axes_index;
                     drag_start_mx_   = ImGui::GetIO().MousePos.x;
                     drag_start_my_   = ImGui::GetIO().MousePos.y;
@@ -747,7 +769,11 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             }
 
-            if (drag_axes_index_ == axes_index && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            // This legend's drag, and still the press that started it.
+            const bool own_drag =
+                drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index
+                && drag_press_time_ == ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left];
+            if (own_drag && ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
                 const float dmx = ImGui::GetIO().MousePos.x - drag_start_mx_;
                 const float dmy = ImGui::GetIO().MousePos.y - drag_start_my_;
@@ -760,9 +786,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     consumed  = true;
                 }
             }
-            else if (dragging_ && drag_axes_index_ == axes_index)
+            else if (drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
             {
-                dragging_ = false;
+                dragging_   = false;
+                drag_armed_ = false;
             }
         }
 
@@ -941,11 +968,12 @@ bool LegendInteraction::draw_entry_row(Series&         s,
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
-    const ImU32 text_col    = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
-    const float label_x     = row_x + SWATCH_SIZE + SWATCH_GAP;
-    const float label_y     = row_y + (row_h - style.font_size) * 0.5f;
-    const std::string& full = s.label();
-    auto               text_w = [&](const std::string& t, FontSize)
+    const ImU32 text_col = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
+    const float label_x  = row_x + SWATCH_SIZE + SWATCH_GAP;
+    const float label_y  = row_y + (row_h - style.font_size) * 0.5f;
+    const std::string full =
+        drawing_axes_ ? legend_layout::entry_label(*drawing_axes_, s) : s.label();
+    auto text_w = [&](const std::string& t, FontSize)
     { return style.font->CalcTextSizeA(style.font_size, FLT_MAX, 0.0f, t.c_str()).x; };
     const FittedText label =
         elide_middle_

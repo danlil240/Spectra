@@ -633,3 +633,32 @@ TEST(ExpressionEngineEdge, EvaluateBeforeCompileIsNaN)
 // main
 // ---------------------------------------------------------------------------
 // Uses GTest::gtest_main — no custom main needed.
+
+// S5-28: errors say where and what to write instead.
+TEST(ExpressionEngineCompile, ErrorsGiveAPositionAndAHint)
+{
+    ExpressionEngine eng;
+
+    auto r = eng.compile("if(1 > 0, 1, 0)");
+    ASSERT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("Unknown function 'if'"), std::string::npos) << r.error;
+    EXPECT_NE(r.error.find("cond ? a : b"), std::string::npos) << r.error;
+    EXPECT_EQ(r.error_col, 0);
+
+    r = eng.compile("2 * foor(1)");
+    ASSERT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("did you mean floor?"), std::string::npos) << r.error;
+    EXPECT_EQ(r.error_col, 4);
+
+    r = eng.compile("zzzzzz(1)");
+    ASSERT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("the functions are sqrt, "), std::string::npos) << r.error;
+
+    r = eng.compile("(1 + 1");
+    ASSERT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("close the '(' at column 1"), std::string::npos) << r.error;
+
+    r = eng.compile("1 *");
+    ASSERT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("a value is missing"), std::string::npos) << r.error;
+}

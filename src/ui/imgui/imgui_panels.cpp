@@ -14,7 +14,9 @@
     #include "../data_sidebar/data_sidebar.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
+    #include "ui/app/zoom_level.hpp"
     #include "ui/commands/welcome_actions.hpp"
+    #include "ui/docking/dock_arrange.hpp"
     #include "ui/figures/empty_axes_hint.hpp"
     #include "ui/commands/shortcut_manager.hpp"
     #include "ui/input/axes_selection.hpp"
@@ -1072,18 +1074,25 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      data_interaction_ ? data_interaction_->active_axes() : nullptr;
                  const CursorReadout* cur =
                      data_interaction_ ? &data_interaction_->last_cursor() : nullptr;
+                 const Axes3D* cur_3d =
+                     data_interaction_ ? data_interaction_->nearest_point().axes3d : nullptr;
+                 auto              span = [](AxisLimits l) { return std::abs(l.max - l.min); };
                  const std::string cursor_buf =
-                     cursor_data_3d_ ? ui::format_status_cursor(cursor_data_valid_,
-                                                                true,
-                                                                cursor_data_x_,
-                                                                cursor_data_y_,
-                                                                cursor_data_z_)
-                                     : ui::format_cursor_status(cur_axes,
-                                                                cursor_data_valid_,
-                                                                cursor_data_x_,
-                                                                cursor_data_y_,
-                                                                cur ? cur->screen_x : 0.0,
-                                                                cur ? cur->screen_y : 0.0);
+                     cursor_data_3d_
+                         ? ui::format_status_cursor(cursor_data_valid_,
+                                                    true,
+                                                    cursor_data_x_,
+                                                    cursor_data_y_,
+                                                    cursor_data_z_,
+                                                    cur_3d ? span(cur_3d->x_limits()) : 0.0,
+                                                    cur_3d ? span(cur_3d->y_limits()) : 0.0,
+                                                    cur_3d ? span(cur_3d->z_limits()) : 0.0)
+                         : ui::format_cursor_status(cur_axes,
+                                                    cursor_data_valid_,
+                                                    cursor_data_x_,
+                                                    cursor_data_y_,
+                                                    cur ? cur->screen_x : 0.0,
+                                                    cur ? cur->screen_y : 0.0);
                  draw_pill(cursor_buf.c_str(),
                            colors.text_secondary,
                            colors.bg_tertiary,
@@ -1188,18 +1197,11 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  for (const auto& ax : current_figure_->axes())
                      zoom_fig_live = zoom_fig_live || (ax && ax->has_presented_buffer());
              }
-             if (!zoom_fig_live && std::abs(zoom_level_ - 1.0f) > 0.005f
-                 && std::isfinite(zoom_level_))
+             const std::string zoom_buf =
+                 zoom_fig_live ? std::string() : zoom_chip_label(zoom_level_, zoom_level_y_);
+             if (!zoom_buf.empty())
              {
                  ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
-                 const double z = static_cast<double>(zoom_level_);
-                 std::string  zoom_buf;
-                 if (z >= 1e4 || z < 1e-3)
-                     zoom_buf = std::format("Zoom {:.1e}\u00d7", z);
-                 else if (z >= 10.0)
-                     zoom_buf = std::format("Zoom {:.0f}\u00d7", z);
-                 else
-                     zoom_buf = std::format("Zoom {:.2g}\u00d7", z);
                  const ImVec2 pill_pos = ImGui::GetCursorScreenPos();
                  draw_pill(zoom_buf.c_str(),
                            colors.text_secondary,
@@ -1219,9 +1221,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip(
-                         "Horizontal zoom of the first plot relative to its fitted view.\n"
-                         "Click to fit the view to the data.");
+                     ImGui::SetTooltip("Zoom of the first plot relative to its fitted view.\n"
+                                       "Click to fit the view to the data.");
                  }
              }
 
@@ -1294,8 +1295,13 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              const float perf_gap  = ui::tokens::STATUS_BAR_PERF_GAP;
              const float fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H;
              const float fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V;
+             // The badge keeps one width for "Idle" and any "NN fps", so it
+             // does not jump on each interaction (QA S4-34).
+             const float fps_text_w = ImGui::CalcTextSize(fps_buf.c_str()).x;
+             const float fps_slot_w =
+                 std::max(fps_text_w, ImGui::CalcTextSize(ui::FpsBadgeState::kWidestLabel).x);
              const float right_w =
-                 ImGui::CalcTextSize(fps_buf.c_str()).x + fps_pad_h * 2.0f
+                 fps_slot_w + fps_pad_h * 2.0f
                  + (show_gpu ? perf_gap + ImGui::CalcTextSize(gpu_buf.c_str()).x : 0.0f);
              const float right_x =
                  ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
@@ -1317,17 +1323,18 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              // Light chrome gets a pale success tint instead of the glass
              // palette's dark-green badge; all readouts are contrast-checked.
+             // One (neutral) look in both states: a badge that turned green on
+             // every pan or zoom read as flicker (QA S4-34).
              const ui::StatusPerfColors perf =
                  ui::status_perf_colors(colors,
-                                        fps_live,
+                                        false,
                                         theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f);
 
              {
-                 ImVec2           text_sz  = ImGui::CalcTextSize(fps_buf.c_str());
                  ImVec2           cursor_p = ImGui::GetCursorScreenPos();
                  ImVec2           pill_min(cursor_p.x - fps_pad_h,
                                  cursor_p.y - (pill_h - text_h) * 0.5f - fps_pad_v);
-                 ImVec2           pill_max(cursor_p.x + text_sz.x + fps_pad_h,
+                 ImVec2           pill_max(cursor_p.x + fps_slot_w + fps_pad_h,
                                  cursor_p.y + text_h + (pill_h - text_h) * 0.5f + fps_pad_v);
                  const ui::Color& fps_fill   = perf.fps_fill;
                  const ui::Color& fps_border = perf.fps_border;
@@ -1351,6 +1358,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                              1.0f);
                  ImGui::PushStyleColor(ImGuiCol_Text,
                                        ImVec4(fps_text.r, fps_text.g, fps_text.b, 1.0f));
+                 ImGui::SetCursorScreenPos(
+                     ImVec2(cursor_p.x + (fps_slot_w - fps_text_w) * 0.5f, cursor_p.y));
                  ImGui::TextUnformatted(fps_buf.c_str());
                  if (ImGui::IsItemHovered())
                      ImGui::SetTooltip(fps_live
@@ -1361,7 +1370,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              if (show_gpu)
              {
-                 ImGui::SameLine(0.0f, perf_gap);
+                 ImGui::SameLine(0.0f, perf_gap + (fps_slot_w - fps_text_w) * 0.5f);
                  // SameLine returns to the line's top (the fps text was placed with
                  // SetCursorPosY inside a SameLine), so centre the GPU readout again.
                  ImGui::SetCursorPosY((bar_h - text_h) * 0.5f);
@@ -1374,6 +1383,74 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              ImGui::PopFont();
          }});
+}
+
+std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::splitter_menu_items(
+    SplitPane::PaneId splitter)
+{
+    std::vector<MenuItem> items;
+    SplitPane*            root = dock_system_ ? dock_system_->split_view().root() : nullptr;
+    SplitPane*            node = root ? root->find_by_id(splitter) : nullptr;
+    if (!node || node->is_leaf())
+        return items;
+    using dock_arrange::SplitterAction;
+    auto add = [&](SplitterAction action)
+    {
+        MenuItem item(dock_arrange::splitter_action_label(*node, action));
+        if (dock_arrange::splitter_action_available(*node, action))
+            item.callback = [this, splitter, action, label = item.label]()
+            {
+                auto run = [this, splitter, action]()
+                {
+                    SplitPane* r = dock_system_ ? dock_system_->split_view().root() : nullptr;
+                    if (SplitPane* n = r ? r->find_by_id(splitter) : nullptr)
+                        dock_arrange::apply_splitter_action(*dock_system_, *n, action);
+                };
+                if (dock_step_)
+                    dock_step_(label, run);   // one undo step
+                else
+                    run();
+            };
+        items.push_back(std::move(item));
+    };
+    add(SplitterAction::Equalize);
+    if (command_registry_ && command_registry_->find("view.equalize_splits")
+        && dock_system_->split_view().pane_count() > 2)
+        items.emplace_back("Equal Sizes for All Panes",
+                           [this]() { command_registry_->execute("view.equalize_splits"); });
+    add(SplitterAction::Swap);
+    items.emplace_back("", nullptr);
+    add(SplitterAction::CloseFirst);
+    add(SplitterAction::CloseSecond);
+    return items;
+}
+
+void ImGuiIntegration::draw_splitter_menu()
+{
+    const auto& colors = theme_colors();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_1));
+    ImGui::PushStyleColor(
+        ImGuiCol_PopupBg,
+        ImVec4(colors.bg_elevated.r, colors.bg_elevated.g, colors.bg_elevated.b, 1.0f));
+    ImGui::PushStyleColor(
+        ImGuiCol_Border,
+        ImVec4(colors.border_subtle.r, colors.border_subtle.g, colors.border_subtle.b, 0.4f));
+    if (ImGui::BeginPopup("##splitter_ctx"))
+    {
+        const auto items = splitter_menu_items(splitter_menu_pane_);
+        if (items.empty() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            ImGui::CloseCurrentPopup();   // the split went away
+        else
+            draw_menu_rows(items, 0);
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(4);
 }
 
 void ImGuiIntegration::draw_split_view_splitters()
@@ -1484,6 +1561,13 @@ void ImGuiIntegration::draw_split_view_splitters()
         {
             dock_system_->begin_splitter_drag(mouse.x, mouse.y);
         }
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+                 && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+        {
+            // Right-click: Equal Sizes, Swap, Close Left / Right Pane (S2-21).
+            splitter_menu_pane_ = hovered_splitter->id();
+            ImGui::OpenPopup("##splitter_ctx");
+        }
     }
 
     if (dock_system_->is_dragging_splitter())
@@ -1576,6 +1660,7 @@ void ImGuiIntegration::draw_split_view_splitters()
     };
 
     draw_splitters(dock_system_->split_view().root());
+    draw_splitter_menu();
 
     // Draw active pane border highlight
     for (const auto& info : pane_infos)

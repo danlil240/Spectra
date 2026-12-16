@@ -80,6 +80,16 @@ struct ShortcutBinding
     std::string command_id;
 };
 
+// A command of spectra-px4 or spectra-ros that does, in that app, what a main
+// app command does, and so takes its key (spectra-ros: Ctrl+S saves the
+// session where Spectra saves the workspace).  The apps' shortcut tables are
+// checked against these pairs (tests/util/shortcut_consistency.hpp).
+struct CommandEquivalent
+{
+    const char* core_id;
+    const char* app_id;
+};
+
 // Manages keyboard shortcut bindings and dispatches key events to commands.
 // Thread-safe for bind/unbind. on_key should be called from the main thread.
 class ShortcutManager

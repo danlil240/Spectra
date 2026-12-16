@@ -1,5 +1,7 @@
 #include "axes_context_menu_model.hpp"
 
+#include <iterator>
+
 #include "ui/commands/command_registry.hpp"
 
 namespace spectra
@@ -151,6 +153,14 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
                                                   const CommandRegistry*      registry)
 {
     MenuBuilder m(registry);
+    // On a series, the spectrum and selection items stay at the top level
+    // (spectrum first, under the series' own Show Spectrum) and the subplot's
+    // items (m) fold into one submenu (QA round 2 smoke test).
+    const bool   on_series = !state.subplot_submenu.empty();
+    MenuBuilder  selection(registry);
+    MenuBuilder  spectrum(registry);
+    MenuBuilder& sel  = on_series ? selection : m;
+    MenuBuilder& spec = on_series ? spectrum : m;
 
     // ── Styling first: what people right-click a plot for ────────────────
     if (state.has_inspector)
@@ -168,47 +178,51 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     {
         if (state.selected_series > 0)
         {
-            m.action(AxesMenuItemKind::CopySeries,
-                     counted("Copy", state.selected_series),
-                     "series.copy");
-            m.action(AxesMenuItemKind::CutSeries,
-                     counted("Cut", state.selected_series),
-                     "series.cut");
-            m.action(AxesMenuItemKind::DeleteSeries,
-                     counted("Delete", state.selected_series),
-                     "series.delete",
-                     true);
+            sel.action(AxesMenuItemKind::CopySeries,
+                       counted("Copy", state.selected_series),
+                       "series.copy");
+            sel.action(AxesMenuItemKind::CutSeries,
+                       counted("Cut", state.selected_series),
+                       "series.cut");
+            sel.action(AxesMenuItemKind::DeleteSeries,
+                       counted("Delete", state.selected_series),
+                       "series.delete",
+                       true);
         }
         if (state.clipboard_series > 0)
         {
-            m.action(AxesMenuItemKind::PasteSeries,
-                     counted("Paste", state.clipboard_series),
-                     "series.paste");
+            sel.action(AxesMenuItemKind::PasteSeries,
+                       counted("Paste", state.clipboard_series),
+                       "series.paste");
         }
-        m.separator();
+        sel.separator();
     }
     if (state.spectrum_views)
     {
-        m.command("data.show_spectrum");
-        m.command("data.show_spectrogram");
+        // On a series, the series items already offer its spectrum (S5-14).
+        if (!on_series)
+        {
+            spec.command("data.show_spectrum");
+            spec.command("data.show_spectrogram");
+        }
         if (registry && registry->find("data.show_spectrum"))
-            m.submenu("Spectrum Time Unit", time_unit_choices(state));
-        m.command("data.spectrum_options");
-        m.separator();
+            spec.submenu("Spectrum Time Unit", time_unit_choices(state));
+        spec.command("data.spectrum_options");
+        spec.separator();
     }
     else if (state.spectrum_figure)
     {
-        m.command("data.spectrum_options");
-        m.separator();
+        spec.command("data.spectrum_options");
+        spec.separator();
     }
 
     // ── View ─────────────────────────────────────────────────────────────
-    m.command("view.autofit", "Autoscale Axes");
+    m.command("view.autofit");
     m.command("view.reset");
     if (!state.is_3d)
     {
-        m.command("view.back", "Previous View");
-        m.command("view.forward", "Next View");
+        m.command("view.back");
+        m.command("view.forward");
     }
     m.command("view.toggle_grid");
     m.command("view.toggle_legend");
@@ -238,37 +252,78 @@ std::vector<AxesMenuItem> build_axes_context_menu(const AxesContextMenuState& st
     m.separator();
 
     // ── Axis linking (only meaningful with several axes) ─────────────────
+    // One "Link Axes" row instead of five, so the menu fits an 800 px window (QA S7-13).
     if (state.has_multiple_axes)
     {
-        if (state.is_3d)
+        std::vector<AxesMenuItem> link;
+        auto                      add = [&](AxesMenuItemKind kind, const char* label, bool danger)
         {
-            m.action(AxesMenuItemKind::Link3D, "Link 3D Axes (XYZ)");
-        }
+            AxesMenuItem item;
+            item.kind   = kind;
+            item.label  = label;
+            item.danger = danger;
+            link.push_back(std::move(item));
+        };
+        if (state.is_3d)
+            add(AxesMenuItemKind::Link3D, "Link 3D Axes (XYZ)", false);
         else
         {
-            m.action(AxesMenuItemKind::LinkX, "Link X-Axis");
-            m.action(AxesMenuItemKind::LinkY, "Link Y-Axis");
-            m.action(AxesMenuItemKind::LinkBoth, "Link Both Axes");
+            add(AxesMenuItemKind::LinkX, "Link X Axes", false);
+            add(AxesMenuItemKind::LinkY, "Link Y Axes", false);
+            add(AxesMenuItemKind::LinkBoth, "Link All Axes", false);
         }
+        link.push_back(AxesMenuItem{});
         if (state.is_linked)
         {
-            m.separator();
-            m.action(AxesMenuItemKind::LinkGroupsInfo, "");
-            m.action(AxesMenuItemKind::UnlinkThis, "Unlink This Subplot", nullptr, true);
+            add(AxesMenuItemKind::LinkGroupsInfo, "", false);
+            add(AxesMenuItemKind::UnlinkThis, "Unlink This Subplot", true);
         }
-        m.action(AxesMenuItemKind::UnlinkAll, "Unlink All", nullptr, true);
+        add(AxesMenuItemKind::UnlinkAll, "Unlink All", true);
+        m.submenu("Link Axes", std::move(link));
         m.separator();
     }
 
     // ── Image / export ───────────────────────────────────────────────────
-    m.command("file.copy_to_clipboard", "Copy Image");
-    m.command("file.export_png", "Export PNG...");
-    if (!state.is_3d)
+    m.command("file.copy_to_clipboard");
+    if (state.is_3d)
+        m.command("file.export_png", "Export PNG...");
+    else
     {
-        m.command("file.export_svg", "Export SVG...");
-        m.command("file.export_pdf", "Export PDF...");
+        // The three formats in one "Export" row.
+        MenuBuilder exports(registry);
+        exports.command("file.export_png", "PNG...");
+        exports.command("file.export_svg", "SVG...");
+        exports.command("file.export_pdf", "PDF...");
+        std::vector<AxesMenuItem> children = exports.finish();
+        if (children.size() == 1)
+        {
+            const std::string label = "Export " + children[0].label;
+            m.command(children[0].command_id.c_str(), label.c_str());
+        }
+        else if (!children.empty())
+            m.submenu("Export", std::move(children));
     }
-    return m.finish();
+    if (!on_series)
+        return m.finish();
+    std::vector<AxesMenuItem> items;
+    auto                      append = [&items](std::vector<AxesMenuItem> part)
+    {
+        if (part.empty())
+            return;
+        if (!items.empty())
+            items.push_back(AxesMenuItem{});
+        items.insert(items.end(),
+                     std::make_move_iterator(part.begin()),
+                     std::make_move_iterator(part.end()));
+    };
+    append(spectrum.finish());
+    append(selection.finish());
+    AxesMenuItem subplot;
+    subplot.kind     = AxesMenuItemKind::Submenu;
+    subplot.label    = state.subplot_submenu;
+    subplot.children = m.finish();
+    append({std::move(subplot)});
+    return items;
 }
 
 }   // namespace spectra

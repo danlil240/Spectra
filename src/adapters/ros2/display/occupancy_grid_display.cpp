@@ -240,7 +240,7 @@ void OccupancyGridDisplay::ensure_subscription()
     subscription_ = node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
         topic_,
         subscription_qos_.choose(*node_, topic_, 1),
-        [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+        [this](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
         { ingest_grid_frame(decode_occupancy_grid(*msg, topic_)); });
 
     subscribe_retry_.done();

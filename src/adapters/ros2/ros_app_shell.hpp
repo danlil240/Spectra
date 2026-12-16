@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -201,9 +202,9 @@ std::vector<int> target_plots(std::optional<int> selected, int plot_count);
 double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s);
 
 #ifdef SPECTRA_USE_IMGUI
-// Whether a key press may run a ROS command. Shortcuts with a modifier and
-// Escape always may; other single keys only while the Plot Area is focused and
-// no text input is active.
+// Whether a key press may run a ROS command. Shortcuts with a modifier,
+// Escape and the function keys (F12 Screenshot) always may; other single keys
+// only while the Plot Area is focused and no text input is active.
 bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
                           bool                     text_input_active,
                           bool                     plot_area_focused);
@@ -295,6 +296,10 @@ class RosAppShell : private RosPanelActions
     // Remove the core commands and shortcuts spectra-ros does not offer.
     static void hide_core_commands(spectra::CommandRegistry& registry,
                                    spectra::ShortcutManager& shortcuts);
+    // ROS commands that do what a main-app command does in Spectra, on the
+    // same key (R, A, G, Space, Ctrl+S, Ctrl+O...); checked by the cross-app
+    // shortcut test.
+    static std::span<const spectra::CommandEquivalent> core_command_equivalents();
     // Drop the pointers without touching objects that are already destroyed.
     void forget_commands()
     {
@@ -314,7 +319,10 @@ class RosAppShell : private RosPanelActions
     void draw_param_editor(bool* p_open = nullptr);
     void draw_service_caller(bool* p_open = nullptr);
 
-    std::string window_title() const;
+    // What the window title names: the session file last opened or saved,
+    // else the open bag, else nothing ("Spectra ROS" alone).  The autosave
+    // restored at start-up is not named.
+    std::string window_document_name() const;
 
     bool  nav_rail_visible() const;
     bool  nav_rail_expanded() const;
@@ -697,6 +705,7 @@ class RosAppShell : private RosPanelActions
     bool                               show_session_load_dialog_  = false;
     bool                               show_session_merge_dialog_ = false;
     std::string                        session_save_path_buf_;
+    std::string                        session_path_;   // last opened / saved session
     std::string                        session_status_msg_;
     float                              session_status_timer_{0.0f};
     StatusSeverity                     session_status_severity_{StatusSeverity::Info};

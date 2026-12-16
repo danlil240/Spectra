@@ -247,7 +247,7 @@ TEST_F(DiscoveryFixture, MultiplePublishersOnSameTopicReflectedInCount)
     // Spin both nodes briefly so the graph propagates.
     for (int i = 0; i < 30; ++i)
     {
-        rclcpp::spin_some(node2);
+        rclcpp::executors::SingleThreadedExecutor().spin_node_some(node2);
         std::this_thread::sleep_for(10ms);
     }
     spin_for(100ms);

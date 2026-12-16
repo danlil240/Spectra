@@ -7,6 +7,7 @@
     #include <format>
     #include <imgui.h>
     #include "ui/overlay/legend_layout.hpp"
+    #include <iterator>
     #include <limits>
     #include <numeric>
     #include <spectra/axes.hpp>
@@ -25,10 +26,13 @@
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/series_clipboard.hpp"
+    #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
+    #include "ui/overlay/legend_swatch.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -59,6 +63,7 @@ void Inspector::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
 
 void Inspector::draw(Figure& figure)
 {
+    drawn_figure_ = &figure;
     // An edit of the previous frames ends once its widget was released.
     commit_pending_edits(figure);
 
@@ -123,6 +128,19 @@ void Inspector::draw(Figure& figure)
 
     // Clicks (checkbox, combo item) are complete in the frame they happen.
     commit_pending_edits(figure);
+
+    // Series > Type: replaced after the edits are committed (S2-38).
+    if (plot_as_series_id_ != 0)
+    {
+        const std::uint64_t id = plot_as_series_id_;
+        plot_as_series_id_     = 0;
+        Figure* fig_ptr        = &figure;
+        if (Series* s = find_live_series([fig_ptr]() { return std::vector<Figure*>{fig_ptr}; },
+                                         id,
+                                         nullptr);
+            s && plot_as_fn_)
+            plot_as_fn_(*s, plot_as_kind_);
+    }
 }
 
 // ─── Undo for property edits ────────────────────────────────────────────────
@@ -226,6 +244,83 @@ void Inspector::draw_scale_field(Axes& ax, bool x_axis)
                          "A log axis only shows values above zero");
 }
 
+// ─── Second (right) Y axis ──────────────────────────────────────────────────
+
+void Inspector::draw_series_y_axis_field(Series& s)
+{
+    if (!on_series_y_axis_ || !drawn_figure_)
+        return;
+    AxesBase* owner = nullptr;
+    bool      right = false;
+    auto      holds = [&s](const AxesBase& ax)
+    {
+        return std::any_of(ax.series().begin(),
+                           ax.series().end(),
+                           [&s](const auto& sp) { return sp.get() == &s; });
+    };
+    for (auto& ax : drawn_figure_->axes_mut())
+    {
+        if (!ax)
+            continue;
+        if (holds(*ax))
+            owner = ax.get();
+        else if (ax->twin() && holds(*ax->twin()))
+        {
+            owner = ax->twin();
+            right = true;
+        }
+        if (owner)
+            break;
+    }
+    if (!owner)
+        return;   // 3D, or not in this figure
+    static const char* const sides[] = {"Left", "Right"};
+    int                      side    = right ? 1 : 0;
+    if (widgets::combo_field("Y Axis", side, sides, 2) && (side == 1) != right)
+        on_series_y_axis_(owner, s, side == 1);
+}
+
+void Inspector::draw_right_y_axis_section(Axes& host)
+{
+    Axes& tw = *host.twin();
+    if (!widgets::section_header("RIGHT Y AXIS", &sec_axis_y2_, font_heading_))
+        return;
+    if (!widgets::begin_animated_section("RIGHT Y AXIS"))
+        return;
+    const AxesPropsState before = capture_axes_props(tw);
+    widgets::begin_group("yaxis2");
+    ImGui::PushID("y2");
+    const AxisLimits ylim          = tw.y_limits();
+    double           ymin_d        = ylim.min;
+    double           ymax_d        = ylim.max;
+    bool             yrange_active = false;
+    if (widgets::range_field("Range", ymin_d, ymax_d, &yrange_active))
+    {
+        const AxisLimits old_x = tw.x_limits();
+        const AxisLimits old_y = tw.y_limits();
+        tw.ylim(ymin_d, ymax_d);
+        if (!y2lim_edit_active_)
+            ++limits_edit_serial_;
+        y2lim_edit_active_ = true;
+        if (on_limits_edited_)
+            on_limits_edited_(tw,
+                              old_x,
+                              old_y,
+                              "inspector-y2lim:" + std::to_string(limits_edit_serial_));
+    }
+    if (!yrange_active)
+        y2lim_edit_active_ = false;
+    draw_scale_field(tw, false);
+    std::string ylabel = tw.get_ylabel();
+    if (widgets::text_field("Label", ylabel))
+        tw.ylabel(ylabel);
+    ImGui::PopID();
+    widgets::end_group();
+    widgets::small_spacing();
+    widgets::end_animated_section();
+    track_axes_edit(tw, before);
+}
+
 // ─── Figure Properties ──────────────────────────────────────────────────────
 
 void Inspector::draw_figure_properties(Figure& fig)
@@ -250,10 +345,16 @@ void Inspector::draw_figure_properties(Figure& fig)
         ImGuiCol_Text,
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
     // 2D and 3D axes (subplot3d() axes live in all_axes() only).
-    const FigureCounts counts   = figure_counts(fig);
-    std::string        subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
+    const FigureCounts counts = figure_counts(fig);
+    // "1 plot", not "1 axes" (QA S4-30); "series" is its own plural.
+    std::string subtitle = std::format("{} plot{}, {} series",
+                                       counts.axes,
+                                       counts.axes == 1 ? "" : "s",
+                                       counts.series);
     if (counts.reference_lines > 0)
-        subtitle += std::format(", {} reference lines", counts.reference_lines);
+        subtitle += std::format(", {} reference line{}",
+                                counts.reference_lines,
+                                counts.reference_lines == 1 ? "" : "s");
     ImGui::TextUnformatted(subtitle.c_str());
     ImGui::PopStyleColor();
 
@@ -262,7 +363,7 @@ void Inspector::draw_figure_properties(Figure& fig)
     widgets::section_spacing();
     widgets::begin_group("fig_suptitle");
     std::string suptitle = fig.suptitle();
-    if (widgets::text_field("Figure Title", suptitle))
+    if (widgets::text_field("Figure Title", suptitle, "Add a figure title"))
         fig.suptitle(suptitle);
     widgets::end_group();
 
@@ -547,8 +648,11 @@ bool Inspector::draw_style_picker(Figure& fig)
                 fig.apply_style(name);
             applied = true;
         }
+        // The display name, above the chip: a tooltip at the pointer covered
+        // the chip row below and ran off the window edge (QA S4-28).
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Apply the %s plot style to this figure", name.c_str());
+            widgets::item_tooltip_above(
+                std::format("Apply the {} plot style to this figure", label).c_str());
     }
     widgets::end_group();
     widgets::small_spacing();
@@ -1254,13 +1358,16 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
     const std::string title = std::format("Axes {}", index + 1);
     ImGui::TextUnformatted(title.c_str());
+    const float title_bottom = ImGui::GetItemRectMax().y;
     ImGui::PopStyleColor();
     if (font_title_)
         ImGui::PopFont();
 
-    widgets::small_spacing();
-
-    // Subtitle
+    // Subtitle on the title's line (bottom-aligned): the header took ~100 px
+    // above the fields, too much in a 720 px window (QA S4-24).
+    ImGui::SameLine(0.0f, tokens::SPACE_3);
+    ImGui::SetCursorScreenPos(
+        ImVec2(ImGui::GetCursorScreenPos().x, title_bottom - ImGui::GetTextLineHeight()));
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
@@ -1273,7 +1380,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
     widgets::section_spacing();
     widgets::begin_group("axes_title");
     std::string ax_title = ax.get_title();
-    if (widgets::text_field("Title", ax_title))
+    if (widgets::text_field("Title", ax_title, "Add a title"))
     {
         ax.title(ax_title);
     }
@@ -1320,7 +1427,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                     ax.xaxis_datetime(dt);
             }
             std::string xlabel = ax.get_xlabel();
-            if (widgets::text_field("Label", xlabel))
+            if (widgets::text_field("Label", xlabel, "Add an axis label"))
             {
                 ax.xlabel(xlabel);
             }
@@ -1367,7 +1474,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                     ax.yaxis_datetime(dt);
             }
             std::string ylabel = ax.get_ylabel();
-            if (widgets::text_field("Label", ylabel))
+            if (widgets::text_field("Label", ylabel, "Add an axis label"))
             {
                 ax.ylabel(ylabel);
             }
@@ -1376,6 +1483,9 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
             widgets::end_animated_section();
         }
     }
+
+    if (ax.twin())
+        draw_right_y_axis_section(ax);
 
     // ── Grid & Border
     if (widgets::section_header("GRID & BORDER", &sec_grid_, font_heading_))
@@ -1621,7 +1731,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
     widgets::section_spacing();
     widgets::begin_group("axes3d_title");
     std::string ax_title = ax.get_title();
-    if (widgets::text_field("Title", ax_title))
+    if (widgets::text_field("Title", ax_title, "Add a title"))
     {
         ax.title(ax_title);
     }
@@ -1680,7 +1790,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             (ax.*row.set_limits)(lo_d, hi_d);
         }
         std::string label = (ax.*row.label)();
-        if (widgets::text_field("Label", label))
+        if (widgets::text_field("Label", label, "Add an axis label"))
         {
             (ax.*row.set_label)(label);
         }
@@ -1918,9 +2028,80 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
 
 // ─── Reference Lines ─────────────────────────────────────────────────────────
 
+Series& Inspector::add_reference_line(Axes& ax, bool horizontal, double value)
+{
+    Series& made = horizontal ? add_horizontal_reference_line(ax, value)
+                              : add_vertical_reference_line(ax, value);
+    if (!undo_mgr_)
+        return made;
+    // As the Plot menu's Y = 0 / X = 0 lines: undo removes this series, redo
+    // pastes it back as a reference line.
+    Axes*        axp  = &ax;
+    auto         snap = SeriesClipboard::snapshot(made);
+    const double xo   = made.x_offset();
+    const double yo   = made.y_offset();
+    auto         cur  = std::make_shared<Series*>(&made);
+    undo_mgr_->push(
+        UndoAction{horizontal ? "Add horizontal reference line" : "Add vertical reference line",
+                   [axp, cur]()
+                   {
+                       const auto& sv = axp->series();
+                       for (size_t i = 0; *cur && i < sv.size(); ++i)
+                       {
+                           if (sv[i].get() == *cur)
+                           {
+                               axp->remove_series(i);
+                               *cur = nullptr;
+                           }
+                       }
+                   },
+                   [axp, cur, snap, xo, yo]()
+                   {
+                       Series* s = SeriesClipboard::paste_to(*axp, snap);
+                       if (s)
+                       {
+                           s->x_offset(xo);
+                           s->y_offset(yo);
+                           s->set_reference_line(true);
+                           s->set_excluded_from_autoscale(true);
+                           s->set_show_in_legend(false);
+                       }
+                       *cur = s;
+                   }});
+    return made;
+}
+
 void Inspector::draw_reference_lines(Axes& ax)
 {
     const auto& c = theme();
+
+    // Add row: a value and one button per direction (QA S4-14; the Plot
+    // menu only adds lines at 0).
+    {
+        ImGui::PushID("ref_add");
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.text_secondary));
+        ImGui::TextUnformatted("At");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputDouble("##value", &ref_line_value_, 0.0, 0.0, "%.6g");
+        if (!std::isfinite(ref_line_value_))
+            ref_line_value_ = 0.0;
+        const float gap    = ImGui::GetStyle().ItemSpacing.x;
+        const float half_w = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+        if (ImGui::Button("+ Horizontal", ImVec2(half_w, 0.0f)))
+            add_reference_line(ax, true, ref_line_value_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Add a horizontal line at y = %g", ref_line_value_);
+        ImGui::SameLine(0.0f, gap);
+        if (ImGui::Button("+ Vertical", ImVec2(half_w, 0.0f)))
+            add_reference_line(ax, false, ref_line_value_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Add a vertical line at x = %g", ref_line_value_);
+        ImGui::PopID();
+        widgets::small_spacing();
+    }
 
     // Collect reference lines (Axes::hline / Axes::vline only).
     struct RefEntry
@@ -2190,9 +2371,10 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     const bool has_line_style = (line2d || band_s || stem_s || contour_s);
     const bool has_markers    = (line2d || scatter2d || stem_s || scatter3d);
 
-    const char*       name  = s.label().empty() ? "Unnamed" : s.label().c_str();
-    const std::string title = std::format("{}: {}", type_name, name);
-    ImGui::TextUnformatted(title.c_str());
+    // The series' name; its type is on the swatch row below, so the header
+    // does not say it twice (QA S4-30).
+    const char* name = s.label().empty() ? "Unnamed" : s.label().c_str();
+    ImGui::TextUnformatted(name);
     ImGui::PopStyleColor();
     if (font_title_)
         ImGui::PopFont();
@@ -2225,15 +2407,18 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         {
             widgets::begin_group("appearance");
 
+            draw_series_type_field(s);
+
             // The name first: renaming is the most common edit (QA S2-29).
             std::string lbl = s.label();
-            if (widgets::text_field("Label", lbl))
+            if (widgets::text_field("Label", lbl, "Add a label"))
             {
                 if (figure_vm_)
                     figure_vm_->get_or_create_series_vm(&s).set_label(lbl);
                 else
                     s.label(lbl);
             }
+            draw_series_y_axis_field(s);
 
             spectra::Color col = s.color();
             if (widgets::color_field("Color", col))
@@ -2259,7 +2444,24 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 static const char* line_style_names[] =
                     {"None", "Solid", "Dashed", "Dotted", "Dash-Dot", "Dash-Dot-Dot"};
                 int ls_idx = static_cast<int>(s.line_style());
-                if (widgets::combo_field("Line Style", ls_idx, line_style_names, 6))
+                // Each style drawn as a short line before its name (QA S4-31).
+                auto line_sample =
+                    [](ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, int i, ImU32 col)
+                {
+                    if (i > 0)
+                        draw_line_sample(dl,
+                                         lo.x,
+                                         hi.x,
+                                         (lo.y + hi.y) * 0.5f,
+                                         static_cast<spectra::LineStyle>(i),
+                                         1.5f,
+                                         col);
+                };
+                if (widgets::combo_field_with_samples("Line Style",
+                                                      ls_idx,
+                                                      line_style_names,
+                                                      6,
+                                                      line_sample))
                 {
                     s.line_style(static_cast<spectra::LineStyle>(ls_idx));
                 }
@@ -2272,7 +2474,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             else if (hist_s)
             {
-                widgets::info_row("Bins", std::format("{}", hist_s->bin_counts().size()).c_str());
+                draw_histogram_bins_field(*hist_s);
             }
             else if (image_s)
             {
@@ -2306,21 +2508,42 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                                                            "Filled Square",
                                                            "Filled Diamond",
                                                            "Filled Triangle Up"};
-                int                ms_idx               = static_cast<int>(s.marker_style());
-                if (widgets::combo_field("Marker", ms_idx, marker_style_names, 18))
+                // A scatter without a marker style draws a filled dot
+                // (render/scatter_marker.hpp): show that, not "None".
+                const char* names[18];
+                std::copy(std::begin(marker_style_names), std::end(marker_style_names), names);
+                if (scatter2d || scatter3d)
+                    names[0] = "Dot (default)";
+                int  ms_idx = static_cast<int>(s.marker_style());
+                auto marker_sample =
+                    [](ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, int i, ImU32 col)
+                {
+                    if (i > 0)
+                        draw_marker_sample(dl,
+                                           ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f),
+                                           (hi.y - lo.y) * 0.32f,
+                                           static_cast<spectra::MarkerStyle>(i),
+                                           col);
+                };
+                if (widgets::combo_field_with_samples("Marker", ms_idx, names, 18, marker_sample))
                 {
                     s.marker_style(static_cast<spectra::MarkerStyle>(ms_idx));
                 }
             }
 
-            // Marker size (shown when marker is not None)
-            if (has_markers && !scatter3d && s.marker_style() != spectra::MarkerStyle::None)
+            // Marker size: always there (greyed out without a marker), so
+            // picking a marker does not push the rows below down under the
+            // pointer (QA S4-13).  A scatter's markers are drawn at its
+            // Point Size, so it has no Marker Size.
+            if (has_markers && !scatter2d && !scatter3d)
             {
+                ImGui::BeginDisabled(s.marker_style() == spectra::MarkerStyle::None);
                 float msz = s.marker_size();
                 if (widgets::slider_field("Marker Size", msz, 1.0f, 30.0f, "%.1f px"))
                 {
                     s.marker_size(msz);
                 }
+                ImGui::EndDisabled();
             }
 
             // Opacity
@@ -2454,92 +2677,52 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     }
 }
 
-// ─── Helper: compute percentile from sorted data ────────────────────────────
-
-static double compute_percentile(const std::vector<float>& sorted, double p)
-{
-    if (sorted.empty())
-        return 0.0;
-    if (sorted.size() == 1)
-        return static_cast<double>(sorted[0]);
-    double idx = p * static_cast<double>(sorted.size() - 1);
-    auto   lo  = static_cast<size_t>(idx);
-    size_t hi  = lo + 1;
-    if (hi >= sorted.size())
-        return static_cast<double>(sorted.back());
-    double frac = idx - static_cast<double>(lo);
-    return static_cast<double>(sorted[lo]) * (1.0 - frac) + static_cast<double>(sorted[hi]) * frac;
-}
-
-// ─── Helper: get data spans from any series type ────────────────────────────
-
+// Series data and statistics: ui/data/series_statistics.hpp, shared with the
+// Statistics table.
 static void get_series_data(const Series&           s,
                             std::span<const float>& x_data,
                             std::span<const float>& y_data,
                             size_t&                 count)
 {
-    x_data = {};
-    y_data = {};
-    count  = 0;
-    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
-    {
-        x_data = line->x_data();
-        y_data = line->y_data();
-        count  = line->point_count();
-    }
-    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
-    {
-        x_data = scatter->x_data();
-        y_data = scatter->y_data();
-        count  = scatter->point_count();
-    }
-    else if (const auto* bar = dynamic_cast<const BarSeries*>(&s))
-    {
-        x_data = bar->bar_positions();
-        y_data = bar->bar_heights();
-        count  = std::min(x_data.size(), y_data.size());
-    }
-    else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
-    {
-        y_data = hist->bin_counts();
-        count  = y_data.size();
-    }
-    else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
-    {
-        x_data = stem->x_data();
-        y_data = stem->y_data();
-        count  = std::min(x_data.size(), y_data.size());
-    }
-    else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
-    {
-        x_data = line3d->x_data();
-        y_data = line3d->y_data();
-        count  = line3d->point_count();
-    }
-    else if (const auto* scatter3d = dynamic_cast<const ScatterSeries3D*>(&s))
-    {
-        x_data = scatter3d->x_data();
-        y_data = scatter3d->y_data();
-        count  = scatter3d->point_count();
-    }
-    else if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
-    {
-        y_data = surface->z_values();
-        count  = y_data.size();
-    }
-    else if (const auto* img = dynamic_cast<const ImageSeries*>(&s))
-    {
-        y_data = img->data();
-        count  = y_data.size();
-    }
-    else if (const auto* cont = dynamic_cast<const ContourSeries*>(&s))
-    {
-        y_data = cont->z_data();
-        count  = y_data.size();
-    }
+    series_xy_data(s, x_data, y_data, count);
 }
 
 // ─── Series Statistics ──────────────────────────────────────────────────────
+
+// Line <-> Scatter <-> Bar: same data, label, colour and axes (S2-38).
+// Histograms are a view of the values on axes of their own (Plot menu,
+// series context menu); a histogram has no x values to switch back with.
+void Inspector::draw_series_type_field(Series& s)
+{
+    const auto kind = plot_kind_of(s);
+    if (!plot_as_fn_ || !kind || *kind == PlotKind::Histogram)
+        return;
+    static const char* type_names[] = {"Line", "Scatter", "Bar"};
+    int                idx          = static_cast<int>(*kind);
+    if (widgets::combo_field("Type", idx, type_names, 3) && idx != static_cast<int>(*kind))
+    {
+        plot_as_series_id_ = s.instance_id();
+        plot_as_kind_      = static_cast<PlotKind>(idx);
+    }
+}
+
+void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
+{
+    int bins = hist.bins();
+    if (widgets::int_drag_field("Bins", bins, 1, 1, HISTOGRAM_MAX_BINS) && bins != hist.bins())
+        hist.bins(std::clamp(bins, 1, HISTOGRAM_MAX_BINS));
+    const int auto_bins = histogram_auto_bins(hist.raw_values());
+    if (auto_bins != hist.bins())
+    {
+        const std::string label = std::format("Automatic Bins ({})", auto_bins);
+        if (widgets::button_field(label.c_str()))
+            hist.bins(auto_bins);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Freedman-Diaconis rule, at least log2(n) + 1 bins (Sturges); "
+                              "square root of the count when the middle half of the values "
+                              "is one value");
+    }
+}
 
 void Inspector::draw_series_statistics(const Series& s)
 {
@@ -2559,91 +2742,27 @@ void Inspector::draw_series_statistics(const Series& s)
     const uint64_t gen = s.change_generation();
     if (cached_series_stats_.series_id != sid || cached_series_stats_.generation != gen)
     {
-        CachedSeriesStats st;
-        st.series_id  = sid;
-        st.generation = gen;
-        st.count      = count;
-
-        const double x_off = s.x_offset();
-        const double y_off = s.y_offset();
-
-        if (!x_data.empty())
-        {
-            double x_min = std::numeric_limits<double>::infinity();
-            double x_max = -std::numeric_limits<double>::infinity();
-            double x_sum = 0.0;
-            for (float raw : x_data)
-            {
-                const double v = x_off + static_cast<double>(raw);
-                if (!std::isfinite(v))
-                    continue;
-                if (v < x_min)
-                    x_min = v;
-                if (v > x_max)
-                    x_max = v;
-                x_sum += v;
-                ++st.x_finite;
-            }
-            if (st.x_finite > 0)
-            {
-                st.xmin   = x_min;
-                st.xmax   = x_max;
-                st.x_mean = x_sum / static_cast<double>(st.x_finite);
-            }
-        }
-
-        if (!y_data.empty())
-        {
-            std::vector<float> finite_y;
-            finite_y.reserve(y_data.size());
-            double y_min    = std::numeric_limits<double>::infinity();
-            double y_max    = -std::numeric_limits<double>::infinity();
-            double y_sum    = 0.0;
-            double y_sq_abs = 0.0;
-            for (float raw : y_data)
-            {
-                const double v = y_off + static_cast<double>(raw);
-                if (!std::isfinite(v))
-                {
-                    ++st.y_nonfinite;
-                    continue;
-                }
-                finite_y.push_back(raw);
-                if (v < y_min)
-                    y_min = v;
-                if (v > y_max)
-                    y_max = v;
-                y_sum += v;
-                y_sq_abs += v * v;
-            }
-            st.y_finite = finite_y.size();
-            if (st.y_finite > 0)
-            {
-                st.ymin   = y_min;
-                st.ymax   = y_max;
-                st.y_mean = y_sum / static_cast<double>(st.y_finite);
-                st.y_rms  = std::sqrt(y_sq_abs / static_cast<double>(st.y_finite));
-
-                std::sort(finite_y.begin(), finite_y.end());
-                st.y_median = y_off + compute_percentile(finite_y, 0.5);
-                if (st.y_finite >= 4)
-                {
-                    st.p05 = y_off + compute_percentile(finite_y, 0.05);
-                    st.p25 = y_off + compute_percentile(finite_y, 0.25);
-                    st.p75 = y_off + compute_percentile(finite_y, 0.75);
-                    st.p95 = y_off + compute_percentile(finite_y, 0.95);
-                }
-
-                double var_sum = 0.0;
-                for (float raw : finite_y)
-                {
-                    const double diff = (y_off + static_cast<double>(raw)) - st.y_mean;
-                    var_sum += diff * diff;
-                }
-                const double denom = (st.y_finite > 1) ? static_cast<double>(st.y_finite - 1) : 1.0;
-                st.y_std           = std::sqrt(var_sum / denom);
-            }
-        }
+        const SeriesStatistics r = compute_series_statistics(s);
+        CachedSeriesStats      st;
+        st.series_id   = sid;
+        st.generation  = gen;
+        st.count       = count;
+        st.x_finite    = r.x_finite;
+        st.y_finite    = r.y_finite;
+        st.y_nonfinite = r.y_nonfinite;
+        st.xmin        = r.xmin;
+        st.xmax        = r.xmax;
+        st.x_mean      = r.x_mean;
+        st.ymin        = r.ymin;
+        st.ymax        = r.ymax;
+        st.y_mean      = r.y_mean;
+        st.y_median    = r.y_median;
+        st.y_std       = r.y_std;
+        st.y_rms       = r.y_rms;
+        st.p05         = r.p05;
+        st.p25         = r.p25;
+        st.p75         = r.p75;
+        st.p95         = r.p95;
 
         cached_series_stats_ = st;
     }

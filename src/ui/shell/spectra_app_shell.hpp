@@ -14,6 +14,7 @@
 
 namespace spectra
 {
+class CommandRegistry;
 class Figure;
 class ImGuiIntegration;
 }   // namespace spectra
@@ -90,6 +91,8 @@ class SpectraAppShell : public AppShell
     static void populate_core_menus(MenuBar&                   bar,
                                     spectra::ImGuiIntegration* imgui,
                                     const CoreMenuHooks&       hooks);
+    // Plot > Line / Scatter / Bar / Histogram section.
+    static void add_plot_as_section(Menu& plot, spectra::ImGuiIntegration* imgui);
     // The core panels in menu / nav-rail order.
     static const std::vector<CorePanelEntry>& core_panels();
     // View > Panels section for hosts without a PanelRegistry (fallback path).
@@ -104,6 +107,12 @@ class SpectraAppShell : public AppShell
     // File > Export submenu (PNG, SVG, PDF, CSV, layout, plugin formats).
     static constexpr const char* EXPORT_MENU = "Export";
     static void sync_recent_layouts_menu(MenuBar& bar, spectra::ImGuiIntegration* imgui);
+    // The same recent files as commands for the command palette (QA S1-32):
+    // "file.recent.0".. labelled "Open Recent: <name>", replacing the ones
+    // registered before.
+    static constexpr const char* RECENT_FILE_COMMAND_PREFIX = "file.recent.";
+    static void                  sync_recent_file_commands(spectra::CommandRegistry&  registry,
+                                                           spectra::ImGuiIntegration* imgui);
 
    protected:
     void                        on_register_panels() override;
@@ -148,6 +157,9 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
+    // Chevron bands at the rail's top / bottom edge while items are scrolled
+    // out of view there (the rail scrolls with the wheel on short windows).
+    void draw_overflow_cues(const spectra::Rect& bounds, float scale);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
     // Toggled by the rail button (build_items() callbacks are const).

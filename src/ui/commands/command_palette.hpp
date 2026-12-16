@@ -3,7 +3,9 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include <cmath>
+    #include <functional>
     #include <string>
+    #include <utility>
     #include <vector>
 
 struct ImFont;
@@ -41,8 +43,10 @@ class CommandPalette
     // Read-only state for automation / QA assertions.
     const char* query() const { return search_buf_; }
     size_t result_count() const;   // defined out of line: CommandSearchResult is incomplete here
-    int    selected_index() const { return selected_index_; }
-    float  scroll_offset() const { return scroll_offset_; }
+    std::string result_id(
+        size_t i) const;   // command id of the i-th listed result, "" past the end
+    int   selected_index() const { return selected_index_; }
+    float scroll_offset() const { return scroll_offset_; }
 
     // Draw the palette UI. Call each frame inside an ImGui context.
     // Returns true if a command was executed this frame.
@@ -52,8 +56,21 @@ class CommandPalette
     void set_body_font(ImFont* font) { font_body_ = font; }
     void set_heading_font(ImFont* font) { font_heading_ = font; }
 
+    // Keys shown next to a command: every key bound to it, the menu shortcut
+    // first ("Ctrl+T, Ctrl+N"), so no binding is hidden.  Empty = none.
+    std::string shortcut_text(const std::string& command_id) const;
+
     // Empty-query listing: recent commands, then common actions, then the rest.
-    static CommandListingOptions default_listing_options();
+    // Without a figure the common actions are the ways to get data in (open a
+    // file, a recent file, a log, a new figure) instead of view commands.
+    static CommandListingOptions default_listing_options(bool has_figure = true);
+
+    // Whether the window shows a figure (the start page does not).  Unset:
+    // always true.
+    void set_has_figure_fn(std::function<bool()> fn) { has_figure_fn_ = std::move(fn); }
+    // Run by open() before the first search, e.g. to refresh the recent-file
+    // commands.
+    void set_before_open(std::function<void()> fn) { before_open_ = std::move(fn); }
 
    private:
     void update_search();
@@ -61,6 +78,9 @@ class CommandPalette
 
     CommandRegistry* registry_  = nullptr;
     ShortcutManager* shortcuts_ = nullptr;
+
+    std::function<bool()> has_figure_fn_;
+    std::function<void()> before_open_;
 
     bool        open_            = false;
     bool        focus_input_     = false;   // Focus the input field next frame

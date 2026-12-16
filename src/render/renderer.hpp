@@ -29,6 +29,7 @@ enum class CVDType;
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -169,6 +170,19 @@ class Renderer
     // removes its entry from axes_gpu_data_, preventing stale pointer reuse
     // when the allocator recycles the address for a new AxesBase.
     void notify_axes_removed(const AxesBase* axes);
+
+    // An axes this renderer drew is being destroyed (AxesBase destroyed
+    // callback, installed when the axes is first drawn): frees its buffers
+    // and those of the series still in it.  Covers closed figures, removed
+    // subplots and a right Y axis (twinx) dropped from the undo history.
+    void notify_axes_destroyed(const AxesBase* axes);
+
+    // True while GPU buffers are kept for @p axes (tests).
+    bool has_axes_gpu_data(const AxesBase* axes) const { return axes_gpu_data_.count(axes) != 0; }
+    bool has_series_gpu_data(const Series* series) const
+    {
+        return series_gpu_data_.count(series) != 0;
+    }
 
     // Notify the renderer that a Figure object is about to be destroyed.
     // Immediately destroys its per-figure overlay GPU buffers and removes
@@ -564,6 +578,19 @@ class Renderer
         double    axis_half_range_y = 0.5;
     };
     std::unordered_map<const AxesBase*, AxesGpuData> axes_gpu_data_;
+    // Destroyed callback installed on every drawn axes.  It holds only a weak
+    // reference, so an axes that outlives the renderer calls nothing.
+    struct AxesDestroyedHook
+    {
+        std::weak_ptr<Renderer*> renderer;
+        void                     operator()(const AxesBase* axes) const
+        {
+            if (auto r = renderer.lock())
+                (*r)->notify_axes_destroyed(axes);
+        }
+    };
+    std::shared_ptr<Renderer*> self_token_ = std::make_shared<Renderer*>(this);
+    void                       watch_axes(AxesBase& axes);
 
     // Cached series type — avoids 6x dynamic_cast per series per frame.
     enum class SeriesType : uint8_t

@@ -26,6 +26,28 @@
 namespace spectra::ui::data_sidebar
 {
 
+std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
+{
+    std::vector<RowMenuItem> items;
+    if (s.source_row && s.state == DataSource::State::Stopped)
+        items.push_back(RowMenuItem::Start);
+    if (s.source_row && s.state == DataSource::State::Running)
+        items.push_back(RowMenuItem::Stop);
+    if (s.can_expand)
+        items.push_back(RowMenuItem::ExpandOrCollapse);
+    if (s.provider_actions && s.has_open)
+        items.push_back(RowMenuItem::Open);
+    if (s.provider_actions && s.has_details)
+        items.push_back(RowMenuItem::Details);
+    if (s.source_row && s.can_close)
+    {
+        if (!items.empty())
+            items.push_back(RowMenuItem::Separator);
+        items.push_back(RowMenuItem::Close);
+    }
+    return items;
+}
+
 bool DataSidebar::close_source_row(size_t row)
 {
     const auto& rows = model_.rows();
@@ -285,18 +307,27 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
 
             // The status ("Plotted x (N rows)") has its own line, always
             // there, so the rows below do not jump when it appears; a long
-            // message is cut and shown whole on hover.
+            // message is cut and shown whole on hover.  It fades out after a
+            // few seconds (status_alpha).
             const float  line_h = ImGui::GetTextLineHeight();
             const ImVec2 sp     = ImGui::GetCursorScreenPos();
             const float  sw     = ImGui::GetContentRegionAvail().x;
             ImGui::Dummy(ImVec2(sw, line_h));
-            if (!model_.status().empty())
+            if (model_.status_serial() != status_seen_serial_)
+            {
+                status_seen_serial_ = model_.status_serial();
+                status_shown_at_    = ImGui::GetTime();
+            }
+            const float status_a =
+                status_alpha(ImGui::GetTime() - status_shown_at_, model_.status_is_error());
+            if (!model_.status().empty() && status_a > 0.0f)
             {
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
                 sdl->PushClipRect(sp, ImVec2(sp.x + sw, sp.y + line_h), true);
-                sdl->AddText(sp,
-                             ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary),
-                             model_.status().c_str());
+                sdl->AddText(
+                    sp,
+                    ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary, status_a),
+                    model_.status().c_str());
                 sdl->PopClipRect();
                 if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
                     ImGui::SetTooltip("%s", model_.status().c_str());
@@ -484,7 +515,20 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                               "plot");
         }
 
-        // Context menu.
+        // Context menu, styled like the app's other menus (S2-16): the
+        // panel's own zero item spacing made the rows touch.  The style
+        // stays pushed for the "Plot as" submenu too.
+        const auto& menu_colors = ui::theme();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ui::tokens::RADIUS_LG);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                            ImVec2(ui::tokens::SPACE_2, ui::tokens::SPACE_2));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ui::to_imvec4(menu_colors.bg_elevated, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(menu_colors.border_subtle, 0.4f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(ui::tokens::SPACE_8 * 5.0f, 0.0f),
+                                            ImVec2(FLT_MAX, FLT_MAX));
         if (ImGui::BeginPopupContextItem("##ctx"))
         {
             model_.select(static_cast<size_t>(i));
@@ -497,8 +541,32 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             {
                 if (ImGui::MenuItem("Plot", plotted ? nullptr : "Enter", false, !disabled))
                     pick(Pending::PlotAgain);
+                // Plot as > Line / Scatter / Bar / Histogram (S2-38): CSV
+                // columns, whose plotted line nothing else holds on to.
+                if (src && csv_ && prov == csv_ && model_.can_plot_as()
+                    && ImGui::BeginMenu("Plot as", !disabled))
+                {
+                    for (PlotKind kind : ALL_PLOT_KINDS)
+                        if (ImGui::MenuItem(plot_kind_name(kind)))
+                        {
+                            pick(Pending::PlotAs);
+                            pending_kind_ = kind;
+                        }
+                    ImGui::EndMenu();
+                }
+                if (model_.has_placer())
+                {
+                    // Live topics subscribe through the topic monitor,
+                    // which picks the subplot itself.
+                    const bool live = prov && prov->id() == "topics";
+                    if (!live && ImGui::MenuItem("Plot in New Subplot", nullptr, false, !disabled))
+                        pick(Pending::PlotInNewSubplot);
+                    if (ImGui::MenuItem("Plot in New Figure", nullptr, false, !disabled))
+                        pick(Pending::PlotInNewFigure);
+                }
                 if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
                     pick(Pending::PlotRow);
+                ImGui::Separator();
                 if (ImGui::MenuItem("Copy Name") && src)
                 {
                     const DataField&  f    = src->fields[r.field];
@@ -523,29 +591,54 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     }
                 }
             }
-            if (r.kind == RowKind::Source && src)
+            RowMenuState ms;
+            ms.source_row = r.kind == RowKind::Source && src;
+            ms.state      = src ? src->state : DataSource::State::Static;
+            ms.can_close  = prov && prov->supports_close();
+            ms.can_expand = is_container(r.kind) && !model_.filtering();
+            ms.provider_actions =
+                prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
+            const std::string open_label    = ms.provider_actions ? prov->open_label() : "";
+            const std::string details_label = ms.provider_actions ? prov->details_label() : "";
+            ms.has_open                     = !open_label.empty();
+            ms.has_details                  = !details_label.empty();
+            for (const RowMenuItem item : row_menu_items(ms))
             {
-                if (src->state == DataSource::State::Stopped && ImGui::MenuItem("Start"))
-                    pick(Pending::StartSource);
-                if (src->state == DataSource::State::Running && ImGui::MenuItem("Stop"))
-                    pick(Pending::StopSource);
-                if (prov && prov->supports_close() && ImGui::MenuItem("Close"))
-                    pick(Pending::CloseSource);
-            }
-            if (is_container(r.kind) && !model_.filtering()
-                && ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
-                pick(Pending::ToggleRow);
-            if (prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source))
-            {
-                const std::string open = prov->open_label();
-                if (!open.empty() && ImGui::MenuItem(open.c_str()))
-                    pick(Pending::OpenProvider);
-                const std::string details = prov->details_label();
-                if (!details.empty() && ImGui::MenuItem(details.c_str()))
-                    pick(Pending::DetailsProvider);
+                switch (item)
+                {
+                    case RowMenuItem::Start:
+                        if (ImGui::MenuItem("Start"))
+                            pick(Pending::StartSource);
+                        break;
+                    case RowMenuItem::Stop:
+                        if (ImGui::MenuItem("Stop"))
+                            pick(Pending::StopSource);
+                        break;
+                    case RowMenuItem::ExpandOrCollapse:
+                        if (ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
+                            pick(Pending::ToggleRow);
+                        break;
+                    case RowMenuItem::Open:
+                        if (ImGui::MenuItem(open_label.c_str()))
+                            pick(Pending::OpenProvider);
+                        break;
+                    case RowMenuItem::Details:
+                        if (ImGui::MenuItem(details_label.c_str()))
+                            pick(Pending::DetailsProvider);
+                        break;
+                    case RowMenuItem::Separator:
+                        ImGui::Separator();
+                        break;
+                    case RowMenuItem::Close:
+                        if (ImGui::MenuItem("Close"))
+                            pick(Pending::CloseSource);
+                        break;
+                }
             }
             ImGui::EndPopup();
         }
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(4);
 
         // ── Row contents ──
         dl->PushClipRect(p, ImVec2(p.x + avail, p.y + row_h), true);
@@ -683,6 +776,18 @@ void DataSidebar::run_pending_actions()
         case Pending::PlotAgain:
             if (r.kind == RowKind::Field)
                 model_.plot_row(pending_row_);
+            break;
+        case Pending::PlotAs:
+            if (r.kind == RowKind::Field)
+                model_.plot_row_as(pending_row_, pending_kind_);
+            break;
+        case Pending::PlotInNewSubplot:
+        case Pending::PlotInNewFigure:
+            if (r.kind == RowKind::Field)
+                model_.plot_row_in(pending_row_,
+                                   what == Pending::PlotInNewFigure
+                                       ? DataSidebarModel::PlotPlace::NewFigure
+                                       : DataSidebarModel::PlotPlace::NewSubplot);
             break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);

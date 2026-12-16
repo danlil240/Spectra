@@ -12,6 +12,7 @@
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/window_ui_context_builder.hpp"
 #include "ui/app/window_ui_context.hpp"
+#include "ui/input/input.hpp"
 #include "ui/theme/theme.hpp"
 #include "io/export_registry.hpp"
 #include "ui/workspace/plugin_api.hpp"
@@ -579,6 +580,8 @@ void WindowManager::shutdown()
 WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& wctx,
                                                                  FigureId       initial_figure_id)
 {
+    if (!shared_tool_mode_)
+        shared_tool_mode_ = std::make_shared<ToolMode>(ToolMode::Pan);
     WindowUIContextBuildOptions options;
     options.registry                = registry_;
     options.theme_mgr               = theme_mgr_;
@@ -588,6 +591,7 @@ WindowUIContextBuildOptions WindowManager::make_ui_build_options(WindowContext& 
     options.log_reader_registry     = log_reader_registry_;
     options.overlay_registry        = &shared_overlay_registry_;
     options.series_clipboard        = &shared_clipboard_;
+    options.shared_tool_mode        = shared_tool_mode_;
     options.session                 = session_;
     options.settings_store          = settings_store_;
     options.on_window_close_request = [this, window_id = wctx.id]() { request_close(window_id); };

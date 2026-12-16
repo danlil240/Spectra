@@ -18,6 +18,7 @@ class OverlayRegistry;
 class PluginManager;
 class SeriesClipboard;
 class VulkanBackend;
+enum class ToolMode;
 
 struct WindowContext;
 
@@ -72,6 +73,9 @@ struct WindowUIContextBuildOptions
     WindowUIContextBuildMode mode = WindowUIContextBuildMode::Full;
 
     bool create_imgui_integration = false;
+    // Tool (Pan, Select, ...) shared by the windows of one app; null: the
+    // window keeps its own.
+    std::shared_ptr<ToolMode> shared_tool_mode;
 
     // Deprecated: prefer `mode = WindowUIContextBuildMode::Headless`.
     bool headless = false;

@@ -1038,4 +1038,36 @@ TEST(ImGuiFocusRequest, PendingUntilTheNextFrameAppliesIt)
     EXPECT_TRUE(run(true));
 }
 
+// QA S2-27: with the main window in Select, a detached or new window started
+// in Pan (its rail and status bar said Pan).  Windows share one tool now.
+TEST_F(UiShellFixture, WindowsShareTheTool)
+{
+    auto cell = std::make_shared<ToolMode>(ToolMode::Pan);
+    auto make = [&]()
+    {
+        WindowUIContextBuildOptions options;
+        options.registry                 = &registry_;
+        options.theme_mgr                = &theme_mgr_;
+        options.initial_figure_id        = initial_id_;
+        options.active_figure            = &active_figure_;
+        options.active_figure_id         = &active_figure_id_;
+        options.session                  = session_.get();
+        options.create_imgui_integration = true;
+        options.shared_tool_mode         = cell;
+        return build_window_ui_context(options);
+    };
+    auto main_window = make();
+    ASSERT_NE(main_window->imgui_ui, nullptr);
+    main_window->imgui_ui->set_interaction_mode(ToolMode::Select);
+
+    // A window opened now starts in Select.
+    auto second = make();
+    ASSERT_NE(second->imgui_ui, nullptr);
+    EXPECT_EQ(second->imgui_ui->get_interaction_mode(), ToolMode::Select);
+
+    // A tool picked in either window is the tool of both.
+    second->imgui_ui->set_interaction_mode(ToolMode::Measure);
+    EXPECT_EQ(main_window->imgui_ui->get_interaction_mode(), ToolMode::Measure);
+}
+
 #endif   // SPECTRA_USE_IMGUI

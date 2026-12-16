@@ -931,6 +931,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     }
 
     current_figure_ = &figure;
+    // Another window may have changed the shared tool (S2-27).
+    if (shared_tool_mode_ && *shared_tool_mode_ != interaction_mode_)
+        set_interaction_mode(*shared_tool_mode_);
     // A series selection belongs to the figure it was made on.  Once another
     // figure is active it is dropped, so Show Spectrum, Delete Series and the
     // other selection actions never reach a series on a hidden tab or pane.
@@ -1596,8 +1599,17 @@ void ImGuiIntegration::draw_measure_overlay()
 void ImGuiIntegration::set_interaction_mode(ToolMode mode)
 {
     interaction_mode_ = mode;
+    if (shared_tool_mode_)
+        *shared_tool_mode_ = mode;
     if (input_handler_)
         input_handler_->set_tool_mode(mode);
+}
+
+void ImGuiIntegration::set_shared_tool_mode(std::shared_ptr<ToolMode> cell)
+{
+    shared_tool_mode_ = std::move(cell);
+    if (shared_tool_mode_)
+        set_interaction_mode(*shared_tool_mode_);
 }
 
 void ImGuiIntegration::set_settings_panel(ui::settings::SettingsPanel* p)

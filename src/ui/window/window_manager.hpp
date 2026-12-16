@@ -475,6 +475,8 @@ class WindowManager
 
     // Shared clipboard across all windows (owned here, passed by pointer to each window's UI)
     SeriesClipboard shared_clipboard_;
+    // One tool for all windows (S2-27); made with the first window's UI.
+    std::shared_ptr<ToolMode> shared_tool_mode_;
 
     // Shared overlay registry across all windows (owned here, wired to PluginManager)
     OverlayRegistry shared_overlay_registry_;

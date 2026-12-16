@@ -245,10 +245,16 @@ class ImGuiIntegration
     // Interaction state getters
     bool     should_reset_view() const { return reset_view_; }
     void     clear_reset_view() { reset_view_ = false; }
-    ToolMode get_interaction_mode() const { return interaction_mode_; }
+    ToolMode get_interaction_mode() const
+    {
+        return shared_tool_mode_ ? *shared_tool_mode_ : interaction_mode_;
+    }
     // The active tool.  ImGuiIntegration owns it (nav rail, tool commands and
     // shortcuts all set it here) and mirrors it to the input handler.
     void set_interaction_mode(ToolMode mode);
+    // One tool for every window of the app (QA S2-27): windows given the same
+    // cell follow each other's tool, and a new window starts with it.
+    void set_shared_tool_mode(std::shared_ptr<ToolMode> cell);
     // Cursor the plot area asks for this frame (set by build_ui).  Hosts that
     // have no ImGui platform backend (Qt, embed) map it to their own cursors.
     PlotCursor plot_cursor() const { return plot_cursor_; }
@@ -1103,6 +1109,8 @@ class ImGuiIntegration
     // Interaction state
     bool     reset_view_       = false;
     ToolMode interaction_mode_ = ToolMode::Pan;
+    // The tool shared with the app's other windows (S2-27); null: own tool.
+    std::shared_ptr<ToolMode> shared_tool_mode_;
 
     // Plot-area cursor (see plot_cursor()).  The GLFW crosshair cursor is
     // applied by hand since ImGui has no crosshair; crosshair_applied_ tracks

@@ -144,9 +144,17 @@ class Server
         if (!dpy)
             return false;
 
+        // Errors of this connection are ours to ignore from the first request
+        // until after XCloseDisplay: Xlib's default handler calls exit().
         static std::once_flag handler_once;
         std::call_once(handler_once,
                        [x] { g_prev_error_handler = x->SetErrorHandler(server_error_handler); });
+        g_server_display.store(dpy);
+        auto close_display = [x, dpy]()
+        {
+            x->CloseDisplay(dpy);
+            g_server_display.store(nullptr);
+        };
 
         atoms_.clipboard  = x->InternAtom(dpy, "CLIPBOARD", False);
         atoms_.targets    = x->InternAtom(dpy, "TARGETS", False);
@@ -163,7 +171,7 @@ class Server
         if (x->GetSelectionOwner(dpy, atoms_.clipboard) != win)
         {
             x->DestroyWindow(dpy, win);
-            x->CloseDisplay(dpy);
+            close_display();
             SPECTRA_LOG_WARN("clipboard", "Could not take the X11 clipboard selection");
             return false;
         }
@@ -172,10 +180,9 @@ class Server
         if (::pipe(wake_) != 0)
         {
             x->DestroyWindow(dpy, win);
-            x->CloseDisplay(dpy);
+            close_display();
             return false;
         }
-        g_server_display.store(dpy);
         active_.store(true);
         stop_requested_.store(false);
         thread_ = std::thread([this, dpy, win, p = std::move(payload)]() mutable
@@ -279,9 +286,12 @@ class Server
             ::poll(fds, 2, 1000);
         }
 
-        g_server_display.store(nullptr);
+        // XCloseDisplay syncs: late errors (BadWindow for a requestor that
+        // closed its window, e.g. from the final XSelectInput) still reach
+        // server_error_handler while g_server_display names this connection.
         x->DestroyWindow(dpy, win);
         x->CloseDisplay(dpy);
+        g_server_display.store(nullptr);
         active_.store(false);
     }
 

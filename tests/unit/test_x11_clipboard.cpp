@@ -19,6 +19,10 @@
 #include <thread>
 #include <vector>
 
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include "platform/clipboard_image.hpp"
 #include "platform/text_clipboard.hpp"
 #include "platform/x11_clipboard.hpp"
@@ -142,6 +146,32 @@ std::optional<std::string> paste_like_tk(const char* target_name = "UTF8_STRING"
     XDestroyWindow(dpy, win);
     XCloseDisplay(dpy);
     return result;
+}
+
+// Start an INCR paste, take the size announcement, then close the window
+// (an app quitting mid-paste): the next piece the server writes fails with
+// BadWindow.
+void abandon_incr_paste()
+{
+    Display* dpy = XOpenDisplay(nullptr);
+    if (!dpy)
+        return;
+    const Window win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, 1, 1, 0, 0, 0);
+    XSelectInput(dpy, win, PropertyChangeMask);
+    const Atom clipboard = XInternAtom(dpy, "CLIPBOARD", False);
+    const Atom utf8      = XInternAtom(dpy, "UTF8_STRING", False);
+    const Atom prop      = XInternAtom(dpy, "SPECTRA_TEST_PASTE", False);
+    XConvertSelection(dpy, clipboard, utf8, prop, win, CurrentTime);
+    XFlush(dpy);
+    XEvent ev;
+    if (wait_event(dpy, SelectionNotify, ev, Clock::now() + std::chrono::seconds(5)))
+    {
+        Atom        type = None;
+        std::string header;
+        read_property(dpy, win, prop, type, header);   // deletes it: "send the next piece"
+    }
+    XDestroyWindow(dpy, win);
+    XCloseDisplay(dpy);
 }
 
 std::string big_table(size_t bytes)
@@ -328,6 +358,41 @@ TEST_F(X11Clipboard, CopyAsImageOnWaylandWithoutWlCopySaysWhatToInstall)
     EXPECT_NE(error.find("wl-copy"), std::string::npos) << error;
     EXPECT_NE(error.find("wl-clipboard"), std::string::npos) << error;
     EXPECT_FALSE(spectra::platform::x11_clipboard_server_active());
+}
+
+// A paste the other app gives up on must not take Spectra down.  The late
+// BadWindow error used to reach Xlib's default handler once the server had
+// stopped (it calls exit(), which then deadlocked joining the server thread),
+// so the app quit or hung.  Run in a child process, which may die.
+TEST_F(X11Clipboard, AbandonedPasteDoesNotKillOrHangTheApp)
+{
+    const std::string text = big_table(512 * 1024);
+    const pid_t       pid  = ::fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0)
+    {
+        for (int i = 0; i < 40; ++i)
+        {
+            if (!spectra::platform::x11_serve_clipboard_text(text))
+                ::_exit(3);
+            abandon_incr_paste();
+            spectra::platform::x11_stop_clipboard_server();
+        }
+        ::_exit(0);
+    }
+    int        status = 0;
+    pid_t      done   = 0;
+    const auto until  = Clock::now() + std::chrono::seconds(60);
+    while ((done = ::waitpid(pid, &status, WNOHANG)) == 0 && Clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (done == 0)
+    {
+        ::kill(pid, SIGKILL);
+        ::waitpid(pid, &status, 0);
+        FAIL() << "the app hung after another app gave up on a paste";
+    }
+    ASSERT_TRUE(WIFEXITED(status)) << "killed by signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "an X error ended the app (Xlib's default handler)";
 }
 
 // The path ImGui::SetClipboardText takes in the app (Copy Data, Ctrl+Shift+D).

@@ -853,6 +853,35 @@ TEST_F(InspectorImGui, SparklineFillStaysUnderTheCurve)
     for (size_t i = 0; i + 1 < values.size(); ++i)
         under += 0.5 * (values[i] + values[i + 1]) * h * step;
     EXPECT_NEAR(fill_area, under, under * 0.01);
+// QA S4-13: picking a marker inserted a Marker Size row and pushed every row
+// below down under the pointer.  The row is always there (greyed out without
+// a marker), so the rows below stay put.
+TEST_F(InspectorImGui, MarkerSizeRowIsAlwaysThere)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+    ASSERT_EQ(s.marker_style(), MarkerStyle::None);
+
+    SelectionContext ctx;
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string none = draw(insp, fig);
+    EXPECT_NE(none.find("Marker Size"), std::string::npos) << none;
+
+    s.marker_style(MarkerStyle::Circle);
+    const std::string circle = draw(insp, fig);
+    // The same rows above Opacity in both states.
+    auto lines_before = [](const std::string& text, const char* what)
+    {
+        const size_t at = text.find(what);
+        EXPECT_NE(at, std::string::npos) << text;
+        return std::count(text.begin(), text.begin() + static_cast<long>(at), '\n');
+    };
+    EXPECT_NE(circle.find("Marker Size"), std::string::npos) << circle;
+    EXPECT_EQ(lines_before(none, "Opacity"), lines_before(circle, "Opacity"));
 }
 
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

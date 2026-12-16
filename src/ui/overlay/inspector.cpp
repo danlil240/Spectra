@@ -2411,9 +2411,12 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 }
             }
 
-            // Marker size (shown when marker is not None)
-            if (has_markers && !scatter3d && s.marker_style() != spectra::MarkerStyle::None)
+            // Marker size: always there (greyed out without a marker), so
+            // picking a marker does not push the rows below down under the
+            // pointer (QA S4-13).
+            if (has_markers && !scatter3d)
             {
+                ImGui::BeginDisabled(s.marker_style() == spectra::MarkerStyle::None);
                 float msz = s.marker_size();
                 if (widgets::slider_field("Marker Size", msz, 1.0f, 30.0f, "%.1f px"))
                 {
@@ -2431,6 +2434,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                     else
                         s.opacity(op);
                 }
+                ImGui::EndDisabled();
             }
 
             // Type-specific controls

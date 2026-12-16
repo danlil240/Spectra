@@ -332,7 +332,12 @@ TEST(AppShortcutTable, MainAppKeysRunTheCommandsThatShowThem)
     EXPECT_EQ(runs("Ctrl+O"), "file.open");
     EXPECT_EQ(runs("Ctrl+S"), "file.save");
     EXPECT_EQ(runs("Ctrl+Shift+S"), "file.save_as");
-    EXPECT_EQ(runs("Ctrl+Shift+W"), "app.close_window");
+    // Close Window exists only where the app has several windows (GLFW); in
+    // an SDL3 build Ctrl+Shift+W is free rather than taken by Close Pane.
+    if (app.commands().find("app.close_window"))
+        EXPECT_EQ(runs("Ctrl+Shift+W"), "app.close_window");
+    else
+        EXPECT_EQ(runs("Ctrl+Shift+W"), "");
     EXPECT_EQ(runs("F12"), "tools.screenshot_window");
     EXPECT_EQ(runs("F1"), "help.shortcuts");
     EXPECT_NE(app.commands().find("help.about"), nullptr);

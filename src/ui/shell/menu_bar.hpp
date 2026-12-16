@@ -73,6 +73,9 @@ struct PanelMenuHooks
     std::function<std::string(const std::string& panel_id)> command_id{};
     // Which panels get an item (all when unset).
     std::function<bool(const Panel& panel)> include{};
+    // Draw the panel items as a cascading "Panels ▸" submenu instead of a
+    // section of the parent menu (keeps a long View menu short).
+    bool cascade = false;
 };
 
 class MenuBar

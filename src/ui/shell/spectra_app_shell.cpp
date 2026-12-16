@@ -1084,7 +1084,10 @@ PanelMenuHooks SpectraAppShell::panel_menu_hooks()
     PanelMenuHooks hooks;
     hooks.command_id = [](const std::string& id) { return panel_command_id(id); };
     // The general panels; a plugin's own panels go in its own menu.
-    hooks.include    = [](const Panel& p) { return p.category() == "Panels"; };
+    hooks.include = [](const Panel& p) { return p.category() == "Panels"; };
+    // View > Panels ▸: the nav rail lists them too, and nine more rows made the
+    // View menu taller than a 900 px window (QA S3-20, S3-33).
+    hooks.cascade    = true;
     hooks.is_visible = [this](const std::string& id)
     {
         // SettingsPanel keeps its own visibility flag (see SpectraNavRail::build_items).
@@ -1328,8 +1331,9 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                     imgui->command_registry_->execute("view.toggle_spikes_3d");
             },
             Icon::Crosshair);
-        // Greyed out on a figure without 3D axes, where it shows nothing.
-        spikes.enabled = [imgui]()
+        // Greyed out and unchecked on a figure without 3D axes, where it shows
+        // nothing (QA S3-20).
+        auto has_3d = [imgui]()
         {
             if (!imgui->current_figure_)
                 return false;
@@ -1337,6 +1341,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                 if (dynamic_cast<const Axes3D*>(ax.get()))
                     return true;
             return false;
+        };
+        spikes.enabled = has_3d;
+        spikes.checked = [imgui, has_3d]() {
+            return has_3d() && imgui->data_interaction_
+                   && imgui->data_interaction_->spikes3d_active();
         };
         view.add(std::move(spikes));
     }
@@ -1550,7 +1559,8 @@ void SpectraAppShell::add_core_panel_menu(MenuBar&                   bar,
     view.remove_submenu("Panels");
 
     MenuAction panels_action;
-    panels_action.label = "Panels";
+    panels_action.label   = "Panels";
+    panels_action.cascade = true;   // as bind_panel_registry with panel_menu_hooks()
     for (const CorePanelEntry& entry : core_panels())
     {
         const std::string id = entry.id;

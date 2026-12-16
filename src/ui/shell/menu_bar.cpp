@@ -232,7 +232,8 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
     top_menu.remove_submenu(submenu_label);
 
     MenuAction panels_action;
-    panels_action.label = std::string(submenu_label);
+    panels_action.label   = std::string(submenu_label);
+    panels_action.cascade = hooks.cascade;
 
     PanelRegistry* reg_ptr = &registry;
     for (Panel* panel : registry.all())

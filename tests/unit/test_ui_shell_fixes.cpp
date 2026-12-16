@@ -448,6 +448,35 @@ TEST_F(UiShellFixture, WindowCommandsAreInTheMenuBar)
     EXPECT_EQ(cvd->submenu.size(), 5u);
 }
 
+// QA S3-20 / S3-33: the panels are one cascading "Panels" row of View, and
+// 3D Spike Lines is greyed out and unchecked without 3D axes.
+TEST_F(UiShellFixture, ViewMenuPanelsCascadeAndSpikeLinesNeed3D)
+{
+    auto fig = std::make_unique<Figure>(FigureConfig{.width = 640, .height = 480});
+    fig->subplot(1, 1, 1);
+    initial_id_ = registry_.register_figure(std::move(fig));
+
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ui.app_shell->ensure_initialized();
+    ui.app_shell->sync_before_frame();
+    const ui::shell::MenuBar& bar = ui.app_shell->menu_bar();
+
+    const auto* panels = find_item(bar, "View", "Panels");
+    ASSERT_NE(panels, nullptr);
+    EXPECT_TRUE(panels->cascade);
+    EXPECT_FALSE(panels->submenu.empty());
+
+    const auto* spikes = find_item(bar, "View", "3D Spike Lines");
+    ASSERT_NE(spikes, nullptr);
+    ASSERT_NE(ui.imgui_ui->data_interaction(), nullptr);
+    ui.imgui_ui->data_interaction()->set_spikes3d(true);
+    ASSERT_TRUE(spikes->enabled);
+    ASSERT_TRUE(spikes->checked);
+    EXPECT_FALSE(spikes->enabled());
+    EXPECT_FALSE(spikes->checked());
+}
+
 // QA S2-20 / S6-21: F hides the side panels and the nav rail (it never opens
 // the inspector), shows only the active pane of a split canvas, F again puts
 // everything back, and neither press goes on the undo stack.

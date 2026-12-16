@@ -487,3 +487,19 @@ TEST(CsvLoader, Latin1HeadersAreReadAsWindows1252)
               "Temp \xC2\xB0"
               "C");
 }
+
+// QA S1-31: repeated column names get a number, so the picker, the legend and
+// the Data sidebar can tell the columns apart.
+TEST(CsvLoader, DuplicateHeadersAreNumbered)
+{
+    const spectra::CsvData d =
+        spectra::parse_csv_text("t,value,value,value (2),value\n0,1,2,3,4\n1,5,6,7,8\n");
+    ASSERT_TRUE(d.error.empty()) << d.error;
+    ASSERT_EQ(d.headers.size(), 5u);
+    EXPECT_EQ(d.headers[0], "t");
+    EXPECT_EQ(d.headers[1], "value");
+    EXPECT_EQ(d.headers[2], "value (3)") << "the file already has a \"value (2)\"";
+    EXPECT_EQ(d.headers[3], "value (2)");
+    EXPECT_EQ(d.headers[4], "value (4)");
+    EXPECT_FLOAT_EQ(d.columns[2][1], 6.0f);
+}

@@ -148,6 +148,57 @@ std::string log_topic_label(std::string_view topic_key, size_t samples, double r
     return stable_label(std::format("{} ({}, {} Hz)", topic_key, samples, rate), topic_key);
 }
 
+std::string log_field_type(const ULogReader&  reader,
+                           const std::string& topic,
+                           std::string_view   path)
+{
+    const ULogMessageFormat* fmt = reader.format(topic);
+    if (!fmt)
+        return {};
+    const std::string_view name = path.substr(0, path.find_first_of("[."));
+    for (const ULogField& f : fmt->fields)
+    {
+        if (f.name != name)
+            continue;
+        if (path.size() > name.size() && path[name.size()] == '.')
+            return {};   // a field of a nested message: its type is in another format
+        const std::string& t = f.base_type == ULogFieldType::Nested ? f.nested_type : f.type_str;
+        return t.substr(0, t.find('['));
+    }
+    return {};
+}
+
+std::string log_field_summary(std::string_view        type,
+                              std::span<const double> times,
+                              std::span<const float>  values)
+{
+    const size_t n    = std::min(times.size(), values.size());
+    const double rate = n >= 2 && times[n - 1] > times[0]
+                            ? static_cast<double>(n - 1) / (times[n - 1] - times[0])
+                            : 0.0;
+    std::string  text = std::format("{}, {} sample{}",
+                                   type.empty() ? std::string_view("derived") : type,
+                                   n,
+                                   n == 1 ? "" : "s");
+    if (rate > 0.0)
+        text += rate < 1.0 ? std::format(", {:.2f} Hz", rate) : std::format(", {:.1f} Hz", rate);
+    float lo  = 0.0f;
+    float hi  = 0.0f;
+    bool  any = false;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const float v = values[i];
+        if (std::isnan(v))
+            continue;
+        lo  = any ? std::min(lo, v) : v;
+        hi  = any ? std::max(hi, v) : v;
+        any = true;
+    }
+    if (any)
+        text += std::format("\nmin {:.6g}, max {:.6g}", lo, hi);
+    return text;
+}
+
 TopicMatch match_topic(std::string_view             topic_key,
                        std::span<const std::string> fields,
                        std::string_view             filter)

@@ -199,6 +199,15 @@ class Px4PlotManager : public Px4TopicLister
     // name gives {name, 0}.
     static std::pair<std::string, uint8_t> split_topic_key(const std::string& key);
 
+    bool field_samples(const std::string&   topic,
+                       uint8_t              multi_id,
+                       const std::string&   path,
+                       std::vector<double>& times,
+                       std::vector<float>&  values) const override
+    {
+        return extract_ulog_field(topic, path, -1, multi_id, times, values);
+    }
+
     // Extract one ULog field's samples (time in seconds as double).  Returns
     // false when no log is loaded or the field does not exist.
     bool extract_ulog_field(const std::string&   topic,

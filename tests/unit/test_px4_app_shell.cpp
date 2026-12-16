@@ -2753,6 +2753,28 @@ TEST(Px4AppShellTest, AddingSubplotsKeepsTwoColumnsSoLegendsStayBeside)
     EXPECT_EQ(fig.grid_rows(), 4);
 }
 
+// QA S7-09: hovering a field row said only how to add it; it now gives the type,
+// the sample count and rate, and the value range.
+TEST(Px4AppShellTest, FieldHoverTextGivesTypeSamplesRateAndRange)
+{
+    const std::string path = write_flight_ulog("field_hover", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.open_ulog_blocking(path));
+    const ULogReader* reader = shell.log_reader(0);
+    ASSERT_NE(reader, nullptr);
+    EXPECT_EQ(log_field_type(*reader, "sensor_test", "a"), "float");
+    EXPECT_EQ(log_field_type(*reader, "vehicle_status", "nav_state"), "uint8_t");
+    EXPECT_EQ(log_field_type(*reader, "sensor_test", "roll_deg"), "");
+    EXPECT_EQ(log_field_type(*reader, "no_such_topic", "a"), "");
+
+    std::vector<double>   times;
+    std::vector<float>    values;
+    const Px4TopicLister& lister = shell.plot_manager();
+    ASSERT_TRUE(lister.field_samples("sensor_test", 0, "a", times, values));
+    EXPECT_EQ(log_field_summary(log_field_type(*reader, "sensor_test", "a"), times, values),
+              "float, 4 samples, 1.0 Hz\nmin 0, max 3");
+}
+
 // QA S7-07: with a comparison log open the status bar named only the primary log, so
 // nothing said which file the "B: ..." series came from.
 TEST(Px4AppShellTest, StatusBarNamesBothLogsWithTheirTags)

@@ -35,6 +35,16 @@ class Px4TopicLister
     virtual std::vector<std::string> available_topics() const                 = 0;
     virtual std::vector<std::string> topic_fields(const std::string& topic,
                                                   uint8_t            multi_id = 0) const = 0;
+    // The samples of one field path of topic_fields() (for the field's hover text); false
+    // when the lister cannot read samples.
+    virtual bool field_samples(const std::string& /*topic*/,
+                               uint8_t /*multi_id*/,
+                               const std::string& /*path*/,
+                               std::vector<double>& /*times*/,
+                               std::vector<float>& /*values*/) const
+    {
+        return false;
+    }
 };
 
 class Px4LogFields : public Px4TopicLister

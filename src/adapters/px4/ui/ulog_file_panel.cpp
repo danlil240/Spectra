@@ -308,6 +308,29 @@ const std::vector<ULogFilePanel::TopicRow>& ULogFilePanel::topic_rows(const ULog
     return cache.rows;
 }
 
+const std::string& ULogFilePanel::field_hover_text(const ULogReader&     reader,
+                                                   const Px4TopicLister& mgr,
+                                                   uint8_t               log_id,
+                                                   const std::string&    topic,
+                                                   uint8_t               multi_id,
+                                                   const std::string&    path)
+{
+    std::string key = Px4LogFields::topic_key(topic, multi_id) + "." + path;
+    if (field_hover_.generation == reader.generation() && field_hover_.log_id == log_id
+        && field_hover_.key == key)
+        return field_hover_.text;
+    std::vector<double> times;
+    std::vector<float>  values;
+    const std::string   type = log_field_type(reader, topic, path);
+    field_hover_.generation  = reader.generation();
+    field_hover_.log_id      = log_id;
+    field_hover_.key         = std::move(key);
+    field_hover_.text        = mgr.field_samples(topic, multi_id, path, times, values)
+                                   ? log_field_summary(type, times, values)
+                                   : (type.empty() ? std::string("derived") : type);
+    return field_hover_.text;
+}
+
 bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                                     const Px4TopicLister& mgr,
                                     uint8_t               log_id,
@@ -372,10 +395,18 @@ bool ULogFilePanel::draw_log_topics(const ULogReader&     reader,
                 };
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
                                          | ImGuiHoveredFlags_NoSharedDelay))
-                    ImGui::SetTooltip("Double-click or Enter: add to the plot you last clicked\n"
+                {
+                    const std::string& info =
+                        field_hover_text(reader, mgr, log_id, topic, multi_id, field);
+                    ImGui::SetTooltip("%s.%s\n%s\n\n"
+                                      "Double-click or Enter: add to the plot you last clicked\n"
                                       "Shift+double-click: new subplot\n"
                                       "Right-click: more ways to add\n"
-                                      "Drag: drop on any plot");
+                                      "Drag: drop on any plot",
+                                      topic_key.c_str(),
+                                      field.c_str(),
+                                      info.c_str());
+                }
                 if (ImGui::BeginPopupContextItem())   // the row's own id: one menu per field
                 {
                     if (ImGui::MenuItem("Add to Selected Plot"))

@@ -7,6 +7,7 @@
     #include <format>
     #include <imgui.h>
     #include "ui/overlay/legend_layout.hpp"
+    #include <iterator>
     #include <limits>
     #include <numeric>
     #include <spectra/axes.hpp>
@@ -2507,8 +2508,14 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                                                            "Filled Square",
                                                            "Filled Diamond",
                                                            "Filled Triangle Up"};
-                int                ms_idx               = static_cast<int>(s.marker_style());
-                auto               marker_sample =
+                // A scatter without a marker style draws a filled dot
+                // (render/scatter_marker.hpp): show that, not "None".
+                const char* names[18];
+                std::copy(std::begin(marker_style_names), std::end(marker_style_names), names);
+                if (scatter2d || scatter3d)
+                    names[0] = "Dot (default)";
+                int  ms_idx = static_cast<int>(s.marker_style());
+                auto marker_sample =
                     [](ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, int i, ImU32 col)
                 {
                     if (i > 0)
@@ -2518,11 +2525,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                                            static_cast<spectra::MarkerStyle>(i),
                                            col);
                 };
-                if (widgets::combo_field_with_samples("Marker",
-                                                      ms_idx,
-                                                      marker_style_names,
-                                                      18,
-                                                      marker_sample))
+                if (widgets::combo_field_with_samples("Marker", ms_idx, names, 18, marker_sample))
                 {
                     s.marker_style(static_cast<spectra::MarkerStyle>(ms_idx));
                 }
@@ -2530,8 +2533,9 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
 
             // Marker size: always there (greyed out without a marker), so
             // picking a marker does not push the rows below down under the
-            // pointer (QA S4-13).
-            if (has_markers && !scatter3d)
+            // pointer (QA S4-13).  A scatter's markers are drawn at its
+            // Point Size, so it has no Marker Size.
+            if (has_markers && !scatter2d && !scatter3d)
             {
                 ImGui::BeginDisabled(s.marker_style() == spectra::MarkerStyle::None);
                 float msz = s.marker_size();

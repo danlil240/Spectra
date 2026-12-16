@@ -878,6 +878,11 @@ class PluginManager
     // Default plugin directory (<config dir>/plugins/, see core/config_paths.hpp).
     static std::string default_plugin_dir();
 
+    // What a loaded plugin added and where to find it, for the Plugins panel:
+    // "Adds 1 transform (Transforms menu, Plugins), 2 commands (command
+    // palette)".  "Adds nothing yet" when its registrations are none.
+    std::string contributions(const PluginEntry& plugin) const;
+
     // Serialize plugin state (enabled/disabled) to JSON.
     std::string serialize_state() const;
 

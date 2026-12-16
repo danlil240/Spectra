@@ -1367,6 +1367,42 @@ std::string PluginManager::default_plugin_dir()
     return (dir / "plugins").string();
 }
 
+std::string PluginManager::contributions(const PluginEntry& plugin) const
+{
+    std::vector<std::string> parts;
+    auto add = [&](size_t n, const char* one, const char* many, const char* where)
+    {
+        if (n == 0)
+            return;
+        parts.push_back(std::to_string(n) + " " + (n == 1 ? one : many) + " (" + where + ")");
+    };
+    const void* owner = plugin.owner;
+    add(owner && transform_reg_ ? transform_reg_->count_owned(owner) : 0,
+        "transform",
+        "transforms",
+        "Transforms menu, Plugins");
+    add(plugin.registered_commands.size(), "command", "commands", "command palette, Ctrl+K");
+    add(owner && overlay_reg_ ? overlay_reg_->count_owned(owner) : 0,
+        "overlay",
+        "overlays",
+        "drawn on the plots");
+    add(owner && export_format_reg_ ? export_format_reg_->count_owned(owner) : 0,
+        "export format",
+        "export formats",
+        "File > Export");
+    add(owner && data_source_reg_ ? data_source_reg_->count_owned(owner) : 0,
+        "data source",
+        "data sources",
+        "Data sidebar");
+    add(plugin.registered_series_types.size(), "series type", "series types", "plot types");
+    if (parts.empty())
+        return "Adds nothing yet";
+    std::string out = "Adds ";
+    for (size_t i = 0; i < parts.size(); ++i)
+        out += (i == 0 ? "" : ", ") + parts[i];
+    return out;
+}
+
 // ─── Serialization ───────────────────────────────────────────────────────────
 
 static std::string escape_json(const std::string& s)

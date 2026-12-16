@@ -2,6 +2,7 @@
 
     #include "imgui_integration_internal.hpp"
 
+    #include <cstdio>
     #include <cstring>
     #include <format>
 
@@ -1480,13 +1481,30 @@ void ImGuiIntegration::draw_plugins_panel()
                                + ", failed/skipped " + std::to_string(failed);
     }
 
+    // Where "Rescan Default" looks (S5-30): plugins are found only there and
+    // in the folders added below.
+    ImGui::TextWrapped("Default folder: %s", PluginManager::default_plugin_dir().c_str());
+
     ImGui::Spacing();
     ImGui::TextUnformatted("Custom scan directories:");
-    ImGui::PushItemWidth(-120.0f);
+    ImGui::PushItemWidth(-200.0f);
     ImGui::InputText("##plugin_scan_dir", plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_));
     ImGui::PopItemWidth();
     ImGui::SameLine();
-    if (ImGui::Button("Add Dir"))
+    bool add_dir = false;
+    if (ImGui::Button("Browse...") && native_dialogs_enabled())
+    {
+        DialogEnvGuard env_guard;
+        const char*    chosen = tinyfd_selectFolderDialog("Plugin folder to scan",
+                                                       PluginManager::default_plugin_dir().c_str());
+        if (chosen && chosen[0] != '\0')
+        {
+            std::snprintf(plugin_scan_dir_buf_, sizeof(plugin_scan_dir_buf_), "%s", chosen);
+            add_dir = true;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Add Dir") || add_dir)
     {
         std::string dir = plugin_scan_dir_buf_;
         if (!dir.empty())
@@ -1586,6 +1604,7 @@ void ImGuiIntegration::draw_plugins_panel()
         ImGui::TextWrapped("Description: %s",
                            plugin.description.empty() ? "(none)" : plugin.description.c_str());
         ImGui::TextWrapped("Path: %s", plugin.path.c_str());
+        ImGui::TextWrapped("%s", plugin_manager_->contributions(plugin).c_str());
 
         const auto& pc = theme_colors();
         if (plugin.diagnostics.quarantined)

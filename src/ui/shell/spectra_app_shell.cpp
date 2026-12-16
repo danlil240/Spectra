@@ -434,12 +434,72 @@ void SpectraNavRail::draw()
         }
         flush_tray();
         dl->ChannelsMerge();
+        draw_overflow_cues(bounds, scale);
     }
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(5);
 
     draw_markers_popover();
+}
+
+void SpectraNavRail::draw_overflow_cues(const spectra::Rect& bounds, float scale)
+{
+    // QA S3-34: on a window too short for every item, even at the smallest
+    // cells, the rail scrolls with the wheel.  A fading band with a chevron at
+    // the edge where items are hidden says so (Settings and Help are at the
+    // bottom, so they used to vanish without a trace).
+    const float scroll_y   = ImGui::GetScrollY();
+    const float scroll_max = ImGui::GetScrollMaxY();
+    if (scroll_max < 1.0f)
+        return;
+
+    const auto& c      = ui::theme();
+    const float band_h = std::max(ui::tokens::SPACE_6 * scale, ui::tokens::SPACE_5);
+    const float half_w = std::max(ui::tokens::SPACE_1 * 1.5f * scale, ui::tokens::SPACE_1 + 1.0f);
+    ImDrawList* dl     = ImGui::GetWindowDrawList();
+    const ImU32 solid  = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.96f));
+    const ImU32 clear = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.bg_secondary.r, c.bg_secondary.g, c.bg_secondary.b, 0.0f));
+    const ImU32 arrow = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, 0.85f));
+
+    dl->PushClipRect(ImVec2(bounds.x, bounds.y),
+                     ImVec2(bounds.x + bounds.w, bounds.y + bounds.h),
+                     false);
+    auto cue = [&](bool top)
+    {
+        const float  y0 = top ? bounds.y : bounds.y + bounds.h - band_h;
+        const ImVec2 p0(bounds.x, y0);
+        const ImVec2 p1(bounds.x + bounds.w, y0 + band_h);
+        const ImU32  edge  = solid;
+        const ImU32  inner = clear;
+        dl->AddRectFilledMultiColor(p0,
+                                    p1,
+                                    top ? edge : inner,
+                                    top ? edge : inner,
+                                    top ? inner : edge,
+                                    top ? inner : edge);
+        const float cx = bounds.x + bounds.w * 0.5f;
+        const float cy = top ? y0 + band_h * 0.35f : y0 + band_h * 0.65f;
+        const float dy = half_w * 0.6f;
+        if (top)
+            dl->AddTriangleFilled(ImVec2(cx - half_w, cy + dy),
+                                  ImVec2(cx + half_w, cy + dy),
+                                  ImVec2(cx, cy - dy),
+                                  arrow);
+        else
+            dl->AddTriangleFilled(ImVec2(cx - half_w, cy - dy),
+                                  ImVec2(cx, cy + dy),
+                                  ImVec2(cx + half_w, cy - dy),
+                                  arrow);
+    };
+    if (scroll_y > 0.5f)
+        cue(true);
+    if (scroll_y < scroll_max - 0.5f)
+        cue(false);
+    dl->PopClipRect();
 }
 
 void SpectraNavRail::draw_markers_popover()

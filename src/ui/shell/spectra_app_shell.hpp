@@ -155,6 +155,9 @@ class SpectraNavRail : public NavRail
     // "Markers" popover: lists the current figure's data tips (go to / remove)
     // with "Clear all"; removals are undoable.
     void draw_markers_popover();
+    // Chevron bands at the rail's top / bottom edge while items are scrolled
+    // out of view there (the rail scrolls with the wheel on short windows).
+    void draw_overflow_cues(const spectra::Rect& bounds, float scale);
 
     spectra::ImGuiIntegration* imgui_ = nullptr;
     // Toggled by the rail button (build_items() callbacks are const).

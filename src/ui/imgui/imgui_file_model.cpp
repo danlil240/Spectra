@@ -505,6 +505,37 @@ void ImGuiIntegration::draw_unsaved_changes_prompt()
 void ImGuiIntegration::draw_recovery_prompt()
 {
     static constexpr const char* k_popup_id = "Restore Unsaved Work##spectra_recovery";
+    // The restore offered as a notification with a Restore button (kept until
+    // answered): used when the modal would cover something, and for Esc.
+    auto offer_as_toast = [this]()
+    {
+        // Offered once; the modal below is re-opened while still pending.
+        recovery_offered_ = true;
+        if (!toasts_)
+            return;
+        // Toasts are narrow: a short title, the subject ("session1.spectra
+        // (2 figures, autosaved 14:03)") on the detail line.
+        std::string                       subject  = document_->recovery_question();
+        static constexpr std::string_view k_prefix = "Restore unsaved changes to ";
+        if (subject.rfind(k_prefix, 0) == 0)
+            subject.erase(0, k_prefix.size());
+        if (!subject.empty() && subject.back() == '?')
+            subject.pop_back();
+        if (!subject.empty())
+            subject[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(subject[0])));
+        const auto id = toasts_->push(
+            ui::ToastKind::Info,
+            "Restore unsaved changes?",
+            subject.empty() ? std::string("Spectra was closed with unsaved changes.") : subject);
+        toasts_->set_lifetime(id, 0.0f);   // stays until answered or dismissed
+        toasts_->set_action(id,
+                            "Restore",
+                            [this]()
+                            {
+                                if (document_)
+                                    document_->restore_recovery();
+                            });
+    };
     if (document_->recovery_pending() && !recovery_offered_ && !ImGui::IsPopupOpen(k_popup_id)
         && !document_->prompt().is_open())
     {
@@ -520,32 +551,7 @@ void ImGuiIntegration::draw_recovery_prompt()
                                   ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         if (busy && toasts_)
         {
-            // Offered once; the modal below is re-opened while still pending.
-            recovery_offered_ = true;
-            // Toasts are narrow: a short title, the subject ("session1.spectra
-            // (2 figures, autosaved 14:03)") on the detail line.
-            std::string                       subject  = document_->recovery_question();
-            static constexpr std::string_view k_prefix = "Restore unsaved changes to ";
-            if (subject.rfind(k_prefix, 0) == 0)
-                subject.erase(0, k_prefix.size());
-            if (!subject.empty() && subject.back() == '?')
-                subject.pop_back();
-            if (!subject.empty())
-                subject[0] =
-                    static_cast<char>(std::toupper(static_cast<unsigned char>(subject[0])));
-            const auto id = toasts_->push(ui::ToastKind::Info,
-                                          "Restore unsaved changes?",
-                                          subject.empty() ? std::string("Spectra was closed with "
-                                                                        "unsaved changes.")
-                                                          : subject);
-            toasts_->set_lifetime(id, 0.0f);   // stays until answered or dismissed
-            toasts_->set_action(id,
-                                "Restore",
-                                [this]()
-                                {
-                                    if (document_)
-                                        document_->restore_recovery();
-                                });
+            offer_as_toast();
         }
         else
         {
@@ -590,22 +596,33 @@ void ImGuiIntegration::draw_recovery_prompt()
 
     bool restore = false;
     bool discard = false;
+    bool later   = false;
     if (modal_button(c, "Discard", ButtonRole::Danger, 110.0f))
         discard = true;
     ImGui::SameLine();
     if (modal_button(c, "Restore", ButtonRole::Primary, 110.0f))
         restore = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(c.text_tertiary, 1.0f));
+    ImGui::TextUnformatted("Enter: restore    Esc: decide later");
+    ImGui::PopStyleColor();
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)
+        || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
         restore = true;
+    // Esc never throws the autosave away: the question moves to a
+    // notification with a Restore button, and the copy is kept.
+    else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        later = true;
 
-    if (restore || discard)
+    if (restore || discard || later)
     {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         if (restore)
             document_->restore_recovery();
-        else
+        else if (discard)
             document_->discard_recovery();
+        else
+            offer_as_toast();
         return;
     }
     ImGui::EndPopup();

@@ -3,6 +3,8 @@
 // menu model (issue #107). Needs a Vulkan device for ImGuiIntegration.
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 
 #ifdef SPECTRA_USE_IMGUI
@@ -24,6 +26,9 @@
     #include "ui/docking/dock_system.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/overlay/toast_queue.hpp"
+    #include "ui/workspace/document_session.hpp"
+    #include "ui/workspace/workspace_document.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/theme/theme.hpp"
 
@@ -75,6 +80,81 @@ TEST(UiShellWelcomeGpu, CommandPaletteDrawsWithoutAFigure)
         EXPECT_EQ(names.front(), "File");
     }
 
+    ui::ThemeManager::set_current(nullptr);
+    backend.shutdown();
+}
+
+// The "Restore unsaved work?" prompt after a crash: Esc did nothing (only a
+// click or Enter closed it).  Esc now puts the question off: the prompt closes,
+// a notification with a Restore button takes its place, and the autosave is
+// kept (QA S6-10).
+TEST(UiShellWelcomeGpu, EscPutsTheRestorePromptOffAndKeepsTheAutosave)
+{
+    namespace fs = std::filesystem;
+    if (DocumentSession::process_alive(999997))
+        GTEST_SKIP() << "test pid is in use";
+    VulkanBackend backend;
+    if (!backend.init(true))
+        GTEST_SKIP() << "No Vulkan device";
+    ASSERT_TRUE(backend.create_offscreen_framebuffer(800, 600));
+
+    ui::ThemeManager tm;
+    ui::ThemeManager::set_current(&tm);
+    tm.ensure_initialized();
+
+    const fs::path dir = fs::temp_directory_path() / "spectra_test_recovery_esc";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "autosave-999997-aaaa.spectra", std::ios::binary)
+        << WorkspaceDocument::encode({"{}", {}});
+
+    {
+        ui::ToastQueue  toasts;
+        DocumentSession doc;
+        doc.set_toasts(&toasts);
+        doc.set_open_fn([](const std::string&) { return true; });
+        doc.enable_autosave(dir.string());
+
+        ImGuiIntegration ui;
+        ui.set_theme_manager(&tm);
+        ui.set_toast_queue(&toasts);
+        ui.set_document_session(&doc);
+        ASSERT_TRUE(ui.init_headless(backend, 800, 600));
+
+        const char* kPopup = "Restore Unsaved Work##spectra_recovery";
+        bool        open   = false;
+        auto        frame  = [&]()
+        {
+            ImGuiIntegration::HeadlessFrameInput fi{};
+            fi.display_w = 800.0f;
+            fi.display_h = 600.0f;
+            ui.new_frame_headless(fi);
+            ui.build_empty_ui();
+            open = ImGui::IsPopupOpen(kPopup, ImGuiPopupFlags_AnyPopupLevel);
+            ImGui::EndFrame();
+        };
+        frame();
+        frame();
+        ASSERT_TRUE(open) << "the restore prompt was not shown";
+        ASSERT_TRUE(doc.recovery_pending());
+
+        constexpr int kEscape = 256;   // GLFW_KEY_ESCAPE
+        ui.add_headless_key_event(kEscape, true);
+        frame();
+        ui.add_headless_key_event(kEscape, false);
+        frame();
+        frame();
+        EXPECT_FALSE(open) << "Esc left the restore prompt open";
+        EXPECT_TRUE(doc.recovery_pending()) << "Esc must not discard the autosave";
+        ASSERT_FALSE(doc.recovery_files().empty());
+        EXPECT_TRUE(fs::exists(doc.recovery_files().front()));
+        bool offered = false;
+        for (const auto& t : toasts.toasts())
+            offered = offered || t.action_label == "Restore";
+        EXPECT_TRUE(offered) << "no Restore notification after Esc";
+    }
+
+    fs::remove_all(dir);
     ui::ThemeManager::set_current(nullptr);
     backend.shutdown();
 }

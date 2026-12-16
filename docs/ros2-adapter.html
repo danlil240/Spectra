@@ -556,7 +556,7 @@
               <p class="phase-label">Phase E</p>
               <h3>Export Tools</h3>
               <ul>
-                <li>Screenshot (Ctrl+Shift+S) → PNG with timestamp name</li>
+                <li>Screenshot (F12) → PNG with timestamp name</li>
                 <li>Video recording via existing Spectra RecordingSession</li>
                 <li>Plot data as CSV, copy as TSV (Ctrl+C), and live bag recording</li>
               </ul>
@@ -953,7 +953,7 @@
             <article class="card">
               <h3>Screenshot &amp; Video</h3>
               <ul>
-                <li><strong>Ctrl+Shift+S</strong> — saves timestamped PNG immediately</li>
+                <li><strong>F12</strong> / <strong>Tools → Screenshot</strong> — saves timestamped PNG immediately</li>
                 <li><strong>Tools → Record Video…</strong> — opens recording dialog</li>
                 <li>Supports PNG sequence, GIF, and MP4 (via ffmpeg)</li>
                 <li>Configurable FPS, duration, resolution</li>
@@ -963,8 +963,8 @@
             <article class="card">
               <h3>CSV, TSV &amp; Bag Recording</h3>
               <ul>
-                <li><strong>Plots → Export CSV…</strong> (or <strong>Export → CSV…</strong> in the plot toolbar) — writes the selected plot, or all plots, to a path typed into an in-app dialog; plots with a custom X axis are skipped</li>
-                <li><strong>Plots → Copy as TSV</strong> / <strong>Ctrl+C</strong> with the Plot Area focused — copies the same data to the clipboard</li>
+                <li><strong>File → Export → CSV Data…</strong> (or <strong>Export → CSV…</strong> in the plot toolbar) — writes the selected plot, or all plots, to a path typed into an in-app dialog; plots with a custom X axis are skipped</li>
+                <li><strong>Edit → Copy Plot Data as TSV</strong> / <strong>Ctrl+C</strong> with the Plot Area focused — copies the same data to the clipboard</li>
                 <li><strong>Record</strong> button / <strong>Tools → Record Bag…</strong> — live mode only; records the plotted topics (or a chosen set) to a <code>.db3</code> bag from a background writer thread. If the writer queue overflows, messages are dropped and the count is shown next to the button</li>
                 <li>Automation: <code>ros.export.csv_quick</code>, <code>ros.export.csv_all_quick</code> and <code>ros.record.quick</code> write to <code>$SPECTRA_ROS_EXPORT_DIR</code> (default: the temp directory)</li>
               </ul>
@@ -1150,7 +1150,15 @@
       <!-- KEYBOARD SHORTCUTS -->
       <section class="section" id="shortcuts">
         <div class="container">
-          <h2>Keyboard Shortcuts</h2>
+          <h2>Menus and Keyboard Shortcuts</h2>
+          <p>
+            The menu bar is the same as in Spectra and spectra-px4: <em>File, Edit, View, Plot,
+            Tools, Help</em>. Bags and sessions are in File (a session is this app's
+            document, so it uses the Open / Save / Save As keys), layout presets in View,
+            and Help has the shortcut sheet (F1), the documentation and About. A key does
+            the same thing here as in Spectra. Single-letter keys act on the Plot Area
+            while it has focus.
+          </p>
           <table class="shortcut-table">
             <thead>
               <tr><th>Shortcut</th><th>Action</th></tr>
@@ -1161,9 +1169,13 @@
               <tr><td>G</td><td>Toggle grid on active plot</td></tr>
               <tr><td>R</td><td>Reset plot display</td></tr>
               <tr><td>A</td><td>Auto-fit Y on active plot</td></tr>
-              <tr><td>Ctrl+Shift+S</td><td>Save screenshot as timestamped PNG</td></tr>
+              <tr><td>Ctrl+O</td><td>Open session</td></tr>
+              <tr><td>Ctrl+S</td><td>Save session</td></tr>
+              <tr><td>Ctrl+Shift+S</td><td>Save session as</td></tr>
+              <tr><td>Ctrl+C</td><td>Copy plot data as TSV (Plot Area focused)</td></tr>
+              <tr><td>F12</td><td>Save screenshot as timestamped PNG</td></tr>
               <tr><td>Ctrl+K</td><td>Open command palette</td></tr>
-              <tr><td>Ctrl+Shift+W</td><td>Save session</td></tr>
+              <tr><td>F1</td><td>All keyboard shortcuts and mouse gestures</td></tr>
             </tbody>
           </table>
         </div>

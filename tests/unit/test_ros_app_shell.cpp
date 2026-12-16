@@ -46,6 +46,9 @@
 #undef private
 
 #include "ui/data/axis_link.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "shortcut_consistency.hpp"
+#endif
 
 using namespace spectra::adapters::ros2;
 
@@ -2085,6 +2088,7 @@ const std::vector<std::string> kRosCommandIds = {
     "ros.plot.add_subplot",
     "ros.plot.cancel",
     "ros.session.save",
+    "ros.session.save_as",
     "ros.session.load",
     "ros.session.merge",
     "ros.bag.open",
@@ -2198,6 +2202,10 @@ TEST(RosShortcuts, SingleKeysNeedPlotAreaFocusAndNoTextInput)
     EXPECT_TRUE(ros_shortcut_allowed(modified, true, false));
     EXPECT_TRUE(ros_shortcut_allowed(escape, true, false));
 
+    // F12 (Screenshot) works from any panel, as the Escape key does.
+    const spectra::Shortcut f12{301, spectra::KeyMod::None};
+    EXPECT_TRUE(ros_shortcut_allowed(f12, true, false));
+
     // Ctrl+C copies the plot data only from a focused plot area, never from a text field.
     const spectra::Shortcut copy{67, spectra::KeyMod::Control};
     EXPECT_TRUE(ros_shortcut_allowed(copy, false, true));
@@ -2255,6 +2263,139 @@ TEST(RosShortcuts, ListContainsEveryBoundRosCommand)
     EXPECT_EQ(rows.size(), bound);
 
     shell.unregister_commands();
+}
+
+// S7-39: Save Session was on Ctrl+Shift+W (Close Window in Spectra) and
+// Screenshot on Ctrl+Shift+S (Save As).  The session is this app's document,
+// so it takes Spectra's Open / Save / Save As keys, Screenshot takes F12, and
+// every key the two apps share runs the same action.
+TEST(RosShortcuts, AgreeWithTheMainApp)
+{
+    spectra::test::MainAppWindow       window;
+    const spectra::test::ShortcutTable spectra_keys(window.commands(), window.shortcuts());
+
+    RosAppShell shell(make_cfg("shortcut_agree"));
+    shell.register_commands(window.commands(), window.shortcuts());
+    RosAppShell::hide_core_commands(window.commands(), window.shortcuts());
+
+    auto runs = [&](const char* key)
+    { return window.shortcuts().command_for_shortcut(spectra::Shortcut::from_string(key)); };
+    EXPECT_EQ(runs("Ctrl+O"), "ros.session.load");
+    EXPECT_EQ(runs("Ctrl+S"), "ros.session.save");
+    EXPECT_EQ(runs("Ctrl+Shift+S"), "ros.session.save_as");
+    EXPECT_EQ(runs("F12"), "ros.screenshot");
+    EXPECT_EQ(runs("Ctrl+Shift+W"), "");   // Close Window is hidden in spectra-ros
+    EXPECT_EQ(runs("F1"), "help.shortcuts");
+
+    const auto equivalents = RosAppShell::core_command_equivalents();
+    EXPECT_EQ(
+        spectra::test::shortcut_table_problems(window.commands(), window.shortcuts(), equivalents),
+        std::vector<std::string>{});
+    EXPECT_EQ(spectra::test::shortcut_disagreements(spectra_keys.commands,
+                                                    spectra_keys.keys,
+                                                    window.commands(),
+                                                    window.shortcuts(),
+                                                    equivalents),
+              std::vector<std::string>{});
+
+    shell.unregister_commands();
+}
+
+// on_populate_menus() / on_populate_nav_rail() are protected.
+struct ChromeShell : RosAppShell
+{
+    using RosAppShell::on_populate_menus;
+    using RosAppShell::on_populate_nav_rail;
+    using RosAppShell::RosAppShell;
+};
+
+namespace
+{
+const spectra::ui::shell::MenuAction* find_menu_item(
+    const std::vector<spectra::ui::shell::MenuAction>& items,
+    const std::string&                                 label)
+{
+    for (const auto& item : items)
+    {
+        if (item.label == label)
+            return &item;
+        if (const auto* inner = find_menu_item(item.submenu, label))
+            return inner;
+    }
+    return nullptr;
+}
+}   // namespace
+
+// S7-39: the same top-level menus as Spectra and spectra-px4.  The Session
+// menu's items are in File, the Layout menu's in View, "Plots" is "Plot", and
+// Help has Spectra's items.
+TEST(RosAppShell, MenuBarFollowsTheSharedSkeleton)
+{
+    ChromeShell shell(make_cfg("spectra_ros_menu_skeleton"));
+    shell.on_populate_menus(shell.menu_bar());
+    auto& bar = shell.menu_bar();
+    EXPECT_EQ(bar.menu_names(),
+              (std::vector<std::string>{"File", "Edit", "View", "Plot", "Tools", "Help"}));
+
+    const struct
+    {
+        const char* menu;
+        const char* label;
+        const char* command;
+    } items[] = {
+        {"File", "Open Bag...", "ros.bag.open"},
+        {"File", "Open Session...", "ros.session.load"},
+        {"File", "Import Session...", "ros.session.merge"},
+        {"File", "Save Session", "ros.session.save"},
+        {"File", "Save Session As...", "ros.session.save_as"},
+        {"File", "CSV Data...", "ros.export.csv"},
+        {"File", "Exit", "app.quit"},
+        {"Edit", "Undo", "edit.undo"},
+        {"Edit", "Redo", "edit.redo"},
+        {"Edit", "Copy Plot Data as TSV", "ros.export.copy_tsv"},
+        {"Plot", "Auto-Fit Y", "ros.plot.autofit"},
+        {"Tools", "Screenshot", "ros.screenshot"},
+        {"Tools", "Appearance...", "panel.open_appearance"},
+        {"Tools", "Command Palette", "app.command_palette"},
+        {"Help", "Keyboard Shortcuts and Mouse Gestures", "help.shortcuts"},
+        {"Help", "Online Documentation", "help.show"},
+        {"Help", "ROS Keyboard Shortcuts", "ros.app.shortcuts"},
+        {"Help", "About Spectra ROS", "ros.app.about"},
+    };
+    for (const auto& want : items)
+    {
+        SCOPED_TRACE(std::string(want.menu) + " > " + want.label);
+        const auto* item = find_menu_item(bar.menu(want.menu).items(), want.label);
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(item->command_id, want.command);
+    }
+    EXPECT_NE(find_menu_item(bar.menu("View").items(), "Layout Presets"), nullptr);
+    EXPECT_NE(find_menu_item(bar.menu("File").items(), "Recent Sessions"), nullptr);
+
+    // The commands behind the items, as the window registers them.
+    spectra::test::MainAppWindow window;
+    shell.register_commands(window.commands(), window.shortcuts());
+    RosAppShell::hide_core_commands(window.commands(), window.shortcuts());
+    for (const auto& want : items)
+        EXPECT_NE(window.commands().find(want.command), nullptr) << want.command;
+    shell.unregister_commands();
+}
+
+// S7-39: the rail ends with Settings and Help, as in Spectra and spectra-px4,
+// and its layout button has spectra-px4's name.
+TEST(RosAppShell, RailEndsWithSettingsAndHelp)
+{
+    ChromeShell shell(make_cfg("spectra_ros_rail_end"));
+    shell.on_populate_nav_rail(shell.nav_rail());
+    std::vector<spectra::ui::shell::NavItem> items;
+    shell.nav_rail().build_items(items);
+    std::vector<std::string> labels;
+    for (const auto& item : items)
+        if (!item.is_section_header)
+            labels.push_back(item.label);
+    ASSERT_GE(labels.size(), 3u);
+    EXPECT_EQ(std::vector<std::string>(labels.end() - 3, labels.end()),
+              (std::vector<std::string>{"Reset Layout", "Settings", "Help"}));
 }
 
 // The panels of spectra-ros, in the order they have always been registered.

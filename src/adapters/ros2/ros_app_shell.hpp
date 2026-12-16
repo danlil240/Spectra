@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -201,9 +202,9 @@ std::vector<int> target_plots(std::optional<int> selected, int plot_count);
 double plot_seconds_behind(bool paused, double now_rel_s, double right_edge_s);
 
 #ifdef SPECTRA_USE_IMGUI
-// Whether a key press may run a ROS command. Shortcuts with a modifier and
-// Escape always may; other single keys only while the Plot Area is focused and
-// no text input is active.
+// Whether a key press may run a ROS command. Shortcuts with a modifier,
+// Escape and the function keys (F12 Screenshot) always may; other single keys
+// only while the Plot Area is focused and no text input is active.
 bool ros_shortcut_allowed(const spectra::Shortcut& shortcut,
                           bool                     text_input_active,
                           bool                     plot_area_focused);
@@ -295,6 +296,10 @@ class RosAppShell : private RosPanelActions
     // Remove the core commands and shortcuts spectra-ros does not offer.
     static void hide_core_commands(spectra::CommandRegistry& registry,
                                    spectra::ShortcutManager& shortcuts);
+    // ROS commands that do what a main-app command does in Spectra, on the
+    // same key (R, A, G, Space, Ctrl+S, Ctrl+O...); checked by the cross-app
+    // shortcut test.
+    static std::span<const spectra::CommandEquivalent> core_command_equivalents();
     // Drop the pointers without touching objects that are already destroyed.
     void forget_commands()
     {

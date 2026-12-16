@@ -21,7 +21,11 @@
     #include "../../../third_party/tinyfiledialogs.h"
     #include "../../ui/dialog_env_guard.hpp"
     #include "../../ui/native_dialog_policy.hpp"
+    #include "ui/commands/command_registry.hpp"
+    #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/nav_rail.hpp"
     #include "ui/shell/status_bar.hpp"
@@ -236,39 +240,86 @@ void RosAppShell::sync_recent_sessions_menu()
 
 void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
 {
+    using spectra::ui::shell::MenuAction;
+
+    // Same skeleton as Spectra and spectra-px4: File, Edit, View, Plot, Tools,
+    // Help (app_menu_skeleton.hpp).  The session items are File's (the session
+    // is this app's document) and the layout presets View's.
+    spectra::ui::shell::add_menu_skeleton(bar);
+
+    // Shortcut text comes from the live bindings (register_commands()).
+    bar.set_shortcut_resolver(
+        [this](const std::string& command_id) -> std::string
+        {
+            if (!cmd_registry_)
+                return {};
+            return spectra::menu_shortcut_text(shortcut_mgr_, cmd_registry_, command_id);
+        });
+
+    const spectra::ui::shell::RegistrySource registry = [this]() { return cmd_registry_; };
+    // A registry command, also greyed out while `when` says no.
+    auto command = [&registry](const char* label, const char* id, std::function<bool()> when = {})
+    {
+        MenuAction action = spectra::ui::shell::command_menu_item(label, id, registry);
+        if (when)
+            action.enabled = [has = action.enabled, when]() { return has() && when(); };
+        return action;
+    };
+    auto has_plots = [this]() { return subplot_mgr_ != nullptr; };
+
     auto& file = bar.menu("File");
-    file.add({.label      = "Open Bag...",
-              .command_id = "ros.bag.open",
-              .icon       = static_cast<uint16_t>(spectra::ui::Icon::Database),
-              .on_click   = [this]() { run_command("ros.bag.open"); }});
+    {
+        MenuAction open_bag = command("Open Bag...", "ros.bag.open");
+        open_bag.icon       = static_cast<uint16_t>(spectra::ui::Icon::Database);
+        file.add(std::move(open_bag));
+    }
     file.add({.label = "Open Bag Folder...", .on_click = [this]() { open_bag_with_dialog(true); }});
     {
-        spectra::ui::shell::MenuAction recent;
+        MenuAction recent;
         recent.label   = "Recent Bags";
         recent.cascade = true;
         file.add(std::move(recent));
     }
+    file.add(command("Close Bag",
+                     "ros.bag.close",
+                     [this]() { return core_->bag_player() && core_->bag_player()->is_open(); }));
     file.add_separator();
-    file.add(make_menu_action(
-        "Close Bag",
-        [this]() { close_bag(); },
-        {},
-        [this]() { return core_->bag_player() && core_->bag_player()->is_open(); }));
-    file.add_separator();
-    file.add(
-        {.label = "Save Session...", .on_click = [this]() { show_session_save_dialog_ = true; }});
-    file.add(
-        {.label = "Load Session...", .on_click = [this]() { show_session_load_dialog_ = true; }});
-    file.add({.label    = "Import Session...",
-              .on_click = [this]() { show_session_merge_dialog_ = true; }});
+    file.add(command("Open Session...", "ros.session.load"));
     {
-        spectra::ui::shell::MenuAction recent_sessions;
+        MenuAction recent_sessions;
         recent_sessions.label   = "Recent Sessions";
         recent_sessions.cascade = true;
         file.add(std::move(recent_sessions));
     }
+    file.add(command("Import Session...", "ros.session.merge"));
+    file.add_separator();
+    file.add(command("Save Session", "ros.session.save"));
+    file.add(command("Save Session As...", "ros.session.save_as"));
+    file.add_separator();
+    {
+        // As Spectra's File > Export, with this app's CSV exports.
+        MenuAction exp;
+        exp.label   = spectra::ui::shell::EXPORT_MENU_LABEL;
+        exp.icon    = static_cast<uint16_t>(spectra::ui::Icon::Export);
+        exp.cascade = true;
+        exp.submenu.push_back(command("CSV Data...", "ros.export.csv", has_plots));
+        exp.submenu.push_back(command("CSV Data (All Plots)...", "ros.export.csv_all", has_plots));
+        file.add(std::move(exp));
+    }
+    file.add_separator();
+    file.add(command("Exit", "app.quit"));
     sync_recent_bags_menu();
     sync_recent_sessions_menu();
+
+    auto& edit = bar.menu("Edit");
+    spectra::ui::shell::add_undo_redo_items(
+        edit,
+        registry,
+        [this]() -> spectra::UndoManager*
+        { return chrome_integration() ? chrome_integration()->undo_manager() : nullptr; });
+    edit.add_separator();
+    edit.add(command("Copy Plot Data as TSV", "ros.export.copy_tsv", has_plots));
+    edit.add(command("Copy All Plots as TSV", "ros.export.copy_tsv_all", has_plots));
 
     auto& view = bar.menu("View");
     view.add(make_menu_action(
@@ -304,13 +355,11 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         }));
 
     view.add_separator();
-    view.add({.label = "Reset Dock Layout", .on_click = [this]() { request_dock_layout_reset(); }});
-
-    auto& layout_menu = bar.menu("Layout");
-    layout_menu.add(
-        {.label = "Reset Docked Layout", .on_click = [this]() { request_dock_layout_reset(); }});
-    layout_menu.add_separator();
     {
+        MenuAction presets;
+        presets.label                        = "Layout Presets";
+        presets.icon                         = static_cast<uint16_t>(spectra::ui::Icon::Layout);
+        presets.cascade                      = true;
         static const LayoutPreset kPresets[] = {
             LayoutPreset::Default,
             LayoutPreset::Debug,
@@ -321,25 +370,26 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         };
         for (const auto p : kPresets)
         {
-            layout_menu.add(make_menu_action(
+            presets.submenu.push_back(make_menu_action(
                 layout_preset_name(p),
                 [this, p]() { apply_layout_preset(p); },
                 {},
                 {},
                 [this, p]() { return current_preset_ == p; }));
         }
+        view.add(std::move(presets));
     }
+    view.add({.label = "Reset Dock Layout", .on_click = [this]() { request_dock_layout_reset(); }});
 
-    auto& plots = bar.menu("Plots");
-    plots.add(make_menu_action(
+    auto& plot = bar.menu("Plot");
+    plot.add(make_menu_action(
         "Add Selected Field to Plot",
         [this]() { workspace_state_.request_plot(); },
         {},
         [this]() { return !workspace_state_.selected_field.empty(); }));
-    plots.add_separator();
-    plots.add({.label    = "Add Subplot Row",
-               .on_click = [this]() { run_command("ros.plot.add_subplot"); }});
-    plots.add(make_menu_action(
+    plot.add_separator();
+    plot.add(command("Add Subplot Row", "ros.plot.add_subplot"));
+    plot.add(make_menu_action(
         "Remove Last Row",
         [this]()
         {
@@ -348,116 +398,28 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         },
         {},
         [this]() { return subplot_mgr_ && subplot_mgr_->rows() > 1; }));
-    plots.add_separator();
-    plots.add({.label    = "Clear Selected Plot",
-               .on_click = [this]() { run_command("ros.plot.clear_active"); }});
-    plots.add({.label = "Clear All Plots", .on_click = [this]() { clear_plots(); }});
-    plots.add_separator();
-    plots.add({.label = "Reset Basic Display", .shortcut = "R", .on_click = [this]() {
-                   run_command("ros.plot.reset");
-               }});
-    plots.add(make_menu_action(
-        "Auto-Fit Y",
-        [this]() { run_command("ros.plot.autofit"); },
-        "A",
-        [this]() { return subplot_mgr_ != nullptr; }));
-    plots.add_separator();
-    plots.add(make_menu_action(
-        "Toggle Pause/Live",
-        [this]() { run_command("ros.live_pause"); },
-        "Space",
-        [this]() { return subplot_mgr_ != nullptr; }));
-    plots.add({.label = "Resume All Scroll", .shortcut = "Home", .on_click = [this]() {
-                   run_command("ros.plot.resume_all");
-               }});
-    plots.add({.label    = "Pause All Scroll",
-               .on_click = [this]()
-               {
-                   if (subplot_mgr_)
-                       subplot_mgr_->pause_all_scroll();
-               }});
-    plots.add_separator();
-    plots.add(make_menu_action(
-        "Toggle Grid",
-        [this]() { run_command("ros.plot.toggle_grid"); },
-        "G",
-        [this]() { return subplot_mgr_ != nullptr; }));
-    plots.add_separator();
-    plots.add(make_menu_action(
-        "Export CSV...",
-        [this]() { run_command("ros.export.csv"); },
-        {},
-        [this]() { return subplot_mgr_ != nullptr; }));
-    plots.add(make_menu_action(
-        "Export CSV (All Plots)...",
-        [this]() { run_command("ros.export.csv_all"); },
-        {},
-        [this]() { return subplot_mgr_ != nullptr; }));
-    plots.add(make_menu_action(
-        "Copy as TSV",
-        [this]() { run_command("ros.export.copy_tsv"); },
-        "Ctrl+C",
-        [this]() { return subplot_mgr_ != nullptr; }));
-
-    auto& session = bar.menu("Session");
-    session.add({.label = "Save Session", .shortcut = "Ctrl+Shift+W", .on_click = [this]() {
-                     run_command("ros.session.save");
-                 }});
-    session.add({.label    = "Save Session As...",
-                 .on_click = [this]()
-                 {
-                     session_save_path_buf_ =
-                         RosSessionManager::default_session_path(cfg_.node_name);
-                     run_command("ros.session.save");
-                 }});
-    session.add(
-        {.label = "Load Session...", .on_click = [this]() { run_command("ros.session.load"); }});
-    session.add({.label    = "Import Session (merge)...",
-                 .on_click = [this]() { run_command("ros.session.merge"); }});
-    session.add_separator();
-
-    spectra::ui::shell::MenuAction recent_parent;
-    recent_parent.label = "Recent Sessions";
-    if (session_mgr_)
-    {
-        const auto recents = session_mgr_->load_recent();
-        for (size_t i = 0; i < recents.size() && i < 5; ++i)
-        {
-            const std::string& path  = recents[i].path;
-            const auto         slash = path.rfind('/');
-            const std::string  label = (slash != std::string::npos) ? path.substr(slash + 1) : path;
-            recent_parent.submenu.push_back(
-                {.label    = label,
-                 .shortcut = recents[i].node,
-                 .on_click = [this, path, label]()
-                 {
-                     const auto result = load_session(path);
-                     if (result.ok)
-                     {
-                         session_status_msg_   = "Loaded: " + label;
-                         session_status_timer_ = 3.0f;
-                     }
-                     else
-                     {
-                         set_status("Load failed: " + result.error, 4.0f, StatusSeverity::Error);
-                     }
-                 }});
-        }
-        if (!recents.empty())
-        {
-            recent_parent.submenu.push_back({.separator = true});
-            recent_parent.submenu.push_back(
-                {.label = "Clear Recent", .on_click = [this]() { session_mgr_->clear_recent(); }});
-        }
-    }
-    session.add(std::move(recent_parent));
+    plot.add_separator();
+    plot.add(command("Clear Selected Plot", "ros.plot.clear_active"));
+    plot.add({.label = "Clear All Plots", .on_click = [this]() { clear_plots(); }});
+    plot.add_separator();
+    plot.add(command("Reset Basic Display", "ros.plot.reset"));
+    plot.add(command("Auto-Fit Y", "ros.plot.autofit", has_plots));
+    plot.add_separator();
+    plot.add(command("Toggle Pause/Live", "ros.live_pause", has_plots));
+    plot.add(command("Resume All Scroll", "ros.plot.resume_all"));
+    plot.add({.label    = "Pause All Scroll",
+              .on_click = [this]()
+              {
+                  if (subplot_mgr_)
+                      subplot_mgr_->pause_all_scroll();
+              }});
+    plot.add_separator();
+    plot.add(command("Toggle Grid", "ros.plot.toggle_grid", has_plots));
 
     auto& tools = bar.menu("Tools");
-    tools.add(make_menu_action(
-        "Screenshot",
-        [this]() { run_command("ros.screenshot"); },
-        "Ctrl+Shift+S",
-        [this]() { return screenshot_export_ != nullptr; }));
+    tools.add(command("Screenshot",
+                      "ros.screenshot",
+                      [this]() { return screenshot_export_ != nullptr; }));
     tools.add(make_menu_action(
         "Record Video...",
         [this]() { show_record_dialog_ = !show_record_dialog_; },
@@ -475,13 +437,17 @@ void RosAppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                        || !(core_->bag_player() && core_->bag_player()->is_open()));
         },
         [this]() { return export_ctl_ && export_ctl_->recording(); }));
+    tools.add_separator();
+    tools.add(command("Appearance...", "panel.open_appearance"));
+    tools.add(command("Command Palette", "app.command_palette"));
 
-    auto& help = bar.menu("Help");
-    help.add({.label = "About Spectra-ROS", .on_click = [this]() { open_about_popup_ = true; }});
-    help.add(
-        {.label = "Keyboard Shortcuts", .on_click = [this]() { open_shortcuts_popup_ = true; }});
-    help.add({.label    = "Command Palette (Ctrl+K)",
-              .on_click = [this]() { run_command("app.command_palette"); }});
+    // Shared Help items, plus the list of the ROS keys on their own.
+    spectra::ui::shell::add_help_items(
+        bar.menu("Help"),
+        registry,
+        {.about_label   = "About Spectra ROS",
+         .about_command = "ros.app.about",
+         .app_items     = {command("ROS Keyboard Shortcuts", "ros.app.shortcuts")}});
 }
 
 void RosAppShell::on_populate_nav_rail(spectra::ui::shell::NavRail& rail)
@@ -526,13 +492,23 @@ void RosAppShell::on_populate_nav_rail(spectra::ui::shell::NavRail& rail)
     layouts_item.on_click = []() { ImGui::OpenPopup("##ros_nav_layouts_popup"); };
     rail.add_custom_item(std::move(layouts_item));
 
+    // Same name as spectra-px4's button.
     spectra::ui::shell::NavItem reset_item;
     reset_item.id       = "ros.nav.reset_layout";
-    reset_item.label    = "Reset";
+    reset_item.label    = "Reset Layout";
     reset_item.icon     = spectra::ui::Icon::Refresh;
-    reset_item.tooltip  = "Reset dock layout";
+    reset_item.tooltip  = "Reset Dock Layout";
     reset_item.on_click = [this]() { request_dock_layout_reset(); };
     rail.add_custom_item(std::move(reset_item));
+
+    // Settings and Help end the rail, as in Spectra and spectra-px4.
+    spectra::ui::shell::NavItem end_sep;
+    end_sep.label             = "##ros_nav_end";
+    end_sep.is_section_header = true;
+    rail.add_custom_item(std::move(end_sep));
+    rail.add_custom_item(
+        spectra::ui::shell::settings_rail_item([this]() { return chrome_integration(); }));
+    rail.add_custom_item(spectra::ui::shell::help_rail_item([this]() { return cmd_registry_; }));
 }
 
 namespace

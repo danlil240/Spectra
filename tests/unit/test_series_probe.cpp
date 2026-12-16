@@ -501,6 +501,19 @@ TEST(DatetimeReadout, FormatsAtResolution)
     EXPECT_EQ(format_datetime_readout(std::numeric_limits<double>::quiet_NaN()), "nan");
 }
 
+// QA S3-38: integers of seven or more digits (sample index, volume) print
+// without three useless decimals; real fractions keep up to three.
+TEST(ReadoutValueFormat, LargeIntegersHaveNoTrailingDecimals)
+{
+    EXPECT_EQ(ui::format_readout_value(3577567.0, 6), "3577567");
+    EXPECT_EQ(ui::format_readout_value(1411316.0, 6), "1411316");
+    EXPECT_EQ(ui::format_readout_value(-1411316.0, 6), "-1411316");
+    EXPECT_EQ(ui::format_readout_value(1411316.5, 6), "1411316.5");
+    EXPECT_EQ(ui::format_readout_value(1704326760.125, 6), "1704326760.125");
+    EXPECT_EQ(ui::format_readout_value(12.0, 6), "12");
+    EXPECT_EQ(ui::format_readout_value(12.036, 6), "12.036");
+}
+
 TEST(DatetimeReadout, AxisFormattersFollowDatetimeMode)
 {
     Figure fig({.width = 1000, .height = 500});
@@ -510,7 +523,7 @@ TEST(DatetimeReadout, AxisFormattersFollowDatetimeMode)
     ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
 
     // Numeric axis: raw epoch number.
-    EXPECT_EQ(ui::format_axis_value(&ax, ui::ReadoutAxis::X, 1709649012.0), "1709649012.000");
+    EXPECT_EQ(ui::format_axis_value(&ax, ui::ReadoutAxis::X, 1709649012.0), "1709649012");
     ax.xaxis_datetime(true);
     EXPECT_TRUE(ui::axis_is_datetime(&ax, ui::ReadoutAxis::X));
     EXPECT_FALSE(ui::axis_is_datetime(&ax, ui::ReadoutAxis::Y));

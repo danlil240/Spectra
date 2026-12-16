@@ -12,13 +12,21 @@ namespace spectra::ui
 
 // Format a data coordinate for tooltips, data labels and crosshair labels.
 // Large values (Unix timestamps, 1e7 + small variations) use fixed notation
-// with three decimals, because the short %g form would print the same
-// "1e+07" for every point; other values use `sig_digits` significant digits.
+// with up to three decimals, because the short %g form would print the same
+// "1e+07" for every point; trailing zeros are dropped, so an integer reads
+// 3577567, not 3577567.000 (S3-38).  Other values use `sig_digits`
+// significant digits.
 inline std::string format_readout_value(double v, int sig_digits)
 {
     const double av = std::abs(v);
     if (av >= 1e6 && av < 1e12)
-        return std::format("{:.3f}", v);
+    {
+        std::string out = std::format("{:.3f}", v);
+        out.erase(out.find_last_not_of('0') + 1);
+        if (out.back() == '.')
+            out.pop_back();
+        return out;
+    }
     return std::format("{:.{}g}", v, sig_digits);
 }
 

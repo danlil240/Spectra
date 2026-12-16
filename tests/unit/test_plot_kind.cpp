@@ -347,6 +347,128 @@ TEST(PlotKindHistogramAxes, NoRoomMeansNewFigure)
     EXPECT_EQ(histogram_axes(tall, tall.axes_mut()[0].get()), nullptr);
 }
 
+// ─── Undo takes the histogram's subplot or figure away (S2-38 follow-up) ────
+
+namespace
+{
+
+size_t live_axes(const Figure& fig)
+{
+    size_t n = 0;
+    for (const auto& ax : fig.axes())
+        n += ax ? 1 : 0;
+    return n;
+}
+
+SeriesSnapshot hist_of(const Series& s)
+{
+    auto snap = snapshot_as(s, PlotKind::Histogram);
+    EXPECT_TRUE(snap.has_value());
+    return snap ? *snap : SeriesSnapshot{};
+}
+
+}   // namespace
+
+TEST(PlotKindHistogramUndo, UndoRemovesTheSubplotItMade)
+{
+    Fixture f;
+    auto&   line = f.ax().line(ramp(50), ramp(50));
+    line.label("speed");
+    const auto r =
+        plot_histograms(f.host, 1, &f.ax(), {hist_of(line)}, "speed", {}, {}, "Plot as Histogram");
+    ASSERT_EQ(r.place, HistogramPlace::NewSubplot);
+    ASSERT_EQ(r.made.size(), 1u);
+    ASSERT_EQ(live_axes(f.fig()), 2u);
+    EXPECT_EQ(f.fig().grid_rows(), 2);
+    Axes* hax = f.fig().axes_mut()[1].get();
+    EXPECT_EQ(hax->ylabel(), "Count");
+    EXPECT_EQ(hax->series().size(), 1u);
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(live_axes(f.fig()), 1u);   // the layout is back
+    EXPECT_EQ(f.fig().grid_rows(), 1);
+    EXPECT_EQ(f.ax().series().size(), 1u);   // the line stays
+
+    ASSERT_TRUE(f.undo.redo());
+    ASSERT_EQ(live_axes(f.fig()), 2u);
+    EXPECT_EQ(f.fig().grid_rows(), 2);
+    ASSERT_EQ(f.fig().axes()[1]->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.fig().axes()[1]->series()[0].get()), nullptr);
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(live_axes(f.fig()), 1u);
+    EXPECT_FALSE(f.undo.can_undo());
+}
+
+TEST(PlotKindHistogramUndo, OntoHistogramAxesUndoRemovesOnlyTheSeries)
+{
+    Fixture f;
+    f.ax().histogram(ramp(20), 4);
+    Figure     other;
+    auto&      line = other.subplot(1, 1, 1).line(ramp(30), ramp(30));
+    const auto r =
+        plot_histograms(f.host, 1, &f.ax(), {hist_of(line)}, "v", {}, {}, "Plot as Histogram");
+    ASSERT_EQ(r.place, HistogramPlace::SameAxes);
+    ASSERT_EQ(f.ax().series().size(), 2u);
+    // Overlaid: the new one is see-through.
+    EXPECT_FLOAT_EQ(static_cast<HistogramSeries*>(r.made[0])->fill_style().fill_alpha, 0.5f);
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(f.ax().series().size(), 1u);
+    EXPECT_EQ(live_axes(f.fig()), 1u);
+}
+
+TEST(PlotKindHistogramUndo, NoRoomOpensAFigureThatUndoCloses)
+{
+    Fixture f;
+    // Subplots sharing one x axis: no room for an unrelated subplot.
+    auto& line = f.ax().line(ramp(40), ramp(40));
+    f.fig().subplot(2, 1, 2).line(ramp(3), ramp(3));
+    f.fig().share_x(ShareAxes::All);
+    FigureId next   = 2;
+    int      opened = 0;
+    int      closed = 0;
+    auto     open   = [&](std::function<void(FigureId)> on_created)
+    {
+        ++opened;
+        const FigureId id = next++;
+        f.figures[id]     = std::make_unique<Figure>();
+        on_created(id);
+    };
+    auto close = [&](FigureId id)
+    {
+        ++closed;
+        f.figures.erase(id);
+    };
+    const auto r =
+        plot_histograms(f.host, 1, &f.ax(), {hist_of(line)}, "v", open, close, "Plot as Histogram");
+    ASSERT_EQ(r.place, HistogramPlace::NewFigure);
+    ASSERT_EQ(r.made.size(), 1u);
+    ASSERT_EQ(f.figures.size(), 2u);
+    EXPECT_EQ(f.figures[2]->axes()[0]->series().size(), 1u);
+    EXPECT_EQ(f.figures[2]->axes()[0]->ylabel(), "Count");
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.figures.size(), 1u);   // the figure it opened is gone
+
+    ASSERT_TRUE(f.undo.redo());   // a new figure, the same histogram
+    EXPECT_EQ(opened, 2);
+    ASSERT_EQ(f.figures.size(), 2u);
+    ASSERT_TRUE(f.figures.count(3));
+    ASSERT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(f.figures[3]->axes()[0]->series()[0].get()), nullptr);
+
+    // Something else was put in that figure since: undo keeps the figure.
+    f.figures[3]->axes_mut()[0]->line(ramp(3), ramp(3));
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(closed, 1);
+    ASSERT_TRUE(f.figures.count(3));
+    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 1u);   // only the line
+    ASSERT_TRUE(f.undo.redo());
+    EXPECT_EQ(opened, 2);   // back in the same figure
+    EXPECT_EQ(f.figures[3]->axes()[0]->series().size(), 2u);
+}
+
 // ─── Targets ────────────────────────────────────────────────────────────────
 
 TEST(PlotKindTargets, SelectionFirstElseTheOnlySeriesOfThePlot)

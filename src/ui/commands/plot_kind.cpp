@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <utility>
 
+#include "ui/commands/undo_manager.hpp"
 #include "ui/figures/subplot_ops.hpp"
 #include "ui/input/selection_context.hpp"
 
@@ -395,6 +398,191 @@ Series* histogram_now(Figure& fig, Axes& ax, Series& s, const std::function<Axes
                 h->fill_alpha(0.5f);
     hax->auto_fit();
     return made;
+}
+
+// ─── Histograms as one undo step ────────────────────────────────────────────
+
+namespace
+{
+
+// Add histograms to `ax` with undo; a fresh axes reads as a histogram.
+std::vector<Series*> add_histograms(const series_ops::Host&     host,
+                                    FigureId                    figure,
+                                    Axes&                       ax,
+                                    std::vector<SeriesSnapshot> snaps,
+                                    const std::string&          values_label,
+                                    const std::string&          description)
+{
+    const bool fresh = ax.series().empty();
+    // Overlaid histograms see through each other.
+    if (snaps.size() > 1 || !fresh)
+        for (auto& snap : snaps)
+            snap.fill.fill_alpha = 0.5f;
+    auto made = series_ops::add_series(host, {figure, &ax}, snaps, description);
+    if (!made.empty() && fresh)
+    {
+        prepare_histogram_axes(ax, values_label);
+        ax.auto_fit();
+    }
+    return made;
+}
+
+// The figure a histogram was given because its own had no room.
+struct HistogramFigure
+{
+    series_ops::Host            host;
+    OpenFigureFn                open;
+    CloseFigureFn               close;
+    std::vector<SeriesSnapshot> snaps;
+    std::string                 values_label;
+    std::string                 description;
+    FigureId                    figure = INVALID_FIGURE_ID;
+    Axes*                       axes   = nullptr;
+    std::vector<Series*>        live;
+    bool                        closed = false;
+    bool                        pushed = false;
+};
+
+void paste_histograms(HistogramFigure& st, FigureId id, Axes& ax)
+{
+    st.live.clear();
+    for (const auto& snap : st.snaps)
+        if (Series* made = SeriesClipboard::paste_to(ax, snap))
+            st.live.push_back(made);
+    st.figure = id;
+    st.axes   = &ax;
+    st.closed = false;
+}
+
+void fill_histogram_figure(const std::shared_ptr<HistogramFigure>& st, FigureId id)
+{
+    Figure* fig = st->host.figure ? st->host.figure(id) : nullptr;
+    if (!fig)
+        return;
+    Axes* ax =
+        fig->axes().empty() || !fig->axes()[0] ? &fig->subplot(1, 1, 1) : fig->axes_mut()[0].get();
+    paste_histograms(*st, id, *ax);
+    if (st->live.empty())
+        return;
+    prepare_histogram_axes(*ax, st->values_label);
+    ax->auto_fit();
+    if (st->pushed || !st->host.undo)
+        return;
+    st->pushed = true;
+    st->host.undo->push(UndoAction{
+        st->description,
+        [st]()
+        {
+            Figure* f = st->host.figure ? st->host.figure(st->figure) : nullptr;
+            if (!f)
+            {
+                st->live.clear();
+                st->closed = true;
+                return;
+            }
+            // Ours go; the figure closes when nothing else was put in it.
+            std::vector<std::pair<AxesBase*, Series*>> ours;
+            bool                                       others = false;
+            f->for_each_axes(
+                [&](AxesBase* ab)
+                {
+                    for (const auto& sp : ab->series())
+                    {
+                        if (std::find(st->live.begin(), st->live.end(), sp.get()) != st->live.end())
+                            ours.emplace_back(ab, sp.get());
+                        else if (sp)
+                            others = true;
+                    }
+                });
+            if (!ours.empty())
+            {
+                st->snaps.clear();   // the latest look, for redo
+                for (const auto& [ab, s] : ours)
+                    st->snaps.push_back(SeriesClipboard::snapshot(*s));
+            }
+            for (const auto& [ab, s] : ours)
+            {
+                s->visible(false);
+                if (st->host.remove)
+                    st->host.remove(ab, s);
+            }
+            st->live.clear();
+            st->closed = !others && static_cast<bool>(st->close);
+            if (st->closed)
+                st->close(st->figure);
+        },
+        [st]()
+        {
+            if (!st->closed)
+            {
+                Figure* f = st->host.figure ? st->host.figure(st->figure) : nullptr;
+                if (f && series_ops::figure_owns_axes(*f, st->axes))
+                {
+                    paste_histograms(*st, st->figure, *st->axes);
+                    st->axes->auto_fit();
+                    return;
+                }
+            }
+            if (st->open)
+                st->open([st](FigureId id) { fill_histogram_figure(st, id); });
+        }});
+}
+
+}   // namespace
+
+HistogramPlotResult plot_histograms(const series_ops::Host&     host,
+                                    FigureId                    figure,
+                                    Axes*                       near,
+                                    std::vector<SeriesSnapshot> snaps,
+                                    const std::string&          values_label,
+                                    const OpenFigureFn&         open,
+                                    const CloseFigureFn&        close,
+                                    const std::string&          description)
+{
+    HistogramPlotResult out;
+    Figure*             fig = host.figure ? host.figure(figure) : nullptr;
+    if (!fig || snaps.empty())
+        return out;
+    if (near && series_ops::figure_owns_axes(*fig, near) && histogram_fits_on(*near))
+    {
+        out.made = add_histograms(host, figure, *near, std::move(snaps), values_label, description);
+        if (!out.made.empty())
+            out.place = HistogramPlace::SameAxes;
+        return out;
+    }
+    if (figure_has_room_for_subplot(*fig))
+    {
+        // The subplot is part of the step: undo takes it away again.
+        series_ops::fill_new_subplot(
+            host,
+            figure,
+            near,
+            description,
+            [&](Axes& made)
+            {
+                out.made = add_histograms(host, figure, made, snaps, values_label, description);
+                return !out.made.empty();
+            });
+        if (!out.made.empty())
+            out.place = HistogramPlace::NewSubplot;
+        return out;
+    }
+    if (!open)
+        return out;
+    auto st          = std::make_shared<HistogramFigure>();
+    st->host         = host;
+    st->open         = open;
+    st->close        = close;
+    st->snaps        = std::move(snaps);
+    st->values_label = values_label;
+    st->description  = description;
+    if (st->snaps.size() > 1)
+        for (auto& snap : st->snaps)
+            snap.fill.fill_alpha = 0.5f;
+    out.place = HistogramPlace::NewFigure;
+    open([st](FigureId id) { fill_histogram_figure(st, id); });
+    out.made = st->live;   // empty until the figure exists
+    return out;
 }
 
 PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* figure, Axes* active)

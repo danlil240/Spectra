@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "ui/commands/series_clipboard.hpp"
+#include "ui/commands/series_ops.hpp"
 
 namespace spectra
 {
@@ -116,6 +117,39 @@ Series* histogram_now(Figure&                       fig,
                       Axes&                         ax,
                       Series&                       s,
                       const std::function<Axes*()>& open_figure = {});
+
+// Plot histograms (`snaps`) of series on `near` (an axes of figure `figure`)
+// as one undo step named `description`: on `near` when it shows nothing but
+// histograms, else in a new subplot below it (series_ops::fill_new_subplot),
+// else, when the figure has no room, in a figure of its own that `open`
+// opens.  Undo takes the subplot or figure away again, so Ctrl+Z puts the
+// layout back; a figure is closed (`close`) only when nothing else was put
+// in it.  Redo puts them back (a closed figure is opened anew).  Several
+// histograms on one axes are drawn half transparent.  Returns the series
+// made now; empty when blocked or when the figure is still being opened
+// (`open` may call back later, as FigureManager::queue_create does).
+using OpenFigureFn  = std::function<void(std::function<void(FigureId)> on_created)>;
+using CloseFigureFn = std::function<void(FigureId)>;
+enum class HistogramPlace : uint8_t
+{
+    None,
+    SameAxes,
+    NewSubplot,
+    NewFigure,
+};
+struct HistogramPlotResult
+{
+    HistogramPlace       place = HistogramPlace::None;
+    std::vector<Series*> made;
+};
+HistogramPlotResult plot_histograms(const series_ops::Host&     host,
+                                    FigureId                    figure,
+                                    Axes*                       near,
+                                    std::vector<SeriesSnapshot> snaps,
+                                    const std::string&          values_label,
+                                    const OpenFigureFn&         open,
+                                    const CloseFigureFn&        close,
+                                    const std::string&          description);
 
 // The series Plot > Scatter / Bar / Histogram acts on: the selected line,
 // scatter and bar series of `figure`, else the visible ones of the current

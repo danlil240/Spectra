@@ -2,6 +2,8 @@
 
 #include <spectra/figure_registry.hpp>
 
+#include <utility>
+
 #include "commands/command_groups.hpp"
 #include "register_commands.hpp"
 #include "render/vulkan/vk_backend.hpp"
@@ -413,9 +415,12 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 });
             // Field menu "Plot as" (S2-38): the plotted CSV line becomes a
             // scatter / bar in its place, or a histogram (on axes of its own).
+            // Counts before a Data panel plot (the plot observer below).
+            auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_as_converter(
-                [fm = ui->fig_mgr](Axes* target, Series* line, PlotKind kind, std::string* why)
-                    -> Series*
+                [fm    = ui->fig_mgr,
+                 imgui = ui->imgui_ui.get(),
+                 counts](Axes* target, Series* line, PlotKind kind, std::string* why) -> Series*
                 {
                     if (!target || !line)
                         return nullptr;
@@ -424,32 +429,50 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                         return nullptr;
                     if (kind != PlotKind::Histogram)
                         return convert_series_now(*target, *line, kind);
-                    Figure* fig = nullptr;
+                    FigureId fig_id = INVALID_FIGURE_ID;
                     for (FigureId id : fm->figure_ids())
                     {
                         Figure* f = fm->registry().get(id);
                         if (f && series_ops::figure_owns_axes(*f, target))
-                            fig = f;
+                            fig_id = id;
                     }
-                    if (!fig)
+                    const auto snap = snapshot_as(*line, kind);
+                    if (fig_id == INVALID_FIGURE_ID || !snap)
                         return nullptr;
-                    return histogram_now(
-                        *fig,
-                        *target,
-                        *line,
-                        [fm]() -> Axes*
+                    // The line was plotted just now: it gives way to the
+                    // histogram, whose step (with the subplot or figure it
+                    // opens) is the undo step of this plot.
+                    const std::string label = line->label();
+                    for (size_t i = 0; i < target->series().size(); ++i)
+                        if (target->series()[i].get() == line)
                         {
-                            Figure* f = fm->registry().get(fm->create_figure(FigureConfig{}));
-                            if (!f)
-                                return nullptr;
-                            return f->axes().empty() || !f->axes()[0] ? &f->subplot(1, 1, 1)
-                                                                      : f->axes_mut()[0].get();
-                        });
+                            target->remove_series(i);
+                            break;
+                        }
+                    auto       first  = std::make_shared<bool>(true);
+                    const auto placed = plot_histograms(
+                        imgui->series_ops_host(),
+                        fig_id,
+                        target,
+                        {*snap},
+                        label,
+                        [fm, first](std::function<void(FigureId)> on_created)
+                        {
+                            // At once the first time (the field is plotted
+                            // now), from the next frame on for redo.
+                            if (std::exchange(*first, false))
+                                on_created(fm->create_figure(FigureConfig{}));
+                            else
+                                fm->queue_create(std::move(on_created));
+                        },
+                        [fm](FigureId id) { fm->queue_close_keep_window(id); },
+                        "Plot as Histogram");
+                    *counts = series_ops::count_series(imgui->series_ops_host());
+                    return placed.made.empty() ? nullptr : placed.made.front();
                 });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
             // Plotting a field (double-click, Enter, drop) is one undo step.
-            auto counts = std::make_shared<series_ops::SeriesCounts>();
             ui->data_sidebar.model().set_plot_observer(
                 [imgui = ui->imgui_ui.get(), counts]()
                 { *counts = series_ops::count_series(imgui->series_ops_host()); },
@@ -604,6 +627,8 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
         ui->imgui_ui->set_new_figure_callback(
             [fig_mgr_ptr](std::function<void(FigureId)> on_created)
             { fig_mgr_ptr->queue_create(std::move(on_created)); });
+        ui->imgui_ui->set_close_figure_callback([fig_mgr_ptr](FigureId id)
+                                                { fig_mgr_ptr->queue_close_keep_window(id); });
         ui->imgui_ui->set_figure_ptr_callback([fig_mgr_ptr](FigureId id) -> Figure*
                                               { return fig_mgr_ptr->get_figure(id); });
         ui->imgui_ui->set_figure_id_callback([fig_mgr_ptr](const Figure* fig) -> FigureId

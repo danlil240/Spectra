@@ -133,46 +133,24 @@ bool ImGuiIntegration::plot_series_as(Figure&                          figure,
         return true;
     }
 
-    // Histogram: a new view of the values next to the original plot.
+    // Histogram: a new view of the values next to the original plot, in a
+    // subplot or figure that undo takes away again.
     std::vector<SeriesSnapshot> snaps;
     for (const auto& t : ok)
         if (auto snap = snapshot_as(*t.series, kind))
             snaps.push_back(std::move(*snap));
-    if (snaps.size() > 1)
-        for (auto& s : snaps)
-            s.fill.fill_alpha = 0.5f;   // overlaid: see through each other
     const std::string values_label = ok.size() == 1 && !ok.front().series->label().empty()
                                          ? ok.front().series->label()
                                          : std::string("Value");
-    auto place = [host = series_ops_host_, snaps, values_label, what](FigureId id, Axes* ax)
-    {
-        const bool fresh = ax->series().empty();
-        series_ops::add_series(host, {id, ax}, snaps, what);
-        if (fresh)
-        {
-            prepare_histogram_axes(*ax, values_label);
-            ax->auto_fit();
-        }
-    };
-    if (Axes* hax = histogram_axes(figure, ok.front().axes))
-    {
-        place(fig_id, hax);
-    }
-    else if (new_figure_fn_)
-    {
-        // No room for an unrelated subplot here: a figure of its own.
-        new_figure_fn_(
-            [host = series_ops_host_, place](FigureId id)
-            {
-                Figure* fig = host.figure ? host.figure(id) : nullptr;
-                if (!fig)
-                    return;
-                Axes* ax = fig->axes().empty() || !fig->axes()[0] ? &fig->subplot(1, 1, 1)
-                                                                  : fig->axes_mut()[0].get();
-                place(id, ax);
-            });
-    }
-    else
+    const auto        placed       = plot_histograms(series_ops_host_,
+                                        fig_id,
+                                        ok.front().axes,
+                                        std::move(snaps),
+                                        values_label,
+                                        new_figure_fn_,
+                                        close_figure_fn_,
+                                        what);
+    if (placed.place == HistogramPlace::None)
     {
         if (toasts_)
             toasts_->warning("Cannot " + what, "This figure has no room for another subplot");

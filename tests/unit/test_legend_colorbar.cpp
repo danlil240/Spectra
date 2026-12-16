@@ -965,6 +965,48 @@ TEST(LegendAutoOutside, CrowdedBestLegendReservesOutsideStrip)
     EXPECT_GE(ax.viewport().w, legend_layout::AUTO_OUTSIDE_MIN_PLOT_W - 1.0f);
 }
 
+// One long label over dense data (a ULog field at 1024x768): Best moves the
+// legend outside, but its strip takes at most AUTO_OUTSIDE_MAX_FRACTION of
+// the cell; the label is cut (tooltip) instead of squeezing the plot.
+TEST(LegendAutoOutside, StripOfOneLongLabelIsCapped)
+{
+    Figure             fig({.width = 1024, .height = 768});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x(2000);
+    std::vector<float> y(2000);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        x[i] = static_cast<float>(i);
+        y[i] = std::sin(static_cast<float>(i) * 0.37f);
+    }
+    ax.line(x, y).label("vehicle_local_position/vx_setpoint_filtered");
+    fig.compute_layout();
+    const float strip = ax.outside_legend_area().w;
+    ASSERT_GT(strip, 0.0f);   // still moved out: every corner covers data
+    const float cell_w = ax.viewport().w + strip;
+    EXPECT_LE(strip, cell_w * legend_layout::AUTO_OUTSIDE_MAX_FRACTION + 0.5f);
+    EXPECT_GE(ax.viewport().w, cell_w * (1.0f - legend_layout::AUTO_OUTSIDE_MAX_FRACTION) - 0.5f);
+
+    // An explicit OutsideRight legend keeps its wider strip.
+    fig.legend().position = LegendPosition::OutsideRight;
+    fig.compute_layout();
+    EXPECT_GT(ax.outside_legend_area().w, strip + 1.0f);
+
+    // A short label is not cut, even where a quarter of a small figure
+    // would not hold it.
+    Figure small({.width = 640, .height = 480});
+    auto&  ax2 = small.subplot(1, 1, 1);
+    ax2.line(x, y).label("Dash-Dot-Dot");
+    small.compute_layout();
+    const float label_w =
+        legend_layout::max_label_width(legend_layout::legend_entries(ax2),
+                                       legend_layout::layout_font_px(small.legend()),
+                                       &ax2);
+    ASSERT_LE(label_w, legend_layout::AUTO_OUTSIDE_KEEP_LABEL_W);
+    EXPECT_GE(ax2.outside_legend_area().w,
+              legend_layout::detail::outside_strip_width(small.legend(), label_w) - 0.5f);
+}
+
 TEST(LegendAutoOutside, ExplicitPositionsAndSmallLegendsAreNotMoved)
 {
     for (LegendPosition pos : {LegendPosition::TopRight,

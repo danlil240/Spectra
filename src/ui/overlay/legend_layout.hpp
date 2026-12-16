@@ -1082,6 +1082,25 @@ inline constexpr float AUTO_OUTSIDE_MIN_LABEL_W = 48.0f;
 // a hidden marker each).
 inline constexpr size_t AUTO_OUTSIDE_CROWDED  = 20;
 inline constexpr size_t CROWDED_MARKER_WEIGHT = 10;
+// The strip of a legend Best moved outside takes at most this share of the
+// cell, but always room for AUTO_OUTSIDE_KEEP_LABEL_W of label, so short
+// names ("Dash-Dot-Dot") are never cut in small figures.  Longer labels are
+// cut, the full name is the row's tooltip.  An explicit OutsideRight legend
+// keeps the wider caps (OUTSIDE_MAX_FRACTION / OUTSIDE_LONG_MAX_FRACTION).
+inline constexpr float AUTO_OUTSIDE_MAX_FRACTION = 0.25f;
+inline constexpr float AUTO_OUTSIDE_KEEP_LABEL_W = 96.0f;
+
+namespace detail
+{
+// Widest strip Best may reserve for labels up to @p label_w wide in a cell
+// @p cell_w wide: AUTO_OUTSIDE_MAX_FRACTION of it, but never less than a
+// swatch plus AUTO_OUTSIDE_KEEP_LABEL_W of label.
+inline float auto_strip_cap(const LegendConfig& cfg, float label_w, float cell_w)
+{
+    const float min_strip = outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_KEEP_LABEL_W));
+    return std::max(cell_w * AUTO_OUTSIDE_MAX_FRACTION, min_strip);
+}
+}   // namespace detail
 
 // Fraction of @p plot an inside legend of @p entries would cover, using the
 // static (non-scrolling) grid every legend path sizes itself with and the
@@ -1180,14 +1199,10 @@ inline bool auto_outside(const AxesBase& axes, const LegendConfig& cfg, const Re
     if (!large && !crowded)
         return false;
     const float label_w = max_label_width(entries, layout_font_px(cfg), &axes);
-    // Decided at the plain cap, so long labels (which may widen the strip
-    // afterwards, see capped_strip_width) do not send the legend inside.
-    const float strip =
-        std::min(detail::outside_strip_width(cfg, label_w), cell.w * OUTSIDE_MAX_FRACTION);
-    const float min_strip =
-        detail::outside_strip_width(cfg, std::min(label_w, AUTO_OUTSIDE_MIN_LABEL_W));
-    const float row_h = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
-    return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && strip >= min_strip && cell.h >= row_h;
+    const float strip   = std::min(detail::outside_strip_width(cfg, label_w),
+                                 detail::auto_strip_cap(cfg, label_w, cell.w));
+    const float row_h   = layout_font_px(cfg) + 2.0f + 2.0f * cfg.padding;
+    return cell.w - strip >= AUTO_OUTSIDE_MIN_PLOT_W && cell.h >= row_h;
 }
 
 // Width the figure layout reserves right of layout cell @p cell for the
@@ -1201,7 +1216,9 @@ inline float reserved_width(const AxesBase& axes, const LegendConfig& cfg, const
         return 0.0f;
     LegendConfig outside = cfg;
     outside.position     = LegendPosition::OutsideRight;
-    return outside_reserved_width(axes, outside, cell.w);
+    const float label_w  = max_label_width(legend_entries(axes), layout_font_px(cfg), &axes);
+    return std::min(outside_reserved_width(axes, outside, cell.w),
+                    detail::auto_strip_cap(cfg, label_w, cell.w));
 }
 
 // Position the legend drawers (window, GPU/PNG, SVG) use: OutsideRight for a

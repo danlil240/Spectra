@@ -156,6 +156,8 @@ TEST(SpectrumFigure, SpectrogramIsAnImageWithAColorbar)
     EXPECT_GT(image->x1(), 19.0);
     EXPECT_NEAR(image->y1(), 100.0, 5.0);
     EXPECT_EQ(ax.ylabel(), "Frequency [Hz]");
+    // S5-11: the colorbar says what its colours are.
+    EXPECT_EQ(ax.colorbar_label(), "PSD [dB re 1 unit\xC2\xB2/Hz]");
     EXPECT_EQ(out.tab_title(), "Spectrogram: series");   // no label
 }
 
@@ -238,7 +240,8 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     Figure fig;
     ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
     EXPECT_EQ(bins(fig)->y_data().size(), 257u);   // 512-sample segments
-    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [dB]");
+    // S5-11: the dB scale names its reference.
+    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [dB re 1 unit\xC2\xB2/Hz]");
     EXPECT_EQ(fig.axes().front()->title(), "Spectrum of sig");
 
     // Redrawn in place with 256-sample Hamming segments, linear PSD.
@@ -252,7 +255,7 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     ASSERT_EQ(fig.axes().front()->series().size(), 1u);
     const auto* line = bins(fig);
     ASSERT_EQ(line->y_data().size(), 129u);
-    EXPECT_NE(fig.axes().front()->ylabel().find("Hz"), std::string::npos);
+    EXPECT_EQ(fig.axes().front()->ylabel(), "PSD [unit\xC2\xB2/Hz]");
     EXPECT_NE(fig.axes().front()->title().find("Hamming, 256-sample segments, 75 % overlap"),
               std::string::npos)
         << fig.axes().front()->title();

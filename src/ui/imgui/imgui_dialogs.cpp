@@ -822,7 +822,7 @@ void ImGuiIntegration::draw_spectrum_options_dialog()
     if (ImGui::SliderInt("Overlap", &overlap_pct, 0, 90, "%d %%"))
         e.overlap = static_cast<double>(overlap_pct) / 100.0;
     int scale = e.linear ? 1 : 0;
-    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (units\xC2\xB2/Hz)\0");
+    ImGui::Combo("Spectrum scale", &scale, "PSD in dB\0PSD linear (unit\xC2\xB2/Hz)\0");
     e.linear = scale == 1;
     ImGui::PopItemWidth();
 

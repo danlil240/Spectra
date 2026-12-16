@@ -72,6 +72,14 @@ std::string lower(std::string_view s)
     return out;
 }
 
+// The PSD of a signal in "unit" is in unit^2/Hz; in dB it is relative to 1 unit^2/Hz.
+constexpr const char* PSD_UNIT = "unit\xC2\xB2/Hz";   // U+00B2 superscript two
+
+std::string psd_db_label()
+{
+    return std::string("PSD [dB re 1 ") + PSD_UNIT + "]";
+}
+
 std::string series_name(const Series& series)
 {
     return series.label().empty() ? std::string("series") : series.label();
@@ -251,7 +259,7 @@ bool build_spectrum_figure(Figure&                 figure,
             "Spectrum of " + name + unit_note(source.unit) + settings_note(sp.nperseg)
             + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : ""));
         ax.xlabel("Frequency [Hz]");
-        ax.ylabel(settings.linear ? "PSD [units\xC2\xB2/Hz]" : "PSD [dB]");
+        ax.ylabel(settings.linear ? std::string("PSD [") + PSD_UNIT + "]" : psd_db_label());
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
         return true;
@@ -270,6 +278,7 @@ bool build_spectrum_figure(Figure&                 figure,
     image.label(name + " [dB]");
     image.set_show_in_legend(false);   // the colorbar says what the colours mean
     ax.show_colorbar(true);
+    ax.set_colorbar_label(psd_db_label());
     ax.title("Spectrogram of " + name + unit_note(source.unit) + settings_note(img.nperseg));
     ax.xlabel("Time [s]");
     ax.ylabel("Frequency [Hz]");

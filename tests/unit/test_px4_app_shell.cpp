@@ -3163,6 +3163,33 @@ TEST(Px4AppShellTest, OpeningANewPrimaryLogKeepsTheComparisonAndClosingThePrimar
 }
 
 #ifdef SPECTRA_USE_IMGUI
+// QA S7-40: "Follow Live Data" was ticked while a log file was reviewed with no live link.
+TEST(Px4AppShellTest, FollowLiveDataIsOffWithoutALiveLink)
+{
+    const std::string a = write_flight_ulog("follow_menu", 1, true);
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    ASSERT_TRUE(shell.open_ulog_blocking(a));
+    const spectra::ui::shell::MenuAction* follow = nullptr;
+    const spectra::ui::shell::MenuAction* autop  = nullptr;
+    for (const auto& item : shell.menu_bar().menu("Plots").items())
+    {
+        if (item.label == "Follow Live Data")
+            follow = &item;
+        if (item.label == "Auto Plot")
+            autop = &item;
+    }
+    ASSERT_NE(follow, nullptr);
+    ASSERT_TRUE(follow->enabled && follow->checked && follow->tooltip);
+    EXPECT_FALSE(follow->enabled());
+    EXPECT_FALSE(follow->checked());
+    EXPECT_NE(follow->tooltip().find("Connect"), std::string::npos);
+    ASSERT_NE(autop, nullptr);
+    ASSERT_TRUE(static_cast<bool>(autop->tooltip));
+    EXPECT_FALSE(autop->tooltip().empty());
+    std::remove(a.c_str());
+}
+
 TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
 {
     const std::string a = write_flight_ulog("cmp_menu_a", 1, true);

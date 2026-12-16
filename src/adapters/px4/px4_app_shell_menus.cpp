@@ -257,15 +257,30 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     edit.add(shared("Redo", "edit.redo", Icon::Redo));
 
     auto& plots = bar.menu("Plots");
-    plots.add({.label    = "Auto Plot",
-               .on_click = [this]() { auto_plot_ulog(); },
-               .enabled  = [this]() { return reader_.is_open(); }});
+    plots.add(
+        {.label    = "Auto Plot",
+         .on_click = [this]() { auto_plot_ulog(); },
+         .enabled  = [this]() { return reader_.is_open(); },
+         .tooltip  = [this]() -> std::string
+         {
+             return reader_.is_open()
+                        ? "Plot the usual signals of this log (attitude, altitude, battery...)"
+                        : "Open a ULog first";
+         }});
     plots.add({.label    = "Link X Axes",
                .on_click = [this]() { set_link_x(!link_x_); },
                .checked  = [this]() { return link_x_; }});
+    // Only means something with a live link: off (and unticked) while a log is reviewed; the
+    // choice is kept for the next connection (QA S7-40).
     plots.add({.label    = "Follow Live Data",
                .on_click = [this]() { set_follow_live(!follow_live_); },
-               .checked  = [this]() { return follow_live_; }});
+               .enabled  = [this]() { return bridge_.is_connected(); },
+               .checked  = [this]() { return follow_live_ && bridge_.is_connected(); },
+               .tooltip  = [this]() -> std::string
+               {
+                   return bridge_.is_connected() ? std::string()
+                                                 : "Connect to a vehicle first (PX4 Live panel)";
+               }});
     plots.add({.label      = "Show Flight Modes",
                .command_id = kCmdShowModes,
                .on_click   = [this]() { set_show_flight_modes(!show_modes_); },

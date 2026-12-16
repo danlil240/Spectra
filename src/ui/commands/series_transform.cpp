@@ -410,7 +410,7 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
         {"Log10", "Math", "Log10", "log10(y); samples <= 0 become gaps"},
         {"Ln", "Math", "Ln", "Natural log ln(y); samples <= 0 become gaps"},
         {"exp", "Math", "Exp", "e^y of each sample"},
-        {"sqrt", "Math", "Square root", "sqrt(y); negative samples become gaps"},
+        {"sqrt", "Math", "Square Root", "sqrt(y); negative samples become gaps"},
         {"square", "Math", "Square", "y\xC2\xB2 of each sample"},
         {"reciprocal", "Math", "Reciprocal", "1/y; samples = 0 become gaps"},
         {"sin", "Math", "Sin", "sin(y) of each sample (y in radians)"},
@@ -422,7 +422,7 @@ std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::str
         {"Clamp", "Scale", "Clamp", "Limits y to a min..max range"},
         {"Derivative", "Calculus", "Derivative", "dy/dx between neighbouring samples"},
         {"Diff", "Calculus", "Difference", "y[i+1] - y[i] between neighbouring samples"},
-        {"CumulativeSum", "Calculus", "Cumulative sum", "Running sum of y"},
+        {"CumulativeSum", "Calculus", "Cumulative Sum", "Running sum of y"},
         {"FFT", "Signal", "FFT", "Magnitude spectrum of y against frequency"},
     };
     static constexpr const char* GROUPS[] = {"Math", "Scale", "Calculus", "Signal"};

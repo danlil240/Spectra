@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <cctype>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -778,7 +779,7 @@ TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
     EXPECT_EQ(find("sin").second.label, "Sin");
     EXPECT_FALSE(find("sin").second.tooltip.empty());
     EXPECT_EQ(find("CumulativeSum").first, "Calculus");
-    EXPECT_EQ(find("CumulativeSum").second.label, "Cumulative sum");
+    EXPECT_EQ(find("CumulativeSum").second.label, "Cumulative Sum");
     EXPECT_EQ(find("Normalize").second.label, "Normalize 0-1");
     EXPECT_EQ(find("Scale").second.label, "Scale...");
     EXPECT_TRUE(find("Scale").second.asks_parameters);
@@ -787,4 +788,39 @@ TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
     EXPECT_EQ(find("Zz Test Smooth").second.tooltip, "test plugin item");
     // Math starts with the everyday ones, whatever order the registry has.
     EXPECT_EQ(groups.front().entries.front().name, "Abs");
+}
+
+// QA S2-09: one naming style, the app's menu style (Title Case, as in
+// "Custom Formula..." under them): "Square root" and "Cumulative sum" were
+// sentence case next to "Custom Formula...".
+TEST(TransformMenu, BuiltInLabelsAreTitleCase)
+{
+    const auto groups = transform_menu_groups(TransformRegistry::instance().available_transforms());
+    int        checked = 0;
+    for (const auto& g : groups)
+    {
+        if (g.heading == "Plugins")
+            continue;   // named by their authors
+        for (const auto& e : g.entries)
+        {
+            size_t start = 0;
+            while (start < e.label.size())
+            {
+                const size_t end = e.label.find(' ', start);
+                const auto   word =
+                    e.label.substr(start,
+                                   end == std::string::npos ? std::string::npos : end - start);
+                if (!word.empty() && std::isalpha(static_cast<unsigned char>(word[0])))
+                {
+                    EXPECT_TRUE(std::isupper(static_cast<unsigned char>(word[0])))
+                        << "\"" << e.label << "\"";
+                }
+                if (end == std::string::npos)
+                    break;
+                start = end + 1;
+            }
+            ++checked;
+        }
+    }
+    EXPECT_GT(checked, 15);
 }

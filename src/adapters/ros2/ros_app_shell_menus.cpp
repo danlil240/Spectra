@@ -781,8 +781,13 @@ void RosAppShell::on_build_status_bar(spectra::ui::shell::StatusBar& bar)
                                           core_->bridge() ? core_->bridge()->domain_id() : 0),
                               colors.accent,
                               false});
-             pills.push_back(
-                 {std::format("{} plots · {} msgs", plots, total), colors.accent, false});
+             // In bag mode the plotted messages come from the bag, not the live
+             // subscriptions: count what playback fed them, as the Playback panel does.
+             uint64_t shown_msgs = total;
+             if (bag_mode && core_->bag_player())
+                 shown_msgs = std::min<uint64_t>(core_->bag_player()->total_injected(),
+                                                 core_->bag_player()->metadata().message_count);
+             pills.push_back({plot_message_count_text(plots, shown_msgs), colors.accent, false});
              if (layout_unsaved_)
                  pills.push_back({"layout unsaved", colors.warning, false});
              spectra::ui::widgets::draw_status_pills(pills);

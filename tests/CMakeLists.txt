@@ -190,6 +190,7 @@ set(SPECTRA_UNIT_TESTS
     test_legend_font_size
     test_figure_manager
     test_inspector_stats
+    test_series_statistics
     test_box_zoom_overlay
     test_canvas_overlay_layer
     test_undo_property

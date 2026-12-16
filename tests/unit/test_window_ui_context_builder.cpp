@@ -289,4 +289,32 @@ TEST_F(WindowUIContextBuilderTest, CaptureHomeLimitsStoresAxesExtents)
     EXPECT_DOUBLE_EQ(it->second.y.max, 3.0);
 }
 
+// S5-27: the Statistics table is a command the palette finds for "stats"
+// and "statistics".
+TEST_F(WindowUIContextBuilderTest, PaletteFindsTheStatisticsTable)
+{
+    WindowUIContextBuildOptions options;
+    options.registry               = &registry_;
+    options.theme_mgr              = &theme_mgr_;
+    options.initial_figure_id      = primary_id_;
+    options.active_figure          = &active_figure_;
+    options.active_figure_id       = &active_figure_id_;
+    options.plugin_manager         = &plugin_manager_;
+    options.export_format_registry = &export_registry_;
+    options.overlay_registry       = &overlay_registry_;
+    options.series_clipboard       = &shared_clipboard_;
+    auto ui_ctx                    = build_window_ui_context(options);
+    ASSERT_NE(ui_ctx, nullptr);
+
+    const Command* cmd = ui_ctx->cmd_registry.find("data.statistics");
+    ASSERT_NE(cmd, nullptr);
+    EXPECT_EQ(cmd->label, "Statistics...");
+    for (const char* query : {"stats", "statistics"})
+    {
+        const auto results = ui_ctx->cmd_registry.search(query, 5);
+        ASSERT_FALSE(results.empty()) << query;
+        EXPECT_EQ(results.front().command->id, "data.statistics") << query;
+    }
+}
+
 #endif

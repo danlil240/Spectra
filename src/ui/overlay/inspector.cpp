@@ -25,6 +25,7 @@
     #include "ui/commands/axis_scale_actions.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/series_clipboard.hpp"
+    #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
     #include "ui/overlay/toast_queue.hpp"
@@ -2551,89 +2552,14 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     }
 }
 
-// ─── Helper: compute percentile from sorted data ────────────────────────────
-
-static double compute_percentile(const std::vector<float>& sorted, double p)
-{
-    if (sorted.empty())
-        return 0.0;
-    if (sorted.size() == 1)
-        return static_cast<double>(sorted[0]);
-    double idx = p * static_cast<double>(sorted.size() - 1);
-    auto   lo  = static_cast<size_t>(idx);
-    size_t hi  = lo + 1;
-    if (hi >= sorted.size())
-        return static_cast<double>(sorted.back());
-    double frac = idx - static_cast<double>(lo);
-    return static_cast<double>(sorted[lo]) * (1.0 - frac) + static_cast<double>(sorted[hi]) * frac;
-}
-
-// ─── Helper: get data spans from any series type ────────────────────────────
-
+// Series data and statistics: ui/data/series_statistics.hpp, shared with the
+// Statistics table.
 static void get_series_data(const Series&           s,
                             std::span<const float>& x_data,
                             std::span<const float>& y_data,
                             size_t&                 count)
 {
-    x_data = {};
-    y_data = {};
-    count  = 0;
-    if (const auto* line = dynamic_cast<const LineSeries*>(&s))
-    {
-        x_data = line->x_data();
-        y_data = line->y_data();
-        count  = line->point_count();
-    }
-    else if (const auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
-    {
-        x_data = scatter->x_data();
-        y_data = scatter->y_data();
-        count  = scatter->point_count();
-    }
-    else if (const auto* bar = dynamic_cast<const BarSeries*>(&s))
-    {
-        x_data = bar->bar_positions();
-        y_data = bar->bar_heights();
-        count  = std::min(x_data.size(), y_data.size());
-    }
-    else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
-    {
-        y_data = hist->bin_counts();
-        count  = y_data.size();
-    }
-    else if (const auto* stem = dynamic_cast<const StemSeries*>(&s))
-    {
-        x_data = stem->x_data();
-        y_data = stem->y_data();
-        count  = std::min(x_data.size(), y_data.size());
-    }
-    else if (const auto* line3d = dynamic_cast<const LineSeries3D*>(&s))
-    {
-        x_data = line3d->x_data();
-        y_data = line3d->y_data();
-        count  = line3d->point_count();
-    }
-    else if (const auto* scatter3d = dynamic_cast<const ScatterSeries3D*>(&s))
-    {
-        x_data = scatter3d->x_data();
-        y_data = scatter3d->y_data();
-        count  = scatter3d->point_count();
-    }
-    else if (const auto* surface = dynamic_cast<const SurfaceSeries*>(&s))
-    {
-        y_data = surface->z_values();
-        count  = y_data.size();
-    }
-    else if (const auto* img = dynamic_cast<const ImageSeries*>(&s))
-    {
-        y_data = img->data();
-        count  = y_data.size();
-    }
-    else if (const auto* cont = dynamic_cast<const ContourSeries*>(&s))
-    {
-        y_data = cont->z_data();
-        count  = y_data.size();
-    }
+    series_xy_data(s, x_data, y_data, count);
 }
 
 // ─── Series Statistics ──────────────────────────────────────────────────────
@@ -2691,91 +2617,27 @@ void Inspector::draw_series_statistics(const Series& s)
     const uint64_t gen = s.change_generation();
     if (cached_series_stats_.series_id != sid || cached_series_stats_.generation != gen)
     {
-        CachedSeriesStats st;
-        st.series_id  = sid;
-        st.generation = gen;
-        st.count      = count;
-
-        const double x_off = s.x_offset();
-        const double y_off = s.y_offset();
-
-        if (!x_data.empty())
-        {
-            double x_min = std::numeric_limits<double>::infinity();
-            double x_max = -std::numeric_limits<double>::infinity();
-            double x_sum = 0.0;
-            for (float raw : x_data)
-            {
-                const double v = x_off + static_cast<double>(raw);
-                if (!std::isfinite(v))
-                    continue;
-                if (v < x_min)
-                    x_min = v;
-                if (v > x_max)
-                    x_max = v;
-                x_sum += v;
-                ++st.x_finite;
-            }
-            if (st.x_finite > 0)
-            {
-                st.xmin   = x_min;
-                st.xmax   = x_max;
-                st.x_mean = x_sum / static_cast<double>(st.x_finite);
-            }
-        }
-
-        if (!y_data.empty())
-        {
-            std::vector<float> finite_y;
-            finite_y.reserve(y_data.size());
-            double y_min    = std::numeric_limits<double>::infinity();
-            double y_max    = -std::numeric_limits<double>::infinity();
-            double y_sum    = 0.0;
-            double y_sq_abs = 0.0;
-            for (float raw : y_data)
-            {
-                const double v = y_off + static_cast<double>(raw);
-                if (!std::isfinite(v))
-                {
-                    ++st.y_nonfinite;
-                    continue;
-                }
-                finite_y.push_back(raw);
-                if (v < y_min)
-                    y_min = v;
-                if (v > y_max)
-                    y_max = v;
-                y_sum += v;
-                y_sq_abs += v * v;
-            }
-            st.y_finite = finite_y.size();
-            if (st.y_finite > 0)
-            {
-                st.ymin   = y_min;
-                st.ymax   = y_max;
-                st.y_mean = y_sum / static_cast<double>(st.y_finite);
-                st.y_rms  = std::sqrt(y_sq_abs / static_cast<double>(st.y_finite));
-
-                std::sort(finite_y.begin(), finite_y.end());
-                st.y_median = y_off + compute_percentile(finite_y, 0.5);
-                if (st.y_finite >= 4)
-                {
-                    st.p05 = y_off + compute_percentile(finite_y, 0.05);
-                    st.p25 = y_off + compute_percentile(finite_y, 0.25);
-                    st.p75 = y_off + compute_percentile(finite_y, 0.75);
-                    st.p95 = y_off + compute_percentile(finite_y, 0.95);
-                }
-
-                double var_sum = 0.0;
-                for (float raw : finite_y)
-                {
-                    const double diff = (y_off + static_cast<double>(raw)) - st.y_mean;
-                    var_sum += diff * diff;
-                }
-                const double denom = (st.y_finite > 1) ? static_cast<double>(st.y_finite - 1) : 1.0;
-                st.y_std           = std::sqrt(var_sum / denom);
-            }
-        }
+        const SeriesStatistics r = compute_series_statistics(s);
+        CachedSeriesStats      st;
+        st.series_id   = sid;
+        st.generation  = gen;
+        st.count       = count;
+        st.x_finite    = r.x_finite;
+        st.y_finite    = r.y_finite;
+        st.y_nonfinite = r.y_nonfinite;
+        st.xmin        = r.xmin;
+        st.xmax        = r.xmax;
+        st.x_mean      = r.x_mean;
+        st.ymin        = r.ymin;
+        st.ymax        = r.ymax;
+        st.y_mean      = r.y_mean;
+        st.y_median    = r.y_median;
+        st.y_std       = r.y_std;
+        st.y_rms       = r.y_rms;
+        st.p05         = r.p05;
+        st.p25         = r.p25;
+        st.p75         = r.p75;
+        st.p95         = r.p95;
 
         cached_series_stats_ = st;
     }

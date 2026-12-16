@@ -27,6 +27,7 @@
     #include "ui/input/plot_cursor.hpp"
     #include "ui/overlay/custom_transform_dialog.hpp"
     #include "ui/overlay/plot_overlay_dialog.hpp"
+    #include "ui/overlay/statistics_panel.hpp"
     #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/data_interaction.hpp"
     #include "ui/overlay/inspector.hpp"
@@ -724,6 +725,10 @@ class ImGuiIntegration
     void                    set_spectrum_settings(const SpectrumSettings& s);
     void                    open_spectrum_options();
     bool                    is_spectrum_options_open() const { return spectrum_options_open_; }
+    // Statistics window (Tools > Statistics..., S5-27): the active figure's
+    // series, or the selection.
+    void                 open_statistics() { statistics_panel_.set_open(true); }
+    ui::StatisticsPanel& statistics_panel() { return statistics_panel_; }
     void set_spectrum_redraw_handler(std::function<bool(const SpectrumSettings&)> redraw,
                                      std::function<bool()> active_is_spectrum)
     {
@@ -1068,11 +1073,12 @@ class ImGuiIntegration
     bool render_figure_        = true;    // Vulkan figure rendering (independent of canvas UI)
     bool pane_chrome_visible_  = false;   // Tab headers + splitters even with the canvas hidden
     bool axes_context_menu_enabled_ = false;   // Axes right-click menu even with the canvas hidden
-    SpectrumTimeUnit spectrum_time_unit_ = SpectrumTimeUnit::Auto;
-    SpectrumSettings spectrum_settings_;
-    SpectrumSettings spectrum_options_edit_;   // what the open dialog shows
-    bool             spectrum_options_open_ = false;
-    std::string      spectrum_options_status_;
+    SpectrumTimeUnit    spectrum_time_unit_ = SpectrumTimeUnit::Auto;
+    SpectrumSettings    spectrum_settings_;
+    SpectrumSettings    spectrum_options_edit_;   // what the open dialog shows
+    bool                spectrum_options_open_ = false;
+    std::string         spectrum_options_status_;
+    ui::StatisticsPanel statistics_panel_;
 
     std::function<bool(const SpectrumSettings&)> spectrum_redraw_;
     std::function<bool()>                        spectrum_is_active_;

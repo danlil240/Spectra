@@ -1308,6 +1308,23 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     if (spectrum_options_open_)
         draw_spectrum_options_dialog();
 
+    // Statistics of the selection (when it is in this figure) or of every
+    // visible series (S5-27).
+    if (statistics_panel_.is_open())
+    {
+        std::vector<const Series*> selected;
+        if (selection_ctx_.figure == current_figure_)
+        {
+            for (const auto& e : selection_ctx_.selected_series)
+                if (e.series)
+                    selected.push_back(e.series);
+            if (selected.empty() && selection_ctx_.type == ui::SelectionType::Series
+                && selection_ctx_.series)
+                selected.push_back(selection_ctx_.series);
+        }
+        statistics_panel_.draw(current_figure_, selected);
+    }
+
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();
 

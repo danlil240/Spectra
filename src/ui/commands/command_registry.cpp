@@ -158,6 +158,7 @@ constexpr Synonym k_synonyms[] = {
     {"light mode", "theme"},
     {"fft", "show spectrum"},   // the plot, not Spectrum Options
     {"frequency", "spectrum"},
+    {"stats", "statistics"},   // the Statistics table (S5-27)
     {"screenshot", "export"},
     {"save image", "export"},
     {"quit", "exit"},

@@ -1577,6 +1577,8 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto& tools = bar.menu("Tools");
     tools.add(figure_command("Screenshot (Window)...", "tools.screenshot_window"));
     tools.add_separator();
+    tools.add(command("Statistics...", "data.statistics"));
+    tools.add_separator();
     {
         // Appearance (theme, palette, colour vision preview, glass) lives in
         // Settings; this opens it on that tab.

@@ -95,6 +95,19 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                                                     { ImGui::SetClipboardText(text); });
                     }});
 
+    // A table of n, min, max, mean, median, std, RMS and percentiles per
+    // series (S5-27).  "Statistics" so the palette finds it for "stats".
+    cmds.push_back({"data.statistics",
+                    "Statistics...",
+                    "",
+                    "Data",
+                    static_cast<uint16_t>(ui::Icon::ChartLine),
+                    [&]()
+                    {
+                        if (imgui_ui)
+                            imgui_ui->open_statistics();
+                    }});
+
     // Spectrum / spectrogram of the selected series, in a new figure.  Not where the canvas is
     // hidden (spectra-ros, spectra-px4): a new figure would not be seen there.
     auto& ui_ctx = ctx.ui_ctx;

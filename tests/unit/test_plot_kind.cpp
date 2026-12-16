@@ -20,6 +20,7 @@
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/input/selection_context.hpp"
+#include "ui/overlay/inspector_undo.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 using namespace spectra;
@@ -410,6 +411,27 @@ TEST(PlotKindSerializer, ConvertedSeriesRoundTrip)
     ASSERT_NE(h2, nullptr);
     EXPECT_EQ(h2->bins(), 6);
     EXPECT_EQ(h2->raw_values().size(), 20u);
+}
+
+// ─── Inspector: Bins and Bar Width are undoable edits ───────────────────────
+
+TEST(PlotKindInspector, BinsAndBarWidthAreTrackedAndRestored)
+{
+    Fixture f;
+    auto&   hist   = f.ax().histogram(ramp(100), 10);
+    auto    before = ui::capture_series_style(hist);
+    hist.bins(25);
+    auto after = ui::capture_series_style(hist);
+    EXPECT_EQ(ui::describe_series_change(before, after), "Histogram bins");
+    ui::apply_series_style(hist, before);
+    EXPECT_EQ(hist.bins(), 10);
+
+    auto& bars = f.ax().bar(ramp(3), ramp(3));
+    before     = ui::capture_series_style(bars);
+    bars.bar_width(0.25f);
+    EXPECT_EQ(ui::describe_series_change(before, ui::capture_series_style(bars)), "Bar width");
+    ui::apply_series_style(bars, before);
+    EXPECT_FLOAT_EQ(bars.bar_width(), 0.8f);
 }
 
 // ─── Command palette ────────────────────────────────────────────────────────

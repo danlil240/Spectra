@@ -947,6 +947,9 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
     inspector_.set_figure_view_model(vm);
     inspector_.set_command_registry(command_registry_);
     inspector_.set_input_handler(input_handler_);
+    if (!inspector_.has_plot_as_fn())
+        inspector_.set_plot_as_fn([this](Series& s, PlotKind kind)
+                                  { plot_inspected_series_as(s, kind); });
     if (input_handler_)
         input_handler_->set_ui_scale(theme_mgr_ ? theme_mgr_->ui_scale() : 1.0f);
 

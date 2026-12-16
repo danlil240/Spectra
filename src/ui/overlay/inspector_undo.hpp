@@ -21,6 +21,7 @@
 #include <spectra/color.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/series.hpp>
+#include <spectra/series_stats.hpp>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,11 @@ struct SeriesStyleState
     // ScatterSeries only
     bool  is_scatter = false;
     float point_size = 0.0f;
+    // BarSeries / HistogramSeries only (S2-38: Bins and Bar Width are undoable)
+    bool  is_bar    = false;
+    float bar_width = 0.0f;
+    bool  is_hist   = false;
+    int   hist_bins = 0;
 };
 
 inline SeriesStyleState capture_series_style(const Series& s)
@@ -83,6 +89,16 @@ inline SeriesStyleState capture_series_style(const Series& s)
     {
         st.is_scatter = true;
         st.point_size = scatter->size();
+    }
+    else if (const auto* bars = dynamic_cast<const BarSeries*>(&s))
+    {
+        st.is_bar    = true;
+        st.bar_width = bars->bar_width();
+    }
+    else if (const auto* hist = dynamic_cast<const HistogramSeries*>(&s))
+    {
+        st.is_hist   = true;
+        st.hist_bins = hist->bins();
     }
     return st;
 }
@@ -124,6 +140,16 @@ inline void apply_series_style(Series& s, const SeriesStyleState& st)
         if (scatter->size() != st.point_size)
             scatter->size(st.point_size);
     }
+    else if (auto* bars = dynamic_cast<BarSeries*>(&s); bars && st.is_bar)
+    {
+        if (bars->bar_width() != st.bar_width)
+            bars->bar_width(st.bar_width);
+    }
+    else if (auto* hist = dynamic_cast<HistogramSeries*>(&s); hist && st.is_hist)
+    {
+        if (hist->bins() != st.hist_bins)
+            hist->bins(st.hist_bins);
+    }
 }
 
 /// Names what differs between @p a and @p b ("Line colour", "Line width",
@@ -154,6 +180,10 @@ inline std::string describe_series_change(const SeriesStyleState& a, const Serie
         what.push_back("Dense data mode");
     if (a.point_size != b.point_size)
         what.push_back("Point size");
+    if (a.bar_width != b.bar_width)
+        what.push_back("Bar width");
+    if (a.hist_bins != b.hist_bins)
+        what.push_back("Histogram bins");
     if (what.empty())
         return {};
     return what.size() == 1 ? what.front() : "Series style";

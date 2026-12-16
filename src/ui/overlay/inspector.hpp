@@ -8,6 +8,7 @@
     #include <spectra/fwd.hpp>
     #include <string>
 
+    #include "ui/commands/plot_kind.hpp"
     #include "ui/input/selection_context.hpp"
     #include "ui/overlay/inspector_undo.hpp"
     #include "ui/viewmodel/figure_view_model.hpp"
@@ -84,6 +85,12 @@ class Inspector
     // @p s from @p owner to the other side (ImGuiIntegration, undoable).
     using SeriesYAxisFn = std::function<void(AxesBase* owner, Series& s, bool right)>;
     void set_on_series_y_axis(SeriesYAxisFn fn) { on_series_y_axis_ = std::move(fn); }
+    // Series > Type switch (Line / Scatter / Bar, S2-38): ImGuiIntegration
+    // replaces the series as one undo step.  Called after the frame's edits
+    // are committed, so the replaced series' last frame is not an edit.
+    using PlotAsFn = std::function<void(Series&, PlotKind)>;
+    void set_plot_as_fn(PlotAsFn fn) { plot_as_fn_ = std::move(fn); }
+    bool has_plot_as_fn() const { return static_cast<bool>(plot_as_fn_); }
 
     /// Draw plugin status section (call from app context when plugin_mgr is available).
     void draw_plugin_status(const PluginManager& plugin_mgr);
@@ -101,6 +108,8 @@ class Inspector
     // axes (2D and 3D); changes ctx_ to the picked axes.
     void draw_axes_picker(Figure& fig);
     void draw_series_properties(Series& s, int index);
+    void draw_series_type_field(Series& s);
+    void draw_histogram_bins_field(HistogramSeries& hist);
     void draw_series_statistics(const Series& s);
     void draw_series_sparkline(const Series& s);
 
@@ -160,6 +169,12 @@ class Inspector
     // Series whose properties were shown last; still shown after a deselect.
     std::uint64_t last_series_id_ = 0;
     ToastQueue*   toasts_         = nullptr;
+
+    // Type switch picked this frame: series instance id and the new kind.
+    PlotAsFn      plot_as_fn_{};
+    std::uint64_t plot_as_series_id_ = 0;
+    PlotKind      plot_as_kind_      = PlotKind::Line;
+
     // Set by a series-list Cut / Delete: the row below moved under the
     // pointer, so its buttons ignore clicks until the pointer moves.
     bool  removal_guard_   = false;

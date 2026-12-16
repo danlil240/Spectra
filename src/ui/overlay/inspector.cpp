@@ -124,6 +124,19 @@ void Inspector::draw(Figure& figure)
 
     // Clicks (checkbox, combo item) are complete in the frame they happen.
     commit_pending_edits(figure);
+
+    // Series > Type: replaced after the edits are committed (S2-38).
+    if (plot_as_series_id_ != 0)
+    {
+        const std::uint64_t id = plot_as_series_id_;
+        plot_as_series_id_     = 0;
+        Figure* fig_ptr        = &figure;
+        if (Series* s = find_live_series([fig_ptr]() { return std::vector<Figure*>{fig_ptr}; },
+                                         id,
+                                         nullptr);
+            s && plot_as_fn_)
+            plot_as_fn_(*s, plot_as_kind_);
+    }
 }
 
 // ─── Undo for property edits ────────────────────────────────────────────────
@@ -2306,6 +2319,8 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
         {
             widgets::begin_group("appearance");
 
+            draw_series_type_field(s);
+
             // The name first: renaming is the most common edit (QA S2-29).
             std::string lbl = s.label();
             if (widgets::text_field("Label", lbl))
@@ -2354,7 +2369,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
             }
             else if (hist_s)
             {
-                widgets::info_row("Bins", std::format("{}", hist_s->bin_counts().size()).c_str());
+                draw_histogram_bins_field(*hist_s);
             }
             else if (image_s)
             {
@@ -2622,6 +2637,41 @@ static void get_series_data(const Series&           s,
 }
 
 // ─── Series Statistics ──────────────────────────────────────────────────────
+
+// Line <-> Scatter <-> Bar: same data, label, colour and axes (S2-38).
+// Histograms are a view of the values on axes of their own (Plot menu,
+// series context menu); a histogram has no x values to switch back with.
+void Inspector::draw_series_type_field(Series& s)
+{
+    const auto kind = plot_kind_of(s);
+    if (!plot_as_fn_ || !kind || *kind == PlotKind::Histogram)
+        return;
+    static const char* type_names[] = {"Line", "Scatter", "Bar"};
+    int                idx          = static_cast<int>(*kind);
+    if (widgets::combo_field("Type", idx, type_names, 3) && idx != static_cast<int>(*kind))
+    {
+        plot_as_series_id_ = s.instance_id();
+        plot_as_kind_      = static_cast<PlotKind>(idx);
+    }
+}
+
+void Inspector::draw_histogram_bins_field(HistogramSeries& hist)
+{
+    int bins = hist.bins();
+    if (widgets::int_drag_field("Bins", bins, 1, 1, HISTOGRAM_MAX_BINS) && bins != hist.bins())
+        hist.bins(std::clamp(bins, 1, HISTOGRAM_MAX_BINS));
+    const int auto_bins = histogram_auto_bins(hist.raw_values());
+    if (auto_bins != hist.bins())
+    {
+        const std::string label = std::format("Automatic Bins ({})", auto_bins);
+        if (widgets::button_field(label.c_str()))
+            hist.bins(auto_bins);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Freedman-Diaconis rule, at least log2(n) + 1 bins (Sturges); "
+                              "square root of the count when the middle half of the values "
+                              "is one value");
+    }
+}
 
 void Inspector::draw_series_statistics(const Series& s)
 {

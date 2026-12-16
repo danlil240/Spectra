@@ -2725,6 +2725,28 @@ bool ImGuiIntegration::wants_capture_mouse() const
 
     return wants_capture && (any_window_hovered || any_item_hovered);
 }
+bool ImGuiIntegration::wants_capture_mouse_at(float x, float y) const
+{
+    if (!initialized_)
+        return false;
+    if (ImGui::GetTopMostPopupModal() != nullptr || ImGui::IsAnyItemActive())
+        return true;
+    if (layout_manager_)
+    {
+        const Rect canvas = layout_manager_->canvas_rect();
+        const bool in_canvas =
+            x >= canvas.x && x < canvas.x + canvas.w && y >= canvas.y && y < canvas.y + canvas.h;
+        if (!in_canvas)
+            return true;
+    }
+    // The windows of the last frame (an open menu, popup or floating panel),
+    // hit-tested at the new point as ImGui will on the next frame.
+    ImGuiWindow* hovered              = nullptr;
+    ImGuiWindow* hovered_under_moving = nullptr;
+    ImGui::FindHoveredWindowEx(ImVec2(x, y), true, &hovered, &hovered_under_moving);
+    return hovered != nullptr;
+}
+
 bool ImGuiIntegration::modal_open() const
 {
     return initialized_ && ImGui::GetTopMostPopupModal() != nullptr;

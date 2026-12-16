@@ -871,6 +871,10 @@ endif()
 # available so the windowed cases get an X display; they skip without one.
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_windowed_ui_state.cpp AND SPECTRA_USE_IMGUI)
     add_spectra_test(unit test_windowed_ui_state)
+    # The automation click case reads the open popup from the ImGui context.
+    if(DEFINED imgui_SOURCE_DIR)
+        target_include_directories(unit_test_windowed_ui_state SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+    endif()
     find_program(SPECTRA_XVFB_RUN xvfb-run)
     if(SPECTRA_XVFB_RUN AND NOT WIN32)
         add_test(NAME unit_test_windowed_ui_state_xvfb

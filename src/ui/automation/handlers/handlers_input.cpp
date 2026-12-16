@@ -42,6 +42,31 @@ void wake_renderer(App* app, const char* reason)
             sess->redraw_tracker().mark_dirty(reason);
     }
 }
+
+// Whether a click at (x, y) belongs to the UI (an open menu or popup, a panel,
+// a modal, the command palette, the chrome around the plot) rather than the
+// plot: the routing WindowManager::glfw_mouse_button_callback applies to real
+// clicks.  An injected click jumps the pointer there without the frames a
+// real pointer spends hovering, so ImGui's own hover state is stale and the
+// point is hit-tested directly.
+bool ui_owns_click(WindowUIContext* ui_ctx, double x, double y)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (ui_ctx->cmd_palette.is_open())
+        return true;
+    if (!ui_ctx->imgui_ui || ui_ctx->input_handler.is_any_drag_active())
+        return false;
+    automation::ScopedImGuiContext scope(ui_ctx);
+    if (!scope.active())
+        return false;
+    return ui_ctx->imgui_ui->wants_capture_mouse_at(static_cast<float>(x), static_cast<float>(y));
+#else
+    (void)ui_ctx;
+    (void)x;
+    (void)y;
+    return false;
+#endif
+}
 }   // namespace
 
 std::vector<AutomationHandlerEntry> make_input_handlers()
@@ -96,10 +121,15 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
             if (auto* win = static_cast<SDL_Window*>(ui_ctx->glfw_window))
                 SDL_WarpMouseInWindow(win, static_cast<float>(x), static_cast<float>(y));
 #endif
+                               const bool ui_click = ui_owns_click(ui_ctx, x, y);
 #ifdef SPECTRA_USE_IMGUI
                                automation::inject_mouse_click(ui_ctx, x, y, btn);
 #endif
-                               ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
+                               // Like a real click: the press goes to the plot
+                               // only when the UI does not own the point; the
+                               // release always does (it ends any plot gesture).
+                               if (!ui_click)
+                                   ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
                                ui_ctx->input_handler.on_mouse_button(btn, 0, mod, x, y);
                                ui::log_ui_action("mcp_click",
                                                  std::to_string(btn),
@@ -229,10 +259,13 @@ std::vector<AutomationHandlerEntry> make_input_handlers()
                                double y   = json_get_number(req.params_json, "y");
                                int    btn = json_get_int(req.params_json, "button", 0);
                                int    mod = json_get_int(req.params_json, "modifiers", 0);
-                               ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
-                               ui_ctx->input_handler.on_mouse_button(btn, 0, mod, x, y);
-                               ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
-                               ui_ctx->input_handler.on_mouse_button(btn, 0, mod, x, y);
+                               if (!ui_owns_click(ui_ctx, x, y))
+                               {
+                                   ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
+                                   ui_ctx->input_handler.on_mouse_button(btn, 0, mod, x, y);
+                                   ui_ctx->input_handler.on_mouse_button(btn, 1, mod, x, y);
+                                   ui_ctx->input_handler.on_mouse_button(btn, 0, mod, x, y);
+                               }
                                wake_renderer(app, "double_click");
                                req.response_json = json_ok(req.id);
                            }));

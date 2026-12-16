@@ -8,6 +8,11 @@
 //   that showed it.  It used to leave it listed by both windows, so closing
 //   the new window destroyed a figure the primary window still showed.
 //
+// * An automation click on a menu drawn over the plot must not reach the plot
+//   (real clicks are routed to ImGui first).  It went straight to the input
+//   handler, so in Select mode a driver click on a context-menu or Plot-menu
+//   item first cleared the series selection and the item seemed to do nothing.
+//
 // The windowed cases need an X display (registered under xvfb-run) and skip
 // without one.
 
@@ -21,7 +26,14 @@
 #include <cstdlib>
 #include <vector>
 
+#include "imgui.h"
+#include "imgui_internal.h"
 #include "ui/app/session_runtime.hpp"
+#include "ui/automation/automation_handler.hpp"
+#include "ui/automation/automation_server.hpp"
+#include "ui/imgui/imgui_integration.hpp"
+#include "ui/input/input.hpp"
+#include "ui/layout/layout_manager.hpp"
 #include "ui/app/window_ui_context.hpp"
 #include "ui/window/window_manager.hpp"
 #include "render/vulkan/window_context.hpp"
@@ -133,5 +145,103 @@ TEST(WindowedDetach, FigureLeavesSourceWindow)
     EXPECT_EQ(app.figure_registry().get(ids[1]), nullptr);
     ASSERT_NE(app.figure_registry().get(ids[0]), nullptr);
     EXPECT_EQ(app.ui_context()->fig_mgr->count(), 1u);
+    app.shutdown_runtime();
+}
+
+namespace
+{
+
+void run_input(App& app, const char* method, const std::string& params)
+{
+    static const auto             handlers = make_input_handlers();
+    const AutomationHandlerEntry* h        = nullptr;
+    for (const auto& e : handlers)
+        if (e.method == method)
+            h = &e;
+    ASSERT_NE(h, nullptr) << method;
+    AutomationRequest req;
+    req.id          = 1;
+    req.method      = method;
+    req.params_json = params;
+    h->handler(req, &app, app.ui_context());
+    EXPECT_NE(req.response_json.find("\"ok\":true"), std::string::npos) << req.response_json;
+}
+
+std::string at(float x, float y, int button = 0)
+{
+    return "{\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y)
+           + ",\"button\":" + std::to_string(button) + "}";
+}
+
+// The open popup (context menu) of the window's ImGui context, if any.
+bool open_popup_rect(WindowUIContext* ui, ImRect& out)
+{
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(ui->imgui_ui->imgui_context());
+    bool found = false;
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+    {
+        if ((w->Flags & ImGuiWindowFlags_Popup) && (w->Active || w->WasActive) && !w->Hidden)
+        {
+            out   = w->Rect();
+            found = true;
+        }
+    }
+    ImGui::SetCurrentContext(prev);
+    return found;
+}
+
+}   // namespace
+
+TEST(WindowedAutomation, ClickOnAMenuOverThePlotDoesNotReachThePlot)
+{
+    if (!std::getenv("DISPLAY"))
+        GTEST_SKIP() << "No X display";
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    auto&              ax = app.figure({.width = 900, .height = 700}).subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f};
+    std::vector<float> y  = {0.0f, 0.0f};
+    ax.line(x, y);   // flat line through the middle of the plot
+    app.init_runtime();
+    auto* ui = app.ui_context();
+    if (!ui || !ui->imgui_ui || !ui->data_interaction)
+        GTEST_SKIP() << "No window UI";
+    step(app, 5);
+
+    int deselected = 0;
+    ui->data_interaction->set_on_series_deselected([&deselected]() { ++deselected; });
+    ui->imgui_ui->set_interaction_mode(ToolMode::Select);
+    step(app, 2);
+
+    // A point in the plot, well above the line.
+    const Rect  canvas = ui->imgui_ui->get_layout_manager().canvas_rect();
+    const float px     = canvas.x + canvas.w * 0.4f;
+    const float py     = canvas.y + canvas.h * 0.3f;
+
+    // On the plot itself a Select-mode click deselects (checks the setup).
+    run_input(app, "mouse_move", at(px, py));
+    step(app, 3);
+    run_input(app, "mouse_click", at(px, py));
+    step(app, 3);
+    ASSERT_EQ(deselected, 1) << "a click on the plot should deselect";
+
+    // Right-click: the plot's context menu opens over the plot.
+    run_input(app, "mouse_click", at(px, py, 1));
+    step(app, 6);
+    ImRect menu;
+    ASSERT_TRUE(open_popup_rect(ui, menu)) << "no context menu opened";
+    const float mx = menu.GetCenter().x;
+    const float my = menu.GetCenter().y;
+    ASSERT_TRUE(mx >= canvas.x && mx < canvas.x + canvas.w && my >= canvas.y
+                && my < canvas.y + canvas.h)
+        << "the menu is not over the plot";
+
+    // A click on the menu belongs to the menu, not to the plot behind it.
+    run_input(app, "mouse_move", at(mx, my));
+    run_input(app, "mouse_click", at(mx, my));
+    step(app, 4);
+    EXPECT_EQ(deselected, 1) << "the click on the menu reached the plot and deselected";
     app.shutdown_runtime();
 }

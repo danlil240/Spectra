@@ -28,6 +28,7 @@
     #include "ui/data/series_statistics.hpp"
     #include "ui/commands/undoable_property.hpp"
     #include "ui/input/axes_selection.hpp"
+    #include "ui/overlay/legend_swatch.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/input/input.hpp"
     #include "ui/plot/plot_annotations.hpp"
@@ -2439,7 +2440,24 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 static const char* line_style_names[] =
                     {"None", "Solid", "Dashed", "Dotted", "Dash-Dot", "Dash-Dot-Dot"};
                 int ls_idx = static_cast<int>(s.line_style());
-                if (widgets::combo_field("Line Style", ls_idx, line_style_names, 6))
+                // Each style drawn as a short line before its name (QA S4-31).
+                auto line_sample =
+                    [](ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, int i, ImU32 col)
+                {
+                    if (i > 0)
+                        draw_line_sample(dl,
+                                         lo.x,
+                                         hi.x,
+                                         (lo.y + hi.y) * 0.5f,
+                                         static_cast<spectra::LineStyle>(i),
+                                         1.5f,
+                                         col);
+                };
+                if (widgets::combo_field_with_samples("Line Style",
+                                                      ls_idx,
+                                                      line_style_names,
+                                                      6,
+                                                      line_sample))
                 {
                     s.line_style(static_cast<spectra::LineStyle>(ls_idx));
                 }
@@ -2487,7 +2505,21 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                                                            "Filled Diamond",
                                                            "Filled Triangle Up"};
                 int                ms_idx               = static_cast<int>(s.marker_style());
-                if (widgets::combo_field("Marker", ms_idx, marker_style_names, 18))
+                auto               marker_sample =
+                    [](ImDrawList* dl, const ImVec2& lo, const ImVec2& hi, int i, ImU32 col)
+                {
+                    if (i > 0)
+                        draw_marker_sample(dl,
+                                           ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f),
+                                           (hi.y - lo.y) * 0.32f,
+                                           static_cast<spectra::MarkerStyle>(i),
+                                           col);
+                };
+                if (widgets::combo_field_with_samples("Marker",
+                                                      ms_idx,
+                                                      marker_style_names,
+                                                      18,
+                                                      marker_sample))
                 {
                     s.marker_style(static_cast<spectra::MarkerStyle>(ms_idx));
                 }

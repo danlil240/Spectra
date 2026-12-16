@@ -1052,6 +1052,102 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
     return changed;
 }
 
+bool combo_field_with_samples(const char*          label,
+                              int&                 current,
+                              const char* const*   items,
+                              int                  count,
+                              const ComboSampleFn& draw_sample)
+{
+    const auto& c = theme();
+    ImGui::PushID(label);
+
+    field_label(label);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_MD);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, tokens::RADIUS_LG);
+
+    ImGuiID wid = ImGui::GetID("##combo");
+    float   ht  = widget_hover_t(wid);
+    float   hr  = c.bg_tertiary.r + 0.03f * ht;
+    float   hg  = c.bg_tertiary.g + 0.03f * ht;
+    float   hb  = c.bg_tertiary.b + 0.03f * ht;
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    ImGui::PushItemWidth(-1);
+
+    // Sample column before each name: wide enough for a dash pattern to repeat.
+    const float sample_w = ImGui::GetFontSize() * 2.0f;
+    const float gap      = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float line_h   = ImGui::GetTextLineHeight();
+    // Sample, then the name, from the top-left corner of a text line.
+    auto draw_entry = [&](ImDrawList* dl, ImVec2 at, int index)
+    {
+        const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+        draw_sample(dl, at, ImVec2(at.x + sample_w, at.y + line_h), index, col);
+        dl->AddText(ImVec2(at.x + sample_w + gap, at.y), col, items[index]);
+    };
+
+    // The names are drawn, not laid out: size the list for the longest one.
+    float list_w = ImGui::CalcItemWidth();
+    for (int i = 0; i < count; ++i)
+        list_w = std::max(list_w,
+                          sample_w + gap + ImGui::CalcTextSize(items[i]).x
+                              + ImGui::GetStyle().WindowPadding.x * 2.0f
+                              + ImGui::GetStyle().ItemSpacing.x);
+    // At most 12 rows high, then the list scrolls.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float       list_h =
+        (line_h + st.ItemSpacing.y) * 12.0f - st.ItemSpacing.y + st.WindowPadding.y * 2.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(list_w, 0.0f), ImVec2(FLT_MAX, list_h));
+
+    // The closed box shows the current item the same way, drawn over the
+    // frame (also while the list is open, when the list is the current window).
+    bool         changed  = false;
+    const bool   valid    = current >= 0 && current < count;
+    ImDrawList*  box_dl   = ImGui::GetWindowDrawList();
+    const ImVec2 box_min  = ImGui::GetCursorScreenPos();
+    const ImVec2 box_max  = ImVec2(box_min.x + ImGui::CalcItemWidth() - ImGui::GetFrameHeight(),
+                                  box_min.y + ImGui::GetFrameHeight());
+    const ImVec2 box_text = ImVec2(box_min.x + st.FramePadding.x, box_min.y + st.FramePadding.y);
+    const bool   open     = ImGui::BeginCombo("##combo", "");
+    if (!open)
+    {
+        update_widget_hover(wid, ImGui::IsItemHovered());
+        draw_focus_ring_if_needed();
+    }
+    if (valid)
+    {
+        box_dl->PushClipRect(box_min, box_max, true);
+        draw_entry(box_dl, box_text, current);
+        box_dl->PopClipRect();
+    }
+    if (open)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            ImGui::PushID(i);
+            const bool   selected = (i == current);
+            const ImVec2 at       = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##item", selected, 0, ImVec2(0.0f, line_h)))
+            {
+                changed = (i != current);
+                current = i;
+            }
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+            draw_entry(ImGui::GetWindowDrawList(), at, i);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+
+    ImGui::PopItemWidth();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
+    ImGui::PopID();
+    return changed;
+}
+
 // ─── Text Field ─────────────────────────────────────────────────────────────
 
 bool text_field(const char* label, std::string& value, const char* hint)

@@ -1047,4 +1047,48 @@ TEST_F(InspectorImGui, ItemTooltipAboveStaysClearOfTheRowBelow)
     EXPECT_GE(tip->Pos.x, 0.0f);
 }
 
+// QA S4-31: the Line Style and Marker pickers listed names only.  Their
+// combo draws a sample before each name: in the closed box (the current
+// item) and for every item of the open list.
+TEST_F(InspectorImGui, SampleComboDrawsASampleForEveryItem)
+{
+    static const char* names[] = {"None", "Solid", "Dashed", "Dotted"};
+    int                current = 2;
+    std::vector<int>   drawn;
+    ImVec2             lo, hi;
+    ImGuiIO&           io    = ImGui::GetIO();
+    auto               frame = [&]()
+    {
+        drawn.clear();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 400));
+        ImGui::Begin("combo_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        widgets::combo_field_with_samples(
+            "Line Style",
+            current,
+            names,
+            4,
+            [&](ImDrawList*, const ImVec2&, const ImVec2&, int i, unsigned int)
+            { drawn.push_back(i); });
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    EXPECT_EQ(drawn, std::vector<int>({2})) << "closed box: the current item's sample";
+
+    io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    std::sort(drawn.begin(), drawn.end());
+    EXPECT_EQ(drawn, std::vector<int>({0, 1, 2, 2, 3})) << "open list: every item";
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

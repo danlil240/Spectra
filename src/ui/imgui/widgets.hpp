@@ -2,6 +2,7 @@
 
 #ifdef SPECTRA_USE_IMGUI
 
+    #include <functional>
     #include <span>
     #include <spectra/color.hpp>
     #include <string>
@@ -9,6 +10,7 @@
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
 
+struct ImDrawList;
 struct ImFont;
 struct ImVec2;
 
@@ -96,6 +98,17 @@ bool toggle_field(const char* label, bool& value);
 
 // Combo dropdown
 bool combo_field(const char* label, int& current, const char* const* items, int count);
+
+// Combo dropdown whose items (and the closed box) show a sample before their
+// name: @p draw_sample draws item @p index into the box [min, max] in colour
+// @p col (a dash pattern, a marker glyph...).
+using ComboSampleFn = std::function<
+    void(ImDrawList* dl, const ImVec2& min, const ImVec2& max, int index, unsigned int col)>;
+bool combo_field_with_samples(const char*          label,
+                              int&                 current,
+                              const char* const*   items,
+                              int                  count,
+                              const ComboSampleFn& draw_sample);
 
 // Tooltip for the last item, placed just above it and kept inside the
 // window's viewport (a mouse-placed tooltip covers the row below and runs

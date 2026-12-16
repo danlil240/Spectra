@@ -1,6 +1,7 @@
 #ifdef SPECTRA_USE_IMGUI
 
     #include "legend_interaction.hpp"
+    #include "legend_swatch.hpp"
     #include "visibility_refit.hpp"
     #include "ui/commands/series_ops.hpp"
 
@@ -84,6 +85,11 @@ float sample_line_width(const Series& s)
         w = l3->width();
     return std::clamp(w, 1.5f, 4.0f);
 }
+
+}   // namespace
+
+// Line and marker samples (legend_swatch.hpp): also drawn by the Inspector's
+// Line Style and Marker pickers.
 
 // Horizontal line sample from x0 to x1 in the dash pattern of @p style.
 void draw_line_sample(ImDrawList* dl,
@@ -218,6 +224,9 @@ void draw_marker_sample(ImDrawList* dl, ImVec2 c, float r, MarkerStyle m, ImU32 
             break;
     }
 }
+
+namespace
+{
 
 // The swatch of one legend row, in the SWATCH_SIZE wide column starting at
 // (@p x, row centre @p cy).

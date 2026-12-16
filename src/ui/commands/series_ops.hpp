@@ -66,6 +66,9 @@ struct Host
     // frame (on_frame callbacks may hold the series); tests remove at once.
     std::function<void(AxesBase* owner, Series* series)> remove;
     UndoManager*                                         undo = nullptr;
+    // Called when undo takes a subplot out of its figure (the subplot made
+    // by transfer_to_new_subplot); drop links and selections that name it.
+    std::function<void(AxesBase* axes)> axes_detached;
     // Live series -> its cell; shared by every copy of the host.
     std::shared_ptr<SeriesCells> cells = std::make_shared<SeriesCells>();
 };
@@ -142,12 +145,23 @@ size_t transfer_series(const Host&                   host,
 
 // Move (`copy` false) or copy one 2D series into a new subplot added below
 // the one it is on (subplot_ops add_subplot), as one undo step.  Undo puts
-// the series back and leaves the new subplot empty.  Returns the new axes;
-// nullptr for a stale ref, a 3D series or a figure with 3D axes.
+// the series back and takes the new subplot away again; redo restores both.
+// Returns the new axes; nullptr for a stale ref, a 3D series or a figure
+// with 3D axes.
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
                               const std::string& description);
+
+// Add a subplot below `near` in figure `figure` (subplot_ops add_subplot)
+// and let `fill` put something in it, as one undo step whose undo also takes
+// the subplot away again.  When `fill` returns false the subplot is removed
+// at once.  Returns the new axes, or nullptr.
+Axes* fill_new_subplot(const Host&                       host,
+                       FigureId                          figure,
+                       const Axes*                       near,
+                       const std::string&                description,
+                       const std::function<bool(Axes&)>& fill);
 
 // Where a series can be moved or copied to: every axes of every open figure
 // that plots the same dimension (2D into 2D, 3D into 3D), except its owner.

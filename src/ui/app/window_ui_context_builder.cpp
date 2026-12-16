@@ -310,6 +310,16 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                 imgui->defer_series_removal(owner, series);
             };
             host.undo = &ui->undo_mgr;
+            // Undo took a subplot away: no link or selection may keep it.
+            host.axes_detached =
+                [imgui = ui->imgui_ui.get(), links = &ui->axis_link_mgr](AxesBase* axes)
+            {
+                if (auto* a2 = dynamic_cast<Axes*>(axes))
+                    links->remove_from_all(a2);
+                auto& sel = imgui->selection_context();
+                if (sel.axes_base == axes || sel.axes == axes)
+                    sel.clear();
+            };
             ui->imgui_ui->set_series_ops_host(std::move(host));
         }
         // Right-click on a line or its legend entry: Hide, Solo, Rename,

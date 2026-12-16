@@ -416,6 +416,74 @@ size_t transfer_series(const Host&                   host,
     return added->items.size();
 }
 
+Axes* fill_new_subplot(const Host&                       host,
+                       FigureId                          figure,
+                       const Axes*                       near,
+                       const std::string&                description,
+                       const std::function<bool(Axes&)>& fill)
+{
+    Figure* fig = host.figure ? host.figure(figure) : nullptr;
+    if (!fig || !fill)
+        return nullptr;
+    const int rows_before = fig->grid_rows();
+    Axes*     made        = add_subplot(*fig, near, false);
+    if (!made)
+        return nullptr;
+
+    // One undo step that also takes the new subplot away again (X3): the
+    // contents go first, then the empty subplot is detached.  The detached
+    // axes is kept alive by the step (redo puts it back), so no pointer to
+    // it the UI may still hold (or a deferred removal) dangles.
+    struct Added
+    {
+        FigureId              figure = INVALID_FIGURE_ID;
+        Axes*                 axes   = nullptr;
+        std::unique_ptr<Axes> held;
+        size_t                slot        = 0;
+        int                   rows_before = 1;
+        int                   rows        = 1;
+        int                   cols        = 1;
+    };
+    auto added         = std::make_shared<Added>();
+    added->figure      = figure;
+    added->axes        = made;
+    added->rows_before = rows_before;
+    added->rows        = fig->grid_rows();
+    added->cols        = fig->grid_cols();
+    if (host.undo)
+        host.undo->begin_group(description);
+    const bool filled = fill(*made);
+    if (filled && host.undo)
+        host.undo->push(UndoAction{
+            description,
+            [host, added]()
+            {
+                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
+                if (!f || added->held)
+                    return;
+                added->held = detach_subplot(*f, added->axes, added->slot, added->rows_before);
+                if (added->held && host.axes_detached)
+                    host.axes_detached(added->held.get());
+            },
+            [host, added]()
+            {
+                Figure* f = host.figure ? host.figure(added->figure) : nullptr;
+                if (f && added->held)
+                    reattach_subplot(*f, added->held, added->slot, added->rows, added->cols);
+            }});
+    if (host.undo)
+        host.undo->end_group();
+    if (!filled)
+    {
+        // Nothing went in: no empty subplot is left behind.  It was made
+        // just now, so nothing holds it yet.
+        size_t slot = 0;
+        detach_subplot(*fig, made, slot, rows_before);
+        return nullptr;
+    }
+    return made;
+}
+
 Axes* transfer_to_new_subplot(const Host&        host,
                               const SeriesRef&   series,
                               bool               copy,
@@ -424,14 +492,15 @@ Axes* transfer_to_new_subplot(const Host&        host,
     auto* owner = dynamic_cast<Axes*>(resolve(host, series.owner));
     if (!owner || !axes_owns_series(*owner, series.series) || !can_snapshot(*series.series))
         return nullptr;
-    Figure* fig = host.figure ? host.figure(series.owner.figure) : nullptr;
-    if (!fig)
-        return nullptr;
-    Axes* made = add_subplot(*fig, owner, false);
-    if (!made)
-        return nullptr;
-    transfer_series(host, {series}, {series.owner.figure, made}, copy, description);
-    return made;
+    return fill_new_subplot(
+        host,
+        series.owner.figure,
+        owner,
+        description,
+        [&](Axes& made) {
+            return transfer_series(host, {series}, {series.owner.figure, &made}, copy, description)
+                   > 0;
+        });
 }
 
 std::vector<TransferTarget> transfer_targets(const Host& host, const SeriesRef& series)

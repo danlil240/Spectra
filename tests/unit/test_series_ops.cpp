@@ -211,8 +211,55 @@ TEST(SeriesOps, MoveToNewSubplotAddsARowAndIsOneUndoStep)
     EXPECT_EQ(f.undo.undo_description(), "Move series to new subplot");
 
     EXPECT_TRUE(f.undo.undo());
-    EXPECT_EQ(f.ax(1).series().size(), 2u);
-    EXPECT_TRUE(made->series().empty());
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
+    // X3: the new subplot goes away again.
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 1);
+
+    // Redo brings the same subplot back with the series in it.
+    EXPECT_TRUE(f.undo.redo());
+    ASSERT_EQ(f.figures[1]->axes().size(), 2u);
+    EXPECT_EQ(f.figures[1]->axes()[1].get(), made);
+    EXPECT_EQ(f.figures[1]->grid_rows(), 2);
+    ASSERT_EQ(made->series().size(), 1u);
+    EXPECT_EQ(made->series()[0]->label(), "a");
+    EXPECT_EQ(f.ax(1).series().size(), 1u);
+}
+
+// X3 with the app's deferred removal and shared x axes: undo still takes the
+// subplot out, and it leaves no share group pointing at it.
+TEST(SeriesOps, UndoMoveToNewSubplotWithDeferredRemovalAndSharedX)
+{
+    Fixture f;
+    f.figures[1]->share_x(ShareAxes::All);
+    auto& a = f.add_line(1, 0.0f, 1.0f, "a");
+    f.add_line(1, 5.0f, 6.0f, "b");
+    std::vector<std::pair<AxesBase*, Series*>> pending;
+    f.host.remove = [&](AxesBase* owner, Series* series) { pending.emplace_back(owner, series); };
+    AxesBase* detached   = nullptr;
+    f.host.axes_detached = [&](AxesBase* axes) { detached = axes; };
+
+    Axes* made = series_ops::transfer_to_new_subplot(f.host, {f.ref(1), &a}, false, "Move");
+    ASSERT_NE(made, nullptr);
+    EXPECT_TRUE(f.ax(1).x_shared());
+    EXPECT_TRUE(f.undo.undo());
+    EXPECT_EQ(detached, made);
+    EXPECT_EQ(f.figures[1]->axes().size(), 1u);
+    EXPECT_FALSE(f.ax(1).x_shared());   // the only subplot left
+    // The deferred removals run on axes that are still alive.
+    for (auto& [owner, series] : pending)
+    {
+        auto& list = owner->series_mut();
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].get() == series)
+            {
+                owner->remove_series(i);
+                break;
+            }
+    }
+    ASSERT_EQ(f.ax(1).series().size(), 2u);
+    EXPECT_EQ(f.ax(1).series()[0]->label(), "a");
 }
 
 TEST(SeriesOps, CopyToNewSubplotKeepsTheSource)

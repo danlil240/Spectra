@@ -1438,6 +1438,9 @@ class ImGuiIntegration
     CsvPickerModel          csv_picker_;   // data + X / Y / Z selection, filter, layout
     bool                    csv_data_loaded_      = false;
     bool                    csv_dialog_appearing_ = false;   // focus filter, reset scroll
+    // Window size the picker was last placed for: a resize centres it again.
+    float csv_dialog_display_w_ = 0.0f;
+    float csv_dialog_display_h_ = 0.0f;
     // "1 of 3": position in the batch of files queued together.
     size_t csv_batch_total_ = 0;
     size_t csv_batch_index_ = 0;

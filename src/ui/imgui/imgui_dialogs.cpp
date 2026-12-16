@@ -85,7 +85,13 @@ void ImGuiIntegration::draw_csv_dialog()
                                     std::max(360.0f, io.DisplaySize.y - 32.0f));
     const bool  appearing = csv_dialog_appearing_;
     csv_dialog_appearing_ = false;
-    const ImGuiCond place = appearing ? ImGuiCond_Always : ImGuiCond_Appearing;
+    // After the window is resized the picker is centred and sized again, so
+    // it never sits off-centre or runs past the edge (QA S1-39).
+    const bool resized =
+        io.DisplaySize.x != csv_dialog_display_w_ || io.DisplaySize.y != csv_dialog_display_h_;
+    csv_dialog_display_w_ = io.DisplaySize.x;
+    csv_dialog_display_h_ = io.DisplaySize.y;
+    const ImGuiCond place = appearing || resized ? ImGuiCond_Always : ImGuiCond_Appearing;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
                             place,
                             ImVec2(0.5f, 0.5f));

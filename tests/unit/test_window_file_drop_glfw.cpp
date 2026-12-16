@@ -19,12 +19,15 @@
 
 #include <GLFW/glfw3.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "imgui.h"
+#include "imgui_internal.h"
 #include "render/backend.hpp"
 #include "render/vulkan/window_context.hpp"
 #include "ui/app/session_runtime.hpp"
@@ -247,5 +250,58 @@ TEST_F(GlfwFileDropTest, NonCsvDropIsIgnored)
     step(app, 2);
     EXPECT_FALSE(ui->imgui_ui->csv_dialog_open());
     EXPECT_EQ(ui->imgui_ui->pending_csv_load_count(), 0u);
+    app.shutdown_runtime();
+}
+
+// QA S1-39: the column picker was placed once; after the window was resized
+// it stayed at its old centre (or ran past the right edge).  It is centred
+// again for the new window size.
+TEST_F(GlfwFileDropTest, ColumnPickerCentresAgainAfterAWindowResize)
+{
+    const fs::path csv = write("resize.csv", "t,a,b\n0,1,2\n1,3,4\n");
+
+    App app({.headless = false, .socket_path = ""});
+    if (!app.ok())
+        GTEST_SKIP() << "No Vulkan device / window";
+    app.figure({.width = 640, .height = 480});
+    app.init_runtime();
+    auto* wm = app.window_manager();
+    auto* ui = app.ui_context();
+    if (!wm || wm->windows().empty() || !ui || !ui->imgui_ui)
+        GTEST_SKIP() << "No window";
+    auto* win = static_cast<GLFWwindow*>(wm->windows()[0]->glfw_window);
+    step(app, 2);
+    ASSERT_TRUE(glfw_drop(win, {csv.string()}));
+    step(app, 3);
+    ASSERT_TRUE(ui->imgui_ui->csv_dialog_open());
+
+    auto picker_centre_offset = [&]() -> ImVec2
+    {
+        ImGuiWindow* w = ImGui::FindWindowByName("###csv_dialog");
+        if (!w)
+            return ImVec2(1e9f, 1e9f);
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        return ImVec2(w->Pos.x + w->Size.x * 0.5f - display.x * 0.5f,
+                      w->Pos.y + w->Size.y * 0.5f - display.y * 0.5f);
+    };
+    ASSERT_NE(ImGui::GetCurrentContext(), nullptr);
+    ImVec2 off = picker_centre_offset();
+    EXPECT_LT(std::abs(off.x), 2.0f);
+    EXPECT_LT(std::abs(off.y), 2.0f);
+
+    glfwSetWindowSize(win, 1400, 900);
+    for (int i = 0; i < 40 && ImGui::GetIO().DisplaySize.x < 1300.0f; ++i)
+    {
+        glfwPollEvents();
+        step(app, 1);
+    }
+    if (ImGui::GetIO().DisplaySize.x < 1300.0f)
+        GTEST_SKIP() << "The window could not be resized here";
+    step(app, 3);
+    capture(app, "glfw_csv_picker_after_resize");
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    off                  = picker_centre_offset();
+    EXPECT_LT(std::abs(off.x), 2.0f) << "picker not centred in a " << display.x << " px window";
+    EXPECT_LT(std::abs(off.y), 2.0f);
     app.shutdown_runtime();
 }

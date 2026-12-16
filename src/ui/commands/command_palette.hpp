@@ -56,6 +56,10 @@ class CommandPalette
     void set_body_font(ImFont* font) { font_body_ = font; }
     void set_heading_font(ImFont* font) { font_heading_ = font; }
 
+    // Keys shown next to a command: every key bound to it, the menu shortcut
+    // first ("Ctrl+T, Ctrl+N"), so no binding is hidden.  Empty = none.
+    std::string shortcut_text(const std::string& command_id) const;
+
     // Empty-query listing: recent commands, then common actions, then the rest.
     // Without a figure the common actions are the ways to get data in (open a
     // file, a recent file, a log, a new figure) instead of view commands.

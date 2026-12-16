@@ -49,6 +49,11 @@ void CommandPalette::close()
     scroll_velocity_ = 0.0f;
 }
 
+std::string CommandPalette::shortcut_text(const std::string& command_id) const
+{
+    return shortcut_list_text(shortcuts_, registry_, command_id);
+}
+
 size_t CommandPalette::result_count() const
 {
     return results_.size();
@@ -675,9 +680,8 @@ bool CommandPalette::draw(float window_width, float window_height)
                              result.command->enabled ? 255 : 140),
                     label_text.c_str());
 
-                const std::string live_shortcut =
-                    menu_shortcut_text(shortcuts_, registry_, result.command->id);
-                float right_edge = item_pos.x + item_w - ui::tokens::SPACE_3;
+                const std::string live_shortcut = shortcut_text(result.command->id);
+                float             right_edge    = item_pos.x + item_w - ui::tokens::SPACE_3;
                 if (!live_shortcut.empty())
                 {
                     ImVec2 shortcut_size = ImGui::CalcTextSize(live_shortcut.c_str());

@@ -1566,6 +1566,7 @@ void ImGuiIntegration::draw_measure_overlay()
     }
 
     measure::MeasureFormat fmt = measure::measure_format(*ax, ex, ey);
+    fmt.endpoints              = true;
     if (input_handler_->measure_start_snapped() && input_handler_->measure_end_snapped())
     {
         // Both ends are exact samples: full precision, not pixel precision.

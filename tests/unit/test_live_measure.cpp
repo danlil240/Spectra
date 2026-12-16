@@ -257,6 +257,53 @@ TEST(MeasureMath, LinesCarryUnitsPerAxis)
     EXPECT_EQ(lines[2], "slope  -60.35 V/s");
 }
 
+// QA S3-19: the Measure tool label leads with the two endpoint values and,
+// on a time axis, gives 1/Δx as a frequency.
+TEST(MeasureMath, MeasureToolLinesShowEndpoints)
+{
+    const auto m     = measure::compute_measurement(1.0,
+                                                10.0,
+                                                5.0,
+                                                -193.229,
+                                                ScaleType::Linear,
+                                                ScaleType::Linear,
+                                                "s",
+                                                "V");
+    const auto lines = measure::measurement_lines(m,
+                                                  {.x_unit       = "s",
+                                                   .y_unit       = "V",
+                                                   .x_resolution = 0.01,
+                                                   .y_resolution = 0.5,
+                                                   .endpoints    = true});
+    ASSERT_EQ(lines.size(), 6u);
+    EXPECT_EQ(lines[0], "start  1.00, 10");
+    EXPECT_EQ(lines[1], "end  5.00, -193");
+    EXPECT_EQ(lines[2], "\xCE\x94x  4.00 s");
+    EXPECT_EQ(lines[3], "1/\xCE\x94x  0.25 Hz");
+    EXPECT_EQ(lines[4], "\xCE\x94y  -203 V");
+    EXPECT_EQ(lines[5], "slope  -50.81 V/s");
+
+    // A date-time X axis prints the endpoints as date-times, no frequency.
+    const auto t  = measure::compute_measurement(1709649012.0,
+                                                0.0,
+                                                1709649072.0,
+                                                1.0,
+                                                ScaleType::Linear,
+                                                ScaleType::Linear,
+                                                "s",
+                                                "");
+    const auto tl = measure::measurement_lines(t,
+                                               {.x_unit       = "s",
+                                                .x_resolution = 1.0,
+                                                .y_resolution = 0.01,
+                                                .x_datetime   = true,
+                                                .endpoints    = true});
+    ASSERT_GE(tl.size(), 4u);
+    EXPECT_EQ(tl[0], "start  2024-03-05 14:30:12, 0");
+    EXPECT_EQ(tl[2], "\xCE\x94x  60 s");
+    EXPECT_EQ(tl[3].find("1/"), std::string::npos) << tl[3];
+}
+
 TEST(MeasureMath, FormatValueFollowsResolution)
 {
     EXPECT_EQ(measure::format_value(3.3677, 0.01), "3.37");

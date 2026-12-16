@@ -7,6 +7,7 @@
 #include <span>
 
 #include "core/axis_scale.hpp"
+#include "core/datetime_ticks.hpp"
 #include "data/sorted_x_query.hpp"
 
 namespace spectra::measure
@@ -237,6 +238,10 @@ Measurement compute_measurement(double           x0,
                                 std::string_view y_unit)
 {
     Measurement m;
+    m.x0 = x0;
+    m.y0 = y0;
+    m.x1 = x1;
+    m.y1 = y1;
     m.dx = x1 - x0;
     m.dy = y1 - y0;
 
@@ -327,6 +332,8 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at)
     const Rect& vp = axes.viewport();
     f.x_resolution = pixel_resolution(f.xscale, axes.x_limits(), vp.w, x_at);
     f.y_resolution = pixel_resolution(f.yscale, axes.y_limits(), vp.h, y_at);
+    f.x_datetime   = axes.xaxis_datetime() && f.xscale == ScaleType::Linear;
+    f.y_datetime   = axes.yaxis_datetime() && f.yscale == ScaleType::Linear;
     return f;
 }
 
@@ -342,11 +349,28 @@ std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFo
     { return std::format("  (\xC3\x97{:.3g}, {:.2f} dec)", r, std::log10(r)); };
 
     std::vector<std::string> lines;
-    const std::string        dx_val = format_value(m.dx, fmt.x_resolution);
-    std::string              dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
+    // Start / end values, so reading the peak needs no extra hover (S3-19).
+    if (fmt.endpoints)
+    {
+        auto coord = [](double v, double res, bool datetime)
+        { return datetime ? format_datetime_readout(v, res) : format_value(v, res); };
+        auto point = [&](double x, double y)
+        {
+            return coord(x, fmt.x_resolution, fmt.x_datetime) + ", "
+                   + coord(y, fmt.y_resolution, fmt.y_datetime);
+        };
+        lines.push_back("start  " + point(m.x0, m.y0));
+        lines.push_back("end  " + point(m.x1, m.y1));
+    }
+    const std::string dx_val = format_value(m.dx, fmt.x_resolution);
+    std::string       dx     = "\xCE\x94x  " + with_unit(dx_val, fmt.x_unit);
     if (m.x_ratio_valid)
         dx += ratio(m.x_ratio);
     lines.push_back(std::move(dx));
+    // A period on a time axis reads as a frequency too.
+    if (fmt.endpoints && !fmt.x_datetime && fmt.x_unit == "s" && dx_val != "0"
+        && std::isfinite(m.dx) && m.dx != 0.0)
+        lines.push_back("1/\xCE\x94x  " + std::format("{:.4g}", 1.0 / std::abs(m.dx)) + " Hz");
 
     std::string dy = "\xCE\x94y  " + with_unit(format_value(m.dy, fmt.y_resolution), fmt.y_unit);
     if (m.y_ratio_valid)

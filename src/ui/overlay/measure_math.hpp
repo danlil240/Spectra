@@ -92,6 +92,10 @@ std::string axis_unit(std::string_view label);
 
 struct Measurement
 {
+    double x0 = 0.0;   // data-space start and end points
+    double y0 = 0.0;
+    double x1 = 0.0;
+    double y1 = 0.0;
     double dx = 0.0;   // data-space deltas (end - start)
     double dy = 0.0;
 
@@ -137,6 +141,11 @@ struct MeasureFormat
     ScaleType   yscale       = ScaleType::Linear;
     double      x_resolution = 0.0;   // data per pixel (0 = full precision)
     double      y_resolution = 0.0;
+    bool        x_datetime   = false;   // endpoints print as date-times
+    bool        y_datetime   = false;
+    // Lead with the start / end values and, on a time axis, add 1/Δx in Hz
+    // (the Measure tool; tip-to-tip labels sit next to tips showing them).
+    bool endpoints = false;
 };
 
 // Units (from the axis labels; seconds on a date-time axis), scales and the
@@ -145,7 +154,9 @@ MeasureFormat measure_format(const Axes& axes, double x_at, double y_at);
 
 // Label lines for a measurement, e.g.
 //   "Δx  3.37 s", "Δy  -203 V", "slope  -60.4 V/s", "dist  5.2 m"
-// with "(×12.5)" appended to a log axis delta.
+// with "(×12.5)" appended to a log axis delta; with fmt.endpoints first
+// "start  1, 10" and "end  4.37, -193", and "1/Δx  0.297 Hz" after Δx when X
+// is in seconds.
 std::vector<std::string> measurement_lines(const Measurement& m, const MeasureFormat& fmt);
 
 // ─── Screen geometry ────────────────────────────────────────────────────────

@@ -32,7 +32,8 @@ inline std::string window_title_for_figure(std::string_view figure_title)
 // that was never saved (the title is then window_title_for_figure()'s).
 inline std::string window_title_for_document(std::string_view figure_title,
                                              std::string_view document_name,
-                                             bool             modified)
+                                             bool             modified,
+                                             std::string_view app_name = "Spectra")
 {
     // UTF-8 bytes of U+2022 BULLET: a "\u2022" literal follows the compiler's
     // execution charset (MSVC without /utf-8 emits Windows-1252 0x95).
@@ -47,7 +48,7 @@ inline std::string window_title_for_document(std::string_view figure_title,
         t += document_name;
         t += " — ";
     }
-    t += "Spectra";
+    t += app_name;
     return t;
 }
 

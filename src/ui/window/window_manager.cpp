@@ -336,17 +336,28 @@ void WindowManager::sync_window_title(WindowContext& wctx)
 #ifdef SPECTRA_USE_IMGUI
     if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || !wctx.ui_ctx->fig_mgr)
         return;
-    auto*                  fm     = wctx.ui_ctx->fig_mgr;
-    const FigureId         active = fm->active_index();
-    const DocumentSession& doc    = wctx.ui_ctx->document;
-    const std::string      fig_title =
-        active == INVALID_FIGURE_ID ? std::string() : fm->get_title(active);
-    set_window_title(wctx,
-                     window_title_for_document(fig_title,
-                                               doc.path().empty() ? "" : doc.display_name(),
-                                               doc.is_modified()));
+    set_window_title(wctx, os_title(*wctx.ui_ctx));
 #else
     (void)wctx;
+#endif
+}
+
+std::string WindowManager::os_title(const WindowUIContext& ui)
+{
+#ifdef SPECTRA_USE_IMGUI
+    if (ui.title_document)
+        return window_title_for_document("", ui.title_document(), false, ui.title_app_name);
+    const DocumentSession& doc = ui.document;
+    std::string            fig_title;
+    if (ui.fig_mgr && ui.fig_mgr->active_index() != INVALID_FIGURE_ID)
+        fig_title = ui.fig_mgr->get_title(ui.fig_mgr->active_index());
+    return window_title_for_document(fig_title,
+                                     doc.path().empty() ? "" : doc.display_name(),
+                                     doc.is_modified(),
+                                     ui.title_app_name);
+#else
+    (void)ui;
+    return "Spectra";
 #endif
 }
 

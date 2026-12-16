@@ -853,6 +853,16 @@ double Px4AppShell::load_progress() const
     return std::min(1.0, static_cast<double>(parsed) / static_cast<double>(total));
 }
 
+std::string Px4AppShell::window_document_name() const
+{
+    if (!reader_.is_open())
+        return {};
+    std::string name = display_name(reader_.metadata().path);
+    if (comparison_open())
+        name += " vs " + display_name(comparison_reader_.metadata().path);
+    return name;
+}
+
 std::vector<StatusItem> Px4AppShell::log_status_items() const
 {
     std::vector<StatusItem> items;

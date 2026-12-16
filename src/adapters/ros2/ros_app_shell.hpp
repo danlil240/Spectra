@@ -319,7 +319,10 @@ class RosAppShell : private RosPanelActions
     void draw_param_editor(bool* p_open = nullptr);
     void draw_service_caller(bool* p_open = nullptr);
 
-    std::string window_title() const;
+    // What the window title names: the session file last opened or saved,
+    // else the open bag, else nothing ("Spectra ROS" alone).  The autosave
+    // restored at start-up is not named.
+    std::string window_document_name() const;
 
     bool  nav_rail_visible() const;
     bool  nav_rail_expanded() const;
@@ -702,6 +705,7 @@ class RosAppShell : private RosPanelActions
     bool                               show_session_load_dialog_  = false;
     bool                               show_session_merge_dialog_ = false;
     std::string                        session_save_path_buf_;
+    std::string                        session_path_;   // last opened / saved session
     std::string                        session_status_msg_;
     float                              session_status_timer_{0.0f};
     StatusSeverity                     session_status_severity_{StatusSeverity::Info};

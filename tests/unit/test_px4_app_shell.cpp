@@ -1278,6 +1278,19 @@ TEST(Px4AppShellTest, CtrlOIsOpenAndCtrlQQuits)
     EXPECT_EQ(registry.find("px4.file.open_ulog"), nullptr);
 }
 
+// The window title names the open log ("flight.ulg — Spectra PX4"); it was
+// the core's "Figure 1 — Spectra".
+TEST(Px4AppShellTest, WindowTitleNamesTheOpenLog)
+{
+    const std::string log = write_four_group_ulog("window_title");
+    Px4AppShell       shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(shell.window_document_name(), "");
+    ASSERT_TRUE(shell.open_ulog_blocking(log));
+    EXPECT_EQ(shell.window_document_name(), std::filesystem::path(log).filename().string());
+    std::remove(log.c_str());
+}
+
 // The window's open path (Open... on Ctrl+O, the start page) opens a ULog in
 // the px4 shell and passes any other file on.
 TEST(Px4AppShellTest, AppFileOpenLoadsUlogsInTheShell)

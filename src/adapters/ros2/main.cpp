@@ -371,7 +371,13 @@ int main(int argc, char** argv)
     // file, so closing must not ask to save "Untitled" and no crash-recovery
     // copy of the figure is written.
     if (ui_ctx)
+    {
         ui_ctx->document.set_document_enabled(false);
+        // OS title: "Spectra ROS", or "<session or bag> — Spectra ROS"; it was
+        // the core's "Figure 1 — Spectra".
+        ui_ctx->title_app_name = "Spectra ROS";
+        ui_ctx->title_document = [&shell]() { return shell.window_document_name(); };
+    }
     if (ui_ctx && ui_ctx->imgui_ui)
     {
         // ROS actions share the window's command palette and shortcut table.
@@ -477,7 +483,10 @@ int main(int argc, char** argv)
         auto* ctx = app.ui_context();
         // A closed window took its registry and shortcut manager with it.
         if (ctx && ctx == commands_ctx)
+        {
+            ctx->title_document = nullptr;
             shell.unregister_commands();
+        }
         else
             shell.forget_commands();
         if (ctx && ctx->imgui_ui)

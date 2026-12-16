@@ -39,7 +39,9 @@
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
     #include "ui/theme/theme.hpp"
+    #include "ui/window/window_manager.hpp"
     #include "ui/window/window_placement.hpp"
+    #include "shortcut_consistency.hpp"
     #include "ui/workspace/view_state.hpp"
     #include "ui/workspace/document_session.hpp"
     #include "ui/workspace/document_tracker.hpp"
@@ -1129,6 +1131,21 @@ TEST(WindowTitle, ShowsDocumentAndModifiedMarker)
     EXPECT_EQ(window_title_for_document("Figure 1", "a.spectra", true),
               "• Figure 1 — a.spectra — Spectra");
     EXPECT_EQ(window_title_for_document("", "", true), "• Spectra");
+}
+
+// S7-39 follow-up: spectra-px4 and spectra-ros were titled "Figure 1 —
+// Spectra".  They name themselves and what they have open.
+TEST(WindowTitle, AdapterAppsNameThemselvesAndTheirDocument)
+{
+    spectra::test::MainAppWindow app;
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "Figure 1 — Spectra");
+
+    std::string open_log;
+    app.ui->title_app_name = "Spectra PX4";
+    app.ui->title_document = [&open_log]() { return open_log; };
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "Spectra PX4");
+    open_log = "flight.ulg";
+    EXPECT_EQ(WindowManager::os_title(*app.ui), "flight.ulg — Spectra PX4");
 }
 
 // ─── File menu / command wiring through a real window context ────────────────

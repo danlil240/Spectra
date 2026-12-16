@@ -262,6 +262,9 @@ class Px4AppShell
     // comparison log open both files are named with the tag their series carry ("A: x.ulg",
     // "B: y.ulg"), so a "B: ..." legend entry can be traced to its file.
     std::vector<StatusItem> log_status_items() const;
+    // What the window title names: "flight.ulg", "a.ulg vs b.ulg" with a
+    // comparison log, empty with no log ("Spectra PX4" alone).
+    std::string window_document_name() const;
 
     // OS drag-and-drop: a dropped .ulg/.ulog file is queued and opened on the
     // next poll() (outside the windowing backend's event callback).  Returns

@@ -3907,9 +3907,21 @@ void RosAppShell::draw_service_caller(bool* p_open)
         ros_panels_->draw_service_caller(p_open);
 }
 
-std::string RosAppShell::window_title() const
+std::string RosAppShell::window_document_name() const
 {
-    return "Spectra ROS2 \xe2\x80\x94 " + cfg_.node_name;
+    auto name_of = [](const std::string& path)
+    {
+        std::filesystem::path p(path);
+        if (!p.has_filename())   // a bag folder given as "dir/"
+            p = p.parent_path();
+        const std::string name = p.filename().string();
+        return name.empty() ? path : name;
+    };
+    if (!session_path_.empty())
+        return name_of(session_path_);
+    if (core_ && core_->bag_player() && core_->bag_player()->is_open())
+        return name_of(core_->bag_player()->bag_path());
+    return {};
 }
 
 bool RosAppShell::add_topic_plot(const std::string& topic_field, const std::string& type_hint)
@@ -4626,7 +4638,10 @@ SaveResult RosAppShell::save_session(const std::string& path)
         r.error = "session manager not initialised";
         return r;
     }
-    return session_mgr_->save(capture_session(), path);
+    SaveResult r = session_mgr_->save(capture_session(), path);
+    if (r.ok)
+        session_path_ = r.path.empty() ? path : r.path;
+    return r;
 }
 
 LoadResult RosAppShell::load_session(const std::string& path)
@@ -4642,6 +4657,8 @@ LoadResult RosAppShell::load_session(const std::string& path)
     if (lr.ok)
     {
         apply_session(lr.session);
+        if (path != autosave_path_)
+            session_path_ = path;
         session_status_msg_   = "Session loaded";
         session_status_timer_ = 3.0f;
     }

@@ -4,7 +4,7 @@
 //   - parse_args: CLI argument parsing
 //   - parse_layout_mode / layout_mode_name: enum round-trips
 //   - RosAppConfig: defaults
-//   - RosAppShell::window_title()
+//   - RosAppShell::window_document_name()
 //   - RosAppShell::add_topic_plot() topic:field parsing (logic path)
 //   - Layout visibility flags per LayoutMode
 //
@@ -726,20 +726,6 @@ TEST(ParseArgs, MultipleOptions)
 // Suite: RosAppShell — pure logic (no ROS2 init)
 // ---------------------------------------------------------------------------
 
-TEST(RosAppShell, WindowTitleDefault)
-{
-    auto        cfg = make_cfg("spectra_ros");
-    RosAppShell shell(cfg);
-    EXPECT_EQ(shell.window_title(), "Spectra ROS2 \xe2\x80\x94 spectra_ros");
-}
-
-TEST(RosAppShell, WindowTitleCustomNode)
-{
-    auto        cfg = make_cfg("my_robot_vis");
-    RosAppShell shell(cfg);
-    EXPECT_EQ(shell.window_title(), "Spectra ROS2 \xe2\x80\x94 my_robot_vis");
-}
-
 TEST(RosAppShell, InitiallyNotShuttingDown)
 {
     auto        cfg = make_cfg();
@@ -1259,6 +1245,34 @@ class RosSessionAutosaveTest : public ::testing::Test
 };
 
 }   // namespace
+
+// The window title names the open session (then the bag): "run.json —
+// Spectra ROS".  It was the core's "Figure 1 — Spectra".
+TEST_F(RosSessionAutosaveTest, WindowTitleNamesTheSession)
+{
+    const std::string path = (dir_ / "run.json").string();
+    {
+        RosAppShell shell(make_test_cfg("title_save"));
+        init_shell_subplot_state(shell);
+        EXPECT_EQ(shell.window_document_name(), "");
+        ASSERT_TRUE(shell.save_session(path).ok);
+        EXPECT_EQ(shell.window_document_name(), "run.json");
+    }
+    {
+        RosAppShell shell(make_test_cfg("title_load"));
+        init_shell_subplot_state(shell);
+        ASSERT_TRUE(shell.load_session(path).ok);
+        EXPECT_EQ(shell.window_document_name(), "run.json");
+    }
+    {
+        // Restoring the autosave at start-up does not make it the named session.
+        RosAppShell shell(make_test_cfg("title_restore"));
+        init_shell_subplot_state(shell);
+        shell.autosave_path_ = path;
+        ASSERT_TRUE(shell.load_session(path).ok);
+        EXPECT_EQ(shell.window_document_name(), "");
+    }
+}
 
 TEST_F(RosSessionAutosaveTest, PlotStateSurvivesSaveThenLoadIntoAFreshShell)
 {

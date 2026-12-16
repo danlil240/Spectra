@@ -153,6 +153,12 @@ ClipboardRoute clipboard_route(bool has_wayland, bool has_x11, int glfw_platform
         return ClipboardRoute::X11First;   // X11 or XWayland window
     if (glfw_platform_id == GLFW_PLATFORM_WAYLAND)
         return ClipboardRoute::WaylandFirst;
+#elif defined(SPECTRA_USE_GLFW)
+    // GLFW before 3.4 only has X11, so the app's windows are X11 (XWayland on
+    // a Wayland desktop) and its own selection owner comes first there too.
+    (void)glfw_platform_id;
+    if (has_x11)
+        return ClipboardRoute::X11First;
 #else
     (void)glfw_platform_id;
 #endif

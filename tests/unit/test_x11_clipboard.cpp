@@ -343,6 +343,7 @@ TEST_F(X11Clipboard, CopyAsImageWorksWithoutXclip)
     EXPECT_TRUE(*pasted == png);
 }
 
+    #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
 // Wayland without wl-copy: the copy fails, and the reason says what to install.
 TEST_F(X11Clipboard, CopyAsImageOnWaylandWithoutWlCopySaysWhatToInstall)
 {
@@ -359,6 +360,24 @@ TEST_F(X11Clipboard, CopyAsImageOnWaylandWithoutWlCopySaysWhatToInstall)
     EXPECT_NE(error.find("wl-clipboard"), std::string::npos) << error;
     EXPECT_FALSE(spectra::platform::x11_clipboard_server_active());
 }
+    #else
+// GLFW before 3.4 only has X11, so even with WAYLAND_DISPLAY set the app's
+// windows are X11 and its own selection owner serves the image.
+TEST_F(X11Clipboard, CopyAsImageOnWaylandWithOldGlfwUsesTheX11Owner)
+{
+    ScopedEnv wayland("WAYLAND_DISPLAY", "spectra-test-no-compositor");
+    ScopedEnv no_tools("PATH", empty_path_dir().c_str());
+
+    const std::string png = fake_png(1024);
+    std::string       error;
+    EXPECT_TRUE(
+        spectra::platform::copy_image_to_clipboard(reinterpret_cast<const uint8_t*>(png.data()),
+                                                   png.size(),
+                                                   &error))
+        << error;
+    EXPECT_TRUE(spectra::platform::x11_clipboard_server_active());
+}
+    #endif   // GLFW >= 3.4
 
 // A paste the other app gives up on must not take Spectra down.  The late
 // BadWindow error used to reach Xlib's default handler once the server had
@@ -366,6 +385,15 @@ TEST_F(X11Clipboard, CopyAsImageOnWaylandWithoutWlCopySaysWhatToInstall)
 // so the app quit or hung.  Run in a child process, which may die.
 TEST_F(X11Clipboard, AbandonedPasteDoesNotKillOrHangTheApp)
 {
+    #if defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "ThreadSanitizer cannot start threads in a child forked from a "
+                    "multi-threaded process, and the clipboard server is a thread";
+    #elif defined(__has_feature)
+        #if __has_feature(thread_sanitizer)
+    GTEST_SKIP() << "ThreadSanitizer cannot start threads in a child forked from a "
+                    "multi-threaded process, and the clipboard server is a thread";
+        #endif
+    #endif
     const std::string text = big_table(512 * 1024);
     const pid_t       pid  = ::fork();
     ASSERT_GE(pid, 0);
@@ -392,9 +420,12 @@ TEST_F(X11Clipboard, AbandonedPasteDoesNotKillOrHangTheApp)
         FAIL() << "the app hung after another app gave up on a paste";
     }
     ASSERT_TRUE(WIFEXITED(status)) << "killed by signal " << WTERMSIG(status);
+    ASSERT_NE(WEXITSTATUS(status), 3) << "the clipboard server did not start in the child";
     EXPECT_EQ(WEXITSTATUS(status), 0) << "an X error ended the app (Xlib's default handler)";
 }
 
+    #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+// glfwGetPlatform and GLFW_PLATFORM_* are GLFW 3.4; older GLFW has X11 only.
 // Which clipboard Copy as Image uses follows the app's window platform, not
 // the session: on a Wayland desktop Spectra runs under XWayland by default.
 TEST(ClipboardRoute, FollowsTheWindowPlatform)
@@ -438,6 +469,10 @@ TEST_F(X11Clipboard, CopyAsImageFromAnXWaylandWindowWorksWithoutWlCopy)
     glfwTerminate();
 }
 
+    #endif   // GLFW >= 3.4
+
+    #if GLFW_VERSION_MAJOR > 3 || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 4)
+// The in-app owner serves the app's text only on GLFW 3.4 (text_clipboard.cpp).
 // The path ImGui::SetClipboardText takes in the app (Copy Data, Ctrl+Shift+D).
 TEST_F(X11Clipboard, LargeCopyFromTheAppPastesInOtherX11Apps)
 {
@@ -485,6 +520,7 @@ TEST_F(X11Clipboard, LargeCopyFromTheAppPastesInOtherX11Apps)
 
     glfwTerminate();
 }
+    #endif   // GLFW >= 3.4
 
 #else
 

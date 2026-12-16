@@ -342,10 +342,16 @@ void Inspector::draw_figure_properties(Figure& fig)
         ImGuiCol_Text,
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));
     // 2D and 3D axes (subplot3d() axes live in all_axes() only).
-    const FigureCounts counts   = figure_counts(fig);
-    std::string        subtitle = std::format("{} axes, {} series", counts.axes, counts.series);
+    const FigureCounts counts = figure_counts(fig);
+    // "1 plot", not "1 axes" (QA S4-30); "series" is its own plural.
+    std::string subtitle = std::format("{} plot{}, {} series",
+                                       counts.axes,
+                                       counts.axes == 1 ? "" : "s",
+                                       counts.series);
     if (counts.reference_lines > 0)
-        subtitle += std::format(", {} reference lines", counts.reference_lines);
+        subtitle += std::format(", {} reference line{}",
+                                counts.reference_lines,
+                                counts.reference_lines == 1 ? "" : "s");
     ImGui::TextUnformatted(subtitle.c_str());
     ImGui::PopStyleColor();
 
@@ -2285,9 +2291,10 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
     const bool has_line_style = (line2d || band_s || stem_s || contour_s);
     const bool has_markers    = (line2d || scatter2d || stem_s || scatter3d);
 
-    const char*       name  = s.label().empty() ? "Unnamed" : s.label().c_str();
-    const std::string title = std::format("{}: {}", type_name, name);
-    ImGui::TextUnformatted(title.c_str());
+    // The series' name; its type is on the swatch row below, so the header
+    // does not say it twice (QA S4-30).
+    const char* name = s.label().empty() ? "Unnamed" : s.label().c_str();
+    ImGui::TextUnformatted(name);
     ImGui::PopStyleColor();
     if (font_title_)
         ImGui::PopFont();

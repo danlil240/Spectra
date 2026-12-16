@@ -950,4 +950,31 @@ TEST_F(InspectorImGui, MarkerSizeRowIsAlwaysThere)
     EXPECT_EQ(lines_before(none, "Opacity"), lines_before(circle, "Opacity"));
 }
 
+// QA S4-30: "1 axes", and a series page headed "Line Series: temp_c" over a
+// "Line Series" row.
+TEST_F(InspectorImGui, FigureAndSeriesWording)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+    ax.hline(0.5);
+
+    SelectionContext ctx;
+    ctx.select_figure(&fig);
+    Inspector insp;
+    insp.set_context(ctx);
+    const std::string figure = draw(insp, fig);
+    EXPECT_NE(figure.find("1 plot, 1 series, 1 reference line"), std::string::npos) << figure;
+    EXPECT_EQ(figure.find("axes,"), std::string::npos) << figure;
+
+    ctx.select_series(&fig, &ax, 0, &s, 0);
+    insp.set_context(ctx);
+    const std::string series = draw(insp, fig);
+    const size_t      first  = series.find("Line Series");
+    ASSERT_NE(first, std::string::npos) << series;
+    EXPECT_EQ(series.find("Line Series", first + 1), std::string::npos) << series;
+    EXPECT_NE(series.find("temp_c"), std::string::npos) << series;
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

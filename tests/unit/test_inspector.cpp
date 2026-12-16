@@ -25,6 +25,7 @@
     #include "ui/commands/series_clipboard.hpp"
     #include "ui/commands/undo_manager.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/overlay/data_editor.hpp"
     #include "ui/overlay/inspector.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/theme/theme.hpp"
@@ -1089,6 +1090,43 @@ TEST_F(InspectorImGui, SampleComboDrawsASampleForEveryItem)
     frame();
     std::sort(drawn.begin(), drawn.end());
     EXPECT_EQ(drawn, std::vector<int>({0, 1, 2, 2, 3})) << "open list: every item";
+}
+
+// QA S4-26: on the Data tab's highlighted row the greyed row number fell to
+// ~2.5:1 on the accent tint.  It is drawn in the values' text colour there.
+TEST_F(InspectorImGui, HighlightedDataRowNumberIsNotGreyed)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    auto&              s  = ax.line(x, x).label("temp_c");
+
+    // Vertices drawn in the greyed (TextDisabled) colour.
+    auto greyed = [&](ui::DataEditor& editor)
+    {
+        int n = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 2000));
+            ImGui::Begin("data_test");
+            editor.draw(fig);
+            ImGui::End();
+            const ImU32 grey = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            n                = 0;
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && w->DrawList)
+                    for (const ImDrawVert& v : w->DrawList->VtxBuffer)
+                        n += (v.col == grey);
+            ImGui::Render();
+        }
+        return n;
+    };
+    ui::DataEditor plain;
+    ui::DataEditor highlighted;
+    highlighted.set_highlighted_point(&s, 2);
+    EXPECT_LT(greyed(highlighted), greyed(plain));
 }
 
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

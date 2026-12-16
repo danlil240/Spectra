@@ -118,6 +118,17 @@ void DataEditor::set_fonts(ImFont* body, ImFont* heading, ImFont* title)
     font_title_   = title;
 }
 
+// Row number cell: greyed (TextDisabled), or in the values' text colour on
+// the highlighted row so it stays readable on the highlight.
+static void draw_row_index(int row, bool highlighted)
+{
+    const std::string text = std::to_string(row);
+    if (highlighted)
+        ImGui::TextUnformatted(text.c_str());
+    else
+        ImGui::TextDisabled("%s", text.c_str());
+}
+
 void DataEditor::set_highlighted_point(const Series* series, size_t point_index)
 {
     highlighted_series_      = series;
@@ -574,9 +585,10 @@ void DataEditor::draw_data_table_2d(Series& series, int series_idx, bool multi_s
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, highlight_col);
                 }
 
-                // Row index
+                // Row index: greyed, except on the highlighted row, where the
+                // grey on the accent tint fell to ~2.5:1 (QA S4-26).
                 ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%d", row);
+                draw_row_index(row, is_row_highlighted);
                 if (ImGui::IsItemClicked())
                     select_row(row);
 
@@ -853,9 +865,10 @@ void DataEditor::draw_data_table_3d(Series& series, int series_idx, bool multi_s
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, highlight_col);
                 }
 
-                // Row index
+                // Row index: greyed, except on the highlighted row, where the
+                // grey on the accent tint fell to ~2.5:1 (QA S4-26).
                 ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("%d", row);
+                draw_row_index(row, is_row_highlighted);
                 if (ImGui::IsItemClicked())
                     select_row(row);
 

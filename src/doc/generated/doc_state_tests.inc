@@ -8,6 +8,8 @@
 //                                       survives the file encoding and the
 //                                       mapping to and from the C++ object
 //   void check_state(const S&)          the same for a whole state
+//   void check_reset(const S&)          an object set to S, then to S{}, reads
+//                                       back as S{}
 
 static_assert(static_cast<int>(spectra::AutoscaleMode::Fit) ==
               static_cast<int>(spectra::doc::fb::AutoscaleMode::Fit));
@@ -41,10 +43,10 @@ TEST(DocStateAxes, DefaultsMatchANewObject)
     check_defaults<spectra::doc::fb::AxesStateT>();
 }
 
-TEST(DocStateAxes, PropertyIdsAreSlots)
+TEST(DocStateAxes, PropertyIdsIncrease)
 {
-    for (size_t i = 0; i < AXES_PROPS.size(); ++i)
-        EXPECT_EQ(AXES_PROPS[i].id, i) << AXES_PROPS[i].name;
+    for (size_t i = 1; i < AXES_PROPS.size(); ++i)
+        EXPECT_LT(AXES_PROPS[i - 1].id, AXES_PROPS[i].id) << AXES_PROPS[i].name;
 }
 
 TEST(DocStateAxes, Title)
@@ -355,4 +357,51 @@ TEST(DocStateAxes, AllProperties)
     s.readout_y_name = "readout_y_name";
     s.readout_slope = false;
     check_state(s);
+}
+
+TEST(DocStateAxes, ResetsToDefaults)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.title = "title";
+    s.xlabel = "xlabel";
+    s.ylabel = "ylabel";
+    s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.autoscale_mode = spectra::doc::fb::AutoscaleMode::Fit;
+    s.xscale = spectra::doc::fb::ScaleType::Log10;
+    s.yscale = spectra::doc::fb::ScaleType::Log10;
+    s.x_datetime = true;
+    s.y_datetime = true;
+    s.x_time_origin = 1.5;
+    s.grid = false;
+    s.minor_grid = false;
+    s.minor_ticks = true;
+    s.border = false;
+    s.despine = true;
+    s.tick_direction = spectra::doc::fb::TickDirection::In;
+    s.x_tick_labels_visible = false;
+    s.y_tick_labels_visible = false;
+    s.xticks = std::make_unique<spectra::doc::fb::TicksT>();
+    s.xticks->positions = {0.25, 0.5};
+    s.xticks->labels = {"labels0", "labels1"};
+    s.yticks = std::make_unique<spectra::doc::fb::TicksT>();
+    s.yticks->positions = {0.25, 0.5};
+    s.yticks->labels = {"labels0", "labels1"};
+    s.bar_mode = spectra::doc::fb::BarMode::Stacked;
+    s.colorbar_visible = true;
+    s.colorbar_label = "colorbar_label";
+    s.tick_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.label_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.grid_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.tick_length = 6.5f;
+    s.label_size = 16.5f;
+    s.title_size = 19.5f;
+    s.grid_width = 2.5f;
+    s.tick_size = 1.5f;
+    s.default_line_width = 3.5f;
+    s.default_marker_size = 7.5f;
+    s.readout_x_name = "readout_x_name";
+    s.readout_y_name = "readout_y_name";
+    s.readout_slope = false;
+    check_reset(s);
 }

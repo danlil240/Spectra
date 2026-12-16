@@ -234,7 +234,9 @@ std::string prop_names(const std::vector<typename StateTraits<State>::Prop>& pro
     {
         if (!out.empty())
             out += ", ";
-        out += StateTraits<State>::props[static_cast<size_t>(p)].name;
+        for (const PropInfo& info : StateTraits<State>::props)
+            if (info.id == static_cast<uint16_t>(p))
+                out += info.name;
     }
     return out;
 }

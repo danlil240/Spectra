@@ -64,9 +64,9 @@ enum BarMode : ubyte (cpp_type: "spectra::BarMode") { Grouped, Stacked, Overlay 
 // ─── Nodes ───────────────────────────────────────────────────────────────────
 
 // 2D axes (spectra::Axes).  Not here yet: annotations (child nodes), twin and
-// shared axes (structure), the live-data follow settings (presented buffer,
-// topic auto-zoom: window state) and everything derived (autoscaled range,
-// ticks, layout).
+// shared axes (structure), and the live-data follow settings (presented
+// buffer, topic auto-zoom), which should become a third autoscale mode.
+// Derived values (autoscaled range, ticks, layout) never belong here.
 table AxesState (node: "spectra::Axes")
 {
     title: string (save, undo, affects: "layout");

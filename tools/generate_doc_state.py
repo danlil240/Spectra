@@ -253,7 +253,9 @@ def gen_props(nodes: list[Node]) -> str:
              "template <class State>\nstd::string prop_names(const std::vector<typename StateTraits<State>::Prop>& props)\n{\n"
              "    std::string out;\n    for (auto p : props)\n    {\n"
              "        if (!out.empty())\n            out += \", \";\n"
-             "        out += StateTraits<State>::props[static_cast<size_t>(p)].name;\n    }\n"
+             "        for (const PropInfo& info : StateTraits<State>::props)\n"
+             "            if (info.id == static_cast<uint16_t>(p))\n"
+             "                out += info.name;\n    }\n"
              "    return out;\n}\n")
     o.append("}   // namespace spectra::doc\n")
     return "\n".join(o)
@@ -267,7 +269,9 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
              "//   void check_property(const S&, P)    S differs from S{} in P alone and\n"
              "//                                       survives the file encoding and the\n"
              "//                                       mapping to and from the C++ object\n"
-             "//   void check_state(const S&)          the same for a whole state\n")
+             "//   void check_state(const S&)          the same for a whole state\n"
+             "//   void check_reset(const S&)          an object set to S, then to S{}, reads\n"
+             "//                                       back as S{}\n")
     asserts = ""
     for e in schema["enums"]:
         cpp = attrs(e).get("cpp_type")
@@ -278,15 +282,16 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
     for n in nodes:
         suite = f"DocState{n.base}"
         o.append(f"TEST({suite}, DefaultsMatchANewObject)\n{{\n    check_defaults<{n.state}>();\n}}\n")
-        o.append(f"TEST({suite}, PropertyIdsAreSlots)\n{{\n"
-                 f"    for (size_t i = 0; i < {n.table}.size(); ++i)\n"
-                 f"        EXPECT_EQ({n.table}[i].id, i) << {n.table}[i].name;\n}}\n")
+        o.append(f"TEST({suite}, PropertyIdsIncrease)\n{{\n"
+                 f"    for (size_t i = 1; i < {n.table}.size(); ++i)\n"
+                 f"        EXPECT_LT({n.table}[i - 1].id, {n.table}[i].id) << {n.table}[i].name;\n}}\n")
         for f in n.fields:
             body = "".join(f"    {s}\n" for s in sample_statements("s", f, schema))
             o.append(f"TEST({suite}, {pascal(f['name'])})\n{{\n    {n.state} s;\n{body}"
                      f"    check_property(s, {n.prop}::{pascal(f['name'])});\n}}\n")
         body = "".join(f"    {s}\n" for f in n.fields for s in sample_statements("s", f, schema))
         o.append(f"TEST({suite}, AllProperties)\n{{\n    {n.state} s;\n{body}    check_state(s);\n}}\n")
+        o.append(f"TEST({suite}, ResetsToDefaults)\n{{\n    {n.state} s;\n{body}    check_reset(s);\n}}\n")
     return "\n".join(o)
 
 

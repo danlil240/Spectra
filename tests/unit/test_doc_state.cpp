@@ -63,6 +63,17 @@ void check_state(const S& s)
     expect_same(through_object(s), s, "the mapping to the C++ object");
 }
 
+// Every property set, then every property back to its default: the paths that
+// clear or reset a value run with something to clear.
+template <class S>
+void check_reset(const S& s)
+{
+    Fresh<S> fresh;
+    apply(s, fresh.object);
+    apply(S{}, fresh.object);
+    expect_same(capture(fresh.object), S{}, "a reset to the defaults");
+}
+
 template <class S, class P>
 void check_property(const S& s, P prop)
 {

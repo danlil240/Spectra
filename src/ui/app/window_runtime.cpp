@@ -662,9 +662,11 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
         // doesn't share stale cache between different figures.
         if (active_figure && !active_figure->axes().empty() && active_figure->axes()[0])
         {
-            auto& ax         = active_figure->axes()[0];
-            auto  xlim       = ax->x_limits();
-            float view_range = xlim.max - xlim.min;
+            auto& ax           = active_figure->axes()[0];
+            auto  xlim         = ax->x_limits();
+            auto  ylim         = ax->y_limits();
+            float view_range   = xlim.max - xlim.min;
+            float view_range_y = ylim.max - ylim.min;
 
             auto& zoom_vm = fig_mgr.active_state();
 
@@ -686,40 +688,48 @@ void WindowRuntime::update(WindowUIContext& ui_ctx,
 
             if (needs_recompute)
             {
-                float data_min = std::numeric_limits<float>::infinity();
-                float data_max = -std::numeric_limits<float>::infinity();
+                float data_min   = std::numeric_limits<float>::infinity();
+                float data_max   = -std::numeric_limits<float>::infinity();
+                float data_y_min = std::numeric_limits<float>::infinity();
+                float data_y_max = -std::numeric_limits<float>::infinity();
                 for (auto& s : ax->series())
                 {
                     // Reference lines (axhline/axvline) span +-1e12: not data.
                     if (!s || s->is_reference_line())
                         continue;
                     std::span<const float> xd;
+                    std::span<const float> yd;
                     if (auto* ls = dynamic_cast<LineSeries*>(s.get()))
+                    {
                         xd = ls->x_data();
+                        yd = ls->y_data();
+                    }
                     else if (auto* sc = dynamic_cast<ScatterSeries*>(s.get()))
+                    {
                         xd = sc->x_data();
+                        yd = sc->y_data();
+                    }
                     // Also drops sentinel endpoints of reference lines that
                     // arrived as plain series (Python hline over IPC).
                     accumulate_zoom_extent(xd, data_min, data_max);
+                    accumulate_zoom_extent(yd, data_y_min, data_y_max);
                 }
                 zoom_vm.set_zoom_cache(data_min, data_max, series_count);
+                zoom_vm.set_zoom_cache_y(data_y_min, data_y_max);
             }
 
-            float data_range = zoom_vm.cached_data_max() - zoom_vm.cached_data_min();
-            if (!(data_range > 0.0f))
-            {
-                // No finite data extent (e.g. only reference lines): nothing
-                // to compare the view with, so report the unzoomed level.
-                imgui_ui->set_zoom_level(1.0f);
-            }
-            else if (view_range > 0.0f)
-            {
-                // 100% = the autoscaled view (which includes padding), not the raw extent.
-                const double pad =
-                    ax->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : AUTOSCALE_PAD_FRACTION;
-                imgui_ui->set_zoom_level(
-                    static_cast<float>(zoom_level_for_ranges(data_range, view_range, pad)));
-            }
+            float data_range   = zoom_vm.cached_data_max() - zoom_vm.cached_data_min();
+            float data_range_y = zoom_vm.cached_data_y_max() - zoom_vm.cached_data_y_min();
+            // 100% = the autoscaled view (which includes padding), not the raw
+            // extent.  No finite data extent (e.g. only reference lines):
+            // nothing to compare the view with, so the level is 1.  Y counts
+            // too: a Y-only zoom showed no chip at all (S3-17).
+            const double pad =
+                ax->autoscale_mode() == AutoscaleMode::Tight ? 0.0 : AUTOSCALE_PAD_FRACTION;
+            imgui_ui->set_zoom_level(
+                static_cast<float>(zoom_level_for_ranges(data_range, view_range, pad)));
+            imgui_ui->set_zoom_level_y(
+                static_cast<float>(zoom_level_for_ranges(data_range_y, view_range_y, pad)));
         }
 
         // Always hide old tab bar — unified pane tab headers handle all tabs

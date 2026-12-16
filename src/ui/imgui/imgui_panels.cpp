@@ -14,6 +14,7 @@
     #include "../data_sidebar/data_sidebar.hpp"
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
+    #include "ui/app/zoom_level.hpp"
     #include "ui/commands/welcome_actions.hpp"
     #include "ui/figures/empty_axes_hint.hpp"
     #include "ui/commands/shortcut_manager.hpp"
@@ -1188,18 +1189,11 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  for (const auto& ax : current_figure_->axes())
                      zoom_fig_live = zoom_fig_live || (ax && ax->has_presented_buffer());
              }
-             if (!zoom_fig_live && std::abs(zoom_level_ - 1.0f) > 0.005f
-                 && std::isfinite(zoom_level_))
+             const std::string zoom_buf =
+                 zoom_fig_live ? std::string() : zoom_chip_label(zoom_level_, zoom_level_y_);
+             if (!zoom_buf.empty())
              {
                  ImGui::SameLine(0.0f, ui::tokens::STATUS_BAR_GROUP_GAP);
-                 const double z = static_cast<double>(zoom_level_);
-                 std::string  zoom_buf;
-                 if (z >= 1e4 || z < 1e-3)
-                     zoom_buf = std::format("Zoom {:.1e}\u00d7", z);
-                 else if (z >= 10.0)
-                     zoom_buf = std::format("Zoom {:.0f}\u00d7", z);
-                 else
-                     zoom_buf = std::format("Zoom {:.2g}\u00d7", z);
                  const ImVec2 pill_pos = ImGui::GetCursorScreenPos();
                  draw_pill(zoom_buf.c_str(),
                            colors.text_secondary,
@@ -1219,9 +1213,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                  if (ImGui::IsItemHovered())
                  {
                      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                     ImGui::SetTooltip(
-                         "Horizontal zoom of the first plot relative to its fitted view.\n"
-                         "Click to fit the view to the data.");
+                     ImGui::SetTooltip("Zoom of the first plot relative to its fitted view.\n"
+                                       "Click to fit the view to the data.");
                  }
              }
 

@@ -299,6 +299,7 @@ class ImGuiIntegration
         cursor_data_3d_    = true;
     }
     void set_zoom_level(float zoom) { zoom_level_ = zoom; }
+    void set_zoom_level_y(float zoom) { zoom_level_y_ = zoom; }
     void set_gpu_time(float ms) { gpu_time_ms_ = ms; }
 
     // Injected ThemeManager (not owned). Must be set before init().
@@ -1095,6 +1096,7 @@ class ImGuiIntegration
     bool   cursor_data_valid_ = false;
     bool   cursor_data_3d_    = false;
     float  zoom_level_        = 1.0f;
+    float  zoom_level_y_      = 1.0f;
     float  gpu_time_ms_       = 0.0f;
 
     // Status-bar FPS badge: "Idle" when rendering on demand, live FPS otherwise.

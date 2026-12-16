@@ -70,6 +70,18 @@ TEST(ZoomLevel, ZoomInAndOutOutsideTheFitBand)
     EXPECT_DOUBLE_EQ(zoom_level_for_ranges(10.0, 20.0, 0.0), 0.5);
 }
 
+// QA S3-17: the chip names the axis that is zoomed; a Y-only zoom (Ctrl+wheel)
+// shows a chip instead of none.
+TEST(ZoomLevel, ChipShowsXAndYZoom)
+{
+    EXPECT_EQ(zoom_chip_label(1.0, 1.0), "");
+    EXPECT_EQ(zoom_chip_label(1.0, 3.0), "Zoom Y 3\u00d7");
+    EXPECT_EQ(zoom_chip_label(3.5, 1.0), "Zoom X 3.5\u00d7");
+    EXPECT_EQ(zoom_chip_label(3.5, 2.0), "Zoom X 3.5\u00d7  Y 2\u00d7");
+    EXPECT_EQ(zoom_chip_label(4.0, 4.04), "Zoom 4\u00d7");
+    EXPECT_EQ(zoom_chip_label(25.0, 0.5), "Zoom X 25\u00d7  Y 0.5\u00d7");
+}
+
 TEST(ZoomLevel, DegenerateRangesReportHundredPercent)
 {
     EXPECT_DOUBLE_EQ(zoom_level_for_ranges(0.0, 10.0), 1.0);

@@ -55,6 +55,11 @@ class Inspector
     using DeferRemovalFn = std::function<void(AxesBase*, Series*)>;
     void set_defer_series_removal(DeferRemovalFn fn) { defer_removal_ = std::move(fn); }
 
+    // Add a dashed reference line to @p ax at y = @p value (horizontal) or
+    // x = @p value, undoable through the undo manager when one is set.  The
+    // REFERENCE LINES section's "+ Horizontal" / "+ Vertical" buttons.
+    Series& add_reference_line(Axes& ax, bool horizontal, double value);
+
     // Undo history for property edits (not owned; may be null).
     void         set_undo_manager(UndoManager* um) { undo_mgr_ = um; }
     UndoManager* undo_manager() const { return undo_mgr_; }
@@ -197,6 +202,9 @@ class Inspector
     void             draw_series_y_axis_field(Series& s);
     // RIGHT Y AXIS section of a 2D axes with a twinx() twin.
     void draw_right_y_axis_section(Axes& host);
+
+    // Value field of the REFERENCE LINES section's add row.
+    double ref_line_value_ = 0.0;
 
     // Axis range edit in progress (one key per drag / typed edit).
     bool     xlim_edit_active_   = false;

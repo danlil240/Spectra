@@ -977,4 +977,43 @@ TEST_F(InspectorImGui, FigureAndSeriesWording)
     EXPECT_NE(series.find("temp_c"), std::string::npos) << series;
 }
 
+// QA S4-14: REFERENCE LINES said "No reference lines" with no way to add
+// one; the Plot menu only adds lines at 0.  The section has a value field
+// and + Horizontal / + Vertical buttons; an added line is undoable.
+TEST_F(InspectorImGui, ReferenceLinesSectionCanAddLines)
+{
+    Figure             fig;
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    ax.line(x, x);
+
+    SelectionContext ctx;
+    select_axes_slot(ctx, fig, figure_axes_slots(fig)[0]);
+    UndoManager undo;
+    Inspector   insp;
+    insp.set_context(ctx);
+    insp.set_undo_manager(&undo);
+    const std::string out = draw(insp, fig);
+    const size_t      sec = out.find("REFERENCE LINES");
+    ASSERT_NE(sec, std::string::npos) << out;
+    EXPECT_NE(out.find("+ Horizontal", sec), std::string::npos) << out;
+    EXPECT_NE(out.find("+ Vertical", sec), std::string::npos) << out;
+
+    Series& h = insp.add_reference_line(ax, true, 2.5);
+    EXPECT_TRUE(h.is_reference_line());
+    EXPECT_EQ(h.label(), "y = 2.5");
+    insp.add_reference_line(ax, false, -1.0);
+    ASSERT_EQ(ax.series().size(), 3u);
+    EXPECT_EQ(ax.series()[2]->label(), "x = -1");
+    const std::string listed = draw(insp, fig);
+    EXPECT_NE(listed.find("y = 2.5"), std::string::npos) << listed;
+
+    ASSERT_TRUE(undo.undo());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(ax.series().size(), 1u);
+    ASSERT_TRUE(undo.redo());
+    ASSERT_EQ(ax.series().size(), 2u);
+    EXPECT_TRUE(ax.series()[1]->is_reference_line());
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

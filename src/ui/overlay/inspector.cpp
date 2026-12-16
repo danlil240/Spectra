@@ -30,6 +30,7 @@
     #include "ui/input/axes_selection.hpp"
     #include "ui/overlay/toast_queue.hpp"
     #include "ui/input/input.hpp"
+    #include "ui/plot/plot_annotations.hpp"
     #include "ui/theme/design_tokens.hpp"
     #include "ui/theme/icons.hpp"
     #include "ui/theme/theme.hpp"
@@ -2019,9 +2020,80 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
 
 // ─── Reference Lines ─────────────────────────────────────────────────────────
 
+Series& Inspector::add_reference_line(Axes& ax, bool horizontal, double value)
+{
+    Series& made = horizontal ? add_horizontal_reference_line(ax, value)
+                              : add_vertical_reference_line(ax, value);
+    if (!undo_mgr_)
+        return made;
+    // As the Plot menu's Y = 0 / X = 0 lines: undo removes this series, redo
+    // pastes it back as a reference line.
+    Axes*        axp  = &ax;
+    auto         snap = SeriesClipboard::snapshot(made);
+    const double xo   = made.x_offset();
+    const double yo   = made.y_offset();
+    auto         cur  = std::make_shared<Series*>(&made);
+    undo_mgr_->push(
+        UndoAction{horizontal ? "Add horizontal reference line" : "Add vertical reference line",
+                   [axp, cur]()
+                   {
+                       const auto& sv = axp->series();
+                       for (size_t i = 0; *cur && i < sv.size(); ++i)
+                       {
+                           if (sv[i].get() == *cur)
+                           {
+                               axp->remove_series(i);
+                               *cur = nullptr;
+                           }
+                       }
+                   },
+                   [axp, cur, snap, xo, yo]()
+                   {
+                       Series* s = SeriesClipboard::paste_to(*axp, snap);
+                       if (s)
+                       {
+                           s->x_offset(xo);
+                           s->y_offset(yo);
+                           s->set_reference_line(true);
+                           s->set_excluded_from_autoscale(true);
+                           s->set_show_in_legend(false);
+                       }
+                       *cur = s;
+                   }});
+    return made;
+}
+
 void Inspector::draw_reference_lines(Axes& ax)
 {
     const auto& c = theme();
+
+    // Add row: a value and one button per direction (QA S4-14; the Plot
+    // menu only adds lines at 0).
+    {
+        ImGui::PushID("ref_add");
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(c.text_secondary));
+        ImGui::TextUnformatted("At");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputDouble("##value", &ref_line_value_, 0.0, 0.0, "%.6g");
+        if (!std::isfinite(ref_line_value_))
+            ref_line_value_ = 0.0;
+        const float gap    = ImGui::GetStyle().ItemSpacing.x;
+        const float half_w = std::max(1.0f, (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+        if (ImGui::Button("+ Horizontal", ImVec2(half_w, 0.0f)))
+            add_reference_line(ax, true, ref_line_value_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Add a horizontal line at y = %g", ref_line_value_);
+        ImGui::SameLine(0.0f, gap);
+        if (ImGui::Button("+ Vertical", ImVec2(half_w, 0.0f)))
+            add_reference_line(ax, false, ref_line_value_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Add a vertical line at x = %g", ref_line_value_);
+        ImGui::PopID();
+        widgets::small_spacing();
+    }
 
     // Collect reference lines (Axes::hline / Axes::vline only).
     struct RefEntry

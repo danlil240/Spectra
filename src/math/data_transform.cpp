@@ -553,7 +553,10 @@ void DataTransform::apply_derivative(std::span<const float> x_in,
         return;
     }
 
-    // Central differences for interior, forward/backward for endpoints
+    // The slope of each step between neighbouring samples, (y[i+1] - y[i]) /
+    // (x[i+1] - x[i]), placed at the step's midpoint x: n - 1 points.  This is
+    // numpy's diff(y) / diff(x) at the midpoints.  A step with no x change
+    // gives 0.
     const size_t out_n = n - 1;
     x_out.resize(out_n);
     y_out.resize(out_n);
@@ -562,7 +565,6 @@ void DataTransform::apply_derivative(std::span<const float> x_in,
     {
         float dx = x_in[i + 1] - x_in[i];
         float dy = y_in[i + 1] - y_in[i];
-        // Midpoint x
         x_out[i] = (x_in[i] + x_in[i + 1]) * 0.5f;
         y_out[i] = (dx != 0.0f) ? (dy / dx) : 0.0f;
     }

@@ -74,6 +74,19 @@ const char* bridge_state_name(BridgeState s)
     return "Unknown";
 }
 
+std::string format_silence(double seconds)
+{
+    if (!(seconds > 0.0))
+        seconds = 0.0;
+    const auto total = static_cast<long long>(seconds + 0.5);
+    if (total < 120)
+        return std::to_string(total) + " s";
+    const long long minutes = total / 60;
+    if (minutes < 60)
+        return std::to_string(minutes) + " min";
+    return std::to_string(minutes / 60) + " h " + std::to_string(minutes % 60) + " min";
+}
+
 // ---------------------------------------------------------------------------
 // TelemetryChannel
 // ---------------------------------------------------------------------------

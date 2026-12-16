@@ -201,7 +201,7 @@ std::string MavlinkLive::status_text(const Connection& c)
         case LinkState::Waiting:
             return "no messages yet (" + std::to_string(static_cast<long>(b.silent_s())) + " s)";
         case LinkState::LinkLost:
-            return "link lost " + std::to_string(static_cast<long>(b.silent_s())) + " s ago";
+            return "link lost " + px4::format_silence(b.silent_s()) + " ago";
         case LinkState::Receiving:
             break;
     }

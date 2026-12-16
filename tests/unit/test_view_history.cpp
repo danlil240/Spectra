@@ -982,6 +982,24 @@ TEST_F(ViewUiFixture, KeyboardViewCommandsWorkWithThePointerOffThePlot)
     EXPECT_EQ(fresh.keyboard_axes(), ax());
 }
 
+// QA S3-14: = then - returns to the same view (the factors are inverses), on
+// the data centre as well as with no data.
+TEST_F(ViewUiFixture, ZoomInThenZoomOutRestoresTheView)
+{
+    ax()->line(std::vector<float>{0.0f, 500.0f}, std::vector<float>{0.0f, 20.0f});
+    ax()->xlim(-25.0, 525.0);
+    ax()->ylim(-1.0, 21.0);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    EXPECT_NEAR(ax()->x_limits().max - ax()->x_limits().min, 440.0, 1e-9);
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_in"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    ASSERT_TRUE(ui_->cmd_registry.execute("view.zoom_out"));
+    EXPECT_NEAR(ax()->x_limits().min, -25.0, 1e-9);
+    EXPECT_NEAR(ax()->x_limits().max, 525.0, 1e-9);
+    EXPECT_NEAR(ax()->y_limits().min, -1.0, 1e-9);
+    EXPECT_NEAR(ax()->y_limits().max, 21.0, 1e-9);
+}
+
 // QA S3-32: D pins a data tip at the view centre from the keyboard; it is
 // selected, so the arrows step it and = zooms about it.
 TEST_F(ViewUiFixture, KeyboardDataTipAtTheViewCentre)

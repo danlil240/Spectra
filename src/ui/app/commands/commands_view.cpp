@@ -631,7 +631,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
     // double precision (epoch-scale limits).
     // A selected data tip on the axes is the centre instead, so = / - zoom
     // in on the value being read.
-    auto zoom_about_data_center =
+    // = and - are exact inverses (0.8 x 1.25 = 1), so Zoom In then Zoom Out
+    // returns to the same view (S3-14).
+    constexpr double KEY_ZOOM_IN  = 0.8;
+    constexpr double KEY_ZOOM_OUT = 1.0 / KEY_ZOOM_IN;
+    auto             zoom_about_data_center =
         [&data_interaction](Axes& ax, double factor) -> std::pair<AxisLimits, AxisLimits>
     {
         // No data: NaN centre keeps the current view centre.
@@ -701,12 +705,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              {
                  // The camera moves, like the wheel (S3-24).
                  ViewState before = input_handler.capture_view_3d(ax3d);
-                 ax3d->camera().zoom(0.75f);
+                 ax3d->camera().zoom(static_cast<float>(KEY_ZOOM_IN));
                  input_handler.record_view_change_3d(ax3d, "Zoom in 3D", std::move(before));
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 0.75);
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, KEY_ZOOM_IN);
                  set_view_limits(*ax, new_x, new_y, "Zoom in");
              }
          }});
@@ -724,12 +728,12 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
              {
                  // The camera moves, like the wheel (S3-24).
                  ViewState before = input_handler.capture_view_3d(ax3d);
-                 ax3d->camera().zoom(1.25f);
+                 ax3d->camera().zoom(static_cast<float>(KEY_ZOOM_OUT));
                  input_handler.record_view_change_3d(ax3d, "Zoom out 3D", std::move(before));
              }
              else if (auto* ax = input_handler.keyboard_axes())
              {
-                 const auto [new_x, new_y] = zoom_about_data_center(*ax, 1.25);
+                 const auto [new_x, new_y] = zoom_about_data_center(*ax, KEY_ZOOM_OUT);
                  set_view_limits(*ax, new_x, new_y, "Zoom out");
              }
          }});

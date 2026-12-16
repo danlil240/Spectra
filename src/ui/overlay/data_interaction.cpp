@@ -1057,17 +1057,30 @@ void DataInteraction::cancel_marker_drag()
 bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
 {
     auto usable = [](const Series* s) { return s && s->visible() && measure::point_count(*s) > 0; };
+    // The preferred series, else the first usable one, on the axes or on its
+    // right Y axis (twinx); the tip goes on the axes that owns it, in its units.
     const Series* target = nullptr;
-    for (const auto& sp : axes.series())
+    Axes*         owner  = nullptr;
+    auto          pick   = [&](bool preferred_only)
     {
-        if (sp.get() == series && usable(series))
-            target = series;
-    }
-    for (const auto& sp : axes.series())
-    {
-        if (!target && usable(sp.get()))
-            target = sp.get();
-    }
+        for (Axes* side : {&axes, axes.twin()})
+        {
+            if (!side)
+                continue;
+            for (const auto& sp : side->series())
+            {
+                if (usable(sp.get()) && (!preferred_only || sp.get() == series))
+                {
+                    target = sp.get();
+                    owner  = side;
+                    return;
+                }
+            }
+        }
+    };
+    pick(true);
+    if (!target)
+        pick(false);
     if (!target)
         return false;
 
@@ -1099,7 +1112,7 @@ bool DataInteraction::add_tip_near_x(Axes& axes, const Series* series, double x)
     }
     double px = 0.0, py = 0.0;
     measure::point_at(*target, best, px, py);
-    markers_.add(px, py, target, best, &axes);
+    markers_.add(px, py, target, best, owner);
     const size_t idx = markers_.count() - 1;
     markers_.move_to_point(idx, best);   // derivative for the readout
     markers_.select_only(idx);
@@ -1122,6 +1135,24 @@ bool DataInteraction::selected_tip_position(const Axes& axes, double& x, double&
             x = m.data_x;
             y = m.data_y;
             return true;
+        }
+        // A tip on the right Y axis: its height in the left axis' units, so
+        // zooming the left axis about it (the right one follows) keeps it put.
+        if (m.selected && !m.is_3d && m.axes && m.axes == axes.twin())
+        {
+            const Axes&      tw = *axes.twin();
+            const AxisLimits tl = tw.y_limits();
+            const AxisLimits hl = axes.y_limits();
+            const double     t0 = to_axis_space(tw.yscale(), tl.min);
+            const double     t1 = to_axis_space(tw.yscale(), tl.max);
+            const double     h0 = to_axis_space(axes.yscale(), hl.min);
+            const double     h1 = to_axis_space(axes.yscale(), hl.max);
+            if (!(t1 != t0))
+                return false;
+            const double f = (to_axis_space(tw.yscale(), m.data_y) - t0) / (t1 - t0);
+            x              = m.data_x;
+            y              = from_axis_space(axes.yscale(), h0 + f * (h1 - h0));
+            return std::isfinite(y);
         }
     }
     return false;

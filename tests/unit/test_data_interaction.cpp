@@ -961,4 +961,48 @@ TEST(DataInteractionUndo, RedoOfAPinDoesNotBringBackATipOfADeletedSeries)
     ImGui::DestroyContext();
 }
 
+// "Add Data Tip at View Centre" (D) looked only at the left axis: a series on
+// the right Y axis (twinx) never got a tip, even when it was the selected one.
+TEST(DataInteractionTips, AddTipNearXUsesRightAxisSeriesInTheirUnits)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 1000.0f, 2000.0f, 3000.0f};
+    std::vector<float> yt = {20.0f, 21.0f, 22.0f, 23.0f};
+    ax.line(x, y);
+    Axes& tw   = ax.twinx();
+    auto& temp = tw.line(x, yt);
+    ax.xlim(0.0, 3.0);
+    ax.ylim(0.0, 3000.0);
+    tw.ylim(20.0, 23.0);
+
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    DataInteraction di;
+    CursorReadout   cur;
+    di.update(cur, fig);
+
+    // The selected series is on the right axis: the tip goes there.
+    ASSERT_TRUE(di.add_tip_near_x(ax, &temp, 2.0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &temp);
+    EXPECT_EQ(di.markers()[0].axes, &tw);
+    EXPECT_DOUBLE_EQ(di.markers()[0].data_y, 22.0);
+
+    // Zooming about it uses its height in the left axis' units.
+    double cx = 0.0, cy = 0.0;
+    ASSERT_TRUE(di.selected_tip_position(ax, cx, cy));
+    EXPECT_DOUBLE_EQ(cx, 2.0);
+    EXPECT_NEAR(cy, 2000.0, 1e-9);
+
+    // With nothing usable on the left, the right axis' first series is used.
+    di.clear_markers();
+    ax.clear_series();
+    ASSERT_TRUE(di.add_tip_near_x(ax, nullptr, 1.0));
+    ASSERT_EQ(di.markers().size(), 1u);
+    EXPECT_EQ(di.markers()[0].series, &temp);
+    ImGui::DestroyContext();
+}
+
 #endif

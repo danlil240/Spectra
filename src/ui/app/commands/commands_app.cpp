@@ -420,6 +420,20 @@ std::vector<CommandDescriptor> make_app_commands(CommandContext& ctx)
     #endif
              SPECTRA_LOG_INFO("help", std::string("Opening documentation: ") + url);
          }});
+
+    // ─── Help > About Spectra (spectra-px4 and spectra-ros name themselves) ─
+    cmds.push_back({"help.about",
+                    "About Spectra",
+                    "",
+                    "App",
+                    static_cast<uint16_t>(ui::Icon::Info),
+                    [&]()
+                    {
+                        if (ui_ctx.imgui_ui)
+                            ui_ctx.imgui_ui->show_about("Spectra",
+                                                        "GPU-accelerated plotting of data files, "
+                                                        "logs and live streams");
+                    }});
 #else
     (void)ctx;
 #endif

@@ -1068,9 +1068,11 @@ std::vector<CommandDescriptor> make_view_commands(CommandContext& ctx)
          }});
 
     // The pane's tabs move to the neighbouring pane; no figure is closed.
+    // No key: Ctrl+Shift+W is Close Window (app.close_window), as in other
+    // desktop apps; the two shared it and only Close Window ever ran.
     cmds.push_back({"view.close_split",
                     "Close Pane",
-                    "Ctrl+Shift+W",
+                    "",
                     "View",
                     0,
                     [&, dock_step]()

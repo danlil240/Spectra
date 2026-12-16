@@ -282,6 +282,8 @@ class ImGuiIntegration
     // The Transforms menu: targets caption, transforms, Custom Formula and
     // Show Spectrum / Spectrogram of the selected series.
     std::vector<MenuItem> transforms_menu_items();
+    // The Axes menu: date/time X, add subplot, link / unlink axes.
+    std::vector<MenuItem> axes_menu_items();
     // Right-click menu of the pane splitter `splitter` (a split node id).
     std::vector<MenuItem> splitter_menu_items(SplitPane::PaneId splitter);
     SeriesTransformHooks  series_transform_hooks();
@@ -505,8 +507,17 @@ class ImGuiIntegration
     // gestures, with a link to the online documentation.
     bool is_shortcut_sheet_open() const { return shortcut_sheet_open_; }
     void set_shortcut_sheet_open(bool open) { shortcut_sheet_open_ = open; }
-    bool is_plugins_panel_visible() const { return show_plugins_panel_; }
-    void set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
+    // Help > About: a small window naming the app, its version and docs.
+    void show_about(std::string app_name, std::string tagline)
+    {
+        about_app_name_ = std::move(app_name);
+        about_tagline_  = std::move(tagline);
+        about_open_     = true;
+    }
+    bool               is_about_open() const { return about_open_; }
+    const std::string& about_app_name() const { return about_app_name_; }
+    bool               is_plugins_panel_visible() const { return show_plugins_panel_; }
+    void               set_plugins_panel_visible(bool v) { show_plugins_panel_ = v; }
 
     // Topics panel.
     // The panel is owned externally (WindowUIContext); ImGuiIntegration only
@@ -984,6 +995,7 @@ class ImGuiIntegration
     void draw_cvd_preview_badge();
     void draw_plot_overlay_dialog();
     void draw_shortcut_sheet();
+    void draw_about_window();
 
     void draw_plot_overlays(Figure& figure);
     // Measure tool: line, Δx/Δy legs, snap rings and the readout label.
@@ -1210,6 +1222,9 @@ class ImGuiIntegration
     // Plugins panel state
     bool                     show_plugins_panel_  = false;
     bool                     shortcut_sheet_open_ = false;
+    bool                     about_open_          = false;
+    std::string              about_app_name_;
+    std::string              about_tagline_;
     std::vector<std::string> plugin_scan_dirs_;
     char                     plugin_scan_dir_buf_[512] = {};
     std::string              plugin_panel_status_;

@@ -26,6 +26,7 @@
     #include "ui/overlay/readout_format.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/dock_slot.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/logs/log_browser_panel.hpp"
@@ -234,18 +235,10 @@ void SpectraNavRail::build_items(std::vector<NavItem>& out) const
         }
     }
 
-    NavItem help;
-    help.icon       = Icon::Help;
-    help.label      = "Help";
-    help.id         = "help";
-    help.tooltip    = with_key("Shortcuts and help", "help.shortcuts");
+    // Same Help button as the px4 and ROS rails (app_menu_skeleton.hpp).
+    NavItem help    = help_rail_item([imgui = imgui_]() { return imgui->command_registry(); });
+    help.tooltip    = with_key(help.tooltip, "help.shortcuts");
     help.pin_bottom = true;
-    help.is_active  = []() { return false; };
-    help.on_click   = [imgui = imgui_]()
-    {
-        if (imgui->command_registry())
-            imgui->command_registry()->execute("help.shortcuts");
-    };
     out.push_back(std::move(help));
 }
 
@@ -798,11 +791,8 @@ void SpectraAppShell::draw_menus_inline()
         return;
 
     menu_bar_.draw_inline(
-        [this](const char* label, const std::vector<MenuAction>& items)
-        {
-            const auto menu_items = to_imgui_menu_items(items, menu_bar_.shortcut_resolver());
-            imgui_->render_menubar_menu(label, menu_items);
-        });
+        [this](const char* label, const std::vector<spectra::ImGuiIntegration::MenuItem>& items)
+        { imgui_->render_menubar_menu(label, items); });
 }
 
 void SpectraAppShell::draw_registered_panels()
@@ -1205,6 +1195,11 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
                                       command_id);
         });
 
+    // The menu bar all three apps share (File, Edit, View, Plot, then this
+    // app's Axes and Transforms, then Tools, Help), see app_menu_skeleton.hpp.
+    add_menu_skeleton(bar, {"Axes", "Transforms"});
+    const RegistrySource registry = [imgui]() { return imgui->command_registry_; };
+
     // Menu item that runs a registry command and shows that command's shortcut.
     auto command = [imgui](const char* label, const char* command_id)
     {
@@ -1254,26 +1249,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     file.add_separator();
     file.add(figure_command("Save", "file.save"));
     file.add(figure_command("Save As...", "file.save_as"));
-    {
-        MenuAction exp;
-        exp.label   = EXPORT_MENU;
-        exp.icon    = static_cast<uint16_t>(Icon::Export);
-        exp.cascade = true;
-        // Export Figure... is the dialog with size / DPI / theme / style and a
-        // preview; the format items open it with that format selected, and
-        // Export Again repeats the last export of this figure.
-        exp.submenu.push_back(figure_command("Export Figure...", "file.export_dialog"));
-        exp.submenu.push_back(figure_command("Export Again", "file.export_again"));
-        exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(figure_command("PNG Image...", "file.export_png"));
-        exp.submenu.push_back(figure_command("SVG Image...", "file.export_svg"));
-        exp.submenu.push_back(figure_command("PDF Document...", "file.export_pdf"));
-        exp.submenu.push_back(figure_command("CSV Data...", "file.export_csv"));
-        exp.submenu.push_back(figure_command("Accessible HTML Table...", "data.export_html_table"));
-        exp.submenu.push_back({.separator = true});
-        exp.submenu.push_back(figure_command("Shareable Layout (no data)...", "file.save_layout"));
-        file.add(std::move(exp));
-    }
+    // Export Figure..., Export Again, the formats and the shareable layout,
+    // greyed out while no figure is open.
+    file.add(figure_export_menu(registry,
+                                "file.export_csv",
+                                [imgui](const std::string&)
+                                { return imgui->current_figure_ != nullptr; }));
     file.add(figure_command("Copy as Image", "file.copy_to_clipboard"));
     file.add_separator();
     file.add(command("Data Bindings", "file.data_bindings"));
@@ -1285,29 +1266,7 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     auto& edit = bar.menu("Edit");
     // "Undo Paste series" / "Redo Split right": name the step, grey out
     // when there is none.
-    {
-        MenuAction undo    = command("Undo", "edit.undo");
-        undo.dynamic_label = [imgui]() -> std::string
-        {
-            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_undo())
-                return "Undo";
-            return "Undo " + imgui->undo_manager_->undo_description();
-        };
-        undo.enabled = [imgui]()
-        { return imgui->undo_manager_ && imgui->undo_manager_->can_undo(); };
-        edit.add(std::move(undo));
-
-        MenuAction redo    = command("Redo", "edit.redo");
-        redo.dynamic_label = [imgui]() -> std::string
-        {
-            if (!imgui->undo_manager_ || !imgui->undo_manager_->can_redo())
-                return "Redo";
-            return "Redo " + imgui->undo_manager_->redo_description();
-        };
-        redo.enabled = [imgui]()
-        { return imgui->undo_manager_ && imgui->undo_manager_->can_redo(); };
-        edit.add(std::move(redo));
-    }
+    add_undo_redo_items(edit, registry, [imgui]() { return imgui->undo_manager_; });
     // The series clipboard (Ctrl+X / C / V, Delete), greyed out while there
     // is nothing selected or nothing to paste.  Adapter apps without these
     // commands get no items.
@@ -1597,6 +1556,12 @@ void SpectraAppShell::populate_core_menus(MenuBar&                   bar,
     plot.add(command("Horizontal Line...", "plot.hline"));
     plot.add(command("Vertical Line...", "plot.vline"));
     plot.add(command("Plot Function...", "plot.function"));
+
+    // Built when drawn: they follow the current figure and selection.
+    bar.menu("Axes").set_item_source([imgui]() { return imgui->axes_menu_items(); });
+    bar.menu("Transforms").set_item_source([imgui]() { return imgui->transforms_menu_items(); });
+
+    add_help_items(bar.menu("Help"), registry);
 }
 
 // Plot > Line / Scatter / Bar / Histogram (S2-38): act on the selected

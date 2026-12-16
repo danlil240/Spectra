@@ -34,6 +34,7 @@
     #include "ui/layout/layout_manager.hpp"
     #include "ui/overlay/tooltip.hpp"
     #include "ui/settings/settings_store.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/panel.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -251,6 +252,51 @@ TEST_F(UiShellFixture, FallbackMenusMatchAppShellMenus)
     const auto* exit_item = find_item(fallback_bar, "File", "Exit");
     ASSERT_NE(exit_item, nullptr);
     EXPECT_EQ(exit_item->command_id, "app.quit");
+}
+
+// S7-39: Spectra, spectra-px4 and spectra-ros share one menu skeleton (File,
+// Edit, View, Plot, the app's own menus, Tools, Help).  Spectra had no Help
+// menu, and drew Axes and Transforms after Tools.
+TEST_F(UiShellFixture, MenuBarFollowsTheSharedSkeleton)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+
+    const std::vector<std::string> expected =
+        {"File", "Edit", "View", "Plot", "Axes", "Transforms", "Tools", "Help"};
+    EXPECT_EQ(ui::shell::app_menu_order({"Axes", "Transforms"}), expected);
+    EXPECT_EQ(ui.app_shell->menu_bar().menu_names(), expected);
+    EXPECT_EQ(ui.imgui_ui->fallback_menu_bar().menu_names(), expected);
+
+    // Axes and Transforms are built each frame from the figure's state.
+    for (const char* name : {"Axes", "Transforms"})
+    {
+        SCOPED_TRACE(name);
+        const auto& source = ui.app_shell->menu_bar().menu(name).item_source();
+        ASSERT_TRUE(source);
+        EXPECT_FALSE(source().empty());
+    }
+
+    const std::pair<const char*, const char*> help_items[] = {
+        {"Keyboard Shortcuts and Mouse Gestures", "help.shortcuts"},
+        {"Online Documentation", "help.show"},
+        {"About Spectra", "help.about"},
+    };
+    for (const auto& [label, id] : help_items)
+    {
+        SCOPED_TRACE(label);
+        const auto* item = find_item(ui.app_shell->menu_bar(), "Help", label);
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(item->command_id, id);
+        EXPECT_NE(ui.cmd_registry.find(id), nullptr);
+    }
+
+    ASSERT_FALSE(ui.imgui_ui->is_about_open());
+    EXPECT_TRUE(ui.cmd_registry.execute("help.about"));
+    EXPECT_TRUE(ui.imgui_ui->is_about_open());
+    EXPECT_EQ(ui.imgui_ui->about_app_name(), "Spectra");
 }
 
 TEST_F(UiShellFixture, CorePanelListMatchesShellRegistry)

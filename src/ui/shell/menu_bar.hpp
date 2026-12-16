@@ -52,9 +52,16 @@ class Menu
     // Removes every item bound to @p command_id; false when there was none.
     bool remove_item(std::string_view command_id);
 
+    // Items the app builds each time the menu is drawn (Spectra's Axes and
+    // Transforms), drawn instead of items().
+    using ItemSource = std::function<std::vector<spectra::ImGuiIntegration::MenuItem>()>;
+    void              set_item_source(ItemSource source) { item_source_ = std::move(source); }
+    const ItemSource& item_source() const { return item_source_; }
+
    private:
     std::string             name_;
     std::vector<MenuAction> items_;
+    ItemSource              item_source_;
 };
 
 class Panel;
@@ -98,10 +105,15 @@ class MenuBar
                              PanelMenuHooks   hooks         = {});
 
     // Renders top-level menus in the current ImGui window (command bar style).
-    // Each menu is passed to draw_fn for custom rendering (e.g. hover-switch popups).
+    // Each menu's items are passed to draw_fn for custom rendering (e.g.
+    // hover-switch popups).
     void draw_inline(
-        const std::function<void(const char* label, const std::vector<MenuAction>& items)>& draw_fn)
-        const;
+        const std::function<void(const char*                                             label,
+                                 const std::vector<spectra::ImGuiIntegration::MenuItem>& items)>&
+            draw_fn) const;
+
+    // A menu's items as drawn: its item source, or its actions with their shortcuts.
+    std::vector<spectra::ImGuiIntegration::MenuItem> imgui_items(const Menu& menu) const;
 
     void set_trailing_draw(std::function<void()> fn);
 

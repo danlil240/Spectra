@@ -366,6 +366,7 @@ foreach(_ui_src
     src/ui/shell/dock_slot.cpp
     src/ui/shell/panel_registry.cpp
     src/ui/shell/menu_bar.cpp
+    src/ui/shell/app_menu_skeleton.cpp
     src/ui/shell/nav_rail.cpp
     src/ui/shell/status_bar.cpp
     src/ui/shell/canvas_host.cpp

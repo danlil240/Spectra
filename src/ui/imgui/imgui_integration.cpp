@@ -1327,6 +1327,8 @@ void ImGuiIntegration::build_ui(Figure& figure, FigureViewModel* vm)
 
     if (shortcut_sheet_open_)
         draw_shortcut_sheet();
+    if (about_open_)
+        draw_about_window();
 
     // Draw plugin / topics panels (legacy path when shell registry is unavailable).
     if (!app_shell_)
@@ -1895,6 +1897,12 @@ void ImGuiIntegration::build_empty_ui()
     // Settings panel can be opened while no figure exists.
     if (settings_panel_)
         settings_panel_->draw();
+
+    // So can the Help menu's shortcut sheet and About window.
+    if (shortcut_sheet_open_)
+        draw_shortcut_sheet();
+    if (about_open_)
+        draw_about_window();
 
     // Plugin and adapter panels, too.
     if (app_shell_)

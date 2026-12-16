@@ -1001,6 +1001,40 @@ void ImGuiIntegration::draw_shortcut_sheet()
         shortcut_sheet_open_ = false;
 }
 
+void ImGuiIntegration::draw_about_window()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
+    bool              open  = true;
+    const std::string title = "About " + about_app_name_ + "###about_window";
+    if (ImGui::Begin(title.c_str(),
+                     &open,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings
+                         | ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetWindowFocus();
+    #ifdef SPECTRA_VERSION_STRING
+        ImGui::Text("%s %s", about_app_name_.c_str(), SPECTRA_VERSION_STRING);
+    #else
+        ImGui::TextUnformatted(about_app_name_.c_str());
+    #endif
+        if (!about_tagline_.empty())
+            ImGui::TextWrapped("%s", about_tagline_.c_str());
+        ImGui::Dummy(ImVec2(0.0f, ui::tokens::SPACE_2));
+        if (command_registry_ && command_registry_->find("help.show")
+            && ImGui::Button("Online Documentation"))
+            command_registry_->execute("help.show");
+        ImGui::SameLine();
+        if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            open = false;
+    }
+    ImGui::End();
+    if (!open)
+        about_open_ = false;
+}
+
 void ImGuiIntegration::draw_cvd_preview_badge()
 {
     if (!theme_mgr_ || theme_mgr_->cvd_preview() == ui::CVDType::None || !layout_manager_)

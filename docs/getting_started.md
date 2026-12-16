@@ -257,6 +257,12 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Close Figure | Ctrl+W | Closes the active figure; the last one returns to the start page. |
 | Exit | Ctrl+Q | Quits. |
 
+`spectra-px4` and `spectra-ros` use the same menu bar (File, Edit, View, Plot, the
+app's own menus, Tools, Help) and the same keys: Ctrl+O opens a ULog in `spectra-px4`
+and a session in `spectra-ros`, which also saves its session with Ctrl+S / Ctrl+Shift+S.
+F12 takes a screenshot of the window in all three apps, and **Help > Keyboard Shortcuts and Mouse
+Gestures** (F1) lists every key.
+
 A dot in the window title and on a tab marks unsaved changes. Closing the window or
 quitting with unsaved changes asks Save / Don't Save / Cancel. While there are unsaved
 changes, Spectra autosaves them to `<config dir>/autosave/` about 5 seconds after you

@@ -18,6 +18,7 @@
 #include "ui/overlay/overlay_registry.hpp"
 #include "ui/theme/theme.hpp"
 #include "ui/workspace/plugin_api.hpp"
+#include "shortcut_consistency.hpp"
 
 using namespace spectra;
 
@@ -315,6 +316,26 @@ TEST_F(WindowUIContextBuilderTest, PaletteFindsTheStatisticsTable)
         ASSERT_FALSE(results.empty()) << query;
         EXPECT_EQ(results.front().command->id, "data.statistics") << query;
     }
+}
+
+// S7-39: every key runs the command that shows it in menus and the palette.
+// Close Pane declared Ctrl+Shift+W, which runs Close Window.
+TEST(AppShortcutTable, MainAppKeysRunTheCommandsThatShowThem)
+{
+    spectra::test::MainAppWindow app;
+    EXPECT_EQ(spectra::test::shortcut_table_problems(app.commands(), app.shortcuts()),
+              std::vector<std::string>{});
+
+    // The keys the adapter apps share with this table.
+    auto runs = [&](const char* key)
+    { return app.shortcuts().command_for_shortcut(Shortcut::from_string(key)); };
+    EXPECT_EQ(runs("Ctrl+O"), "file.open");
+    EXPECT_EQ(runs("Ctrl+S"), "file.save");
+    EXPECT_EQ(runs("Ctrl+Shift+S"), "file.save_as");
+    EXPECT_EQ(runs("Ctrl+Shift+W"), "app.close_window");
+    EXPECT_EQ(runs("F12"), "tools.screenshot_window");
+    EXPECT_EQ(runs("F1"), "help.shortcuts");
+    EXPECT_NE(app.commands().find("help.about"), nullptr);
 }
 
 #endif

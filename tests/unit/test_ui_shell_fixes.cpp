@@ -290,6 +290,30 @@ TEST_F(UiShellFixture, DataSidebarTargetsTheWindowsActiveFigure)
     EXPECT_EQ(target.axes_index, 0u);
 }
 
+// QA S1-19 / S1-38: opening a log from the start page shows the Data
+// sidebar through the shell.  The shell's registry still held the Inspector's
+// default (visible) from before the first frame and pushed it too, so the
+// Inspector opened beside the sidebar and squeezed the plot.
+TEST_F(UiShellFixture, ShowingOnePanelLeavesTheInspectorAsItWas)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.app_shell, nullptr);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ui.app_shell->ensure_initialized();
+    LayoutManager& lm = ui.imgui_ui->get_layout_manager();
+    ASSERT_FALSE(lm.is_inspector_visible()) << "the Inspector starts hidden (settings default)";
+
+    ASSERT_TRUE(ui.app_shell->set_panel_visible("core.data", true));
+    EXPECT_TRUE(lm.is_left_panel_visible());
+    EXPECT_FALSE(lm.is_inspector_visible());
+    EXPECT_FALSE(ui.app_shell->panel_visible("core.inspector"));
+
+    // Toggling a panel likewise starts from what is shown.
+    ASSERT_TRUE(ui.app_shell->toggle_panel("core.data"));
+    EXPECT_FALSE(lm.is_left_panel_visible());
+    EXPECT_FALSE(lm.is_inspector_visible());
+}
+
 TEST_F(UiShellFixture, FallbackPanelItemsTrackPanelState)
 {
     auto& ui = build(true);

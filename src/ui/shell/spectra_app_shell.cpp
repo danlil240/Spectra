@@ -686,6 +686,10 @@ bool SpectraAppShell::panel_visible(std::string_view id) const
 
 bool SpectraAppShell::set_panel_visible(std::string_view id, bool visible)
 {
+    // Pushing the registry back to ImGui below writes every core panel: start
+    // from what ImGui shows now, or a panel's stale registry state comes back
+    // (opening a log from the start page opened the Inspector, QA S1-19).
+    sync_panel_state_from_imgui();
     if (!panels_.set_visible(id, visible))
         return false;
     sync_panel_state_to_imgui();
@@ -694,6 +698,7 @@ bool SpectraAppShell::set_panel_visible(std::string_view id, bool visible)
 
 bool SpectraAppShell::toggle_panel(std::string_view id)
 {
+    sync_panel_state_from_imgui();
     if (!panels_.toggle(id))
         return false;
     sync_panel_state_to_imgui();

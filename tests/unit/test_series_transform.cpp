@@ -274,6 +274,37 @@ TEST(SeriesTransformApply, UsesLogicalYWithOffset)
     EXPECT_NEAR(s.y_data()[1], 2.0f, 1e-5);
 }
 
+// S5-22: Log10 of values <= 0 leaves gaps at their own x and says how many.
+TEST(SeriesTransformApply, Log10CountsTheGapsItLeaves)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = add_line(ax, "sig", {0, 1, 2, 3}, {-1, 0, 1, 10});
+    auto   r  = apply_series_transform({{&ax, &s}},
+                                    registry_spec("Log10"),
+                                    SeriesTransformMode::Copy,
+                                    nullptr);
+    ASSERT_EQ(r.created.size(), 1u);
+    const auto* copy = dynamic_cast<const LineSeries*>(r.created.front());
+    ASSERT_NE(copy, nullptr);
+    ASSERT_EQ(copy->y_data().size(), 4u);
+    EXPECT_TRUE(std::isnan(copy->y_data()[0]));
+    EXPECT_TRUE(std::isnan(copy->y_data()[1]));
+    EXPECT_NEAR(copy->y_data()[3], 1.0f, 1e-6f);
+    EXPECT_EQ(r.gaps, 2u);
+    EXPECT_EQ(r.samples, 4u);
+    EXPECT_EQ(transform_gaps_message(r, "Log10"),
+              "2 of 4 samples (values <= 0) have no value and are left as gaps");
+
+    // Nothing lost: no message.
+    r = apply_series_transform({{&ax, &s}},
+                               registry_spec("Abs"),
+                               SeriesTransformMode::Copy,
+                               nullptr);
+    EXPECT_EQ(r.gaps, 0u);
+    EXPECT_TRUE(transform_gaps_message(r, "Abs").empty());
+}
+
 TEST(SeriesTransformApply, AutoscalesOnlyWhenRangeChangesALot)
 {
     TwoPlots p;

@@ -122,7 +122,17 @@ struct SeriesTransformResult
     std::vector<Series*> created;       // copies added (copy mode)
     std::vector<Axes*>   rescaled;      // axes whose view was auto-fitted
     std::vector<Axes*>   relabeled;     // axes whose y label got the suffix
+    // Samples that had a value and have none after the transform (Log10 of a
+    // value <= 0, sqrt of a negative): left as gaps in the line.  `samples`
+    // counts the samples of the series that kept their length.
+    size_t gaps    = 0;
+    size_t samples = 0;
 };
+
+// "1866 of 3999 samples (values <= 0) have no value and are left as gaps", or
+// empty when the result has no new gaps.  `name` is the transform's registry
+// name (it picks the reason in brackets) or a formula.
+std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name);
 
 // Applies `spec` to `targets` and pushes one action to `undo` (when non-null
 // and something changed).  Undo restores data, offsets, names, labels and the

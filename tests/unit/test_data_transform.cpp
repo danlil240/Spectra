@@ -82,7 +82,9 @@ TEST(DataTransformLog10, PositiveValues)
     EXPECT_NEAR(yo[3], 3.0f, 1e-6f);
 }
 
-TEST(DataTransformLog10, SkipsNonPositive)
+// S5-22: a value <= 0 is a gap (NaN) at its own x, not a dropped sample the
+// line joins across.
+TEST(DataTransformLog10, NonPositiveBecomesAGap)
 {
     auto               x = make_x(5);
     auto               y = make_y({-1, 0, 1, 10, 100});
@@ -91,9 +93,13 @@ TEST(DataTransformLog10, SkipsNonPositive)
     DataTransform t(TransformType::Log10);
     t.apply_y(x, y, xo, yo);
 
-    ASSERT_EQ(yo.size(), 3u);   // Only 1, 10, 100
-    EXPECT_NEAR(yo[0], 0.0f, 1e-6f);
-    EXPECT_FLOAT_EQ(xo[0], 2.0f);   // x index of value 1
+    ASSERT_EQ(yo.size(), 5u);
+    ASSERT_EQ(xo.size(), 5u);
+    EXPECT_TRUE(std::isnan(yo[0]));
+    EXPECT_TRUE(std::isnan(yo[1]));
+    EXPECT_NEAR(yo[2], 0.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(xo[2], 2.0f);   // x index of value 1
+    EXPECT_NEAR(yo[4], 2.0f, 1e-6f);
 }
 
 TEST(DataTransformLog10, ScalarPositive)
@@ -128,7 +134,7 @@ TEST(DataTransformLn, PositiveValues)
     EXPECT_NEAR(yo[2], 2.0f, 1e-4f);
 }
 
-TEST(DataTransformLn, SkipsNonPositive)
+TEST(DataTransformLn, NonPositiveBecomesAGap)
 {
     auto               x = make_x(3);
     auto               y = make_y({-5.0f, 0.0f, 1.0f});
@@ -136,7 +142,10 @@ TEST(DataTransformLn, SkipsNonPositive)
 
     DataTransform t(TransformType::Ln);
     t.apply_y(x, y, xo, yo);
-    ASSERT_EQ(yo.size(), 1u);
+    ASSERT_EQ(yo.size(), 3u);
+    EXPECT_TRUE(std::isnan(yo[0]));
+    EXPECT_TRUE(std::isnan(yo[1]));
+    EXPECT_NEAR(yo[2], 0.0f, 1e-6f);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -590,7 +599,7 @@ TEST(DataTransformMetadata, ChangesLength)
     EXPECT_FALSE(DataTransform(TransformType::Abs).changes_length());
     EXPECT_TRUE(DataTransform(TransformType::Derivative).changes_length());
     EXPECT_TRUE(DataTransform(TransformType::Diff).changes_length());
-    EXPECT_TRUE(DataTransform(TransformType::Log10).changes_length());
+    EXPECT_FALSE(DataTransform(TransformType::Log10).changes_length());   // gaps, not drops
 }
 
 TEST(DataTransformMetadata, Description)

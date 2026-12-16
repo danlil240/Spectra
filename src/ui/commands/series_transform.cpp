@@ -448,6 +448,21 @@ bool make_registry_transform_spec(const std::string& name, SeriesTransformSpec& 
     return true;
 }
 
+std::string transform_gaps_message(const SeriesTransformResult& result, const std::string& name)
+{
+    if (result.gaps == 0)
+        return {};
+    std::string why;
+    if (name == "Log10" || name == "Ln")
+        why = " (values <= 0)";
+    else if (name == "sqrt")
+        why = " (negative values)";
+    else if (name == "reciprocal")
+        why = " (values = 0)";
+    return std::to_string(result.gaps) + " of " + std::to_string(result.samples) + " samples" + why
+           + " have no value and are left as gaps";
+}
+
 // ─── Apply ──────────────────────────────────────────────────────────────────
 
 SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTarget>& targets,
@@ -521,6 +536,14 @@ SeriesTransformResult apply_series_transform(const std::vector<SeriesTransformTa
         const size_t n = std::min(p.x.size(), p.y.size());
         p.x.resize(n);
         p.y.resize(n);
+        // Sample by sample: values that had a value and lost it.
+        if (n == y_in.size())
+        {
+            result.samples += n;
+            for (size_t i = 0; i < n; ++i)
+                if (std::isfinite(y_in[i]) && !std::isfinite(p.y[i]))
+                    ++result.gaps;
+        }
         pending.push_back(std::move(p));
     }
     if (pending.empty())

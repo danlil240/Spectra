@@ -81,19 +81,14 @@ void apply_positive_log(std::span<const float> x_in,
                         std::vector<float>&    y_out,
                         LogFn                  log_fn)
 {
+    // Every sample stays; a value <= 0 has no logarithm and becomes NaN, a
+    // gap in the line.  Dropping it let the line join its neighbours across
+    // the hole with nothing to show that samples were missing (S5-22).
     const size_t n = std::min(x_in.size(), y_in.size());
-    x_out.clear();
-    y_out.clear();
-    x_out.reserve(n);
-    y_out.reserve(n);
+    x_out.assign(x_in.begin(), x_in.begin() + static_cast<std::ptrdiff_t>(n));
+    y_out.resize(n);
     for (size_t i = 0; i < n; ++i)
-    {
-        if (y_in[i] > 0.0f)
-        {
-            x_out.push_back(x_in[i]);
-            y_out.push_back(log_fn(y_in[i]));
-        }
-    }
+        y_out[i] = y_in[i] > 0.0f ? log_fn(y_in[i]) : std::numeric_limits<float>::quiet_NaN();
 }
 
 template <class Fn>
@@ -329,8 +324,6 @@ bool DataTransform::changes_length() const
     {
         case TransformType::Derivative:
         case TransformType::Diff:
-        case TransformType::Log10:
-        case TransformType::Ln:    // may skip non-positive values
         case TransformType::FFT:   // output is N/2+1 frequency bins (left-sided)
             return true;
         case TransformType::Custom:

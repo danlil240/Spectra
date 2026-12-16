@@ -11,6 +11,7 @@
     #include "../logs/log_browser_panel.hpp"
     #include "../topics/topics_panel.hpp"
     #include "ui/commands/series_transform.hpp"
+    #include "ui/overlay/toast_queue.hpp"
     #include "ui/settings/settings_panel.hpp"
     #include "ui/settings/settings_store.hpp"
     #include "ui/shell/spectra_app_shell.hpp"
@@ -1329,6 +1330,9 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
                      name,
                      result.applied,
                      transform_overwrite_ ? "overwrite" : "copy");
+    // Samples without a value (Log10 of values <= 0) are gaps: say so (S5-22).
+    if (const auto gaps = transform_gaps_message(result, name); !gaps.empty() && toasts_)
+        toasts_->warning(name + ": some samples have no value", gaps);
 }
 
 void ImGuiIntegration::open_transform_dialog()

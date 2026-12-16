@@ -2270,7 +2270,9 @@ bool Px4AppShell::add_formula(const std::string& label,
     AutoPlotField apf;
     apf.topic = kFormulaTopic;
     apf.field = expression.substr(first, last - first + 1);
-    apf.label = label.empty() ? apf.field : label;
+    // Without a label the title, Y label and legend name the fields, not the whole
+    // "topic.field" text that does not fit (QA S7-12).
+    apf.label = label.empty() ? formula_short_label(apf.field) : label;
     if (has_key(fp, apf.key()))
     {
         error = "This formula is already plotted";

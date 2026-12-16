@@ -613,6 +613,43 @@ bool parse_formula(const std::string& text, ParsedFormula& out, std::string& err
     return true;
 }
 
+std::string formula_short_label(const std::string& text)
+{
+    const size_t first = text.find_first_not_of(" \t");
+    if (first == std::string::npos)
+        return {};
+    const std::string trimmed = text.substr(first, text.find_last_not_of(" \t") - first + 1);
+    ParsedFormula     f;
+    std::string       error;
+    if (!parse_formula(trimmed, f, error))
+        return trimmed;
+    // Two operands with one path ("a.x - b.x") need their topics to be told apart.
+    for (size_t a = 0; a < f.operands.size(); ++a)
+        for (size_t b = a + 1; b < f.operands.size(); ++b)
+            if (f.operands[a].path == f.operands[b].path)
+                return trimmed;
+    std::string out;
+    size_t      i = 0;
+    while (i < f.rewritten.size())
+    {
+        if (!is_ident_start(f.rewritten[i]))
+        {
+            out.push_back(f.rewritten[i++]);
+            continue;
+        }
+        size_t j = i;
+        while (j < f.rewritten.size() && is_ident_char(f.rewritten[j]))
+            ++j;
+        const std::string name = f.rewritten.substr(i, j - i);
+        const auto        op   = std::find_if(f.operands.begin(),
+                                     f.operands.end(),
+                                     [&](const FormulaOperand& o) { return o.variable == name; });
+        out += op != f.operands.end() ? op->path : name;
+        i = j;
+    }
+    return out;
+}
+
 bool evaluate_formula(const ParsedFormula&                              formula,
                       const FieldReader&                                read,
                       const std::function<uint8_t(const std::string&)>& best_instance,

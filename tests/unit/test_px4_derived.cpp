@@ -561,6 +561,21 @@ TEST(Px4DerivedFormula, ArrayElementsInstancesAndRepeatedOperands)
     EXPECT_EQ(f.operands[0].path, "b.c");
 }
 
+// QA S7-12: a formula without a label was titled with its whole text, cut off.
+TEST(Px4DerivedFormula, ShortLabelNamesTheFieldsOnly)
+{
+    EXPECT_EQ(formula_short_label("battery_status.voltage_v * battery_status.current_a"),
+              "voltage_v * current_a");
+    EXPECT_EQ(formula_short_label("  sqrt(vehicle_local_position.vx^2 + 1.5e-1)  "),
+              "sqrt(vx^2 + 1.5e-1)");
+    EXPECT_EQ(formula_short_label("vehicle_attitude.q[0] * battery_status[1].voltage_v"),
+              "q[0] * voltage_v");
+    // The same path on two topics stays whole, so the label tells them apart.
+    EXPECT_EQ(formula_short_label("a.x - b.x"), "a.x - b.x");
+    EXPECT_EQ(formula_short_label("2 *"), "2 *");
+    EXPECT_EQ(formula_short_label("   "), "");
+}
+
 TEST(Px4DerivedFormula, ReportsErrorsInPlainWords)
 {
     ParsedFormula f;
@@ -1014,7 +1029,8 @@ TEST(Px4DerivedShell, AddFormulaPlotsANewSubplot)
                                    err));
     EXPECT_NE(err.find("already"), std::string::npos);
     ASSERT_TRUE(shell.add_formula("", "vehicle_local_position.vz / 4", err)) << err;
-    EXPECT_NE(find_line(fig, "vehicle_local_position.vz / 4"), nullptr);
+    // Without a label it is named by its fields (QA S7-12).
+    EXPECT_NE(find_line(fig, "vz / 4"), nullptr);
 
     // Errors add nothing.
     const size_t groups = shell.capture_session().groups.size();

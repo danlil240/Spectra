@@ -542,6 +542,17 @@ void Px4AppShell::refresh_presets_menu()
                                         }});
         }
         items.push_back(std::move(del_menu));
+        spectra::ui::shell::MenuAction rename_menu;
+        rename_menu.label   = "Rename Saved Preset";
+        rename_menu.cascade = true;
+        for (const std::string& name : names)
+            rename_menu.submenu.push_back({.label    = name,
+                                           .on_click = [this, name]()
+                                           {
+                                               rename_preset_from_     = name;
+                                               rename_popup_requested_ = true;
+                                           }});
+        items.push_back(std::move(rename_menu));
     }
     for (auto& action : menu_bar().menu("Plots").items_mut())
     {
@@ -621,6 +632,56 @@ void Px4AppShell::draw_preset_popup()
     }
     else if (cancel)
     {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// Plots > Presets > Rename Saved Preset > <name>: the new name, prefilled with the old one.
+void Px4AppShell::draw_rename_preset_popup()
+{
+    constexpr const char* kRenamePopup = "Rename Preset";
+    if (rename_popup_requested_)
+    {
+        rename_popup_requested_ = false;
+        std::snprintf(rename_name_buf_,
+                      sizeof(rename_name_buf_),
+                      "%s",
+                      rename_preset_from_.c_str());
+        rename_error_.clear();
+        ImGui::OpenPopup(kRenamePopup);
+    }
+    if (!ImGui::BeginPopupModal(kRenamePopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    const bool entered =
+        ImGui::InputText("New name",
+                         rename_name_buf_,
+                         sizeof(rename_name_buf_),
+                         ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemEdited())
+        rename_error_.clear();
+    if (!rename_error_.empty())
+        ImGui::TextColored(spectra::ui::to_imvec4(spectra::ui::theme().error),
+                           "%s",
+                           rename_error_.c_str());
+    const bool ok = ImGui::Button("Rename") || entered;
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (ok)
+    {
+        if (rename_preset(rename_preset_from_, rename_name_buf_))
+        {
+            rename_preset_from_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        else
+            rename_error_ = "Pick a name no other preset has.";
+    }
+    else if (cancel)
+    {
+        rename_preset_from_.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

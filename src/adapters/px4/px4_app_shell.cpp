@@ -619,12 +619,20 @@ void Px4AppShell::draw()
     // Rebuild File > Open Recent here, outside menu iteration: a menu click that
     // opens a file must not edit the item list it is being drawn from.
     refresh_recent_menu();
+    // Preset files copied into (or removed from) the folder while the app runs show up in
+    // Plots > Presets without a restart (QA S7-22).
+    if (const double now = ImGui::GetTime(); presets_scan_s_ < 0.0 || now - presets_scan_s_ > 2.0)
+    {
+        presets_scan_s_ = now;
+        rescan_presets();
+    }
     refresh_presets_menu();
     draw_frame();
     track_subplot_click();
     draw_mode_strip();
     draw_field_drop_target();
     draw_preset_popup();
+    draw_rename_preset_popup();
     draw_formula_popup();
     draw_comparison_offset_popup();
 #endif
@@ -1957,6 +1965,48 @@ bool Px4AppShell::apply_builtin_preset(const std::string& name)
 std::vector<std::string> Px4AppShell::list_presets() const
 {
     return list_preset_files(cfg_.presets_dir);
+}
+
+bool Px4AppShell::rename_preset(const std::string& from, const std::string& to)
+{
+    if (cfg_.presets_dir.empty())
+        return false;
+    const std::string clean = sanitize_preset_name(to);
+    if (clean.empty())
+    {
+        toasts_->warning("Enter a new name for the preset");
+        return false;
+    }
+    if (clean == from)
+        return true;
+    const auto names = list_presets();
+    if (std::find(names.begin(), names.end(), clean) != names.end())
+    {
+        toasts_->warning("Preset " + clean + " already exists", "Pick another name.");
+        return false;
+    }
+    const std::filesystem::path dir(cfg_.presets_dir);
+    std::error_code             ec;
+    std::filesystem::rename(dir / (from + ".json"), dir / (clean + ".json"), ec);
+    if (ec)
+    {
+        toasts_->error("Could not rename preset " + from, ec.message());
+        return false;
+    }
+    presets_menu_dirty_ = true;
+    presets_seen_       = list_presets();
+    toasts_->success("Renamed preset " + from + " to " + clean);
+    return true;
+}
+
+bool Px4AppShell::rescan_presets()
+{
+    std::vector<std::string> names = list_presets();
+    if (names == presets_seen_)
+        return false;
+    presets_seen_       = std::move(names);
+    presets_menu_dirty_ = true;
+    return true;
 }
 
 // ---------------------------------------------------------------------------

@@ -417,6 +417,13 @@ class Px4AppShell
     bool                     save_preset(const std::string& name);
     bool                     apply_preset(const std::string& name);
     std::vector<std::string> list_presets() const;
+    // Renames saved preset `from` to `to` (sanitized); false with a toast when `to` is empty,
+    // taken or the file cannot be renamed.
+    bool rename_preset(const std::string& from, const std::string& to);
+    // Looks at the presets folder again: true (and the Presets menu is rebuilt) when files were
+    // added, removed or renamed there since the last look, also by another program.  draw()
+    // calls it every few seconds.
+    bool rescan_presets();
     // Built-in presets (px4_presets.hpp) are applied by name; a name that is
     // not built in, or a log with none of the preset's signals, plots nothing
     // and says so with one toast.
@@ -660,6 +667,7 @@ class Px4AppShell
     std::string session_signature() const;
     void        refresh_presets_menu();
     void        draw_preset_popup();
+    void        draw_rename_preset_popup();
     void        draw_formula_popup();
 
     void draw_ulog_file(bool* p_open = nullptr);
@@ -748,14 +756,22 @@ class Px4AppShell
     char                                     preset_name_buf_[64]{};
     std::string                              preset_error_;
     bool                                     preset_overwrite_armed_{false};
-    bool                                     formula_popup_requested_{false};
-    char                                     formula_name_buf_[64]{};
-    char                                     formula_expr_buf_[256]{};
-    std::string                              formula_error_;
-    bool                                     comparison_offset_popup_requested_{false};
-    double                                   comparison_offset_edit_{0.0};
-    void                                     draw_comparison_offset_popup();
-    bool                                     export_csv_with_dialog();
+    // Rename Saved Preset popup: the preset being renamed (empty: closed) and the new name.
+    std::string rename_preset_from_;
+    bool        rename_popup_requested_{false};
+    char        rename_name_buf_[64]{};
+    std::string rename_error_;
+    // What rescan_presets() last saw, and when the menu last looked.
+    std::vector<std::string> presets_seen_;
+    double                   presets_scan_s_{-1.0};
+    bool                     formula_popup_requested_{false};
+    char                     formula_name_buf_[64]{};
+    char                     formula_expr_buf_[256]{};
+    std::string              formula_error_;
+    bool                     comparison_offset_popup_requested_{false};
+    double                   comparison_offset_edit_{0.0};
+    void                     draw_comparison_offset_popup();
+    bool                     export_csv_with_dialog();
 
     Px4RecentFiles               recent_;
     bool                         recent_menu_dirty_{true};

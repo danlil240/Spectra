@@ -142,7 +142,7 @@ cmake --build build --target spectra-px4 -j$(nproc)
               <tr><td><code>--link LINK</code></td><td>Connect to this link on launch (see <a href="#live-links">Live links</a>)</td><td>—</td></tr>
               <tr><td><code>--heartbeat</code></td><td>Send a ground station heartbeat (see <a href="#live-links">What Spectra sends</a>); <code>--no-heartbeat</code> overrides a saved session</td><td>off</td></tr>
               <tr><td><code>--no-rate-requests</code></td><td>Do not offer message rate requests</td><td>offered</td></tr>
-              <tr><td><code>--window-s SEC</code></td><td>Real-time scrolling window length</td><td><code>30</code></td></tr>
+              <tr><td><code>--window-s SEC</code></td><td>History window for real-time plots</td><td><code>60</code></td></tr>
               <tr><td><code>--chunked</code></td><td>Use chunked line series (large logs)</td><td>off</td></tr>
               <tr><td><code>--budget BYTES</code></td><td>Memory budget for chunked series (0 = unlimited)</td><td><code>0</code></td></tr>
             </tbody>

@@ -1129,6 +1129,21 @@ TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
     EXPECT_NE(registry.find("app.quit"), nullptr);   // not the px4 shell's to remove
 }
 
+// QA S7-27: the docs said the --window-s default was 30 while --help and the code use 60.
+TEST(Px4AppShellTest, DocsGiveTheWindowDefaultTheCodeUses)
+{
+    std::ifstream in(std::filesystem::path(SPECTRA_SOURCE_DIR) / "docs/px4-adapter.html");
+    ASSERT_TRUE(in.good());
+    const std::string html{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const size_t      row = html.find("<code>--window-s SEC</code>");
+    ASSERT_NE(row, std::string::npos);
+    const size_t row_end = html.find("</tr>", row);
+    const size_t cell    = html.rfind("<code>", row_end);
+    ASSERT_GT(cell, row);
+    const double documented = std::stod(html.substr(cell + 6));
+    EXPECT_DOUBLE_EQ(documented, spectra::adapters::px4::Px4AppConfig{}.time_window_s);
+}
+
 // The stand-ins above are only meaningful if the main app registers these ids.
 TEST(Px4AppShellTest, SharedCommandIdsExistInTheMainApp)
 {

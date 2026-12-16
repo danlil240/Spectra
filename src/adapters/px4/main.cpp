@@ -14,7 +14,7 @@
 //   --heartbeat       send a ground station heartbeat (off by default)
 //   --no-heartbeat    do not send it, whatever the last session did
 //   --no-rate-requests  do not offer message rate requests
-//   --window-s SEC    real-time time window (default 30)
+//   --window-s SEC    history window for real-time plots (default 60)
 //   --export-csv OUT  write fields of the log to a CSV file and exit (no window):
 //                     --topics topic.field ... [--t0 S] [--t1 S] [--resample HZ] [--boot-time]
 //

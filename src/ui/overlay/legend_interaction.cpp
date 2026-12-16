@@ -738,6 +738,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
             {
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
+                    drag_armed_      = true;
+                    drag_figure_     = figure_id;
+                    drag_press_time_ = ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left];
+                    dragging_        = false;
                     drag_axes_index_ = axes_index;
                     drag_start_mx_   = ImGui::GetIO().MousePos.x;
                     drag_start_my_   = ImGui::GetIO().MousePos.y;
@@ -748,7 +752,11 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             }
 
-            if (drag_axes_index_ == axes_index && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            // This legend's drag, and still the press that started it.
+            const bool own_drag =
+                drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index
+                && drag_press_time_ == ImGui::GetIO().MouseClickedTime[ImGuiMouseButton_Left];
+            if (own_drag && ImGui::IsMouseDown(ImGuiMouseButton_Left))
             {
                 const float dmx = ImGui::GetIO().MousePos.x - drag_start_mx_;
                 const float dmy = ImGui::GetIO().MousePos.y - drag_start_my_;
@@ -761,9 +769,10 @@ bool LegendInteraction::draw(AxesBase&           axes,
                     consumed  = true;
                 }
             }
-            else if (dragging_ && drag_axes_index_ == axes_index)
+            else if (drag_armed_ && drag_figure_ == figure_id && drag_axes_index_ == axes_index)
             {
-                dragging_ = false;
+                dragging_   = false;
+                drag_armed_ = false;
             }
         }
 

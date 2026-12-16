@@ -291,6 +291,13 @@ class LegendInteraction
     float  drag_start_ox_   = 0.0f;
     float  drag_start_oy_   = 0.0f;
     size_t drag_axes_index_ = 0;
+    // The legend a drag belongs to: armed by a press on that legend, for as
+    // long as that press lasts (ImGuiIO::MouseClickedTime identifies it).
+    // Without it any press anywhere dragged the last pressed (or first)
+    // legend from a stale start point (X1).
+    bool      drag_armed_      = false;
+    uintptr_t drag_figure_     = 0;
+    double    drag_press_time_ = 0.0;
 
     // Fonts
     ImFont* font_body_ = nullptr;

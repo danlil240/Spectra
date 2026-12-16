@@ -1054,4 +1054,83 @@ TEST(LegendBoundsImGui, LegendWindowsAreReusedAfterFigureIsForgotten)
     ImGui::DestroyContext();
 }
 
+// X1: a press anywhere on the plot (or the rail, the status bar) dragged
+// the first legend from a stale start point, so the first click after a plot
+// moved its legend and marked the figure modified.  Only a press on the
+// legend itself may drag it, and only for as long as that press lasts.
+TEST(LegendBoundsImGui, OnlyAPressOnTheLegendDragsIt)
+{
+    ImGui::CreateContext();
+    ImGuiIO& io                     = ImGui::GetIO();
+    io.DisplaySize                  = ImVec2(1000.0f, 700.0f);
+    io.DeltaTime                    = 1.0f / 60.0f;
+    io.ConfigInputTrickleEventQueue = false;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    ui::ThemeManager  theme;
+    LegendInteraction legend;
+    legend.set_theme_manager(&theme);
+
+    Axes               ax;
+    std::vector<float> x = {0.0f, 1.0f};
+    ax.line(x, x).label("a");
+    ax.line(x, x).label("b");
+    const Rect vp{20.0f, 30.0f, 600.0f, 400.0f};
+    ax.set_viewport(vp);
+    LegendConfig cfg;
+    cfg.position = LegendPosition::TopLeft;
+
+    auto frame = [&](float mx, float my, bool down)
+    {
+        io.AddMousePosEvent(mx, my);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        ImGui::NewFrame();
+        legend.draw(ax, vp, 0, cfg, 1);
+        ImGui::Render();
+    };
+    auto moved = [&]()
+    {
+        float dx = 0.0f, dy = 0.0f;
+        return legend.drag_offset(1, 0, dx, dy);
+    };
+
+    frame(-100.0f, -100.0f, false);
+    frame(-100.0f, -100.0f, false);
+    ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+    ASSERT_NE(win, nullptr);
+    const float lx = win->Pos.x + win->Size.x - 6.0f;   // on the card, off the rows' text
+    const float ly = win->Pos.y + 4.0f;
+
+    // A click elsewhere on the plot does not move the legend.
+    frame(400.0f, 300.0f, true);
+    frame(410.0f, 310.0f, true);
+    frame(410.0f, 310.0f, false);
+    EXPECT_FALSE(moved()) << "a press off the legend dragged it";
+
+    // Press on the legend without moving, release, then press elsewhere.
+    frame(lx, ly, false);
+    frame(lx, ly, true);
+    frame(lx, ly, false);
+    frame(400.0f, 300.0f, false);
+    frame(400.0f, 300.0f, true);
+    frame(450.0f, 320.0f, true);
+    frame(450.0f, 320.0f, false);
+    EXPECT_FALSE(moved()) << "a later press elsewhere dragged the legend pressed before";
+
+    // A real drag of the legend still moves it.
+    frame(lx, ly, false);
+    frame(lx, ly, true);
+    frame(lx + 40.0f, ly + 20.0f, true);
+    frame(lx + 40.0f, ly + 20.0f, false);
+    float dx = 0.0f, dy = 0.0f;
+    ASSERT_TRUE(legend.drag_offset(1, 0, dx, dy));
+    EXPECT_NEAR(dx, 40.0f, 1.0f);
+    EXPECT_NEAR(dy, 20.0f, 1.0f);
+
+    ImGui::DestroyContext();
+}
+
 #endif

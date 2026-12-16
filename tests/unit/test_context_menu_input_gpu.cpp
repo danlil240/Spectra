@@ -1,5 +1,6 @@
 // The plot's context menu and the pointer: the wheel over an open menu goes to
-// the menu only, and one right-click on a line selects it and opens its menu.
+// the menu only, one right-click on a line selects it and opens its menu, and
+// a move off a window onto the plot shows the hover tooltip.
 // Needs a Vulkan device for ImGuiIntegration.
 
 #include <algorithm>
@@ -13,6 +14,7 @@
     #include "imgui.h"
     #include "imgui_internal.h"
     #include "render/vulkan/vk_backend.hpp"
+    #include "ui/app/pointer_move_replay.hpp"
     #include "ui/commands/command_registry.hpp"
     #include "ui/imgui/imgui_integration.hpp"
     #include "ui/input/input.hpp"
@@ -215,6 +217,59 @@ TEST_F(ContextMenuInputGpu, RightClickOnALineWhileAMenuIsOpenOpensItsMenu)
     EXPECT_TRUE(ui_->selection_context().is_selected(line_));
     EXPECT_TRUE(popup(0)->Rect().Contains(ImVec2(201.0f, 181.0f)))
         << "the menu did not move to the right-click";
+}
+
+// The pointer jumped from a window (here the bar above the plot; in the app
+// e.g. the CSV picker's Plot button) onto the line.  The window callback asks
+// ImGui whether it wants the mouse before ImGui has seen the new position, so
+// it drops the move and the plot never hears of it: no hover tooltip until the
+// next move.  The frame replays the dropped move once ImGui lets go.
+TEST_F(ContextMenuInputGpu, HoverTooltipFollowsTheFirstMoveOffAWindow)
+{
+    const Rect canvas = ui_->get_layout_manager().canvas_rect();
+    ASSERT_GT(canvas.y, 4.0f) << "no window above the plot to come from";
+    const float wx = 400.0f, wy = canvas.y * 0.5f;   // over the bar above the plot
+    for (int i = 0; i < 3; ++i)
+        frame(wx, wy);
+    ASSERT_TRUE(ui_->wants_capture_mouse()) << "the bar above the plot does not own the pointer";
+
+    // The jump onto the line, as the window's cursor callback routes it: ImGui
+    // still judges hover from the last frame, so the move is dropped.
+    const float lx = 400.0f, ly = 180.0f;
+    bool        pending = false;
+    if (ui_->wants_capture_mouse())
+        pending = true;
+    else
+        input_.on_mouse_move(lx, ly);
+    ASSERT_TRUE(pending) << "the move reached the plot: nothing to replay";
+
+    frame(lx, ly);   // ImGui sees the pointer on the plot now
+    di_.update(input_.cursor_readout(), fig_);
+    EXPECT_FALSE(di_.nearest_point().found) << "the plot knew where the pointer was without a move";
+
+    EXPECT_TRUE(replay_pending_pointer_move(pending, lx, ly, false, *ui_, input_));
+    EXPECT_FALSE(pending);
+    di_.update(input_.cursor_readout(), fig_);
+    EXPECT_TRUE(input_.cursor_readout().valid);
+    EXPECT_TRUE(di_.nearest_point().found) << "no hover tooltip for the line under the pointer";
+    EXPECT_EQ(di_.nearest_point().series, line_);
+}
+
+// While a window keeps the pointer, the dropped move waits.
+TEST_F(ContextMenuInputGpu, DroppedMoveWaitsWhileAWindowHasThePointer)
+{
+    const Rect  canvas = ui_->get_layout_manager().canvas_rect();
+    const float wx = 400.0f, wy = canvas.y * 0.5f;
+    for (int i = 0; i < 3; ++i)
+        frame(wx, wy);
+    bool pending = true;
+    EXPECT_FALSE(replay_pending_pointer_move(pending, wx, wy, false, *ui_, input_));
+    EXPECT_TRUE(pending);
+    EXPECT_FALSE(input_.cursor_readout().valid);
+    // The command palette keeps it too.
+    frame(400.0f, 180.0f);
+    EXPECT_FALSE(replay_pending_pointer_move(pending, 400.0, 180.0, true, *ui_, input_));
+    EXPECT_TRUE(pending);
 }
 
 #endif   // SPECTRA_USE_IMGUI

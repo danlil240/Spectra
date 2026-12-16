@@ -430,6 +430,31 @@ TEST(TickFormatting, LargeOffsetMovesToCorner)
     }
 }
 
+// QA S3-10: a narrow range (20.2356..20.2372) puts the offset below the
+// data, so every label is >= 0 and counts up (it was "+20.24" with all labels
+// negative).  Negative data likewise.
+TEST(TickFormatting, OffsetSitsBelowTheDataSoLabelsCountUp)
+{
+    for (double sign : {1.0, -1.0})
+    {
+        Axes         ax;
+        const double a = sign * 20.2356;
+        const double b = sign * 20.2372;
+        ax.ylim(std::min(a, b), std::max(a, b));
+        with_viewport(ax, 600.0f, 300.0f);
+        const auto t = ax.compute_y_ticks();
+        ASSERT_FALSE(t.offset_label.empty());
+        EXPECT_EQ(t.offset_label, sign > 0.0 ? "+20.23" : "-20.24");
+        const double offset = sign > 0.0 ? 20.23 : -20.24;
+        ASSERT_GE(t.labels.size(), 3u);
+        for (size_t i = 0; i < t.labels.size(); ++i)
+        {
+            EXPECT_GE(std::stod(t.labels[i]), 0.0) << t.labels[i];
+            EXPECT_NEAR(std::stod(t.labels[i]) + offset, t.positions[i], 1e-9);
+        }
+    }
+}
+
 TEST(TickFormatting, EpochSecondsGetOffset)
 {
     Axes ax;

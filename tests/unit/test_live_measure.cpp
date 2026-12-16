@@ -396,6 +396,41 @@ TEST(DataTipNav, PointDerivativeNeedsACurveWithMonotonicX)
     EXPECT_FLOAT_EQ(d, 3.0f);
 }
 
+// QA S3-16: on dense noisy data the readout slope is fitted over the samples
+// within a few pixels, so it follows the curve instead of jumping between
+// -0.75 and -13 from one sample to the next.
+TEST(DataTipNav, PointDerivativeOverAFewPixelsIgnoresSampleNoise)
+{
+    std::vector<float> x, y;
+    for (int i = 0; i <= 10000; ++i)
+    {
+        x.push_back(static_cast<float>(i) * 0.001f);
+        const float noise = (i / 2) % 2 == 0 ? 0.01f : -0.01f;   // +, +, -, -
+        y.push_back(x.back() + noise);
+    }
+    Figure fig({.width = 1000, .height = 500});
+    auto&  ax = fig.subplot(1, 1, 1);
+    auto&  s  = ax.line(x, y);
+    ax.xlim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 1000.0f, 500.0f});
+
+    const double w = measure::slope_half_window(&ax, 5.0);
+    EXPECT_NEAR(w, measure::SLOPE_HALF_WINDOW_PX * 0.01, 1e-9);
+    for (size_t i : {4000u, 4001u, 4002u, 4003u})
+    {
+        float adjacent = 0.0f;
+        ASSERT_TRUE(measure::point_derivative(s, i, adjacent));
+        EXPECT_GT(std::abs(adjacent - 1.0f), 5.0f) << i;   // the noise, not the curve
+        float fitted = 0.0f;
+        ASSERT_TRUE(measure::point_derivative(s, i, fitted, w));
+        EXPECT_NEAR(fitted, 1.0f, 0.1f) << i;
+    }
+    // At the ends the window is one-sided.
+    float end = 0.0f;
+    ASSERT_TRUE(measure::point_derivative(s, 0, end, w));
+    EXPECT_NEAR(end, 1.0f, 0.2f);
+}
+
 #ifdef SPECTRA_USE_IMGUI
 TEST(DataTipNav, MarkerSelectionAndMove)
 {

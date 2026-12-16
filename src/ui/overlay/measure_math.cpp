@@ -72,7 +72,7 @@ bool point_at(const Series& series, size_t index, double& x, double& y)
     return true;
 }
 
-bool point_derivative(const Series& series, size_t index, float& dy_dx)
+bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window)
 {
     // A slope only means something along a drawn curve: scatter points are
     // unordered samples, so their neighbours in memory are arbitrary.
@@ -92,11 +92,54 @@ bool point_derivative(const Series& series, size_t index, float& dy_dx)
         if (!((a > 0.0f && b > 0.0f) || (a < 0.0f && b < 0.0f)))
             return false;
     }
+    if (half_window > 0.0 && std::isfinite(half_window))
+    {
+        // Least-squares slope over the samples within ±half_window (S3-16:
+        // adjacent noisy samples gave -0.75 then -13.45 a few pixels apart).
+        // Bounded, so a huge window stays cheap.
+        constexpr size_t MAX_SIDE = 4096;
+        const double     xi       = s.x[index];
+        size_t           a        = lo;
+        size_t           b        = hi;
+        while (a > 0 && index - a < MAX_SIDE && std::abs(xi - s.x[a - 1]) <= half_window)
+            --a;
+        while (b + 1 < s.count && b - index < MAX_SIDE && std::abs(s.x[b + 1] - xi) <= half_window)
+            ++b;
+        // The window must not run back on itself (x monotonic at its ends).
+        if (a < index && index < b && (s.x[a] < xi) != (s.x[b] > xi))
+            return false;
+        double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+        for (size_t k = a; k <= b; ++k)
+        {
+            const double x = static_cast<double>(s.x[k]) - xi;
+            const double y = s.y[k];
+            if (!std::isfinite(x) || !std::isfinite(y))
+                continue;
+            n += 1.0;
+            sx += x;
+            sy += y;
+            sxx += x * x;
+            sxy += x * y;
+        }
+        const double den = n * sxx - sx * sx;
+        if (n < 2.0 || !(std::abs(den) > 0.0))
+            return false;
+        dy_dx = static_cast<float>((n * sxy - sx * sy) / den);
+        return std::isfinite(dy_dx);
+    }
     const float dx = s.x[hi] - s.x[lo];
     if (!(std::abs(dx) > 1e-30f))
         return false;
     dy_dx = (s.y[hi] - s.y[lo]) / dx;
     return std::isfinite(dy_dx);
+}
+
+double slope_half_window(const Axes* axes, double x)
+{
+    if (!axes)
+        return 0.0;
+    return SLOPE_HALF_WINDOW_PX
+           * pixel_resolution(axes->xscale(), axes->x_limits(), axes->viewport().w, x);
 }
 
 bool is_local_extremum(const Series& series, size_t index)

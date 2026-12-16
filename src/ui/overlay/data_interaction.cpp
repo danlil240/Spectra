@@ -108,11 +108,14 @@ bool DataInteraction::select_point(const Series* series, size_t point_index)
     }
 
     // dy/dx at the selected point (line series with monotonic x only).
-    float      dy_dx       = 0.0f;
-    const bool dy_dx_valid = measure::point_derivative(*series, point_index, dy_dx);
-
     // Absolute x/y = series x_offset/y_offset + stored relative float.
     const double abs_x = static_cast<double>(x_data[point_index]) + series->x_offset();
+    float        dy_dx = 0.0f;
+    const bool   dy_dx_valid =
+        measure::point_derivative(*series,
+                                  point_index,
+                                  dy_dx,
+                                  measure::slope_half_window(target_axes, abs_x));
     const double abs_y = static_cast<double>(y_data[point_index]) + series->y_offset();
 
     markers_.clear();
@@ -2122,8 +2125,13 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     }
 
     // dy/dx at the nearest point (2D line samples with monotonic x only).
+    // Over the samples within a few pixels, so noise does not swamp it (S3-16).
     if (best.found && !best.is_3d && best.series && best.kind == HoverHitKind::Vertex)
-        best.dy_dx_valid = measure::point_derivative(*best.series, best.point_index, best.dy_dx);
+        best.dy_dx_valid =
+            measure::point_derivative(*best.series,
+                                      best.point_index,
+                                      best.dy_dx,
+                                      measure::slope_half_window(best.axes, best.data_x));
 
     return best;
 }

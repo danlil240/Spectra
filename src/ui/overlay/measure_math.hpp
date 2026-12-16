@@ -35,7 +35,16 @@ bool point_at(const Series& series, size_t index, double& x, double& y);
 // Central-difference dy/dx at sample @p index (one-sided at the ends).
 // Line series only, and only where x is monotonic through the sample;
 // false for scatter series, x reversals and non-finite results.
-bool point_derivative(const Series& series, size_t index, float& dy_dx);
+// With @p half_window > 0 (data X units) the slope is the least-squares fit
+// of the samples within ±half_window of the sample (at least its
+// neighbours), so dense noisy data reads the slope of the curve as drawn,
+// not of two adjacent noisy samples.
+bool point_derivative(const Series& series, size_t index, float& dy_dx, double half_window = 0.0);
+
+// Readout slope window: data X distance of SLOPE_HALF_WINDOW_PX screen pixels
+// at @p x on @p axes (0 when unknown, which means adjacent samples).
+inline constexpr double SLOPE_HALF_WINDOW_PX = 5.0;
+double                  slope_half_window(const Axes* axes, double x);
 
 // True when sample @p index of a line series is a local maximum or minimum
 // (higher, or lower, than both neighbours; one side of a flat top counts).

@@ -174,7 +174,10 @@ void DataMarkerManager::refresh_from_series()
             {
                 m.data_x      = x;
                 m.data_y      = y;
-                m.dy_dx_valid = measure::point_derivative(*m.series, m.point_index, m.dy_dx);
+                m.dy_dx_valid = measure::point_derivative(*m.series,
+                                                          m.point_index,
+                                                          m.dy_dx,
+                                                          measure::slope_half_window(m.axes, x));
                 if (!m.dy_dx_valid)
                     m.dy_dx = 0.0f;
             }
@@ -264,7 +267,10 @@ bool DataMarkerManager::move_to_point(size_t idx, size_t point_index)
     m.data_x      = x;
     m.data_y      = y;
     m.point_index = point_index;
-    m.dy_dx_valid = measure::point_derivative(*m.series, point_index, m.dy_dx);
+    m.dy_dx_valid = measure::point_derivative(*m.series,
+                                              point_index,
+                                              m.dy_dx,
+                                              measure::slope_half_window(m.axes, x));
     if (!m.dy_dx_valid)
         m.dy_dx = 0.0f;
     return true;

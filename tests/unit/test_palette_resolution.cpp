@@ -412,3 +412,23 @@ TEST(PaletteResolution, FigureModelAssignsPerAxesSlotsAndExplicitColorClearsThem
     EXPECT_EQ(ser[1].color_index, -1);   // explicit after set_series_color
     EXPECT_EQ(ser[2].color_index, 0);    // first series of axes 1
 }
+
+// X5: series 31-40 on a dark canvas were mixed 80% toward white and became
+// near-white pastels that were hard to tell apart.  Every pass keeps at least
+// 40% of its palette colour's saturation (channel spread).
+TEST(PaletteResolution, LaterPassesKeepTheirColour)
+{
+    auto spread = [](const Color& c)
+    { return std::max({c.r, c.g, c.b}) - std::min({c.r, c.g, c.b}); };
+    for (size_t i = 0; i < spectra::palette::default_cycle_size; ++i)
+    {
+        const Color base = spectra::palette::default_cycle[i];
+        if (spread(base) < 0.1f)
+            continue;   // the grey slot has no colour to keep
+        for (size_t pass = 1; pass <= 3; ++pass)
+        {
+            const Color c = spectra::ui::palette_pass_shade(base, pass, false);
+            EXPECT_GE(spread(c), 0.4f * spread(base)) << "slot " << i << ", pass " << pass;
+        }
+    }
+}

@@ -2976,16 +2976,28 @@ spectra::Color palette_pass_shade(const spectra::Color& base, size_t pass, bool 
 {
     if (pass == 0)
         return base;
-    // Each pass mixes further away from the canvas (toward white on a dark
-    // canvas, black on a light one), which only adds contrast: a shade toward
-    // the canvas could fall under AUTO_SERIES_MIN_CONTRAST and be pushed back
-    // onto the palette colour.  Repeats after the last shade.
-    // A colour already near that end (the light grey of the dark palette)
-    // has no room there and goes the other way, by less.
-    static constexpr float SHADES[] = {0.30f, 0.55f, 0.80f};
-    float                  t        = SHADES[(pass - 1) % std::size(SHADES)];
-    float                  to       = light_background ? 0.0f : 1.0f;
-    const float            room =
+    // Each pass mixes away from the canvas (toward white on a dark canvas,
+    // black on a light one), which adds contrast.  On a dark canvas the
+    // passes alternate: lighter, then deeper (toward the canvas, by an amount
+    // that keeps the bright dark-theme palettes above
+    // AUTO_SERIES_MIN_CONTRAST), then lighter again: mixing 80% toward white
+    // for the third pass made series 31-40 near-white pastels that were hard
+    // to tell apart (X5).  Light-theme palettes are already near the contrast
+    // floor, so a shade toward a light canvas would be pushed back onto the
+    // palette colour; there every pass goes darker.  Repeats after the last
+    // shade.  A colour already near the target end (the light grey of the
+    // dark palette) has no room there and goes the other way, by less.
+    static constexpr float DARK_SHADES[]  = {0.30f, -0.35f, 0.55f};
+    static constexpr float LIGHT_SHADES[] = {0.30f, 0.55f, 0.80f};
+    float                  t = light_background ? LIGHT_SHADES[(pass - 1) % std::size(LIGHT_SHADES)]
+                                                : DARK_SHADES[(pass - 1) % std::size(DARK_SHADES)];
+    float                  to = light_background ? 0.0f : 1.0f;
+    if (t < 0.0f)
+    {
+        to = 1.0f - to;
+        t  = -t;
+    }
+    const float room =
         std::max({std::abs(to - base.r), std::abs(to - base.g), std::abs(to - base.b)});
     if (room < 0.35f)
     {

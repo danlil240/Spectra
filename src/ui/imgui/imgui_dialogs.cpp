@@ -1385,7 +1385,10 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
         }
         menu_state.legend_visible  = figure.legend().visible;
         menu_state.legend_position = static_cast<int>(figure.legend().position);
-        const auto items           = build_axes_context_menu(menu_state, command_registry_);
+        // On a series the subplot's items fold into one "Subplot 1" submenu.
+        if (context_menu_series_)
+            menu_state.subplot_submenu = axes_label;
+        const auto items = build_axes_context_menu(menu_state, command_registry_);
 
         // Header: the series name over a menu opened on a series, else the axes.
         auto draw_caption = [&colors](const std::string& text)
@@ -1842,7 +1845,6 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 context_menu_series_ = nullptr;
             }
             draw_separator();
-            draw_caption(axes_label);
         }
 
         auto draw_link_groups = [&]()
@@ -1986,6 +1988,54 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             }
         };
 
+        // The rows of a submenu; a row with children (a series menu's "Subplot 1" >
+        // "Y Scale") opens a nested submenu.
+        auto draw_submenu_items = [&](auto& self, const std::vector<AxesMenuItem>& children) -> void
+        {
+            for (const auto& child : children)
+            {
+                if (child.kind == AxesMenuItemKind::Separator)
+                {
+                    ImGui::Separator();
+                    continue;
+                }
+                if (child.kind == AxesMenuItemKind::LinkGroupsInfo)
+                {
+                    draw_link_groups();
+                    continue;
+                }
+                if (child.kind == AxesMenuItemKind::Submenu)
+                {
+                    if (ImGui::BeginMenu(child.label.c_str()))
+                    {
+                        self(self, child.children);
+                        ImGui::EndMenu();
+                    }
+                    continue;
+                }
+                const bool choice = child.kind == AxesMenuItemKind::XScale
+                                    || child.kind == AxesMenuItemKind::YScale
+                                    || child.kind == AxesMenuItemKind::LegendVisible
+                                    || child.kind == AxesMenuItemKind::LegendPosition
+                                    || child.kind == AxesMenuItemKind::SpectrumTimeUnit;
+                if (child.danger)
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.error));
+                const bool picked =
+                    ImGui::MenuItem(child.label.c_str(),
+                                    child.shortcut.empty() ? nullptr : child.shortcut.c_str(),
+                                    child.checked);
+                if (child.danger)
+                    ImGui::PopStyleColor();
+                if (!picked)
+                    continue;
+                ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
+                if (choice)
+                    apply_axes_menu_choice(figure, ax_2d, child);
+                else
+                    run_item(child);
+            }
+        };
+
         for (size_t i = 0; i < items.size(); ++i)
         {
             const auto& it = items[i];
@@ -2014,39 +2064,7 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 const std::string menu_id = it.label + "##axes_ctx_" + std::to_string(i);
                 if (ImGui::BeginMenu(menu_id.c_str()))
                 {
-                    for (const auto& child : it.children)
-                    {
-                        if (child.kind == AxesMenuItemKind::Separator)
-                        {
-                            ImGui::Separator();
-                            continue;
-                        }
-                        if (child.kind == AxesMenuItemKind::LinkGroupsInfo)
-                        {
-                            draw_link_groups();
-                            continue;
-                        }
-                        const bool choice = child.kind == AxesMenuItemKind::XScale
-                                            || child.kind == AxesMenuItemKind::YScale
-                                            || child.kind == AxesMenuItemKind::LegendVisible
-                                            || child.kind == AxesMenuItemKind::LegendPosition
-                                            || child.kind == AxesMenuItemKind::SpectrumTimeUnit;
-                        if (child.danger)
-                            ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(colors.error));
-                        const bool picked = ImGui::MenuItem(
-                            child.label.c_str(),
-                            child.shortcut.empty() ? nullptr : child.shortcut.c_str(),
-                            child.checked);
-                        if (child.danger)
-                            ImGui::PopStyleColor();
-                        if (!picked)
-                            continue;
-                        ui::log_ui_action("axes_context_menu", child.label.c_str(), "ok");
-                        if (choice)
-                            apply_axes_menu_choice(figure, ax_2d, child);
-                        else
-                            run_item(child);
-                    }
+                    draw_submenu_items(draw_submenu_items, it.children);
                     ImGui::EndMenu();
                 }
                 ImGui::PopStyleColor();

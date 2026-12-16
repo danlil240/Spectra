@@ -72,6 +72,10 @@ struct AxesContextMenuState
     std::string spectrum_auto_unit = "s";
     // The figure is a spectrum / spectrogram tab: offer Spectrum Options...
     bool spectrum_figure = false;
+    // The menu opened on a series (its own items are drawn above the list):
+    // the subplot's items go into one submenu with this label ("Subplot 1"),
+    // so the series menu fits the window.  Empty: the plain subplot menu.
+    std::string subplot_submenu;
 };
 
 // Builds the ordered item list for the axes context menu.  Command items are

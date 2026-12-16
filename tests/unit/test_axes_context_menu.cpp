@@ -421,3 +421,63 @@ TEST(AxesContextMenu, LinkAndExportItemsSitInSubmenus)
         png_top = png_top || it.command_id == "file.export_png";
     EXPECT_TRUE(png_top);
 }
+
+// Smoke test of the QA round 2 batch: opened on a series, the menu listed the
+// series items above the whole subplot menu (~40 rows, taller than a 900 px
+// window) and Show Spectrum / Show Spectrogram twice.  The subplot's items now
+// sit in one submenu named after the subplot; the selection items stay.
+TEST(AxesContextMenu, OnASeriesTheSubplotItemsFoldIntoOneSubmenu)
+{
+    CommandRegistry reg;
+    register_menu_commands(reg);
+    reg.register_command("view.back", "Previous View", []() {}, "Alt+Left", "Test");
+    reg.register_command("figure.add_subplot_below", "Add Subplot Below", []() {}, "", "Test");
+
+    AxesContextMenuState st;
+    st.has_series_clipboard = true;
+    st.selected_series      = 1;
+    st.spectrum_views       = true;
+    st.has_multiple_axes    = true;
+    const auto plain        = build_axes_context_menu(st, &reg);
+
+    st.subplot_submenu = "Subplot 1";
+    const auto items   = build_axes_context_menu(st, &reg);
+    expect_well_formed_separators(items);
+
+    // Top level: the selection actions, the spectrum options, one subplot row.
+    ASSERT_EQ(items.back().kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items.back().label, "Subplot 1");
+    EXPECT_NE(find_submenu(items, "Spectrum Time Unit"), nullptr);
+    for (const auto& it : items)
+    {
+        EXPECT_NE(it.kind, AxesMenuItemKind::AxesProperties);
+        EXPECT_FALSE(it.kind == AxesMenuItemKind::Command && it.command_id.rfind("view.", 0) == 0)
+            << it.label;
+    }
+    // Spectrum options first, under the series' own Show Spectrum, then the selection.
+    EXPECT_EQ(items.front().kind, AxesMenuItemKind::Submenu);
+    EXPECT_EQ(items.front().label, "Spectrum Time Unit");
+    EXPECT_NE(find_kind(items, AxesMenuItemKind::CopySeries), nullptr);
+    // The series items above the list already offer its spectrum.
+    EXPECT_EQ(find_command(items, "data.show_spectrum"), nullptr);
+    EXPECT_EQ(find_command(items, "data.show_spectrogram"), nullptr);
+    EXPECT_NE(find_command(items, "data.spectrum_options"), nullptr);
+    EXPECT_LE(count_actions(items), 7u);
+
+    // Everything of the subplot menu is still there, in the submenu.
+    const auto& sub = items.back().children;
+    expect_well_formed_separators(sub);
+    EXPECT_EQ(sub.front().kind, AxesMenuItemKind::AxesProperties);
+    for (const char* id :
+         {"view.autofit", "view.back", "figure.add_subplot_below", "file.copy_to_clipboard"})
+        EXPECT_NE(find_command(sub, id), nullptr) << id;
+    EXPECT_NE(find_submenu(sub, "Y Scale"), nullptr);
+    EXPECT_NE(find_submenu(sub, "Link Axes"), nullptr);
+    EXPECT_NE(find_submenu(sub, "Export"), nullptr);
+    EXPECT_EQ(find_kind(sub, AxesMenuItemKind::CopySeries), nullptr);
+
+    // The plain subplot menu (no series under the click) is unchanged.
+    EXPECT_EQ(find_submenu(plain, "Subplot 1"), nullptr);
+    EXPECT_EQ(plain.front().kind, AxesMenuItemKind::AxesProperties);
+    EXPECT_NE(find_command(plain, "data.show_spectrum"), nullptr);
+}

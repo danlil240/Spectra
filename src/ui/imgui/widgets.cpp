@@ -1862,18 +1862,31 @@ void sparkline(const char*            id,
     float  step       = w / static_cast<float>(n > 1 ? n - 1 : 1);
     float  baseline_y = pos.y + height;
 
-    // Build polyline for fill
-    std::vector<ImVec2> fill_pts;
-    fill_pts.reserve(n + 2);
-    fill_pts.emplace_back(pos.x, baseline_y);
-    for (size_t i = 0; i < n; ++i)
+    // Fill under the curve, one quad (convex) per segment down to the
+    // baseline.  The area under a curve is not convex: filled as one convex
+    // polygon it was drawn as a fan of streaks across the dips (S2-28).
+    // No anti-aliasing fringe, so neighbouring quads leave no seams.
+    if (n > 1)
     {
-        float x = pos.x + static_cast<float>(i) * step;
-        float y = pos.y + height - ((values[i] - vmin) / range) * height;
-        fill_pts.emplace_back(x, y);
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        draw->PrimReserve(static_cast<int>(n - 1) * 6, static_cast<int>(n - 1) * 4);
+        for (size_t i = 0; i + 1 < n; ++i)
+        {
+            const float x0 = pos.x + static_cast<float>(i) * step;
+            const float x1 = pos.x + static_cast<float>(i + 1) * step;
+            const float y0 = pos.y + height - ((values[i] - vmin) / range) * height;
+            const float y1 = pos.y + height - ((values[i + 1] - vmin) / range) * height;
+            draw->PrimQuadUV(ImVec2(x0, baseline_y),
+                             ImVec2(x0, y0),
+                             ImVec2(x1, y1),
+                             ImVec2(x1, baseline_y),
+                             uv,
+                             uv,
+                             uv,
+                             uv,
+                             fill_col);
+        }
     }
-    fill_pts.emplace_back(pos.x + w, baseline_y);
-    draw->AddConvexPolyFilled(fill_pts.data(), static_cast<int>(fill_pts.size()), fill_col);
 
     // Draw line
     for (size_t i = 0; i + 1 < n; ++i)

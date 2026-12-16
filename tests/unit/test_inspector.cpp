@@ -761,4 +761,48 @@ TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
     }
 }
 
+// QA S2-28: the series PREVIEW sparkline filled the area under its curve as
+// one convex polygon, which drew fan-shaped streaks above every dip.  The
+// fill now covers exactly the area under the curve.
+TEST_F(InspectorImGui, SparklineFillStaysUnderTheCurve)
+{
+    const std::vector<float> values = {0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.5f, 0.0f};
+    const float              w = 300.0f, h = 40.0f;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 200.0f));
+    ImGui::Begin("spark");
+    widgets::sparkline("##s", values, w, h, spectra::Color{0.2f, 0.6f, 1.0f, 1.0f});
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    // Fill triangles: all three vertices in the fill colour (alpha 0.15);
+    // anti-aliasing fringes fade to alpha 0 and the line is opaque.
+    auto is_fill = [](ImU32 c)
+    {
+        const unsigned a = (c >> IM_COL32_A_SHIFT) & 0xFF;
+        return a >= 30 && a <= 45;
+    };
+    double fill_area = 0.0;
+    for (int i = 0; i + 2 < dl->IdxBuffer.Size; i += 3)
+    {
+        const ImDrawVert& a = dl->VtxBuffer[dl->IdxBuffer[i]];
+        const ImDrawVert& b = dl->VtxBuffer[dl->IdxBuffer[i + 1]];
+        const ImDrawVert& c = dl->VtxBuffer[dl->IdxBuffer[i + 2]];
+        if (!is_fill(a.col) || !is_fill(b.col) || !is_fill(c.col))
+            continue;
+        fill_area += std::abs((b.pos.x - a.pos.x) * (c.pos.y - a.pos.y)
+                              - (c.pos.x - a.pos.x) * (b.pos.y - a.pos.y))
+                     * 0.5;
+    }
+    ImGui::End();
+    ImGui::EndFrame();
+
+    // Area under the curve: trapezoids of width w / 6.
+    const double step  = w / static_cast<double>(values.size() - 1);
+    double       under = 0.0;
+    for (size_t i = 0; i + 1 < values.size(); ++i)
+        under += 0.5 * (values[i] + values[i + 1]) * h * step;
+    EXPECT_NEAR(fill_area, under, under * 0.01);
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

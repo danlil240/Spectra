@@ -26,6 +26,8 @@
     #include "ui/theme/icons.hpp"
 #endif
 
+#include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -34,6 +36,26 @@
 
 namespace spectra
 {
+
+#ifdef SPECTRA_USE_IMGUI
+namespace
+{
+// The local clock time, "12:01:03": when a spectrum snapshot was taken.
+std::string clock_now()
+{
+    const std::time_t t = std::time(nullptr);
+    std::tm           tm{};
+    #ifdef _WIN32
+    localtime_s(&tm, &t);
+    #else
+    localtime_r(&t, &tm);
+    #endif
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return buf;
+}
+}   // namespace
+#endif
 
 std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
 {
@@ -128,11 +150,20 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
         }
         std::string    error;
         SpectrumSource source;
+        if (!spectrum_source(*series, view, unit, source, error))
+        {
+            ui_ctx.toasts.error(std::string("No ") + what, error);
+            return;
+        }
+        // A live plot keeps growing: the spectrum is a snapshot and says so
+        // (Refresh Spectrum reads the series again).  S5-32.
+        const Axes* src_axes =
+            !sel.selected_series.empty() ? sel.selected_series.front().axes : sel.axes;
+        source.live       = src_axes && src_axes->has_presented_buffer();
+        source.taken      = clock_now();
         const FigureId id = open_spectrum_figure(*ui_ctx.fig_mgr,
-                                                 *series,
-                                                 view,
+                                                 std::move(source),
                                                  error,
-                                                 unit,
                                                  imgui->spectrum_settings(),
                                                  &source);
         if (id == INVALID_FIGURE_ID)
@@ -158,6 +189,55 @@ std::vector<CommandDescriptor> make_data_commands(CommandContext& ctx)
                     "Data",
                     static_cast<uint16_t>(ui::Icon::Heatmap),
                     [open_spectrum]() { open_spectrum(SpectrumView::Spectrogram); }});
+
+    // Reads the source series of the active spectrum tab again: a live
+    // series has new samples since the snapshot (S5-32).
+    cmds.push_back(
+        {"data.refresh_spectrum",
+         "Refresh Spectrum",
+         "",
+         "Data",
+         static_cast<uint16_t>(ui::Icon::LineChart),
+         [&ui_ctx, sources]()
+         {
+             auto* imgui = ui_ctx.imgui_ui.get();
+             if (!imgui || !ui_ctx.fig_mgr)
+                 return;
+             const FigureId id  = ui_ctx.fig_mgr->active_index();
+             Figure*        fig = ui_ctx.fig_mgr->get_figure(id);
+             const auto     it  = sources->find(id);
+             if (!fig || it == sources->end())
+             {
+                 ui_ctx.toasts.error("Spectrum not refreshed", "The active tab is not a spectrum");
+                 return;
+             }
+             // The source series only while it is still plotted somewhere.
+             bool plotted = false;
+             for (FigureId fid : ui_ctx.fig_mgr->figure_ids())
+             {
+                 const Figure* f = ui_ctx.fig_mgr->get_figure(fid);
+                 if (!f)
+                     continue;
+                 for (const auto& ax : f->axes())
+                 {
+                     if (!ax)
+                         continue;
+                     for (const auto& s : ax->series())
+                         plotted = plotted || s.get() == it->second.series;
+                 }
+             }
+             std::string    error;
+             SpectrumSource fresh = it->second;
+             if (!plotted)
+                 error = "its source series is no longer plotted";
+             if (!plotted || !refresh_spectrum_source(fresh, clock_now(), error)
+                 || !build_spectrum_figure(*fig, fresh, error, imgui->spectrum_settings()))
+             {
+                 ui_ctx.toasts.error("Spectrum not refreshed", error);
+                 return;
+             }
+             it->second = std::move(fresh);
+         }});
 
     cmds.push_back({"data.spectrum_options",
                     "Spectrum Options...",

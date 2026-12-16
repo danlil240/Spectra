@@ -307,3 +307,42 @@ TEST(SpectrumFigure, SettingsChangeTheSpectrum)
     ASSERT_NE(image, nullptr);
     EXPECT_EQ(image->rows(), 33u);
 }
+
+// S5-32: the spectrum of a live series says it is a snapshot (how much data,
+// taken when), and Refresh reads the series again with its new samples.
+TEST(SpectrumFigure, LiveSourceIsASnapshotThatRefreshes)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);   // 20 s at 200 Hz
+    auto& series = source.subplot(1, 1, 1).line(x, y);
+    series.label("roll");
+
+    SpectrumSource src;
+    std::string    error;
+    ASSERT_TRUE(
+        spectrum_source(series, SpectrumView::Spectrum, SpectrumTimeUnit::Seconds, src, error))
+        << error;
+    EXPECT_EQ(src.series, &series);
+    EXPECT_EQ(spectrum_snapshot_note(src), "");   // a file: no note
+
+    src.live  = true;
+    src.taken = "12:01:03";
+    Figure fig;
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    EXPECT_EQ(fig.axes().front()->title(),
+              "Spectrum of roll (snapshot: 20.0 s of data, taken 12:01:03)");
+
+    // 20 s more data arrive; Refresh reads all 40 s.
+    std::vector<float> x2, y2;
+    sine(x2, y2, 8000, 200.0, 12.5);
+    series.set_x(x2);
+    series.set_y(y2);
+    ASSERT_TRUE(refresh_spectrum_source(src, "12:01:30", error)) << error;
+    EXPECT_EQ(src.t.size(), 8000u);
+    EXPECT_TRUE(src.live);
+    EXPECT_EQ(src.series, &series);
+    ASSERT_TRUE(build_spectrum_figure(fig, src, error)) << error;
+    EXPECT_EQ(fig.axes().front()->title(),
+              "Spectrum of roll (snapshot: 40.0 s of data, taken 12:01:30)");
+}

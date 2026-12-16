@@ -1265,6 +1265,12 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                 { return "Select one line or scatter series first (click a line)"; };
             xform_items.push_back(std::move(item));
         }
+        // On a spectrum tab: read its source again (a live series grew, S5-32).
+        if (spectrum_is_active_ && spectrum_is_active_()
+            && command_registry_->find("data.refresh_spectrum"))
+            xform_items.emplace_back("Refresh Spectrum",
+                                     [this]()
+                                     { command_registry_->execute("data.refresh_spectrum"); });
     }
 
     return xform_items;

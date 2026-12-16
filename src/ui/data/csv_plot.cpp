@@ -445,6 +445,10 @@ size_t plot_csv_selection(Figure& fig, Axes* target, const CsvPlotRequest& reque
             {
                 if (ax.ylabel().empty())
                     ax.ylabel(data.header(static_cast<size_t>(y_cols[k])));
+                // Each column's histogram is alone on its subplot: the next
+                // palette colour per column, as lines on one axes get.
+                if (request.kind == PlotKind::Histogram && line->has_auto_color())
+                    line->set_auto_color_index(static_cast<int>(k));
                 draw_as(fig, ax, *line, request.kind);
                 made.push_back(&ax);
                 ++added;

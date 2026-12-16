@@ -686,6 +686,41 @@ TEST(PlotKindCsv, HistogramSubplotsDoNotShareX)
     EXPECT_NE(dynamic_cast<HistogramSeries*>(fig.axes()[1]->series()[0].get()), nullptr);
 }
 
+TEST(PlotKindCsv, HistogramSubplotsTakeTheNextPaletteColour)
+{
+    const auto data = csv("t,a,b,c\n0,1,5,2\n1,2,4,3\n2,3,9,1\n");
+    Figure     fig;
+    plot_csv_selection(fig,
+                       nullptr,
+                       request_for(data, {1, 2, 3}, PlotKind::Histogram, CsvPlotLayout::Subplots));
+    ASSERT_EQ(fig.axes().size(), 3u);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ(fig.axes()[i]->series().size(), 1u);
+        const Series& h = *fig.axes()[i]->series()[0];
+        EXPECT_NE(dynamic_cast<const HistogramSeries*>(&h), nullptr);
+        EXPECT_EQ(h.auto_color_index(), static_cast<int>(i));   // not all slot 0
+    }
+}
+
+TEST(PlotKindConvert, HistogramOfASeriesKeepsItsColour)
+{
+    Fixture f;
+    f.ax().line(ramp(5), ramp(5));
+    auto& b = f.ax().line(ramp(5), ramp(5, 2.0f));
+    ASSERT_EQ(b.auto_color_index(), 1);
+    const auto r = plot_histograms(f.host,
+                                   1,
+                                   &f.ax(),
+                                   {*snapshot_as(b, PlotKind::Histogram)},
+                                   "b",
+                                   {},
+                                   {},
+                                   "Plot as Histogram");
+    ASSERT_EQ(r.made.size(), 1u);
+    EXPECT_EQ(r.made[0]->auto_color_index(), 1);
+}
+
 TEST(PlotKindCsv, HistogramNextToOtherDataGoesBelow)
 {
     const auto data = csv("t,a\n0,1\n1,2\n2,3\n");

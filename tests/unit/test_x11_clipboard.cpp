@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -401,7 +402,31 @@ TEST_F(X11Clipboard, AbandonedPasteDoesNotKillOrHangTheApp)
     {
         for (int i = 0; i < 40; ++i)
         {
-            if (!spectra::platform::x11_serve_clipboard_text(text))
+            // Taking the selection is setup, not what this test checks: retry
+            // it, and say what the display looked like if it keeps failing.
+            bool served = false;
+            for (int attempt = 0; attempt < 5 && !served; ++attempt)
+            {
+                served = spectra::platform::x11_serve_clipboard_text(text);
+                if (served)
+                    break;
+                Display* probe = XOpenDisplay(nullptr);
+                Window   owner = None;
+                if (probe)
+                {
+                    owner = XGetSelectionOwner(probe, XInternAtom(probe, "CLIPBOARD", False));
+                    XCloseDisplay(probe);
+                }
+                std::fprintf(stderr,
+                             "abandoned paste %d: the clipboard server did not start (attempt "
+                             "%d; display %s, CLIPBOARD owner 0x%lx)\n",
+                             i,
+                             attempt + 1,
+                             probe ? "opens" : "does not open",
+                             static_cast<unsigned long>(owner));
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (!served)
                 ::_exit(3);
             abandon_incr_paste();
             spectra::platform::x11_stop_clipboard_server();

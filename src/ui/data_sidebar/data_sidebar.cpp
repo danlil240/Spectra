@@ -515,9 +515,16 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                                               "plot");
         }
 
-        // Context menu.
-        if (ImGui::BeginPopupContextItem("##ctx"))
+        // Context menu.  The panel's zero item spacing must not reach it:
+        // ImGui takes the gap between a label and its shortcut ("Remove from
+        // Plot   Enter") from ItemSpacing.x when the popup begins.
+        const ImVec2 menu_spacing(ui::tokens::SPACE_2, ui::tokens::SPACE_2);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, menu_spacing);
+        const bool menu_open = ImGui::BeginPopupContextItem("##ctx");
+        ImGui::PopStyleVar();
+        if (menu_open)
         {
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, menu_spacing);
             model_.select(static_cast<size_t>(i));
             auto pick = [&](Pending what)
             {
@@ -611,6 +618,7 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                         break;
                 }
             }
+            ImGui::PopStyleVar();
             ImGui::EndPopup();
         }
 

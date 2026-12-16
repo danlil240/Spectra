@@ -199,4 +199,22 @@ TEST_F(ContextMenuInputGpu, OneRightClickOnALineSelectsItAndOpensItsMenu)
         << "the right-click did not select the line under it";
 }
 
+// With a menu open, a right-click on a line elsewhere only closed the menu;
+// a second right-click opened the line's.  As in any desktop app, the one
+// right-click now closes the open menu and opens the one for the line.
+TEST_F(ContextMenuInputGpu, RightClickOnALineWhileAMenuIsOpenOpensItsMenu)
+{
+    right_click(560.0f, 100.0f);   // empty plot area: the axes menu
+    ASSERT_EQ(open_popups(), 1) << "the right-click did not open the axes menu";
+    ImGuiWindow* first = popup(0);
+    ASSERT_FALSE(ui_->selection_context().is_selected(line_));
+    ASSERT_FALSE(first->Rect().Contains(ImVec2(200.0f, 180.0f)));
+
+    right_click(200.0f, 180.0f);   // on the line, off the menu
+    ASSERT_EQ(open_popups(), 1) << "the menu closed and no other opened";
+    EXPECT_TRUE(ui_->selection_context().is_selected(line_));
+    EXPECT_TRUE(popup(0)->Rect().Contains(ImVec2(201.0f, 181.0f)))
+        << "the menu did not move to the right-click";
+}
+
 #endif   // SPECTRA_USE_IMGUI

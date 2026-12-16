@@ -1220,8 +1220,11 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
     // Detect right-click context intent on PRESS, but only open on RELEASE
     // when there was no drag. This prevents right-drag zoom from spawning a
     // popup that steals the next left click (e.g. first play click after zoom).
+    // A press that only closes an open menu or popup (it is off them) still
+    // counts: one right-click elsewhere on the plot closes the old menu and
+    // opens a new one, as in any desktop app.
     ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !io.WantCaptureMouse)
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !io.WantCaptureMouseUnlessPopupClose)
     {
         AxesBase* hit       = input_handler_->hit_test_all_axes(static_cast<double>(io.MousePos.x),
                                                           static_cast<double>(io.MousePos.y));

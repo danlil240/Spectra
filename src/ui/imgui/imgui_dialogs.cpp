@@ -1285,8 +1285,12 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             if (figure.all_axes()[i].get() == ax_base)
                 axes_idx = static_cast<int>(i);
         }
+        // The subplot's title names it best ("Pitch (deg)"); untitled ones go by number.
         std::string axes_label =
-            (axes_idx >= 0 && axes_count > 1) ? "Subplot " + std::to_string(axes_idx + 1) : "Axes";
+            !ax_base->title().empty()
+                ? ax_base->title()
+                : ((axes_idx >= 0 && axes_count > 1) ? "Subplot " + std::to_string(axes_idx + 1)
+                                                     : "Axes");
         if (ax_3d)
             axes_label += " (3D)";
 
@@ -1345,22 +1349,75 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopStyleColor();
         };
+        // The series of this subplot the series items can act on (its legend entries, twin
+        // included): a menu opened beside a line, or on one of two close lines, picks the
+        // series here instead of needing a pixel-exact right-click (QA S7-14).
+        std::vector<Series*> pickable;
+        {
+            auto collect = [&pickable](AxesBase* a)
+            {
+                if (!a)
+                    return;
+                for (auto& sp : a->series_mut())
+                    if (sp && sp->show_in_legend() && !sp->label().empty())
+                        pickable.push_back(sp.get());
+            };
+            collect(ax_base);
+            if (ax_2d)
+                collect(ax_2d->twin());
+        }
+        auto fit_name = [](const std::string& text)
+        {
+            return fit_label_middle(text,
+                                    300.0f,
+                                    LabelFont::Label,
+                                    [](const std::string& t, LabelFont)
+                                    { return ImGui::CalcTextSize(t.c_str()).x; })
+                .text;
+        };
+        // Lists `pickable`; choosing one keeps the menu open on that series.
+        auto draw_series_picker = [&](const char* label)
+        {
+            if (!ImGui::BeginMenu(label))
+                return;
+            for (size_t k = 0; k < pickable.size(); ++k)
+            {
+                Series*           s    = pickable[k];
+                const std::string name = fit_name(s->label()) + "##pick" + std::to_string(k);
+                if (ImGui::Selectable(name.c_str(),
+                                      s == context_menu_series_,
+                                      ImGuiSelectableFlags_NoAutoClosePopups))
+                {
+                    // No CloseCurrentPopup(): in a submenu it closes the whole menu.
+                    context_menu_series_ = s;
+                    select_only_series(figure, s);
+                }
+            }
+            ImGui::EndMenu();
+        };
         ImGui::PushFont(font_heading_);
         if (context_menu_series_)
         {
-            const std::string name = fit_label_middle(context_menu_series_->label(),
-                                                      300.0f,
-                                                      LabelFont::Label,
-                                                      [](const std::string& t, LabelFont)
-                                                      { return ImGui::CalcTextSize(t.c_str()).x; })
-                                         .text;
-            draw_caption(name.empty() ? std::string("Series") : name);
+            const std::string name = fit_name(context_menu_series_->label());
+            if (pickable.size() > 1)
+                draw_series_picker(
+                    ((name.empty() ? std::string("Series") : name) + "##series_ctx_pick").c_str());
+            else
+                draw_caption(name.empty() ? std::string("Series") : name);
         }
         else
         {
             draw_caption(axes_label);
+            if (!pickable.empty())
+            {
+                ImGui::PopFont();
+                draw_series_picker("Series##series_ctx_pick");
+                ImGui::PushFont(font_heading_);
+            }
         }
         ImGui::PopFont();
+        if (context_menu_series_)   // the picker may have changed it
+            series_owner = find_series_owner(figure, context_menu_series_);
 
         auto draw_separator = [&colors]()
         {

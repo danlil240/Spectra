@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 
@@ -25,6 +26,32 @@ namespace spectra::ui::data_sidebar
 {
 
 class CsvProvider;
+
+// The part of a source / provider row's context menu below the field items,
+// in menu order.  Close (it removes the source from the list) comes last,
+// after a separator, so it is never the item under the pointer when the
+// menu opens (QA S1-14).
+enum class RowMenuItem
+{
+    Start,
+    Stop,
+    ExpandOrCollapse,
+    Open,      // the provider's open_label(), e.g. "Open CSV..."
+    Details,   // the provider's details_label()
+    Separator,
+    Close,
+};
+struct RowMenuState
+{
+    bool              source_row       = false;   // a Source row (Start/Stop/Close apply)
+    DataSource::State state            = DataSource::State::Static;
+    bool              can_close        = false;
+    bool              can_expand       = false;   // a container row while not searching
+    bool              provider_actions = false;   // a Provider or Source row
+    bool              has_open         = false;
+    bool              has_details      = false;
+};
+std::vector<RowMenuItem> row_menu_items(const RowMenuState& s);
 
 class DataSidebar
 {

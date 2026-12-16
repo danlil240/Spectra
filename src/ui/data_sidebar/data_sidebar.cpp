@@ -26,6 +26,28 @@
 namespace spectra::ui::data_sidebar
 {
 
+std::vector<RowMenuItem> row_menu_items(const RowMenuState& s)
+{
+    std::vector<RowMenuItem> items;
+    if (s.source_row && s.state == DataSource::State::Stopped)
+        items.push_back(RowMenuItem::Start);
+    if (s.source_row && s.state == DataSource::State::Running)
+        items.push_back(RowMenuItem::Stop);
+    if (s.can_expand)
+        items.push_back(RowMenuItem::ExpandOrCollapse);
+    if (s.provider_actions && s.has_open)
+        items.push_back(RowMenuItem::Open);
+    if (s.provider_actions && s.has_details)
+        items.push_back(RowMenuItem::Details);
+    if (s.source_row && s.can_close)
+    {
+        if (!items.empty())
+            items.push_back(RowMenuItem::Separator);
+        items.push_back(RowMenuItem::Close);
+    }
+    return items;
+}
+
 bool DataSidebar::close_source_row(size_t row)
 {
     const auto& rows = model_.rows();
@@ -523,26 +545,49 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
                     }
                 }
             }
-            if (r.kind == RowKind::Source && src)
+            RowMenuState ms;
+            ms.source_row = r.kind == RowKind::Source && src;
+            ms.state      = src ? src->state : DataSource::State::Static;
+            ms.can_close  = prov && prov->supports_close();
+            ms.can_expand = is_container(r.kind) && !model_.filtering();
+            ms.provider_actions =
+                prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source);
+            const std::string open_label    = ms.provider_actions ? prov->open_label() : "";
+            const std::string details_label = ms.provider_actions ? prov->details_label() : "";
+            ms.has_open                     = !open_label.empty();
+            ms.has_details                  = !details_label.empty();
+            for (const RowMenuItem item : row_menu_items(ms))
             {
-                if (src->state == DataSource::State::Stopped && ImGui::MenuItem("Start"))
-                    pick(Pending::StartSource);
-                if (src->state == DataSource::State::Running && ImGui::MenuItem("Stop"))
-                    pick(Pending::StopSource);
-                if (prov && prov->supports_close() && ImGui::MenuItem("Close"))
-                    pick(Pending::CloseSource);
-            }
-            if (is_container(r.kind) && !model_.filtering()
-                && ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
-                pick(Pending::ToggleRow);
-            if (prov && (r.kind == RowKind::Provider || r.kind == RowKind::Source))
-            {
-                const std::string open = prov->open_label();
-                if (!open.empty() && ImGui::MenuItem(open.c_str()))
-                    pick(Pending::OpenProvider);
-                const std::string details = prov->details_label();
-                if (!details.empty() && ImGui::MenuItem(details.c_str()))
-                    pick(Pending::DetailsProvider);
+                switch (item)
+                {
+                    case RowMenuItem::Start:
+                        if (ImGui::MenuItem("Start"))
+                            pick(Pending::StartSource);
+                        break;
+                    case RowMenuItem::Stop:
+                        if (ImGui::MenuItem("Stop"))
+                            pick(Pending::StopSource);
+                        break;
+                    case RowMenuItem::ExpandOrCollapse:
+                        if (ImGui::MenuItem(r.expanded ? "Collapse" : "Expand"))
+                            pick(Pending::ToggleRow);
+                        break;
+                    case RowMenuItem::Open:
+                        if (ImGui::MenuItem(open_label.c_str()))
+                            pick(Pending::OpenProvider);
+                        break;
+                    case RowMenuItem::Details:
+                        if (ImGui::MenuItem(details_label.c_str()))
+                            pick(Pending::DetailsProvider);
+                        break;
+                    case RowMenuItem::Separator:
+                        ImGui::Separator();
+                        break;
+                    case RowMenuItem::Close:
+                        if (ImGui::MenuItem("Close"))
+                            pick(Pending::CloseSource);
+                        break;
+                }
             }
             ImGui::EndPopup();
         }

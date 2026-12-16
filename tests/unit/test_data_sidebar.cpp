@@ -778,6 +778,43 @@ TEST(DataSidebar, ClosingACsvFileCanBeUndone)
     std::filesystem::remove(path);
 }
 
+// QA S1-14: a source's context menu opened with Close as its first item,
+// under the pointer.  Close is now last, after a separator.
+TEST(DataSidebar, CloseIsTheLastSourceMenuItemAfterASeparator)
+{
+    RowMenuState csv_file;
+    csv_file.source_row       = true;
+    csv_file.can_close        = true;
+    csv_file.can_expand       = true;
+    csv_file.provider_actions = true;
+    csv_file.has_open         = true;
+    EXPECT_EQ(row_menu_items(csv_file),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse,
+                                        RowMenuItem::Open,
+                                        RowMenuItem::Separator,
+                                        RowMenuItem::Close}));
+
+    RowMenuState live = csv_file;
+    live.state        = DataSource::State::Running;
+    live.has_details  = true;
+    const auto items  = row_menu_items(live);
+    ASSERT_FALSE(items.empty());
+    EXPECT_EQ(items.front(), RowMenuItem::Stop);
+    EXPECT_EQ(items.back(), RowMenuItem::Close);
+
+    // Only Close: no separator above it.
+    RowMenuState only_close;
+    only_close.source_row = true;
+    only_close.can_close  = true;
+    EXPECT_EQ(row_menu_items(only_close), (std::vector<RowMenuItem>{RowMenuItem::Close}));
+
+    // A provider row has no Close.
+    RowMenuState provider = csv_file;
+    provider.source_row   = false;
+    EXPECT_EQ(row_menu_items(provider),
+              (std::vector<RowMenuItem>{RowMenuItem::ExpandOrCollapse, RowMenuItem::Open}));
+}
+
 TEST(DataSidebarProviders, TopicsGroupBySourceAndSubscribe)
 {
     using spectra::ui::topics::TopicsPanel;

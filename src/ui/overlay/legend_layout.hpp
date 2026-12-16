@@ -797,9 +797,12 @@ inline bool fits(const Rect& vp, float w, float h, LegendPosition pos = LegendPo
 // into the "+N more" cell.  Labels keep their font size.  The cap never cuts
 // a legend below INSIDE_MIN_ROWS rows (or the rows it had), so short legends
 // in small subplots stay complete.  Explicit positions are kept: only the box
-// shrinks.
+// shrinks.  A summarised legend is also kept within INSIDE_MAX_WIDTH of the
+// plot width (but always gets one full column), so in a narrow pane it sits
+// in one corner quadrant instead of a band across the whole plot.
 inline constexpr float INSIDE_MAX_COVERAGE = 0.35f;
 inline constexpr float INSIDE_MAX_HEIGHT   = 0.5f;
+inline constexpr float INSIDE_MAX_WIDTH    = 0.5f;
 inline constexpr int   INSIDE_MIN_ROWS     = 4;
 
 // The static legend grid every legend drawer (window, GPU/PNG, SVG) uses:
@@ -842,11 +845,15 @@ inline GridLayout compute_legend_grid(int            n,
     // The small slack keeps float error from dropping a row that exactly fits.
     constexpr float SLACK = 0.01f;
 
-    // 1. A summarised (or oversized) legend stays within INSIDE_MAX_HEIGHT;
-    //    spare width may take extra columns.
-    const float max_h = std::max(min_h(g), INSIDE_MAX_HEIGHT * area.h);
-    if ((g.overflow > 0 || g.width * g.height > limit) && g.height > max_h)
-        g = grid(full_w, max_h + SLACK);
+    // 1. A summarised (or oversized) legend stays within INSIDE_MAX_HEIGHT
+    //    and INSIDE_MAX_WIDTH (one column always fits); spare width within
+    //    that may take extra columns.
+    const float max_h     = std::max(min_h(g), INSIDE_MAX_HEIGHT * area.h);
+    const float one_col_w = 2.0f * pad_x + std::max(col_w, overflow_w);
+    const float max_w     = std::min(full_w, std::max(one_col_w, INSIDE_MAX_WIDTH * area.w));
+    if ((g.overflow > 0 || g.width * g.height > limit)
+        && (g.height > max_h || g.width > max_w + SLACK))
+        g = grid(max_w + SLACK, max_h + SLACK);
 
     // 2. Coverage cap: same width (no extra columns), fewer rows.
     if (g.width * g.height > limit)

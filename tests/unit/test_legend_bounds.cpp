@@ -207,12 +207,14 @@ TEST(LegendCoverageCap, DenseExplicitLegendIsCappedToAShareOfThePlot)
         const auto after  = dense_grid(pos, plot, true);
         // Uncapped, the legend covers most of the plot (the reported defect).
         EXPECT_GT(legend_layout::grid_coverage(before, plot), 0.6f);
-        // Capped: at most INSIDE_MAX_COVERAGE, same width, no scrolling, and
-        // every entry is either shown or counted by "+N more".
+        // Capped: at most INSIDE_MAX_COVERAGE, within half the plot width
+        // (one 226 px column here), no scrolling, and every entry is either
+        // shown or counted by "+N more".
         EXPECT_LE(legend_layout::grid_coverage(after, plot),
                   legend_layout::INSIDE_MAX_COVERAGE + 1e-4f);
         EXPECT_LE(after.height, legend_layout::INSIDE_MAX_HEIGHT * plot.h + 1e-3f);
-        EXPECT_FLOAT_EQ(after.width, before.width);
+        EXPECT_LE(after.width, 0.5f * plot.w + 1e-3f);
+        EXPECT_EQ(after.cols, 1);
         EXPECT_FALSE(after.scroll);
         EXPECT_GT(after.overflow, before.overflow);
         EXPECT_EQ(after.shown + after.overflow, 50);
@@ -279,6 +281,46 @@ TEST(LegendCoverageCap, SummarisedTallColumnIsCappedToHalfThePlotHeight)
     EXPECT_GT(full.height, legend_layout::INSIDE_MAX_HEIGHT * short_plot.h);
     EXPECT_EQ(full.overflow, 0);
     EXPECT_EQ(full.cols, 1);
+}
+
+TEST(LegendCoverageCap, SummarisedLegendInNarrowPaneKeepsToOneQuadrant)
+{
+    // QA S2-40: 61 short labels ("ch00") in the plot of a narrow split pane
+    // at 1024x768.  The legend used two columns, a band across ~85% of the
+    // plot width; now it is one column in a corner quadrant.
+    const Rect plot{420.0f, 112.0f, 235.0f, 560.0f};
+    const auto g = legend_layout::compute_legend_grid(61,
+                                                      82.0f,
+                                                      22.0f,
+                                                      18.0f,
+                                                      70.0f,
+                                                      10.0f,
+                                                      8.0f,
+                                                      legend_layout::COL_GAP,
+                                                      plot,
+                                                      LegendPosition::Best);
+    EXPECT_EQ(g.cols, 1);
+    EXPECT_LE(g.width, 0.5f * plot.w);
+    EXPECT_LE(g.height, legend_layout::INSIDE_MAX_HEIGHT * plot.h + 0.02f);
+    EXPECT_LE(legend_layout::grid_coverage(g, plot), 0.25f);
+    EXPECT_FALSE(g.scroll);
+    EXPECT_GT(g.shown, legend_layout::INSIDE_MIN_ROWS);
+    EXPECT_EQ(g.shown + g.overflow, 61);
+
+    // A column wider than half the plot is still given in full (labels are
+    // not cut further than the plot itself requires).
+    const auto wide = legend_layout::compute_legend_grid(61,
+                                                         160.0f,
+                                                         22.0f,
+                                                         18.0f,
+                                                         70.0f,
+                                                         10.0f,
+                                                         8.0f,
+                                                         legend_layout::COL_GAP,
+                                                         plot,
+                                                         LegendPosition::TopRight);
+    EXPECT_EQ(wide.cols, 1);
+    EXPECT_FLOAT_EQ(wide.width, 180.0f);
 }
 
 TEST(LegendCoverageCap, SmallLegendsAndOutsideStripsAreUnchanged)

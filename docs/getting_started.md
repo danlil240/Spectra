@@ -247,7 +247,7 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 | Action | Shortcut | What it does |
 |--------|----------|--------------|
 | Open... | Ctrl+O | Opens a `.spectra` workspace, figure or layout, or a data file (CSV/TSV, ULog, MCAP). Dropping a file on the window does the same. |
-| Open Recent | | Recently saved or opened `.spectra` files. |
+| Open Recent | | Recently opened or saved files: `.spectra` workspaces and data files (CSV/TSV, ULog, MCAP). |
 | Save | Ctrl+S | Saves every figure tab of the window, with its data, to the window's `.spectra` file (asks for a name the first time). |
 | Save As... | Ctrl+Shift+S | Saves under a new name. |
 | Export > PNG | Ctrl+E | Image of the active figure. |
@@ -259,8 +259,8 @@ In the Spectra app the **File** menu works on the window's `.spectra` file:
 
 A dot in the window title and on a tab marks unsaved changes. Closing the window or
 quitting with unsaved changes asks Save / Don't Save / Cancel. While there are unsaved
-changes, Spectra autosaves them to `<config dir>/autosave/` every minute; if Spectra
-did not exit cleanly, the next start offers to restore them. Changes made by your
+changes, Spectra autosaves them to `<config dir>/autosave/` about 5 seconds after you
+stop editing (at most once a minute while you keep editing); if Spectra did not exit cleanly, the next start offers to restore them. Changes made by your
 program (animation callbacks, data streamed from Python) are not counted as unsaved
 edits.
 

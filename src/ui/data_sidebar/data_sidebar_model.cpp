@@ -474,6 +474,7 @@ void DataSidebarModel::set_status(std::string message, bool error)
 {
     status_       = std::move(message);
     status_error_ = error;
+    ++status_serial_;
 }
 
 PlotResult DataSidebarModel::plot_row(size_t row)

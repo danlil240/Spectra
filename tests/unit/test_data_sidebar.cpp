@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -1022,6 +1023,57 @@ TEST(DataSidebar, DrawsWithImGui)
         ImGui::Render();
     }
     EXPECT_EQ(sidebar.model().source_count(), 2u);
+    ImGui::DestroyContext();
+    spectra::ui::ThemeManager::set_current(nullptr);
+}
+
+// QA S2-17: "Plotted temp_c (50000 rows)" stayed under the field count for the
+// whole session.  The status is now a notice that fades after a few seconds
+// (its row stays reserved, so the tree does not move).
+TEST(DataSidebar, StatusMessageFadesOut)
+{
+    spectra::ui::ThemeManager theme;
+    spectra::ui::ThemeManager::set_current(&theme);
+    ImGui::CreateContext();
+    ImGuiIO& io    = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 800.0f);
+    io.DeltaTime   = 1.0f / 60.0f;
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    LayoutManager lm;
+    DataSidebar   sidebar;
+    sidebar.set_layout_manager(&lm);
+    add_logs(sidebar.model());
+    lm.set_left_panel_visible(true);
+    lm.update(1280.0f, 800.0f);
+
+    // Vertices the sidebar window drew this frame (text adds a quad per glyph).
+    auto frame = [&](float dt)
+    {
+        io.DeltaTime = dt;
+        ImGui::NewFrame();
+        sidebar.draw();
+        ImGui::Render();
+        ImGuiWindow* w = ImGui::FindWindowByName("##data_sidebar");
+        return w ? w->DrawList->VtxBuffer.Size : 0;
+    };
+    frame(1.0f / 60.0f);
+    const int quiet = frame(1.0f / 60.0f);
+    sidebar.model().set_status("Plotted temp_c (50000 rows)", false);
+    const int shown = frame(1.0f / 60.0f);
+    // About four vertices per glyph; other content (a caret) may differ by a
+    // quad between frames.
+    constexpr int TEXT = 40;
+    EXPECT_GT(shown, quiet + TEXT) << "the new status is drawn";
+    EXPECT_GT(frame(1.0f), quiet + TEXT) << "still shown a second later";
+    frame(10.0f);
+    EXPECT_LT(frame(1.0f / 60.0f), quiet + TEXT) << "gone after the hold and fade";
+    sidebar.model().set_status("Plotted battery_v (50000 rows)", false);
+    EXPECT_GT(frame(1.0f / 60.0f), quiet + TEXT) << "a new message shows again";
+
     ImGui::DestroyContext();
     spectra::ui::ThemeManager::set_current(nullptr);
 }

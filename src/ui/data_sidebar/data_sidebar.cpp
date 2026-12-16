@@ -307,18 +307,27 @@ void DataSidebar::draw(ImFont* heading_font, ImFont* /*icon_font*/)
 
             // The status ("Plotted x (N rows)") has its own line, always
             // there, so the rows below do not jump when it appears; a long
-            // message is cut and shown whole on hover.
+            // message is cut and shown whole on hover.  It fades out after a
+            // few seconds (status_alpha).
             const float  line_h = ImGui::GetTextLineHeight();
             const ImVec2 sp     = ImGui::GetCursorScreenPos();
             const float  sw     = ImGui::GetContentRegionAvail().x;
             ImGui::Dummy(ImVec2(sw, line_h));
-            if (!model_.status().empty())
+            if (model_.status_serial() != status_seen_serial_)
+            {
+                status_seen_serial_ = model_.status_serial();
+                status_shown_at_    = ImGui::GetTime();
+            }
+            const float status_a =
+                status_alpha(ImGui::GetTime() - status_shown_at_, model_.status_is_error());
+            if (!model_.status().empty() && status_a > 0.0f)
             {
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
                 sdl->PushClipRect(sp, ImVec2(sp.x + sw, sp.y + line_h), true);
-                sdl->AddText(sp,
-                             ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary),
-                             model_.status().c_str());
+                sdl->AddText(
+                    sp,
+                    ui::to_imu32(model_.status_is_error() ? th.error : th.text_secondary, status_a),
+                    model_.status().c_str());
                 sdl->PopClipRect();
                 if (ImGui::IsItemHovered() && ImGui::CalcTextSize(model_.status().c_str()).x > sw)
                     ImGui::SetTooltip("%s", model_.status().c_str());

@@ -101,6 +101,9 @@ class DataSidebar
     bool   scroll_to_sel_     = false;
     bool   was_visible_       = false;
     double last_refresh_time_ = -1.0;
+    // When the current status message was first drawn (it fades, S2-17).
+    uint64_t status_seen_serial_ = 0;
+    double   status_shown_at_    = 0.0;
 
     // Actions picked in this frame's rows / menus, run after drawing so the
     // provider lists are not changed while they are being drawn.

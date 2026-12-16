@@ -354,7 +354,7 @@ void Inspector::draw_figure_properties(Figure& fig)
     widgets::section_spacing();
     widgets::begin_group("fig_suptitle");
     std::string suptitle = fig.suptitle();
-    if (widgets::text_field("Figure Title", suptitle))
+    if (widgets::text_field("Figure Title", suptitle, "Add a figure title"))
         fig.suptitle(suptitle);
     widgets::end_group();
 
@@ -1365,7 +1365,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
     widgets::section_spacing();
     widgets::begin_group("axes_title");
     std::string ax_title = ax.get_title();
-    if (widgets::text_field("Title", ax_title))
+    if (widgets::text_field("Title", ax_title, "Add a title"))
     {
         ax.title(ax_title);
     }
@@ -1412,7 +1412,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                     ax.xaxis_datetime(dt);
             }
             std::string xlabel = ax.get_xlabel();
-            if (widgets::text_field("Label", xlabel))
+            if (widgets::text_field("Label", xlabel, "Add an axis label"))
             {
                 ax.xlabel(xlabel);
             }
@@ -1459,7 +1459,7 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
                     ax.yaxis_datetime(dt);
             }
             std::string ylabel = ax.get_ylabel();
-            if (widgets::text_field("Label", ylabel))
+            if (widgets::text_field("Label", ylabel, "Add an axis label"))
             {
                 ax.ylabel(ylabel);
             }
@@ -1716,7 +1716,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
     widgets::section_spacing();
     widgets::begin_group("axes3d_title");
     std::string ax_title = ax.get_title();
-    if (widgets::text_field("Title", ax_title))
+    if (widgets::text_field("Title", ax_title, "Add a title"))
     {
         ax.title(ax_title);
     }
@@ -1775,7 +1775,7 @@ void Inspector::draw_axes3d_properties(Axes3D& ax, int index)
             (ax.*row.set_limits)(lo_d, hi_d);
         }
         std::string label = (ax.*row.label)();
-        if (widgets::text_field("Label", label))
+        if (widgets::text_field("Label", label, "Add an axis label"))
         {
             (ax.*row.set_label)(label);
         }
@@ -2324,7 +2324,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
 
             // The name first: renaming is the most common edit (QA S2-29).
             std::string lbl = s.label();
-            if (widgets::text_field("Label", lbl))
+            if (widgets::text_field("Label", lbl, "Add a label"))
             {
                 if (figure_vm_)
                     figure_vm_->get_or_create_series_vm(&s).set_label(lbl);
@@ -2422,6 +2422,7 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                 {
                     s.marker_size(msz);
                 }
+                ImGui::EndDisabled();
             }
 
             // Opacity
@@ -2434,7 +2435,6 @@ void Inspector::draw_series_properties(Series& s, int /*index*/)
                     else
                         s.opacity(op);
                 }
-                ImGui::EndDisabled();
             }
 
             // Type-specific controls

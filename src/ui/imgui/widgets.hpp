@@ -97,8 +97,9 @@ bool toggle_field(const char* label, bool& value);
 // Combo dropdown
 bool combo_field(const char* label, int& current, const char* const* items, int count);
 
-// Text input field
-bool text_field(const char* label, std::string& value);
+// Text input field, outlined so an empty one reads as a field; @p hint is
+// shown greyed while it is empty ("Add a title").
+bool text_field(const char* label, std::string& value, const char* hint = nullptr);
 
 // Button spanning full width
 bool button_field(const char* label);

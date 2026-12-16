@@ -853,6 +853,72 @@ TEST_F(InspectorImGui, SparklineFillStaysUnderTheCurve)
     for (size_t i = 0; i + 1 < values.size(); ++i)
         under += 0.5 * (values[i] + values[i + 1]) * h * step;
     EXPECT_NEAR(fill_area, under, under * 0.01);
+// QA S4-29: an empty Title / Label field was a ~1.1:1 rectangle on the panel,
+// with no border and no placeholder.  The field now has a 3:1 outline in
+// every theme, and the Inspector's fields show a hint while empty.
+TEST_F(InspectorImGui, EmptyTextFieldHasVisibleOutlineAndHint)
+{
+    for (const char* name : {"dark", "night", "light", "high_contrast"})
+    {
+        SCOPED_TRACE(name);
+        tm_.set_theme(name);
+        const ui::Color panel = tm_.colors().bg_secondary.with_alpha(1.0f);
+        float           best  = 0.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));   // as the Inspector
+            ImGui::Begin("text_test",
+                         nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            std::string value;
+            widgets::text_field("Title", value);   // the label itself is drawn first
+            const ImVec2 lo = ImGui::GetItemRectMin();
+            const ImVec2 hi = ImGui::GetItemRectMax();
+            best            = 0.0f;
+            for (const ImDrawVert& v : dl->VtxBuffer)
+            {
+                if (v.pos.x < lo.x - 1.0f || v.pos.x > hi.x + 1.0f || v.pos.y < lo.y - 1.0f
+                    || v.pos.y > hi.y + 1.0f)
+                    continue;
+                const ImVec4    f = ImGui::ColorConvertU32ToFloat4(v.col);
+                const ui::Color col(f.x, f.y, f.z, f.w);
+                best = std::max(best, col.composite_over(panel).contrast_ratio(panel));
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
+            ImGui::Render();
+        }
+        EXPECT_GE(best, 3.0f);
+    }
+
+    // The hint is drawn (not logged as text): an empty field with a hint
+    // draws more than one without.
+    auto vertices = [](const char* hint)
+    {
+        int n = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 200));
+            ImGui::Begin("hint_test", nullptr, ImGuiWindowFlags_NoDecoration);
+            ImDrawList* dl    = ImGui::GetWindowDrawList();
+            const int   first = dl->VtxBuffer.Size;
+            std::string value;
+            widgets::text_field("Title", value, hint);
+            n = dl->VtxBuffer.Size - first;
+            ImGui::End();
+            ImGui::Render();
+        }
+        return n;
+    };
+    EXPECT_GT(vertices("Add a title"), vertices(nullptr));
+}
+
 // QA S4-13: picking a marker inserted a Marker Size row and pushed every row
 // below down under the pointer.  The row is always there (greyed out without
 // a marker), so the rows below stay put.

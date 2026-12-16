@@ -1054,7 +1054,7 @@ bool combo_field(const char* label, int& current, const char* const* items, int 
 
 // ─── Text Field ─────────────────────────────────────────────────────────────
 
-bool text_field(const char* label, std::string& value)
+bool text_field(const char* label, std::string& value, const char* hint)
 {
     const auto& c = theme();
     ImGui::PushID(label);
@@ -1071,13 +1071,18 @@ bool text_field(const char* label, std::string& value)
     float   hb  = c.bg_tertiary.b + 0.03f * ht;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
+    // The fill is ~1.1:1 on the panel: an empty field showed as nothing but a
+    // faint rectangle (QA S4-29).  Outline it like a checkbox (3:1).
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(checkbox_border_color(c)));
     ImGui::PushItemWidth(-1);
 
     char buf[256];
     std::strncpy(buf, value.c_str(), sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
 
-    bool changed = ImGui::InputText("##text", buf, sizeof(buf));
+    bool changed = hint ? ImGui::InputTextWithHint("##text", hint, buf, sizeof(buf))
+                        : ImGui::InputText("##text", buf, sizeof(buf));
     if (changed)
     {
         value = buf;
@@ -1087,8 +1092,8 @@ bool text_field(const char* label, std::string& value)
     draw_focus_ring_if_needed();
 
     ImGui::PopItemWidth();
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(2);
     ImGui::PopID();
     return changed;
 }

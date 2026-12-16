@@ -3136,8 +3136,11 @@ void Px4AppShell::sync_groups(FigurePlots& fp, bool force)
             ax.remove_twin();   // the empty figure has no right Y axis either
         if (!fp.placeholder_styled)
         {
-            ax.title(reader_.is_open() ? "PX4 ULog — no data" : "PX4");
-            ax.xlabel("time (s)");
+            // The log is still open: say how to plot it (QA S7-19).
+            ax.title(reader_.is_open()
+                         ? "No plots: Plots > Auto Plot, a preset, or drag a field here"
+                         : "PX4");
+            ax.xlabel(reader_.is_open() ? "" : "time (s)");
             ax.ylabel("");
             ax.show_colorbar(false);
             fp.placeholder_styled = true;

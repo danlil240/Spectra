@@ -728,6 +728,11 @@ TEST(Px4AppShellTest, CloseAllPlotsRevertsToSingleEmptySubplot)
     // Figure should be back to a single empty axes.
     ASSERT_EQ(fig.axes().size(), 1u);
     EXPECT_TRUE(fig.axes()[0]->series().empty());
+    // It says how to plot the log that is still open, not "no data" (QA S7-19).
+    EXPECT_NE(fig.axes()[0]->title().find("Auto Plot"), std::string::npos)
+        << fig.axes()[0]->title();
+    EXPECT_EQ(fig.axes()[0]->title().find("no data"), std::string::npos);
+    EXPECT_EQ(fig.axes()[0]->get_xlabel(), "");
     // Manual fields should also be gone.
     EXPECT_EQ(shell.plot_manager().field_count(), 0u);
 

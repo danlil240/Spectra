@@ -1295,8 +1295,13 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
              const float perf_gap  = ui::tokens::STATUS_BAR_PERF_GAP;
              const float fps_pad_h = ui::tokens::STATUS_BAR_FPS_PILL_PAD_H;
              const float fps_pad_v = ui::tokens::STATUS_BAR_FPS_PILL_PAD_V;
+             // The badge keeps one width for "Idle" and any "NN fps", so it
+             // does not jump on each interaction (QA S4-34).
+             const float fps_text_w = ImGui::CalcTextSize(fps_buf.c_str()).x;
+             const float fps_slot_w =
+                 std::max(fps_text_w, ImGui::CalcTextSize(ui::FpsBadgeState::kWidestLabel).x);
              const float right_w =
-                 ImGui::CalcTextSize(fps_buf.c_str()).x + fps_pad_h * 2.0f
+                 fps_slot_w + fps_pad_h * 2.0f
                  + (show_gpu ? perf_gap + ImGui::CalcTextSize(gpu_buf.c_str()).x : 0.0f);
              const float right_x =
                  ImGui::GetWindowWidth() - right_w - ui::tokens::STATUS_BAR_PADDING_H;
@@ -1318,17 +1323,18 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              // Light chrome gets a pale success tint instead of the glass
              // palette's dark-green badge; all readouts are contrast-checked.
+             // One (neutral) look in both states: a badge that turned green on
+             // every pan or zoom read as flicker (QA S4-34).
              const ui::StatusPerfColors perf =
                  ui::status_perf_colors(colors,
-                                        fps_live,
+                                        false,
                                         theme_mgr_ ? theme_mgr_->effective_glow_intensity() : 0.0f);
 
              {
-                 ImVec2           text_sz  = ImGui::CalcTextSize(fps_buf.c_str());
                  ImVec2           cursor_p = ImGui::GetCursorScreenPos();
                  ImVec2           pill_min(cursor_p.x - fps_pad_h,
                                  cursor_p.y - (pill_h - text_h) * 0.5f - fps_pad_v);
-                 ImVec2           pill_max(cursor_p.x + text_sz.x + fps_pad_h,
+                 ImVec2           pill_max(cursor_p.x + fps_slot_w + fps_pad_h,
                                  cursor_p.y + text_h + (pill_h - text_h) * 0.5f + fps_pad_v);
                  const ui::Color& fps_fill   = perf.fps_fill;
                  const ui::Color& fps_border = perf.fps_border;
@@ -1352,6 +1358,8 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                              1.0f);
                  ImGui::PushStyleColor(ImGuiCol_Text,
                                        ImVec4(fps_text.r, fps_text.g, fps_text.b, 1.0f));
+                 ImGui::SetCursorScreenPos(
+                     ImVec2(cursor_p.x + (fps_slot_w - fps_text_w) * 0.5f, cursor_p.y));
                  ImGui::TextUnformatted(fps_buf.c_str());
                  if (ImGui::IsItemHovered())
                      ImGui::SetTooltip(fps_live
@@ -1362,7 +1370,7 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
 
              if (show_gpu)
              {
-                 ImGui::SameLine(0.0f, perf_gap);
+                 ImGui::SameLine(0.0f, perf_gap + (fps_slot_w - fps_text_w) * 0.5f);
                  // SameLine returns to the line's top (the fps text was placed with
                  // SetCursorPosY inside a SameLine), so centre the GPU readout again.
                  ImGui::SetCursorPosY((bar_h - text_h) * 0.5f);

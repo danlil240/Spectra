@@ -1,12 +1,13 @@
 // App start-up: one iteration creates a headless App, renders a small figure
 // and destroys the App again.
 //
-// Each iteration creates a VkInstance.  With the NVIDIA driver on glibc 2.39
-// (Ubuntu 24.04) and Vulkan loader 1.3.275, vkCreateInstance fails from about
-// the 27th instance in a process (see the App class documentation), so the
-// iteration counts are fixed and small: 2 benchmarks x 3 iterations x 3
-// repetitions is 18 Apps.  A start that fails anyway marks the benchmark as
-// failed instead of reporting the time of the failed start.
+// Each iteration creates a VkInstance.  On Linux with the NVIDIA driver a
+// process can only do that a limited number of times (see the App class
+// documentation and bench_app.hpp): about 10 when Mesa's Vulkan drivers are
+// installed too.  So each benchmark runs one iteration per repetition: with
+// --benchmark_repetitions=3 that is 6 Apps.  Use repetitions for more samples.
+// A start that fails, or lands on another device, marks the benchmark as
+// failed instead of reporting its time.
 
 #include <benchmark/benchmark.h>
 #include <cmath>
@@ -18,7 +19,7 @@
 using spectra::bench::app_failed;
 
 // Apps per benchmark run; see the note above before raising it.
-constexpr int kStartupIterations = 3;
+constexpr int kStartupIterations = 1;
 
 // ─── Startup timing benchmarks ──────────────────────────────────────────────
 

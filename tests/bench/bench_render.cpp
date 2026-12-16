@@ -6,9 +6,9 @@
 //
 // Before 2026-12, each iteration created and destroyed its own App, so these
 // times included about 370 ms of App start-up, and from the 27th App in a
-// process on NVIDIA with glibc 2.39 they timed failed starts (see
-// bench_app.hpp).  Results from before that change cannot be compared with
-// these, although the benchmark names are the same.
+// process on NVIDIA they timed failed starts (see bench_app.hpp).  Results
+// from before that change cannot be compared with these, although the
+// benchmark names are the same.
 
 #include <benchmark/benchmark.h>
 #include <cmath>

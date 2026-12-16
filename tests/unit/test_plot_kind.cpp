@@ -19,6 +19,8 @@
 #include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/data/csv_picker_model.hpp"
+#include "ui/data/csv_plot.hpp"
 #include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/overlay/inspector_undo.hpp"
@@ -456,6 +458,122 @@ TEST(PlotKindPalette, ScatterBarHistFindThePlotAsCommands)
     for (const auto& hit : reg.search("bar"))
         bar_found = bar_found || hit.command->id == "plot.as_bar";
     EXPECT_TRUE(bar_found);
+}
+
+// ─── CSV picker "Plot as" ───────────────────────────────────────────────────
+
+namespace
+{
+
+std::shared_ptr<const CsvData> csv(const std::string& text)
+{
+    return std::make_shared<const CsvData>(parse_csv_text(text));
+}
+
+CsvPlotRequest request_for(const std::shared_ptr<const CsvData>& data,
+                           std::vector<int>                      y_cols,
+                           PlotKind                              kind,
+                           CsvPlotLayout                         layout = CsvPlotLayout::SameAxes)
+{
+    CsvPlotRequest r;
+    r.path   = "data.csv";
+    r.data   = data;
+    r.x_col  = 0;
+    r.y_cols = std::move(y_cols);
+    r.kind   = kind;
+    r.layout = layout;
+    return r;
+}
+
+}   // namespace
+
+TEST(PlotKindCsv, ScatterPlotsEachColumnAgainstTheXColumn)
+{
+    const auto data = csv("u,v,w\n3,1,5\n1,2,6\n2,3,7\n");
+    Figure     fig;
+    EXPECT_EQ(plot_csv_selection(fig, nullptr, request_for(data, {1, 2}, PlotKind::Scatter)), 2u);
+    const auto& list = fig.axes()[0]->series();
+    ASSERT_EQ(list.size(), 2u);
+    auto* sc = dynamic_cast<ScatterSeries*>(list[0].get());
+    ASSERT_NE(sc, nullptr);
+    EXPECT_EQ(sc->label(), "v");
+    EXPECT_FLOAT_EQ(sc->x_data()[0], 3.0f);   // file order, x from column u
+    EXPECT_FLOAT_EQ(sc->y_data()[0], 1.0f);
+    EXPECT_FALSE(sc->data_binding().empty());
+}
+
+TEST(PlotKindCsv, BarIsRefusedForLongFiles)
+{
+    std::string text = "t,y\n";
+    for (size_t i = 0; i <= BAR_MAX_POINTS; ++i)
+        text += std::to_string(i) + "," + std::to_string(i % 7) + "\n";
+    CsvPickerModel m;
+    m.reset(csv(text));
+    m.set_x_col(0);
+    if (!m.is_selected(1))
+    {
+        m.toggle(1);
+    }
+    EXPECT_TRUE(m.can_plot());
+    m.set_kind(PlotKind::Bar);
+    EXPECT_FALSE(m.can_plot());
+    EXPECT_NE(m.blocked_reason().find("too many"), std::string::npos);
+    m.set_kind(PlotKind::Histogram);
+    EXPECT_TRUE(m.can_plot());
+    EXPECT_EQ(m.make_request("f.csv", false).kind, PlotKind::Histogram);
+    m.reset(csv(text));
+    EXPECT_EQ(m.kind(), PlotKind::Line);   // a new file starts with lines
+}
+
+TEST(PlotKindCsv, BarsOnePerRow)
+{
+    const auto data = csv("t,y\n0,1\n2,4\n4,9\n");
+    Figure     fig;
+    plot_csv_selection(fig, nullptr, request_for(data, {1}, PlotKind::Bar));
+    auto* bars = dynamic_cast<BarSeries*>(fig.axes()[0]->series()[0].get());
+    ASSERT_NE(bars, nullptr);
+    EXPECT_EQ(bars->bar_heights(), (std::vector<float>{1.0f, 4.0f, 9.0f}));
+    EXPECT_FLOAT_EQ(bars->bar_width(), BAR_FILL_FRACTION * 2.0f);
+}
+
+TEST(PlotKindCsv, HistogramsOverlayOnPlainCountAxes)
+{
+    const auto data = csv("t,a,b\n0,1,2\n1,2,3\n2,2,4\n3,,5\n");
+    Figure     fig;
+    EXPECT_EQ(plot_csv_selection(fig, nullptr, request_for(data, {1, 2}, PlotKind::Histogram)), 2u);
+    ASSERT_EQ(fig.axes().size(), 1u);
+    const Axes& ax = *fig.axes()[0];
+    ASSERT_EQ(ax.series().size(), 2u);
+    auto* a = dynamic_cast<HistogramSeries*>(ax.series()[0].get());
+    ASSERT_NE(a, nullptr);
+    EXPECT_EQ(a->raw_values().size(), 3u);   // the empty cell is skipped
+    EXPECT_FLOAT_EQ(a->fill_alpha(), 0.5f);
+    EXPECT_EQ(ax.ylabel(), "Count");
+    EXPECT_FALSE(ax.xaxis_datetime());
+}
+
+TEST(PlotKindCsv, HistogramSubplotsDoNotShareX)
+{
+    const auto data = csv("t,a,b\n0,1,200\n1,2,300\n2,2,400\n");
+    Figure     fig;
+    plot_csv_selection(fig,
+                       nullptr,
+                       request_for(data, {1, 2}, PlotKind::Histogram, CsvPlotLayout::Subplots));
+    ASSERT_EQ(fig.axes().size(), 2u);
+    EXPECT_EQ(fig.share_x(), ShareAxes::None);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(fig.axes()[1]->series()[0].get()), nullptr);
+}
+
+TEST(PlotKindCsv, HistogramNextToOtherDataGoesBelow)
+{
+    const auto data = csv("t,a\n0,1\n1,2\n2,3\n");
+    Figure     fig;
+    plot_csv_selection(fig, nullptr, request_for(data, {1}, PlotKind::Line));
+    plot_csv_selection(fig, nullptr, request_for(data, {1}, PlotKind::Histogram));
+    ASSERT_EQ(fig.axes().size(), 2u);
+    EXPECT_NE(dynamic_cast<LineSeries*>(fig.axes()[0]->series()[0].get()), nullptr);
+    ASSERT_EQ(fig.axes()[0]->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(fig.axes()[1]->series()[0].get()), nullptr);
 }
 
 // ─── Data panel "Plot as" ───────────────────────────────────────────────────

@@ -297,6 +297,8 @@ class ImGuiIntegration
     std::string plot_as_applies_to();
     // The Inspector's Type switch on the current figure's series `s`.
     void plot_inspected_series_as(Series& s, PlotKind kind);
+    // The CSV Column Picker's "Plot as" combo.
+    void draw_csv_plot_as_combo(bool is_3d);
 
     // Appearance is the Settings modal's first tab (the former Theme Settings).
     bool is_theme_settings_visible() const;

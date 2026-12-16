@@ -256,8 +256,9 @@ void ImGuiIntegration::draw_csv_dialog()
             // The button row is as tall as the "Plot into" combo next to it.
             const float button_h  = std::max(32.0f * ui_s, frame_h);
             const float preview_h = (PREVIEW_ROWS + 1) * (line_h + cell_pad_y * 2.0f) + 2.0f;
-            const float footer_h  = line_h + spacing_y   // summary / reason
-                                   + button_h;           // layout + buttons
+            const float footer_h  = frame_h + spacing_y   // plot as
+                                   + line_h + spacing_y   // summary / reason
+                                   + button_h;            // layout + buttons
             const float below_h = spacing_y + preview_h + spacing_y + 1.0f + spacing_y + footer_h;
             const float list_h = std::max(ROW_H * 3.0f, ImGui::GetContentRegionAvail().y - below_h);
 
@@ -430,6 +431,7 @@ void ImGuiIntegration::draw_csv_dialog()
             static constexpr const char* LAYOUT_SHORT[] = {"Same axes", "Subplots", "New figure"};
             const std::string            reason         = csv_picker_.blocked_reason();
             const bool                   can_plot       = reason.empty();
+            draw_csv_plot_as_combo(is_3d);
             {
                 // One line, clipped: the summary must not push the buttons around.
                 const std::string line = can_plot ? csv_picker_.summary() : reason;
@@ -516,6 +518,46 @@ void ImGuiIntegration::draw_csv_dialog()
         plot_csv_selection();
     else if (!open)
         csv_dialog_open_ = false;
+}
+
+// "Plot as" next to "Plot into" (S2-38): Line, Scatter (each column against
+// the X column), Bar (one bar per row) or Histogram (of each column).
+void ImGuiIntegration::draw_csv_plot_as_combo(bool is_3d)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Plot as");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(is_3d);
+    const float w = ImGui::CalcTextSize("Histogram").x + ImGui::GetFrameHeight()
+                    + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(w);
+    const PlotKind current = is_3d ? PlotKind::Line : csv_picker_.kind();
+    if (ImGui::BeginCombo("##csv_plot_as", is_3d ? "3D line" : plot_kind_name(current)))
+    {
+        for (PlotKind kind : ALL_PLOT_KINDS)
+            if (ImGui::Selectable(plot_kind_name(kind), kind == current))
+                csv_picker_.set_kind(kind);
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    // What the choice does, in words, next to it.
+    const CsvData* data = csv_picker_.data();
+    std::string    hint;
+    if (is_3d)
+        hint = "A Z column plots 3D lines";
+    else if (current == PlotKind::Histogram)
+        hint = "Counts of each column's values";
+    else if (current == PlotKind::Bar)
+        hint = "One bar per row";
+    else if (data && csv_picker_.x_col() >= 0)
+        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines") + " against "
+               + data->header(static_cast<size_t>(csv_picker_.x_col()));
+    else
+        hint = std::string(current == PlotKind::Scatter ? "Points" : "Lines")
+               + " against the row number";
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ui::to_imvec4(theme_colors().text_tertiary, 1.0f), "%s", hint.c_str());
 }
 
 bool ImGuiIntegration::plot_csv_selection()

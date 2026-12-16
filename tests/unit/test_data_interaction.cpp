@@ -660,6 +660,19 @@ TEST(Axes3DPickTest, PointInFrontOfSurfaceWins)
     EXPECT_FLOAT_EQ(pick.data_z, 4.5f);
 }
 
+// QA S3-25: 3D readouts carry the digits the axis span resolves, not six
+// significant digits (0.0512822 / -0.153846 on a -1..1 surface).
+TEST(StatusCursorFormat, ThreeDDigitsFollowTheAxisSpan)
+{
+    EXPECT_EQ(ui::format_3d_value(0.0512822, 2.0), "0.051");
+    EXPECT_EQ(ui::format_3d_value(-0.153846, 2.0), "-0.154");
+    EXPECT_EQ(ui::format_3d_value(-0.83424, 2.0), "-0.834");
+    EXPECT_EQ(ui::format_3d_value(123.456, 400.0), "123.5");
+    EXPECT_EQ(ui::format_3d_value(0.0512822, 0.0), "0.051282");
+    EXPECT_EQ(ui::format_status_cursor(true, true, 0.0512822, -0.153846, 0.0506543, 2.0, 2.0, 0.2),
+              "X: 0.051  Y: -0.154  Z: 0.0507");
+}
+
 TEST(StatusCursorFormat, ShowsXYZOver3D)
 {
     EXPECT_EQ(ui::format_status_cursor(true, false, 1.5, 2.0, 0.0), "X: 1.5000  Y: 2.0000");

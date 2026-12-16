@@ -534,9 +534,12 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
 
     const auto& colors = theme_mgr_->colors();
 
-    const std::string x_buf = std::format("{:.6g}", nearest.data_x);
-    const std::string y_buf = std::format("{:.6g}", nearest.data_y);
-    const std::string z_buf = std::format("{:.6g}", nearest.data_z);
+    // A plain X / Y / Z table with the digits the axis spans resolve (S3-25).
+    const Axes3D*     a3    = nearest.axes3d;
+    auto              span  = [](AxisLimits l) { return std::abs(l.max - l.min); };
+    const std::string x_buf = ui::format_3d_value(nearest.data_x, a3 ? span(a3->x_limits()) : 0.0);
+    const std::string y_buf = ui::format_3d_value(nearest.data_y, a3 ? span(a3->y_limits()) : 0.0);
+    const std::string z_buf = ui::format_3d_value(nearest.data_z, a3 ? span(a3->z_limits()) : 0.0);
 
     const std::string series_name_str = tooltip_series_name(nearest);
     Color             series_color    = colors::gray;
@@ -556,13 +559,11 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
             lbl_z = nearest.axes3d->zlabel().c_str();
     }
 
-    constexpr float padding     = 12.0f;
-    constexpr float accent_w    = 4.0f;
-    constexpr float swatch_r    = 5.0f;
-    constexpr float col_gap     = 12.0f;
-    constexpr float min_width   = 168.0f;
-    constexpr float depth_bar_h = 3.0f;
-    constexpr float depth_pad   = 6.0f;
+    constexpr float padding   = 12.0f;
+    constexpr float accent_w  = 4.0f;
+    constexpr float swatch_r  = 5.0f;
+    constexpr float col_gap   = 12.0f;
+    constexpr float min_width = 168.0f;
 
     ImFont* body_font = font_body_ ? font_body_ : ImGui::GetFont();
     float   font_sz   = ui::tokens::FONT_MONO;
@@ -604,8 +605,7 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
     const float header_h  = row_h * static_cast<float>(name_rows);
     float       divider_h = 8.0f;
     float       tooltip_w = content_w + padding * 2.0f + accent_w;
-    float       tooltip_h =
-        padding * 2.0f + header_h + divider_h + row_h * 3.0f + depth_pad + depth_bar_h;
+    float       tooltip_h = padding * 2.0f + header_h + divider_h + row_h * 3.0f;
 
     const overlay_fit::Box box = overlay_fit::place_near_anchor(nearest.screen_x,
                                                                 nearest.screen_y,
@@ -695,18 +695,11 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
         fg->AddLine(ImVec2(ox, div_y), ImVec2(ox + content_w, div_y), div_col, 0.75f);
     }
 
-    auto draw_coord_row = [&](int row_idx, const char* label, const char* value, bool highlight)
+    // A plain table: no highlighted Z row and no unexplained depth bar under
+    // it (S3-25).
+    auto draw_coord_row = [&](int row_idx, const char* label, const char* value)
     {
         float ry = oy + header_h + divider_h + row_h * static_cast<float>(row_idx);
-        if (highlight)
-        {
-            ImU32 chip_bg = ImGui::ColorConvertFloat4ToU32(
-                ImVec4(series_color.r, series_color.g, series_color.b, 0.10f * opacity_));
-            fg->AddRectFilled(ImVec2(ox - 4.0f, ry - 1.0f),
-                              ImVec2(ox + content_w + 4.0f, ry + row_h + 1.0f),
-                              chip_bg,
-                              ui::tokens::RADIUS_SM);
-        }
         fg->AddText(body_font,
                     font_sz,
                     ImVec2(ox, ry + (row_h - font_sz) * 0.5f),
@@ -725,40 +718,9 @@ void Tooltip::draw_3d(const NearestPointResult& nearest,
                     value);
     };
 
-    draw_coord_row(0, fit.labels[0].c_str(), x_buf.c_str(), false);
-    draw_coord_row(1, fit.labels[1].c_str(), y_buf.c_str(), false);
-    draw_coord_row(2, fit.labels[2].c_str(), z_buf.c_str(), true);
-
-    if (nearest.axes3d)
-    {
-        auto  zlim   = nearest.axes3d->z_limits();
-        float z_span = static_cast<float>(zlim.max - zlim.min);
-        float z_norm = 0.5f;
-        if (z_span > 1e-12f)
-            z_norm =
-                std::clamp((nearest.data_z - static_cast<float>(zlim.min)) / z_span, 0.0f, 1.0f);
-
-        float bar_y  = oy + header_h + divider_h + row_h * 3.0f + depth_pad;
-        float bar_x0 = ox;
-        float bar_x1 = ox + content_w;
-
-        ImU32 track_col = ImGui::ColorConvertFloat4ToU32(ImVec4(colors.border_subtle.r,
-                                                                colors.border_subtle.g,
-                                                                colors.border_subtle.b,
-                                                                0.25f * opacity_));
-        fg->AddRectFilled(ImVec2(bar_x0, bar_y),
-                          ImVec2(bar_x1, bar_y + depth_bar_h),
-                          track_col,
-                          depth_bar_h * 0.5f);
-
-        float fill_x   = bar_x0 + z_norm * (bar_x1 - bar_x0);
-        ImU32 fill_col = ImGui::ColorConvertFloat4ToU32(
-            ImVec4(series_color.r, series_color.g, series_color.b, 0.85f * opacity_));
-        fg->AddRectFilled(ImVec2(bar_x0, bar_y),
-                          ImVec2(fill_x, bar_y + depth_bar_h),
-                          fill_col,
-                          depth_bar_h * 0.5f);
-    }
+    draw_coord_row(0, fit.labels[0].c_str(), x_buf.c_str());
+    draw_coord_row(1, fit.labels[1].c_str(), y_buf.c_str());
+    draw_coord_row(2, fit.labels[2].c_str(), z_buf.c_str());
 
     if (nearest.found && in_range)
     {

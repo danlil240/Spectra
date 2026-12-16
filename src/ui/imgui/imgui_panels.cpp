@@ -1073,18 +1073,25 @@ void ImGuiIntegration::populate_status_bar(ui::shell::StatusBar& bar)
                      data_interaction_ ? data_interaction_->active_axes() : nullptr;
                  const CursorReadout* cur =
                      data_interaction_ ? &data_interaction_->last_cursor() : nullptr;
+                 const Axes3D* cur_3d =
+                     data_interaction_ ? data_interaction_->nearest_point().axes3d : nullptr;
+                 auto              span = [](AxisLimits l) { return std::abs(l.max - l.min); };
                  const std::string cursor_buf =
-                     cursor_data_3d_ ? ui::format_status_cursor(cursor_data_valid_,
-                                                                true,
-                                                                cursor_data_x_,
-                                                                cursor_data_y_,
-                                                                cursor_data_z_)
-                                     : ui::format_cursor_status(cur_axes,
-                                                                cursor_data_valid_,
-                                                                cursor_data_x_,
-                                                                cursor_data_y_,
-                                                                cur ? cur->screen_x : 0.0,
-                                                                cur ? cur->screen_y : 0.0);
+                     cursor_data_3d_
+                         ? ui::format_status_cursor(cursor_data_valid_,
+                                                    true,
+                                                    cursor_data_x_,
+                                                    cursor_data_y_,
+                                                    cursor_data_z_,
+                                                    cur_3d ? span(cur_3d->x_limits()) : 0.0,
+                                                    cur_3d ? span(cur_3d->y_limits()) : 0.0,
+                                                    cur_3d ? span(cur_3d->z_limits()) : 0.0)
+                         : ui::format_cursor_status(cur_axes,
+                                                    cursor_data_valid_,
+                                                    cursor_data_x_,
+                                                    cursor_data_y_,
+                                                    cur ? cur->screen_x : 0.0,
+                                                    cur ? cur->screen_y : 0.0);
                  draw_pill(cursor_buf.c_str(),
                            colors.text_secondary,
                            colors.bg_tertiary,

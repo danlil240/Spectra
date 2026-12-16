@@ -505,6 +505,9 @@ bool ImGuiIntegration::has_active_chrome_animations() const
     // A native file dialog runs as a child process polled once per frame.
     if (FileDialogService::instance().active())
         return true;
+    // The hover tooltip fading out: an idle app would keep it half drawn.
+    if (data_interaction_ && data_interaction_->tooltip_animating())
+        return true;
     // Modal scrim fading in/out (Settings): ImGui advances the
     // dim ratio per frame, so keep frames coming until it settles.
     if (const ImGuiContext* g = ImGui::GetCurrentContext();

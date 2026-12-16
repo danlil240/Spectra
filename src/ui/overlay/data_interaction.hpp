@@ -118,6 +118,8 @@ class DataInteraction
 
     // Tooltip control
     bool tooltip_active() const { return tooltip_.enabled(); }
+    // The hover tooltip is fading in or out: keep drawing frames (S5-12).
+    bool tooltip_animating() const { return tooltip_.animating(); }
     void set_tooltip(bool e) { tooltip_.set_enabled(e); }
 
     // True while something else has the pointer, such as a panel that lies over the axes or hides

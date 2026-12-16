@@ -328,6 +328,45 @@ TEST_F(ImGuiOverlayTest, TooltipStaysInsideSmallWindowsAtEveryCorner)
     }
 }
 
+// S5-12: while the tooltip fades out after the cursor left the point (or a
+// new figure came up under a still cursor) it reports that it is animating,
+// so the app keeps drawing frames instead of idling with it half drawn.
+TEST_F(ImGuiOverlayTest, TooltipReportsItsFadeAsAnimation)
+{
+    Figure             fig({.width = 600, .height = 400});
+    auto&              ax     = fig.subplot(1, 1, 1);
+    std::vector<float> xs     = {0.0f, 1.0f};
+    std::vector<float> ys     = {0.0f, 1.0f};
+    auto&              series = ax.line(xs, ys);
+
+    Tooltip tip;
+    tip.set_theme_manager(&theme_);
+    tip.set_fonts(ImGui::GetIO().Fonts->Fonts[0], nullptr);
+    EXPECT_FALSE(tip.animating());
+
+    NearestPointResult np;
+    np.found       = true;
+    np.series      = &series;
+    np.screen_x    = 300.0f;
+    np.screen_y    = 200.0f;
+    np.distance_px = 0.0f;
+    auto dl        = new_list();
+    tip.draw(np, 600.0f, 400.0f, dl.get());   // DeltaTime 1 s: fully shown
+    EXPECT_FALSE(tip.animating());
+
+    // The point is now out of the snap radius: one 60 Hz frame later the
+    // tooltip is still shown (100 ms grace) and must fade, so it animates.
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    np.distance_px           = 200.0f;
+    tip.draw(np, 600.0f, 400.0f, dl.get());
+    EXPECT_TRUE(tip.animating());
+
+    // Frames keep coming until it has faded away.
+    for (int i = 0; i < 120 && tip.animating(); ++i)
+        tip.draw(np, 600.0f, 400.0f, dl.get());
+    EXPECT_FALSE(tip.animating());
+}
+
 TEST_F(ImGuiOverlayTest, CrosshairLabelsStayInsideNarrowViewport)
 {
     Crosshair ch;

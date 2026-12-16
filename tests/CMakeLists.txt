@@ -1272,6 +1272,14 @@ if(SPECTRA_USE_ROS2)
         target_compile_definitions(unit_test_ros_bag_analyze PRIVATE SPECTRA_ROS2_BAG)
         add_test(NAME unit_test_ros_bag_analyze COMMAND unit_test_ros_bag_analyze)
         set_tests_properties(unit_test_ros_bag_analyze PROPERTIES LABELS "ros2")
+        if(TARGET spectra-ros-analyze)
+            # The usage line names the command, not the binary behind the wrapper.
+            add_test(NAME cli_ros_analyze_usage_names_the_command
+                COMMAND $<TARGET_FILE:spectra-ros-analyze> --help)
+            set_tests_properties(cli_ros_analyze_usage_names_the_command PROPERTIES
+                LABELS "ros2"
+                PASS_REGULAR_EXPRESSION "Usage: spectra-ros-analyze --bag")
+        endif()
     endif()
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ros_time_clock.cpp)

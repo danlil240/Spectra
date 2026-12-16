@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -21,6 +22,8 @@ namespace
 
 void print_usage(const char* argv0)
 {
+    // The build-tree wrapper execs a binary in .spectra-ros-real/: name the command only.
+    const std::string prog = std::filesystem::path(argv0).filename().string();
     std::fprintf(stderr,
                  "Usage: %s --bag PATH --fields SPEC [--fields SPEC ...] --csv OUT.csv\n"
                  "\n"
@@ -34,7 +37,7 @@ void print_usage(const char* argv0)
                  "  --csv PATH          Output CSV path (required)\n"
                  "  --precision N       Decimal precision (default 9)\n"
                  "  -h, --help          Show this help\n",
-                 argv0);
+                 prog.c_str());
 }
 
 }   // namespace

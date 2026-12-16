@@ -186,14 +186,28 @@ int px4_mode_color_slot(int nav_state)
 
 std::string px4_message_event_text(std::string_view level, std::string_view message)
 {
-    std::string text(message);
-    for (char& ch : text)
-        if (ch == '\t' || ch == '\n' || ch == '\r')
-            ch = ' ';
-    const auto first = text.find_first_not_of(' ');
-    if (first == std::string::npos)
+    // Blanks (tabs, line breaks) collapse to one space between words, other
+    // control characters (NUL padding, escape) are dropped, both ends trimmed.
+    std::string text;
+    text.reserve(message.size());
+    bool blank = false;
+    for (const char ch : message)
+    {
+        const auto u = static_cast<unsigned char>(ch);
+        if (ch == ' ' || (u >= '\t' && u <= '\r'))
+        {
+            blank = !text.empty();
+            continue;
+        }
+        if (u < 0x20 || u == 0x7f)
+            continue;
+        if (blank)
+            text += ' ';
+        blank = false;
+        text += ch;
+    }
+    if (text.empty())
         return std::string(level);
-    text = text.substr(first, text.find_last_not_of(' ') - first + 1);
     // PX4 prefixes some messages with their level already ("WARN  [ekf2] ...").
     const auto same_char = [](char a, char b)
     {

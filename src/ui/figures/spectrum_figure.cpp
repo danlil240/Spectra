@@ -14,6 +14,7 @@
 
 #include "math/spectrum_view.hpp"
 #include "ui/figures/figure_manager.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 namespace spectra
 {
@@ -80,9 +81,23 @@ std::string psd_db_label()
     return std::string("PSD [dB re 1 ") + PSD_UNIT + "]";
 }
 
+// The series label, with the stem of the CSV file it was read from when the
+// label does not name it yet: spectra of "sig" from two files are told apart
+// by their tab and legend, "sig (logA_200hz)" and "sig (logB_50hz)" (S5-13).
 std::string series_name(const Series& series)
 {
-    return series.label().empty() ? std::string("series") : series.label();
+    std::string name = series.label().empty() ? std::string("series") : series.label();
+    const auto  b    = parse_data_binding(series.data_binding());
+    if (!b || b->scheme != BindingScheme::Csv || b->source.empty())
+        return name;
+    std::string_view stem = b->source;
+    const size_t     dot  = stem.find_last_of('.');
+    if (dot != std::string_view::npos && dot > 0)
+        stem = stem.substr(0, dot);
+    const std::string tag = " (" + std::string(stem) + ")";
+    if (name.find(tag) == std::string::npos)
+        name += tag;
+    return name;
 }
 
 }   // namespace

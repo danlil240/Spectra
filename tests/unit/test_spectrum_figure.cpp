@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ui/figures/spectrum_figure.hpp"
+#include "ui/workspace/data_binding.hpp"
 
 using namespace spectra;
 
@@ -159,6 +160,31 @@ TEST(SpectrumFigure, SpectrogramIsAnImageWithAColorbar)
     // S5-11: the colorbar says what its colours are.
     EXPECT_EQ(ax.colorbar_label(), "PSD [dB re 1 unit\xC2\xB2/Hz]");
     EXPECT_EQ(out.tab_title(), "Spectrogram: series");   // no label
+}
+
+// S5-13: spectra of the same column from two CSV files are told apart by
+// the file, in the tab, the title and the legend.
+TEST(SpectrumFigure, NamedByTheCsvFileItCameFrom)
+{
+    Figure             source;
+    std::vector<float> x, y;
+    sine(x, y, 4000, 200.0, 12.5);
+    auto& a = source.subplot(1, 1, 1).line(x, y);
+    a.label("sig");
+    a.set_data_binding(csv_binding_uri("logA_200hz.csv", "t", "sig"));
+    auto& b = source.subplot(1, 1, 1).line(x, y);
+    b.label("sig (logB_50hz)");   // already named by its file (S5-19)
+    b.set_data_binding(csv_binding_uri("logB_50hz.csv", "t", "sig"));
+
+    Figure      out_a;
+    Figure      out_b;
+    std::string error;
+    ASSERT_TRUE(build_spectrum_figure(out_a, a, SpectrumView::Spectrum, error)) << error;
+    ASSERT_TRUE(build_spectrum_figure(out_b, b, SpectrumView::Spectrogram, error)) << error;
+    EXPECT_EQ(out_a.tab_title(), "Spectrum: sig (logA_200hz)");
+    EXPECT_EQ(out_a.axes().front()->title(), "Spectrum of sig (logA_200hz)");
+    EXPECT_EQ(out_a.axes().front()->series().front()->label(), "sig (logA_200hz)");
+    EXPECT_EQ(out_b.tab_title(), "Spectrogram: sig (logB_50hz)");
 }
 
 TEST(SpectrumFigure, TooFewSamplesIsAnError)

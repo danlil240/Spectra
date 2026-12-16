@@ -187,4 +187,16 @@ TEST_F(ContextMenuInputGpu, WheelOverAScrollingMenuGoesOnlyToTheMenu)
     EXPECT_EQ(axes_->y_limits().max, yl.max);
 }
 
+// The pointer jumped onto the line from a window (a dialog's button, the
+// legend, a menu): the move was ImGui's, so the plot had not looked for the
+// line under it.  The right-click opened the plain axes menu and left the
+// line unselected; a second right-click was needed.
+TEST_F(ContextMenuInputGpu, OneRightClickOnALineSelectsItAndOpensItsMenu)
+{
+    right_click(400.0f, 180.0f);   // on the line
+    ASSERT_EQ(open_popups(), 1) << "no menu opened";
+    EXPECT_TRUE(ui_->selection_context().is_selected(line_))
+        << "the right-click did not select the line under it";
+}
+
 #endif   // SPECTRA_USE_IMGUI

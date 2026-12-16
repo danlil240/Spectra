@@ -1252,24 +1252,26 @@ void ImGuiIntegration::draw_axes_context_menu(Figure& figure)
                 context_menu_axes_   = context_menu_pressed_axes_;
                 context_menu_series_ = nullptr;
 
+                // The line nearest to where the button went down, looked up
+                // there: the last hover update may predate the pointer
+                // reaching the plot (a move off a window is not the plot's).
+                const NearestPointResult* np = nullptr;
+                if (data_interaction_)
+                    np = &data_interaction_->nearest_point_at(context_menu_press_x_,
+                                                              context_menu_press_y_);
+
                 // A line close to the pointer is the series the menu acts on.
-                if (series_context_menu_enabled_ && data_interaction_)
-                {
-                    const auto& np = data_interaction_->nearest_point();
-                    if (np.found && np.series && np.distance_px <= kSeriesContextSnapPx
-                        && (!series_context_accepts_ || series_context_accepts_(np.series)))
-                        context_menu_series_ = const_cast<Series*>(np.series);
-                }
+                if (series_context_menu_enabled_ && np && np->found && np->series
+                    && np->distance_px <= kSeriesContextSnapPx
+                    && (!series_context_accepts_ || series_context_accepts_(np->series)))
+                    context_menu_series_ = const_cast<Series*>(np->series);
 
                 // The clicked line is selected in every mode; in Select mode a
                 // line up to 40 px away is too (MATLAB-like), never deselected.
                 Series* pick = context_menu_series_;
-                if (!pick && data_interaction_ && interaction_mode_ == ToolMode::Select)
-                {
-                    const auto& np = data_interaction_->nearest_point();
-                    if (np.found && np.distance_px <= 40.0f && np.series)
-                        pick = const_cast<Series*>(np.series);
-                }
+                if (!pick && np && interaction_mode_ == ToolMode::Select && np->found
+                    && np->distance_px <= 40.0f && np->series)
+                    pick = const_cast<Series*>(np->series);
                 select_for_menu(pick);
 
                 ImGui::OpenPopup("##axes_context_menu");

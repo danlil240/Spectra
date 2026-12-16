@@ -67,6 +67,14 @@ class DataInteraction
 
     // Nearest-point result from the last update
     const NearestPointResult& nearest_point() const { return nearest_; }
+    // The nearest point to a screen position, found now (a right-click acts
+    // on the line under it, also when no pointer move reached the plot since
+    // the pointer came off a window).
+    const NearestPointResult& nearest_point_at(double screen_x, double screen_y)
+    {
+        refresh_pointer_state(screen_x, screen_y);
+        return nearest_;
+    }
 
     // Status-bar X/Y/Z of the 3D pick of the last update(): the scatter / line
     // point or surface / mesh vertex the 3D tooltip shows.  False when the

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/commands/plot_kind.hpp"
 #include "ui/data_sidebar/data_provider.hpp"
 
 namespace spectra::ui::data_sidebar
@@ -142,6 +143,14 @@ class DataSidebarModel
         before_plot_ = std::move(before);
         after_plot_  = std::move(after);
     }
+    // Field menu "Plot as" (S2-38): plot the field, then draw the new series
+    // as `kind` through the host's converter (which returns the new series,
+    // or null with the reason; the line then stays).
+    using PlotAsConverter =
+        std::function<Series*(Axes* target, Series* line, PlotKind kind, std::string* why)>;
+    void       set_plot_as_converter(PlotAsConverter fn) { plot_as_ = std::move(fn); }
+    bool       can_plot_as() const { return static_cast<bool>(plot_as_); }
+    PlotResult plot_row_as(size_t row, PlotKind kind);
     // Plot a dropped generic payload into `target`.
     PlotResult plot_payload(const DataFieldDragPayload& payload, const PlotTarget& target);
 
@@ -189,6 +198,8 @@ class DataSidebarModel
     std::vector<std::unique_ptr<DataProvider>> providers_;
     std::function<void()>                      before_plot_;
     std::function<void(const PlotResult&)>     after_plot_;
+    PlotAsConverter                            plot_as_;
+    PlotKind                                   plot_as_kind_ = PlotKind::Line;
     std::vector<std::vector<DataSource>>       sources_;
     TargetFn                                   target_fn_;
 

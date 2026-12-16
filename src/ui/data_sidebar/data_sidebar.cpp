@@ -519,6 +519,19 @@ void DataSidebar::draw_rows(ImFont* /*icon_font*/)
             {
                 if (ImGui::MenuItem("Plot", plotted ? nullptr : "Enter", false, !disabled))
                     pick(Pending::PlotAgain);
+                // Plot as > Line / Scatter / Bar / Histogram (S2-38): CSV
+                // columns, whose plotted line nothing else holds on to.
+                if (src && csv_ && prov == csv_ && model_.can_plot_as()
+                    && ImGui::BeginMenu("Plot as", !disabled))
+                {
+                    for (PlotKind kind : ALL_PLOT_KINDS)
+                        if (ImGui::MenuItem(plot_kind_name(kind)))
+                        {
+                            pick(Pending::PlotAs);
+                            pending_kind_ = kind;
+                        }
+                    ImGui::EndMenu();
+                }
                 if (plotted && ImGui::MenuItem("Remove from Plot", "Enter"))
                     pick(Pending::PlotRow);
                 if (ImGui::MenuItem("Copy Name") && src)
@@ -728,6 +741,10 @@ void DataSidebar::run_pending_actions()
         case Pending::PlotAgain:
             if (r.kind == RowKind::Field)
                 model_.plot_row(pending_row_);
+            break;
+        case Pending::PlotAs:
+            if (r.kind == RowKind::Field)
+                model_.plot_row_as(pending_row_, pending_kind_);
             break;
         case Pending::ToggleRow:
             model_.toggle_expanded(pending_row_);

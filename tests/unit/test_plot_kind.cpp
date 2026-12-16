@@ -19,6 +19,7 @@
 #include "ui/commands/plot_kind.hpp"
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
+#include "ui/data_sidebar/data_sidebar_model.hpp"
 #include "ui/input/selection_context.hpp"
 #include "ui/overlay/inspector_undo.hpp"
 #include "ui/workspace/figure_serializer.hpp"
@@ -455,4 +456,65 @@ TEST(PlotKindPalette, ScatterBarHistFindThePlotAsCommands)
     for (const auto& hit : reg.search("bar"))
         bar_found = bar_found || hit.command->id == "plot.as_bar";
     EXPECT_TRUE(bar_found);
+}
+
+// ─── Data panel "Plot as" ───────────────────────────────────────────────────
+
+namespace
+{
+
+class LineProvider final : public ui::data_sidebar::DataProvider
+{
+   public:
+    std::string_view id() const override { return "lines"; }
+    std::string_view title() const override { return "Lines"; }
+    void             list_sources(std::vector<ui::data_sidebar::DataSource>& out) override
+    {
+        ui::data_sidebar::DataSource s;
+        s.name = "file.csv";
+        s.key  = 1;
+        ui::data_sidebar::DataField fld;
+        fld.name = "speed";
+        fld.key  = 0;
+        s.fields = {fld};
+        out.push_back(s);
+    }
+    ui::data_sidebar::PlotResult plot_field(uint64_t,
+                                            uint64_t,
+                                            const ui::data_sidebar::PlotTarget& t) override
+    {
+        auto& line = t.axes->line(ramp(5), ramp(5, 3.0f));
+        line.label("speed");
+        return {true, "Plotted speed", &line};
+    }
+};
+
+}   // namespace
+
+TEST(PlotKindDataPanel, PlotAsConvertsTheNewLine)
+{
+    Fixture                            f;
+    ui::data_sidebar::DataSidebarModel model;
+    model.add_provider(std::make_unique<LineProvider>());
+    model.set_target_provider([&f]() { return ui::data_sidebar::PlotTarget{&f.ax()}; });
+    model.set_plot_as_converter(
+        [](Axes* ax, Series* line, PlotKind kind, std::string* why) -> Series*
+        {
+            *why = plot_as_blocked_reason(*line, kind);
+            return why->empty() ? convert_series_now(*ax, *line, kind) : nullptr;
+        });
+    model.refresh();
+    size_t row = 0;
+    for (size_t i = 0; i < model.rows().size(); ++i)
+        if (model.rows()[i].kind == ui::data_sidebar::RowKind::Field)
+            row = i;
+    const auto r = model.plot_row_as(row, PlotKind::Bar);
+    EXPECT_TRUE(r.ok);
+    ASSERT_EQ(f.ax().series().size(), 1u);
+    EXPECT_EQ(r.series, f.ax().series()[0].get());
+    EXPECT_NE(dynamic_cast<BarSeries*>(r.series), nullptr);
+    EXPECT_NE(r.message.find("as Bar"), std::string::npos);
+    // A plain Plot is still a line.
+    model.plot_row(row);
+    EXPECT_NE(dynamic_cast<LineSeries*>(f.ax().series()[1].get()), nullptr);
 }

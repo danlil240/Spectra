@@ -491,6 +491,14 @@ PlotResult DataSidebarModel::plot_row(size_t row, const PlotTarget& target)
     return plot_field(r.provider, src.key, field.key, target);
 }
 
+PlotResult DataSidebarModel::plot_row_as(size_t row, PlotKind kind)
+{
+    plot_as_kind_ = kind;
+    PlotResult r  = plot_row(row);
+    plot_as_kind_ = PlotKind::Line;
+    return r;
+}
+
 PlotResult DataSidebarModel::plot_field(size_t            provider,
                                         uint64_t          source_key,
                                         uint64_t          field_key,
@@ -505,6 +513,21 @@ PlotResult DataSidebarModel::plot_field(size_t            provider,
         result = providers_[provider]->plot_field(source_key, field_key, target);
     if (result.message.empty())
         result.message = result.ok ? "Plotted" : "Could not plot that field";
+    if (result.ok && result.series && plot_as_kind_ != PlotKind::Line && plot_as_)
+    {
+        std::string why;
+        if (Series* made = plot_as_(target.axes, result.series, plot_as_kind_, &why))
+        {
+            result.series = made;
+            result.message += std::string(" as ") + plot_kind_name(plot_as_kind_);
+        }
+        else
+        {
+            result.message += " as a line";
+            if (!why.empty())
+                result.message += ": " + why;
+        }
+    }
     if (after_plot_)
         after_plot_(result);
     set_status(result.message, !result.ok);

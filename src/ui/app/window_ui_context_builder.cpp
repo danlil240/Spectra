@@ -399,6 +399,41 @@ std::unique_ptr<WindowUIContext> build_window_ui_context(const WindowUIContextBu
                     }
                     return {nullptr, nullptr};
                 });
+            // Field menu "Plot as" (S2-38): the plotted CSV line becomes a
+            // scatter / bar in its place, or a histogram (on axes of its own).
+            ui->data_sidebar.model().set_plot_as_converter(
+                [fm = ui->fig_mgr](Axes* target, Series* line, PlotKind kind, std::string* why)
+                    -> Series*
+                {
+                    if (!target || !line)
+                        return nullptr;
+                    *why = plot_as_blocked_reason(*line, kind);
+                    if (!why->empty())
+                        return nullptr;
+                    if (kind != PlotKind::Histogram)
+                        return convert_series_now(*target, *line, kind);
+                    Figure* fig = nullptr;
+                    for (FigureId id : fm->figure_ids())
+                    {
+                        Figure* f = fm->registry().get(id);
+                        if (f && series_ops::figure_owns_axes(*f, target))
+                            fig = f;
+                    }
+                    if (!fig)
+                        return nullptr;
+                    return histogram_now(
+                        *fig,
+                        *target,
+                        *line,
+                        [fm]() -> Axes*
+                        {
+                            Figure* f = fm->registry().get(fm->create_figure(FigureConfig{}));
+                            if (!f)
+                                return nullptr;
+                            return f->axes().empty() || !f->axes()[0] ? &f->subplot(1, 1, 1)
+                                                                      : f->axes_mut()[0].get();
+                        });
+                });
             ui->imgui_ui->set_data_sidebar(&ui->data_sidebar);
             ui->data_sidebar.set_undo_manager(&ui->undo_mgr);
             // Plotting a field (double-click, Enter, drop) is one undo step.

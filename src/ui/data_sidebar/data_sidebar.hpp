@@ -109,6 +109,7 @@ class DataSidebar
         None,
         PlotRow,
         PlotAgain,   // context menu "Plot": always adds a series
+        PlotAs,      // context menu "Plot as > <kind>" (pending_kind_)
         ToggleRow,
         StartSource,
         StopSource,
@@ -118,6 +119,8 @@ class DataSidebar
     };
     Pending pending_     = Pending::None;
     size_t  pending_row_ = 0;
+
+    PlotKind pending_kind_ = PlotKind::Line;   // for Pending::PlotAs
 };
 
 }   // namespace spectra::ui::data_sidebar

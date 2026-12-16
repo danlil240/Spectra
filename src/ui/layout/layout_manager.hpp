@@ -129,12 +129,14 @@ class LayoutManager
         72.0f;   // Nav rail width (full-height docked rail, no floating offset)
     static constexpr float PLOT_LEFT_MARGIN =
         100.0f;   // Default plot left margin (matches Margins::left) for tab alignment
-    static constexpr float INSPECTOR_DEFAULT_WIDTH  = 320.0f;
-    static constexpr float INSPECTOR_MIN_WIDTH      = 240.0f;
-    static constexpr float INSPECTOR_MAX_WIDTH      = 480.0f;
-    static constexpr float LEFT_PANEL_DEFAULT_WIDTH = 280.0f;
-    static constexpr float LEFT_PANEL_MIN_WIDTH     = 200.0f;
-    static constexpr float LEFT_PANEL_MAX_WIDTH     = 520.0f;
+    static constexpr float INSPECTOR_DEFAULT_WIDTH = 320.0f;
+    static constexpr float INSPECTOR_MIN_WIDTH     = 240.0f;
+    static constexpr float INSPECTOR_MAX_WIDTH     = 480.0f;
+    // Largest share of the window a default-width inspector takes.
+    static constexpr float INSPECTOR_DEFAULT_WINDOW_FRACTION = 0.25f;
+    static constexpr float LEFT_PANEL_DEFAULT_WIDTH          = 280.0f;
+    static constexpr float LEFT_PANEL_MIN_WIDTH              = 200.0f;
+    static constexpr float LEFT_PANEL_MAX_WIDTH              = 520.0f;
     // Narrowest left panel drawn when the window is tight; below it the panel hides.
     static constexpr float LEFT_PANEL_MIN_FIT_WIDTH = 160.0f;
     static constexpr float TAB_BAR_HEIGHT           = 40.0f;

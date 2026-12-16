@@ -632,3 +632,25 @@ TEST(LayoutManagerUiScale, ChromeFollowsTheScale)
     EXPECT_FLOAT_EQ(lm.nav_rail_rect().w, nav_w);
     EXPECT_FLOAT_EQ(lm.inspector_rect().w, insp_w);
 }
+
+// QA S4-24: at 1024 px the default 320 px inspector left the plot ~60% of the
+// window.  At its default width it takes at most a quarter of the window
+// (never below its minimum); a width the user dragged to is kept.
+TEST(LayoutManager, DefaultInspectorTakesAtMostAQuarterOfTheWindow)
+{
+    LayoutManager lm;
+    lm.set_inspector_visible(true);
+    lm.update(1024.0f, 768.0f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, 256.0f);
+    lm.update(1280.0f, 720.0f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, LayoutManager::INSPECTOR_DEFAULT_WIDTH);
+    lm.update(1920.0f, 1080.0f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, LayoutManager::INSPECTOR_DEFAULT_WIDTH);
+    lm.update(800.0f, 600.0f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, LayoutManager::INSPECTOR_MIN_WIDTH);
+    EXPECT_FLOAT_EQ(lm.inspector_width(), LayoutManager::INSPECTOR_DEFAULT_WIDTH);
+
+    lm.set_inspector_width(300.0f);
+    lm.update(1024.0f, 768.0f);
+    EXPECT_FLOAT_EQ(lm.inspector_rect().w, 300.0f);
+}

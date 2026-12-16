@@ -1357,13 +1357,16 @@ void Inspector::draw_axes_properties(Axes& ax, int index)
         ImVec4(c.text_primary.r, c.text_primary.g, c.text_primary.b, c.text_primary.a));
     const std::string title = std::format("Axes {}", index + 1);
     ImGui::TextUnformatted(title.c_str());
+    const float title_bottom = ImGui::GetItemRectMax().y;
     ImGui::PopStyleColor();
     if (font_title_)
         ImGui::PopFont();
 
-    widgets::small_spacing();
-
-    // Subtitle
+    // Subtitle on the title's line (bottom-aligned): the header took ~100 px
+    // above the fields, too much in a 720 px window (QA S4-24).
+    ImGui::SameLine(0.0f, tokens::SPACE_3);
+    ImGui::SetCursorScreenPos(
+        ImVec2(ImGui::GetCursorScreenPos().x, title_bottom - ImGui::GetTextLineHeight()));
     ImGui::PushStyleColor(
         ImGuiCol_Text,
         ImVec4(c.text_secondary.r, c.text_secondary.g, c.text_secondary.b, c.text_secondary.a));

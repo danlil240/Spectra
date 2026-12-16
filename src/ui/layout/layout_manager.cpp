@@ -86,8 +86,15 @@ void LayoutManager::fit_to_window()
 
     const float space      = window_width_ - nav_rail_fit_target_ - WINDOW_MIN_CANVAS_WIDTH;
     inspector_auto_hidden_ = space < INSPECTOR_MIN_FIT_WIDTH;
-    inspector_fit_width_ =
-        inspector_auto_hidden_ ? 0.0f : std::min(inspector_width_ * ui_scale_, space);
+    // At the default width the inspector takes at most a quarter of the window
+    // (never below its minimum): at 1024 px it was 320 px and left the plot
+    // ~60% (QA S4-24).  A width the user dragged to is kept.
+    float preferred = inspector_width_ * ui_scale_;
+    if (inspector_width_ == INSPECTOR_DEFAULT_WIDTH)
+        preferred = std::min(preferred,
+                             std::max(INSPECTOR_MIN_WIDTH * ui_scale_,
+                                      window_width_ * INSPECTOR_DEFAULT_WINDOW_FRACTION));
+    inspector_fit_width_ = inspector_auto_hidden_ ? 0.0f : std::min(preferred, space);
 
     // 4. The left panel (Data sidebar) takes what is left after the inspector; it
     //    hides rather than squeezing the canvas below the minimum.

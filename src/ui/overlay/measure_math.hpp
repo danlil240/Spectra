@@ -144,8 +144,8 @@ std::string format_value(double v, double resolution);
 
 struct MeasureFormat
 {
-    std::string x_unit;
-    std::string y_unit;
+    std::string x_unit{};
+    std::string y_unit{};
     ScaleType   xscale       = ScaleType::Linear;
     ScaleType   yscale       = ScaleType::Linear;
     double      x_resolution = 0.0;   // data per pixel (0 = full precision)

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
+
 #include <set>
 #include <spectra/axes.hpp>
 #include <spectra/figure.hpp>
@@ -1131,6 +1132,73 @@ TEST(LegendBoundsImGui, OnlyAPressOnTheLegendDragsIt)
     EXPECT_NEAR(dy, 20.0f, 1.0f);
 
     ImGui::DestroyContext();
+// X4: at 125% UI scale the window legend draws its labels at 20 px but the
+// outside strip is reserved for the 14 px layout font; the automatic font did
+// not shrink far enough and "accel_x" was cut to "accel...".
+TEST(LegendBoundsImGui, OutsideStripShowsShortLabelsInFullAtLargerUiScale)
+{
+    // Prefixes of a few names, so the check does not depend on one label
+    // happening to hit the rounding.
+    std::vector<std::string> labels;
+    for (const std::string name : {"accel_x_body", "pressure_kpa", "humidity_pct"})
+        for (size_t n = 3; n <= name.size(); ++n)
+            labels.push_back(name.substr(0, n));
+    for (const float scale : {1.1f, 1.25f, 1.5f})
+        for (const std::string& label : labels)
+        {
+            ImGui::CreateContext();
+            ImGuiIO& io    = ImGui::GetIO();
+            io.DisplaySize = ImVec2(1500.0f, 900.0f);
+            io.DeltaTime   = 1.0f / 60.0f;
+            // Dynamic fonts like the app's renderer: every size is baked with
+            // its own pixel-snapped advances, so widths are not proportional.
+            io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            ImGui::GetStyle().AntiAliasedLinesUseTex = false;
+            ImFontConfig fcfg;
+            fcfg.FontDataOwnedByAtlas = false;
+            fcfg.OversampleH          = 4;   // as the app bakes it
+            fcfg.OversampleV          = 2;
+            fcfg.PixelSnapH           = true;
+            ImFont* inter = io.Fonts->AddFontFromMemoryCompressedTTF(InterFont_compressed_data,
+                                                                     InterFont_compressed_size,
+                                                                     16.0f,
+                                                                     &fcfg);
+            ASSERT_NE(inter, nullptr);
+
+            ui::ThemeManager theme;
+            theme.set_ui_scale(scale);
+            LegendInteraction legend;
+            legend.set_theme_manager(&theme);
+            legend.set_fonts(inter, nullptr);
+
+            Figure             fig({.width = 1000, .height = 900});
+            auto&              ax = fig.subplot(1, 1, 1);
+            std::vector<float> x  = {0.0f, 1.0f};
+            ax.line(x, x).label(label);
+            ax.set_text_scale(scale);
+            fig.legend().position = LegendPosition::OutsideRight;
+            fig.legend().bg_color = Color{0.2f, 0.2f, 0.2f, 1.0f};
+            fig.compute_layout();
+            ASSERT_GT(ax.outside_legend_area().w, 0.0f);
+
+            ImGui::NewFrame();
+            ImGui::PushFont(inter);
+            legend.draw(ax, ax.viewport(), 0, fig.legend(), 1);
+            ImGui::PopFont();
+            ImGui::Render();
+
+            ImGuiWindow* win = ImGui::FindWindowByName(legend.window_name(1, 0).c_str());
+            ASSERT_NE(win, nullptr);
+            const ImVec2 white  = io.Fonts->TexUvWhitePixel;
+            size_t       glyphs = 0;
+            for (const ImDrawVert& v : win->DrawList->VtxBuffer)
+                if (v.uv.x != white.x || v.uv.y != white.y)
+                    ++glyphs;
+            EXPECT_EQ(glyphs, 4 * label.size()) << label << " at " << scale;
+            const Rect strip = ax.outside_legend_area();
+            EXPECT_LE(win->Pos.x + win->Size.x, strip.x + strip.w + 0.5f) << label;
+            ImGui::DestroyContext();
+        }
 }
 
 #endif

@@ -561,8 +561,16 @@ bool LegendInteraction::draw(AxesBase&           axes,
         {
             const float fit = (strip_w - fixed_w) / max_label_w;
             font_size       = std::max(layout_px, std::floor(font_size * fit));
-            row_height      = font_size + 6.0f;
             max_label_w     = widest_label();
+            // Text width is not exactly proportional to the font size (glyph
+            // advances are rounded), so the estimate can be a pixel too wide
+            // and cut the label ("accel..." at 125% UI scale, X4).
+            while (font_size > layout_px && fixed_w + max_label_w > strip_w)
+            {
+                font_size   = std::max(layout_px, font_size - 1.0f);
+                max_label_w = widest_label();
+            }
+            row_height = font_size + 6.0f;
         }
     }
 

@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 #include <spectra/app.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_stats.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -186,6 +188,37 @@ TEST_F(FigureExportGpu, RenderToFileWritesNow)
     const fs::path jpg = dir_ / "now.jpg";
     EXPECT_FALSE(render_to_file(fig, jpg.string()));
     EXPECT_FALSE(fs::exists(jpg));
+}
+
+// render_to_file() draws a copy of the figure made through the .spectra
+// serializer.  Series types the serializer skipped were missing from the file.
+TEST_F(FigureExportGpu, RenderToFileKeepsStemAndShapeSeries)
+{
+    {
+        AppConfig cfg;
+        cfg.headless = true;
+        App probe(cfg);
+        if (!probe.ok())
+            GTEST_SKIP() << "no Vulkan device";
+    }
+    FigureConfig fcfg;
+    fcfg.width  = 480;
+    fcfg.height = 320;
+    Figure             fig(fcfg);
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {1.0f, 3.0f, 2.0f, 4.0f};
+    ax.stem(x, y).color(Color{0x12 / 255.0f, 0x34 / 255.0f, 0x56 / 255.0f, 1.0f});
+    ax.shapes()
+        .rect(0.5f, 0.5f, 1.0f, 1.0f)
+        .color(Color{0xab / 255.0f, 0xcd / 255.0f, 0xef / 255.0f, 1.0f});
+
+    const fs::path svg = dir_ / "kinds.svg";
+    ASSERT_TRUE(render_to_file(fig, svg.string()));
+    std::ifstream f(svg);
+    std::string   text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("#123456"), std::string::npos) << "stem series missing from the SVG";
+    EXPECT_NE(text.find("#abcdef"), std::string::npos) << "shape series missing from the SVG";
 }
 
 // Several save requests on one figure are all written by a headless run.

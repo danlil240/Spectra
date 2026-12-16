@@ -22,6 +22,8 @@ summarise the main changes rather than listing every commit.
   series, over the visible range or all data, with Copy as TSV.
 - An empty view points to where the data is, with arrows at the plot border.
 - Help menu (Keyboard Shortcuts, Documentation, About) in Spectra and spectra-px4.
+- `ShapeSeries::add_shape()`, `ShapeSeries3D::shapes()` and `ShapeSeries3D::add_shape()` copy
+  shape definitions between series; `ChunkedLineSeries::chunk_size()` reads the storage chunk size.
 
 ### Changed
 
@@ -43,6 +45,13 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Saving a figure, `savefig()`, the Export dialog and windowed PNG export kept stem, 2D shape,
+  3D shape, chunked line and plugin series and the colorbar label out of the file or image.
+  They are saved now; older Spectra versions open the new files and skip what they do not know.
+- A saved figure with 2D and 3D subplots reloaded them into the same grid cell, and an empty
+  cell before a subplot was dropped; each subplot now loads back into its own cell.
+- A C++ program in multi-process mode sends chunked line series to the window. Mesh, shape and
+  plugin series are still not shown there; a warning names them.
 - About 150 findings from the round-2 UI/UX QA (IDs in each commit), among them: large Copy Data
   and Copy as Image work on X11 and XWayland without xclip, xsel or wl-copy; undo puts series
   back at their legend place and removes subplots it created; the unsaved dot no longer appears

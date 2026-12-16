@@ -358,6 +358,14 @@ ShapeSeries& ShapeSeries::text_valign(int valign)
 
 // ── Bulk operations ─────────────────────────────────────────────────────────
 
+ShapeSeries& ShapeSeries::add_shape(ShapeDef def)
+{
+    shapes_.push_back(std::move(def));
+    dirty_          = true;
+    geometry_stale_ = true;
+    return *this;
+}
+
 ShapeSeries& ShapeSeries::clear_shapes()
 {
     shapes_.clear();

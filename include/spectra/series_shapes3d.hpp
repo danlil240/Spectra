@@ -106,6 +106,13 @@ class ShapeSeries3D : public Series
     ShapeSeries3D& clear_shapes();
     size_t         shape_count() const { return shapes_.size(); }
 
+    // The shape definitions, in the order they were added.
+    const std::vector<ShapeDef3D>& shapes() const { return shapes_; }
+
+    // Add a complete shape definition (e.g. one read back from shapes()).
+    // Like segments(), fewer than 3 segments are raised to 3.
+    ShapeSeries3D& add_shape(const ShapeDef3D& def);
+
     // ── Geometry access (for renderer — MeshSeries-compatible format) ──
 
     // Flat vertex data: {x,y,z, nx,ny,nz} per vertex

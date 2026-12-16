@@ -5,16 +5,22 @@
 #include <cstring>
 #include <fstream>
 #include <istream>
+#include <limits>
 #include <ostream>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/camera.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
+#include <typeinfo>
 
 #include "ipc/annotation_state.hpp"
 #include "ipc/axes_format_state.hpp"
@@ -56,6 +62,14 @@ enum ChunkTag : uint16_t
     TAG_SERIES_HIST    = 0x0028,
     TAG_SERIES_BAR     = 0x0029,
     TAG_SERIES_BAND    = 0x002A,
+    // Stem, 2D / 3D shapes, chunked line and plugin series.  Version-free:
+    // older readers skip them.  Like every series chunk, each ends with the
+    // v7 colour source.
+    TAG_SERIES_STEM     = 0x002B,
+    TAG_SERIES_SHAPES   = 0x002C,
+    TAG_SERIES_SHAPES3D = 0x002D,
+    TAG_SERIES_CHUNKED  = 0x002E,
+    TAG_SERIES_CUSTOM   = 0x002F,
 
     TAG_ANNOTATION     = 0x0040,
     TAG_MARKER         = 0x0041,
@@ -129,14 +143,19 @@ enum ChunkTag : uint16_t
     // Version-free: older readers skip unknown tags.
     TAG_MARKER_EXT     = 0x0068,
     TAG_ANNOTATION_F64 = 0x0069,
-    // Colorbar of an axes (AxesBase::show_colorbar): i32 axes index, u8 shown.
-    // Written only when shown.  Version-free: older readers skip it.  Readers
-    // ignore bytes after the flag, so later fields can be appended.
+    // Colorbar of an axes (AxesBase::show_colorbar): i32 axes index, u8 shown,
+    // then (since 2026-12) the colorbar label as a string.  Written when shown
+    // or labelled.  Version-free: older readers skip it.  Readers ignore bytes
+    // after the fields they know, so later fields can be appended.
     TAG_AXES_COLORBAR = 0x006A,
     // Legend of one axes (OverlaySnapshot::LegendEntry): u32 axes index, u8
     // shown outside, f32 drag dx, f32 drag dy.  Written with the overlay only
     // for moved / outside legends.  Version-free: older readers skip it.
     TAG_OVERLAY_LEGEND = 0x006B,
+    // u32 grid cell (0-based) of the next TAG_AXES_2D / TAG_AXES_3D chunk.
+    // Written only when that is not the cell after the previous axes (an empty
+    // cell before it).  Version-free: older readers skip it and close the gap.
+    TAG_AXES_CELL = 0x006C,
 
     TAG_END = 0xFFFF,
 };
@@ -153,6 +172,24 @@ class BinaryWriter
     void write_f32(float v) { f_.write(reinterpret_cast<const char*>(&v), 4); }
     void write_f64(double v) { f_.write(reinterpret_cast<const char*>(&v), 8); }
     void write_u8(uint8_t v) { f_.write(reinterpret_cast<const char*>(&v), 1); }
+    void write_u64(uint64_t v) { f_.write(reinterpret_cast<const char*>(&v), 8); }
+
+    void write_bytes(const void* data, size_t n)
+    {
+        if (n > 0)
+            f_.write(static_cast<const char*>(data), static_cast<std::streamsize>(n));
+    }
+
+    // A u32 length followed by a record; end_chunk() patches the length.
+    std::streampos begin_record()
+    {
+        auto pos = f_.tellp();
+        write_u32(0);
+        return pos;
+    }
+
+    // Mark the save as failed: good() is false from now on.
+    void fail() { f_.setstate(std::ios::failbit); }
 
     void write_color(const Color& c)
     {
@@ -277,6 +314,47 @@ class BinaryReader
         f_.read(reinterpret_cast<char*>(&v), 1);
         return v;
     }
+    uint64_t read_u64()
+    {
+        uint64_t v = 0;
+        f_.read(reinterpret_cast<char*>(&v), 8);
+        return v;
+    }
+    void read_bytes(void* out, size_t n)
+    {
+        if (n > 0)
+            f_.read(static_cast<char*>(out), static_cast<std::streamsize>(n));
+    }
+
+    // Bytes left before @p end (0 when the stream is past it or failed).
+    std::streamoff left(std::streampos end)
+    {
+        const std::streampos pos = f_.tellg();
+        if (!f_.good() || pos == std::streampos(-1))
+            return 0;
+        return std::max<std::streamoff>(0, end - pos);
+    }
+
+    // Length-prefixed float array / string that must end before @p end.
+    // False, without allocating, when the length does not fit.
+    bool read_floats_within(std::vector<float>& out, std::streampos end)
+    {
+        const uint32_t count = read_u32();
+        if (static_cast<std::streamoff>(count) * 4 > left(end))
+            return false;
+        out.resize(count);
+        read_bytes(out.data(), count * sizeof(float));
+        return f_.good();
+    }
+    bool read_string_within(std::string& out, std::streampos end)
+    {
+        const uint32_t len = read_u32();
+        if (static_cast<std::streamoff>(len) > left(end))
+            return false;
+        out.resize(len);
+        read_bytes(out.data(), len);
+        return f_.good();
+    }
 
     Color read_color() { return {read_f32(), read_f32(), read_f32(), read_f32()}; }
 
@@ -332,6 +410,222 @@ class BinaryReader
    private:
     std::istream& f_;
 };
+
+// ─── Series fields shared by every type ─────────────────────────────────────
+// What BinaryWriter::write_series_common() writes, read before the series is
+// created and applied to it afterwards.
+
+struct SeriesCommonFields
+{
+    std::string label;
+    Color       color;
+    bool        visible      = true;
+    LineStyle   line_style   = LineStyle::Solid;
+    MarkerStyle marker_style = MarkerStyle::None;
+    float       marker_size  = 0.0f;
+    float       opacity      = 1.0f;
+    float       line_width   = 0.0f;
+    bool        excluded     = false;
+    bool        in_legend    = true;
+    bool        reference    = false;
+};
+
+static SeriesCommonFields read_series_common_fields(BinaryReader& r, uint32_t version)
+{
+    SeriesCommonFields c;
+    c.label        = r.read_string();
+    c.color        = r.read_color();
+    c.visible      = r.read_u8() != 0;
+    c.line_style   = static_cast<LineStyle>(r.read_u8());
+    c.marker_style = static_cast<MarkerStyle>(r.read_u8());
+    c.marker_size  = r.read_f32();
+    c.opacity      = r.read_f32();
+    c.line_width   = r.read_f32();
+    c.excluded     = (version >= 2) && (r.read_u8() != 0);
+    c.in_legend    = (version >= 3) ? (r.read_u8() != 0) : true;
+    c.reference    = (version >= 4) ? (r.read_u8() != 0) : (c.excluded && !c.in_legend);
+    return c;
+}
+
+static void apply_series_common_fields(Series& s, const SeriesCommonFields& c)
+{
+    s.label(c.label);
+    s.color(c.color);
+    s.visible(c.visible);
+    s.line_style(c.line_style);
+    s.marker_style(c.marker_style);
+    s.marker_size(c.marker_size);
+    s.opacity(c.opacity);
+    s.set_excluded_from_autoscale(c.excluded);
+    s.set_show_in_legend(c.in_legend);
+    s.set_reference_line(c.reference);
+    auto ps       = s.plot_style();
+    ps.line_width = c.line_width;
+    s.plot_style(ps);
+}
+
+// A series type with no chunk of its own: say so instead of dropping it silently.
+static void warn_series_not_saved(const Series& s)
+{
+    const Series& ref = s;
+    SPECTRA_LOG_WARN("io",
+                     "figure file: series '{}' of type {} is not saved",
+                     s.label(),
+                     typeid(ref).name());
+}
+
+// ─── Shape records ──────────────────────────────────────────────────────────
+// TAG_SERIES_SHAPES / TAG_SERIES_SHAPES3D hold a u32 shape count, then one
+// record per shape: u32 byte length, then the fields.  Readers skip bytes
+// after the fields they know, so fields can be appended to a record.
+
+static constexpr int SHAPE_MIN_SEGMENTS = 3;
+static constexpr int SHAPE_MAX_SEGMENTS = 65536;
+
+static void write_shape(BinaryWriter& w, const ShapeDef& d)
+{
+    auto pos = w.begin_record();
+    w.write_u8(static_cast<uint8_t>(d.type));
+    w.write_color(d.fill_color);
+    w.write_color(d.line_color);
+    w.write_f32(d.fill_opacity);
+    w.write_f32(d.line_width);
+    w.write_f32(d.corner_radius);
+    for (float p : d.params)
+        w.write_f32(p);
+    w.write_floats(d.poly_x);
+    w.write_floats(d.poly_y);
+    w.write_f32(d.rotation);
+    w.write_i32(d.segments);
+    w.write_f32(d.arrow_head_frac);
+    w.write_f32(d.arrow_head_width);
+    w.write_u8(static_cast<uint8_t>(d.arrow_head_custom));
+    w.write_string(d.text_content);
+    w.write_f32(d.text_font_size);
+    w.write_i32(d.text_align);
+    w.write_i32(d.text_valign);
+    w.end_chunk(pos);
+}
+
+// False when the record is malformed or does not fit before @p end.
+static bool read_shape(BinaryReader& r, ShapeDef& d, std::streampos end)
+{
+    const uint32_t len = r.read_u32();
+    if (static_cast<std::streamoff>(len) > r.left(end))
+        return false;
+    const std::streampos rec_end = r.tell() + static_cast<std::streamoff>(len);
+    const uint8_t        type    = r.read_u8();
+    d.fill_color                 = r.read_color();
+    d.line_color                 = r.read_color();
+    d.fill_opacity               = r.read_f32();
+    d.line_width                 = r.read_f32();
+    d.corner_radius              = r.read_f32();
+    for (float& p : d.params)
+        p = r.read_f32();
+    if (!r.read_floats_within(d.poly_x, rec_end) || !r.read_floats_within(d.poly_y, rec_end))
+        return false;
+    d.rotation          = r.read_f32();
+    d.segments          = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
+    d.arrow_head_frac   = r.read_f32();
+    d.arrow_head_width  = r.read_f32();
+    d.arrow_head_custom = r.read_u8() != 0;
+    if (!r.read_string_within(d.text_content, rec_end))
+        return false;
+    d.text_font_size = r.read_f32();
+    d.text_align     = r.read_i32();
+    d.text_valign    = r.read_i32();
+    if (!r.good() || (rec_end - r.tell()) < 0)
+        return false;
+    r.seek(rec_end);
+    if (type > static_cast<uint8_t>(ShapeDef::Type::Text))
+        return false;
+    d.type = static_cast<ShapeDef::Type>(type);
+    return r.good();
+}
+
+static void write_shape3d(BinaryWriter& w, const ShapeDef3D& d)
+{
+    auto pos = w.begin_record();
+    w.write_u8(static_cast<uint8_t>(d.type));
+    w.write_color(d.shape_color);
+    for (float p : d.params)
+        w.write_f32(p);
+    w.write_i32(d.segments);
+    w.write_f32(d.arrow_head_length_frac);
+    w.write_f32(d.arrow_head_radius_mult);
+    w.end_chunk(pos);
+}
+
+static bool read_shape3d(BinaryReader& r, ShapeDef3D& d, std::streampos end)
+{
+    const uint32_t len = r.read_u32();
+    if (static_cast<std::streamoff>(len) > r.left(end))
+        return false;
+    const std::streampos rec_end = r.tell() + static_cast<std::streamoff>(len);
+    const uint8_t        type    = r.read_u8();
+    d.shape_color                = r.read_color();
+    for (float& p : d.params)
+        p = r.read_f32();
+    d.segments               = std::clamp(r.read_i32(), SHAPE_MIN_SEGMENTS, SHAPE_MAX_SEGMENTS);
+    d.arrow_head_length_frac = r.read_f32();
+    d.arrow_head_radius_mult = r.read_f32();
+    if (!r.good() || (rec_end - r.tell()) < 0)
+        return false;
+    r.seek(rec_end);
+    if (type > static_cast<uint8_t>(ShapeDef3D::Type::Plane))
+        return false;
+    d.type = static_cast<ShapeDef3D::Type>(type);
+    return r.good();
+}
+
+// ─── Chunked line ───────────────────────────────────────────────────────────
+// TAG_SERIES_CHUNKED: i32 axes index, series common, f32 width, u8 level of
+// detail, u64 max visible points, f32 prefetch margin, u64 chunk size, u64
+// memory budget, u64 point count, then the samples in blocks of u32 n, n x
+// floats, n y floats.  Neither side holds more than one block beyond the series.
+
+static constexpr std::size_t CHUNKED_BLOCK_POINTS  = std::size_t{1} << 20;
+static constexpr std::size_t MAX_LOADED_CHUNK_SIZE = std::size_t{1} << 24;
+
+static void write_chunked_line(BinaryWriter& w, const ChunkedLineSeries& cl, int axes_index)
+{
+    const std::size_t n      = cl.point_count();
+    const std::size_t blocks = (n + CHUNKED_BLOCK_POINTS - 1) / CHUNKED_BLOCK_POINTS;
+    // A chunk's length is a u32: refuse a series that does not fit rather than
+    // write a file that cannot be read back.
+    const std::size_t bytes = 256 + cl.label().size() + blocks * 4 + n * 2 * sizeof(float);
+    if (bytes > std::numeric_limits<uint32_t>::max())
+    {
+        SPECTRA_LOG_ERROR("io",
+                          "figure file: chunked line '{}' has {} points, too many for one file "
+                          "chunk; the figure is not saved",
+                          cl.label(),
+                          n);
+        w.fail();
+        return;
+    }
+    auto spos = w.begin_chunk(TAG_SERIES_CHUNKED);
+    w.write_i32(axes_index);
+    w.write_series_common(cl);
+    w.write_f32(cl.width());
+    w.write_u8(static_cast<uint8_t>(cl.lod_enabled()));
+    w.write_u64(cl.max_visible_points());
+    w.write_f32(cl.prefetch_margin());
+    w.write_u64(cl.chunk_size());
+    w.write_u64(cl.memory_budget());
+    w.write_u64(n);
+    for (std::size_t off = 0; off < n; off += CHUNKED_BLOCK_POINTS)
+    {
+        const std::size_t  want = std::min(CHUNKED_BLOCK_POINTS, n - off);
+        std::vector<float> x    = cl.x_range(off, want);
+        std::vector<float> y    = cl.y_range(off, want);
+        const std::size_t  k    = std::min(x.size(), y.size());
+        w.write_u32(static_cast<uint32_t>(k));
+        w.write_bytes(x.data(), k * sizeof(float));
+        w.write_bytes(y.data(), k * sizeof(float));
+    }
+    w.end_series_chunk(spos, cl);
+}
 
 // ─── Colormap byte ──────────────────────────────────────────────────────────
 // Low 7 bits: ColormapType; bit 7: reversed.  A user lookup table is not
@@ -495,11 +789,12 @@ static void write_stat_style(BinaryWriter& w, const Series& s)
 
 static void write_axes_colorbar(BinaryWriter& w, const AxesBase& axes, int axes_index)
 {
-    if (!axes.colorbar_visible())
+    if (!axes.colorbar_visible() && axes.colorbar_label().empty())
         return;
     auto pos = w.begin_chunk(TAG_AXES_COLORBAR);
     w.write_i32(axes_index);
-    w.write_u8(1);
+    w.write_u8(static_cast<uint8_t>(axes.colorbar_visible()));
+    w.write_string(axes.colorbar_label());
     w.end_chunk(pos);
 }
 
@@ -739,6 +1034,54 @@ static void write_axes_2d(BinaryWriter& w, const Axes& axes, int axes_index)
                 w.end_chunk(cpos);
             }
         }
+        else if (auto* st = dynamic_cast<StemSeries*>(sp.get()))
+        {
+            auto spos = w.begin_chunk(TAG_SERIES_STEM);
+            w.write_i32(axes_index);
+            w.write_series_common(*st);
+            w.write_f32(st->baseline());
+            w.write_f32(st->stem_width());
+            w.write_u8(static_cast<uint8_t>(st->show_heads()));
+            w.write_floats(st->stem_x());
+            w.write_floats(st->stem_y());
+            w.end_series_chunk(spos, *sp);
+        }
+        else if (auto* sh = dynamic_cast<ShapeSeries*>(sp.get()))
+        {
+            auto spos = w.begin_chunk(TAG_SERIES_SHAPES);
+            w.write_i32(axes_index);
+            w.write_series_common(*sh);
+            w.write_u32(static_cast<uint32_t>(sh->shapes().size()));
+            for (const ShapeDef& def : sh->shapes())
+                write_shape(w, def);
+            w.end_series_chunk(spos, *sp);
+        }
+        else if (auto* cl = dynamic_cast<ChunkedLineSeries*>(sp.get()))
+            write_chunked_line(w, *cl, axes_index);
+        else if (auto* cs = dynamic_cast<CustomSeries*>(sp.get()))
+        {
+            // The plugin's bytes as they are; the plugin interprets them.
+            if (cs->data_byte_size() > std::numeric_limits<uint32_t>::max() - 4096)
+            {
+                SPECTRA_LOG_ERROR("io",
+                                  "figure file: plugin series '{}' holds {} bytes, too many for "
+                                  "one file chunk; the figure is not saved",
+                                  cs->label(),
+                                  cs->data_byte_size());
+                w.fail();
+                continue;
+            }
+            auto spos = w.begin_chunk(TAG_SERIES_CUSTOM);
+            w.write_i32(axes_index);
+            w.write_series_common(*cs);
+            w.write_string(cs->type_name());
+            w.write_u64(cs->element_count());
+            w.write_u32(static_cast<uint32_t>(cs->data_byte_size()));
+            w.write_bytes(cs->data(), cs->data_byte_size());
+            w.end_series_chunk(spos, *sp);
+        }
+        else if (sp)
+            warn_series_not_saved(*sp);
         if (sp)
             write_stat_style(w, *sp);
     }
@@ -966,6 +1309,21 @@ static void write_axes_3d(BinaryWriter& w, const Axes3D& axes, int axes_index)
             w.write_u32s(ms->indices());
             w.end_series_chunk(spos, *sp);
         }
+        else if (auto* sh = dynamic_cast<ShapeSeries3D*>(sp.get()))
+        {
+            auto spos = w.begin_chunk(TAG_SERIES_SHAPES3D);
+            w.write_i32(axes_index);
+            w.write_series_common(*sh);
+            w.write_f32(sh->ambient());
+            w.write_f32(sh->specular());
+            w.write_f32(sh->shininess());
+            w.write_u32(static_cast<uint32_t>(sh->shapes().size()));
+            for (const ShapeDef3D& def : sh->shapes())
+                write_shape3d(w, def);
+            w.end_series_chunk(spos, *sp);
+        }
+        else if (sp)
+            warn_series_not_saved(*sp);
     }
 }
 
@@ -1042,7 +1400,18 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
     // Write all axes and their series.
     // 2D axes are in axes_, 3D axes are in all_axes_.
     // We iterate up to total_axes and check both containers at each index.
-    int axes_idx = 0;
+    int      axes_idx   = 0;
+    uint32_t next_cell  = 0;   // cell the reader puts the next axes in
+    auto     write_cell = [&](uint32_t cell)
+    {
+        if (cell != next_cell)
+        {
+            auto cpos = w.begin_chunk(TAG_AXES_CELL);
+            w.write_u32(cell);
+            w.end_chunk(cpos);
+        }
+        next_cell = cell + 1;
+    };
     for (uint32_t i = 0; i < total_axes; ++i)
     {
         // Check 3D first (all_axes_)
@@ -1051,6 +1420,7 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
             auto* ptr = figure.all_axes()[i].get();
             if (auto* a3d = dynamic_cast<Axes3D*>(ptr))
             {
+                write_cell(i);
                 write_axes_3d(w, *a3d, axes_idx);
                 ++axes_idx;
                 continue;
@@ -1060,6 +1430,7 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
         if (i < figure.axes().size() && figure.axes()[i])
         {
             const int host = axes_idx;
+            write_cell(i);
             write_axes_2d(w, *figure.axes()[i], axes_idx);
             ++axes_idx;
             if (const Axes* twin = figure.axes()[i]->twin())
@@ -1224,6 +1595,35 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     // TAG_AXES_TWIN: host of the next 2D axes chunk.
     Axes* pending_twin_host = nullptr;
 
+    // Grid cell of the next 2D / 3D axes: the one after the previous axes,
+    // unless TAG_AXES_CELL names another.  -1 when it is outside the grid.
+    int64_t next_cell    = 0;
+    int64_t pending_cell = -1;
+    auto    take_cell    = [&]() -> int
+    {
+        const int64_t cell = pending_cell >= 0 ? pending_cell : next_cell;
+        pending_cell       = -1;
+        if (grid_rows <= 0 || grid_cols <= 0
+            || cell >= static_cast<int64_t>(grid_rows) * static_cast<int64_t>(grid_cols))
+            return -1;
+        next_cell = cell + 1;
+        return static_cast<int>(cell);
+    };
+
+    // Axes named by a series chunk's i32 index, when they are of the right kind.
+    auto axes2d_at = [&axes_ptrs](int32_t i) -> Axes*
+    {
+        return (i >= 0 && static_cast<size_t>(i) < axes_ptrs.size())
+                   ? dynamic_cast<Axes*>(axes_ptrs[static_cast<size_t>(i)])
+                   : nullptr;
+    };
+    auto axes3d_at = [&axes_ptrs](int32_t i) -> Axes3D*
+    {
+        return (i >= 0 && static_cast<size_t>(i) < axes_ptrs.size())
+                   ? dynamic_cast<Axes3D*>(axes_ptrs[static_cast<size_t>(i)])
+                   : nullptr;
+    };
+
     // Read chunks
     while (r.good())
     {
@@ -1244,6 +1644,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             Color   color;
         } loaded;
         const std::streampos chunk_start = r.tell();
+        const std::streampos chunk_end   = chunk_start + static_cast<std::streamoff>(len);
 
         switch (static_cast<ChunkTag>(tag))
         {
@@ -1302,6 +1703,13 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 break;
             }
 
+            case TAG_AXES_CELL:
+            {
+                pending_cell = len >= 4 ? static_cast<int64_t>(r.read_u32()) : -1;
+                r.seek(chunk_end);
+                break;
+            }
+
             case TAG_AXES_TWIN:
             {
                 const int host    = r.read_i32();
@@ -1322,9 +1730,20 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 // twin announced by TAG_AXES_TWIN).
                 Axes* twin_host   = pending_twin_host;
                 pending_twin_host = nullptr;
-                int   current     = static_cast<int>(figure.axes().size());
-                auto& axes        = twin_host ? twin_host->twinx()
-                                              : figure.subplot(grid_rows, grid_cols, current + 1);
+                // 2D and 3D axes share the grid's cells.
+                const int cell = twin_host ? 0 : take_cell();
+                if (cell < 0)
+                {
+                    SPECTRA_LOG_WARN("io",
+                                     "figure file: axes outside the {}x{} grid not loaded",
+                                     grid_rows,
+                                     grid_cols);
+                    axes_ptrs.push_back(nullptr);
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& axes =
+                    twin_host ? twin_host->twinx() : figure.subplot(grid_rows, grid_cols, cell + 1);
 
                 axes.title(r.read_string());
                 axes.xlabel(r.read_string());
@@ -1383,8 +1802,18 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 int idx = r.read_i32();
                 (void)idx;
 
-                int   current = static_cast<int>(figure.all_axes().size());
-                auto& axes    = figure.subplot3d(grid_rows, grid_cols, current + 1);
+                const int cell = take_cell();
+                if (cell < 0)
+                {
+                    SPECTRA_LOG_WARN("io",
+                                     "figure file: 3D axes outside the {}x{} grid not loaded",
+                                     grid_rows,
+                                     grid_cols);
+                    axes_ptrs.push_back(nullptr);
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& axes = figure.subplot3d(grid_rows, grid_cols, cell + 1);
 
                 axes.title(r.read_string());
                 axes.xlabel(r.read_string());
@@ -2549,10 +2978,16 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 AxesBase*     axes = (ai >= 0 && static_cast<size_t>(ai) < axes_ptrs.size())
                                          ? axes_ptrs[static_cast<size_t>(ai)]
                                          : nullptr;
+                // Since 2026-12: the colorbar label.
+                std::string label;
+                if (len >= 9 && !r.read_string_within(label, chunk_end))
+                    label.clear();
                 if (axes && r.good())
+                {
                     axes->show_colorbar(on);
-                if (len > 5)
-                    r.skip(len - 5);
+                    axes->set_colorbar_label(label);
+                }
+                r.seek(chunk_end);
                 break;
             }
 
@@ -2605,6 +3040,194 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                     names.push_back(r.read_string());
                 if (r.good())
                     last_bar->categories(std::move(names));
+                break;
+            }
+
+            case TAG_SERIES_STEM:
+            {
+                Axes* axes = axes2d_at(r.read_i32());
+                if (!axes)
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                const SeriesCommonFields c          = read_series_common_fields(r, version);
+                const float              baseline   = r.read_f32();
+                const float              stem_width = r.read_f32();
+                const bool               heads      = r.read_u8() != 0;
+                std::vector<float>       x, y;
+                if (!r.read_floats_within(x, chunk_end) || !r.read_floats_within(y, chunk_end))
+                {
+                    SPECTRA_LOG_WARN("io", "figure file: stem series '{}' is damaged", c.label);
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& s = axes->stem(x, y);
+                s.baseline(baseline).stem_width(stem_width).show_heads(heads);
+                apply_series_common_fields(s, c);
+                loaded = {&s, c.color};
+                break;
+            }
+
+            case TAG_SERIES_SHAPES:
+            {
+                Axes* axes = axes2d_at(r.read_i32());
+                if (!axes)
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                const SeriesCommonFields c     = read_series_common_fields(r, version);
+                const uint32_t           count = r.read_u32();
+                std::vector<ShapeDef>    defs;
+                // Each record takes at least its 4-byte length.
+                bool ok = static_cast<std::streamoff>(count) * 4 <= r.left(chunk_end);
+                for (uint32_t i = 0; ok && i < count; ++i)
+                {
+                    ShapeDef def;
+                    ok = read_shape(r, def, chunk_end);
+                    if (ok)
+                        defs.push_back(std::move(def));
+                }
+                if (!ok)
+                {
+                    SPECTRA_LOG_WARN("io", "figure file: shape series '{}' is damaged", c.label);
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& s = axes->shapes();
+                for (auto& def : defs)
+                    s.add_shape(std::move(def));
+                apply_series_common_fields(s, c);
+                loaded = {&s, c.color};
+                break;
+            }
+
+            case TAG_SERIES_SHAPES3D:
+            {
+                Axes3D* axes = axes3d_at(r.read_i32());
+                if (!axes)
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                const SeriesCommonFields c         = read_series_common_fields(r, version);
+                const float              ambient   = r.read_f32();
+                const float              specular  = r.read_f32();
+                const float              shininess = r.read_f32();
+                const uint32_t           count     = r.read_u32();
+                std::vector<ShapeDef3D>  defs;
+                bool ok = static_cast<std::streamoff>(count) * 4 <= r.left(chunk_end);
+                for (uint32_t i = 0; ok && i < count; ++i)
+                {
+                    ShapeDef3D def;
+                    ok = read_shape3d(r, def, chunk_end);
+                    if (ok)
+                        defs.push_back(def);
+                }
+                if (!ok)
+                {
+                    SPECTRA_LOG_WARN("io", "figure file: 3D shape series '{}' is damaged", c.label);
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& s = axes->shapes3d();
+                for (const auto& def : defs)
+                    s.add_shape(def);
+                s.ambient(ambient).specular(specular).shininess(shininess);
+                apply_series_common_fields(s, c);
+                loaded = {&s, c.color};
+                break;
+            }
+
+            case TAG_SERIES_CHUNKED:
+            {
+                Axes* axes = axes2d_at(r.read_i32());
+                if (!axes)
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                const SeriesCommonFields c           = read_series_common_fields(r, version);
+                const float              line_width  = r.read_f32();
+                const bool               lod         = r.read_u8() != 0;
+                const uint64_t           max_visible = r.read_u64();
+                const float              prefetch    = r.read_f32();
+                const uint64_t           chunk_size  = r.read_u64();
+                const uint64_t           budget      = r.read_u64();
+                const uint64_t           n           = r.read_u64();
+                if (!r.good())
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                auto& s = axes->chunked_line();
+                // The chunk size before the samples (no rebuild), the memory
+                // budget after them (it drops whole chunks).
+                if (chunk_size > 0 && chunk_size <= MAX_LOADED_CHUNK_SIZE)
+                    s.set_chunk_size(static_cast<std::size_t>(chunk_size));
+                std::vector<float> bx, by;
+                uint64_t           got = 0;
+                while (got < n)
+                {
+                    const uint32_t k = r.read_u32();
+                    if (!r.good() || k == 0
+                        || static_cast<std::streamoff>(k) * 8 > r.left(chunk_end))
+                    {
+                        SPECTRA_LOG_WARN("io",
+                                         "figure file: chunked line '{}' is incomplete ({} of {} "
+                                         "points)",
+                                         c.label,
+                                         got,
+                                         n);
+                        break;
+                    }
+                    bx.resize(k);
+                    by.resize(k);
+                    r.read_bytes(bx.data(), k * sizeof(float));
+                    r.read_bytes(by.data(), k * sizeof(float));
+                    s.append_batch(bx, by);
+                    got += k;
+                }
+                s.width(line_width)
+                    .enable_lod(lod)
+                    .set_max_visible_points(static_cast<std::size_t>(max_visible))
+                    .set_prefetch_margin(prefetch)
+                    .set_memory_budget(static_cast<std::size_t>(budget));
+                apply_series_common_fields(s, c);
+                loaded = {&s, c.color};
+                break;
+            }
+
+            case TAG_SERIES_CUSTOM:
+            {
+                Axes* axes = axes2d_at(r.read_i32());
+                if (!axes)
+                {
+                    r.seek(chunk_end);
+                    break;
+                }
+                const SeriesCommonFields c = read_series_common_fields(r, version);
+                std::string              type_name;
+                bool                     ok       = r.read_string_within(type_name, chunk_end);
+                const uint64_t           elements = r.read_u64();
+                const uint32_t           bytes    = r.read_u32();
+                ok = ok && r.good() && static_cast<std::streamoff>(bytes) <= r.left(chunk_end);
+                if (!ok)
+                {
+                    SPECTRA_LOG_WARN("io", "figure file: plugin series '{}' is damaged", c.label);
+                    r.seek(chunk_end);
+                    break;
+                }
+                std::vector<uint8_t> blob(bytes);
+                r.read_bytes(blob.data(), blob.size());
+                // Drawn by the plugin that registered type_name, when it is loaded.
+                auto owned = std::make_unique<CustomSeries>(type_name);
+                owned->set_data(blob.data(), blob.size(), static_cast<size_t>(elements));
+                CustomSeries& s = *owned;
+                axes->series_mut().push_back(std::move(owned));
+                apply_series_common_fields(s, c);
+                loaded = {&s, c.color};
                 break;
             }
 

@@ -9,6 +9,7 @@
     #include <cstring>
     #include <format>
     #include <imgui.h>
+    #include <imgui_internal.h>
     #include <span>
     #include <unordered_map>
     #include <vector>
@@ -549,6 +550,31 @@ bool color_field(const char* label, spectra::Color& color)
 
 // ─── Slider Field ───────────────────────────────────────────────────────────
 
+// ─── Typed numbers ──────────────────────────────────────────────────────────
+
+// A drag or slider turns into a text box on double-click / Ctrl+click (ImGui's
+// "temp input").  Unlike InputFloat, that box takes any character, and text
+// that is not a number is dropped on Enter without a word (QA S4-03).  While
+// such a box is active, keep only the characters of a number (digits, sign,
+// decimal point, exponent), as InputFloat does: "abc" cannot be typed, and
+// "120 px" becomes 120.  Call before the widget that may own the box.
+static void filter_typed_number_input()
+{
+    const ImGuiContext* g = ImGui::GetCurrentContext();
+    if (!g || g->ActiveId == 0 || g->TempInputId != g->ActiveId)
+        return;
+    auto& queue = ImGui::GetIO().InputQueueCharacters;
+    int   kept  = 0;
+    for (int i = 0; i < queue.Size; ++i)
+    {
+        const ImWchar ch = queue[i];
+        if ((ch >= '0' && ch <= '9') || ch == '.' || ch == '+' || ch == '-' || ch == 'e'
+            || ch == 'E')
+            queue[kept++] = ch;
+    }
+    queue.resize(kept);
+}
+
 static std::string format_slider_value(const char* fmt, float value)
 {
     if (std::strcmp(fmt, "%.2f") == 0)
@@ -610,6 +636,7 @@ bool slider_field(const char* label, float& value, float min, float max, const c
     // The value is shown in the box, not over the 4 px track.
     // Ctrl+click turns the track into a text box: typed values are clamped
     // like the value box's.
+    filter_typed_number_input();
     bool changed = ImGui::SliderFloat("##slider",
                                       &value,
                                       min,
@@ -731,6 +758,7 @@ bool drag_field(const char* label, float& value, float speed, float min, float m
 
     // A typed value (double-click or Ctrl+click) is clamped to [min, max]
     // like a dragged one; ImGui leaves typed values unclamped by default.
+    filter_typed_number_input();
     bool changed =
         ImGui::DragFloat("##drag", &value, speed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
 
@@ -765,6 +793,7 @@ bool drag_field2(const char* label, float& v0, float& v1, float speed, const cha
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(hr, hg, hb, c.bg_tertiary.a));
     ImGui::PushItemWidth(-1);
 
+    filter_typed_number_input();
     float v[2]    = {v0, v1};
     bool  changed = ImGui::DragFloat2("##drag2", v, speed, 0.0f, 0.0f, fmt);
     if (changed)
@@ -854,6 +883,7 @@ bool drag_field2(const char* label, double& v0, double& v1, float speed, const c
                                 : 0.01f;
     }
 
+    filter_typed_number_input();
     double v[2]    = {v0, v1};
     bool   changed = ImGui::DragScalarN("##drag2d",
                                       ImGuiDataType_Double,
@@ -2036,6 +2066,7 @@ bool int_drag_field(const char* label, int& value, int speed, int min, int max, 
 
     auto fspeed = static_cast<float>(speed);
     // Typed values are clamped like dragged ones (see drag_field).
+    filter_typed_number_input();
     bool changed =
         ImGui::DragInt("##idrag", &value, fspeed, min, max, fmt, ImGuiSliderFlags_ClampOnInput);
 

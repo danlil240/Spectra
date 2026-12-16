@@ -720,6 +720,31 @@ TEST_F(InspectorImGui, TypedDragValueIsClampedToRange)
     EXPECT_EQ(width, 16384);
 }
 
+// QA S4-03: the text box of a drag field (double-click / Ctrl+click) took any
+// character and dropped non-numbers on Enter without a word.  It now keeps
+// only the characters of a number, like InputFloat.
+TEST_F(InspectorImGui, TypedDragValueKeepsOnlyNumberCharacters)
+{
+    float row_h  = 100.0f;
+    auto  min_rh = [&]()
+    { widgets::drag_field("Min Row H", row_h, 1.0f, 0.0f, 1000.0f, "%.0f px"); };
+    type_into_drag_field(min_rh, "abc42");
+    EXPECT_FLOAT_EQ(row_h, 42.0f);
+    type_into_drag_field(min_rh, "120 px");
+    EXPECT_FLOAT_EQ(row_h, 120.0f);
+    type_into_drag_field(min_rh, "1.5e2");
+    EXPECT_FLOAT_EQ(row_h, 150.0f);
+
+    int width = 800;
+    type_into_drag_field([&]() { widgets::int_drag_field("Width", width, 4, 16, 16384, "%d px"); },
+                         "x640");
+    EXPECT_EQ(width, 640);
+
+    float lw = 1.0f;   // a slider's track turns into the same kind of box
+    type_into_drag_field([&]() { widgets::slider_field("Line Width", lw, 0.5f, 12.0f); }, "w3");
+    EXPECT_FLOAT_EQ(lw, 3.0f);
+}
+
 TEST_F(InspectorImGui, UncheckedCheckboxHasVisibleOutline)
 {
     // An unchecked Inspector checkbox (Minor Ticks, Hide Top/Right Spines)

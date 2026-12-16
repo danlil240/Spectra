@@ -566,9 +566,7 @@ bool ImGuiIntegration::plot_csv_selection()
         return false;
     if (csv_plot_cb_)
     {
-        // Every series the callback creates is one undo step.
-        const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
-        CsvPlotRequest                        request =
+        CsvPlotRequest request =
             csv_picker_.make_request(csv_file_path_, csv_target_has_other_data());
         if (auto it = csv_drop_points_.find(csv_file_path_); it != csv_drop_points_.end())
         {
@@ -583,7 +581,21 @@ bool ImGuiIntegration::plot_csv_selection()
             auto* csv = data_sidebar_->csv_provider();
             csv->set_x_column(csv->file_id(csv_file_path_), request.x_col);
         }
-        csv_plot_cb_(request);
+        // Every series the callback creates is one undo step.  Histograms go
+        // to subplots or a figure of their own: undo takes those away too.
+        if (request.kind == PlotKind::Histogram && request.z_col < 0)
+        {
+            plot_as_one_step(series_ops_host_,
+                             new_figure_fn_,
+                             close_figure_fn_,
+                             "Plot CSV columns",
+                             [&]() { csv_plot_cb_(request); });
+        }
+        else
+        {
+            const series_ops::AddedSeriesRecorder undo_step(series_ops_host_, "Plot CSV columns");
+            csv_plot_cb_(request);
+        }
     }
     csv_dialog_open_ = false;
     return true;

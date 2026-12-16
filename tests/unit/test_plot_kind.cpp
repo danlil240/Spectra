@@ -698,6 +698,105 @@ TEST(PlotKindCsv, HistogramNextToOtherDataGoesBelow)
     EXPECT_NE(dynamic_cast<HistogramSeries*>(fig.axes()[1]->series()[0].get()), nullptr);
 }
 
+// The picker's import as one undo step that also takes away the subplots and
+// the figure a histogram import made (S2-38 follow-up).
+TEST(PlotKindCsv, HistogramImportUndoRemovesItsSubplots)
+{
+    const auto data = csv("t,a,b\n0,1,5\n1,2,4\n2,3,9\n3,4,1\n");
+    Fixture    f;
+    plot_csv_selection(f.fig(), nullptr, request_for(data, {1}, PlotKind::Line));
+    ASSERT_EQ(live_axes(f.fig()), 1u);
+
+    plot_as_one_step(
+        f.host,
+        {},
+        {},
+        "Plot CSV columns",
+        [&]()
+        {
+            plot_csv_selection(
+                f.fig(),
+                nullptr,
+                request_for(data, {1, 2}, PlotKind::Histogram, CsvPlotLayout::Subplots));
+        });
+    ASSERT_EQ(live_axes(f.fig()), 3u);
+    EXPECT_EQ(f.fig().grid_rows(), 3);
+    EXPECT_EQ(f.undo.undo_count(), 1u);   // one step
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(live_axes(f.fig()), 1u);   // the layout is back
+    EXPECT_EQ(f.fig().grid_rows(), 1);
+    ASSERT_EQ(f.ax().series().size(), 1u);
+    EXPECT_NE(dynamic_cast<LineSeries*>(f.ax().series()[0].get()), nullptr);
+
+    ASSERT_TRUE(f.undo.redo());
+    ASSERT_EQ(live_axes(f.fig()), 3u);
+    EXPECT_EQ(f.fig().grid_rows(), 3);
+    for (size_t i = 1; i < 3; ++i)
+    {
+        ASSERT_EQ(f.fig().axes()[i]->series().size(), 1u);
+        EXPECT_NE(dynamic_cast<HistogramSeries*>(f.fig().axes()[i]->series()[0].get()), nullptr);
+    }
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(live_axes(f.fig()), 1u);
+}
+
+TEST(PlotKindCsv, HistogramImportUndoClosesTheFigureItOpened)
+{
+    const auto data = csv("t,a\n0,1\n1,2\n2,3\n3,3\n");
+    Fixture    f;
+    FigureId   next   = 2;
+    int        opened = 0;
+    int        closed = 0;
+    auto       open   = [&](std::function<void(FigureId)> on_created)
+    {
+        ++opened;
+        const FigureId id = next++;
+        f.figures[id]     = std::make_unique<Figure>();
+        on_created(id);
+    };
+    auto close = [&](FigureId id)
+    {
+        ++closed;
+        f.figures.erase(id);
+    };
+    // The window opens a figure for the import (no room in the active one).
+    plot_as_one_step(f.host,
+                     open,
+                     close,
+                     "Plot CSV columns",
+                     [&]()
+                     {
+                         const FigureId id = next++;
+                         f.figures[id]     = std::make_unique<Figure>();
+                         plot_csv_selection(*f.figures[id],
+                                            nullptr,
+                                            request_for(data, {1}, PlotKind::Histogram));
+                     });
+    ASSERT_EQ(f.figures.size(), 2u);
+    ASSERT_TRUE(f.figures.count(2));
+    const std::string xlabel = f.figures[2]->axes()[0]->xlabel();
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(closed, 1);
+    EXPECT_EQ(f.figures.size(), 1u);
+    EXPECT_EQ(f.ax().series().size(), 0u);
+
+    ASSERT_TRUE(f.undo.redo());
+    EXPECT_EQ(opened, 1);
+    ASSERT_TRUE(f.figures.count(3));
+    Axes* ax = f.figures[3]->axes()[0].get();
+    ASSERT_NE(ax, nullptr);
+    ASSERT_EQ(ax->series().size(), 1u);
+    EXPECT_NE(dynamic_cast<HistogramSeries*>(ax->series()[0].get()), nullptr);
+    EXPECT_EQ(ax->xlabel(), xlabel);
+    EXPECT_EQ(ax->ylabel(), "Count");
+
+    ASSERT_TRUE(f.undo.undo());
+    EXPECT_EQ(closed, 2);
+    EXPECT_EQ(f.figures.size(), 1u);
+}
+
 // ─── Data panel "Plot as" ───────────────────────────────────────────────────
 
 namespace

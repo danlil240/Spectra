@@ -585,6 +585,234 @@ HistogramPlotResult plot_histograms(const series_ops::Host&     host,
     return out;
 }
 
+// ─── A plot and the layout it made, as one undo step ────────────────────────
+
+namespace
+{
+
+// The 2D axes of every open figure, before a plot.
+struct LayoutBefore
+{
+    std::vector<FigureId>                         figures;
+    std::vector<std::pair<FigureId, const Axes*>> axes;
+    std::vector<std::pair<FigureId, int>>         rows;
+};
+
+LayoutBefore capture_layout(const series_ops::Host& host)
+{
+    LayoutBefore out;
+    if (!host.figure_ids || !host.figure)
+        return out;
+    for (FigureId id : host.figure_ids())
+    {
+        Figure* fig = host.figure(id);
+        if (!fig)
+            continue;
+        out.figures.push_back(id);
+        out.rows.emplace_back(id, fig->grid_rows());
+        for (const auto& ax : fig->axes())
+            if (ax)
+                out.axes.emplace_back(id, ax.get());
+    }
+    return out;
+}
+
+// A subplot the plot added to a figure that was open before.
+struct MadeSubplot
+{
+    FigureId              figure = INVALID_FIGURE_ID;
+    Axes*                 axes   = nullptr;
+    std::unique_ptr<Axes> held;   // while undone
+    size_t                slot        = 0;
+    int                   rows_before = 1;
+    int                   rows        = 1;
+    int                   cols        = 1;
+};
+
+// One subplot of a figure the plot opened, as it was when undo closed it.
+struct MadeFigureCell
+{
+    int                         index = 0;
+    std::string                 xlabel;
+    std::string                 ylabel;
+    std::vector<SeriesSnapshot> snaps;
+};
+
+struct MadeFigure
+{
+    FigureId                    figure = INVALID_FIGURE_ID;
+    bool                        closed = false;
+    int                         rows   = 1;
+    int                         cols   = 1;
+    std::vector<MadeFigureCell> cells;
+    std::vector<Series*>        pasted;   // made by redo
+};
+
+struct MadeLayout
+{
+    series_ops::Host                         host;
+    OpenFigureFn                             open;
+    CloseFigureFn                            close;
+    std::vector<MadeSubplot>                 subplots;
+    std::vector<std::shared_ptr<MadeFigure>> figures;
+};
+
+void undo_made_layout(MadeLayout& m)
+{
+    // Runs before the series step's undo (it was pushed after it): a
+    // detached subplot keeps its series, so redo needs only to put it back.
+    for (auto it = m.subplots.rbegin(); it != m.subplots.rend(); ++it)
+    {
+        Figure* f = m.host.figure ? m.host.figure(it->figure) : nullptr;
+        if (!f || it->held)
+            continue;
+        it->held = detach_subplot(*f, it->axes, it->slot, it->rows_before);
+        if (it->held && m.host.axes_detached)
+            m.host.axes_detached(it->held.get());
+    }
+    for (const auto& nf : m.figures)
+    {
+        Figure* f = m.host.figure ? m.host.figure(nf->figure) : nullptr;
+        if (!f || nf->closed || !m.close)
+            continue;
+        nf->rows = f->grid_rows();
+        nf->cols = f->grid_cols();
+        nf->cells.clear();
+        for (size_t i = 0; i < f->axes().size(); ++i)
+        {
+            Axes* ax = f->axes_mut()[i].get();
+            if (!ax)
+                continue;
+            MadeFigureCell cell;
+            cell.index  = static_cast<int>(i);
+            cell.xlabel = ax->xlabel();
+            cell.ylabel = ax->ylabel();
+            for (const auto& sp : ax->series())
+                if (sp && series_ops::can_snapshot(*sp))
+                    cell.snaps.push_back(SeriesClipboard::snapshot(*sp));
+            // Series a redo pasted are not the series step's to remove.
+            for (Series* s : nf->pasted)
+                if (series_ops::axes_owns_series(*ax, s) && m.host.remove)
+                    m.host.remove(ax, s);
+            nf->cells.push_back(std::move(cell));
+        }
+        nf->pasted.clear();
+        m.close(nf->figure);
+        nf->closed = true;
+    }
+}
+
+void refill_made_figure(const std::shared_ptr<MadeFigure>& nf,
+                        const series_ops::Host&            host,
+                        FigureId                           id)
+{
+    Figure* f = host.figure ? host.figure(id) : nullptr;
+    if (!f)
+        return;
+    nf->figure = id;
+    nf->closed = false;
+    nf->pasted.clear();
+    for (const auto& cell : nf->cells)
+    {
+        if (cell.index >= nf->rows * nf->cols)
+            continue;
+        Axes& ax = f->subplot(nf->rows, nf->cols, cell.index + 1);
+        ax.xlabel(cell.xlabel);
+        ax.ylabel(cell.ylabel);
+        for (const auto& snap : cell.snaps)
+            if (Series* made = SeriesClipboard::paste_to(ax, snap))
+                nf->pasted.push_back(made);
+        ax.auto_fit();
+    }
+}
+
+void redo_made_layout(MadeLayout& m)
+{
+    for (auto& sp : m.subplots)
+    {
+        Figure* f = m.host.figure ? m.host.figure(sp.figure) : nullptr;
+        if (f && sp.held)
+            reattach_subplot(*f, sp.held, sp.slot, sp.rows, sp.cols);
+    }
+    for (const auto& nf : m.figures)
+        if (nf->closed && m.open)
+            m.open([nf, host = m.host](FigureId id) { refill_made_figure(nf, host, id); });
+}
+
+}   // namespace
+
+void plot_as_one_step(const series_ops::Host&      host,
+                      const OpenFigureFn&          open,
+                      const CloseFigureFn&         close,
+                      const std::string&           description,
+                      const std::function<void()>& plot)
+{
+    if (!plot)
+        return;
+    if (host.undo)
+        host.undo->begin_group(description);
+    const LayoutBefore before = capture_layout(host);
+    {
+        const series_ops::AddedSeriesRecorder series_step(host, description);
+        plot();
+    }
+
+    auto m   = std::make_shared<MadeLayout>();
+    m->host  = host;
+    m->open  = open;
+    m->close = close;
+    if (host.figure_ids && host.figure)
+        for (FigureId id : host.figure_ids())
+        {
+            Figure* fig = host.figure(id);
+            if (!fig)
+                continue;
+            const bool was_open =
+                std::find(before.figures.begin(), before.figures.end(), id) != before.figures.end();
+            if (!was_open)
+            {
+                bool has_series = false;
+                for (const auto& ax : fig->axes())
+                    has_series = has_series || (ax && !ax->series().empty());
+                if (has_series)
+                {
+                    auto nf    = std::make_shared<MadeFigure>();
+                    nf->figure = id;
+                    m->figures.push_back(std::move(nf));
+                }
+                continue;
+            }
+            int rows_before = fig->grid_rows();
+            for (const auto& [fid, r] : before.rows)
+                if (fid == id)
+                    rows_before = r;
+            for (size_t i = 0; i < fig->axes().size(); ++i)
+            {
+                Axes* ax = fig->axes_mut()[i].get();
+                if (!ax
+                    || std::find(before.axes.begin(),
+                                 before.axes.end(),
+                                 std::pair<FigureId, const Axes*>(id, ax))
+                           != before.axes.end())
+                    continue;
+                MadeSubplot sp;
+                sp.figure      = id;
+                sp.axes        = ax;
+                sp.slot        = i;
+                sp.rows_before = rows_before;
+                sp.rows        = fig->grid_rows();
+                sp.cols        = fig->grid_cols();
+                m->subplots.push_back(std::move(sp));
+            }
+        }
+    if (host.undo && (!m->subplots.empty() || !m->figures.empty()))
+        host.undo->push(UndoAction{description,
+                                   [m]() { undo_made_layout(*m); },
+                                   [m]() { redo_made_layout(*m); }});
+    if (host.undo)
+        host.undo->end_group();
+}
+
 PlotAsTargets resolve_plot_as_targets(const ui::SelectionContext& sel, Figure* figure, Axes* active)
 {
     PlotAsTargets out;

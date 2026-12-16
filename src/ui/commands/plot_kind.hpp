@@ -151,6 +151,18 @@ HistogramPlotResult plot_histograms(const series_ops::Host&     host,
                                     const CloseFigureFn&        close,
                                     const std::string&          description);
 
+// Run `plot`, which may add series, subplots and figures (the CSV picker's
+// "Plot as Histogram"), as one undo step named `description`: undo removes
+// the series and also takes away the subplots it added to figures that were
+// open before and closes the figures it opened (`close`); redo puts the
+// subplots back with their series and opens such a figure again (`open`)
+// with what it showed.
+void plot_as_one_step(const series_ops::Host&      host,
+                      const OpenFigureFn&          open,
+                      const CloseFigureFn&         close,
+                      const std::string&           description,
+                      const std::function<void()>& plot);
+
 // The series Plot > Scatter / Bar / Histogram acts on: the selected line,
 // scatter and bar series of `figure`, else the visible ones of the current
 // plot (selected axes, else `active`, else the first).  Reference lines and

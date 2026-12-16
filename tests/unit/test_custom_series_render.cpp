@@ -337,3 +337,72 @@ TEST(CustomSeriesTopology, RejectsUnknownValues)
         EXPECT_EQ(out, VK_PRIMITIVE_TOPOLOGY_LINE_LIST) << "out must be untouched";
     }
 }
+
+// ─── Axes GPU buffers are freed with the axes ───────────────────────────────
+//
+// The renderer keeps grid / border / tick buffers per axes.  Nothing told it
+// when an axes went away, so a closed figure, a removed subplot or a right Y
+// axis (twinx) dropped from the undo history kept its buffers until exit.
+
+TEST(RendererAxesLifetime, FreesTheBuffersOfADestroyedAxesAndItsSeries)
+{
+    FakeBackend      backend;
+    ui::ThemeManager theme;
+    Renderer         renderer(backend, theme);
+    ASSERT_TRUE(renderer.init());
+
+    auto               fig = std::make_unique<Figure>();
+    auto&              ax  = fig->subplot(1, 1, 1);
+    std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y   = {0.0f, 1.0f, 4.0f, 9.0f};
+    auto&              s   = ax.line(x, y);
+    Axes&              tw  = ax.twinx();
+    auto&              t   = tw.line(x, y);
+    ax.xlim(0.0, 3.0);
+    ax.ylim(0.0, 9.0);
+    tw.ylim(0.0, 9.0);
+    fig->compute_layout();
+    renderer.render_figure_content(*fig);
+
+    const AxesBase* host_addr = &ax;
+    const AxesBase* twin_addr = &tw;
+    const Series*   s_addr    = &s;
+    const Series*   t_addr    = &t;
+    ASSERT_TRUE(renderer.has_axes_gpu_data(host_addr));
+    ASSERT_TRUE(renderer.has_axes_gpu_data(twin_addr));
+    ASSERT_TRUE(renderer.has_series_gpu_data(t_addr));
+
+    // A right Y axis parked for undo keeps its buffers (one entry per parked
+    // axis, bounded by the undo history) until it is dropped.
+    std::unique_ptr<Axes> parked = ax.release_twin();
+    renderer.render_figure_content(*fig);
+    EXPECT_TRUE(renderer.has_axes_gpu_data(twin_addr));
+    parked.reset();
+    EXPECT_FALSE(renderer.has_axes_gpu_data(twin_addr));
+    EXPECT_FALSE(renderer.has_series_gpu_data(t_addr));
+
+    // Closing the figure frees the rest.
+    ASSERT_TRUE(renderer.has_series_gpu_data(s_addr));
+    fig.reset();
+    EXPECT_FALSE(renderer.has_axes_gpu_data(host_addr));
+    EXPECT_FALSE(renderer.has_series_gpu_data(s_addr));
+}
+
+TEST(RendererAxesLifetime, AxesThatOutliveTheRendererCallNothing)
+{
+    Figure fig;
+    auto&  ax = fig.subplot(1, 1, 1);
+    ax.line(std::vector<float>{0.0f, 1.0f}, std::vector<float>{0.0f, 1.0f});
+    ax.xlim(0.0, 1.0);
+    ax.ylim(0.0, 1.0);
+    fig.compute_layout();
+    {
+        FakeBackend      backend;
+        ui::ThemeManager theme;
+        Renderer         renderer(backend, theme);
+        ASSERT_TRUE(renderer.init());
+        renderer.render_figure_content(fig);
+        EXPECT_TRUE(static_cast<bool>(ax.destroyed_callback()));
+    }
+    // fig is destroyed after the renderer: its callback must not touch it.
+}

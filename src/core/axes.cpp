@@ -55,6 +55,20 @@ void AxesBase::set_viewport(const Rect& r, float outside_legend_width)
 
 // --- Safe series removal ---
 
+AxesBase::~AxesBase()
+{
+    if (!on_destroyed_)
+        return;
+    try
+    {
+        on_destroyed_(this);
+    }
+    catch (...)
+    {
+        // A destructor must not throw; the callback only frees resources.
+    }
+}
+
 void AxesBase::clear_series()
 {
     for (auto& s : series_)

@@ -94,7 +94,7 @@ struct TickResult
 class AxesBase
 {
    public:
-    virtual ~AxesBase() = default;
+    virtual ~AxesBase();
 
     /// @brief Fit axis limits to the data of all visible series.
     virtual void auto_fit() = 0;
@@ -121,6 +121,13 @@ class AxesBase
     }
     bool has_series_removed_callback() const { return static_cast<bool>(on_series_removed_); }
     const SeriesRemovedCallback& series_removed_callback() const { return on_series_removed_; }
+
+    /// Called by the framework (the renderer) to free what it keeps for these
+    /// axes when they are destroyed.  Runs from ~AxesBase, while series() is
+    /// still intact.
+    using DestroyedCallback = std::function<void(const AxesBase*)>;
+    void set_destroyed_callback(DestroyedCallback cb) { on_destroyed_ = std::move(cb); }
+    const DestroyedCallback& destroyed_callback() const { return on_destroyed_; }
 
     // ── Event system integration ──
     void         set_event_system(EventSystem* es) { event_system_ = es; }
@@ -230,6 +237,7 @@ class AxesBase
     Rect                                 outside_legend_area_{0.0f, 0.0f, 0.0f, 0.0f};
     float                                text_scale_ = 1.0f;
     SeriesRemovedCallback                on_series_removed_;
+    DestroyedCallback                    on_destroyed_;
     EventSystem*                         event_system_ = nullptr;
 };
 

@@ -255,6 +255,12 @@ void draw_value_pill(const std::string& value)
                 value.c_str());
 }
 
+// Width draw_value_pill() takes for `value`.
+float value_pill_width(const std::string& value)
+{
+    return ImGui::CalcTextSize(value.c_str()).x + tokens::SPACE_3 * 2.0f;
+}
+
 }   // namespace
 
 float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actions)
@@ -319,10 +325,17 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
 
     toolbar_separator(32.0f);
 
+    // The time window's value sits in a pill beside its slider, as the app's
+    // other sliders show theirs: drawn on the track, the round knob covered it.
+    const std::string window_value  = format_window_value(state.time_window_s);
+    const float       window_pill_w = value_pill_width(window_value);
+
     if (tight && !state.bag_mode)
     {
-        const float slider_w_tight =
-            std::max(72.0f, avail_w - tokens::ICON_BUTTON_HITBOX - tokens::SPACE_8);
+        // The row's room after the Live button, less the value pill.
+        const float slider_w_tight = std::max(
+            72.0f,
+            ImGui::GetContentRegionAvail().x - window_pill_w - tokens::SPACE_1 - tokens::SPACE_2);
         ImGui::SetNextItemWidth(slider_w_tight);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, tokens::RADIUS_PILL);
         ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, tokens::RADIUS_PILL);
@@ -341,7 +354,7 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
                                &state.time_window_s,
                                1.0f,
                                3600.0f,
-                               "%.0fs",
+                               "",
                                ImGuiSliderFlags_Logarithmic))
         {
             if (actions.set_time_window)
@@ -349,6 +362,8 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
         }
         ImGui::PopStyleColor(4);
         ImGui::PopStyleVar(2);
+        ImGui::SameLine(0.0f, tokens::SPACE_1);
+        draw_value_pill(format_window_value(state.time_window_s));
         ImGui::SetCursorScreenPos(ImVec2(bar_min.x + tokens::SPACE_2, bar_min.y + 38.0f));
     }
 
@@ -408,7 +423,7 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
                                    &state.time_window_s,
                                    1.0f,
                                    3600.0f,
-                                   "%.0fs",
+                                   "",
                                    ImGuiSliderFlags_Logarithmic))
             {
                 if (actions.set_time_window)
@@ -417,8 +432,11 @@ float draw_plot_toolbar(PlotToolbarState& state, const PlotToolbarActions& actio
             ImGui::PopStyleColor(4);
             ImGui::PopStyleVar(2);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
-                ImGui::SetTooltip("Visible time window (seconds)");
-            if (!compact && avail_w >= 780.0f)
+                ImGui::SetTooltip("Visible time window: %s",
+                                  format_window_value(state.time_window_s).c_str());
+            const float pill_x = ImGui::GetItemRectMax().x + tokens::SPACE_1;
+            if (pill_x + window_pill_w
+                <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x)
             {
                 ImGui::SameLine(0.0f, tokens::SPACE_1);
                 draw_value_pill(format_window_value(state.time_window_s));

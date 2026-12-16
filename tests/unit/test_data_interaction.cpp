@@ -833,6 +833,36 @@ TEST(DataInteractionHover, GapReadsNaNOrInf)
     EXPECT_EQ(on.kind, HoverHitKind::Vertex);
 }
 
+// The tooltip reads only what is drawn: with the view at Y 20..22.25 a sample
+// at 19.98 (5.3 px under the plot) is not picked, even with the pointer 2 px
+// above the bottom edge, inside the 8 px snap radius.  Found in the QA round 2.
+TEST(DataInteractionHover, SamplesOutsideTheViewAreNotRead)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+    std::vector<float> y  = {19.98f, 19.98f, 19.98f, 19.98f, 21.0f};
+    ax.line(x, y);
+    ax.xlim(0.0, 4.0);
+    ax.ylim(20.0, 22.25);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    // Pointer at x = 1 (225 px), 2 px above the bottom edge: the sample is
+    // 7.3 px away, but under the plot.
+    const spectra::NearestPointResult under = hover_pick(fig, 225.0, 598.0);
+    if (under.found && under.distance_px <= 8.0f)
+    {
+        EXPECT_GE(under.data_y, 20.0) << "read a sample under the plot";
+    }
+
+    // The part of the line that is inside the view still reads: the sample
+    // (4, 21) at (900, 333.3).
+    const spectra::NearestPointResult on = hover_pick(fig, 897.0, 335.0);
+    ASSERT_TRUE(on.found);
+    EXPECT_LE(on.distance_px, 8.0f);
+    EXPECT_NEAR(on.data_y, 21.0, 1e-4);
+}
+
 TEST(DataInteractionLog, PicksPointInLogAxisSpace)
 {
     // Limits [1, 1000] on a log10 x axis: x = 10 is drawn one third across.

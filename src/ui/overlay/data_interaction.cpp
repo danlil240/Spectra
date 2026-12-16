@@ -1774,6 +1774,16 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                           static_cast<float>(map.to_screen_y(ax_y)));
         };
 
+        // Only what is drawn inside the plot area can be read: a sample just
+        // past the edge (above or below the Y range, say) is not on screen,
+        // so the tooltip must not report it.
+        auto in_view = [&](float px, float py)
+        {
+            constexpr float tol = 0.5f;
+            return px >= vp.x - tol && px <= vp.x + vp.w + tol && py >= vp.y - tol
+                   && py <= vp.y + vp.h + tol;
+        };
+
         // Vertex + segment pass over samples [b, e) of a polyline given by
         // accessors; `segments` enables the between-samples hit.
         auto scan_polyline = [&](Series*      s,
@@ -1811,7 +1821,7 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                         gap_dx               = std::abs(gx - cx);
                     }
                 }
-                if (p && vertices)
+                if (p && vertices && in_view(p->x, p->y))
                 {
                     const float dx    = cx - p->x;
                     const float dy    = cy - p->y;
@@ -1829,11 +1839,11 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 }
                 if (p && prev && segments)
                 {
-                    const auto c = probe::closest_on_segment(prev->x, prev->y, p->x, p->y, cx, cy);
-                    if (c.dist2 < seg_dist2 && c.dist2 <= snap2)
+                    const auto c  = probe::closest_on_segment(prev->x, prev->y, p->x, p->y, cx, cy);
+                    const auto sx = static_cast<float>(prev->x + c.t * (p->x - prev->x));
+                    const auto sy = static_cast<float>(prev->y + c.t * (p->y - prev->y));
+                    if (c.dist2 < seg_dist2 && c.dist2 <= snap2 && in_view(sx, sy))
                     {
-                        const auto sx        = static_cast<float>(prev->x + c.t * (p->x - prev->x));
-                        const auto sy        = static_cast<float>(prev->y + c.t * (p->y - prev->y));
                         seg_best             = make_hit(s, idx, seg_kind);
                         seg_best.point_index = c.t < 0.5 ? i - 1 : i;
                         // Interpolate in axis space (what the renderer draws).

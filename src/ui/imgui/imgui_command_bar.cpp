@@ -63,13 +63,20 @@ static bool icon_label_button(const char* icon_codepoint,
     ImGuiStorage* storage        = ImGui::GetStateStorage();
     ImGuiID       hover_anim_id  = ImGui::GetID("hover_anim");
     ImGuiID       active_anim_id = ImGui::GetID("active_anim");
+    ImGuiID       tip_off_id     = ImGui::GetID("tip_off");
     ImGui::InvisibleButton("##btn", ImVec2(width, cell_h));
     bool clicked = ImGui::IsItemClicked();
     bool hovered = ImGui::IsItemHovered();
+    // A click dismisses the tooltip until the pointer leaves the button: the
+    // panel it opens is right next to the rail and the tooltip would sit on
+    // its rows (S2-35).
+    if (clicked || !hovered)
+        storage->SetBool(tip_off_id, clicked);
     // The label is drawn under the icon; a tooltip only adds something when it
     // says more (e.g. the tool's key).  It sits right of the rail, level with
-    // the button, not at the pointer.
+    // the button, not at the pointer, and a click hides it until the pointer leaves.
     if (tooltip && ui::shell::NavRail::tooltip_wanted(tooltip, label, active)
+        && !storage->GetBool(tip_off_id)
         && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
     {
         const ImVec2 bmin = ImGui::GetItemRectMin();

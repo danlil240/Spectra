@@ -1070,4 +1070,65 @@ TEST_F(UiShellFixture, WindowsShareTheTool)
     EXPECT_EQ(main_window->imgui_ui->get_interaction_mode(), ToolMode::Measure);
 }
 
+// QA S2-35: clicking Data in the nav rail and leaving the pointer there left
+// the "Data (Ctrl+B)" tooltip over the panel's rows.  A click dismisses the
+// tooltip until the pointer leaves the button.
+TEST_F(UiShellFixture, RailTooltipHidesAfterAClick)
+{
+    auto& ui = build(true);
+    ASSERT_NE(ui.imgui_ui, nullptr);
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGuiContext* ctx  = ImGui::CreateContext();
+    ImGui::SetCurrentContext(ctx);
+    ImGuiIO& io    = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(800.0f, 600.0f);
+    io.Fonts->AddFontDefault();
+    unsigned char* px = nullptr;
+    int            tw = 0, th = 0;
+    io.Fonts->GetTexDataAsRGBA32(&px, &tw, &th);
+
+    auto frame = [&](float mx, float my, bool down)
+    {
+        io.DeltaTime = 0.1f;
+        io.AddMousePosEvent(mx, my);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(200.0f, 200.0f));
+        ImGui::Begin("rail", nullptr, ImGuiWindowFlags_NoDecoration);
+        ui.imgui_ui->icon_label_button_rail("",
+                                            "Data",
+                                            false,
+                                            nullptr,
+                                            nullptr,
+                                            64.0f,
+                                            1.0f,
+                                            "Data (Ctrl+B)");
+        ImGui::End();
+        ImGui::Render();
+        ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+        return tip != nullptr && tip->Active;
+    };
+    const float bx = 20.0f, by = 20.0f;   // over the button
+    bool        shown = false;
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_TRUE(shown) << "hovering shows the tooltip";
+
+    frame(bx, by, true);   // click
+    frame(bx, by, false);
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_FALSE(shown) << "dismissed by the click while the pointer stays";
+
+    frame(150.0f, 150.0f, false);   // leave
+    for (int i = 0; i < 10; ++i)
+        shown = frame(bx, by, false);
+    EXPECT_TRUE(shown) << "back again after leaving and returning";
+
+    ImGui::DestroyContext(ctx);
+    ImGui::SetCurrentContext(prev);
+}
+
 #endif   // SPECTRA_USE_IMGUI

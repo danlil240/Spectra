@@ -13,6 +13,7 @@
 #include <spectra/series.hpp>
 #include <spectra/series_shapes.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spectra
@@ -437,6 +438,18 @@ class Axes : public AxesBase
     void yaxis_datetime(bool enabled) { y_datetime_ = enabled; }
     bool yaxis_datetime() const { return y_datetime_; }
 
+    /// What the hover tooltip and data tips call the x and y values ("X" and
+    /// "Y" when empty), and whether they show the slope dy/dx.  A spectrum
+    /// says "f [Hz]" / "PSD [dB]" and has no slope: dB per Hz means nothing.
+    struct Readout
+    {
+        std::string x_name;
+        std::string y_name;
+        bool        slope = true;
+    };
+    void           readout(Readout r) { readout_ = std::move(r); }
+    const Readout& readout() const { return readout_; }
+
     /// Unix time (seconds) that x = 0 stands for while the axis shows a time
     /// span as "seconds from start" instead of dates; 0 when the x values are
     /// not shifted.  Bookkeeping only (ticks and limits do not read it): the
@@ -690,6 +703,7 @@ class Axes : public AxesBase
     bool                      x_datetime_    = false;
     double                    x_time_origin_ = 0.0;   // see xaxis_time_origin()
     bool                      y_datetime_    = false;
+    Readout                   readout_;
     std::optional<TickResult> manual_xticks_;
     std::optional<TickResult> manual_yticks_;
     AutoscaleMode             autoscale_mode_ = AutoscaleMode::Padded;

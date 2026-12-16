@@ -635,6 +635,32 @@ TEST(HoverHit, ReferenceLineTooltipHasNoInterpolatedRow)
     EXPECT_EQ(hrows[0].value, "4");
 }
 
+// S5-15: a spectrum's tooltip names its values and shows no slope.
+TEST(HoverHit, AxesReadoutNamesTheRowsAndCanHideTheSlope)
+{
+    Figure             fig({.width = 1000, .height = 500});
+    auto&              ax = make_axes(fig, 0.0, 10.0, 0.0, 10.0);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f, 3.0f};
+    std::vector<float> y  = {0.0f, 2.0f, 2.0f, 6.0f};
+    ax.line(x, y);
+
+    const auto plain = hover_pick(fig, 200.0, 400.0);   // the sample (2, 2)
+    ASSERT_TRUE(plain.found);
+    ASSERT_TRUE(plain.dy_dx_valid);
+    EXPECT_EQ(tooltip_rows(plain).size(), 3u);   // X, Y, dy/dx
+
+    ax.readout({"f [Hz]", "PSD [dB]", false});
+    const auto np = hover_pick(fig, 200.0, 400.0);
+    ASSERT_TRUE(np.found);
+    EXPECT_EQ(np.kind, HoverHitKind::Vertex);
+    const auto rows = tooltip_rows(np);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].label, "f [Hz]");
+    EXPECT_EQ(rows[0].value, "2");
+    EXPECT_EQ(rows[1].label, "PSD [dB]");
+    EXPECT_EQ(rows[1].value, "2");
+}
+
 TEST(HoverHit, LargeSortedLineUsesWindowedSearch)
 {
     Figure             fig({.width = 1000, .height = 500});

@@ -56,12 +56,20 @@ std::vector<TooltipRow> tooltip_rows(const NearestPointResult& nearest)
                     break;
                 }
             }
-            rows.push_back({"X", x_str(nearest.data_x)});
-            rows.push_back({nearest.kind == HoverHitKind::Segment ? "Y (interp.)" : "Y",
-                            y_str(nearest.data_y)});
-            if (nearest.dy_dx_valid)
-                rows.push_back({"dy/dx", std::format("{:.6g}", nearest.dy_dx)});
-            break;
+            {
+                // The axes may name the values ("f [Hz]", "PSD [dB]") and turn
+                // the slope off (a spectrum: dB per Hz means nothing).
+                const Axes::Readout* r   = ax ? &ax->readout() : nullptr;
+                const std::string x_name = r && !r->x_name.empty() ? r->x_name : std::string("X");
+                const std::string y_name = r && !r->y_name.empty() ? r->y_name : std::string("Y");
+                rows.push_back({x_name, x_str(nearest.data_x)});
+                rows.push_back(
+                    {nearest.kind == HoverHitKind::Segment ? y_name + " (interp.)" : y_name,
+                     y_str(nearest.data_y)});
+                if (nearest.dy_dx_valid && (!r || r->slope))
+                    rows.push_back({"dy/dx", std::format("{:.6g}", nearest.dy_dx)});
+                break;
+            }
         case HoverHitKind::Bar:
         {
             const auto* bars = dynamic_cast<const BarSeries*>(nearest.series);

@@ -68,6 +68,10 @@ TEST(SpectrumFigure, SpectrumPeaksAtTheToneFrequency)
     EXPECT_NEAR(line->x_offset() + static_cast<double>(fx.back()), 100.0, df);   // Nyquist
 
     EXPECT_EQ(ax.xlabel(), "Frequency [Hz]");
+    // S5-15: the hover tooltip says "f [Hz]" / "PSD [dB]" and shows no dy/dx.
+    EXPECT_EQ(ax.readout().x_name, "f [Hz]");
+    EXPECT_EQ(ax.readout().y_name, "PSD [dB]");
+    EXPECT_FALSE(ax.readout().slope);
     EXPECT_EQ(ax.title(), "Spectrum of gyro");
     EXPECT_EQ(out.tab_title(), "Spectrum: gyro");
 }

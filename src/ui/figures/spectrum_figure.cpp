@@ -275,6 +275,9 @@ bool build_spectrum_figure(Figure&                 figure,
             + (sp.irregular_sampling ? " (irregular sampling: rate from the median step)" : ""));
         ax.xlabel("Frequency [Hz]");
         ax.ylabel(settings.linear ? std::string("PSD [") + PSD_UNIT + "]" : psd_db_label());
+        // Hover and data tips: "f [Hz]" / "PSD [dB]", no dy/dx (S5-15).
+        ax.readout(
+            {"f [Hz]", settings.linear ? std::string("PSD") : std::string("PSD [dB]"), false});
         ax.auto_fit();
         figure.set_tab_title("Spectrum: " + name);
         return true;

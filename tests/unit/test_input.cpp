@@ -497,6 +497,31 @@ TEST_F(InputHandlerTest, CursorReadoutInvalidOutsideViewport)
     EXPECT_FALSE(readout.valid);
 }
 
+// QA S2-31: after hovering a plot, Ctrl+T showed "X: 238.8811 Y: 43.773" from
+// the old figure on the new, empty one.  Switching figures clears the readout.
+TEST_F(InputHandlerTest, CursorReadoutClearedWhenTheFigureChanges)
+{
+    axes().xlim(0.0f, 500.0f);
+    const auto& vp = axes().viewport();
+    handler_.on_mouse_move(vp.x + vp.w / 2.0f, vp.y + vp.h / 2.0f);
+    ASSERT_TRUE(handler_.cursor_readout().valid);
+
+    // New figure (what the window does on Ctrl+T), pointer not moved yet.
+    Figure fresh(FigureConfig{800, 600});
+    auto&  fresh_ax = fresh.subplot(1, 1, 1);
+    fresh.compute_layout();
+    handler_.set_figure(&fresh);
+    handler_.set_active_axes(&fresh_ax);
+    handler_.refresh_cursor_readout();
+    EXPECT_FALSE(handler_.cursor_readout().valid);
+
+    // The pointer moves over the new axes: a fresh readout.
+    const auto& fvp = fresh_ax.viewport();
+    handler_.on_mouse_move(fvp.x + fvp.w / 2.0f, fvp.y + fvp.h / 2.0f);
+    EXPECT_TRUE(handler_.cursor_readout().valid);
+    EXPECT_LE(handler_.cursor_readout().data_x, 1.0);
+}
+
 // ─── Multi-axes hit-testing ─────────────────────────────────────────────────
 
 class MultiAxesInputTest : public ::testing::Test

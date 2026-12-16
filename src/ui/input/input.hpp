@@ -89,8 +89,15 @@ class InputHandler
     InputHandler();
     ~InputHandler();
 
-    // Set the figure for multi-axes hit-testing
-    void    set_figure(Figure* fig) { figure_ = fig; }
+    // Set the figure for multi-axes hit-testing.  Another figure drops the
+    // cursor readout: it was read off the old figure's axes, and the status
+    // bar shows none until the pointer moves over the new one (S2-31).
+    void set_figure(Figure* fig)
+    {
+        if (fig != figure_)
+            clear_cursor_readout();
+        figure_ = fig;
+    }
     Figure* figure() const { return figure_; }
 
     // Set the active axes that input events will affect

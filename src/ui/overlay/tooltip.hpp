@@ -31,6 +31,7 @@ enum class HoverHitKind : uint8_t
     Bin,       // inside a histogram bin: value = bin height, [range_lo, range_hi) = bin
     Pixel,     // inside an image cell: value = cell value (cell_col / cell_row)
     Contour,   // on a contour line: value = level
+    Gap,       // over a NaN / inf sample of a line (a gap): data_y is that value
 };
 
 // Result of nearest-point spatial query

@@ -668,6 +668,8 @@ bool DataInteraction::try_toggle_datatip_at_nearest()
     constexpr float SELECT_SNAP_PX = 30.0f;
     if (!nearest_.found || nearest_.distance_px > SELECT_SNAP_PX)
         return false;
+    if (nearest_.kind == HoverHitKind::Gap)
+        return false;   // nothing drawn there to pin a tip on
 
     auto push_toggle_undo = [&](bool added, size_t idx, DataMarker snap)
     {
@@ -1681,6 +1683,10 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
     bool               area_found = false;
     NearestPointResult seg_best;
     NearestPointResult area_best;
+    // A NaN / inf sample of a line within the radius horizontally: the gap
+    // the cursor is in (S3-22), used when nothing else is under the cursor.
+    NearestPointResult gap_best;
+    float              gap_dx = std::numeric_limits<float>::max();
 
     // A twinx() twin (right Y axis) shares its host's plot area: its series
     // are searched on its own y scale.
@@ -1759,6 +1765,21 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
                 const double abs_x = static_cast<double>(get_x(i)) + xoff;
                 const double abs_y = static_cast<double>(get_y(i)) + yoff;
                 const auto   p     = to_screen(abs_x, abs_y);
+                if (!p && vertices && segments && !std::isfinite(abs_y) && std::isfinite(abs_x)
+                    && map.x_drawable(abs_x))
+                {
+                    const auto gx = static_cast<float>(map.to_screen_x(abs_x));
+                    if (std::abs(gx - cx) <= snap_px && std::abs(gx - cx) < gap_dx)
+                    {
+                        gap_best             = make_hit(s, idx, HoverHitKind::Gap);
+                        gap_best.point_index = i;
+                        gap_best.data_x      = abs_x;
+                        gap_best.data_y      = abs_y;
+                        gap_best.screen_x    = gx;
+                        gap_best.screen_y    = cy;
+                        gap_dx               = std::abs(gx - cx);
+                    }
+                }
                 if (p && vertices)
                 {
                     const float dx    = cx - p->x;
@@ -2088,6 +2109,12 @@ NearestPointResult DataInteraction::find_nearest(const CursorReadout& cursor, Fi
             best.screen_y = cy;
         }
         best_dist2 = 0.0f;
+    }
+
+    if (gap_best.found && !area_found && !(best.found && best_dist2 <= snap2))
+    {
+        best       = gap_best;
+        best_dist2 = gap_dx * gap_dx;
     }
 
     if (best.found)

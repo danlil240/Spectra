@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <gtest/gtest.h>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -790,6 +791,46 @@ TEST(DataInteractionHover, CrosshairSnapsToTheSampleTheTooltipReads)
     EXPECT_FALSE(di.crosshair_cursor().snapped);
     EXPECT_DOUBLE_EQ(di.crosshair_cursor().screen_x, 300.0);
     ImGui::DestroyContext();
+}
+
+// QA S3-22: over a NaN or inf sample of a line (a gap) the tooltip says what
+// the value is instead of vanishing.
+TEST(DataInteractionHover, GapReadsNaNOrInf)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax  = fig.subplot(1, 1, 1);
+    const float        inf = std::numeric_limits<float>::infinity();
+    const float        nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> x   = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    std::vector<float> y   = {1.0f, 2.0f, inf, 2.0f, nan, 1.0f, -inf};
+    ax.line(x, y);
+    ax.xlim(0.0, 6.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    // x = 2 is at 300 px, x = 4 at 600 px; the curve is near the bottom.
+    auto rows_at = [&](double sx)
+    {
+        const spectra::NearestPointResult n = hover_pick(fig, sx, 100.0);
+        EXPECT_TRUE(n.found);
+        EXPECT_EQ(n.kind, HoverHitKind::Gap);
+        return tooltip_rows(n);
+    };
+    auto y_of = [](const std::vector<TooltipRow>& rows)
+    {
+        for (const auto& r : rows)
+            if (r.label == "Y")
+                return r.value;
+        return std::string("<none>");
+    };
+    EXPECT_EQ(y_of(rows_at(302.0)), "+inf");
+    EXPECT_EQ(y_of(rows_at(598.0)), "NaN (gap)");
+    EXPECT_EQ(y_of(rows_at(897.0)), "-inf");
+
+    // On the curve itself the sample still wins.
+    const spectra::NearestPointResult on = hover_pick(fig, 151.0, 481.0);
+    ASSERT_TRUE(on.found);
+    EXPECT_EQ(on.kind, HoverHitKind::Vertex);
 }
 
 TEST(DataInteractionLog, PicksPointInLogAxisSpace)

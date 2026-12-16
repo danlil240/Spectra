@@ -31,12 +31,14 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #ifdef SPECTRA_USE_IMGUI
+    #include "ui/commands/shortcut_manager.hpp"
     #include "ui/shell/app_shell.hpp"
 #endif
 
@@ -268,6 +270,11 @@ class Px4AppShell
     bool handle_file_drop(const std::string& path);
     // Opens the queued dropped file, if any.  Called by poll().
     bool process_pending_file_drop();
+    // The window's open path (File > Open... on Ctrl+O, the start page, the
+    // command line) with ULogs opened in this shell, like a dropped .ulg;
+    // other files go to `next` (the main app's path).
+    std::function<bool(const std::string&)> app_file_open(
+        std::function<bool(const std::string&)> next);
     // True for paths with a ULog extension (.ulg / .ulog, any case).
     static bool is_ulog_path(const std::string& path);
 
@@ -444,11 +451,19 @@ class Px4AppShell
     void set_file_chooser(std::function<std::string()> chooser);
 
 #ifdef SPECTRA_USE_IMGUI
-    // Register the px4 commands (open ULog, quit) with the app's command
-    // registry and bind their keyboard shortcuts (Ctrl+O).  Both must
+    // Register the px4 commands (open ULog, comparison, plots, live link)
+    // with the app's command registry.  They have no keys of their own: Ctrl+O
+    // is the main app's File > Open..., which opens ULogs here too.  Both must
     // outlive the shell, or call unregister_commands() before they go away.
     void register_commands(spectra::CommandRegistry& registry, spectra::ShortcutManager& shortcuts);
     void unregister_commands();
+    // Main-app commands spectra-px4 does not offer (no inspector; its own
+    // About), removed from the window's palette and keys.
+    static void hide_core_commands(spectra::CommandRegistry& registry,
+                                   spectra::ShortcutManager& shortcuts);
+    // px4 commands that do what a main-app command does there (same menu
+    // place, same key); checked by the cross-app shortcut test.
+    static std::span<const spectra::CommandEquivalent> core_command_equivalents();
     // Drop the registry / shortcut pointers without touching them: for when
     // the window that owned them is already destroyed (closing it frees both).
     void forget_commands()

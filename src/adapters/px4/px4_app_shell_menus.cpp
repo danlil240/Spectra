@@ -9,7 +9,9 @@
     #endif
     #include "ui/commands/command_registry.hpp"
     #include "ui/commands/shortcut_manager.hpp"
+    #include "ui/imgui/imgui_integration.hpp"
     #include "ui/imgui/widgets.hpp"
+    #include "ui/shell/app_menu_skeleton.hpp"
     #include "ui/shell/canvas_host.hpp"
     #include "ui/shell/menu_bar.hpp"
     #include "ui/shell/nav_rail.hpp"
@@ -49,6 +51,8 @@ constexpr const char* kCmdCloseComparison = "px4.file.close_comparison_ulog";
 constexpr const char* kCmdAlignLogs       = "px4.plots.align_logs_at_arming";
 constexpr const char* kCmdShowModes       = "px4.plots.show_flight_modes";
 constexpr const char* kCmdShowEvents      = "px4.plots.show_events";
+constexpr const char* kCmdExportCsv       = "px4.file.export_csv";
+constexpr const char* kCmdAbout           = "px4.help.about";
 constexpr const char* kOpenRecentMenu     = "Open Recent";
 constexpr const char* kApplyPresetMenu    = "Presets";
 constexpr const char* kSavePresetPopup    = "Save Layout as Preset";
@@ -211,21 +215,25 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
             return spectra::menu_shortcut_text(shortcut_mgr_, cmd_registry_, command_id);
         });
 
+    // Same skeleton as Spectra and spectra-ros: File, Edit, View, Plot,
+    // Connection, Tools, Help (app_menu_skeleton.hpp).
+    spectra::ui::shell::add_menu_skeleton(bar, {"Connection"});
+
     // Items for the main app's commands run them by id; they stay disabled
     // until register_commands() has supplied the window's registry.
-    auto run_cmd = [this](const char* id) { return [this, id]() { run_command(id); }; };
-    auto has_cmd = [this](const char* id)
-    { return [this, id]() { return cmd_registry_ && cmd_registry_->find(id) != nullptr; }; };
-    auto shared = [&](const char* label, const char* id, Icon icon)
-    {
-        return spectra::ui::shell::MenuAction{.label      = label,
-                                              .command_id = id,
-                                              .icon       = static_cast<uint16_t>(icon),
-                                              .on_click   = run_cmd(id),
-                                              .enabled    = has_cmd(id)};
+    const spectra::ui::shell::RegistrySource registry = [this]() { return cmd_registry_; };
+    auto shared = [&](const char* label, const char* id, Icon icon) {
+        return spectra::ui::shell::command_menu_item(label,
+                                                     id,
+                                                     registry,
+                                                     static_cast<uint16_t>(icon));
     };
 
+    // File: the main app's New Figure and Open... (Ctrl+O, ULogs included),
+    // then the log items, Export and Exit.
     auto& file = bar.menu("File");
+    file.add(shared("New Figure", "figure.new", Icon::Plus));
+    file.add(shared("Open...", "file.open", Icon::FolderOpen));
     file.add({.label      = "Open ULog...",
               .command_id = kCmdOpenUlog,
               .icon       = static_cast<uint16_t>(Icon::FolderOpen),
@@ -242,21 +250,30 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     file.add({.label = kOpenRecentMenu});
     recent_menu_dirty_ = true;
     file.add_separator();
-    file.add(shared("Export PNG", "file.export_png", Icon::Export));
-    file.add(shared("Export SVG", "file.export_svg", Icon::Export));
-    file.add({.label    = "Export CSV...",
-              .icon     = static_cast<uint16_t>(Icon::Export),
-              .on_click = [this]() { export_csv_with_dialog(); },
-              .enabled = [this]() { return reader_.is_open() && !active_plots().groups.empty(); }});
+    {
+        // The main app's Export cascade; CSV Data... is the px4 export of the
+        // plotted fields.
+        spectra::ui::shell::MenuAction exp =
+            spectra::ui::shell::figure_export_menu(registry, kCmdExportCsv);
+        for (auto& item : exp.submenu)
+        {
+            if (item.command_id != kCmdExportCsv)
+                continue;
+            item.on_click = [this]() { export_csv_with_dialog(); };
+            item.enabled = [this]() { return reader_.is_open() && !active_plots().groups.empty(); };
+        }
+        file.add(std::move(exp));
+    }
+    file.add(shared("Copy as Image", "file.copy_to_clipboard", Icon::Copy));
     file.add_separator();
     // The main app's quit closes the windows, which ends the px4 loop.
     file.add(shared("Exit", "app.quit", Icon::Close));
 
-    auto& edit = bar.menu("Edit");
-    edit.add(shared("Undo", "edit.undo", Icon::Undo));
-    edit.add(shared("Redo", "edit.redo", Icon::Redo));
+    spectra::ui::shell::add_undo_redo_items(bar.menu("Edit"),
+                                            registry,
+                                            [this]() { return undo_mgr_; });
 
-    auto& plots = bar.menu("Plots");
+    auto& plots = bar.menu("Plot");
     plots.add(
         {.label    = "Auto Plot",
          .on_click = [this]() { auto_plot_ulog(); },
@@ -290,7 +307,7 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                .on_click   = [this]() { set_show_events(!show_events_); },
                .checked    = [this]() { return show_events_; }});
     {
-        // Plots > Time Origin: cascading submenu so Plots menu fits 1280x720.
+        // Plot > Time Origin: cascading submenu so the Plot menu fits 1280x720.
         spectra::ui::shell::MenuAction origin_menu;
         origin_menu.label   = "Time Origin";
         origin_menu.cascade = true;
@@ -309,7 +326,7 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
         plots.add(std::move(origin_menu));
     }
     {
-        // Plots > Comparison Time Origin + manual Δt offset for dual-log alignment.
+        // Plot > Comparison Time Origin + manual Δt offset for dual-log alignment.
         spectra::ui::shell::MenuAction comp_origin;
         comp_origin.label   = "Comparison Time Origin";
         comp_origin.cascade = true;
@@ -400,25 +417,14 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     view.add_separator();
     view.add({.label = "Reset Dock Layout", .on_click = [this]() { request_dock_layout_reset(); }});
     view.add_separator();
+    view.add(shared("Crosshair", "view.toggle_crosshair", Icon::Crosshair));
+    view.add_separator();
 
-    // Figures and split panes, through the main app's commands so the menu,
-    // command palette, pane tab "+" button and shortcuts behave the same.
-    view.add({.label      = "New Figure",
-              .command_id = "figure.new",
-              .on_click   = run_cmd("figure.new"),
-              .enabled    = has_cmd("figure.new")});
-    view.add({.label      = "Split Right",
-              .command_id = "view.split_right",
-              .on_click   = run_cmd("view.split_right"),
-              .enabled    = has_cmd("view.split_right")});
-    view.add({.label      = "Split Down",
-              .command_id = "view.split_down",
-              .on_click   = run_cmd("view.split_down"),
-              .enabled    = has_cmd("view.split_down")});
-    view.add({.label      = "Close Split",
-              .command_id = "view.close_split",
-              .on_click   = run_cmd("view.close_split"),
-              .enabled    = has_cmd("view.close_split")});
+    // Split panes, through the main app's commands so the menu, command
+    // palette, pane tab "+" button and shortcuts behave the same.
+    view.add(spectra::ui::shell::command_menu_item("Split Right", "view.split_right", registry));
+    view.add(spectra::ui::shell::command_menu_item("Split Down", "view.split_down", registry));
+    view.add(spectra::ui::shell::command_menu_item("Close Pane", "view.close_split", registry));
     view.add_separator();
 
     if (file_panel_)
@@ -448,12 +454,6 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
                   .checked = [this]() { return live_panel_->is_detached(); }});
     }
 
-    auto& tools = bar.menu("Tools");
-    tools.add(shared("Crosshair", "view.toggle_crosshair", Icon::Crosshair));
-    tools.add(shared("Measure", "tool.measure", Icon::Ruler));
-    tools.add_separator();
-    tools.add(shared("Command Palette", "app.command_palette", Icon::Search));
-
     auto& connection = bar.menu("Connection");
     connection.add({.label    = "Connect",
                     .on_click = [this]() { connect_live(); },
@@ -461,6 +461,17 @@ void Px4AppShell::on_populate_menus(spectra::ui::shell::MenuBar& bar)
     connection.add({.label    = "Disconnect",
                     .on_click = [this]() { disconnect_live(); },
                     .enabled  = [this]() { return bridge_.is_active(); }});
+
+    auto& tools = bar.menu("Tools");
+    tools.add(shared("Measure", "tool.measure", Icon::Ruler));
+    tools.add_separator();
+    tools.add(shared("Appearance...", "panel.open_appearance", Icon::Palette));
+    tools.add(shared("Command Palette", "app.command_palette", Icon::Search));
+
+    spectra::ui::shell::add_help_items(
+        bar.menu("Help"),
+        registry,
+        {.about_label = "About Spectra PX4", .about_command = kCmdAbout});
 }
 
 void Px4AppShell::refresh_recent_menu()
@@ -501,7 +512,7 @@ void Px4AppShell::refresh_recent_menu()
 
 void Px4AppShell::refresh_presets_menu()
 {
-    if (!presets_menu_dirty_ || !is_initialized() || !menu_bar().has_menu("Plots"))
+    if (!presets_menu_dirty_ || !is_initialized() || !menu_bar().has_menu("Plot"))
         return;
     presets_menu_dirty_ = false;
 
@@ -569,7 +580,7 @@ void Px4AppShell::refresh_presets_menu()
                                            }});
         items.push_back(std::move(rename_menu));
     }
-    for (auto& action : menu_bar().menu("Plots").items_mut())
+    for (auto& action : menu_bar().menu("Plot").items_mut())
     {
         if (action.label == kApplyPresetMenu)
         {
@@ -872,15 +883,15 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
     cmd_registry_ = &registry;
     shortcut_mgr_ = &shortcuts;
 
+    // No key: Ctrl+O is the main app's File > Open..., which opens ULogs
+    // here (main.cpp routes them to this shell), as in Spectra.
     registry.register_command(
         kCmdOpenUlog,
         "Open ULog...",
         [this]() { open_ulog_with_dialog(); },
-        "Ctrl+O",
+        "",
         "File",
         static_cast<uint16_t>(Icon::FolderOpen));
-
-    shortcuts.bind(spectra::Shortcut::from_string("Ctrl+O"), kCmdOpenUlog);
 
     registry.register_command(
         kCmdOpenComparison,
@@ -900,62 +911,75 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         "Align Logs at Arming",
         [this]() { align_logs_at_arming(); },
         "",
-        "Plots");
+        "Plot");
 
     registry.register_command(
         kCmdShowModes,
         "Show Flight Modes",
         [this]() { set_show_flight_modes(!show_modes_); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         kCmdShowEvents,
         "Show Events",
         [this]() { set_show_events(!show_events_); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.auto_plot",
         "Auto Plot ULog",
         [this]() { auto_plot_ulog(); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.link_x",
         "Toggle Link X Axes",
         [this]() { set_link_x(!link_x_); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.follow_live",
         "Toggle Follow Live Data",
         [this]() { set_follow_live(!follow_live_); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.add_formula",
         "Add Formula...",
         [this]() { formula_popup_requested_ = true; },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.add_trajectory",
         "Add Trajectory (XY)",
         [this]() { add_trajectory_xy(); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
         "px4.plots.close_all",
         "Close All Plots",
         [this]() { close_all_plots(); },
         "",
-        "Plots");
+        "Plot");
     registry.register_command(
-        "px4.file.export_csv",
+        kCmdExportCsv,
         "Export Plotted Fields to CSV",
         [this]() { export_csv_with_dialog(); },
         "",
         "File");
+    registry.register_command(
+        kCmdAbout,
+        "About Spectra PX4",
+        [this]()
+        {
+            if (spectra::ImGuiIntegration* ui = chrome_integration())
+                ui->show_about("Spectra PX4",
+                               "PX4 flight logs (ULog) and live MAVLink telemetry, plotted on "
+                               "the Spectra engine");
+        },
+        "",
+        "App",
+        static_cast<uint16_t>(Icon::Info));
     registry.register_command(
         "px4.live.connect",
         "Connect Live MAVLink",
@@ -976,10 +1000,33 @@ void Px4AppShell::register_commands(spectra::CommandRegistry& registry,
         "View");
 }
 
+void Px4AppShell::hide_core_commands(spectra::CommandRegistry& registry,
+                                     spectra::ShortcutManager& shortcuts)
+{
+    // The app has no inspector: the first four would open an empty panel
+    // beside its own.  Help > About names spectra-px4 (px4.help.about).
+    for (const char* id : {"view.fullscreen",
+                           "panel.toggle_inspector",
+                           "series.edit_style",
+                           "axes.edit_properties",
+                           "help.about"})
+    {
+        shortcuts.unbind_command(id);
+        registry.unregister_command(id);
+    }
+}
+
+std::span<const spectra::CommandEquivalent> Px4AppShell::core_command_equivalents()
+{
+    static constexpr spectra::CommandEquivalent kEquivalents[] = {
+        {"file.export_csv", kCmdExportCsv},   // File > Export > CSV Data...
+        {"help.about", kCmdAbout},            // Help > About
+    };
+    return kEquivalents;
+}
+
 void Px4AppShell::unregister_commands()
 {
-    if (shortcut_mgr_)
-        shortcut_mgr_->unbind_command(kCmdOpenUlog);
     if (cmd_registry_)
     {
         cmd_registry_->unregister_command(kCmdOpenUlog);
@@ -994,7 +1041,8 @@ void Px4AppShell::unregister_commands()
         cmd_registry_->unregister_command("px4.plots.add_formula");
         cmd_registry_->unregister_command("px4.plots.add_trajectory");
         cmd_registry_->unregister_command("px4.plots.close_all");
-        cmd_registry_->unregister_command("px4.file.export_csv");
+        cmd_registry_->unregister_command(kCmdExportCsv);
+        cmd_registry_->unregister_command(kCmdAbout);
         cmd_registry_->unregister_command("px4.live.connect");
         cmd_registry_->unregister_command("px4.live.disconnect");
         cmd_registry_->unregister_command("px4.view.reset_layout");
@@ -1030,13 +1078,23 @@ void Px4AppShell::on_populate_nav_rail(spectra::ui::shell::NavRail& rail)
     sep.is_section_header = true;
     rail.add_custom_item(std::move(sep));
 
+    // Same name as spectra-ros's button.
     spectra::ui::shell::NavItem reset_item;
     reset_item.id       = "px4.nav.reset_layout";
-    reset_item.label    = "Layout";
+    reset_item.label    = "Reset Layout";
     reset_item.tooltip  = "Reset Dock Layout";
     reset_item.icon     = Icon::Refresh;
     reset_item.on_click = [this]() { request_dock_layout_reset(); };
     rail.add_custom_item(std::move(reset_item));
+
+    // Settings and Help end the rail, as in Spectra and spectra-ros.
+    spectra::ui::shell::NavItem sep2;
+    sep2.label             = "##px4_nav_sep2";
+    sep2.is_section_header = true;
+    rail.add_custom_item(std::move(sep2));
+    rail.add_custom_item(
+        spectra::ui::shell::settings_rail_item([this]() { return chrome_integration(); }));
+    rail.add_custom_item(spectra::ui::shell::help_rail_item([this]() { return cmd_registry_; }));
 }
 
 void Px4AppShell::on_default_layout(unsigned int dockspace_id)

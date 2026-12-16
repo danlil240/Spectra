@@ -558,6 +558,17 @@ bool Px4AppShell::handle_file_drop(const std::string& path)
     return true;
 }
 
+std::function<bool(const std::string&)> Px4AppShell::app_file_open(
+    std::function<bool(const std::string&)> next)
+{
+    return [this, next = std::move(next)](const std::string& path)
+    {
+        if (is_ulog_path(path))
+            return handle_file_drop(path);
+        return next && next(path);
+    };
+}
+
 bool Px4AppShell::process_pending_file_drop()
 {
     if (pending_drop_path_.empty())

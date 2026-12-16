@@ -190,19 +190,15 @@ int main(int argc, char** argv)
             });
         // Reuse the main app's chrome: Vision command bar + icon/label nav rail.
         shell.set_chrome_integration(ui_ctx->imgui_ui.get());
-        // File > Open ULog (Ctrl+O) goes through the app's command registry so
-        // the menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
+        // The px4 menu items go through the app's command registry so the
+        // menu, command palette and keys agree.  Exit (Ctrl+Q) is the main
         // app's app.quit: it closes the windows and ends the loop below.
         shell.register_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
-        // The app has no inspector: these would open an empty panel beside its own.
-        for (const char* id : {"view.fullscreen",
-                               "panel.toggle_inspector",
-                               "series.edit_style",
-                               "axes.edit_properties"})
-        {
-            ui_ctx->shortcut_mgr.unbind_command(id);
-            ui_ctx->cmd_registry.unregister_command(id);
-        }
+        Px4AppShell::hide_core_commands(ui_ctx->cmd_registry, ui_ctx->shortcut_mgr);
+        // File > Open... (Ctrl+O), the start page and the command line open
+        // ULogs in this shell, like a dropped .ulg; other files take the
+        // main app's path.
+        ui_ctx->plugin_file_open = shell.app_file_open(ui_ctx->plugin_file_open);
         // Open results and rejected drops show as the window's toasts; the
         // auto-plot subplots link X through the window's axis link manager.
         shell.set_toast_queue(&ui_ctx->toasts);

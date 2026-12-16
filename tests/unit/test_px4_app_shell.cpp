@@ -18,6 +18,9 @@
 #include "ui/app/commands/command_descriptor.hpp"
 #include "core/config_paths.hpp"
 #include "env_guard.hpp"
+#ifdef SPECTRA_USE_IMGUI
+    #include "shortcut_consistency.hpp"
+#endif
 
 #ifdef SPECTRA_USE_IMGUI
     #include "ui/commands/command_registry.hpp"
@@ -606,6 +609,16 @@ TEST(Px4AppShellTest, NavRailListsEachPanelOnce)
     }
     EXPECT_EQ(ulog_items, 1);
     EXPECT_EQ(live_items, 1);
+
+    // S7-39: the domain panels, then the items every app's rail ends with, named
+    // as in Spectra and spectra-ros.
+    std::vector<std::string> labels;
+    for (const auto& item : items)
+        if (!item.is_section_header)
+            labels.push_back(item.label);
+    EXPECT_EQ(
+        labels,
+        (std::vector<std::string>{"ULog File", "PX4 Live", "Reset Layout", "Settings", "Help"}));
 }
 #endif
 
@@ -1055,16 +1068,37 @@ struct SharedCommand
     const char* shortcut;
 };
 
+// Same menu and label as in Spectra (S7-39).  Items of a cascade (File >
+// Export) are found inside it.
 constexpr SharedCommand kSharedCommands[] = {
-    {"File", "Export PNG", "file.export_png", ""},
-    {"File", "Export SVG", "file.export_svg", ""},
+    {"File", "New Figure", "figure.new", "Ctrl+T"},
+    {"File", "Open...", "file.open", "Ctrl+O"},
+    {"File", "PNG Image...", "file.export_png", ""},
+    {"File", "SVG Image...", "file.export_svg", ""},
     {"File", "Exit", "app.quit", "Ctrl+Q"},
     {"Edit", "Undo", "edit.undo", ""},
     {"Edit", "Redo", "edit.redo", ""},
-    {"Tools", "Crosshair", "view.toggle_crosshair", ""},
+    {"View", "Crosshair", "view.toggle_crosshair", ""},
     {"Tools", "Measure", "tool.measure", ""},
+    {"Tools", "Appearance...", "panel.open_appearance", ""},
     {"Tools", "Command Palette", "app.command_palette", ""},
+    {"Help", "Keyboard Shortcuts and Mouse Gestures", "help.shortcuts", "F1"},
+    {"Help", "Online Documentation", "help.show", ""},
 };
+
+const spectra::ui::shell::MenuAction* find_action_deep(
+    const std::vector<spectra::ui::shell::MenuAction>& items,
+    const std::string&                                 label)
+{
+    for (const auto& a : items)
+    {
+        if (a.label == label)
+            return &a;
+        if (const auto* inner = find_action_deep(a.submenu, label))
+            return inner;
+    }
+    return nullptr;
+}
 
 void register_shared_commands(spectra::CommandRegistry&    registry,
                               spectra::ShortcutManager&    shortcuts,
@@ -1104,7 +1138,7 @@ TEST(Px4AppShellTest, MenusPointAtTheMainAppCommandsAndExitAppearsOnce)
 
     for (const SharedCommand& cmd : kSharedCommands)
     {
-        const auto* action = find_action(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
+        const auto* action = find_action_deep(shell.menu_bar().menu(cmd.menu).items(), cmd.item);
         ASSERT_NE(action, nullptr) << cmd.item;
         EXPECT_EQ(action->command_id, cmd.id);
         EXPECT_NE(registry.find(action->command_id), nullptr) << cmd.id;
@@ -1196,21 +1230,15 @@ TEST(Px4AppShellTest, FileMenuListsRecentFiles)
     std::filesystem::remove_all(dir);
 }
 
-TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
+// S7-39: Ctrl+O ran px4's Open ULog... although Spectra's Open... (shown on
+// the same key in File) declares it.  Ctrl+O is now Open... in every app; a
+// ULog opened that way (or from the start page) loads in the px4 shell.
+TEST(Px4AppShellTest, CtrlOIsOpenAndCtrlQQuits)
 {
     constexpr int kKeyO = 79, kKeyQ = 81, kPress = 1, kModCtrl = 0x2;
 
-    const std::string ulog = write_four_group_ulog("shortcut_open");
-
     Px4AppShell shell(Px4AppConfig{});
     ASSERT_TRUE(shell.init());
-    int chooser_calls = 0;
-    shell.set_file_chooser(
-        [&]()
-        {
-            ++chooser_calls;
-            return ulog;
-        });
 
     spectra::CommandRegistry registry;
     spectra::ShortcutManager shortcuts;
@@ -1219,35 +1247,121 @@ TEST(Px4AppShellTest, CtrlOOpensUlogAndCtrlQQuits)
 
     // Before registration the menu must not advertise unbound shortcuts.
     const auto& resolve = shell.menu_bar().shortcut_resolver();
-    const auto* open    = find_action(shell.menu_bar().menu("File").items(), "Open ULog...");
+    const auto* open    = find_action(shell.menu_bar().menu("File").items(), "Open...");
+    const auto* ulog    = find_action(shell.menu_bar().menu("File").items(), "Open ULog...");
     const auto* quit    = find_action(shell.menu_bar().menu("File").items(), "Exit");
     ASSERT_NE(open, nullptr);
+    ASSERT_NE(ulog, nullptr);
     ASSERT_NE(quit, nullptr);
-    EXPECT_TRUE(open->shortcut.empty());
     EXPECT_EQ(resolve(open->command_id), "");
     EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
 
     register_shared_commands(registry, shortcuts, [&] { shell.request_shutdown(); });
     shell.register_commands(registry, shortcuts);
+    EXPECT_EQ(open->command_id, "file.open");
     EXPECT_EQ(resolve(open->command_id), shown("Ctrl+O"));
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+O")),
+              "file.open");
+    EXPECT_NE(registry.find(ulog->command_id), nullptr);   // still in the palette
+    EXPECT_EQ(resolve(ulog->command_id), "");
     EXPECT_EQ(quit->command_id, "app.quit");
     EXPECT_EQ(resolve(quit->command_id), shown("Ctrl+Q"));
     EXPECT_EQ(registry.find("px4.app.quit"), nullptr);
-
-    EXPECT_TRUE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
-    EXPECT_EQ(chooser_calls, 1);
-    ASSERT_TRUE(pump_until_loaded(shell));
-    EXPECT_TRUE(shell.reader().is_open());
 
     EXPECT_FALSE(shell.shutdown_requested());
     EXPECT_TRUE(shortcuts.on_key(kKeyQ, kPress, kModCtrl));
     EXPECT_TRUE(shell.shutdown_requested());
 
     shell.unregister_commands();
-    EXPECT_FALSE(shortcuts.on_key(kKeyO, kPress, kModCtrl));
+    EXPECT_EQ(shortcuts.command_for_shortcut(spectra::Shortcut::from_string("Ctrl+O")),
+              "file.open");   // the main app's, not px4's to remove
     EXPECT_EQ(registry.find("px4.file.open_ulog"), nullptr);
+}
 
-    std::remove(ulog.c_str());
+// The window's open path (Open... on Ctrl+O, the start page) opens a ULog in
+// the px4 shell and passes any other file on.
+TEST(Px4AppShellTest, AppFileOpenLoadsUlogsInTheShell)
+{
+    const std::string log = write_four_group_ulog("app_file_open");
+
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    std::vector<std::string> passed_on;
+    auto                     open = shell.app_file_open(
+        [&passed_on](const std::string& path)
+        {
+            passed_on.push_back(path);
+            return true;
+        });
+
+    EXPECT_TRUE(open("/data/run.csv"));
+    EXPECT_EQ(passed_on, std::vector<std::string>{"/data/run.csv"});
+
+    EXPECT_TRUE(open(log));
+    EXPECT_EQ(passed_on.size(), 1u);
+    ASSERT_TRUE(pump_until_loaded(shell));
+    EXPECT_TRUE(shell.reader().is_open());
+
+    // Without a main-app path other files are not handled.
+    EXPECT_FALSE(shell.app_file_open(nullptr)("/data/run.csv"));
+    std::remove(log.c_str());
+}
+
+// S7-39: one key runs one command, and spectra-px4 uses Spectra's key for
+// every action the two share.
+TEST(Px4AppShellTest, ShortcutsAgreeWithTheMainApp)
+{
+    spectra::test::MainAppWindow       window;
+    const spectra::test::ShortcutTable spectra_keys(window.commands(), window.shortcuts());
+    Px4AppShell                        shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    shell.register_commands(window.commands(), window.shortcuts());
+    Px4AppShell::hide_core_commands(window.commands(), window.shortcuts());
+
+    const auto equivalents = Px4AppShell::core_command_equivalents();
+    EXPECT_EQ(
+        spectra::test::shortcut_table_problems(window.commands(), window.shortcuts(), equivalents),
+        std::vector<std::string>{});
+    EXPECT_EQ(spectra::test::shortcut_disagreements(spectra_keys.commands,
+                                                    spectra_keys.keys,
+                                                    window.commands(),
+                                                    window.shortcuts(),
+                                                    equivalents),
+              std::vector<std::string>{});
+
+    // Every px4 menu item that runs a command runs one this window has.
+    for (const std::string& name : shell.menu_bar().menu_names())
+    {
+        std::vector<const spectra::ui::shell::MenuAction*> stack;
+        for (const auto& item : shell.menu_bar().menu(name).items())
+            stack.push_back(&item);
+        while (!stack.empty())
+        {
+            const auto* item = stack.back();
+            stack.pop_back();
+            for (const auto& sub : item->submenu)
+                stack.push_back(&sub);
+            if (!item->command_id.empty())
+            {
+                EXPECT_NE(window.commands().find(item->command_id), nullptr)
+                    << name << " > " << item->label << " (" << item->command_id << ")";
+            }
+        }
+    }
+    shell.unregister_commands();
+}
+
+// S7-39: the same top-level menus, in the same order, as Spectra and spectra-ros.
+TEST(Px4AppShellTest, MenuBarFollowsTheSharedSkeleton)
+{
+    Px4AppShell shell(Px4AppConfig{});
+    ASSERT_TRUE(shell.init());
+    EXPECT_EQ(
+        shell.menu_bar().menu_names(),
+        (std::vector<std::string>{"File", "Edit", "View", "Plot", "Connection", "Tools", "Help"}));
+    const auto* about = find_action(shell.menu_bar().menu("Help").items(), "About Spectra PX4");
+    ASSERT_NE(about, nullptr);
+    EXPECT_EQ(about->command_id, "px4.help.about");
 }
 
 // Closing the window frees its command registry and shortcut manager before
@@ -3172,7 +3286,7 @@ TEST(Px4AppShellTest, FollowLiveDataIsOffWithoutALiveLink)
     ASSERT_TRUE(shell.open_ulog_blocking(a));
     const spectra::ui::shell::MenuAction* follow = nullptr;
     const spectra::ui::shell::MenuAction* autop  = nullptr;
-    for (const auto& item : shell.menu_bar().menu("Plots").items())
+    for (const auto& item : shell.menu_bar().menu("Plot").items())
     {
         if (item.label == "Follow Live Data")
             follow = &item;
@@ -3207,7 +3321,7 @@ TEST(Px4AppShellTest, ComparisonMenuItemsFollowTheStateAndHonourNoNativeDialogs)
     };
     const auto* open_cmp  = find(shell.menu_bar().menu("File").items(), "Open Comparison Log...");
     const auto* close_cmp = find(shell.menu_bar().menu("File").items(), "Close Comparison Log");
-    const auto* align     = find(shell.menu_bar().menu("Plots").items(), "Align Logs at Arming");
+    const auto* align     = find(shell.menu_bar().menu("Plot").items(), "Align Logs at Arming");
     ASSERT_NE(open_cmp, nullptr);
     ASSERT_NE(close_cmp, nullptr);
     ASSERT_NE(align, nullptr);

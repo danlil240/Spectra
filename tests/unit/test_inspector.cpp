@@ -854,6 +854,8 @@ TEST_F(InspectorImGui, SparklineFillStaysUnderTheCurve)
     for (size_t i = 0; i + 1 < values.size(); ++i)
         under += 0.5 * (values[i] + values[i + 1]) * h * step;
     EXPECT_NEAR(fill_area, under, under * 0.01);
+}
+
 // QA S4-29: an empty Title / Label field was a ~1.1:1 rectangle on the panel,
 // with no border and no placeholder.  The field now has a 3:1 outline in
 // every theme, and the Inspector's fields show a hint while empty.

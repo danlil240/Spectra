@@ -1132,6 +1132,8 @@ TEST(LegendBoundsImGui, OnlyAPressOnTheLegendDragsIt)
     EXPECT_NEAR(dy, 20.0f, 1.0f);
 
     ImGui::DestroyContext();
+}
+
 // X4: at 125% UI scale the window legend draws its labels at 20 px but the
 // outside strip is reserved for the 14 px layout font; the automatic font did
 // not shrink far enough and "accel_x" was cut to "accel...".

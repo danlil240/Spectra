@@ -532,7 +532,8 @@ bool LegendInteraction::draw(AxesBase&           axes,
     {
         float w = 0.0f;
         for (const Series* s : entries)
-            w = std::max(w, std::min(text_w(s->label()), MAX_LABEL_BUDGET));
+            w = std::max(w,
+                         std::min(text_w(legend_layout::entry_label(axes, *s)), MAX_LABEL_BUDGET));
         return w;
     };
     float max_label_w = widest_label();
@@ -941,11 +942,12 @@ bool LegendInteraction::draw_entry_row(Series&         s,
 
     // Series label — spec §4.3: use text_secondary for legend labels
     // (on a custom legend background: a contrasting ink, see label_ink).
-    const ImU32 text_col    = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
-    const float label_x     = row_x + SWATCH_SIZE + SWATCH_GAP;
-    const float label_y     = row_y + (row_h - style.font_size) * 0.5f;
-    const std::string& full = s.label();
-    auto               text_w = [&](const std::string& t, FontSize)
+    const ImU32 text_col = to_u32(Color{style.ink.r, style.ink.g, style.ink.b, 1.0f}, vis_alpha);
+    const float label_x  = row_x + SWATCH_SIZE + SWATCH_GAP;
+    const float label_y  = row_y + (row_h - style.font_size) * 0.5f;
+    const std::string full =
+        drawing_axes_ ? legend_layout::entry_label(*drawing_axes_, s) : s.label();
+    auto text_w = [&](const std::string& t, FontSize)
     { return style.font->CalcTextSizeA(style.font_size, FLT_MAX, 0.0f, t.c_str()).x; };
     const FittedText label =
         elide_middle_

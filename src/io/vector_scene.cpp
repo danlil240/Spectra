@@ -1886,7 +1886,10 @@ void emit_legend(SceneContext&       c,
     for (const Series* s : legend_layout::legend_entries(axes))
     {
         if (s->visible())
+        {
             entries.push_back(legend_entry_for(*s, st));
+            entries.back().label = legend_layout::entry_label(axes, *s);
+        }
     }
     if (entries.empty())
         return;

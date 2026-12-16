@@ -14,6 +14,7 @@
 #include "ui/commands/series_ops.hpp"
 #include "ui/commands/undo_manager.hpp"
 #include "ui/commands/y_axis_ops.hpp"
+#include "ui/overlay/legend_layout.hpp"
 #include "ui/workspace/figure_serializer.hpp"
 
 using namespace spectra;
@@ -264,4 +265,21 @@ TEST(YAxisOps, ToggleLabelNamesTheOtherSide)
 {
     EXPECT_STREQ(y_axis_ops::toggle_label(Side::Left), "Move to Right Y Axis");
     EXPECT_STREQ(y_axis_ops::toggle_label(Side::Right), "Move to Left Y Axis");
+}
+
+// ─── Legend ─────────────────────────────────────────────────────────────────
+
+TEST(YAxisOps, LegendMarksRightAxisSeries)
+{
+    Fixture f;
+    auto&   rpm  = f.add(0.0f, 3500.0f, "motor_rpm");
+    auto&   temp = f.add(14.0f, 26.0f, "temp_c");
+    EXPECT_EQ(legend_layout::entry_label(f.ax(), temp), "temp_c");
+
+    y_axis_ops::move_to_side(f.host, {f.ref(temp, &f.ax())}, Side::Right, "Right");
+    const auto entries = legend_layout::legend_entries(f.ax());
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[1], &temp);
+    EXPECT_EQ(legend_layout::entry_label(f.ax(), rpm), "motor_rpm");
+    EXPECT_EQ(legend_layout::entry_label(f.ax(), temp), "temp_c (R)");
 }

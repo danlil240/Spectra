@@ -492,6 +492,10 @@ jobs:
       - name: Generated FlatBuffers code is up to date
         run: rust/generate_flatbuffers.sh --check
 
+      # src/doc/generated comes from src/doc/schema/doc_state.fbs (same flatc).
+      - name: Generated document-state code is up to date
+        run: python3 tools/generate_doc_state.py --check
+
       - name: Pin Vulkan ICD to lavapipe
         uses: ./.github/actions/pin-lavapipe
 

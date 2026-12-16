@@ -1016,4 +1016,35 @@ TEST_F(InspectorImGui, ReferenceLinesSectionCanAddLines)
     EXPECT_TRUE(ax.series()[1]->is_reference_line());
 }
 
+// QA S4-28: the Style chips' tooltips sat at the pointer, over the chip row
+// below, and the right-most one ran to the window edge.  item_tooltip_above()
+// puts the tooltip above the item and inside the viewport.
+TEST_F(InspectorImGui, ItemTooltipAboveStaysClearOfTheRowBelow)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2   lo, hi;
+    for (int i = 0; i < 5; ++i)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(400, 400));
+        ImGui::Begin("chip_test", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::SetCursorScreenPos(ImVec2(340.0f, 200.0f));   // right-most chip
+        ImGui::Button("Paper", ImVec2(50.0f, 22.0f));
+        lo = ImGui::GetItemRectMin();
+        hi = ImGui::GetItemRectMax();
+        if (ImGui::IsItemHovered())
+            widgets::item_tooltip_above("Apply the Paper plot style to this figure");
+        ImGui::End();
+        ImGui::Render();
+        io.AddMousePosEvent((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
+    }
+    const ImGuiWindow* tip = ImGui::FindWindowByName("##Tooltip_00");
+    ASSERT_NE(tip, nullptr);
+    ASSERT_TRUE(tip->Active);
+    EXPECT_LE(tip->Pos.y + tip->Size.y, lo.y) << "the tooltip covers the item or the row below";
+    EXPECT_LE(tip->Pos.x + tip->Size.x, io.DisplaySize.x) << "the tooltip runs off the right edge";
+    EXPECT_GE(tip->Pos.x, 0.0f);
+}
+
 #endif   // SPECTRA_TEST_IMGUI_INSPECTOR

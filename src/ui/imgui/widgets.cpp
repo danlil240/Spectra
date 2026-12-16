@@ -1254,6 +1254,29 @@ bool icon_button(const char* cmdId, ui::Icon icon, const char* tooltip, bool act
     return clicked;
 }
 
+// ─── Tooltip above an item ───────────────────────────────────────────────────
+
+void item_tooltip_above(const char* text)
+{
+    const ImVec2         lo  = ImGui::GetItemRectMin();
+    const ImVec2         hi  = ImGui::GetItemRectMax();
+    const ImGuiStyle&    st  = ImGui::GetStyle();
+    const ImGuiViewport* vp  = ImGui::GetWindowViewport();
+    const ImVec2         sz  = ImGui::CalcTextSize(text);
+    const float          w   = sz.x + st.WindowPadding.x * 2.0f;
+    const float          h   = sz.y + st.WindowPadding.y * 2.0f;
+    const float          gap = st.ItemSpacing.y;
+    const float          x_max =
+        std::max(vp->WorkPos.x, vp->WorkPos.x + vp->WorkSize.x - w - st.WindowPadding.x);
+    const float x = std::clamp(lo.x, vp->WorkPos.x, x_max);
+    // Above the item; below it only when there is no room above.
+    const bool above = lo.y - gap - h >= vp->WorkPos.y;
+    ImGui::SetNextWindowPos(ImVec2(x, above ? lo.y - gap : hi.y + gap),
+                            ImGuiCond_Always,
+                            ImVec2(0.0f, above ? 1.0f : 0.0f));
+    ImGui::SetTooltip("%s", text);
+}
+
 // ─── Card / Sub-panel ─────────────────────────────────────────────────────────
 
 bool begin_card(const char* id, float rounding, float padding)

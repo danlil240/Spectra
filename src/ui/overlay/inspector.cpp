@@ -646,8 +646,11 @@ bool Inspector::draw_style_picker(Figure& fig)
                 fig.apply_style(name);
             applied = true;
         }
+        // The display name, above the chip: a tooltip at the pointer covered
+        // the chip row below and ran off the window edge (QA S4-28).
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Apply the %s plot style to this figure", name.c_str());
+            widgets::item_tooltip_above(
+                std::format("Apply the {} plot style to this figure", label).c_str());
     }
     widgets::end_group();
     widgets::small_spacing();

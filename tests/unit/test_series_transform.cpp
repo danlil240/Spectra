@@ -524,6 +524,32 @@ TEST(SeriesTransformDialog, UnknownNameIsRejectedWithTheValidNames)
     EXPECT_TRUE(dlg.validation_error().empty());
 }
 
+// S5-28: a parse error says at which column; a valid formula that has no
+// value at some samples (sqrt of a negative) says how many became gaps.
+TEST(SeriesTransformDialog, ErrorColumnAndGapsAreReported)
+{
+    TwoPlots                  p;
+    ui::CustomTransformDialog dlg;
+    dlg.open(&p.fig);
+
+    dlg.set_formula("y +* 2");
+    EXPECT_FALSE(dlg.formula_valid());
+    EXPECT_NE(dlg.validation_error().find("(column 4)"), std::string::npos)
+        << dlg.validation_error();
+
+    ui::SelectionContext sel;
+    sel.select_series(&p.fig, p.bottom, 1, p.temp, 0);
+    dlg.preselect(resolve_transform_targets(sel, &p.fig, nullptr));
+    dlg.set_formula("sqrt(-1) + y");
+    ASSERT_TRUE(dlg.formula_valid()) << dlg.validation_error();
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_EQ(dlg.apply_gaps(), "4 of 4 samples have no value and are left as gaps");
+
+    dlg.set_formula("y * 2");
+    ASSERT_TRUE(dlg.apply());
+    EXPECT_TRUE(dlg.apply_gaps().empty());
+}
+
 // S5-17: series recorded at different rates are combined by time.
 TEST(SeriesTransformDialog, SeriesAtDifferentRatesAreMatchedByTime)
 {

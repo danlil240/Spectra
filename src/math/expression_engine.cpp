@@ -12,7 +12,10 @@
 #include <cstdlib>
 #include <limits>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace spectra
 {
@@ -1357,12 +1360,71 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_unary(ParseState& ps)
     return parse_power(ps);
 }
 
+namespace
+{
+// Every function name compile() knows.
+constexpr const char* kFunctionNames[] = {
+    "sqrt",  "cbrt", "abs",   "sign",  "sin",   "cos",   "tan",     "asin", "acos",  "atan",
+    "sinh",  "cosh", "tanh",  "log",   "ln",    "log2",  "log10",   "exp",  "floor", "ceil",
+    "round", "deg",  "rad",   "atan2", "pow",   "mod",   "fmod",    "min",  "max",   "clamp",
+    "norm",  "roll", "pitch", "yaw",   "deriv", "integ", "lowpass",
+};
+
+size_t edit_distance(std::string_view a, std::string_view b)
+{
+    std::vector<size_t> row(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j)
+        row[j] = j;
+    for (size_t i = 1; i <= a.size(); ++i)
+    {
+        size_t diag = row[0];
+        row[0]      = i;
+        for (size_t j = 1; j <= b.size(); ++j)
+        {
+            const size_t up = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] == b[j - 1] ? 0 : 1)});
+            diag   = up;
+        }
+    }
+    return row[b.size()];
+}
+
+// What to write instead of an unknown function: "if" is the ?: operator, a
+// typo gets the closest name, anything else the list of functions (S5-28).
+std::string unknown_function_hint(const std::string& name)
+{
+    std::string lower = name;
+    for (char& ch : lower)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (lower == "if" || lower == "ifelse" || lower == "iif" || lower == "where")
+        return ": for a condition write cond ? a : b, e.g. y > 0 ? y : 0";
+    const char* best      = nullptr;
+    size_t      best_dist = 3;   // at most 2 edits
+    for (const char* f : kFunctionNames)
+    {
+        const size_t d = edit_distance(lower, f);
+        if (d < best_dist && d < std::max<size_t>(lower.size(), 2))
+        {
+            best      = f;
+            best_dist = d;
+        }
+    }
+    if (best)
+        return std::string(": did you mean ") + best + "?";
+    std::string list;
+    for (const char* f : kFunctionNames)
+        list += (list.empty() ? "" : ", ") + std::string(f);
+    return ": the functions are " + list;
+}
+}   // namespace
+
 ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
 {
     ps.skip_whitespace();
     if (ps.at_end())
     {
-        ps.error     = "Unexpected end of expression";
+        ps.error     = "Unexpected end of expression: a value is missing after the last "
+                       "operator or '('";
         ps.error_col = static_cast<int>(ps.pos);
         return nullptr;
     }
@@ -1372,6 +1434,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
     // Parenthesised sub-expression.
     if (c == '(')
     {
+        const size_t open = ps.pos;
         ps.advance();
         auto inner = parse_expr(ps);
         if (!inner)
@@ -1379,7 +1442,7 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_primary(ParseState& ps)
         ps.skip_whitespace();
         if (ps.at_end() || ps.peek() != ')')
         {
-            ps.error     = "Expected ')'";
+            ps.error     = "Expected ')' to close the '(' at column " + std::to_string(open + 1);
             ps.error_col = static_cast<int>(ps.pos);
             return nullptr;
         }
@@ -1676,8 +1739,12 @@ ExpressionEngine::AstNodePtr ExpressionEngine::parse_function_call(ParseState&  
         return node;
     }
 
-    ps.error     = "Unknown function '" + name + "'";
-    ps.error_col = call_col;
+    // The column of the name, not of its '(' (there may be spaces between).
+    size_t name_col = static_cast<size_t>(call_col);
+    while (name_col > 0 && std::isspace(static_cast<unsigned char>(ps.src[name_col - 1])))
+        --name_col;
+    ps.error     = "Unknown function '" + name + "'" + unknown_function_hint(name);
+    ps.error_col = static_cast<int>(name_col >= name.size() ? name_col - name.size() : 0);
     return nullptr;
 }
 

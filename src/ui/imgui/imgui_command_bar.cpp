@@ -1369,6 +1369,7 @@ void ImGuiIntegration::open_transform_dialog()
                                                    [this](bool v) { set_transform_overwrite(v); });
     custom_transform_dialog_.set_series_transform_hooks(series_transform_hooks());
     custom_transform_dialog_.set_settings_store(settings_store_);
+    custom_transform_dialog_.set_toast_queue(toasts_);
     custom_transform_dialog_.open(current_figure_);
     custom_transform_dialog_.preselect(
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot()));

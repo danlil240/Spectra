@@ -1136,6 +1136,13 @@ std::vector<std::string> TransformRegistry::available_transforms() const
     return names;
 }
 
+std::string TransformRegistry::custom_description(const std::string& name) const
+{
+    std::lock_guard lock(mutex_);
+    const auto      it = custom_transforms_.find(name);
+    return it != custom_transforms_.end() ? it->second.description : std::string();
+}
+
 void TransformRegistry::save_pipeline(const std::string& name, const TransformPipeline& pipeline)
 {
     std::lock_guard lock(mutex_);

@@ -1203,23 +1203,41 @@ std::vector<ImGuiIntegration::MenuItem> ImGuiIntegration::transforms_menu_items(
                              nullptr);
     xform_items.emplace_back("", nullptr);
 
-    for (const auto& name : names)
+    // Grouped under headings (Math, Scale, Calculus, Signal, Plugins), each
+    // item saying what it does on hover (S5-23).
+    for (const auto& group : transform_menu_groups(names))
     {
-        if (name == "Identity")
-            continue;   // No-op transform hidden from menu
-        const bool parameterized =
-            (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT");
-        const std::string label = parameterized ? (name + "...") : name;
-        if (has_targets)
-            xform_items.emplace_back(label, [this, name]() { apply_menu_transform(name); });
-        else
+        MenuItem heading(group.heading, nullptr);
+        heading.heading = true;
+        xform_items.push_back(std::move(heading));
+        for (const auto& entry : group.entries)
         {
-            MenuItem item(label, nullptr);
+            MenuItem item(entry.label,
+                          has_targets ? std::function<void()>([this, name = entry.name]()
+                                                              { apply_menu_transform(name); })
+                                      : nullptr);
             if (targets.needs_selection())
                 item.tooltip = []() -> std::string
                 { return "Select the series to transform first (click a line)"; };
+            else
+                item.tooltip = [tip = entry.tooltip]() { return tip; };
             xform_items.push_back(std::move(item));
         }
+    }
+    // A first-order low-pass is a formula: open it ready to edit the cutoff.
+    {
+        MenuItem heading("Filter", nullptr);
+        heading.heading = true;
+        xform_items.push_back(std::move(heading));
+        MenuItem lowpass("Low-pass...",
+                         [this]()
+                         {
+                             open_transform_dialog();
+                             custom_transform_dialog_.set_formula("lowpass(y, 5)");
+                         });
+        lowpass.tooltip = []() -> std::string
+        { return "First-order low-pass, cutoff in Hz: Custom Formula lowpass(y, 5)"; };
+        xform_items.push_back(std::move(lowpass));
     }
 
     xform_items.emplace_back("", nullptr);
@@ -1309,7 +1327,7 @@ void ImGuiIntegration::apply_menu_transform(const std::string& name)
         resolve_transform_targets(selection_ctx_, current_figure_, transform_current_plot());
     if (targets.needs_selection())
         return;   // the menu item is disabled; never guess which series
-    if (name == "Scale" || name == "Offset" || name == "Clamp" || name == "FFT")
+    if (transform_asks_parameters(name))
     {
         xform_param_name_ = name;
         xform_param_open_ = true;

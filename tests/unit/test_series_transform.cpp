@@ -723,3 +723,42 @@ TEST(SeriesTransformSetting, PluginScanDirsRoundTrip)
               (std::vector<std::string>{"/opt/my plugins", "C:\\plugins"}));
 }
 #endif
+
+// S5-23: the Transforms menu groups its items, names them consistently and
+// says what each does; Identity is not in it, plugin transforms come last.
+TEST(SeriesTransformMenu, GroupsAndNamesTheTransforms)
+{
+    auto& reg = TransformRegistry::instance();
+    reg.register_transform("Zz Test Smooth", [](float v) { return v; }, "test plugin item");
+    const auto groups = transform_menu_groups(reg.available_transforms());
+    reg.unregister_transform("Zz Test Smooth");
+
+    std::vector<std::string> headings;
+    for (const auto& g : groups)
+        headings.push_back(g.heading);
+    ASSERT_EQ(headings,
+              (std::vector<std::string>{"Math", "Scale", "Calculus", "Signal", "Plugins"}));
+
+    auto find = [&](const std::string& name) -> std::pair<std::string, TransformMenuEntry>
+    {
+        for (const auto& g : groups)
+            for (const auto& e : g.entries)
+                if (e.name == name)
+                    return {g.heading, e};
+        return {"<none>", {}};
+    };
+    EXPECT_EQ(find("Identity").first, "<none>");
+    EXPECT_EQ(find("sin").first, "Math");
+    EXPECT_EQ(find("sin").second.label, "Sin");
+    EXPECT_FALSE(find("sin").second.tooltip.empty());
+    EXPECT_EQ(find("CumulativeSum").first, "Calculus");
+    EXPECT_EQ(find("CumulativeSum").second.label, "Cumulative sum");
+    EXPECT_EQ(find("Normalize").second.label, "Normalize 0-1");
+    EXPECT_EQ(find("Scale").second.label, "Scale...");
+    EXPECT_TRUE(find("Scale").second.asks_parameters);
+    EXPECT_EQ(find("FFT").first, "Signal");
+    EXPECT_EQ(find("Zz Test Smooth").first, "Plugins");
+    EXPECT_EQ(find("Zz Test Smooth").second.tooltip, "test plugin item");
+    // Math starts with the everyday ones, whatever order the registry has.
+    EXPECT_EQ(groups.front().entries.front().name, "Abs");
+}

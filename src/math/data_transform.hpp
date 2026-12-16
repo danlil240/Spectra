@@ -329,6 +329,10 @@ class TransformRegistry
     // Get all available transform names (built-in + enabled custom)
     std::vector<std::string> available_transforms() const;
 
+    // The description a custom transform was registered with ("" for a
+    // built-in type or an unknown name).
+    std::string custom_description(const std::string& name) const;
+
     // Save a pipeline preset
     void save_pipeline(const std::string& name, const TransformPipeline& pipeline);
 

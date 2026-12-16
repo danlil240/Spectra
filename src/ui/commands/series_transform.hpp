@@ -104,6 +104,27 @@ void clear_origin_transform(const std::string& name);
 // Short suffix for a registry transform name ("Derivative" -> "d/dt").
 std::string transform_suffix(const std::string& registry_name);
 
+// The Transforms menu: registry transforms in groups (Math, Scale, Calculus,
+// Signal, then Plugins for names it does not know), each with the label the
+// menu shows ("Cumulative sum", "Scale..." for one that asks for a parameter)
+// and a hover text saying what it does.  Identity is left out.
+struct TransformMenuEntry
+{
+    std::string name;   // registry name, for make_registry_transform_spec()
+    std::string label;
+    std::string tooltip;
+    bool        asks_parameters = false;
+};
+struct TransformMenuGroup
+{
+    std::string                     heading;
+    std::vector<TransformMenuEntry> entries;
+};
+std::vector<TransformMenuGroup> transform_menu_groups(const std::vector<std::string>& names);
+
+// Registry transforms that open a parameter dialog before they apply.
+bool transform_asks_parameters(const std::string& registry_name);
+
 // "<name> · <suffix>"; an unnamed series is called "series <index + 1>".
 std::string transformed_series_name(const std::string& name,
                                     const std::string& suffix,

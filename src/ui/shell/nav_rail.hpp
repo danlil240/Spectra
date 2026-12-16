@@ -52,6 +52,11 @@ class NavRail
 
     void set_search_enabled(bool e);
     bool search_enabled() const;
+    // The panel filter field is drawn on an expanded rail only: in the
+    // icon-wide rail it was an unlabelled empty box above the first button.
+    // Collapsing the rail clears the filter, so no item stays hidden by a
+    // filter that is not on screen.
+    bool search_visible() const { return search_enabled_ && expanded_; }
 
     void               set_search(std::string text);
     const std::string& search() const;

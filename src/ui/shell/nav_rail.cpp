@@ -41,6 +41,8 @@ PanelRegistry* NavRail::registry() const
 void NavRail::set_expanded(bool e)
 {
     expanded_ = e;
+    if (!e)
+        search_.clear();
 }
 
 bool NavRail::expanded() const
@@ -180,12 +182,17 @@ void NavRail::draw()
 
     const auto draw_content = [this]()
     {
-        if (search_enabled_)
+        if (search_visible())
         {
             char buf[256] = {};
             if (!search_.empty())
                 std::copy_n(search_.begin(), std::min(search_.size(), sizeof(buf) - 1), buf);
-            if (ImGui::InputText("##nav_rail_search", buf, sizeof(buf)))
+            // Inside the rail's glass panel, which is inset from the window.
+            const float inset = ui::tokens::PANEL_GAP + ui::tokens::SPACE_2;
+            ImGui::SetCursorPos(
+                ImVec2(ImGui::GetCursorPosX() + inset, ImGui::GetCursorPosY() + inset));
+            ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - inset));
+            if (ImGui::InputTextWithHint("##nav_rail_search", "Filter panels", buf, sizeof(buf)))
                 search_ = buf;
         }
 

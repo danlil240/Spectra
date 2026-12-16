@@ -187,6 +187,28 @@ TEST(ShellNavRail, ExpandedAndSearchEnabledRoundTrip)
     EXPECT_FALSE(rail.search_enabled());
 }
 
+// The panel filter of spectra-ros's rail was an unlabelled empty box at the
+// top of the icon-wide rail.  It is drawn only on an expanded rail, and
+// collapsing the rail clears it.
+TEST(ShellNavRail, SearchFieldOnlyOnAnExpandedRail)
+{
+    NavRail rail;
+    rail.set_search_enabled(true);
+    EXPECT_FALSE(rail.search_visible());
+
+    rail.set_expanded(true);
+    EXPECT_TRUE(rail.search_visible());
+    rail.set_search("tf");
+
+    rail.set_expanded(false);
+    EXPECT_FALSE(rail.search_visible());
+    EXPECT_TRUE(rail.search().empty());
+
+    rail.set_search_enabled(false);
+    rail.set_expanded(true);
+    EXPECT_FALSE(rail.search_visible());
+}
+
 TEST(ShellNavRail, CuratedModeOmitsRegistryPanels)
 {
     PanelRegistry reg;

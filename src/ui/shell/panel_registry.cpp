@@ -22,6 +22,21 @@ Panel* PanelRegistry::add(std::unique_ptr<Panel> p)
     panels_.push_back(std::move(p));
     Panel* raw            = panels_.back().get();
     by_id_[std::move(id)] = raw;
+    ++revision_;
+    return raw;
+}
+
+Panel* PanelRegistry::add_before(std::unique_ptr<Panel> p, std::string_view before_id)
+{
+    Panel* raw = add(std::move(p));
+    if (!raw)
+        return nullptr;
+    const auto before =
+        std::find_if(panels_.begin(),
+                     panels_.end(),
+                     [&](const std::unique_ptr<Panel>& q) { return q->id() == before_id; });
+    if (before != panels_.end())
+        std::rotate(before, panels_.end() - 1, panels_.end());
     return raw;
 }
 
@@ -33,6 +48,7 @@ bool PanelRegistry::remove(std::string_view id)
     Panel* raw = it->second;
     by_id_.erase(it);
     std::erase_if(panels_, [raw](const std::unique_ptr<Panel>& p) { return p.get() == raw; });
+    ++revision_;
     return true;
 }
 

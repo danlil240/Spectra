@@ -62,6 +62,21 @@
     #include "ui/window/window_manager.hpp"
 #endif
 
+#if defined(SPECTRA_USE_IMGUI) && (defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3))
+    #include "adapters/data_source_registry.hpp"
+    #include "io/logs/log_reader_registry.hpp"
+    #include "ui/app/app_native_plugin_host.hpp"
+    #include "ui/app/file_open_handlers.hpp"
+    #include "ui/app/window_host.hpp"
+    #include "ui/workspace/builtin_native_plugins.hpp"
+    #include "ui/workspace/native_plugin_loader.hpp"
+    #define SPECTRA_AGENT_BUILTIN_PLUGINS 1
+#endif
+
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+    #include "adapters/px4/px4_plugin.hpp"
+#endif
+
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>
 
@@ -86,6 +101,44 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
+namespace
+{
+// The built-in plugins of this program (the PX4 add-on), attached to every
+// window as App does for the in-process runtime.  Loaded native plugins are
+// App's alone.
+struct AgentPlugins
+{
+    spectra::logs::LogReaderRegistry                                   log_readers;
+    spectra::DataSourceRegistry                                        data_sources;
+    spectra::FileOpenHandlers                                          file_handlers;
+    std::unique_ptr<spectra::AppNativePluginHost>                      host;
+    std::unique_ptr<spectra::NativePluginLoader>                       loader;
+    std::unordered_map<uint32_t, std::unique_ptr<spectra::WindowHost>> windows;
+
+    void attach(spectra::WindowContext& wctx, spectra::Backend& backend)
+    {
+        if (wctx.is_preview || wctx.is_panel || !wctx.ui_ctx || windows.contains(wctx.id))
+            return;
+        auto window = spectra::make_window_host(wctx.id, *wctx.ui_ctx, backend);
+        if (!window)
+            return;
+        loader->attach_window(*window);
+        windows[wctx.id] = std::move(window);
+    }
+
+    void detach(spectra::WindowContext& wctx)
+    {
+        if (auto it = windows.find(wctx.id); it != windows.end())
+        {
+            loader->detach_window(*it->second);
+            windows.erase(it);
+        }
+    }
+};
+}   // namespace
+#endif
 
 #ifndef _WIN32
     #include <poll.h>
@@ -473,6 +526,11 @@ std::vector<spectra::FigureId> rebuild_registry_from_cache(
 
 int main(int argc, char* argv[])
 {
+#ifdef SPECTRA_WITH_PX4_PLUGIN
+    // The PX4 add-on (ULog flight-log view, live MAVLink), built in.
+    spectra::px4::register_px4_builtin_plugin();
+#endif
+
     // Handle --version and --help before anything else
     for (int i = 1; i < argc; ++i)
     {
@@ -937,6 +995,34 @@ int main(int argc, char* argv[])
         window_mgr->warmup_preview_window();
     }
 
+#endif
+
+#ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
+    // Built-in plugins: attached to this window and every later one, detached
+    // from a window before it is destroyed.
+    std::unique_ptr<AgentPlugins> builtin_plugins;
+    if (window_mgr && backend && !spectra::builtin_native_plugins().empty())
+    {
+        builtin_plugins       = std::make_unique<AgentPlugins>();
+        builtin_plugins->host = std::make_unique<spectra::AppNativePluginHost>(
+            builtin_plugins->log_readers,
+            builtin_plugins->data_sources,
+            builtin_plugins->file_handlers,
+            []() { spectra::WindowManager::wake_from_any_thread(); });
+        builtin_plugins->loader =
+            std::make_unique<spectra::NativePluginLoader>(*builtin_plugins->host);
+        builtin_plugins->loader->load_builtin(spectra::builtin_native_plugins());
+        spectra::Backend* plugin_backend = backend.get();
+        for (auto* wctx : window_mgr->windows())
+            if (wctx)
+                builtin_plugins->attach(*wctx, *plugin_backend);
+        window_mgr->set_window_ui_created_handler(
+            [plugins = builtin_plugins.get(), plugin_backend](spectra::WindowContext& wctx)
+            { plugins->attach(wctx, *plugin_backend); });
+        window_mgr->set_window_ui_destroying_handler(
+            [plugins = builtin_plugins.get()](spectra::WindowContext& wctx)
+            { plugins->detach(wctx); });
+    }
 #endif
 
     // Headless fallback (no OS window — e.g. builds without GLFW/SDL3)
@@ -1605,6 +1691,20 @@ int main(int argc, char* argv[])
 
     // Notify backend
     send_ipc(*conn, spectra::ipc::MessageType::EVT_WINDOW, session_id, ipc_window_id);
+
+#ifdef SPECTRA_AGENT_BUILTIN_PLUGINS
+    // Plugins leave every window before the windows go.
+    if (builtin_plugins)
+    {
+        if (window_mgr)
+        {
+            window_mgr->set_window_ui_created_handler({});
+            window_mgr->set_window_ui_destroying_handler({});
+        }
+        builtin_plugins->loader->shutdown();
+        builtin_plugins.reset();
+    }
+#endif
 
 #if defined(SPECTRA_USE_GLFW) || defined(SPECTRA_USE_SDL3)
     if (window_mgr)

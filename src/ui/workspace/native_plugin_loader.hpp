@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "ui/workspace/builtin_native_plugins.hpp"
 #include "ui/workspace/native_plugin.hpp"
 #include "ui/workspace/native_plugin_manifest.hpp"
 
@@ -42,6 +43,11 @@ class NativePluginLoader
     // accepts; the others get their reason in status().
     void load_all(const std::vector<std::string>& dirs, const EnvLookup& env);
     void load(const std::vector<NativePluginManifest>& manifests, const EnvLookup& env);
+    // Creates the plugins compiled into the program (see
+    // builtin_native_plugins.hpp), on every platform.  They are attached like
+    // loaded ones but have no status() entry and no Plugins panel switch; one
+    // that refuses to start or throws is logged and left out.
+    void load_builtin(const std::vector<BuiltinNativePlugin>& plugins);
 
     // Plugins switched off in the Plugins panel (by name): load() skips
     // them.  Call before load().
@@ -76,12 +82,20 @@ class NativePluginLoader
         std::string                   name;
         void*                         handle = nullptr;
         std::unique_ptr<NativePlugin> plugin;
-        size_t                        status_index = 0;
+        size_t                        status_index = 0;   // kNoStatus: built in
         bool                          enabled      = true;
     };
 
     // Calls @p fn on plugins_[index]; on a throw drops that plugin and
     // returns false.
+    static constexpr size_t kNoStatus = static_cast<size_t>(-1);
+
+    // Keeps a created plugin and attaches it to the windows attached before
+    // it loaded.  Empty, or why it failed (the plugin is dropped then).
+    std::string adopt(std::string                   name,
+                      void*                         handle,
+                      std::unique_ptr<NativePlugin> plugin,
+                      size_t                        status_index);
     template <typename Fn>
     bool call_or_drop(size_t index, Fn&& fn);
     void drop(size_t index, const std::string& what);

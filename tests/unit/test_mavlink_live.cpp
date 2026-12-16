@@ -20,16 +20,16 @@
     #include <utility>
     #include <vector>
 
-    #include "io/mavlink/live_gap.hpp"
-    #include "io/mavlink/px4_bridge.hpp"
-    #include "ui/data_sidebar/mavlink_provider.hpp"
-    #include "ui/live/mavlink_live.hpp"
+    #include "data/live_gap.hpp"
+    #include "adapters/px4/mavlink/px4_bridge.hpp"
+    #include "adapters/px4/ui/mavlink_provider.hpp"
+    #include "adapters/px4/ui/mavlink_live.hpp"
 
 using spectra::Axes;
 using spectra::Figure;
 using spectra::LineSeries;
 using spectra::Series;
-using spectra::px4::LiveGapDetector;
+using spectra::LiveGapDetector;
 using spectra::ui::live::MavlinkLive;
 
 namespace

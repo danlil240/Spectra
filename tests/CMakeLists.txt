@@ -309,6 +309,7 @@ set(SPECTRA_UNIT_TESTS
     test_ulog_reader
     test_log_readers
     test_log_browser_panel
+    test_px4_log_file_view
     test_data_sidebar
     test_mavlink_live
     test_series_stats
@@ -627,11 +628,23 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The log browser panel, the data sidebar and the Export dialog back end are part of the ImGui UI.
-    if(_test MATCHES "^test_(log_browser_panel|data_sidebar|offscreen_export_gpu)$" AND NOT DEFINED imgui_SOURCE_DIR)
+    if(_test MATCHES "^test_(log_browser_panel|px4_log_file_view|data_sidebar|offscreen_export_gpu)$" AND NOT DEFINED imgui_SOURCE_DIR)
         continue()
+    endif()
+    # Tests of the PX4 add-on (spectra_px4), not of core Spectra.
+    set(_px4_addon_test FALSE)
+    if(_test MATCHES "^test_(mavlink_live|px4_log_plots|px4_log_file_view)$")
+        if(NOT TARGET spectra_px4)
+            continue()
+        endif()
+        set(_px4_addon_test TRUE)
     endif()
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/${_test}.cpp)
         add_spectra_test(unit ${_test})
+        if(_px4_addon_test)
+            target_link_libraries(unit_${_test} PRIVATE spectra_px4)
+            set_tests_properties(unit_${_test} PROPERTIES LABELS "px4")
+        endif()
         # MCAP fixtures are written with the vendored foxglove/mcap writer.
         if(_test MATCHES "^test_log_(readers|browser_panel)$" AND SPECTRA_USE_MCAP)
             target_include_directories(unit_${_test} SYSTEM PRIVATE
@@ -661,7 +674,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         # ImGui context; test_theme checks the ImGui palette apply_to_imgui() writes
         # during a theme transition; settings_layout drives the Settings modal;
         # font_fallback checks ImGui decodes code points above U+FFFF.
-        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions)$" AND DEFINED imgui_SOURCE_DIR)
+        if(_test MATCHES "^test_(crosshair_mapping|series_probe|log_overlays|log_browser_panel|px4_log_file_view|data_sidebar|double_precision_data|data_interaction|legend_bounds|canvas_overlay_layer|legend_font_size|inspector|overlay_text_fit|settings_layout|theme|font_fallback|marker_actions)$" AND DEFINED imgui_SOURCE_DIR)
             target_include_directories(unit_${_test} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
         endif()
         # UI shell follow-ups draw tooltip / status bar into a bare ImGui context.

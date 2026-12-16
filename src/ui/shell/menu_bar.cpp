@@ -237,6 +237,8 @@ void MenuBar::bind_panel_registry(PanelRegistry&   registry,
     PanelRegistry* reg_ptr = &registry;
     for (Panel* panel : registry.all())
     {
+        if (hooks.include && !hooks.include(*panel))
+            continue;
         const std::string id    = panel->id();
         const std::string title = panel->title();
 

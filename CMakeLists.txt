@@ -129,11 +129,11 @@ else()
 endif()
 
 
-# Built-in plot presets of PX4 logs (src/io/logs/px4/presets/*.json).  Editing
+# Built-in plot presets of PX4 logs (src/adapters/px4/logs/presets/*.json).  Editing
 # one re-runs the configure step, which embeds it again.
 foreach(_preset flight_overview attitude_tracking rate_tracking position_tracking
                 vibration power gps_ekf_health)
-    set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/io/logs/px4/presets/${_preset}.json)
+    set(_preset_json ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/logs/presets/${_preset}.json)
     string(REPLACE "_" ";" _words ${_preset})
     set(_var "Px4Preset")
     foreach(_w ${_words})
@@ -177,7 +177,17 @@ else()
 endif()
 option(SPECTRA_BUILD_ROS_PLUGIN "Build the main app's ROS 2 plugin (needs SPECTRA_USE_ROS2, Linux)"
        ${_spectra_ros_plugin_default})
-option(SPECTRA_USE_PX4     "Enable PX4 ULog adapter (ULog visualizer + MAVLink)"   ${SPECTRA_IS_TOP_LEVEL})
+option(SPECTRA_USE_PX4     "Build the spectra-px4 flight-log viewer (needs the PX4 add-on library)" ${SPECTRA_IS_TOP_LEVEL})
+# The PX4 add-on library (spectra_px4: ULog flight modes, events, params and
+# presets; live MAVLink), linked into the Spectra apps as a built-in plugin.
+# Core Spectra holds no PX4 code: with this and SPECTRA_USE_PX4 off, none is built.
+if(EMSCRIPTEN)
+    set(_spectra_px4_plugin_default OFF)   # no sockets for MAVLink
+else()
+    set(_spectra_px4_plugin_default ON)
+endif()
+option(SPECTRA_PX4_PLUGIN "Link the PX4 add-on into the Spectra apps as a built-in plugin"
+       ${_spectra_px4_plugin_default})
 option(SPECTRA_USE_WEBGPU  "Enable WebGPU/wasm rendering backend (requires Dawn or wgpu-native)" OFF)
 option(SPECTRA_BUILD_EXAMPLES "Build example programs"            ${SPECTRA_IS_TOP_LEVEL})
 option(SPECTRA_BUILD_QT_EXAMPLE "Build the Qt6 embed example"     OFF)
@@ -303,8 +313,6 @@ file(GLOB_RECURSE SPECTRA_RENDER_SOURCES src/render/*.cpp)
 file(GLOB_RECURSE SPECTRA_PLATFORM_SOURCES src/platform/*.cpp)
 file(GLOB_RECURSE SPECTRA_ANIM_SOURCES   src/anim/*.cpp)
 file(GLOB_RECURSE SPECTRA_IO_SOURCES     src/io/*.cpp)
-# MAVLink links (sockets, serial ports) belong to spectra, not to the headless core.
-list(FILTER SPECTRA_IO_SOURCES EXCLUDE REGEX "/src/io/mavlink/")
 file(GLOB_RECURSE SPECTRA_DATA_SOURCES  src/data/*.cpp)
 file(GLOB_RECURSE SPECTRA_MATH_SOURCES  src/math/*.cpp)
 file(GLOB_RECURSE SPECTRA_IPC_SOURCES   src/ipc/*.cpp)
@@ -345,7 +353,6 @@ foreach(_ui_src
     src/ui/animation/transition_engine.cpp
     src/ui/figures/figure_manager.cpp
     src/ui/figures/spectrum_figure.cpp
-    src/ui/logs/px4/px4_log_plots.cpp
     src/ui/viewmodel/figure_view_model.cpp
     src/ui/viewmodel/axes_view_model.cpp
     src/ui/viewmodel/series_view_model.cpp
@@ -589,23 +596,6 @@ target_compile_definitions(spectra PRIVATE
     $<$<BOOL:${SPECTRA_USE_EIGEN}>:SPECTRA_USE_EIGEN>
 )
 target_compile_definitions(spectra PRIVATE SPECTRA_PRESENT_MODE_${SPECTRA_PRESENT_MODE})
-
-# Live MAVLink (UDP, TCP, serial): the link and decoder behind spectra-px4's live
-# mode and the main app's MAVLink data source.  Not in wasm builds (no sockets).
-if(NOT EMSCRIPTEN)
-    target_sources(spectra PRIVATE
-        src/io/mavlink/mavlink_codec.cpp
-        src/io/mavlink/mavlink_dialect.cpp
-        src/io/mavlink/mavlink_transport.cpp
-        src/io/mavlink/px4_bridge.cpp
-        src/ui/live/mavlink_live.cpp
-        src/ui/data_sidebar/mavlink_provider.cpp
-    )
-    target_compile_definitions(spectra PUBLIC SPECTRA_HAS_MAVLINK)
-    if(WIN32)
-        target_link_libraries(spectra PRIVATE ws2_32)
-    endif()
-endif()
 
 # Emscripten: browsers have no Vulkan, so resolve the Vulkan backend's entry
 # points with generated stubs that fail cleanly at init.
@@ -893,6 +883,7 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/workspace/host_build_id.cpp
         src/ui/workspace/native_plugin_manifest.cpp
         src/ui/workspace/native_plugin_loader.cpp
+        src/ui/workspace/builtin_native_plugins.cpp
         src/ui/app/window_host.cpp
         src/ui/figures/tab_drag_controller.cpp
         src/ui/app/register_commands.cpp
@@ -918,8 +909,6 @@ if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3))
         src/ui/overlay/csv_export_dialog.cpp
         src/ui/topics/topics_panel.cpp
         src/ui/logs/log_browser_panel.cpp
-        src/ui/logs/px4/ulog_file_panel.cpp
-        src/ui/logs/px4/px4_log_view.cpp
         src/ui/data_sidebar/data_sidebar_model.cpp
         src/ui/data_sidebar/builtin_providers.cpp
         src/ui/data_sidebar/data_sidebar.cpp
@@ -1050,9 +1039,51 @@ if(SPECTRA_USE_WEBGPU)
     message(STATUS "SPECTRA_USE_WEBGPU: ON (inproc mode only; IPC/multiproc not supported on wasm)")
 endif()
 
+# PX4 add-on library — everything PX4 that is not the standalone viewer: the
+# ULog flight-log view of the Log Browser (flight modes, events, params,
+# presets, CSV export), live MAVLink (links, decoder, panel, data sidebar
+# source) and the plugin that attaches them to a window.  Core Spectra only
+# offers the extension points (ui/workspace/native_plugin.hpp).  No external
+# dependencies beyond sockets.
+if((SPECTRA_PX4_PLUGIN OR SPECTRA_USE_PX4) AND NOT EMSCRIPTEN)
+    file(GLOB _spectra_px4_sources CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/logs/*.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/adapters/px4/mavlink/*.cpp)
+    add_library(spectra_px4 STATIC
+        ${_spectra_px4_sources}
+        src/adapters/px4/ui/px4_log_plots.cpp
+        src/adapters/px4/ui/mavlink_live.cpp
+        src/adapters/px4/ui/mavlink_provider.cpp
+        src/adapters/px4/px4_plugin.cpp
+    )
+    if(SPECTRA_USE_IMGUI AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3) AND DEFINED imgui_SOURCE_DIR)
+        target_sources(spectra_px4 PRIVATE
+            src/adapters/px4/ui/ulog_file_panel.cpp
+            src/adapters/px4/ui/px4_log_view.cpp
+            src/adapters/px4/ui/px4_log_file_view.cpp
+        )
+        target_include_directories(spectra_px4 PRIVATE
+            ${imgui_SOURCE_DIR}
+            ${imgui_SOURCE_DIR}/backends
+        )
+    endif()
+    target_link_libraries(spectra_px4 PUBLIC spectra)
+    target_compile_features(spectra_px4 PRIVATE cxx_std_20)
+    target_include_directories(spectra_px4 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party   # nlohmann/json (session files)
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
+    )
+    # The Linux wheel runtime takes these objects into its shared library.
+    set_target_properties(spectra_px4 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(spectra_px4 PUBLIC SPECTRA_HAS_MAVLINK)
+    if(WIN32)
+        target_link_libraries(spectra_px4 PRIVATE ws2_32)
+    endif()
+endif()
+
 # PX4 / ULog adapter (optional) — standalone flight log viewer + MAVLink bridge.
-# No external dependencies beyond POSIX sockets — always buildable.
-if(SPECTRA_USE_PX4)
+if(SPECTRA_USE_PX4 AND TARGET spectra_px4)
     add_library(spectra_px4_adapter
         src/adapters/px4/px4_adapter.cpp
         src/adapters/px4/px4_plot_manager.cpp
@@ -1062,7 +1093,7 @@ if(SPECTRA_USE_PX4)
         src/adapters/px4/ui/live_connection_panel.cpp
     )
 
-    target_link_libraries(spectra_px4_adapter PUBLIC spectra)
+    target_link_libraries(spectra_px4_adapter PUBLIC spectra_px4 spectra)
     target_compile_features(spectra_px4_adapter PRIVATE cxx_std_20)
 
     target_include_directories(spectra_px4_adapter PUBLIC
@@ -1124,8 +1155,12 @@ if(SPECTRA_PYTHON_WHEEL AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SPECTRA_BUILD
         message(FATAL_ERROR "The Linux wheel runtime requires static Spectra archives")
     endif()
     # Both archives are PIC. Include the full plugin API and the existing C FFI.
-    add_library(spectra_wheel SHARED
-        $<TARGET_OBJECTS:spectra> $<TARGET_OBJECTS:spectra-core>)
+    set(_wheel_objects $<TARGET_OBJECTS:spectra> $<TARGET_OBJECTS:spectra-core>)
+    if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
+        # The PX4 built-in plugin lives in the runtime the programs share.
+        list(APPEND _wheel_objects $<TARGET_OBJECTS:spectra_px4>)
+    endif()
+    add_library(spectra_wheel SHARED ${_wheel_objects})
     target_link_libraries(spectra_wheel PRIVATE spectra)
     target_include_directories(spectra_wheel INTERFACE
         $<TARGET_PROPERTY:spectra,INTERFACE_INCLUDE_DIRECTORIES>)
@@ -1169,6 +1204,22 @@ elseif(SPECTRA_BUILD_EMBED_SHARED)
     )
 endif()
 
+# The PX4 add-on as a built-in plugin of the Spectra apps (spectra,
+# spectra-window): each registers it at start (SPECTRA_WITH_PX4_PLUGIN).  The
+# Linux wheel runtime already holds its objects.
+set(_app_px4_plugin "")
+if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
+    if(NOT _app_runtime STREQUAL "spectra_wheel")
+        set(_app_px4_plugin spectra_px4)
+    endif()
+endif()
+function(spectra_link_px4_plugin _target)
+    if(SPECTRA_PX4_PLUGIN AND TARGET spectra_px4)
+        target_link_libraries(${_target} PRIVATE ${_app_px4_plugin})
+        target_compile_definitions(${_target} PRIVATE SPECTRA_WITH_PX4_PLUGIN)
+    endif()
+endfunction()
+
 spectra_write_build_id("${_spectra_imgui_header}")
 # nlohmann/json for native plugin manifests.
 set_source_files_properties(src/ui/workspace/native_plugin_manifest.cpp
@@ -1179,6 +1230,7 @@ if(SPECTRA_BUILD_APPS AND (SPECTRA_USE_GLFW OR SPECTRA_USE_SDL3)
    AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/main.cpp)
     add_executable(spectra-app src/app/main.cpp)
     target_link_libraries(spectra-app PRIVATE ${_app_runtime})
+    spectra_link_px4_plugin(spectra-app)
     # Keep GLFW inside the private runtime for Linux wheels.
     if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link AND NOT TARGET spectra_wheel)
         target_link_libraries(spectra-app PRIVATE ${_spectra_glfw_link})
@@ -1232,6 +1284,7 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
             src/agent/main.cpp
         )
         target_link_libraries(spectra-window PRIVATE ${_app_runtime})
+        spectra_link_px4_plugin(spectra-window)
         # The window agent uses GlfwAdapter, so it needs no second GLFW copy.
         if(SPECTRA_USE_GLFW AND DEFINED _spectra_glfw_link AND NOT TARGET spectra_wheel)
             target_link_libraries(spectra-window PRIVATE ${_spectra_glfw_link})

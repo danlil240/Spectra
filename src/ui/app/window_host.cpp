@@ -50,7 +50,21 @@ class WindowHostImpl final : public WindowHost
     {
         ui_.imgui_ui->remove_canvas_drop_target(id);
     }
-    bool open_path(const std::string& path) override
+    uint64_t add_welcome_drop_target(std::string payload_type, WelcomeDropFn fn) override
+    {
+        return ui_.imgui_ui->add_welcome_drop_target(std::move(payload_type), std::move(fn));
+    }
+    void remove_welcome_drop_target(uint64_t id) override
+    {
+        ui_.imgui_ui->remove_welcome_drop_target(id);
+    }
+    uint64_t add_frame_update(FrameUpdateFn fn) override
+    {
+        return ui_.imgui_ui->add_frame_update(std::move(fn));
+    }
+    void remove_frame_update(uint64_t id) override { ui_.imgui_ui->remove_frame_update(id); }
+    ui::logs::LogBrowserPanel* log_browser() override { return &ui_.log_browser_panel; }
+    bool                       open_path(const std::string& path) override
     {
         return ui_.open_file_fn ? ui_.open_file_fn(path) : false;
     }

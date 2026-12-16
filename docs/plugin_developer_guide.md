@@ -650,9 +650,11 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   directory and `request_redraw()`.
 - `attach_window()` runs for every window, including windows opened later.
   Through `WindowHost` a plugin adds panels, menus, commands, shortcuts, Data
-  sidebar providers, scene render callbacks, background ticks and canvas drop
-  targets. `detach_window()` removes all of it; the GPU is idle then, so GPU
-  objects can be released.
+  sidebar providers, scene render callbacks, background ticks, per-frame
+  updates of the figure on screen, drop targets on the figures and on the
+  empty window, and Log Browser file views (`ui/logs/log_file_view.hpp`: a
+  richer view of the log files it understands). `detach_window()` removes all
+  of it; the GPU is idle then, so GPU objects can be released.
 - `shutdown()` runs after every window is detached. The library stays loaded
   until the process exits.
 - Everything runs on the main thread, except `request_redraw()`, which any
@@ -663,6 +665,18 @@ spectra_native_plugin_entry();   // {SPECTRA_BUILD_ID, create}
   from every window at once and not loaded at the next start. Switched on, it
   is attached to every window again. `attach_window()` may therefore run again
   for a window it was detached from.
+
+### Built-in plugins
+
+A program can also link a native plugin in and register it at start with
+`register_builtin_native_plugin(name, create)`
+(`ui/workspace/builtin_native_plugins.hpp`). A built-in plugin uses the same
+interface, needs no manifest or shared library, runs on every platform and is
+not listed in the Plugins panel. The PX4 add-on is one: the `spectra_px4`
+library (`src/adapters/px4/`) adds the ULog flight-log view of the Log Browser
+and live MAVLink, and the `spectra` and `spectra-window` programs register it
+(`SPECTRA_PX4_PLUGIN`, on by default). Core Spectra includes no add-on code;
+`tools/check_core_addon_free.py` checks that.
 
 ---
 

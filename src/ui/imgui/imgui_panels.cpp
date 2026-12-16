@@ -1677,26 +1677,6 @@ void ImGuiIntegration::draw_log_field_drop_target(Figure& figure)
                              });
 }
 
-// ULog-field drop target: a field (or a whole topic) dragged from a ULog panel
-// of the Log Browser, plotted like a log field with the log's flight modes.
-void ImGuiIntegration::draw_px4_field_drop_target(Figure& figure)
-{
-    if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
-        return;
-
-    draw_canvas_drop_overlay(figure,
-                             px4::PX4_FIELD_DRAG_TYPE,
-                             "##px4_field_drop_overlay",
-                             [this](const ImGuiPayload* p, const CanvasSpot& spot)
-                             {
-                                 if (p->DataSize != sizeof(px4::Px4FieldDragPayload))
-                                     return;
-                                 const auto& dp =
-                                     *static_cast<const px4::Px4FieldDragPayload*>(p->Data);
-                                 log_browser_panel_->plot_px4_payload(dp, drop_axes(spot));
-                             });
-}
-
 // Data sidebar drop target for fields whose source has no drop target of its
 // own (CSV columns): plotted into the hovered 2D axes, else the first axes, of
 // the figure under the mouse (any pane, not only the active one).
@@ -2018,19 +1998,21 @@ void ImGuiIntegration::draw_log_field_drop_target_welcome()
                               });
 }
 
-void ImGuiIntegration::draw_px4_field_drop_target_welcome()
+void ImGuiIntegration::draw_plugin_drop_targets_welcome()
 {
-    if (!log_browser_panel_ || !log_browser_panel_->has_axes_provider())
+    if (welcome_drop_targets_.empty())
         return;
-
-    draw_welcome_drop_overlay(px4::PX4_FIELD_DRAG_TYPE,
-                              [this](const ImGuiPayload* p)
-                              {
-                                  if (p->DataSize != sizeof(px4::Px4FieldDragPayload))
-                                      return;
-                                  log_browser_panel_->plot_px4_payload(
-                                      *static_cast<const px4::Px4FieldDragPayload*>(p->Data));
-                              });
+    // A copy: a drop may add or remove targets.
+    const auto targets = welcome_drop_targets_;
+    for (const WelcomeDropTarget& t : targets)
+    {
+        draw_welcome_drop_overlay(t.type.c_str(),
+                                  [&t](const ImGuiPayload* p)
+                                  {
+                                      if (t.fn)
+                                          t.fn(p->Data, static_cast<size_t>(p->DataSize));
+                                  });
+    }
 }
 
 void ImGuiIntegration::draw_welcome_drop_overlay(

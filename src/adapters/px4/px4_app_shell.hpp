@@ -5,14 +5,14 @@
 // Owns and wires PX4 adapter backends + panels into a dockspace-driven UI.
 // Supports both offline ULog analysis and real-time MAVLink inspection.
 
-#include "io/mavlink/px4_bridge.hpp"
-#include "io/logs/px4/px4_csv_export.hpp"
-#include "io/logs/px4/px4_plot_groups.hpp"
-#include "io/logs/px4/px4_session.hpp"
-#include "io/logs/px4/px4_plot_kinds.hpp"
+#include "adapters/px4/mavlink/px4_bridge.hpp"
+#include "adapters/px4/logs/px4_csv_export.hpp"
+#include "adapters/px4/logs/px4_plot_groups.hpp"
+#include "adapters/px4/logs/px4_session.hpp"
+#include "adapters/px4/logs/px4_plot_kinds.hpp"
 #include "px4_plot_manager.hpp"
-#include "io/logs/px4/px4_recent_files.hpp"
-#include "io/logs/px4/px4_timeline.hpp"
+#include "adapters/px4/logs/px4_recent_files.hpp"
+#include "adapters/px4/logs/px4_timeline.hpp"
 #include "ulog_reader.hpp"
 
 #include <spectra/figure_registry.hpp>
@@ -21,8 +21,8 @@
 #include "ui/data/axis_link.hpp"
 #include "ui/live_connection_panel.hpp"
 #include "ui/overlay/toast_queue.hpp"
-#include "io/logs/px4/px4_log_helpers.hpp"
-#include "ui/logs/px4/ulog_file_panel.hpp"
+#include "adapters/px4/logs/px4_log_helpers.hpp"
+#include "adapters/px4/ui/ulog_file_panel.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -115,7 +115,7 @@ Px4AppConfig parse_px4_args(int argc, char** argv, std::string& error_out);
 
 class Px4UlogBindingProvider;
 
-// SeriesKey, AutoPlotField and SubplotGroup are in io/logs/px4/px4_plot_groups.hpp.
+// SeriesKey, AutoPlotField and SubplotGroup are in adapters/px4/logs/px4_plot_groups.hpp.
 
 // ---------------------------------------------------------------------------
 // Px4AppShell

@@ -44,6 +44,11 @@ jobs:
       - name: Check for hard-coded UI colour literals
         run: python3 tools/check_color_literals.py
 
+      # PX4 and ROS 2 are add-ons: core reaches them only through its
+      # extension points, never by including their headers.
+      - name: Check core includes no add-on code
+        run: python3 tools/check_core_addon_free.py
+
       # Scripts must stay LF (see .gitattributes); a CRLF shebang breaks them
       # under WSL / Linux with "env: 'bash\r': No such file or directory".
       - name: Check scripts have LF line endings
@@ -224,6 +229,7 @@ jobs:
   # ─── SDL3 windowing build (instead of GLFW) ─────────────────────────────
   # SDL3 is mutually exclusive with GLFW, so the matrix above never compiles
   # it. Build-only + non-GPU unit tests keep the SDL3 paths from regressing.
+  # Built without the PX4 add-on, so core Spectra is checked to stand alone.
   build-linux-sdl3:
     name: build-linux-sdl3 (ubuntu-24.04, gcc)
     runs-on: ubuntu-24.04
@@ -254,6 +260,8 @@ jobs:
             -DSPECTRA_USE_SDL3=ON \
             -DSPECTRA_RUNTIME_MODE=inproc \
             -DSPECTRA_USE_ROS2=OFF \
+            -DSPECTRA_USE_PX4=OFF \
+            -DSPECTRA_PX4_PLUGIN=OFF \
             -DSPECTRA_BUILD_TESTS=ON \
             -DSPECTRA_BUILD_EXAMPLES=ON \
             -DSPECTRA_BUILD_GOLDEN_TESTS=OFF

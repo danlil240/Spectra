@@ -1094,7 +1094,10 @@ void App::init_runtime()
             rt.native_plugins->attach_window(*host);
             rt.window_hosts[id] = std::move(host);
         };
-        if (!config_.headless && host_exports_spectra_symbols())
+        // Built-in plugins (compiled into this program, e.g. the PX4 add-on)
+        // run everywhere; loaded ones need the exported Spectra symbols.
+        const bool load_native = host_exports_spectra_symbols();
+        if (!config_.headless && (load_native || !builtin_native_plugins().empty()))
         {
             rt.native_host = std::make_unique<AppNativePluginHost>(
                 rt.log_reader_registry,
@@ -1102,15 +1105,19 @@ void App::init_runtime()
                 rt.file_open_handlers,
                 []() { WindowManager::wake_from_any_thread(); });
             rt.native_plugins = std::make_unique<NativePluginLoader>(*rt.native_host);
-            if (rt.settings_store)
-                rt.native_plugins->set_disabled_names(
-                    rt.settings_store->data().disabled_native_plugins);
-            std::error_code ec;
-            const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-            rt.native_plugins->load_all(
-                native_plugin_search_dirs(exe.parent_path().string(),
-                                          std::getenv("SPECTRA_PLUGIN_PATH")),
-                [](const char* name) -> const char* { return std::getenv(name); });
+            rt.native_plugins->load_builtin(builtin_native_plugins());
+            if (load_native)
+            {
+                if (rt.settings_store)
+                    rt.native_plugins->set_disabled_names(
+                        rt.settings_store->data().disabled_native_plugins);
+                std::error_code ec;
+                const auto      exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+                rt.native_plugins->load_all(
+                    native_plugin_search_dirs(exe.parent_path().string(),
+                                              std::getenv("SPECTRA_PLUGIN_PATH")),
+                    [](const char* name) -> const char* { return std::getenv(name); });
+            }
         }
         for (auto* wctx : rt.window_mgr->windows())
         {

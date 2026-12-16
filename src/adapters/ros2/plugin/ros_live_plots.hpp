@@ -9,7 +9,7 @@
 // ROS subscription.  Once per main-loop pass tick() appends what arrived to
 // the series of the figures on screen, at the time the message was received
 // (seconds since `origin_ns` on the node clock), breaks the line where the
-// samples stopped (px4::LiveGapDetector) and keeps history_seconds() of data.
+// samples stopped (LiveGapDetector) and keeps history_seconds() of data.
 // The first series of an axes makes it follow the newest view_seconds().
 //
 // Series are recognised by address and Series::instance_id(); a feed whose
@@ -28,7 +28,7 @@
 #include <string>
 #include <unordered_map>
 
-#include "io/mavlink/live_gap.hpp"
+#include "data/live_gap.hpp"
 
 namespace rclcpp
 {
@@ -113,12 +113,12 @@ class RosLivePlots
     };
     struct Feed
     {
-        uint64_t             instance = 0;   // Series::instance_id()
-        std::string          topic;
-        int                  extractor = -1;
-        px4::LiveGapDetector gap;
-        double               last_t   = 0.0;
-        bool                 has_last = false;
+        uint64_t        instance = 0;   // Series::instance_id()
+        std::string     topic;
+        int             extractor = -1;
+        LiveGapDetector gap;
+        double          last_t   = 0.0;
+        bool            has_last = false;
     };
 
     Topic*  subscribe(const std::string& topic, std::string& error);

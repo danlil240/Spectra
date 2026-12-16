@@ -125,10 +125,12 @@ class SpectraAppShell : public AppShell
     spectra::ImGuiIntegration*      imgui_          = nullptr;
     spectra::Figure*                current_figure_ = nullptr;
     std::unique_ptr<SpectraNavRail> spectra_nav_;
-    SpectraCanvasHost*              spectra_canvas_    = nullptr;
-    bool                            menus_populated_   = false;
-    unsigned int                    main_dockspace_id_ = 0;
-    std::array<unsigned int, 3>     slot_nodes_{};   // Left, Right, Bottom
+    SpectraCanvasHost*              spectra_canvas_  = nullptr;
+    bool                            menus_populated_ = false;
+    // PanelRegistry::revision() the View > Panels menu was last built from.
+    uint64_t                    bound_panels_revision_ = 0;
+    unsigned int                main_dockspace_id_     = 0;
+    std::array<unsigned int, 3> slot_nodes_{};   // Left, Right, Bottom
 };
 
 /// Nav rail with core tool-mode buttons + registry panel toggles (Vision icon+label style).

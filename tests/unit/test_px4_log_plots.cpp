@@ -1,5 +1,5 @@
 // Plots of PX4 logs shared by spectra-px4 and the main app's log browser
-// (ui/logs/px4/px4_log_plots.hpp): flight-mode bands and event lines, one field
+// (adapters/px4/ui/px4_log_plots.hpp): flight-mode bands and event lines, one field
 // as a series, preset figures and centring the view on a time.
 
 #include <gtest/gtest.h>
@@ -18,12 +18,12 @@
 #include <string>
 #include <vector>
 
-#include "io/logs/px4/px4_log_fields.hpp"
-#include "io/logs/px4/px4_presets.hpp"
-#include "io/logs/px4/px4_session.hpp"
-#include "io/logs/px4/px4_timeline.hpp"
+#include "adapters/px4/logs/px4_log_fields.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
+#include "adapters/px4/logs/px4_session.hpp"
+#include "adapters/px4/logs/px4_timeline.hpp"
 #include "io/logs/ulog_log_reader.hpp"
-#include "ui/logs/px4/px4_log_plots.hpp"
+#include "adapters/px4/ui/px4_log_plots.hpp"
 #include "ulog_builder.hpp"
 
 using namespace spectra;

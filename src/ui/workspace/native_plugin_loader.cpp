@@ -149,30 +149,12 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
                                                              : created.error);
                     else
                     {
-                        plugins_.push_back(
-                            {m.name, handle, std::move(created.plugin), status_.size()});
-                        st.loaded = true;
-                        // Windows attached before this plugin loaded get it too.
-                        std::string failure;
-                        for (WindowHost* w : attached_)
-                        {
-                            try
-                            {
-                                plugins_.back().plugin->attach_window(*w);
-                            }
-                            catch (...)
-                            {
-                                failure = exception_text(std::current_exception());
-                                break;
-                            }
-                        }
+                        // `st` is not in status_ yet: drop() leaves it alone.
+                        const std::string failure =
+                            adopt(m.name, handle, std::move(created.plugin), status_.size());
+                        st.loaded = failure.empty();
                         if (!failure.empty())
-                        {
-                            // `st` is not in status_ yet: drop() leaves it alone.
-                            drop(plugins_.size() - 1, failure);
-                            st.loaded = false;
                             st.reason = "plugin failed: " + failure;
-                        }
                     }
                 }
                 // No dlclose, even on failure: RTLD_NODELETE keeps the library
@@ -189,6 +171,65 @@ void NativePluginLoader::load(const std::vector<NativePluginManifest>& manifests
             SPECTRA_LOG_INFO("plugin", "Native plugin '{}' not loaded: {}", m.name, st.reason);
         first_reason_.push_back(st.reason);
         status_.push_back(std::move(st));
+    }
+}
+
+std::string NativePluginLoader::adopt(std::string                   name,
+                                      void*                         handle,
+                                      std::unique_ptr<NativePlugin> plugin,
+                                      size_t                        status_index)
+{
+    plugins_.push_back({std::move(name), handle, std::move(plugin), status_index});
+    // Windows attached before this plugin loaded get it too.
+    std::string failure;
+    for (WindowHost* w : attached_)
+    {
+        try
+        {
+            plugins_.back().plugin->attach_window(*w);
+        }
+        catch (...)
+        {
+            failure = exception_text(std::current_exception());
+            break;
+        }
+    }
+    if (!failure.empty())
+        drop(plugins_.size() - 1, failure);
+    return failure;
+}
+
+void NativePluginLoader::load_builtin(const std::vector<BuiltinNativePlugin>& plugins)
+{
+    for (const BuiltinNativePlugin& b : plugins)
+    {
+        if (!b.create || shut_down_)
+            continue;
+        const bool loaded = std::any_of(plugins_.begin(),
+                                        plugins_.end(),
+                                        [&](const Loaded& l) { return l.name == b.name; });
+        if (loaded)
+            continue;
+        NativePluginCreateResult created;
+        try
+        {
+            created = b.create(host_);
+        }
+        catch (...)
+        {
+            created = {nullptr, exception_text(std::current_exception())};
+        }
+        if (!created.plugin)
+        {
+            SPECTRA_LOG_WARN(
+                "plugin",
+                "Built-in plugin '{}' did not start: {}",
+                b.name,
+                created.error.empty() ? std::string("no reason given") : created.error);
+            continue;
+        }
+        if (adopt(b.name, nullptr, std::move(created.plugin), kNoStatus).empty())
+            SPECTRA_LOG_INFO("plugin", "Built-in plugin '{}' started", b.name);
     }
 }
 

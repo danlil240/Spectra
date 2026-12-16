@@ -1,6 +1,6 @@
 #include "px4_app_shell.hpp"
-#include "io/logs/px4/px4_csv_export.hpp"
-#include "io/logs/px4/px4_presets.hpp"
+#include "adapters/px4/logs/px4_csv_export.hpp"
+#include "adapters/px4/logs/px4_presets.hpp"
 
 #ifdef SPECTRA_USE_IMGUI
     #include <imgui.h>

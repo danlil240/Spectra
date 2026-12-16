@@ -57,6 +57,7 @@ class Menu
     std::vector<MenuAction> items_;
 };
 
+class Panel;
 class PanelRegistry;
 
 // Maps a command id to the shortcut text shown in a menu (empty = no shortcut).
@@ -70,6 +71,8 @@ struct PanelMenuHooks
     std::function<bool(const std::string& panel_id)>        is_visible{};
     std::function<void(const std::string& panel_id)>        toggle{};
     std::function<std::string(const std::string& panel_id)> command_id{};
+    // Which panels get an item (all when unset).
+    std::function<bool(const Panel& panel)> include{};
 };
 
 class MenuBar

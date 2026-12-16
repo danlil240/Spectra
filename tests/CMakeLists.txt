@@ -922,10 +922,17 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x11_clipboard.cpp AND SPECTRA_US
         target_link_libraries(unit_test_x11_clipboard PRIVATE X11::X11)
         target_compile_definitions(unit_test_x11_clipboard PRIVATE SPECTRA_TEST_HAS_X11)
     endif()
+    # The CLIPBOARD selection is shared by everything on the display, and
+    # parallel `xvfb-run -a` can race for one display number: run these alone,
+    # like the other windowed tests.
+    set_tests_properties(unit_test_x11_clipboard PROPERTIES RESOURCE_LOCK gpu TIMEOUT 120)
     find_program(SPECTRA_XVFB_RUN xvfb-run)
     if(SPECTRA_XVFB_RUN)
         add_test(NAME unit_test_x11_clipboard_xvfb
             COMMAND ${SPECTRA_XVFB_RUN} -a $<TARGET_FILE:unit_test_x11_clipboard>)
+        set_tests_properties(unit_test_x11_clipboard_xvfb PROPERTIES
+            RESOURCE_LOCK gpu
+            TIMEOUT 120)
     endif()
 endif()
 

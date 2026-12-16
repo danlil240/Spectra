@@ -145,6 +145,10 @@ class LogViewerPanel
     // Format a single row as a tab-separated line.
     static std::string format_row(const LogEntry& e);
 
+    // Text in the empty table: why there is nothing (no message received yet, or the
+    // filters hide every one).
+    static std::string empty_state_text(uint64_t total_received);
+
    private:
     // -----------------------------------------------------------------------
     // ImGui sub-components (SPECTRA_USE_IMGUI guard in .cpp)
@@ -173,7 +177,7 @@ class LogViewerPanel
     // -----------------------------------------------------------------------
 
     RosLogViewer& viewer_;
-    std::string   title_{"ROS2 Log"};
+    std::string   title_{"Log Viewer"};
 
     // Display rate throttle (render thread only).
     double display_interval_s_{1.0 / 20.0};

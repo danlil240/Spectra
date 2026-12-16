@@ -597,7 +597,7 @@ void build_default_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Topic Statistics", dock_right);
     ImGui::DockBuilderDockWindow("Node Graph###NodeGraphPanel", dock_right_bottom);
     ImGui::DockBuilderDockWindow("Topic Echo", dock_bottom);
-    ImGui::DockBuilderDockWindow("ROS2 Log", dock_bottom);
+    ImGui::DockBuilderDockWindow("Log Viewer", dock_bottom);
     // Dock remaining optional tool windows into leaf nodes (never into split parent `root`).
     ImGui::DockBuilderDockWindow("Expression Editor", dock_bottom);
     ImGui::DockBuilderDockWindow("Parameter Editor", dock_right);
@@ -621,8 +621,8 @@ void build_debug_ros_dock(unsigned int dockspace_id)
     ImGui::DockBuilderDockWindow("Topic Monitor", dock_left);
     ImGui::DockBuilderDockWindow("Topic Echo", dock_main);
     ImGui::DockBuilderDockWindow("Topic Statistics", dock_right);
-    // Place ROS2 Log in the wide bottom pane so its filter bar and columns never overlap.
-    ImGui::DockBuilderDockWindow("ROS2 Log", dock_bottom);
+    // Place the Log Viewer in the wide bottom pane so its filter bar and columns never overlap.
+    ImGui::DockBuilderDockWindow("Log Viewer", dock_bottom);
     dock_ros_orphan_windows(dock_right);
     finish_ros_dock_layout(dockspace_id);
 }

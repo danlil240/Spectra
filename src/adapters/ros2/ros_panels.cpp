@@ -38,7 +38,7 @@ RosPanels::RosPanels(RosCore& core, RosPanelActions& actions)
     bag_playback_->set_title("Bag Playback");
 
     log_viewer_ = std::make_unique<LogViewerPanel>(*core_.log_viewer());
-    log_viewer_->set_title("ROS2 Log");
+    log_viewer_->set_title("Log Viewer");
 
     diagnostics_ = std::make_unique<DiagnosticsPanel>();
     diagnostics_->set_title("Diagnostics");

@@ -448,14 +448,14 @@ void LogViewerPanel::draw_filter_bar()
     // Node filter.
     ImGui::SetNextItemWidth(160.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, spectra::ui::to_imvec4(spectra::ui::theme().input_bg));
-    if (ImGui::InputText("##node", node_filter_buf_, sizeof(node_filter_buf_)))
+    if (ImGui::InputTextWithHint("##node", "Node", node_filter_buf_, sizeof(node_filter_buf_)))
     {
         filter_.node_filter = node_filter_buf_;
         filter_changed      = true;
     }
     ImGui::PopStyleColor();
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Node");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show only nodes whose name contains this text");
     ImGui::SameLine();
 
     // Regex filter.
@@ -468,15 +468,18 @@ void LogViewerPanel::draw_filter_bar()
                               spectra::ui::to_imvec4(spectra::ui::theme().input_bg));
 
     ImGui::SetNextItemWidth(200.0f);
-    if (ImGui::InputText("##regex", regex_filter_buf_, sizeof(regex_filter_buf_)))
+    if (ImGui::InputTextWithHint("##regex",
+                                 "Message (regex)",
+                                 regex_filter_buf_,
+                                 sizeof(regex_filter_buf_)))
     {
         filter_.message_regex_str = regex_filter_buf_;
         filter_re_dirty_          = true;
         filter_changed            = true;
     }
     ImGui::PopStyleColor();
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Regex");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show only messages that match this regular expression");
 
     if (has_regex_error)
     {
@@ -554,6 +557,15 @@ void LogViewerPanel::draw_table(const std::vector<LogEntry>& entries)
     ImGui::TableHeadersRow();
 
     const int n = static_cast<int>(entries.size());
+    if (n == 0)
+    {
+        // Say why the table is empty instead of showing nothing.
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(3);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", empty_state_text(viewer_.total_received()).c_str());
+        ImGui::PopTextWrapPos();
+    }
     for (int i = 0; i < n; ++i)
     {
         const LogEntry& e = entries[i];
@@ -692,6 +704,14 @@ void LogViewerPanel::draw_status_bar(const std::vector<LogEntry>& entries)
 #else
     (void)entries;
 #endif
+}
+
+std::string LogViewerPanel::empty_state_text(uint64_t total_received)
+{
+    if (total_received == 0)
+        return "No log messages yet. Nodes log on /rosout; a bag shows logs only if it "
+               "recorded /rosout.";
+    return "No message matches the filters.";
 }
 
 // ---------------------------------------------------------------------------

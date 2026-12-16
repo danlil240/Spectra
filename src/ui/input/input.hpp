@@ -63,6 +63,9 @@ struct CursorReadout
     // to); the status bar reads X/Y/Z from the 3D pick instead
     // (DataInteraction::readout_3d).
     bool over_3d = false;
+    // The crosshair sits on the sample the hover tooltip reads (data_x/y are
+    // that sample's exact values), not at the pointer.
+    bool snapped = false;
 };
 
 // Box zoom selection rectangle (screen coordinates)

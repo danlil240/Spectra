@@ -86,6 +86,11 @@ class DataInteraction
     float crosshair_opacity() const { return crosshair_.opacity(); }
     // Cursor readout of the last update() (what the overlays were drawn for).
     const CursorReadout& last_cursor() const { return last_cursor_; }
+    // Where the crosshair is drawn: on the sample the hover tooltip reads
+    // while it reads one (so both show the same X and Y, S3-18), else at the
+    // pointer.  The compare-at-X readout (when shown instead of the tooltip)
+    // reads at the pointer, so it keeps it there.
+    CursorReadout crosshair_cursor() const;
     // Screen-space viewport of the axes under the cursor at the last update().
     const Rect& active_viewport() const { return active_viewport_; }
     void        toggle_crosshair() { crosshair_.toggle(); }

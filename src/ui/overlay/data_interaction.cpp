@@ -368,13 +368,14 @@ void DataInteraction::draw_overlays(float       window_width,
     }
 
     // Draw crosshair: use multi-axes mode if figure has multiple axes
+    const CursorReadout cross = crosshair_cursor();
     if (overlay_figure && overlay_figure->axes().size() > 1)
     {
-        crosshair_.draw_all_axes(last_cursor_, *overlay_figure, axis_link_mgr_, dl);
+        crosshair_.draw_all_axes(cross, *overlay_figure, axis_link_mgr_, dl);
     }
     else if (active_axes_)
     {
-        crosshair_.draw(last_cursor_,
+        crosshair_.draw(cross,
                         active_viewport_,
                         xlim_min_,
                         xlim_max_,
@@ -440,6 +441,31 @@ void DataInteraction::draw_overlays(float       window_width,
         tooltip_.set_top_limit(top);
         tooltip_.draw(nearest_, window_width, window_height, dl);
     }
+}
+
+CursorReadout DataInteraction::crosshair_cursor() const
+{
+    CursorReadout c             = last_cursor_;
+    const bool    compare_shown = compare_.enabled() && !compare_suppressed_;
+    if (!c.valid || !crosshair_.enabled() || compare_shown || !tooltip_.enabled())
+        return c;
+    const NearestPointResult& n = nearest_;
+    if (!n.found || n.is_3d || !n.axes || n.axes != active_axes_
+        || (n.kind != HoverHitKind::Vertex && n.kind != HoverHitKind::Segment)
+        || !(n.distance_px <= tooltip_.snap_radius()) || !std::isfinite(n.data_x)
+        || !std::isfinite(n.data_y))
+        return c;
+    // A sample just past the plot edge: keep the crosshair at the pointer.
+    const Rect& vp = n.axes->viewport();
+    if (n.screen_x < vp.x || n.screen_x > vp.x + vp.w || n.screen_y < vp.y
+        || n.screen_y > vp.y + vp.h)
+        return c;
+    c.screen_x = n.screen_x;
+    c.screen_y = n.screen_y;
+    c.data_x   = n.data_x;
+    c.data_y   = n.data_y;
+    c.snapped  = true;
+    return c;
 }
 
 bool DataInteraction::draw_spikes_3d(ImDrawList* dl)

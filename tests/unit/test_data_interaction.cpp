@@ -739,6 +739,59 @@ TEST(DataInteractionHover, NothingIsPickedWhileTheHoverIsSuppressed)
     ImGui::DestroyContext();
 }
 
+// QA S3-18: with the crosshair on, it sits on the sample the tooltip reads,
+// so the crosshair labels and the tooltip show the same X and Y.
+TEST(DataInteractionHover, CrosshairSnapsToTheSampleTheTooltipReads)
+{
+    Figure             fig({.width = 900, .height = 600});
+    auto&              ax = fig.subplot(1, 1, 1);
+    std::vector<float> x  = {0.0f, 1.0f, 2.0f};
+    std::vector<float> y  = {5.0f, 7.0f, 5.0f};
+    ax.line(x, y).line_style(LineStyle::None);
+    ax.xlim(0.0, 2.0);
+    ax.ylim(0.0, 10.0);
+    ax.set_viewport(Rect{0.0f, 0.0f, 900.0f, 600.0f});
+
+    DataInteraction di;
+    ImGui::CreateContext();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    di.set_crosshair(true);
+    di.set_compare_suppressed(true);   // Measure: crosshair + single tooltip
+    CursorReadout cur;
+    cur.valid    = true;
+    cur.screen_x = 455.0;   // sample 1 is at (450, 180)
+    cur.screen_y = 183.0;
+    cur.data_x   = 455.0 / 450.0;
+    cur.data_y   = 10.0 - 183.0 / 60.0;
+    di.update(cur, fig);
+    ASSERT_TRUE(di.nearest_point().found);
+
+    CursorReadout c = di.crosshair_cursor();
+    EXPECT_TRUE(c.snapped);
+    EXPECT_DOUBLE_EQ(c.data_x, 1.0);
+    EXPECT_DOUBLE_EQ(c.data_y, 7.0);
+    EXPECT_NEAR(c.screen_x, 450.0, 1e-3);
+    EXPECT_NEAR(c.screen_y, 180.0, 1e-3);
+
+    // Compare-at-X shown instead reads at the pointer: the crosshair stays
+    // there too.
+    di.set_compare_suppressed(false);
+    c = di.crosshair_cursor();
+    EXPECT_FALSE(c.snapped);
+    EXPECT_DOUBLE_EQ(c.screen_x, 455.0);
+    // Compare turned off (Shift+C): the single tooltip, so the snap again.
+    di.set_compare_enabled(false);
+    EXPECT_TRUE(di.crosshair_cursor().snapped);
+
+    // Far from any sample: the pointer.
+    cur.screen_x = 300.0;
+    cur.screen_y = 500.0;
+    di.update(cur, fig);
+    EXPECT_FALSE(di.crosshair_cursor().snapped);
+    EXPECT_DOUBLE_EQ(di.crosshair_cursor().screen_x, 300.0);
+    ImGui::DestroyContext();
+}
+
 TEST(DataInteractionLog, PicksPointInLogAxisSpace)
 {
     // Limits [1, 1000] on a log10 x axis: x = 10 is drawn one third across.

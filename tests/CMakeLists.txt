@@ -684,6 +684,8 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         endif()
         # The backend's message handlers (spectra-backend without its main()).
         if(_test MATCHES "^test_(daemon_refusals|publish_pacer)$")
+            # Single-threaded socket tests: a send that blocks fails, never hangs CI.
+            set_tests_properties(unit_${_test} PROPERTIES TIMEOUT 120)
             target_sources(unit_${_test} PRIVATE
                 ${CMAKE_SOURCE_DIR}/src/daemon/daemon_server.cpp
                 ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp

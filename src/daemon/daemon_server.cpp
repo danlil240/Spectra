@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
-#include <poll.h>
+#ifndef _WIN32
+    #include <poll.h>
+#endif
 
 #include "python_message_handler.hpp"
 
@@ -164,9 +166,11 @@ bool windows_ready(const DaemonContext& ctx, uint64_t id)
     {
         if (!is_window(c) || !shown_by(ctx, c, id))
             continue;
+#ifndef _WIN32   // the backend's loop does not run on Windows
         pollfd p{c.conn->fd(), POLLOUT, 0};
         if (::poll(&p, 1, 0) != 1 || (p.revents & POLLOUT) == 0)
             return false;
+#endif
     }
     return true;
 }

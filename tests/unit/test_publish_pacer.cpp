@@ -15,6 +15,7 @@
 #include <spectra/series.hpp>
 #include <string>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -37,6 +38,24 @@ namespace
 {
 
 using Clock = PublishPacer::Clock;
+
+// A socket pair for a backend end (fds[0]) and a peer this one thread reads
+// later: buffers large enough for the documents a test sends before it reads
+// (macOS starts at 8 KB), and a send timeout, so a send that would block
+// fails the test instead of hanging it.
+bool roomy_socketpair(int fds[2])
+{
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+        return false;
+    const int big = 1 << 20;
+    for (int i = 0; i < 2; ++i)
+    {
+        ::setsockopt(fds[i], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
+        ::setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
+    }
+    timeval limit{10, 0};
+    return ::setsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit)) == 0;
+}
 
 // What a window does with the documents and samples it gets.
 struct WindowCopy
@@ -139,7 +158,7 @@ struct PacedBackend
     std::unique_ptr<ipc::Connection> pair(daemon::ClientType type, ipc::WindowId wid)
     {
         int fds[2] = {-1, -1};
-        EXPECT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+        EXPECT_TRUE(roomy_socketpair(fds));
         daemon::ClientSlot slot;
         slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
         slot.handshake_done = true;
@@ -358,6 +377,10 @@ TEST(PublishPacer, AddRemoveAddAndAppendsBeforeOneSend)
 // goes.  On the code before the pacer the second request blocked.
 TEST(PublishPacer, AWindowThatDoesNotReadHoldsNoClientUp)
 {
+#ifndef __linux__
+    GTEST_SKIP() << "fills the window's socket by its send buffer, as Linux counts it "
+                    "(macOS counts the peer's receive buffer)";
+#endif
     PacedBackend b;
     int          small = 4096;
     ASSERT_EQ(::setsockopt(b.window_fd, SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)), 0);

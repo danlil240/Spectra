@@ -203,6 +203,44 @@ TEST(DocDocument, RoundTripsThroughBytesAndANewFigure)
     test::expect_same_doc(capture_document(dst), want);
 }
 
+TEST(DocDocument, FillsSamplesBeforeProperties)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    const fb::FigureDocT doc = capture_document(src);
+
+    // The histogram's data setter picks its own bin count; the saved one wins.
+    std::vector<size_t> filled;
+    Figure              dst;
+    ASSERT_TRUE(apply_document(doc,
+                               dst,
+                               [&](size_t index, Series& s)
+                               {
+                                   filled.push_back(index);
+                                   if (auto* h = dynamic_cast<HistogramSeries*>(&s))
+                                       h->set_data(test::fixture_ramp(50, 1.0f), 25);
+                                   return true;
+                               }));
+    ASSERT_EQ(filled.size(), doc.series.size());
+    for (size_t i = 0; i < filled.size(); ++i)
+        EXPECT_EQ(filled[i], i);
+    test::expect_same_doc(capture_document(dst), doc);
+
+    Figure failed;
+    EXPECT_FALSE(apply_document(doc, failed, [](size_t, Series&) { return false; }));
+}
+
+TEST(DocDocument, SkipsSeriesOfUnknownType)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    fb::FigureDocT doc = capture_document(src);
+    doc.series.front()->kind.Reset();   // as a newer type reads here
+    Figure dst;
+    ASSERT_TRUE(apply_document(doc, dst));
+    EXPECT_EQ(capture_document(dst).series.size(), doc.series.size() - 1);
+}
+
 TEST(DocDocument, RejectsBadIndices)
 {
     Figure src;

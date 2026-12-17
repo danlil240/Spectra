@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <flatbuffers/flatbuffers.h>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -103,10 +104,16 @@ bool                apply_kind(const fb::SeriesKindUnion& kind, Series& series);
 // twin) with their annotations, and every series in draw order.  No samples.
 fb::FigureDocT capture_document(const Figure& figure);
 
+// Gives series @p index of the document (its position in FigureDoc.series)
+// its samples.  False stops apply_document().
+using SeriesFill = std::function<bool(size_t index, Series& series)>;
+
 // Builds the axes, annotations and series of @p doc in @p figure, which should
-// have none, and sets every property.  The series have no samples yet.  False
-// when @p doc is malformed (a cell outside the grid, a bad index, a series
-// type this build does not know); the figure is then partly built.
-bool apply_document(const fb::FigureDocT& doc, Figure& figure);
+// have none, and sets every property.  Each new series gets its samples from
+// @p fill before its properties are set; without @p fill it has none.  A
+// series of a type this build does not know (from a newer writer) is skipped.
+// False when @p doc is malformed (a cell outside the grid, an index that
+// points nowhere) or @p fill fails; the figure is then partly built.
+bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill = {});
 
 }   // namespace spectra::doc

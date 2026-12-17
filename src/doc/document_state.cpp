@@ -108,7 +108,7 @@ fb::FigureDocT capture_document(const Figure& figure)
     return doc;
 }
 
-bool apply_document(const fb::FigureDocT& doc, Figure& figure)
+bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill)
 {
     const int rows  = std::max(1, doc.grid_rows);
     const int cols  = std::max(1, doc.grid_cols);
@@ -157,14 +157,19 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure)
         axes.push_back(made);
     }
 
-    for (const auto& e : doc.series)
+    for (size_t i = 0; i < doc.series.size(); ++i)
     {
+        const auto& e = doc.series[i];
         if (!e || e->axes >= axes.size())
             return false;
         std::unique_ptr<Series> s = new_series(*e);
         if (!s)
-            return false;
+            continue;   // a type this build does not know (a newer file)
         Series& ref = axes[e->axes]->adopt_series(std::move(s));
+        // Samples first: some data setters reset properties (histogram bins,
+        // an image's extent, contour levels).
+        if (fill && !fill(i, ref))
+            return false;
         if (e->series)
             apply(*e->series, ref);
         else

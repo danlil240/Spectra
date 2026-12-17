@@ -79,6 +79,10 @@ std::vector<FigureSamples> appended_samples(const Series&          like,
 // not build, or a samples buffer does not apply.
 std::unique_ptr<Figure> build_figure(const FigureDocument& d);
 
+// True when two FigureDoc buffers have the same axes and series (types and
+// places), so that one updates a figure built from the other.
+bool same_document_structure(std::span<const uint8_t> a, std::span<const uint8_t> b);
+
 // Gives @p figure, built from document @p previous, the properties that differ
 // in @p next (doc::update_document()).  False when either does not verify or
 // the structure differs: build the figure again.

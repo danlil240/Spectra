@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/figure.hpp>
@@ -23,13 +25,16 @@ using namespace spectra;
 namespace
 {
 
-// A window's copy of one figure, fed the messages the model sends.
+// A window's copy of one figure, fed the messages the model sends.  Like
+// spectra-window it also keeps the messages in a cache, from which it builds
+// the figure again when another figure of the window gets a whole document.
 struct Window
 {
     std::unique_ptr<Figure> figure;
     std::vector<uint8_t>    doc;
+    ipc::FigureDocument     cache;
     ipc::DocumentReceiver   receiver;
-    int                     full = 0, properties = 0, samples = 0;
+    int                     full = 0, properties = 0, samples = 0, rebuilds = 0;
     size_t                  sample_bytes = 0;
 
     void feed(const std::vector<ipc::Message>& messages)
@@ -45,23 +50,37 @@ struct Window
                 case Kind::Full:
                     figure = ipc::build_figure(event->document);
                     ASSERT_TRUE(figure);
-                    doc = event->document.doc;
+                    doc   = event->document.doc;
+                    cache = event->document;
                     ++full;
                     break;
                 case Kind::Properties:
                     ASSERT_TRUE(figure);
-                    ASSERT_TRUE(ipc::update_figure(*figure, doc, event->document.doc));
+                    cache.doc = event->document.doc;
+                    // Like spectra-window: what does not apply in place is
+                    // built again from the cache.
+                    if (!ipc::update_figure(*figure, doc, event->document.doc))
+                        rebuild();
                     doc = event->document.doc;
                     ++properties;
                     break;
                 case Kind::Samples:
                     ASSERT_TRUE(figure);
-                    ASSERT_TRUE(ipc::apply_figure_samples(*figure, event->samples));
                     sample_bytes += event->samples.data.size();
+                    cache.store(event->samples);
+                    if (!ipc::apply_figure_samples(*figure, event->samples))
+                        rebuild();
                     ++samples;
                     break;
             }
         }
+    }
+
+    void rebuild()
+    {
+        figure = ipc::build_figure(cache);
+        ASSERT_TRUE(figure);
+        ++rebuilds;
     }
 };
 
@@ -184,12 +203,31 @@ struct DaemonDocuments : ::testing::Test
             << what << ": the documents differ (" << explain(want.first, got.first) << ")";
         EXPECT_EQ(want.second.size(), got.second.size()) << what;
         EXPECT_TRUE(want.second == got.second) << what << ": the samples differ";
+
+        auto rebuilt = ipc::build_figure(window.cache);
+        ASSERT_TRUE(rebuilt) << what << ": the window's cache does not build";
+        const auto again = state_of(*rebuilt);
+        EXPECT_TRUE(want.first == again.first) << what << ": the cache's document differs ("
+                                               << explain(want.first, again.first) << ")";
+        EXPECT_TRUE(want.second == again.second) << what << ": the cache's samples differ";
     }
 
     void step(const char* what, std::vector<ipc::DiffOp> ops)
     {
         publish(std::move(ops));
         expect_same(what);
+    }
+
+    // The first series of @p type in the model's figure-wide list.
+    uint32_t index_of_type(const std::string& type)
+    {
+        const auto  snap   = model.snapshot({id});
+        const auto& series = snap.figures.at(0).series;
+        for (uint32_t i = 0; i < series.size(); ++i)
+            if (series[i].type == type)
+                return i;
+        ADD_FAILURE() << "no series of type " << type;
+        return 0;
     }
 
     // A series' index in the model's figure-wide list.
@@ -294,6 +332,41 @@ TEST_F(DaemonDocuments, StructureChangesResendTheDocument)
     step("style", {op});
 }
 
+// The backend builds its figure again for these, but the axes and series stay:
+// the windows get properties and the changed series, not every sample again.
+TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
+{
+    const int   full    = window.full;
+    const int   samples = window.samples;
+    ipc::DiffOp op;
+    ASSERT_TRUE(model.set_figure_style(id, "minimal", &op));
+    step("style", {op});
+    EXPECT_EQ(window.full, full);
+    EXPECT_EQ(window.samples, samples);
+
+    // A bar's data as its client sends it (the snapshot's encoding).
+    auto bar_data = [](std::vector<float> heights)
+    {
+        Axes               ax;
+        std::vector<float> x(heights.size());
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = float(i);
+        ipc::SnapshotSeriesState ss;
+        EXPECT_TRUE(encode_snapshot_series_data(ax.bar(x, heights), ss));
+        return ss.data;
+    };
+    const uint32_t BAR = index_of_type("bar");
+    step("bar data", {model.set_series_data(id, BAR, bar_data({2.f, 4.f, 1.f, 3.f, 5.f}))});
+    EXPECT_EQ(window.full, full);
+    EXPECT_EQ(window.samples, samples + 1);
+
+    step("bar data and a title",
+         {model.set_series_data(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f})),
+          model.set_axis_title(id, 0, "after")});
+    EXPECT_EQ(window.full, full);
+    EXPECT_EQ(window.samples, samples + 2);
+}
+
 TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
 {
     ipc::DiffOp knob;
@@ -303,7 +376,9 @@ TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
     fps.type            = ipc::DiffOp::Type::SET_LIVE_FPS;
     fps.figure_id       = id;
     ipc::DiffOp unknown = model.set_axis_title(id + 99, 0, "nobody");
-    const auto  rest    = publish({knob, fps, unknown});
+    // An append is the backend's own op: it never goes out as a diff.
+    ipc::DiffOp append = model.append_series_data(id + 99, 0, {1.f, 2.f});
+    const auto  rest   = publish({knob, fps, unknown, append});
     EXPECT_EQ(rest.ops.size(), 3u);
 }
 
@@ -346,6 +421,29 @@ TEST_F(DaemonDocuments, AppendsSendOnlyTheNewPoints)
     const int full = window.full;
     step("scatter append", {model.append_series_data(id, index_of("scatter"), {9.f, 9.f})});
     EXPECT_EQ(window.full, full);
+
+    // A long stream: the window's cache folds the appends instead of keeping
+    // a buffer for each.
+    auto cached = [&]
+    {
+        return std::count_if(window.cache.samples.begin(),
+                             window.cache.samples.end(),
+                             [&](const ipc::FigureSamples& s) { return s.series_index == 0; });
+    };
+    for (int k = 0; k < 4000; ++k)
+    {
+        const float x = 40000.f + float(k);
+        publish({model.append_series_data(id, line, {x, 1.f, x + 0.2f, 2.f, x + 0.4f, 3.f})});
+    }
+    expect_same("a long stream");
+    EXPECT_LT(cached(), 2000);
+    for (int k = 0; k < 4000; ++k)
+    {
+        const float x = 50000.f + float(k);
+        publish({model.append_series_data(id, line, {x, 1.f, x + 0.5f, 2.f}, 3000)});
+    }
+    expect_same("a long rolling stream");
+    EXPECT_LT(cached(), 2000);
 }
 
 // A window's update touches only what changed: the series whose colour did

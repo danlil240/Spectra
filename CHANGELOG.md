@@ -48,10 +48,11 @@ summarise the main changes rather than listing every commit.
   take documents, the app sends its figures as before.
 - The backend sends every figure to its windows as a document, Python's and Rust's too: it keeps
   a figure of its own and sends a window only what changed. A property change sends the
-  properties without the samples. Points streamed with `append()` or from a topic go out alone
-  instead of the whole series each time: 300 appends of 1000 points to a 1M-point line now send
-  the window 2.5 MB instead of 2.8 GB. Adding or removing a series still sends the whole figure
-  again.
+  properties without the samples; a figure style, or new data for a bar, sends no other series.
+  Points streamed with `append()` or from a topic go out alone instead of the whole series each
+  time: 300 appends of 1000 points to a 1M-point line send the window 2.5 MB instead of 2.8 GB,
+  and a topic fed 300 batches of 1000 samples costs the window 3 s of CPU instead of 38 s.
+  Adding or removing axes or a series still sends the whole figure again.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version

@@ -2,6 +2,7 @@
 // window's copy up to date (protocol 1.2).
 
 #include <algorithm>
+#include <optional>
 #include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 
@@ -33,7 +34,7 @@ bool outside_document(ipc::DiffOp::Type t)
     }
 }
 
-// Ops the window used to answer with a rebuild from its snapshot cache.
+// Ops that add or remove axes or series: the windows get the whole figure.
 bool changes_structure(ipc::DiffOp::Type t)
 {
     switch (t)
@@ -41,12 +42,56 @@ bool changes_structure(ipc::DiffOp::Type t)
         case ipc::DiffOp::Type::ADD_SERIES:
         case ipc::DiffOp::Type::ADD_AXES:
         case ipc::DiffOp::Type::REMOVE_SERIES:
-        case ipc::DiffOp::Type::SET_SERIES_CATEGORIES:
-        case ipc::DiffOp::Type::SET_FIGURE_STYLE:
             return true;
         default:
             return false;
     }
+}
+
+// Ops the backend's figure takes by being built again from the model's state
+// (the window used to rebuild from its snapshot cache for them); its axes and
+// series stay, so the windows get properties and the changed samples.
+bool needs_rebuild(ipc::DiffOp::Type t)
+{
+    return t == ipc::DiffOp::Type::SET_SERIES_CATEGORIES
+           || t == ipc::DiffOp::Type::SET_FIGURE_STYLE;
+}
+
+// The axes and series layout a figure's ops index (no samples).
+ipc::SnapshotFigureState layout_of(const std::vector<ipc::SnapshotAxisState>&   axes,
+                                   const std::vector<ipc::SnapshotSeriesState>& series)
+{
+    ipc::SnapshotFigureState layout;
+    layout.axes = axes;
+    layout.series.reserve(series.size());
+    for (const auto& s : series)
+    {
+        ipc::SnapshotSeriesState l;
+        l.type       = s.type;
+        l.axes_index = s.axes_index;
+        layout.series.push_back(std::move(l));
+    }
+    return layout;
+}
+
+// The document index (series axes by axes) of the model's series
+// @p model_index in @p live, built from @p layout.
+std::optional<uint32_t> document_index(Figure&                         live,
+                                       const ipc::SnapshotFigureState& layout,
+                                       uint32_t                        model_index)
+{
+    agent::LiveSeriesIndex where;
+    if (!agent::locate_live_series(layout, model_index, where))
+        return std::nullopt;
+    auto* ax = agent::live_axes_at(live, where.axes_index, &layout);
+    if (!ax || where.series_index >= ax->series().size())
+        return std::nullopt;
+    const Series* target = ax->series()[where.series_index].get();
+    const auto    all    = ipc::figure_series(live);
+    const auto    pos    = std::find(all.begin(), all.end(), target);
+    if (pos == all.end())
+        return std::nullopt;
+    return static_cast<uint32_t>(pos - all.begin());
 }
 
 }   // namespace
@@ -191,8 +236,10 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
     struct Change
     {
         uint64_t                        figure_id = 0;
-        bool                            rebuild   = false;   // structure: the whole document
+        bool                            rebuild   = false;   // built again from the state
+        bool                            structure = false;   // axes or series added or removed
         bool                            touched   = false;   // properties may have changed
+        std::vector<uint32_t>           rebuilt_data;        // model indices of new data then
         std::vector<uint32_t>           samples;             // document indices of replaced data
         std::vector<ipc::FigureSamples> appends;             // appended points, in order
     };
@@ -212,7 +259,9 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
         auto it = figures_.find(op.figure_id);
         if (outside_document(op.type) || it == figures_.end())
         {
-            rest.ops.push_back(op);
+            // APPEND_SERIES_DATA is the backend's own: never a STATE_DIFF op.
+            if (op.type != ipc::DiffOp::Type::APPEND_SERIES_DATA)
+                rest.ops.push_back(op);
             continue;
         }
         FigureData& fd = it->second;
@@ -223,29 +272,21 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             fd.live.reset();   // built again when a window asks for it
             continue;
         }
-        Change& c = change_of(op.figure_id);
-        if (c.rebuild || !fd.live)
+        Change&    c        = change_of(op.figure_id);
+        const bool new_data = op.type == ipc::DiffOp::Type::SET_SERIES_DATA
+                              || op.type == ipc::DiffOp::Type::APPEND_SERIES_DATA;
+        if (!fd.live || changes_structure(op.type))
+            c.structure = true;
+        if (c.structure || c.rebuild || needs_rebuild(op.type))
         {
             c.rebuild = true;   // built from the (already changed) state below
-            continue;
-        }
-        if (changes_structure(op.type))
-        {
-            c.rebuild = true;
+            if (new_data)
+                c.rebuilt_data.push_back(op.series_index);
             continue;
         }
 
         // The axes and series layout the op's indices refer to (no samples).
-        ipc::SnapshotFigureState layout;
-        layout.axes = fd.axes;
-        layout.series.reserve(fd.series.size());
-        for (const auto& s : fd.series)
-        {
-            ipc::SnapshotSeriesState l;
-            l.type       = s.type;
-            l.axes_index = s.axes_index;
-            layout.series.push_back(std::move(l));
-        }
+        const ipc::SnapshotFigureState layout = layout_of(fd.axes, fd.series);
 
         Figure& live = *fd.live;
         if (op.type == ipc::DiffOp::Type::APPEND_SERIES_DATA)
@@ -292,7 +333,13 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
                 }
             }
             // Otherwise the series' data goes whole, from the model's state.
-            const auto& ss  = fd.series[op.series_index];
+            const auto& ss = fd.series[op.series_index];
+            if (is_stats_series_type(ss.type))
+            {
+                c.rebuild = true;   // built from its source data
+                c.rebuilt_data.push_back(op.series_index);
+                continue;
+            }
             ipc::DiffOp set = op;
             set.type        = ipc::DiffOp::Type::SET_SERIES_DATA;
             set.data        = ss.data;
@@ -329,25 +376,16 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             && is_stats_series_type(fd.series[op.series_index].type))
         {
             c.rebuild = true;   // stats series are built from their source data
+            c.rebuilt_data.push_back(op.series_index);
             continue;
         }
         agent::apply_diff_op_to_figure(live, op, &where, &layout);
         c.touched = true;
         if (op.type != ipc::DiffOp::Type::SET_SERIES_DATA)
             continue;
-
-        // The series' place in the document (axes by axes).
-        auto* ax = agent::live_axes_at(live, where.axes_index, &layout);
-        if (!ax || where.series_index >= ax->series().size())
-            continue;
-        const Series* target = ax->series()[where.series_index].get();
-        const auto    all    = ipc::figure_series(live);
-        const auto    pos    = std::find(all.begin(), all.end(), target);
-        if (pos == all.end())
-            continue;
-        const auto index = static_cast<uint32_t>(pos - all.begin());
-        if (std::find(c.samples.begin(), c.samples.end(), index) == c.samples.end())
-            c.samples.push_back(index);
+        if (auto index = document_index(live, layout, op.series_index))
+            if (std::find(c.samples.begin(), c.samples.end(), *index) == c.samples.end())
+                c.samples.push_back(*index);
     }
 
     std::vector<WindowUpdate> out;
@@ -355,8 +393,32 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
     {
         FigureData&  fd = figures_.at(c.figure_id);
         WindowUpdate u;
-        u.figure_id = c.figure_id;
+        u.figure_id                   = c.figure_id;
+        std::vector<uint32_t> samples = c.samples;
+        bool                  whole   = false;
+        std::vector<uint8_t>  doc;
         if (c.rebuild)
+        {
+            // Built again from the model's state; if its axes and series are
+            // the ones the windows have, they get properties and new samples.
+            std::vector<uint8_t> before = std::move(fd.live_doc);
+            fd.live.reset();
+            whole = c.structure || !ensure_live(fd)
+                    || !ipc::same_document_structure(before, fd.live_doc);
+            if (!whole)
+            {
+                doc               = std::move(fd.live_doc);
+                fd.live_doc       = std::move(before);
+                const auto layout = layout_of(fd.axes, fd.series);
+                for (uint32_t model_index : c.rebuilt_data)
+                    if (auto index = document_index(*fd.live, layout, model_index))
+                        if (std::find(samples.begin(), samples.end(), *index) == samples.end())
+                            samples.push_back(*index);
+            }
+        }
+        else
+            doc = ipc::encode_figure_doc(*fd.live);
+        if (whole)
         {
             fd.live.reset();
             if (auto d = capture(fd))
@@ -366,7 +428,6 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
         }
         else
         {
-            std::vector<uint8_t> doc = ipc::encode_figure_doc(*fd.live);
             if (doc != fd.live_doc)
             {
                 ipc::FigureDocument d;
@@ -378,7 +439,7 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
                 fd.live_doc = std::move(doc);
             }
             const auto all = ipc::figure_series(*fd.live);
-            for (uint32_t index : c.samples)
+            for (uint32_t index : samples)
             {
                 if (index >= all.size())
                     continue;
@@ -387,8 +448,7 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             }
             // Appends to a series whose samples went whole are in them.
             for (const auto& block : c.appends)
-                if (std::find(c.samples.begin(), c.samples.end(), block.series_index)
-                    == c.samples.end())
+                if (std::find(samples.begin(), samples.end(), block.series_index) == samples.end())
                     u.messages.push_back(ipc::samples_message(fd.id, block, sid, 0));
         }
         if (!u.messages.empty())

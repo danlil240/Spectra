@@ -53,14 +53,6 @@ Series* series_at(Figure& figure, uint32_t index)
 
 }   // namespace
 
-void FigureDocument::store(FigureSamples s)
-{
-    if (!s.append)
-        std::erase_if(samples,
-                      [&](const FigureSamples& o) { return o.series_index == s.series_index; });
-    samples.push_back(std::move(s));
-}
-
 std::vector<uint8_t> encode_figure_doc(const Figure& figure)
 {
     return doc::encode(doc::capture_document(figure));
@@ -106,6 +98,13 @@ std::optional<FigureDocument> capture_figure_document(const Figure& figure, uint
             d.samples.push_back(std::move(b));
     }
     return d;
+}
+
+bool same_document_structure(std::span<const uint8_t> a, std::span<const uint8_t> b)
+{
+    const auto x = doc::decode<doc::fb::FigureDocT>(a);
+    const auto y = doc::decode<doc::fb::FigureDocT>(b);
+    return x && y && doc::same_structure(*x, *y);
 }
 
 bool update_figure(Figure& figure, std::span<const uint8_t> previous, std::span<const uint8_t> next)
@@ -168,25 +167,86 @@ std::vector<FigureSamples> appended_samples(const Series&          like,
     return {};
 }
 
-bool apply_figure_samples(Figure& figure, const FigureSamples& s)
+namespace
 {
-    Series* series = series_at(figure, s.series_index);
-    if (!series)
-        return false;
+
+// Gives @p series the samples @p s: the one way both a live figure and one
+// built from a document take them.
+bool apply_series_samples(Series& series, const FigureSamples& s)
+{
     // Points appended to a line or scatter series (a chunked line appends
     // every buffer itself).
-    if (s.append && !dynamic_cast<ChunkedLineSeries*>(series))
+    if (s.append && !dynamic_cast<ChunkedLineSeries*>(&series))
     {
-        if (auto* line = dynamic_cast<LineSeries*>(series))
+        if (auto* line = dynamic_cast<LineSeries*>(&series))
             return append_points(*line, s.data, s.keep_points);
-        if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
+        if (auto* scatter = dynamic_cast<ScatterSeries*>(&series))
             return append_points(*scatter, s.data, s.keep_points);
     }
     // A chunked line's buffers append: replacing starts from nothing.
     if (!s.append)
-        if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(series))
+        if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(&series))
             chunked->set_data({}, {});
-    return doc::apply_samples(s.data, *series);
+    return doc::apply_samples(s.data, series);
+}
+
+// The buffers of a line or scatter series folded into one buffer, or empty
+// when they are not (a chunked line, a type that does not trim, too big).
+template <class T>
+std::vector<uint8_t> folded(std::span<const FigureSamples* const> buffers)
+{
+    T series;
+    for (const FigureSamples* s : buffers)
+        if (!apply_series_samples(series, *s))
+            return {};
+    auto out = doc::encode_samples(series);
+    return out.size() == 1 ? std::move(out[0]) : std::vector<uint8_t>{};
+}
+
+}   // namespace
+
+void FigureDocument::store(FigureSamples s)
+{
+    const uint32_t index = s.series_index;
+    if (!s.append)
+        std::erase_if(samples, [&](const FigureSamples& o) { return o.series_index == index; });
+    samples.push_back(std::move(s));
+    if (!samples.back().append)
+        return;
+
+    // A stream appends forever: once the appended buffers of a line or
+    // scatter series outgrow its first buffer, fold them into one.  The
+    // series' copy then grows (or rolls) by doubling, not by a buffer per
+    // append.
+    std::vector<const FigureSamples*> mine;
+    size_t                            appended = 0;
+    for (const FigureSamples& o : samples)
+        if (o.series_index == index)
+        {
+            mine.push_back(&o);
+            if (o.append)
+                appended += o.data.size();
+        }
+    constexpr size_t MIN_FOLD_BYTES = size_t{64} << 10;
+    if (mine.size() < 2 || mine.front()->append
+        || appended < std::max(mine.front()->data.size(), MIN_FOLD_BYTES))
+        return;
+    auto one = folded<LineSeries>(mine);
+    if (one.empty())
+        one = folded<ScatterSeries>(mine);
+    if (one.empty())
+        return;   // a chunked line, or samples that do not fold
+    std::erase_if(samples, [&](const FigureSamples& o) { return o.series_index == index; });
+    FigureSamples base;
+    base.series_index = index;
+    base.data         = std::move(one);
+    samples.push_back(std::move(base));
+}
+
+bool apply_figure_samples(Figure& figure, const FigureSamples& s)
+{
+    Series* series = series_at(figure, s.series_index);
+    return series && apply_series_samples(*series, s);
 }
 
 std::unique_ptr<Figure> build_figure(const FigureDocument& d)
@@ -205,7 +265,7 @@ std::unique_ptr<Figure> build_figure(const FigureDocument& d)
         Series* target = (*series)[s.series_index];
         if (!target)
             continue;   // a series type this build does not know
-        if (!doc::apply_samples(s.data, *target))
+        if (!apply_series_samples(*target, s))
             return nullptr;
     }
     doc::finish_document(*state, *series);

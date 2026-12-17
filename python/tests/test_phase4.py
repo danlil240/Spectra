@@ -302,7 +302,7 @@ class TestProtocolVersionConstants:
         assert P.PROTOCOL_MAJOR == 1
 
     def test_protocol_minor(self):
-        assert P.PROTOCOL_MINOR == 1
+        assert P.PROTOCOL_MINOR == 2
 
     def test_header_size(self):
         assert P.HEADER_SIZE == 40

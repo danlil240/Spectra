@@ -368,8 +368,9 @@ void App::run_multiproc()
     send_msg(*conn, ipc::MessageType::HELLO, 0, 0, ipc::encode_hello(hello));
 
     // Wait for WELCOME
-    ipc::SessionId session_id = 0;
-    ipc::WindowId  window_id  = 0;
+    ipc::SessionId session_id     = 0;
+    ipc::WindowId  window_id      = 0;
+    bool           send_documents = false;   // the backend takes STATE_DOCUMENT
     {
         auto welcome_msg = conn->recv();
         if (!welcome_msg || welcome_msg->header.type != ipc::MessageType::WELCOME)
@@ -383,8 +384,15 @@ void App::run_multiproc()
             SPECTRA_LOG_ERROR("app", "Failed to decode WELCOME");
             return;
         }
-        session_id = wp->session_id;
-        window_id  = wp->window_id;
+        session_id     = wp->session_id;
+        window_id      = wp->window_id;
+        send_documents = ipc::backend_takes_documents(*wp);
+        if (!send_documents)
+            SPECTRA_LOG_INFO("app",
+                             "The backend speaks IPC protocol {}.{} (0.0: older than 1.2), which "
+                             "does not take figures as documents: sending them in the snapshot",
+                             wp->protocol_major,
+                             wp->protocol_minor);
     }
 
     // Drain any initial messages (CMD_ASSIGN_FIGURES, STATE_SNAPSHOT for default figure)
@@ -460,7 +468,9 @@ void App::run_multiproc()
         // back as SET_ANIM_PLAYBACK.
         if (fig->anim_.on_frame && fig_snap.live_fps <= 0.0f)
             fig_snap.live_fps = fig->anim_fps() > 0.0f ? fig->anim_fps() : 60.0f;
-        if (auto d = ipc::capture_figure_document(*fig, reg_to_ipc[id]))
+        auto d = send_documents ? ipc::capture_figure_document(*fig, reg_to_ipc[id])
+                                : std::optional<ipc::FigureDocument>{};
+        if (d)
         {
             d->window_group = group_of[id];
             d->live_fps     = fig_snap.live_fps;

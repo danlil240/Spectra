@@ -29,6 +29,9 @@ table WelcomePayload {
     process_id: uint64 = 0;
     heartbeat_ms: uint32 = 5000;
     mode: string;
+    // The backend's protocol version (1.2 and later); absent from older ones.
+    protocol_major: uint16 = 0;
+    protocol_minor: uint16 = 0;
 }
 
 // ─── Response ────────────────────────────────────────────────────────────────

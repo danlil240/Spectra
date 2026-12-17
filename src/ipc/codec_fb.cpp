@@ -65,7 +65,9 @@ std::vector<uint8_t> encode_fb_welcome(const WelcomePayload& p)
                                                  p.window_id,
                                                  p.process_id,
                                                  p.heartbeat_ms,
-                                                 p.mode.c_str());
+                                                 p.mode.c_str(),
+                                                 p.protocol_major,
+                                                 p.protocol_minor);
     fbb.Finish(offset);
     return finalize(fbb);
 }
@@ -84,6 +86,8 @@ std::optional<WelcomePayload> decode_fb_welcome(std::span<const uint8_t> data)
     p.heartbeat_ms = fb->heartbeat_ms();
     if (fb->mode())
         p.mode = fb->mode()->str();
+    p.protocol_major = fb->protocol_major();
+    p.protocol_minor = fb->protocol_minor();
     return p;
 }
 

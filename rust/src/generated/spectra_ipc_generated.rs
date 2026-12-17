@@ -558,6 +558,8 @@ impl<'a> WelcomePayload<'a> {
   pub const VT_PROCESS_ID: flatbuffers::VOffsetT = 8;
   pub const VT_HEARTBEAT_MS: flatbuffers::VOffsetT = 10;
   pub const VT_MODE: flatbuffers::VOffsetT = 12;
+  pub const VT_PROTOCOL_MAJOR: flatbuffers::VOffsetT = 14;
+  pub const VT_PROTOCOL_MINOR: flatbuffers::VOffsetT = 16;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -574,6 +576,8 @@ impl<'a> WelcomePayload<'a> {
     builder.add_session_id(args.session_id);
     if let Some(x) = args.mode { builder.add_mode(x); }
     builder.add_heartbeat_ms(args.heartbeat_ms);
+    builder.add_protocol_minor(args.protocol_minor);
+    builder.add_protocol_major(args.protocol_major);
     builder.finish()
   }
 
@@ -613,6 +617,20 @@ impl<'a> WelcomePayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<&str>>(WelcomePayload::VT_MODE, None)}
   }
+  #[inline]
+  pub fn protocol_major(&self) -> u16 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u16>(WelcomePayload::VT_PROTOCOL_MAJOR, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn protocol_minor(&self) -> u16 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u16>(WelcomePayload::VT_PROTOCOL_MINOR, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for WelcomePayload<'_> {
@@ -627,6 +645,8 @@ impl flatbuffers::Verifiable for WelcomePayload<'_> {
      .visit_field::<u64>("process_id", Self::VT_PROCESS_ID, false)?
      .visit_field::<u32>("heartbeat_ms", Self::VT_HEARTBEAT_MS, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<&str>>("mode", Self::VT_MODE, false)?
+     .visit_field::<u16>("protocol_major", Self::VT_PROTOCOL_MAJOR, false)?
+     .visit_field::<u16>("protocol_minor", Self::VT_PROTOCOL_MINOR, false)?
      .finish();
     Ok(())
   }
@@ -637,6 +657,8 @@ pub struct WelcomePayloadArgs<'a> {
     pub process_id: u64,
     pub heartbeat_ms: u32,
     pub mode: Option<flatbuffers::WIPOffset<&'a str>>,
+    pub protocol_major: u16,
+    pub protocol_minor: u16,
 }
 impl<'a> Default for WelcomePayloadArgs<'a> {
   #[inline]
@@ -647,6 +669,8 @@ impl<'a> Default for WelcomePayloadArgs<'a> {
       process_id: 0,
       heartbeat_ms: 5000,
       mode: None,
+      protocol_major: 0,
+      protocol_minor: 0,
     }
   }
 }
@@ -677,6 +701,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> WelcomePayloadBuilder<'a, 'b, A
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(WelcomePayload::VT_MODE, mode);
   }
   #[inline]
+  pub fn add_protocol_major(&mut self, protocol_major: u16) {
+    self.fbb_.push_slot::<u16>(WelcomePayload::VT_PROTOCOL_MAJOR, protocol_major, 0);
+  }
+  #[inline]
+  pub fn add_protocol_minor(&mut self, protocol_minor: u16) {
+    self.fbb_.push_slot::<u16>(WelcomePayload::VT_PROTOCOL_MINOR, protocol_minor, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> WelcomePayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     WelcomePayloadBuilder {
@@ -699,6 +731,8 @@ impl core::fmt::Debug for WelcomePayload<'_> {
       ds.field("process_id", &self.process_id());
       ds.field("heartbeat_ms", &self.heartbeat_ms());
       ds.field("mode", &self.mode());
+      ds.field("protocol_major", &self.protocol_major());
+      ds.field("protocol_minor", &self.protocol_minor());
       ds.finish()
   }
 }

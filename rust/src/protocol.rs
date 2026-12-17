@@ -13,7 +13,7 @@ pub const HEADER_SIZE: usize = 40;
 pub const MAX_PAYLOAD_SIZE: usize = 256 * 1024 * 1024;
 
 pub const PROTOCOL_MAJOR: u16 = 1;
-pub const PROTOCOL_MINOR: u16 = 1;
+pub const PROTOCOL_MINOR: u16 = 2;
 
 /// Default window size (include/spectra/window_defaults.hpp).
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1500;

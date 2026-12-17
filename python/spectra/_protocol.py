@@ -9,7 +9,7 @@ HEADER_SIZE = 40
 MAX_PAYLOAD_SIZE = 256 * 1024 * 1024  # 256 MiB
 
 PROTOCOL_MAJOR = 1
-PROTOCOL_MINOR = 1
+PROTOCOL_MINOR = 2
 
 # Default figure window size, mirroring include/spectra/window_defaults.hpp so
 # Python-created windows match the in-process C++ app.

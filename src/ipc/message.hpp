@@ -145,7 +145,9 @@ struct Message
 // ─── Handshake payloads ──────────────────────────────────────────────────────
 
 static constexpr uint16_t PROTOCOL_MAJOR = 1;
-static constexpr uint16_t PROTOCOL_MINOR = 1;
+// 1.2: STATE_DOCUMENT, STATE_SAMPLES, STATE_DOCUMENT_END; WELCOME names the
+// backend's version.
+static constexpr uint16_t PROTOCOL_MINOR = 2;
 
 // Capability bits for HELLO handshake
 static constexpr uint32_t CAPABILITY_FLATBUFFERS = 0x0001;
@@ -182,7 +184,19 @@ struct WelcomePayload
     ProcessId   process_id   = 0;
     uint32_t    heartbeat_ms = 5000;
     std::string mode;   // "inproc" or "multiproc"
+    // The backend's protocol version; 0.0 from a backend older than 1.2,
+    // whose WELCOME does not carry it.
+    uint16_t protocol_major = 0;
+    uint16_t protocol_minor = 0;
 };
+
+// True when the backend that sent @p welcome takes figures as documents
+// (STATE_DOCUMENT and its samples, protocol 1.2 and later).
+inline bool backend_takes_documents(const WelcomePayload& welcome)
+{
+    return welcome.protocol_major > 1
+           || (welcome.protocol_major == 1 && welcome.protocol_minor >= 2);
+}
 
 // ─── Response payloads ───────────────────────────────────────────────────────
 

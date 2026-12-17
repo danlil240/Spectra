@@ -67,11 +67,13 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
 
     // Send WELCOME
     ipc::WelcomePayload wp;
-    wp.session_id   = ctx.graph.session_id();
-    wp.window_id    = wid;
-    wp.process_id   = static_cast<ipc::ProcessId>(::getpid());
-    wp.heartbeat_ms = 5000;
-    wp.mode         = "multiproc";
+    wp.session_id     = ctx.graph.session_id();
+    wp.window_id      = wid;
+    wp.process_id     = static_cast<ipc::ProcessId>(::getpid());
+    wp.heartbeat_ms   = 5000;
+    wp.mode           = "multiproc";
+    wp.protocol_major = ipc::PROTOCOL_MAJOR;
+    wp.protocol_minor = ipc::PROTOCOL_MINOR;
 
     ipc::Message reply;
     reply.header.type        = ipc::MessageType::WELCOME;

@@ -212,6 +212,36 @@ TEST(IpcCodec, WelcomeRoundTrip)
     EXPECT_EQ(decoded->process_id, 12345u);
     EXPECT_EQ(decoded->heartbeat_ms, 3000u);
     EXPECT_EQ(decoded->mode, "inproc");
+    // A struct left at its defaults writes no version: the WELCOME of an
+    // older backend.
+    EXPECT_EQ(decoded->protocol_major, 0u);
+    EXPECT_EQ(decoded->protocol_minor, 0u);
+}
+
+// The backend names its version in WELCOME; an app sends figures as
+// documents only to a backend that takes them (protocol 1.2 and later).
+TEST(IpcCodec, WelcomeNamesTheBackendVersion)
+{
+    WelcomePayload welcome;
+    welcome.protocol_major = PROTOCOL_MAJOR;
+    welcome.protocol_minor = PROTOCOL_MINOR;
+    auto decoded           = decode_welcome(encode_welcome(welcome));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->protocol_major, PROTOCOL_MAJOR);
+    EXPECT_EQ(decoded->protocol_minor, PROTOCOL_MINOR);
+    EXPECT_TRUE(backend_takes_documents(*decoded));
+
+    // A WELCOME without the fields (an older backend) and 1.1 do not.
+    auto old = decode_welcome(encode_welcome(WelcomePayload{}));
+    ASSERT_TRUE(old.has_value());
+    EXPECT_FALSE(backend_takes_documents(*old));
+    WelcomePayload v11;
+    v11.protocol_major = 1;
+    v11.protocol_minor = 1;
+    EXPECT_FALSE(backend_takes_documents(v11));
+    WelcomePayload v20;
+    v20.protocol_major = 2;
+    EXPECT_TRUE(backend_takes_documents(v20));
 }
 
 TEST(IpcCodec, RespOkRoundTrip)
@@ -283,7 +313,7 @@ TEST(IpcMessage, InvalidConstants)
 TEST(IpcMessage, ProtocolVersion)
 {
     EXPECT_EQ(PROTOCOL_MAJOR, 1u);
-    EXPECT_EQ(PROTOCOL_MINOR, 1u);   // bumped for FlatBuffers payload support
+    EXPECT_EQ(PROTOCOL_MINOR, 2u);   // 2: document messages, version in WELCOME
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

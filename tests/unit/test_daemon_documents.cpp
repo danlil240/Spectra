@@ -170,6 +170,7 @@ struct DaemonDocuments : ::testing::Test
     daemon::FigureModel model;
     uint64_t            id = 0;
     Window              window;
+    int                 allowed_rebuilds = 0;   // for the next step only
 
     void SetUp() override
     {
@@ -211,6 +212,12 @@ struct DaemonDocuments : ::testing::Test
         EXPECT_TRUE(want.first == again.first) << what << ": the cache's document differs ("
                                                << explain(want.first, again.first) << ")";
         EXPECT_TRUE(want.second == again.second) << what << ": the cache's samples differ";
+
+        // The window took the change in place: spectra-window rebuilds every
+        // figure it shows from the cache otherwise (losing their pan and zoom).
+        EXPECT_EQ(window.rebuilds, allowed_rebuilds) << what << ": the window had to rebuild";
+        window.rebuilds  = 0;
+        allowed_rebuilds = 0;
     }
 
     void step(const char* what, std::vector<ipc::DiffOp> ops)
@@ -361,11 +368,35 @@ TEST_F(DaemonDocuments, StyleAndStatsDataSendOnlyWhatChanged)
     EXPECT_EQ(window.full, full);
     EXPECT_EQ(window.samples, samples + 1);
 
+    // A box plot takes no new data in place (doc::apply_samples refuses a box
+    // that has data): the window builds its figures again from the cache.
+    auto box_data = [](std::vector<float> values)
+    {
+        Axes                     ax;
+        ipc::SnapshotSeriesState ss;
+        EXPECT_TRUE(encode_snapshot_series_data(ax.box_plot().add_box(1.f, values), ss));
+        return ss.data;
+    };
+    allowed_rebuilds = 1;
+    step("box data",
+         {model.set_series_data(id, index_of_type("box"), box_data({2.f, 3.f, 3.f, 8.f, 1.f}))});
+    EXPECT_EQ(window.full, full);
+    EXPECT_EQ(window.samples, samples + 2);
+
+    // Colour values in a diff that also builds the backend's figure again.
+    ipc::DiffOp values;
+    ASSERT_TRUE(
+        model.set_series_color_values(id, index_of("scatter"), {4.f, 3.f, 2.f, 1.f, 0.f}, &values));
+    ASSERT_TRUE(model.set_figure_style(id, "default", &op));
+    step("style and colour values", {op, values});
+    EXPECT_EQ(window.full, full);
+    EXPECT_EQ(window.samples, samples + 3);
+
     step("bar data and a title",
          {model.set_series_data(id, BAR, bar_data({1.f, 1.f, 2.f, 3.f, 5.f})),
           model.set_axis_title(id, 0, "after")});
     EXPECT_EQ(window.full, full);
-    EXPECT_EQ(window.samples, samples + 2);
+    EXPECT_EQ(window.samples, samples + 4);
 }
 
 TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
@@ -538,4 +569,62 @@ TEST_F(DaemonDocuments, EveryOtherOpMatchesTheSnapshot)
          {model.add_series_with_diff(id, "on the new twin", "line", uint32_t(tw), on_twin)});
     step("its data", {model.set_series_data(id, on_twin, {0.f, 5.f, 1.f, 6.f, 2.f, 4.f})});
     step("its y label", {model.set_axis_ylabel(id, uint32_t(tw), "twin")});
+}
+
+// An app resends a chunked line whole, in blocks (the first replaces, the
+// rest append): the window's cache keeps them and builds the same line.
+TEST(WindowCache, AChunkedLineResentWholeBuildsTheSame)
+{
+    Figure             fig;
+    auto&              line = fig.subplot(1, 1, 1).chunked_line();
+    const size_t       n    = 2 * ipc::DOCUMENT_SAMPLE_BLOCK + 5;
+    std::vector<float> x(n), y(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        x[i] = float(i);
+        y[i] = float(i % 13);
+    }
+    line.append_batch(x, y);
+
+    ipc::FigureDocument cache;
+    for (int send = 0; send < 3; ++send)
+    {
+        auto d = ipc::capture_figure_document(fig, 1);
+        ASSERT_TRUE(d);
+        ASSERT_GT(d->samples.size(), 2u);
+        if (send == 0)
+            cache = *d;   // the first document
+        else
+        {
+            cache.doc = d->doc;   // then the dirty series' samples
+            for (auto& s : d->samples)
+                cache.store(std::move(s));
+        }
+        EXPECT_EQ(cache.samples.size(), d->samples.size()) << "send " << send;
+        auto built = ipc::build_figure(cache);
+        ASSERT_TRUE(built);
+        EXPECT_TRUE(state_of(*built) == state_of(fig)) << "send " << send;
+        line.append_batch(std::vector<float>{float(n + send)}, std::vector<float>{1.f});
+    }
+}
+
+// An app's box plot gets a box: the backend's figure cannot take the new
+// samples in place, builds itself again with them, and keeps them.
+TEST(AppFigures, NewBoxDataIsKept)
+{
+    daemon::FigureModel model;
+    const uint64_t      id = model.create_figure("app");
+    Figure              fig;
+    auto&               box = fig.subplot(1, 1, 1).box_plot();
+    box.add_box(1.f, std::vector<float>{1.f, 2.f, 3.f, 4.f});
+    auto d = ipc::capture_figure_document(fig, id);
+    ASSERT_TRUE(d);
+    ASSERT_TRUE(model.attach_document(id, *d));
+
+    box.add_box(2.f, std::vector<float>{5.f, 6.f, 9.f});
+    auto blocks = ipc::series_samples(box, 0);
+    ASSERT_EQ(blocks.size(), 1u);
+    EXPECT_TRUE(model.store_document_samples(id, blocks[0]));
+    ASSERT_TRUE(model.live_figure(id));
+    EXPECT_TRUE(state_of(*model.live_figure(id)) == state_of(fig));
 }

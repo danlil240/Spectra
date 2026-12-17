@@ -187,8 +187,21 @@ bool FigureModel::store_document_samples(uint64_t figure_id, ipc::FigureSamples 
     auto            it = figures_.find(figure_id);
     if (it == figures_.end() || !it->second.from_app || !it->second.live)
         return false;
-    if (!ipc::apply_figure_samples(*it->second.live, samples))
-        return false;
+    FigureData& fd = it->second;
+    if (!ipc::apply_figure_samples(*fd.live, samples))
+    {
+        // A series that takes no new samples in place (a box plot or violin
+        // that has data): the figure is built again from its document with
+        // them, as a window builds it from its cache.
+        auto d = ipc::capture_figure_document(*fd.live, figure_id);
+        if (!d)
+            return false;
+        d->store(std::move(samples));
+        auto rebuilt = ipc::build_figure(*d);
+        if (!rebuilt)
+            return false;
+        fd.live = std::move(rebuilt);
+    }
     bump_revision();
     return true;
 }
@@ -272,9 +285,11 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             fd.live.reset();   // built again when a window asks for it
             continue;
         }
-        Change&    c        = change_of(op.figure_id);
+        Change& c = change_of(op.figure_id);
+        // Ops that change a series' samples (colour values are samples too).
         const bool new_data = op.type == ipc::DiffOp::Type::SET_SERIES_DATA
-                              || op.type == ipc::DiffOp::Type::APPEND_SERIES_DATA;
+                              || op.type == ipc::DiffOp::Type::APPEND_SERIES_DATA
+                              || op.type == ipc::DiffOp::Type::SET_SERIES_COLOR_VALUES;
         if (!fd.live || changes_structure(op.type))
             c.structure = true;
         if (c.structure || c.rebuild || needs_rebuild(op.type))

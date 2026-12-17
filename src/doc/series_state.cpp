@@ -259,7 +259,9 @@ void apply(const fb::ImageStateT& s, ImageSeries& series)
 fb::ContourStateT capture(const ContourSeries& series)
 {
     fb::ContourStateT s;
-    if (const auto e = series.explicit_extent())
+    // Explicit node coordinates (samples) replace the extent, and setting the
+    // extent would drop them.
+    if (const auto e = series.explicit_extent(); e && !series.explicit_coordinates())
         s.extent = std::make_unique<fb::Extent>((*e)[0], (*e)[1], (*e)[2], (*e)[3]);
     s.level_count = series.level_count();
     s.levels      = series.explicit_levels();

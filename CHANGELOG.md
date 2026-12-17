@@ -28,8 +28,8 @@ summarise the main changes rather than listing every commit.
   axis is autoscaled.
 - `Axes3D` gets the same getters (`explicit_zlim()` too) and `clear_xlim()` / `clear_ylim()` /
   `clear_zlim()`. `ImageSeries::extent_set()` and `clear_extent()`;
-  `ContourSeries::explicit_extent()`, `clear_extent()`, `level_count()`, `explicit_levels()` and
-  `clear_colormap_range()`; `Colormap::custom_colors()` returns the colours a custom map was made
+  `ContourSeries::explicit_extent()`, `clear_extent()`, `level_count()`, `explicit_levels()`,
+  `explicit_coordinates()` and `clear_colormap_range()`; `Colormap::custom_colors()` returns the colours a custom map was made
   from.
 - `AxesBase::adopt_series()` adds a series made elsewhere and keeps its own colour and sizes.
 

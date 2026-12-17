@@ -62,7 +62,18 @@ void check_version7_file(const char*                     name,
     test::build_fixture_figure(built);
     const fb::FigureDocT got  = capture_document(loaded);
     fb::FigureDocT       want = capture_document(built);
-    std::erase_if(want.series, [&](const auto& e) { return not_written.contains(e->kind.type); });
+
+    // Samples, in the same order; the chunked line in one buffer.
+    constexpr size_t BLOCK        = size_t{1} << 20;
+    const auto       got_samples  = test::samples_of(loaded, BLOCK);
+    auto             want_samples = test::samples_of(built, BLOCK);
+    ASSERT_EQ(want_samples.size(), want.series.size());
+    for (size_t i = want.series.size(); i-- > 0;)
+        if (not_written.contains(want.series[i]->kind.type))
+        {
+            want.series.erase(want.series.begin() + static_cast<std::ptrdiff_t>(i));
+            want_samples.erase(want_samples.begin() + static_cast<std::ptrdiff_t>(i));
+        }
 
     // Version 7 stored these automatic values as fixed ones, so they load as
     // set: the 3D axes' x and y limits, the image's extent, and the contour's
@@ -97,6 +108,20 @@ void check_version7_file(const char*                     name,
     if (adjust)
         adjust(want, got);
     test::expect_same_doc(got, want);
+
+    // Version 7 stored a contour's node coordinates always, so they load as
+    // explicit.
+    ASSERT_EQ(got_samples.size(), want_samples.size());
+    for (size_t i = 0; i < want_samples.size(); ++i)
+        for (size_t k = 0; k < want_samples[i].size() && k < got_samples[i].size(); ++k)
+            if (auto* w = want_samples[i][k].samples.AsContourData())
+                if (const auto* g = got_samples[i][k].samples.AsContourData())
+                {
+                    EXPECT_TRUE(w->x_coords.empty() && !g->x_coords.empty());
+                    w->x_coords = g->x_coords;
+                    w->y_coords = g->y_coords;
+                }
+    test::expect_same_samples(got_samples, want_samples);
 }
 
 }   // namespace

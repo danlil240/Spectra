@@ -71,6 +71,36 @@ std::unique_ptr<Series> make_series<CustomSeries>(const fb::SeriesEntryT& e)
     return std::make_unique<CustomSeries>(e.plugin_type);
 }
 
+// Calls @p fn(axes, cell, twin_of) for every axes in document order: by grid
+// cell, a cell's 3D axes, then its 2D axes followed by its twin.  twin_of is
+// the host's position in that order.
+template <class Fn>
+void for_each_axes(const Figure& figure, Fn&& fn)
+{
+    int          next  = 0;
+    const size_t cells = std::max(figure.axes().size(), figure.all_axes().size());
+    for (size_t i = 0; i < cells; ++i)
+    {
+        const int cell = static_cast<int>(i);
+        if (i < figure.all_axes().size() && figure.all_axes()[i])
+        {
+            fn(*figure.all_axes()[i], cell, -1);
+            ++next;
+        }
+        if (i < figure.axes().size() && figure.axes()[i])
+        {
+            const Axes& host  = *figure.axes()[i];
+            const int   index = next++;
+            fn(host, cell, -1);
+            if (const Axes* twin = host.twin())
+            {
+                fn(*twin, -1, index);
+                ++next;
+            }
+        }
+    }
+}
+
 std::unique_ptr<Series> new_series(const fb::SeriesEntryT& e)
 {
 #define SPECTRA_NEW_KIND(State, Class) \
@@ -90,22 +120,23 @@ fb::FigureDocT capture_document(const Figure& figure)
     doc.grid_rows = figure.grid_rows();
     doc.grid_cols = figure.grid_cols();
 
-    // By grid cell; a cell can hold a 3D axes and a 2D axes (with its twin).
-    const size_t cells = std::max(figure.axes().size(), figure.all_axes().size());
-    for (size_t i = 0; i < cells; ++i)
-    {
-        const int cell = static_cast<int>(i);
-        if (i < figure.all_axes().size() && figure.all_axes()[i])
-            add_axes_entry(doc, *figure.all_axes()[i], cell, -1);
-        if (i < figure.axes().size() && figure.axes()[i])
-        {
-            const Axes&    host  = *figure.axes()[i];
-            const uint32_t index = add_axes_entry(doc, host, cell, -1);
-            if (const Axes* twin = host.twin())
-                add_axes_entry(doc, *twin, -1, static_cast<int>(index));
-        }
-    }
+    for_each_axes(figure,
+                  [&](const AxesBase& axes, int cell, int twin_of)
+                  { add_axes_entry(doc, axes, cell, twin_of); });
     return doc;
+}
+
+std::vector<const Series*> document_series(const Figure& figure)
+{
+    std::vector<const Series*> out;
+    for_each_axes(figure,
+                  [&](const AxesBase& axes, int, int)
+                  {
+                      for (const auto& s : axes.series())
+                          if (s)
+                              out.push_back(s.get());
+                  });
+    return out;
 }
 
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill)
@@ -166,15 +197,22 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill&
         if (!s)
             continue;   // a type this build does not know (a newer file)
         Series& ref = axes[e->axes]->adopt_series(std::move(s));
-        // Samples first: some data setters reset properties (histogram bins,
-        // an image's extent, contour levels).
-        if (fill && !fill(i, ref))
-            return false;
-        if (e->series)
-            apply(*e->series, ref);
-        else
-            apply(fb::SeriesStateT{}, ref);
-        apply_kind(e->kind, ref);
+        // Properties, samples, properties: see doc_state.hpp.
+        const auto set_properties = [&]
+        {
+            if (e->series)
+                apply(*e->series, ref);
+            else
+                apply(fb::SeriesStateT{}, ref);
+            apply_kind(e->kind, ref);
+        };
+        set_properties();
+        if (fill)
+        {
+            if (!fill(i, ref))
+                return false;
+            set_properties();
+        }
     }
 
     figure.set_grid(rows, cols);

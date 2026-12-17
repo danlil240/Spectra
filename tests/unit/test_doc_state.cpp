@@ -203,31 +203,105 @@ TEST(DocDocument, RoundTripsThroughBytesAndANewFigure)
     test::expect_same_doc(capture_document(dst), want);
 }
 
-TEST(DocDocument, FillsSamplesBeforeProperties)
+namespace
+{
+
+// Sample cases the fixture lacks, in the free cell and on the 3D axes.
+void add_sample_variety(Figure& fig)
+{
+    const auto x = test::fixture_ramp(10, 1.0f);
+    const auto y = test::fixture_ramp(10, 2.0f, -3.0f);
+    Axes&      d = fig.subplot(2, 2, 3);
+    d.line(x, y).x_offset(1.0e9).y_offset(-5.0);
+    d.scatter(x, y).color_values(test::fixture_ramp(10, 0.1f));
+    d.bar(x, y).x_offset(100.0);
+    d.contour(test::fixture_ramp(12, 1.0f), 4, 3)
+        .set_coordinates(std::vector<float>{0.0f, 1.0f, 3.0f, 7.0f},
+                         std::vector<float>{0.0f, 0.5f, 2.0f});
+    d.imshow({}, 0, 0).set_rgba(test::fixture_ramp(2 * 2 * 4, 0.05f), 2, 2, 4);
+    auto& c = d.chunked_line();
+    c.append_batch(x, y);
+    c.x_offset(-2.0);
+
+    auto* a3 = dynamic_cast<Axes3D*>(fig.all_axes()[3].get());
+    ASSERT_NE(a3, nullptr);
+    a3->scatter3d(x, y, x).color_values(y).sizes(test::fixture_ramp(10, 1.0f, 2.0f));
+}
+
+}   // namespace
+
+TEST(DocSamples, RoundTripEverySeriesType)
+{
+    // Blocks of 4 points: the chunked lines come in several buffers.
+    constexpr size_t BLOCK = 4;
+    Figure           src;
+    test::build_fixture_figure(src);
+    add_sample_variety(src);
+
+    const fb::FigureDocT                           doc = capture_document(src);
+    std::vector<std::vector<std::vector<uint8_t>>> bytes;
+    for (const Series* s : document_series(src))
+        bytes.push_back(encode_samples(*s, BLOCK));
+    ASSERT_EQ(bytes.size(), doc.series.size());
+
+    Figure dst;
+    ASSERT_TRUE(apply_document(doc, dst, test::fill_from(bytes)));
+    test::expect_same_doc(capture_document(dst), doc);
+    test::expect_same_samples(test::samples_of(dst, BLOCK), test::samples_of(src, BLOCK));
+
+    // The samples are really there (not just equally empty).
+    size_t buffers = 0;
+    for (const auto& b : bytes)
+        buffers += b.size();
+    EXPECT_GT(buffers, bytes.size());   // the chunked lines split
+}
+
+TEST(DocSamples, HistogramKeepsItsBins)
 {
     Figure src;
-    test::build_fixture_figure(src);
-    const fb::FigureDocT doc = capture_document(src);
+    src.subplot(1, 1, 1).histogram(test::fixture_ramp(50, 1.0f), 7);
+    const auto bytes = encode_samples(*document_series(src)[0]);
+    Figure     dst;
+    ASSERT_TRUE(apply_document(capture_document(src), dst, test::fill_from({bytes})));
+    auto* h = dynamic_cast<const HistogramSeries*>(document_series(dst)[0]);
+    ASSERT_NE(h, nullptr);
+    EXPECT_EQ(h->bins(), 7);
+    EXPECT_EQ(h->raw_values().size(), 50u);
+}
 
-    // The histogram's data setter picks its own bin count; the saved one wins.
-    std::vector<size_t> filled;
-    Figure              dst;
-    ASSERT_TRUE(apply_document(doc,
-                               dst,
-                               [&](size_t index, Series& s)
-                               {
-                                   filled.push_back(index);
-                                   if (auto* h = dynamic_cast<HistogramSeries*>(&s))
-                                       h->set_data(test::fixture_ramp(50, 1.0f), 25);
-                                   return true;
-                               }));
-    ASSERT_EQ(filled.size(), doc.series.size());
-    for (size_t i = 0; i < filled.size(); ++i)
-        EXPECT_EQ(filled[i], i);
-    test::expect_same_doc(capture_document(dst), doc);
+TEST(DocSamples, RejectsBadBuffers)
+{
+    Figure fig;
+    Axes&  a = fig.subplot(1, 1, 1);
+    auto&  l = a.line(std::vector<float>{1, 2}, std::vector<float>{3, 4});
+    auto&  s = a.scatter(std::vector<float>{1}, std::vector<float>{2});
+    auto&  b = a.band(std::vector<float>{1, 2}, std::vector<float>{0, 0}, std::vector<float>{1, 1});
+    const std::vector<uint8_t> garbage = {1, 2, 3, 4, 5, 6, 7, 8};
+    EXPECT_FALSE(apply_samples(garbage, l));
+    EXPECT_FALSE(apply_samples(encode_samples(l)[0], s));   // another type
 
-    Figure failed;
-    EXPECT_FALSE(apply_document(doc, failed, [](size_t, Series&) { return false; }));
+    // Sizes that disagree leave the series as it was.
+    flatbuffers::FlatBufferBuilder fbb;
+    const std::vector<float>       three = {1, 2, 3};
+    const std::vector<float>       two   = {1, 2};
+    auto                           band  = fb::CreateBandData(fbb,
+                                   fbb.CreateVector(three),
+                                   fbb.CreateVector(two),
+                                   fbb.CreateVector(three));
+    fbb.Finish(fb::CreateSeriesData(fbb, 0.0, 0.0, fb::SeriesSamples::BandData, band.Union()));
+    EXPECT_FALSE(apply_samples({fbb.GetBufferPointer(), fbb.GetSize()}, b));
+    EXPECT_EQ(b.x_values().size(), 2u);
+
+    // A mesh index past the last vertex.
+    Axes3D&                        a3 = fig.subplot3d(1, 2, 2);
+    std::vector<float>             v(18, 0.0f);
+    std::vector<uint32_t>          i = {0, 1, 2};
+    auto&                          m = a3.mesh(v, i);
+    flatbuffers::FlatBufferBuilder mb;
+    const std::vector<uint32_t>    bad = {0, 1, 3};
+    auto mesh = fb::CreateMeshData(mb, mb.CreateVector(v), mb.CreateVector(bad));
+    mb.Finish(fb::CreateSeriesData(mb, 0.0, 0.0, fb::SeriesSamples::MeshData, mesh.Union()));
+    EXPECT_FALSE(apply_samples({mb.GetBufferPointer(), mb.GetSize()}, m));
 }
 
 TEST(DocDocument, SkipsSeriesOfUnknownType)

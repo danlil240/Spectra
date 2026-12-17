@@ -48,6 +48,23 @@ def _message_name(msg_type: int) -> str:
     return f"0x{msg_type:04X}"
 
 
+
+def welcome_or_raise(msg: Optional[dict], during: str = "handshake") -> dict:
+    """The decoded WELCOME answering a HELLO.
+
+    Raises ProtocolError with the backend's reason when it refused the client
+    (RESP_ERR, e.g. another IPC protocol version).
+    """
+    if msg is None:
+        raise ConnectionError(f"Backend closed connection during {during}")
+    msg_type = msg["header"]["type"]
+    if msg_type == P.RESP_ERR:
+        _rid, code, message = codec.decode_resp_err(msg["payload"])
+        raise ProtocolError(f"The Spectra backend refused this client: {message} (error {code})")
+    if msg_type != P.WELCOME:
+        raise ProtocolError(f"Expected WELCOME (0x{P.WELCOME:04X}), got 0x{msg_type:04X}")
+    return codec.decode_welcome(msg["payload"])
+
 class Session:
     """A connection to the spectra-backend daemon.
 
@@ -152,17 +169,7 @@ class Session:
             )
 
             # Receive WELCOME
-            msg = self._transport.recv()
-            if msg is None:
-                raise ConnectionError("Backend closed connection during handshake")
-
-            if msg["header"]["type"] != P.WELCOME:
-                raise ProtocolError(
-                    f"Expected WELCOME (0x{P.WELCOME:04X}), "
-                    f"got 0x{msg['header']['type']:04X}"
-                )
-
-            welcome = codec.decode_welcome(msg["payload"])
+            welcome = welcome_or_raise(self._transport.recv())
             self._session_id = welcome["session_id"]
             self._backend_mode = welcome.get("mode", "") or ""
             log.info("connected, session_id=%d", self._session_id)
@@ -352,14 +359,7 @@ class Session:
             self._transport = Transport.connect(self._socket_path)
             hello_payload = codec.encode_hello(client_type="python")
             self._transport.send(msg_type=P.HELLO, payload=hello_payload)
-            msg = self._transport.recv()
-            if msg is None:
-                raise ConnectionError("Backend closed connection during reconnect handshake")
-            if msg["header"]["type"] != P.WELCOME:
-                raise ProtocolError(
-                    f"Expected WELCOME, got 0x{msg['header']['type']:04X}"
-                )
-            welcome = codec.decode_welcome(msg["payload"])
+            welcome = welcome_or_raise(self._transport.recv(), "reconnect handshake")
             self._session_id = welcome["session_id"]
 
         sid = session_id if session_id != 0 else self._session_id

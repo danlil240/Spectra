@@ -73,6 +73,12 @@ struct WindowUIContext
     double event_cursor_x     = 0.0;
     double event_cursor_y     = 0.0;
     bool   event_cursor_valid = false;
+    // The latest cursor move went to an ImGui window (or the palette), not to
+    // the plot.  ImGui judges hover from the previous frame, so the move that
+    // takes the pointer off a window onto the plot lands here; the frame
+    // replays it to the plot once ImGui no longer wants the mouse, so the
+    // hover tooltip and readout follow without waiting for another move.
+    bool pointer_move_pending = false;
 
     // Injected ThemeManager (not owned).  Set by WindowManager::init_window_ui()
     // from the App-owned instance.  All commands and UI code that previously

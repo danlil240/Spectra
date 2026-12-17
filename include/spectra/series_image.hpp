@@ -288,6 +288,9 @@ class ContourSeries : public Series
     std::span<const float> x_coords() const { return xs_; }
     /// @brief Node y coordinates (rows values).
     std::span<const float> y_coords() const { return ys_; }
+    /// @brief Whether the nodes come from set_coordinates() rather than the
+    /// extent.
+    bool explicit_coordinates() const { return explicit_coords_; }
 
     ColormapType    colormap() const { return colormap_.type(); }
     const Colormap& cmap() const { return colormap_; }

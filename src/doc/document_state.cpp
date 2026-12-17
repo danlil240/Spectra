@@ -23,6 +23,8 @@ namespace spectra::doc
 namespace
 {
 
+constexpr int MAX_GRID_SIDE = 256;
+
 void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes_index)
 {
     for (const auto& s : axes.series())
@@ -71,6 +73,45 @@ std::unique_ptr<Series> make_series<CustomSeries>(const fb::SeriesEntryT& e)
     return std::make_unique<CustomSeries>(e.plugin_type);
 }
 
+// Calls @p fn(axes, cell, twin_of) for every axes in document order: by grid
+// cell, a cell's 3D axes, then its 2D axes followed by its twin.  twin_of is
+// the host's position in that order.
+template <class Fn>
+void for_each_axes(const Figure& figure, Fn&& fn)
+{
+    int          next  = 0;
+    const size_t cells = std::max(figure.axes().size(), figure.all_axes().size());
+    for (size_t i = 0; i < cells; ++i)
+    {
+        const int cell = static_cast<int>(i);
+        if (i < figure.all_axes().size() && figure.all_axes()[i])
+        {
+            fn(*figure.all_axes()[i], cell, -1);
+            ++next;
+        }
+        if (i < figure.axes().size() && figure.axes()[i])
+        {
+            const Axes& host  = *figure.axes()[i];
+            const int   index = next++;
+            fn(host, cell, -1);
+            if (const Axes* twin = host.twin())
+            {
+                fn(*twin, -1, index);
+                ++next;
+            }
+        }
+    }
+}
+
+void set_series_properties(const fb::SeriesEntryT& e, Series& s)
+{
+    if (e.series)
+        apply(*e.series, s);
+    else
+        apply(fb::SeriesStateT{}, s);
+    apply_kind(e.kind, s);
+}
+
 std::unique_ptr<Series> new_series(const fb::SeriesEntryT& e)
 {
 #define SPECTRA_NEW_KIND(State, Class) \
@@ -90,40 +131,44 @@ fb::FigureDocT capture_document(const Figure& figure)
     doc.grid_rows = figure.grid_rows();
     doc.grid_cols = figure.grid_cols();
 
-    // By grid cell; a cell can hold a 3D axes and a 2D axes (with its twin).
-    const size_t cells = std::max(figure.axes().size(), figure.all_axes().size());
-    for (size_t i = 0; i < cells; ++i)
-    {
-        const int cell = static_cast<int>(i);
-        if (i < figure.all_axes().size() && figure.all_axes()[i])
-            add_axes_entry(doc, *figure.all_axes()[i], cell, -1);
-        if (i < figure.axes().size() && figure.axes()[i])
-        {
-            const Axes&    host  = *figure.axes()[i];
-            const uint32_t index = add_axes_entry(doc, host, cell, -1);
-            if (const Axes* twin = host.twin())
-                add_axes_entry(doc, *twin, -1, static_cast<int>(index));
-        }
-    }
+    for_each_axes(figure,
+                  [&](const AxesBase& axes, int cell, int twin_of)
+                  { add_axes_entry(doc, axes, cell, twin_of); });
     return doc;
 }
 
-bool apply_document(const fb::FigureDocT& doc, Figure& figure)
+std::vector<const Series*> document_series(const Figure& figure)
 {
+    std::vector<const Series*> out;
+    for_each_axes(figure,
+                  [&](const AxesBase& axes, int, int)
+                  {
+                      for (const auto& s : axes.series())
+                          if (s)
+                              out.push_back(s.get());
+                  });
+    return out;
+}
+
+std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure)
+{
+    // A grid from a file or message sizes the axes list: bound it.
+    if (doc.grid_rows > MAX_GRID_SIDE || doc.grid_cols > MAX_GRID_SIDE)
+        return std::nullopt;
     const int rows  = std::max(1, doc.grid_rows);
     const int cols  = std::max(1, doc.grid_cols);
-    const int cells = rows * cols;
+    const int cells = rows * cols;   // at most MAX_GRID_SIDE squared
 
     std::vector<AxesBase*> axes;
     for (const auto& e : doc.axes)
     {
         if (!e)
-            return false;
+            return std::nullopt;
         AxesBase* made = nullptr;
         if (const auto* st = e->axes.AsAxes3DState())
         {
             if (e->cell < 0 || e->cell >= cells)
-                return false;
+                return std::nullopt;
             Axes3D& a = figure.subplot3d(rows, cols, e->cell + 1);
             apply(*st, a);
             made = &a;
@@ -136,13 +181,13 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure)
                 const auto host = static_cast<size_t>(e->twin_of);
                 auto*      h    = host < axes.size() ? dynamic_cast<Axes*>(axes[host]) : nullptr;
                 if (!h || h->is_twin())
-                    return false;
+                    return std::nullopt;
                 a = &h->twinx();
             }
             else
             {
                 if (e->cell < 0 || e->cell >= cells)
-                    return false;
+                    return std::nullopt;
                 a = &figure.subplot(rows, cols, e->cell + 1);
             }
             apply(*st2, *a);
@@ -153,28 +198,47 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure)
             made = a;
         }
         else
-            return false;
+            return std::nullopt;
         axes.push_back(made);
     }
 
-    for (const auto& e : doc.series)
+    std::vector<Series*> series(doc.series.size(), nullptr);
+    for (size_t i = 0; i < doc.series.size(); ++i)
     {
+        const auto& e = doc.series[i];
         if (!e || e->axes >= axes.size())
-            return false;
+            return std::nullopt;
         std::unique_ptr<Series> s = new_series(*e);
         if (!s)
-            return false;
-        Series& ref = axes[e->axes]->adopt_series(std::move(s));
-        if (e->series)
-            apply(*e->series, ref);
-        else
-            apply(fb::SeriesStateT{}, ref);
-        apply_kind(e->kind, ref);
+            continue;   // a type this build does not know (a newer file)
+        series[i] = &axes[e->axes]->adopt_series(std::move(s));
+        set_series_properties(*e, *series[i]);
     }
 
     figure.set_grid(rows, cols);
     if (doc.figure)
         apply(*doc.figure, figure);
+    return series;
+}
+
+void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series)
+{
+    for (size_t i = 0; i < doc.series.size() && i < series.size(); ++i)
+        if (doc.series[i] && series[i])
+            set_series_properties(*doc.series[i], *series[i]);
+}
+
+bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill)
+{
+    const auto series = build_document(doc, figure);
+    if (!series)
+        return false;
+    if (!fill)
+        return true;
+    for (size_t i = 0; i < series->size(); ++i)
+        if ((*series)[i] && !fill(i, *(*series)[i]))
+            return false;
+    finish_document(doc, *series);
     return true;
 }
 

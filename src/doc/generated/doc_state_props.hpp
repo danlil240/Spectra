@@ -349,9 +349,11 @@ enum class AxesProp : uint16_t
     ReadoutXName = 34,
     ReadoutYName = 35,
     ReadoutSlope = 36,
+    LiveWindow = 37,
+    LiveWindowEdge = 38,
 };
 
-inline constexpr std::array<PropInfo, 37> AXES_PROPS = {{
+inline constexpr std::array<PropInfo, 39> AXES_PROPS = {{
     {0, "title", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {1, "xlabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
     {2, "ylabel", PROP_SAVE | PROP_UNDO, Affects::Layout},
@@ -389,6 +391,8 @@ inline constexpr std::array<PropInfo, 37> AXES_PROPS = {{
     {34, "readout_x_name", PROP_SAVE | PROP_UNDO, Affects::None},
     {35, "readout_y_name", PROP_SAVE | PROP_UNDO, Affects::None},
     {36, "readout_slope", PROP_SAVE | PROP_UNDO, Affects::None},
+    {37, "live_window", PROP_SAVE | PROP_UNDO, Affects::View},
+    {38, "live_window_edge", PROP_SAVE | PROP_UNDO, Affects::View},
 }};
 
 // Properties whose values differ between @p a and @p b, in ID order.
@@ -469,6 +473,10 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
         out.push_back(AxesProp::ReadoutYName);
     if (!detail::same_value(a.readout_slope, b.readout_slope))
         out.push_back(AxesProp::ReadoutSlope);
+    if (!detail::same_value(a.live_window, b.live_window))
+        out.push_back(AxesProp::LiveWindow);
+    if (!detail::same_value(a.live_window_edge, b.live_window_edge))
+        out.push_back(AxesProp::LiveWindowEdge);
     return out;
 }
 

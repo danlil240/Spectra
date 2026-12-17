@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <flatbuffers/flatbuffers.h>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -97,16 +98,61 @@ SPECTRA_DOC_SERIES_KIND(SPECTRA_DOC_DECLARE_KIND)
 fb::SeriesKindUnion capture_kind(const Series& series);
 bool                apply_kind(const fb::SeriesKindUnion& kind, Series& series);
 
+// ─── Samples ─────────────────────────────────────────────────────────────────
+
+// The samples of @p series and its double offsets as fb::SeriesData buffers:
+// one, or for a ChunkedLineSeries one per @p block_points points.  Shape
+// series give one with the offsets only.  Empty when a series other than a
+// chunked line holds more than a buffer can (about 2 GB of samples), or is
+// of a type this code does not know.
+std::vector<std::vector<uint8_t>> encode_samples(const Series& series,
+                                                 size_t        block_points = size_t{1} << 20);
+
+// Gives @p series, a new one of the same type, the samples in @p bytes (one
+// encode_samples() buffer; for a chunked line each buffer appends).  False
+// when the bytes are not a valid buffer, are for another type, or their sizes
+// disagree (the series is then unchanged), or when a box plot or violin series
+// already has data.
+bool apply_samples(std::span<const uint8_t> bytes, Series& series);
+
 // ─── Whole figure ────────────────────────────────────────────────────────────
 
 // The figure's state, its axes (by grid cell, each 2D axes followed by its
 // twin) with their annotations, and every series in draw order.  No samples.
 fb::FigureDocT capture_document(const Figure& figure);
 
+// The series of @p figure in the order of capture_document()'s
+// FigureDoc.series, for pairing each entry with its samples.
+std::vector<const Series*> document_series(const Figure& figure);
+
+// Gives series @p index of the document (its position in FigureDoc.series)
+// its samples.  False stops apply_document().
+using SeriesFill = std::function<bool(size_t index, Series& series)>;
+
 // Builds the axes, annotations and series of @p doc in @p figure, which should
-// have none, and sets every property.  The series have no samples yet.  False
-// when @p doc is malformed (a cell outside the grid, a bad index, a series
-// type this build does not know); the figure is then partly built.
-bool apply_document(const fb::FigureDocT& doc, Figure& figure);
+// have none, and sets every property.  Each new series gets its properties,
+// then its samples from @p fill, then its properties again: some properties
+// shape how samples are stored (a chunked line's chunk size and memory
+// budget), and some data setters reset properties (a histogram's bins, an
+// image's extent).  Without @p fill a series has no samples.  A
+// series of a type this build does not know (from a newer writer) is skipped.
+// False when @p doc is malformed (a cell outside the grid, an index that
+// points nowhere) or @p fill fails; the figure is then partly built.
+bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill = {});
+
+// apply_document() in steps, for samples that arrive one buffer at a time:
+// build_document() builds the tree and sets every property once.  It returns
+// the new series by document position (nullptr for a type this build does not
+// know), or nothing when @p doc is malformed.  Give the series their samples,
+// then call finish_document() to set their properties again.
+std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure);
+void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series);
+
+// encode_samples() one buffer at a time: @p write gets each buffer, which
+// lives only during the call.  False when a buffer cannot be made (as
+// encode_samples() returning nothing) or @p write returns false.
+bool write_samples(const Series&                                        series,
+                   const std::function<bool(std::span<const uint8_t>)>& write,
+                   size_t block_points = size_t{1} << 20);
 
 }   // namespace spectra::doc

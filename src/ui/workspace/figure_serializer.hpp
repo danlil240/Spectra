@@ -2,6 +2,7 @@
 
 #include <spectra/figure.hpp>
 #include <iosfwd>
+#include <optional>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <string_view>
@@ -18,8 +19,9 @@ namespace spectra
 // Format: Magic(4) + Version(4) + Chunks...
 //   Each chunk: Tag(2) + Length(4) + Data(Length)
 //
-// Optimized for speed (direct memcpy of float arrays) and disk space
-// (no text overhead, float data stored as raw bytes).
+// Version 8 writes the figure as its document state (src/doc): one chunk
+// with every property, one chunk per buffer of series samples, then the
+// overlay chunks.  Files of every older version still load.
 
 class FigureSerializer
 {
@@ -43,6 +45,11 @@ class FigureSerializer
                      const Figure&          figure,
                      const OverlaySnapshot* overlay = nullptr);
     static bool load(std::istream& in, Figure& figure, OverlaySnapshot* overlay = nullptr);
+
+    // The bytes of the figure file at @p path once they load into a new
+    // figure, nothing otherwise.  Load an existing figure from them, so a
+    // file that does not load leaves that figure as it was.
+    static std::optional<std::string> read_checked(const std::string& path);
 
     // True if @p head (the first bytes of a file) starts with the figure magic.
     static bool has_figure_magic(std::string_view head);

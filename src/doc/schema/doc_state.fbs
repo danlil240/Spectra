@@ -58,6 +58,12 @@ struct Limits
     upper: double;
 }
 
+// One data coordinate, as a struct so a table can leave it out (absent).
+struct Coordinate
+{
+    value: double;
+}
+
 // Fixed tick marks: labels empty (formatted values) or one per position.
 table Ticks
 {
@@ -226,7 +232,7 @@ table ShapeDef
     poly_x: [float];                     // Polygon vertices
     poly_y: [float];
     rotation: float = 0;                 // radians about the centre
-    segments: int = 64;
+    segments: int = 64 (range: "3 65536");
     arrow_head_frac: float = 0.15;
     arrow_head_width: float = 0.08;
     arrow_head_custom: bool = false;
@@ -242,7 +248,7 @@ table ShapeDef3D
     type: Shape3DType = Box;
     color: Color (native_inline);        // alpha 0 = the series colour
     params: Params7 (native_inline);     // per type, see ShapeDef3D::params
-    segments: int = 32;
+    segments: int = 32 (range: "3 65536");
     arrow_head_length_frac: float = 0.2;
     arrow_head_radius_mult: float = 2.5;
 }
@@ -329,6 +335,13 @@ table AxesState (node: "spectra::Axes")
     readout_x_name: string (save, undo, affects: "none");
     readout_y_name: string (save, undo, affects: "none");
     readout_slope: bool = true (save, undo, affects: "none");
+    // Live time window (Axes::presented_buffer): show the latest seconds of x
+    // data and follow new data; 0 = none.  Whether it follows right now is
+    // window state (a pan pauses it).
+    live_window: float = 0 (save, undo, affects: "view", range: "0 1e30");
+    // Its pinned right edge (set_presented_buffer_right_edge); absent = the
+    // latest sample.
+    live_window_edge: Coordinate (save, undo, affects: "view");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit
@@ -431,7 +444,7 @@ table ChunkedLineState (node: "spectra::ChunkedLineSeries")
     width: float = 2 (save, undo, affects: "style");
     lod: bool = false (save, undo, affects: "none");
     memory_budget: ulong = 0 (save, undo, affects: "none");   // bytes, 0 = unlimited
-    chunk_size: ulong = 1048576 (save, undo, affects: "none");
+    chunk_size: ulong = 1048576 (save, undo, affects: "none", range: "0 16777216");
     max_visible_points: ulong = 65536 (save, undo, affects: "none");
     prefetch_margin: float = 0.1 (save, undo, affects: "none");
 }
@@ -623,6 +636,64 @@ table FigureDoc
     grid_cols: int = 1;
     axes: [AxesEntry];
     series: [SeriesEntry];               // per axes in draw order
+}
+
+// ─── Samples ─────────────────────────────────────────────────────────────────
+// What a series draws, apart from its properties: one SeriesData buffer per
+// series, beside the FigureDoc (a file chunk, a snapshot field).  These are
+// values, not nodes: no property IDs, no undo.  A reader checks the sizes
+// before handing them to the setters.
+
+table LineData { x: [float]; y: [float]; }
+table ScatterData { x: [float]; y: [float]; color_values: [float]; }   // color_values: n or none
+// A chunked line may come in several buffers, appended in order.
+table ChunkedLineData { x: [float]; y: [float]; }
+// values: rows * cols * channels, row-major, RGBA interleaved when channels = 4.
+table ImageData { cols: uint; rows: uint; channels: ubyte = 1; values: [float]; }
+// z: rows * cols, row-major from the bottom row.  x_coords / y_coords (cols,
+// rows) only for explicit rectilinear coordinates; otherwise the extent.
+table ContourData { cols: uint; rows: uint; z: [float]; x_coords: [float]; y_coords: [float]; }
+table BandData { x: [float]; lower: [float]; upper: [float]; }
+table BoxStats
+{
+    position: float;
+    median: float;
+    q1: float;
+    q3: float;
+    whisker_low: float;
+    whisker_high: float;
+    outliers: [float];
+    count: uint;                         // samples the stats came from, 0 = unknown
+}
+table BoxPlotData { boxes: [BoxStats]; }
+table ViolinValues { position: float; values: [float]; }
+table ViolinData { violins: [ViolinValues]; }
+table HistogramData { values: [float]; }   // the raw values; bins are a property
+table BarData { positions: [float]; heights: [float]; }
+table StemData { x: [float]; y: [float]; }
+table CustomData { element_count: ulong; bytes: [ubyte]; }
+table Line3DData { x: [float]; y: [float]; z: [float]; }
+table Scatter3DData { x: [float]; y: [float]; z: [float]; color_values: [float]; sizes: [float]; }
+// z: rows * cols, z[row * cols + col], with cols = x_grid size.
+table SurfaceData { x_grid: [float]; y_grid: [float]; z: [float]; }
+// vertices: {x, y, z, nx, ny, nz} per vertex; indices: triangles.
+table MeshData { vertices: [float]; indices: [uint]; }
+
+// Shape series have no samples: their shapes are a property.
+union SeriesSamples
+{
+    LineData, ScatterData, ChunkedLineData, ImageData, ContourData, BandData, BoxPlotData,
+    ViolinData, HistogramData, BarData, StemData, CustomData, Line3DData, Scatter3DData,
+    SurfaceData, MeshData
+}
+
+table SeriesData
+{
+    // Double-precision origins: a sample's value is origin + sample
+    // (Series::x_offset() / y_offset()), for data far from zero.
+    x_offset: double;
+    y_offset: double;
+    samples: SeriesSamples;
 }
 
 root_type FigureDoc;

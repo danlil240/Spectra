@@ -258,6 +258,10 @@ class Publisher:
             )
             transport.send(msg_type=P.HELLO, payload=hello)
             msg = transport.recv()
+            if msg is not None and msg["header"]["type"] == P.RESP_ERR:
+                _rid, code, message = codec.decode_resp_err(msg["payload"])
+                log.warning("The Spectra backend refused this publisher: %s (error %d)",
+                            message, code)
             if msg is None or msg["header"]["type"] != P.WELCOME:
                 transport.close()
                 return False

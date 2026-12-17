@@ -59,6 +59,11 @@ jobs:
       - name: Check every series type is saved and tested
         run: python3 tools/check_series_coverage.py
 
+      # Every public setter of the figure classes is in the document state
+      # (src/doc) or listed in src/doc/schema/excluded_setters.txt with a reason.
+      - name: Check every public setter is saved or excluded
+        run: python3 tools/check_doc_properties.py
+
       # Scripts must stay LF (see .gitattributes); a CRLF shebang breaks them
       # under WSL / Linux with "env: 'bash\r': No such file or directory".
       - name: Check scripts have LF line endings

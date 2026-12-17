@@ -281,6 +281,8 @@ def test_set_properties_matches_the_old_requests(session):
         a = ax.line([0.0, 1.0], [0.0, 1.0], label="a")
         b = ax.line([0.0, 1.0], [1.0, 2.0], label="b")
         c = ax.line([0.0, 1.0], [2.0, 3.0], label="c")
+        box = session.figure().subplot3d(1, 1, 1)
+        box._add_series_3d("line3d", [0.0, 1.0], [0.0, 1.0], [0.0, 1.0])
         del sent[:]
         ax.set_xlabel("x")
         ax.set_ylabel("y")
@@ -292,9 +294,15 @@ def test_set_properties_matches_the_old_requests(session):
         c.set_palette_index(3)
         b.set_visible(False)
         c.set_opacity(0.5)
-        kinds = set(sent)
+        ax.set_xlim(-2.0, 8.5)
+        x_only = _snapshot(session)[fig.id]["axes"]   # the y range as set_xlim left it
+        ax.set_ylim(-1.0, 3.0)
+        a.set_line_width(3.5)
+        box.set_xlim(-4.0, 4.0)
+        box.set_ylim(-3.0, 3.0)
+        kinds = set(sent) - {P.REQ_GET_SNAPSHOT}
         state = _snapshot(session)[fig.id]
-        return kinds, state["axes"], state["series"]
+        return kinds, x_only, state["axes"], state["series"], _snapshot(session)[box._figure_id]["axes"]
 
     session._request = spy
     try:
@@ -308,8 +316,28 @@ def test_set_properties_matches_the_old_requests(session):
         session._request = request
         session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
     assert new == old
-    assert [s["name"] for s in new[1]] == ["first", "b", "c"]
-    assert new[1][1]["visible"] is False
+    x_only, axes, series, box = new
+    assert [s["name"] for s in series] == ["first", "b", "c"]
+    assert series[1]["visible"] is False
+    assert _close(x_only[0]["xlim"], (-2.0, 8.5))
+    assert _close(axes[0]["xlim"], (-2.0, 8.5)) and _close(axes[0]["ylim"], (-1.0, 3.0))
+    assert math.isclose(series[0]["line_width"], 3.5)
+    assert _close(box[0]["xlim"], (-4.0, 4.0)) and _close(box[0]["ylim"], (-3.0, 3.0))
+
+
+def test_set_line_width_without_a_width_sends_nothing(session):
+    """Only line series have a width: on a scatter the setter sends nothing
+    (the backend's old request ignored it)."""
+    ax = session.figure().subplot(1, 1, 1)
+    dots = ax.scatter([0.0, 1.0], [0.0, 1.0])
+    sent = []
+    request = session._request
+    session._request = lambda t, p=b"": (sent.append(t), request(t, p))[1]
+    try:
+        dots.set_line_width(4.0)
+    finally:
+        session._request = request
+    assert sent == []
 
 
 def test_set_properties_sends_structs_tables_and_vectors(session):

@@ -459,6 +459,9 @@ class Axes:
         if self._twin_host is not None:   # a twin's x axis is its host's
             self._twin_host.set_xlim(xmin, xmax)
             return
+        if self._set_properties({"x_limits": (float(xmin), float(xmax))}):
+            self._xlim = (float(xmin), float(xmax))
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,
@@ -481,6 +484,9 @@ class Axes:
         return self._ylim
 
     def set_ylim(self, ymin: float, ymax: float) -> None:
+        if self._set_properties({"y_limits": (float(ymin), float(ymax))}):
+            self._ylim = (float(ymin), float(ymax))
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,

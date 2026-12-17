@@ -627,6 +627,14 @@ class Series:
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_line_width(self, width: float) -> None:
+        # Lines have a width (LineState, Line3DState); other types ignore it.
+        table = {"line": "LineState", "line3d": "Line3DState"}.get(self._type)
+        if table is not None and self._session._set_properties(
+            self._figure_id, P.NODE_SERIES_KIND, self._index, table, {"width": float(width)}
+        ):
+            return
+        if table is None and self._session._backend_protocol >= (1, 2):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,

@@ -107,6 +107,7 @@ Colormap Colormap::from_colors(std::span<const Color> colors)
     }
     cm.type_   = ColormapType::Custom;
     cm.custom_ = std::move(lut);
+    cm.stops_  = std::make_shared<const std::vector<Color>>(colors.begin(), colors.end());
     return cm;
 }
 

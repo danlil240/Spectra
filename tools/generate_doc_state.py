@@ -36,7 +36,7 @@ SCHEMA = ROOT / "src/doc/schema/doc_state.fbs"
 OUT_DIR = ROOT / "src/doc/generated"
 
 AFFECTS = {"none": "None", "style": "Style", "view": "View", "layout": "Layout"}
-NODE_ATTRS = {"save", "undo", "affects"}
+NODE_ATTRS = {"save", "undo", "affects", "range", "sample"}
 INTS = {"Byte", "UByte", "Short", "UShort", "Int", "UInt", "Long", "ULong"}
 REALS = {"Float", "Double"}
 HEADER = (
@@ -106,22 +106,44 @@ def real_literal(v: float, base: str) -> str:
     return text + "f" if base == "Float" else text
 
 
+def value_range(field: dict) -> tuple[float, float]:
+    text = attrs(field).get("range")
+    if not text:
+        return float("-inf"), float("inf")
+    try:
+        lo, hi = (float(x) for x in text.split())
+    except ValueError:
+        raise SchemaError(f"{field['name']}: range must be \"lo hi\", not \"{text}\"") from None
+    return lo, hi
+
+
 def scalar_sample(field: dict, schema: dict) -> str:
     t = field["type"]
     base = t["base_type"]
+    given = attrs(field).get("sample")
     if base == "Bool":
         return "false" if field.get("default_integer", 0) else "true"
     if base in INTS and t.get("index", -1) >= 0:
         enum = schema["enums"][t["index"]]
+        if given:
+            return f"{cpp_name(enum['name'])}::{given}"
         default = field.get("default_integer", 0)
         other = next((v for v in enum["values"] if v.get("value", 0) != default), None)
         if other is None:
             raise SchemaError(f"{field['name']}: enum {enum['name']} has one value")
         return f"{cpp_name(enum['name'])}::{other['name']}"
+    if given:
+        return given
+    lo, hi = value_range(field)
     if base in INTS:
-        return str(field.get("default_integer", 0) + 1)
+        v = field.get("default_integer", 0) + 1
+        return str(v if lo <= v <= hi else int(lo) if int(lo) != field.get("default_integer", 0) else int(hi))
     if base in REALS:
-        return real_literal(field.get("default_real", 0.0) + 1.5, base)
+        d = field.get("default_real", 0.0)
+        v = d + 1.5
+        if not lo <= v <= hi:
+            v = (lo + hi) / 2 if (lo + hi) / 2 != d else (lo + 3 * hi) / 4
+        return real_literal(v, base)
     raise SchemaError(f"{field['name']}: no sample for {base}")
 
 
@@ -135,7 +157,42 @@ def vector_sample(field: dict, schema: dict) -> str:
         return "{1, 2}"
     if elem == "Bool":
         return "{true, false}"
+    if elem == "Obj":
+        obj = schema["objects"][field["type"]["index"]]
+        if obj.get("is_struct"):
+            return "{" + ", ".join(struct_sample(obj, k) for k in range(2)) + "}"
+        return None   # a vector of tables: see sample_statements
     raise SchemaError(f"{field['name']}: vectors of {elem} are not supported yet")
+
+
+def struct_args(obj: dict, k: int = 0) -> str:
+    """Constructor arguments of a sample struct; @p k makes another sample."""
+    return ", ".join(
+        real_literal(0.25 * (i + 1) + k, m["type"]["base_type"])
+        if m["type"]["base_type"] in REALS
+        else str(i + 1 + k)
+        for i, m in enumerate(in_slot_order(obj["fields"]))
+    )
+
+
+def struct_sample(obj: dict, k: int = 0) -> str:
+    return f"{cpp_name(obj['name'])}({struct_args(obj, k)})"
+
+
+def union_members(field: dict, schema: dict) -> list[dict]:
+    enum = schema["enums"][field["type"]["index"]]
+    return [schema["objects"][v["union_type"]["index"]] for v in enum["values"] if v.get("value", 0)]
+
+
+def union_sample(lhs: str, field: dict, schema: dict, member: dict) -> list[str]:
+    """Statements that set union field @p lhs to a sample of @p member."""
+    cls = cpp_name(member["name"]) + "T"
+    out = [f"{cls} {field['name']}_value;"]
+    for sub in in_slot_order(member["fields"]):
+        if sub["type"]["base_type"] != "UType":
+            out += sample_statements(f"{field['name']}_value", sub, schema)
+    out.append(f"{lhs}.Set(std::move({field['name']}_value));")
+    return out
 
 
 def sample_statements(target: str, field: dict, schema: dict) -> list[str]:
@@ -143,23 +200,27 @@ def sample_statements(target: str, field: dict, schema: dict) -> list[str]:
     base = t["base_type"]
     lhs = f"{target}.{field['name']}" if not target.endswith("->") else target + field["name"]
     if base == "String":
-        return [f'{lhs} = "{field["name"]}";']
+        return [f'{lhs} = "{attrs(field).get("sample", field["name"])}";']
     if base == "Vector":
-        return [f"{lhs} = {vector_sample(field, schema)};"]
+        sample = vector_sample(field, schema)
+        if sample is not None:
+            return [f"{lhs} = {sample};"]
+        obj = schema["objects"][t["index"]]
+        out = []
+        for _ in range(2):
+            out.append(f"{lhs}.push_back(std::make_unique<{cpp_name(obj['name'])}T>());")
+            for sub in in_slot_order(obj["fields"]):
+                out += sample_statements(f"{lhs}.back()->", sub, schema)
+        return out
+    if base == "Union":
+        return union_sample(lhs, field, schema, union_members(field, schema)[0])
     if base == "Obj":
         obj = schema["objects"][t["index"]]
         cls = cpp_name(obj["name"])
         if obj.get("is_struct"):
-            members = in_slot_order(obj["fields"])
-            args = ", ".join(
-                real_literal(0.25 * (i + 1), m["type"]["base_type"])
-                if m["type"]["base_type"] in REALS
-                else str(i + 1)
-                for i, m in enumerate(members)
-            )
             if "native_inline" in attrs(field):
-                return [f"{lhs} = {cls}({args});"]
-            return [f"{lhs} = std::make_unique<{cls}>({args});"]
+                return [f"{lhs} = {struct_sample(obj)};"]
+            return [f"{lhs} = std::make_unique<{cls}>({struct_args(obj)});"]
         out = [f"{lhs} = std::make_unique<{cls}T>();"]
         for sub in in_slot_order(obj["fields"]):
             out += sample_statements(lhs + "->", sub, schema)
@@ -181,7 +242,11 @@ class Node:
         self.cpp_class = attrs(obj)["node"]                  # spectra::Axes
         self.prop = self.base + "Prop"                       # AxesProp
         self.table = upper_snake(self.base) + "_PROPS"       # AXES_PROPS
-        self.fields = [f for f in in_slot_order(obj["fields"]) if not f.get("deprecated")]
+        # A union is two slots: its type (UType, skipped) and its value.
+        self.fields = [
+            f for f in in_slot_order(obj["fields"])
+            if not f.get("deprecated") and f["type"]["base_type"] != "UType"
+        ]
         for f in self.fields:
             a = attrs(f)
             if a.get("affects") not in AFFECTS:
@@ -205,14 +270,14 @@ def check_value_tables(schema: dict) -> None:
         if "node" in attrs(obj):
             continue
         for f in obj["fields"]:
-            if NODE_ATTRS & attrs(f).keys():
+            if {"save", "undo", "affects"} & attrs(f).keys():
                 raise SchemaError(f"{obj['name']}.{f['name']}: save / undo / affects belong on nodes")
 
 
 # ─── Output ─────────────────────────────────────────────────────────────────
 
 
-def gen_props(nodes: list[Node]) -> str:
+def gen_props(nodes: list[Node], schema: dict) -> str:
     o = [HEADER, "#pragma once\n"]
     o.append("#include <array>\n#include <cstdint>\n#include <memory>\n#include <string>\n"
              "#include <string_view>\n#include <vector>\n\n#include \"doc_state_generated.h\"\n")
@@ -227,7 +292,13 @@ def gen_props(nodes: list[Node]) -> str:
     o.append("namespace detail\n{\ntemplate <class T>\nbool same_value(const T& a, const T& b)\n{\n"
              "    return a == b;\n}\ntemplate <class T>\n"
              "bool same_value(const std::unique_ptr<T>& a, const std::unique_ptr<T>& b)\n{\n"
-             "    return a && b ? *a == *b : a == b;\n}\n}   // namespace detail\n")
+             "    return a && b ? *a == *b : a == b;\n}\ntemplate <class T>\n"
+             "bool same_value(const std::vector<std::unique_ptr<T>>& a,\n"
+             "                const std::vector<std::unique_ptr<T>>& b)\n{\n"
+             "    if (a.size() != b.size())\n        return false;\n"
+             "    for (size_t i = 0; i < a.size(); ++i)\n"
+             "        if (!same_value(a[i], b[i]))\n            return false;\n"
+             "    return true;\n}\n}   // namespace detail\n")
     for n in nodes:
         o.append(f"// ─── {n.name} ({n.cpp_class}) " + "─" * max(3, 60 - len(n.name) - len(n.cpp_class)) + "\n")
         enumerators = "".join(f"    {pascal(f['name'])} = {f.get('id', 0)},\n" for f in n.fields)
@@ -243,12 +314,24 @@ def gen_props(nodes: list[Node]) -> str:
             f"        out.push_back({n.prop}::{pascal(f['name'])});\n"
             for f in n.fields
         )
+        ab = ("a", "b") if n.fields else ("", "")
         o.append(f"// Properties whose values differ between @p a and @p b, in ID order.\n"
-                 f"inline std::vector<{n.prop}> diff(const {n.state}& a, const {n.state}& b)\n{{\n"
+                 f"inline std::vector<{n.prop}> diff(const {n.state}& {ab[0]}, const {n.state}& {ab[1]})\n{{\n"
                  f"    std::vector<{n.prop}> out;\n{checks}    return out;\n}}\n")
         o.append(f"template <>\nstruct StateTraits<{n.state}>\n{{\n    using Prop = {n.prop};\n"
                  f"    static constexpr const auto&      props    = {n.table};\n"
                  f"    static constexpr std::string_view cpp_type = \"{n.cpp_class}\";\n}};\n")
+    for e in schema["enums"]:
+        if not e.get("is_union"):
+            continue
+        members = [schema["objects"][v["union_type"]["index"]] for v in e["values"] if v.get("value", 0)]
+        if not any("node" in attrs(m) for m in members):
+            continue   # a union of values (ColorSource)
+        if not all("node" in attrs(m) for m in members):
+            raise SchemaError(f"union {e['name']}: mixes node and value tables")
+        rows = "".join(f" \\\n    X({short(m['name'])}, {attrs(m)['node']})" for m in members)
+        o.append(f"// Members of union {short(e['name'])}: X(state table, C++ class).\n"
+                 f"#define SPECTRA_DOC_{upper_snake(short(e['name']))}(X){rows}\n")
     o.append("// Names of @p props, comma separated (for messages).\n"
              "template <class State>\nstd::string prop_names(const std::vector<typename StateTraits<State>::Prop>& props)\n{\n"
              "    std::string out;\n    for (auto p : props)\n    {\n"
@@ -282,13 +365,20 @@ def gen_tests(nodes: list[Node], schema: dict) -> str:
     for n in nodes:
         suite = f"DocState{n.base}"
         o.append(f"TEST({suite}, DefaultsMatchANewObject)\n{{\n    check_defaults<{n.state}>();\n}}\n")
-        o.append(f"TEST({suite}, PropertyIdsIncrease)\n{{\n"
-                 f"    for (size_t i = 1; i < {n.table}.size(); ++i)\n"
-                 f"        EXPECT_LT({n.table}[i - 1].id, {n.table}[i].id) << {n.table}[i].name;\n}}\n")
+        if len(n.fields) > 1:
+            o.append(f"TEST({suite}, PropertyIdsIncrease)\n{{\n"
+                     f"    for (size_t i = 1; i < {n.table}.size(); ++i)\n"
+                     f"        EXPECT_LT({n.table}[i - 1].id, {n.table}[i].id) << {n.table}[i].name;\n}}\n")
         for f in n.fields:
-            body = "".join(f"    {s}\n" for s in sample_statements("s", f, schema))
-            o.append(f"TEST({suite}, {pascal(f['name'])})\n{{\n    {n.state} s;\n{body}"
-                     f"    check_property(s, {n.prop}::{pascal(f['name'])});\n}}\n")
+            # A union gets one test per member type.
+            cases = [("", sample_statements("s", f, schema))]
+            if f["type"]["base_type"] == "Union":
+                cases = [(short(m["name"]), union_sample(f"s.{f['name']}", f, schema, m))
+                         for m in union_members(f, schema)]
+            for suffix, stmts in cases:
+                body = "".join(f"    {s}\n" for s in stmts)
+                o.append(f"TEST({suite}, {pascal(f['name'])}{suffix})\n{{\n    {n.state} s;\n{body}"
+                         f"    check_property(s, {n.prop}::{pascal(f['name'])});\n}}\n")
         body = "".join(f"    {s}\n" for f in n.fields for s in sample_statements("s", f, schema))
         o.append(f"TEST({suite}, AllProperties)\n{{\n    {n.state} s;\n{body}    check_state(s);\n}}\n")
         o.append(f"TEST({suite}, ResetsToDefaults)\n{{\n    {n.state} s;\n{body}    check_reset(s);\n}}\n")
@@ -300,7 +390,7 @@ def generate(schema: dict) -> dict[str, str]:
     nodes = [Node(obj, schema) for obj in schema["objects"] if "node" in attrs(obj)]
     if not nodes:
         raise SchemaError("no table has the node attribute")
-    return {"doc_state_props.hpp": gen_props(nodes), "doc_state_tests.inc": gen_tests(nodes, schema)}
+    return {"doc_state_props.hpp": gen_props(nodes, schema), "doc_state_tests.inc": gen_tests(nodes, schema)}
 
 
 def main() -> int:

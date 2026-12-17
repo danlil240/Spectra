@@ -113,6 +113,26 @@ void ImageSeries::recompute_data_range()
     data_max_ = any ? hi : 1.0f;
 }
 
+ImageSeries& ImageSeries::clear_extent()
+{
+    extent_set_ = false;
+    if (empty())
+    {
+        x0_ = y0_ = -0.5;
+        x1_ = y1_ = 0.5;
+    }
+    else
+    {
+        const double h = node_aligned_ ? 0.0 : 0.5;
+        x0_            = -h;
+        x1_            = static_cast<double>(cols_) - 1.0 + h;
+        y0_            = -h;
+        y1_            = static_cast<double>(rows_) - 1.0 + h;
+    }
+    dirty_ = true;
+    return *this;
+}
+
 ImageSeries& ImageSeries::extent(double x0, double x1, double y0, double y1)
 {
     x0_         = x0;
@@ -401,6 +421,22 @@ ContourSeries& ContourSeries::colormap(const Colormap& cm)
 ContourSeries& ContourSeries::colormap_reversed(bool reversed)
 {
     return colormap(colormap_.reversed(reversed));
+}
+
+ContourSeries& ContourSeries::clear_colormap_range()
+{
+    range_set_ = false;
+    dirty_     = true;
+    return *this;
+}
+
+ContourSeries& ContourSeries::clear_extent()
+{
+    extent_set_ = false;
+    if (!explicit_coords_)
+        reset_coordinates();
+    rebuild_geometry();
+    return *this;
 }
 
 ContourSeries& ContourSeries::colormap_range(float vmin, float vmax)

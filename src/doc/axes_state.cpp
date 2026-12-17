@@ -2,28 +2,15 @@
 
 #include <spectra/axes.hpp>
 
-#include "doc/doc_state.hpp"
+#include "doc/state_util.hpp"
 
 namespace spectra::doc
 {
 
+using namespace detail;
+
 namespace
 {
-
-fb::Color color_state(const Color& c)
-{
-    return fb::Color(c.r, c.g, c.b, c.a);
-}
-
-Color color_of(const fb::Color& c)
-{
-    return Color{c.r(), c.g(), c.b(), c.a()};
-}
-
-std::unique_ptr<fb::Limits> limits_state(const std::optional<AxisLimits>& l)
-{
-    return l ? std::make_unique<fb::Limits>(l->min, l->max) : nullptr;
-}
 
 std::unique_ptr<fb::TicksT> ticks_state(const TickResult* t)
 {

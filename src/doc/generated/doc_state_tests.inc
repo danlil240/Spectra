@@ -25,6 +25,150 @@ static_assert(static_cast<int>(spectra::BarMode::Stacked) ==
               static_cast<int>(spectra::doc::fb::BarMode::Stacked));
 static_assert(static_cast<int>(spectra::BarMode::Overlay) ==
               static_cast<int>(spectra::doc::fb::BarMode::Overlay));
+static_assert(static_cast<int>(spectra::BarOrientation::Vertical) ==
+              static_cast<int>(spectra::doc::fb::BarOrientation::Vertical));
+static_assert(static_cast<int>(spectra::BarOrientation::Horizontal) ==
+              static_cast<int>(spectra::doc::fb::BarOrientation::Horizontal));
+static_assert(static_cast<int>(spectra::BlendMode::Alpha) ==
+              static_cast<int>(spectra::doc::fb::BlendMode::Alpha));
+static_assert(static_cast<int>(spectra::BlendMode::Additive) ==
+              static_cast<int>(spectra::doc::fb::BlendMode::Additive));
+static_assert(static_cast<int>(spectra::BlendMode::Premultiplied) ==
+              static_cast<int>(spectra::doc::fb::BlendMode::Premultiplied));
+static_assert(static_cast<int>(spectra::BoxStyle::Back) ==
+              static_cast<int>(spectra::doc::fb::BoxStyle::Back));
+static_assert(static_cast<int>(spectra::BoxStyle::Full) ==
+              static_cast<int>(spectra::doc::fb::BoxStyle::Full));
+static_assert(static_cast<int>(spectra::BoxStyle::None) ==
+              static_cast<int>(spectra::doc::fb::BoxStyle::None));
+static_assert(static_cast<int>(spectra::ColormapType::None) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::None));
+static_assert(static_cast<int>(spectra::ColormapType::Viridis) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Viridis));
+static_assert(static_cast<int>(spectra::ColormapType::Plasma) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Plasma));
+static_assert(static_cast<int>(spectra::ColormapType::Inferno) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Inferno));
+static_assert(static_cast<int>(spectra::ColormapType::Magma) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Magma));
+static_assert(static_cast<int>(spectra::ColormapType::Jet) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Jet));
+static_assert(static_cast<int>(spectra::ColormapType::Coolwarm) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Coolwarm));
+static_assert(static_cast<int>(spectra::ColormapType::Grayscale) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Grayscale));
+static_assert(static_cast<int>(spectra::ColormapType::Cividis) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Cividis));
+static_assert(static_cast<int>(spectra::ColormapType::Turbo) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Turbo));
+static_assert(static_cast<int>(spectra::ColormapType::Twilight) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Twilight));
+static_assert(static_cast<int>(spectra::ColormapType::RdBu) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::RdBu));
+static_assert(static_cast<int>(spectra::ColormapType::PuOr) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::PuOr));
+static_assert(static_cast<int>(spectra::ColormapType::Hot) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Hot));
+static_assert(static_cast<int>(spectra::ColormapType::Custom) ==
+              static_cast<int>(spectra::doc::fb::ColormapType::Custom));
+static_assert(static_cast<int>(spectra::DenseLineMode::Auto) ==
+              static_cast<int>(spectra::doc::fb::DenseLineMode::Auto));
+static_assert(static_cast<int>(spectra::DenseLineMode::Exact) ==
+              static_cast<int>(spectra::doc::fb::DenseLineMode::Exact));
+static_assert(static_cast<int>(spectra::DenseLineMode::Density) ==
+              static_cast<int>(spectra::doc::fb::DenseLineMode::Density));
+static_assert(static_cast<int>(spectra::DrawStyle::Default) ==
+              static_cast<int>(spectra::doc::fb::DrawStyle::Default));
+static_assert(static_cast<int>(spectra::DrawStyle::StepsPre) ==
+              static_cast<int>(spectra::doc::fb::DrawStyle::StepsPre));
+static_assert(static_cast<int>(spectra::DrawStyle::StepsMid) ==
+              static_cast<int>(spectra::doc::fb::DrawStyle::StepsMid));
+static_assert(static_cast<int>(spectra::DrawStyle::StepsPost) ==
+              static_cast<int>(spectra::doc::fb::DrawStyle::StepsPost));
+static_assert(static_cast<int>(spectra::TextAnnotation::HAlign::Left) ==
+              static_cast<int>(spectra::doc::fb::HAlign::Left));
+static_assert(static_cast<int>(spectra::TextAnnotation::HAlign::Center) ==
+              static_cast<int>(spectra::doc::fb::HAlign::Center));
+static_assert(static_cast<int>(spectra::TextAnnotation::HAlign::Right) ==
+              static_cast<int>(spectra::doc::fb::HAlign::Right));
+static_assert(static_cast<int>(spectra::ImageOrigin::Upper) ==
+              static_cast<int>(spectra::doc::fb::ImageOrigin::Upper));
+static_assert(static_cast<int>(spectra::ImageOrigin::Lower) ==
+              static_cast<int>(spectra::doc::fb::ImageOrigin::Lower));
+static_assert(static_cast<int>(spectra::ImageInterpolation::Nearest) ==
+              static_cast<int>(spectra::doc::fb::Interpolation::Nearest));
+static_assert(static_cast<int>(spectra::ImageInterpolation::Bilinear) ==
+              static_cast<int>(spectra::doc::fb::Interpolation::Bilinear));
+static_assert(static_cast<int>(spectra::LegendPosition::TopRight) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::TopRight));
+static_assert(static_cast<int>(spectra::LegendPosition::TopLeft) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::TopLeft));
+static_assert(static_cast<int>(spectra::LegendPosition::BottomRight) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::BottomRight));
+static_assert(static_cast<int>(spectra::LegendPosition::BottomLeft) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::BottomLeft));
+static_assert(static_cast<int>(spectra::LegendPosition::None) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::None));
+static_assert(static_cast<int>(spectra::LegendPosition::Best) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::Best));
+static_assert(static_cast<int>(spectra::LegendPosition::OutsideRight) ==
+              static_cast<int>(spectra::doc::fb::LegendPosition::OutsideRight));
+static_assert(static_cast<int>(spectra::LightMode::Fixed) ==
+              static_cast<int>(spectra::doc::fb::LightMode::Fixed));
+static_assert(static_cast<int>(spectra::LightMode::Headlight) ==
+              static_cast<int>(spectra::doc::fb::LightMode::Headlight));
+static_assert(static_cast<int>(spectra::LineStyle::None) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::None));
+static_assert(static_cast<int>(spectra::LineStyle::Solid) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::Solid));
+static_assert(static_cast<int>(spectra::LineStyle::Dashed) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::Dashed));
+static_assert(static_cast<int>(spectra::LineStyle::Dotted) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::Dotted));
+static_assert(static_cast<int>(spectra::LineStyle::DashDot) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::DashDot));
+static_assert(static_cast<int>(spectra::LineStyle::DashDotDot) ==
+              static_cast<int>(spectra::doc::fb::LineStyle::DashDotDot));
+static_assert(static_cast<int>(spectra::MarkerStyle::None) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::None));
+static_assert(static_cast<int>(spectra::MarkerStyle::Point) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Point));
+static_assert(static_cast<int>(spectra::MarkerStyle::Circle) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Circle));
+static_assert(static_cast<int>(spectra::MarkerStyle::Plus) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Plus));
+static_assert(static_cast<int>(spectra::MarkerStyle::Cross) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Cross));
+static_assert(static_cast<int>(spectra::MarkerStyle::Star) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Star));
+static_assert(static_cast<int>(spectra::MarkerStyle::Square) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Square));
+static_assert(static_cast<int>(spectra::MarkerStyle::Diamond) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Diamond));
+static_assert(static_cast<int>(spectra::MarkerStyle::TriangleUp) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::TriangleUp));
+static_assert(static_cast<int>(spectra::MarkerStyle::TriangleDown) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::TriangleDown));
+static_assert(static_cast<int>(spectra::MarkerStyle::TriangleLeft) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::TriangleLeft));
+static_assert(static_cast<int>(spectra::MarkerStyle::TriangleRight) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::TriangleRight));
+static_assert(static_cast<int>(spectra::MarkerStyle::Pentagon) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Pentagon));
+static_assert(static_cast<int>(spectra::MarkerStyle::Hexagon) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::Hexagon));
+static_assert(static_cast<int>(spectra::MarkerStyle::FilledCircle) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::FilledCircle));
+static_assert(static_cast<int>(spectra::MarkerStyle::FilledSquare) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::FilledSquare));
+static_assert(static_cast<int>(spectra::MarkerStyle::FilledDiamond) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::FilledDiamond));
+static_assert(static_cast<int>(spectra::MarkerStyle::FilledTriangleUp) ==
+              static_cast<int>(spectra::doc::fb::MarkerStyle::FilledTriangleUp));
+static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Perspective) ==
+              static_cast<int>(spectra::doc::fb::Projection::Perspective));
+static_assert(static_cast<int>(spectra::Camera::ProjectionMode::Orthographic) ==
+              static_cast<int>(spectra::doc::fb::Projection::Orthographic));
 static_assert(static_cast<int>(spectra::ScaleType::Linear) ==
               static_cast<int>(spectra::doc::fb::ScaleType::Linear));
 static_assert(static_cast<int>(spectra::ScaleType::Log10) ==
@@ -33,10 +177,555 @@ static_assert(static_cast<int>(spectra::ScaleType::Log2) ==
               static_cast<int>(spectra::doc::fb::ScaleType::Log2));
 static_assert(static_cast<int>(spectra::ScaleType::Sqrt) ==
               static_cast<int>(spectra::doc::fb::ScaleType::Sqrt));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Box) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Box));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Sphere) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Sphere));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Cylinder) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Cylinder));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Cone) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Cone));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Arrow3D) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Arrow3D));
+static_assert(static_cast<int>(spectra::ShapeDef3D::Type::Plane) ==
+              static_cast<int>(spectra::doc::fb::Shape3DType::Plane));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Rect) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Rect));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Circle) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Circle));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Ellipse) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Ellipse));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Line) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Line));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Arrow) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Arrow));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Polygon) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Polygon));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Ring) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Ring));
+static_assert(static_cast<int>(spectra::ShapeDef::Type::Text) ==
+              static_cast<int>(spectra::doc::fb::ShapeType::Text));
+static_assert(static_cast<int>(spectra::ShareAxes::None) ==
+              static_cast<int>(spectra::doc::fb::ShareAxes::None));
+static_assert(static_cast<int>(spectra::ShareAxes::All) ==
+              static_cast<int>(spectra::doc::fb::ShareAxes::All));
+static_assert(static_cast<int>(spectra::ShareAxes::Row) ==
+              static_cast<int>(spectra::doc::fb::ShareAxes::Row));
+static_assert(static_cast<int>(spectra::ShareAxes::Col) ==
+              static_cast<int>(spectra::doc::fb::ShareAxes::Col));
 static_assert(static_cast<int>(spectra::TickDirection::Out) ==
               static_cast<int>(spectra::doc::fb::TickDirection::Out));
 static_assert(static_cast<int>(spectra::TickDirection::In) ==
               static_cast<int>(spectra::doc::fb::TickDirection::In));
+static_assert(static_cast<int>(spectra::Camera::UpAxis::Y) ==
+              static_cast<int>(spectra::doc::fb::UpAxis::Y));
+static_assert(static_cast<int>(spectra::Camera::UpAxis::Z) ==
+              static_cast<int>(spectra::doc::fb::UpAxis::Z));
+static_assert(static_cast<int>(spectra::TextAnnotation::VAlign::Top) ==
+              static_cast<int>(spectra::doc::fb::VAlign::Top));
+static_assert(static_cast<int>(spectra::TextAnnotation::VAlign::Middle) ==
+              static_cast<int>(spectra::doc::fb::VAlign::Middle));
+static_assert(static_cast<int>(spectra::TextAnnotation::VAlign::Bottom) ==
+              static_cast<int>(spectra::doc::fb::VAlign::Bottom));
+
+TEST(DocStateAnnotation, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::AnnotationStateT>();
+}
+
+TEST(DocStateAnnotation, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < ANNOTATION_PROPS.size(); ++i)
+        EXPECT_LT(ANNOTATION_PROPS[i - 1].id, ANNOTATION_PROPS[i].id) << ANNOTATION_PROPS[i].name;
+}
+
+TEST(DocStateAnnotation, X)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.x = 1.5f;
+    check_property(s, AnnotationProp::X);
+}
+
+TEST(DocStateAnnotation, Y)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.y = 1.5f;
+    check_property(s, AnnotationProp::Y);
+}
+
+TEST(DocStateAnnotation, Text)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.text = "text";
+    check_property(s, AnnotationProp::Text);
+}
+
+TEST(DocStateAnnotation, Color)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, AnnotationProp::Color);
+}
+
+TEST(DocStateAnnotation, FontSize)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.font_size = 1.5f;
+    check_property(s, AnnotationProp::FontSize);
+}
+
+TEST(DocStateAnnotation, Halign)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.halign = spectra::doc::fb::HAlign::Center;
+    check_property(s, AnnotationProp::Halign);
+}
+
+TEST(DocStateAnnotation, Valign)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.valign = spectra::doc::fb::VAlign::Top;
+    check_property(s, AnnotationProp::Valign);
+}
+
+TEST(DocStateAnnotation, ArrowTo)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.arrow_to = std::make_unique<spectra::doc::fb::Vec2>(0.25f, 0.5f);
+    check_property(s, AnnotationProp::ArrowTo);
+}
+
+TEST(DocStateAnnotation, Visible)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.visible = false;
+    check_property(s, AnnotationProp::Visible);
+}
+
+TEST(DocStateAnnotation, Box)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.box = std::make_unique<spectra::doc::fb::TextBoxT>();
+    s.box->pad = 5.5f;
+    s.box->fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge_width = 2.5f;
+    check_property(s, AnnotationProp::Box);
+}
+
+TEST(DocStateAnnotation, Halo)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.halo = true;
+    check_property(s, AnnotationProp::Halo);
+}
+
+TEST(DocStateAnnotation, HaloColor)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.halo_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, AnnotationProp::HaloColor);
+}
+
+TEST(DocStateAnnotation, HaloWidth)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.halo_width = 3.5f;
+    check_property(s, AnnotationProp::HaloWidth);
+}
+
+TEST(DocStateAnnotation, Rotation)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.rotation = 1.5f;
+    check_property(s, AnnotationProp::Rotation);
+}
+
+TEST(DocStateAnnotation, AllProperties)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.x = 1.5f;
+    s.y = 1.5f;
+    s.text = "text";
+    s.color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.font_size = 1.5f;
+    s.halign = spectra::doc::fb::HAlign::Center;
+    s.valign = spectra::doc::fb::VAlign::Top;
+    s.arrow_to = std::make_unique<spectra::doc::fb::Vec2>(0.25f, 0.5f);
+    s.visible = false;
+    s.box = std::make_unique<spectra::doc::fb::TextBoxT>();
+    s.box->pad = 5.5f;
+    s.box->fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge_width = 2.5f;
+    s.halo = true;
+    s.halo_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.halo_width = 3.5f;
+    s.rotation = 1.5f;
+    check_state(s);
+}
+
+TEST(DocStateAnnotation, ResetsToDefaults)
+{
+    spectra::doc::fb::AnnotationStateT s;
+    s.x = 1.5f;
+    s.y = 1.5f;
+    s.text = "text";
+    s.color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.font_size = 1.5f;
+    s.halign = spectra::doc::fb::HAlign::Center;
+    s.valign = spectra::doc::fb::VAlign::Top;
+    s.arrow_to = std::make_unique<spectra::doc::fb::Vec2>(0.25f, 0.5f);
+    s.visible = false;
+    s.box = std::make_unique<spectra::doc::fb::TextBoxT>();
+    s.box->pad = 5.5f;
+    s.box->fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.box->edge_width = 2.5f;
+    s.halo = true;
+    s.halo_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.halo_width = 3.5f;
+    s.rotation = 1.5f;
+    check_reset(s);
+}
+
+TEST(DocStateAxes3D, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::Axes3DStateT>();
+}
+
+TEST(DocStateAxes3D, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < AXES3_D_PROPS.size(); ++i)
+        EXPECT_LT(AXES3_D_PROPS[i - 1].id, AXES3_D_PROPS[i].id) << AXES3_D_PROPS[i].name;
+}
+
+TEST(DocStateAxes3D, Title)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.title = "title";
+    check_property(s, Axes3DProp::Title);
+}
+
+TEST(DocStateAxes3D, Xlabel)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.xlabel = "xlabel";
+    check_property(s, Axes3DProp::Xlabel);
+}
+
+TEST(DocStateAxes3D, Ylabel)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.ylabel = "ylabel";
+    check_property(s, Axes3DProp::Ylabel);
+}
+
+TEST(DocStateAxes3D, Zlabel)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.zlabel = "zlabel";
+    check_property(s, Axes3DProp::Zlabel);
+}
+
+TEST(DocStateAxes3D, XLimits)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    check_property(s, Axes3DProp::XLimits);
+}
+
+TEST(DocStateAxes3D, YLimits)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    check_property(s, Axes3DProp::YLimits);
+}
+
+TEST(DocStateAxes3D, ZLimits)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.z_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    check_property(s, Axes3DProp::ZLimits);
+}
+
+TEST(DocStateAxes3D, EqualAspect)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.equal_aspect = true;
+    check_property(s, Axes3DProp::EqualAspect);
+}
+
+TEST(DocStateAxes3D, Grid)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.grid = false;
+    check_property(s, Axes3DProp::Grid);
+}
+
+TEST(DocStateAxes3D, GridPlanes)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.grid_planes = 8;
+    check_property(s, Axes3DProp::GridPlanes);
+}
+
+TEST(DocStateAxes3D, BoxStyle)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.box_style = spectra::doc::fb::BoxStyle::Full;
+    check_property(s, Axes3DProp::BoxStyle);
+}
+
+TEST(DocStateAxes3D, ColorbarVisible)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.colorbar_visible = true;
+    check_property(s, Axes3DProp::ColorbarVisible);
+}
+
+TEST(DocStateAxes3D, ColorbarLabel)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.colorbar_label = "colorbar_label";
+    check_property(s, Axes3DProp::ColorbarLabel);
+}
+
+TEST(DocStateAxes3D, Lighting)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.lighting = false;
+    check_property(s, Axes3DProp::Lighting);
+}
+
+TEST(DocStateAxes3D, LightMode)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.light_mode = spectra::doc::fb::LightMode::Headlight;
+    check_property(s, Axes3DProp::LightMode);
+}
+
+TEST(DocStateAxes3D, LightDir)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.light_dir = std::make_unique<spectra::doc::fb::Vec3>(0.25, 0.5, 0.75);
+    check_property(s, Axes3DProp::LightDir);
+}
+
+TEST(DocStateAxes3D, Fog)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.fog = 0.5f;
+    check_property(s, Axes3DProp::Fog);
+}
+
+TEST(DocStateAxes3D, CameraProjection)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_projection = spectra::doc::fb::Projection::Orthographic;
+    check_property(s, Axes3DProp::CameraProjection);
+}
+
+TEST(DocStateAxes3D, CameraUpAxis)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_up_axis = spectra::doc::fb::UpAxis::Y;
+    check_property(s, Axes3DProp::CameraUpAxis);
+}
+
+TEST(DocStateAxes3D, CameraTarget)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_target = spectra::doc::fb::Vec3(0.25, 0.5, 0.75);
+    check_property(s, Axes3DProp::CameraTarget);
+}
+
+TEST(DocStateAxes3D, CameraAzimuth)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_azimuth = 46.5f;
+    check_property(s, Axes3DProp::CameraAzimuth);
+}
+
+TEST(DocStateAxes3D, CameraElevation)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_elevation = 31.5f;
+    check_property(s, Axes3DProp::CameraElevation);
+}
+
+TEST(DocStateAxes3D, CameraDistance)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_distance = 14.7000008f;
+    check_property(s, Axes3DProp::CameraDistance);
+}
+
+TEST(DocStateAxes3D, CameraFov)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_fov = 46.5f;
+    check_property(s, Axes3DProp::CameraFov);
+}
+
+TEST(DocStateAxes3D, CameraNearClip)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_near_clip = 1.51f;
+    check_property(s, Axes3DProp::CameraNearClip);
+}
+
+TEST(DocStateAxes3D, CameraFarClip)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_far_clip = 1001.5f;
+    check_property(s, Axes3DProp::CameraFarClip);
+}
+
+TEST(DocStateAxes3D, CameraOrthoSize)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.camera_ortho_size = 11.5f;
+    check_property(s, Axes3DProp::CameraOrthoSize);
+}
+
+TEST(DocStateAxes3D, TickColor)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.tick_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, Axes3DProp::TickColor);
+}
+
+TEST(DocStateAxes3D, LabelColor)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.label_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, Axes3DProp::LabelColor);
+}
+
+TEST(DocStateAxes3D, GridColor)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.grid_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, Axes3DProp::GridColor);
+}
+
+TEST(DocStateAxes3D, LabelSize)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.label_size = 16.5f;
+    check_property(s, Axes3DProp::LabelSize);
+}
+
+TEST(DocStateAxes3D, TitleSize)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.title_size = 19.5f;
+    check_property(s, Axes3DProp::TitleSize);
+}
+
+TEST(DocStateAxes3D, TickSize)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.tick_size = 1.5f;
+    check_property(s, Axes3DProp::TickSize);
+}
+
+TEST(DocStateAxes3D, DefaultLineWidth)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.default_line_width = 3.5f;
+    check_property(s, Axes3DProp::DefaultLineWidth);
+}
+
+TEST(DocStateAxes3D, DefaultMarkerSize)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.default_marker_size = 7.5f;
+    check_property(s, Axes3DProp::DefaultMarkerSize);
+}
+
+TEST(DocStateAxes3D, AllProperties)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.title = "title";
+    s.xlabel = "xlabel";
+    s.ylabel = "ylabel";
+    s.zlabel = "zlabel";
+    s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.z_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.equal_aspect = true;
+    s.grid = false;
+    s.grid_planes = 8;
+    s.box_style = spectra::doc::fb::BoxStyle::Full;
+    s.colorbar_visible = true;
+    s.colorbar_label = "colorbar_label";
+    s.lighting = false;
+    s.light_mode = spectra::doc::fb::LightMode::Headlight;
+    s.light_dir = std::make_unique<spectra::doc::fb::Vec3>(0.25, 0.5, 0.75);
+    s.fog = 0.5f;
+    s.camera_projection = spectra::doc::fb::Projection::Orthographic;
+    s.camera_up_axis = spectra::doc::fb::UpAxis::Y;
+    s.camera_target = spectra::doc::fb::Vec3(0.25, 0.5, 0.75);
+    s.camera_azimuth = 46.5f;
+    s.camera_elevation = 31.5f;
+    s.camera_distance = 14.7000008f;
+    s.camera_fov = 46.5f;
+    s.camera_near_clip = 1.51f;
+    s.camera_far_clip = 1001.5f;
+    s.camera_ortho_size = 11.5f;
+    s.tick_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.label_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.grid_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.label_size = 16.5f;
+    s.title_size = 19.5f;
+    s.tick_size = 1.5f;
+    s.default_line_width = 3.5f;
+    s.default_marker_size = 7.5f;
+    check_state(s);
+}
+
+TEST(DocStateAxes3D, ResetsToDefaults)
+{
+    spectra::doc::fb::Axes3DStateT s;
+    s.title = "title";
+    s.xlabel = "xlabel";
+    s.ylabel = "ylabel";
+    s.zlabel = "zlabel";
+    s.x_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.y_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.z_limits = std::make_unique<spectra::doc::fb::Limits>(0.25, 0.5);
+    s.equal_aspect = true;
+    s.grid = false;
+    s.grid_planes = 8;
+    s.box_style = spectra::doc::fb::BoxStyle::Full;
+    s.colorbar_visible = true;
+    s.colorbar_label = "colorbar_label";
+    s.lighting = false;
+    s.light_mode = spectra::doc::fb::LightMode::Headlight;
+    s.light_dir = std::make_unique<spectra::doc::fb::Vec3>(0.25, 0.5, 0.75);
+    s.fog = 0.5f;
+    s.camera_projection = spectra::doc::fb::Projection::Orthographic;
+    s.camera_up_axis = spectra::doc::fb::UpAxis::Y;
+    s.camera_target = spectra::doc::fb::Vec3(0.25, 0.5, 0.75);
+    s.camera_azimuth = 46.5f;
+    s.camera_elevation = 31.5f;
+    s.camera_distance = 14.7000008f;
+    s.camera_fov = 46.5f;
+    s.camera_near_clip = 1.51f;
+    s.camera_far_clip = 1001.5f;
+    s.camera_ortho_size = 11.5f;
+    s.tick_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.label_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.grid_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.label_size = 16.5f;
+    s.title_size = 19.5f;
+    s.tick_size = 1.5f;
+    s.default_line_width = 3.5f;
+    s.default_marker_size = 7.5f;
+    check_reset(s);
+}
 
 TEST(DocStateAxes, DefaultsMatchANewObject)
 {
@@ -403,5 +1092,1935 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.readout_x_name = "readout_x_name";
     s.readout_y_name = "readout_y_name";
     s.readout_slope = false;
+    check_reset(s);
+}
+
+TEST(DocStateBand, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::BandStateT>();
+}
+
+TEST(DocStateBand, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < BAND_PROPS.size(); ++i)
+        EXPECT_LT(BAND_PROPS[i - 1].id, BAND_PROPS[i].id) << BAND_PROPS[i].name;
+}
+
+TEST(DocStateBand, FillOpacity)
+{
+    spectra::doc::fb::BandStateT s;
+    s.fill_opacity = 0.5f;
+    check_property(s, BandProp::FillOpacity);
+}
+
+TEST(DocStateBand, EdgeWidth)
+{
+    spectra::doc::fb::BandStateT s;
+    s.edge_width = 2.5f;
+    check_property(s, BandProp::EdgeWidth);
+}
+
+TEST(DocStateBand, ShowEdges)
+{
+    spectra::doc::fb::BandStateT s;
+    s.show_edges = false;
+    check_property(s, BandProp::ShowEdges);
+}
+
+TEST(DocStateBand, AllProperties)
+{
+    spectra::doc::fb::BandStateT s;
+    s.fill_opacity = 0.5f;
+    s.edge_width = 2.5f;
+    s.show_edges = false;
+    check_state(s);
+}
+
+TEST(DocStateBand, ResetsToDefaults)
+{
+    spectra::doc::fb::BandStateT s;
+    s.fill_opacity = 0.5f;
+    s.edge_width = 2.5f;
+    s.show_edges = false;
+    check_reset(s);
+}
+
+TEST(DocStateBar, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::BarStateT>();
+}
+
+TEST(DocStateBar, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < BAR_PROPS.size(); ++i)
+        EXPECT_LT(BAR_PROPS[i - 1].id, BAR_PROPS[i].id) << BAR_PROPS[i].name;
+}
+
+TEST(DocStateBar, BarWidth)
+{
+    spectra::doc::fb::BarStateT s;
+    s.bar_width = 2.3f;
+    check_property(s, BarProp::BarWidth);
+}
+
+TEST(DocStateBar, Baseline)
+{
+    spectra::doc::fb::BarStateT s;
+    s.baseline = 1.5f;
+    check_property(s, BarProp::Baseline);
+}
+
+TEST(DocStateBar, Orientation)
+{
+    spectra::doc::fb::BarStateT s;
+    s.orientation = spectra::doc::fb::BarOrientation::Horizontal;
+    check_property(s, BarProp::Orientation);
+}
+
+TEST(DocStateBar, Gradient)
+{
+    spectra::doc::fb::BarStateT s;
+    s.gradient = true;
+    check_property(s, BarProp::Gradient);
+}
+
+TEST(DocStateBar, FillAlpha)
+{
+    spectra::doc::fb::BarStateT s;
+    s.fill_alpha = 0.5f;
+    check_property(s, BarProp::FillAlpha);
+}
+
+TEST(DocStateBar, EdgeWidth)
+{
+    spectra::doc::fb::BarStateT s;
+    s.edge_width = 2.5f;
+    check_property(s, BarProp::EdgeWidth);
+}
+
+TEST(DocStateBar, EdgeColor)
+{
+    spectra::doc::fb::BarStateT s;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, BarProp::EdgeColor);
+}
+
+TEST(DocStateBar, Categories)
+{
+    spectra::doc::fb::BarStateT s;
+    s.categories = {"categories0", "categories1"};
+    check_property(s, BarProp::Categories);
+}
+
+TEST(DocStateBar, AllProperties)
+{
+    spectra::doc::fb::BarStateT s;
+    s.bar_width = 2.3f;
+    s.baseline = 1.5f;
+    s.orientation = spectra::doc::fb::BarOrientation::Horizontal;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.categories = {"categories0", "categories1"};
+    check_state(s);
+}
+
+TEST(DocStateBar, ResetsToDefaults)
+{
+    spectra::doc::fb::BarStateT s;
+    s.bar_width = 2.3f;
+    s.baseline = 1.5f;
+    s.orientation = spectra::doc::fb::BarOrientation::Horizontal;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.categories = {"categories0", "categories1"};
+    check_reset(s);
+}
+
+TEST(DocStateBoxPlot, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::BoxPlotStateT>();
+}
+
+TEST(DocStateBoxPlot, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < BOX_PLOT_PROPS.size(); ++i)
+        EXPECT_LT(BOX_PLOT_PROPS[i - 1].id, BOX_PLOT_PROPS[i].id) << BOX_PLOT_PROPS[i].name;
+}
+
+TEST(DocStateBoxPlot, BoxWidth)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.box_width = 2.1f;
+    check_property(s, BoxPlotProp::BoxWidth);
+}
+
+TEST(DocStateBoxPlot, ShowOutliers)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.show_outliers = false;
+    check_property(s, BoxPlotProp::ShowOutliers);
+}
+
+TEST(DocStateBoxPlot, Notched)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.notched = true;
+    check_property(s, BoxPlotProp::Notched);
+}
+
+TEST(DocStateBoxPlot, Gradient)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.gradient = true;
+    check_property(s, BoxPlotProp::Gradient);
+}
+
+TEST(DocStateBoxPlot, FillAlpha)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.fill_alpha = 0.5f;
+    check_property(s, BoxPlotProp::FillAlpha);
+}
+
+TEST(DocStateBoxPlot, EdgeWidth)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.edge_width = 2.5f;
+    check_property(s, BoxPlotProp::EdgeWidth);
+}
+
+TEST(DocStateBoxPlot, EdgeColor)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, BoxPlotProp::EdgeColor);
+}
+
+TEST(DocStateBoxPlot, AllProperties)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.box_width = 2.1f;
+    s.show_outliers = false;
+    s.notched = true;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_state(s);
+}
+
+TEST(DocStateBoxPlot, ResetsToDefaults)
+{
+    spectra::doc::fb::BoxPlotStateT s;
+    s.box_width = 2.1f;
+    s.show_outliers = false;
+    s.notched = true;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_reset(s);
+}
+
+TEST(DocStateChunkedLine, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ChunkedLineStateT>();
+}
+
+TEST(DocStateChunkedLine, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < CHUNKED_LINE_PROPS.size(); ++i)
+        EXPECT_LT(CHUNKED_LINE_PROPS[i - 1].id, CHUNKED_LINE_PROPS[i].id) << CHUNKED_LINE_PROPS[i].name;
+}
+
+TEST(DocStateChunkedLine, Width)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.width = 3.5f;
+    check_property(s, ChunkedLineProp::Width);
+}
+
+TEST(DocStateChunkedLine, Lod)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.lod = true;
+    check_property(s, ChunkedLineProp::Lod);
+}
+
+TEST(DocStateChunkedLine, MemoryBudget)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.memory_budget = 1;
+    check_property(s, ChunkedLineProp::MemoryBudget);
+}
+
+TEST(DocStateChunkedLine, ChunkSize)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.chunk_size = 1048577;
+    check_property(s, ChunkedLineProp::ChunkSize);
+}
+
+TEST(DocStateChunkedLine, MaxVisiblePoints)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.max_visible_points = 65537;
+    check_property(s, ChunkedLineProp::MaxVisiblePoints);
+}
+
+TEST(DocStateChunkedLine, PrefetchMargin)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.prefetch_margin = 1.6f;
+    check_property(s, ChunkedLineProp::PrefetchMargin);
+}
+
+TEST(DocStateChunkedLine, AllProperties)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.width = 3.5f;
+    s.lod = true;
+    s.memory_budget = 1;
+    s.chunk_size = 1048577;
+    s.max_visible_points = 65537;
+    s.prefetch_margin = 1.6f;
+    check_state(s);
+}
+
+TEST(DocStateChunkedLine, ResetsToDefaults)
+{
+    spectra::doc::fb::ChunkedLineStateT s;
+    s.width = 3.5f;
+    s.lod = true;
+    s.memory_budget = 1;
+    s.chunk_size = 1048577;
+    s.max_visible_points = 65537;
+    s.prefetch_margin = 1.6f;
+    check_reset(s);
+}
+
+TEST(DocStateContour, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ContourStateT>();
+}
+
+TEST(DocStateContour, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < CONTOUR_PROPS.size(); ++i)
+        EXPECT_LT(CONTOUR_PROPS[i - 1].id, CONTOUR_PROPS[i].id) << CONTOUR_PROPS[i].name;
+}
+
+TEST(DocStateContour, Extent)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    check_property(s, ContourProp::Extent);
+}
+
+TEST(DocStateContour, LevelCount)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.level_count = 9;
+    check_property(s, ContourProp::LevelCount);
+}
+
+TEST(DocStateContour, Levels)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.levels = {0.25f, 0.5f};
+    check_property(s, ContourProp::Levels);
+}
+
+TEST(DocStateContour, ColormapBuiltinColormap)
+{
+    spectra::doc::fb::ContourStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ContourProp::Colormap);
+}
+
+TEST(DocStateContour, ColormapCustomColormap)
+{
+    spectra::doc::fb::ContourStateT s;
+    spectra::doc::fb::CustomColormapT colormap_value;
+    colormap_value.colors = {spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f), spectra::doc::fb::Color(1.25f, 1.5f, 1.75f, 2.0f)};
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ContourProp::Colormap);
+}
+
+TEST(DocStateContour, ColormapReversed)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.colormap_reversed = true;
+    check_property(s, ContourProp::ColormapReversed);
+}
+
+TEST(DocStateContour, ColormapRange)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_property(s, ContourProp::ColormapRange);
+}
+
+TEST(DocStateContour, Width)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.width = 3.0f;
+    check_property(s, ContourProp::Width);
+}
+
+TEST(DocStateContour, AllProperties)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    s.level_count = 9;
+    s.levels = {0.25f, 0.5f};
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.width = 3.0f;
+    check_state(s);
+}
+
+TEST(DocStateContour, ResetsToDefaults)
+{
+    spectra::doc::fb::ContourStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    s.level_count = 9;
+    s.levels = {0.25f, 0.5f};
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.width = 3.0f;
+    check_reset(s);
+}
+
+TEST(DocStateCustom, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::CustomStateT>();
+}
+
+TEST(DocStateCustom, AllProperties)
+{
+    spectra::doc::fb::CustomStateT s;
+    check_state(s);
+}
+
+TEST(DocStateCustom, ResetsToDefaults)
+{
+    spectra::doc::fb::CustomStateT s;
+    check_reset(s);
+}
+
+TEST(DocStateFigure, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::FigureStateT>();
+}
+
+TEST(DocStateFigure, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < FIGURE_PROPS.size(); ++i)
+        EXPECT_LT(FIGURE_PROPS[i - 1].id, FIGURE_PROPS[i].id) << FIGURE_PROPS[i].name;
+}
+
+TEST(DocStateFigure, Width)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.width = 1501;
+    check_property(s, FigureProp::Width);
+}
+
+TEST(DocStateFigure, Height)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.height = 901;
+    check_property(s, FigureProp::Height);
+}
+
+TEST(DocStateFigure, TabTitle)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.tab_title = "tab_title";
+    check_property(s, FigureProp::TabTitle);
+}
+
+TEST(DocStateFigure, Suptitle)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.suptitle = "suptitle";
+    check_property(s, FigureProp::Suptitle);
+}
+
+TEST(DocStateFigure, ShareX)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.share_x = spectra::doc::fb::ShareAxes::All;
+    check_property(s, FigureProp::ShareX);
+}
+
+TEST(DocStateFigure, ShareY)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.share_y = spectra::doc::fb::ShareAxes::All;
+    check_property(s, FigureProp::ShareY);
+}
+
+TEST(DocStateFigure, StyleName)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.style_name = "paper";
+    check_property(s, FigureProp::StyleName);
+}
+
+TEST(DocStateFigure, Palette)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.palette = "palette";
+    check_property(s, FigureProp::Palette);
+}
+
+TEST(DocStateFigure, Background)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.background = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, FigureProp::Background);
+}
+
+TEST(DocStateFigure, MarginTop)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.margin_top = 41.5f;
+    check_property(s, FigureProp::MarginTop);
+}
+
+TEST(DocStateFigure, MarginBottom)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.margin_bottom = 61.5f;
+    check_property(s, FigureProp::MarginBottom);
+}
+
+TEST(DocStateFigure, MarginLeft)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.margin_left = 71.5f;
+    check_property(s, FigureProp::MarginLeft);
+}
+
+TEST(DocStateFigure, MarginRight)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.margin_right = 21.5f;
+    check_property(s, FigureProp::MarginRight);
+}
+
+TEST(DocStateFigure, SubplotHgap)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.subplot_hgap = 41.5f;
+    check_property(s, FigureProp::SubplotHgap);
+}
+
+TEST(DocStateFigure, SubplotVgap)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.subplot_vgap = 51.5f;
+    check_property(s, FigureProp::SubplotVgap);
+}
+
+TEST(DocStateFigure, MinSubplotHeight)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.min_subplot_height = 151.5f;
+    check_property(s, FigureProp::MinSubplotHeight);
+}
+
+TEST(DocStateFigure, ConstrainedLayout)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.constrained_layout = false;
+    check_property(s, FigureProp::ConstrainedLayout);
+}
+
+TEST(DocStateFigure, LegendPosition)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_position = spectra::doc::fb::LegendPosition::TopRight;
+    check_property(s, FigureProp::LegendPosition);
+}
+
+TEST(DocStateFigure, LegendVisible)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_visible = false;
+    check_property(s, FigureProp::LegendVisible);
+}
+
+TEST(DocStateFigure, LegendFontSize)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_font_size = 1.5f;
+    check_property(s, FigureProp::LegendFontSize);
+}
+
+TEST(DocStateFigure, LegendPadding)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_padding = 9.5f;
+    check_property(s, FigureProp::LegendPadding);
+}
+
+TEST(DocStateFigure, LegendFill)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, FigureProp::LegendFill);
+}
+
+TEST(DocStateFigure, LegendBorder)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.legend_border = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, FigureProp::LegendBorder);
+}
+
+TEST(DocStateFigure, AllProperties)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.width = 1501;
+    s.height = 901;
+    s.tab_title = "tab_title";
+    s.suptitle = "suptitle";
+    s.share_x = spectra::doc::fb::ShareAxes::All;
+    s.share_y = spectra::doc::fb::ShareAxes::All;
+    s.style_name = "paper";
+    s.palette = "palette";
+    s.background = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.margin_top = 41.5f;
+    s.margin_bottom = 61.5f;
+    s.margin_left = 71.5f;
+    s.margin_right = 21.5f;
+    s.subplot_hgap = 41.5f;
+    s.subplot_vgap = 51.5f;
+    s.min_subplot_height = 151.5f;
+    s.constrained_layout = false;
+    s.legend_position = spectra::doc::fb::LegendPosition::TopRight;
+    s.legend_visible = false;
+    s.legend_font_size = 1.5f;
+    s.legend_padding = 9.5f;
+    s.legend_fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.legend_border = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_state(s);
+}
+
+TEST(DocStateFigure, ResetsToDefaults)
+{
+    spectra::doc::fb::FigureStateT s;
+    s.width = 1501;
+    s.height = 901;
+    s.tab_title = "tab_title";
+    s.suptitle = "suptitle";
+    s.share_x = spectra::doc::fb::ShareAxes::All;
+    s.share_y = spectra::doc::fb::ShareAxes::All;
+    s.style_name = "paper";
+    s.palette = "palette";
+    s.background = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.margin_top = 41.5f;
+    s.margin_bottom = 61.5f;
+    s.margin_left = 71.5f;
+    s.margin_right = 21.5f;
+    s.subplot_hgap = 41.5f;
+    s.subplot_vgap = 51.5f;
+    s.min_subplot_height = 151.5f;
+    s.constrained_layout = false;
+    s.legend_position = spectra::doc::fb::LegendPosition::TopRight;
+    s.legend_visible = false;
+    s.legend_font_size = 1.5f;
+    s.legend_padding = 9.5f;
+    s.legend_fill = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.legend_border = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_reset(s);
+}
+
+TEST(DocStateHistogram, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::HistogramStateT>();
+}
+
+TEST(DocStateHistogram, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < HISTOGRAM_PROPS.size(); ++i)
+        EXPECT_LT(HISTOGRAM_PROPS[i - 1].id, HISTOGRAM_PROPS[i].id) << HISTOGRAM_PROPS[i].name;
+}
+
+TEST(DocStateHistogram, Bins)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.bins = 31;
+    check_property(s, HistogramProp::Bins);
+}
+
+TEST(DocStateHistogram, Cumulative)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.cumulative = true;
+    check_property(s, HistogramProp::Cumulative);
+}
+
+TEST(DocStateHistogram, Density)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.density = true;
+    check_property(s, HistogramProp::Density);
+}
+
+TEST(DocStateHistogram, Gradient)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.gradient = true;
+    check_property(s, HistogramProp::Gradient);
+}
+
+TEST(DocStateHistogram, FillAlpha)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.fill_alpha = 0.5f;
+    check_property(s, HistogramProp::FillAlpha);
+}
+
+TEST(DocStateHistogram, EdgeWidth)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.edge_width = 2.5f;
+    check_property(s, HistogramProp::EdgeWidth);
+}
+
+TEST(DocStateHistogram, EdgeColor)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, HistogramProp::EdgeColor);
+}
+
+TEST(DocStateHistogram, AllProperties)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.bins = 31;
+    s.cumulative = true;
+    s.density = true;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_state(s);
+}
+
+TEST(DocStateHistogram, ResetsToDefaults)
+{
+    spectra::doc::fb::HistogramStateT s;
+    s.bins = 31;
+    s.cumulative = true;
+    s.density = true;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_reset(s);
+}
+
+TEST(DocStateImage, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ImageStateT>();
+}
+
+TEST(DocStateImage, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < IMAGE_PROPS.size(); ++i)
+        EXPECT_LT(IMAGE_PROPS[i - 1].id, IMAGE_PROPS[i].id) << IMAGE_PROPS[i].name;
+}
+
+TEST(DocStateImage, Extent)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    check_property(s, ImageProp::Extent);
+}
+
+TEST(DocStateImage, ColormapBuiltinColormap)
+{
+    spectra::doc::fb::ImageStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ImageProp::Colormap);
+}
+
+TEST(DocStateImage, ColormapCustomColormap)
+{
+    spectra::doc::fb::ImageStateT s;
+    spectra::doc::fb::CustomColormapT colormap_value;
+    colormap_value.colors = {spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f), spectra::doc::fb::Color(1.25f, 1.5f, 1.75f, 2.0f)};
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ImageProp::Colormap);
+}
+
+TEST(DocStateImage, ColormapReversed)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.colormap_reversed = true;
+    check_property(s, ImageProp::ColormapReversed);
+}
+
+TEST(DocStateImage, ColormapRange)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_property(s, ImageProp::ColormapRange);
+}
+
+TEST(DocStateImage, Interpolation)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.interpolation = spectra::doc::fb::Interpolation::Bilinear;
+    check_property(s, ImageProp::Interpolation);
+}
+
+TEST(DocStateImage, Origin)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.origin = spectra::doc::fb::ImageOrigin::Lower;
+    check_property(s, ImageProp::Origin);
+}
+
+TEST(DocStateImage, NodeAligned)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.node_aligned = true;
+    check_property(s, ImageProp::NodeAligned);
+}
+
+TEST(DocStateImage, Levels)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.levels = {0.25f, 0.5f};
+    check_property(s, ImageProp::Levels);
+}
+
+TEST(DocStateImage, ShowValues)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.show_values = true;
+    check_property(s, ImageProp::ShowValues);
+}
+
+TEST(DocStateImage, ValueDecimals)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.value_decimals = 3;
+    check_property(s, ImageProp::ValueDecimals);
+}
+
+TEST(DocStateImage, XCategories)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.x_categories = {"x_categories0", "x_categories1"};
+    check_property(s, ImageProp::XCategories);
+}
+
+TEST(DocStateImage, YCategories)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.y_categories = {"y_categories0", "y_categories1"};
+    check_property(s, ImageProp::YCategories);
+}
+
+TEST(DocStateImage, AllProperties)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.interpolation = spectra::doc::fb::Interpolation::Bilinear;
+    s.origin = spectra::doc::fb::ImageOrigin::Lower;
+    s.node_aligned = true;
+    s.levels = {0.25f, 0.5f};
+    s.show_values = true;
+    s.value_decimals = 3;
+    s.x_categories = {"x_categories0", "x_categories1"};
+    s.y_categories = {"y_categories0", "y_categories1"};
+    check_state(s);
+}
+
+TEST(DocStateImage, ResetsToDefaults)
+{
+    spectra::doc::fb::ImageStateT s;
+    s.extent = std::make_unique<spectra::doc::fb::Extent>(0.25, 0.5, 0.75, 1.0);
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.interpolation = spectra::doc::fb::Interpolation::Bilinear;
+    s.origin = spectra::doc::fb::ImageOrigin::Lower;
+    s.node_aligned = true;
+    s.levels = {0.25f, 0.5f};
+    s.show_values = true;
+    s.value_decimals = 3;
+    s.x_categories = {"x_categories0", "x_categories1"};
+    s.y_categories = {"y_categories0", "y_categories1"};
+    check_reset(s);
+}
+
+TEST(DocStateLine3D, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::Line3DStateT>();
+}
+
+TEST(DocStateLine3D, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < LINE3_D_PROPS.size(); ++i)
+        EXPECT_LT(LINE3_D_PROPS[i - 1].id, LINE3_D_PROPS[i].id) << LINE3_D_PROPS[i].name;
+}
+
+TEST(DocStateLine3D, Width)
+{
+    spectra::doc::fb::Line3DStateT s;
+    s.width = 3.5f;
+    check_property(s, Line3DProp::Width);
+}
+
+TEST(DocStateLine3D, BlendMode)
+{
+    spectra::doc::fb::Line3DStateT s;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    check_property(s, Line3DProp::BlendMode);
+}
+
+TEST(DocStateLine3D, DepthShade)
+{
+    spectra::doc::fb::Line3DStateT s;
+    s.depth_shade = true;
+    check_property(s, Line3DProp::DepthShade);
+}
+
+TEST(DocStateLine3D, AllProperties)
+{
+    spectra::doc::fb::Line3DStateT s;
+    s.width = 3.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.depth_shade = true;
+    check_state(s);
+}
+
+TEST(DocStateLine3D, ResetsToDefaults)
+{
+    spectra::doc::fb::Line3DStateT s;
+    s.width = 3.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.depth_shade = true;
+    check_reset(s);
+}
+
+TEST(DocStateLine, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::LineStateT>();
+}
+
+TEST(DocStateLine, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < LINE_PROPS.size(); ++i)
+        EXPECT_LT(LINE_PROPS[i - 1].id, LINE_PROPS[i].id) << LINE_PROPS[i].name;
+}
+
+TEST(DocStateLine, Width)
+{
+    spectra::doc::fb::LineStateT s;
+    s.width = 3.5f;
+    check_property(s, LineProp::Width);
+}
+
+TEST(DocStateLine, DrawStyle)
+{
+    spectra::doc::fb::LineStateT s;
+    s.draw_style = spectra::doc::fb::DrawStyle::StepsPre;
+    check_property(s, LineProp::DrawStyle);
+}
+
+TEST(DocStateLine, DenseMode)
+{
+    spectra::doc::fb::LineStateT s;
+    s.dense_mode = spectra::doc::fb::DenseLineMode::Exact;
+    check_property(s, LineProp::DenseMode);
+}
+
+TEST(DocStateLine, AllProperties)
+{
+    spectra::doc::fb::LineStateT s;
+    s.width = 3.5f;
+    s.draw_style = spectra::doc::fb::DrawStyle::StepsPre;
+    s.dense_mode = spectra::doc::fb::DenseLineMode::Exact;
+    check_state(s);
+}
+
+TEST(DocStateLine, ResetsToDefaults)
+{
+    spectra::doc::fb::LineStateT s;
+    s.width = 3.5f;
+    s.draw_style = spectra::doc::fb::DrawStyle::StepsPre;
+    s.dense_mode = spectra::doc::fb::DenseLineMode::Exact;
+    check_reset(s);
+}
+
+TEST(DocStateMesh, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::MeshStateT>();
+}
+
+TEST(DocStateMesh, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < MESH_PROPS.size(); ++i)
+        EXPECT_LT(MESH_PROPS[i - 1].id, MESH_PROPS[i].id) << MESH_PROPS[i].name;
+}
+
+TEST(DocStateMesh, Ambient)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.ambient = 1.5f;
+    check_property(s, MeshProp::Ambient);
+}
+
+TEST(DocStateMesh, Specular)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.specular = 1.5f;
+    check_property(s, MeshProp::Specular);
+}
+
+TEST(DocStateMesh, Shininess)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.shininess = 1.5f;
+    check_property(s, MeshProp::Shininess);
+}
+
+TEST(DocStateMesh, BlendMode)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    check_property(s, MeshProp::BlendMode);
+}
+
+TEST(DocStateMesh, DoubleSided)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.double_sided = false;
+    check_property(s, MeshProp::DoubleSided);
+}
+
+TEST(DocStateMesh, Wireframe)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.wireframe = true;
+    check_property(s, MeshProp::Wireframe);
+}
+
+TEST(DocStateMesh, AllProperties)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.double_sided = false;
+    s.wireframe = true;
+    check_state(s);
+}
+
+TEST(DocStateMesh, ResetsToDefaults)
+{
+    spectra::doc::fb::MeshStateT s;
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.double_sided = false;
+    s.wireframe = true;
+    check_reset(s);
+}
+
+TEST(DocStateScatter3D, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::Scatter3DStateT>();
+}
+
+TEST(DocStateScatter3D, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < SCATTER3_D_PROPS.size(); ++i)
+        EXPECT_LT(SCATTER3_D_PROPS[i - 1].id, SCATTER3_D_PROPS[i].id) << SCATTER3_D_PROPS[i].name;
+}
+
+TEST(DocStateScatter3D, Size)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.size = 7.5f;
+    check_property(s, Scatter3DProp::Size);
+}
+
+TEST(DocStateScatter3D, BlendMode)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    check_property(s, Scatter3DProp::BlendMode);
+}
+
+TEST(DocStateScatter3D, ColormapBuiltinColormap)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, Scatter3DProp::Colormap);
+}
+
+TEST(DocStateScatter3D, ColormapCustomColormap)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    spectra::doc::fb::CustomColormapT colormap_value;
+    colormap_value.colors = {spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f), spectra::doc::fb::Color(1.25f, 1.5f, 1.75f, 2.0f)};
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, Scatter3DProp::Colormap);
+}
+
+TEST(DocStateScatter3D, ColormapReversed)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.colormap_reversed = true;
+    check_property(s, Scatter3DProp::ColormapReversed);
+}
+
+TEST(DocStateScatter3D, ColormapRange)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_property(s, Scatter3DProp::ColormapRange);
+}
+
+TEST(DocStateScatter3D, DepthShade)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.depth_shade = false;
+    check_property(s, Scatter3DProp::DepthShade);
+}
+
+TEST(DocStateScatter3D, AllProperties)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.size = 7.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.depth_shade = false;
+    check_state(s);
+}
+
+TEST(DocStateScatter3D, ResetsToDefaults)
+{
+    spectra::doc::fb::Scatter3DStateT s;
+    s.size = 7.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.depth_shade = false;
+    check_reset(s);
+}
+
+TEST(DocStateScatter, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ScatterStateT>();
+}
+
+TEST(DocStateScatter, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < SCATTER_PROPS.size(); ++i)
+        EXPECT_LT(SCATTER_PROPS[i - 1].id, SCATTER_PROPS[i].id) << SCATTER_PROPS[i].name;
+}
+
+TEST(DocStateScatter, Size)
+{
+    spectra::doc::fb::ScatterStateT s;
+    s.size = 7.5f;
+    check_property(s, ScatterProp::Size);
+}
+
+TEST(DocStateScatter, ColormapBuiltinColormap)
+{
+    spectra::doc::fb::ScatterStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ScatterProp::Colormap);
+}
+
+TEST(DocStateScatter, ColormapCustomColormap)
+{
+    spectra::doc::fb::ScatterStateT s;
+    spectra::doc::fb::CustomColormapT colormap_value;
+    colormap_value.colors = {spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f), spectra::doc::fb::Color(1.25f, 1.5f, 1.75f, 2.0f)};
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, ScatterProp::Colormap);
+}
+
+TEST(DocStateScatter, ColormapReversed)
+{
+    spectra::doc::fb::ScatterStateT s;
+    s.colormap_reversed = true;
+    check_property(s, ScatterProp::ColormapReversed);
+}
+
+TEST(DocStateScatter, ColormapRange)
+{
+    spectra::doc::fb::ScatterStateT s;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_property(s, ScatterProp::ColormapRange);
+}
+
+TEST(DocStateScatter, AllProperties)
+{
+    spectra::doc::fb::ScatterStateT s;
+    s.size = 7.5f;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_state(s);
+}
+
+TEST(DocStateScatter, ResetsToDefaults)
+{
+    spectra::doc::fb::ScatterStateT s;
+    s.size = 7.5f;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_reset(s);
+}
+
+TEST(DocStateSeries, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::SeriesStateT>();
+}
+
+TEST(DocStateSeries, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < SERIES_PROPS.size(); ++i)
+        EXPECT_LT(SERIES_PROPS[i - 1].id, SERIES_PROPS[i].id) << SERIES_PROPS[i].name;
+}
+
+TEST(DocStateSeries, Label)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.label = "label";
+    check_property(s, SeriesProp::Label);
+}
+
+TEST(DocStateSeries, ColorExplicitColor)
+{
+    spectra::doc::fb::SeriesStateT s;
+    spectra::doc::fb::ExplicitColorT color_value;
+    color_value.rgba = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.color.Set(std::move(color_value));
+    check_property(s, SeriesProp::Color);
+}
+
+TEST(DocStateSeries, ColorPaletteColor)
+{
+    spectra::doc::fb::SeriesStateT s;
+    spectra::doc::fb::PaletteColorT color_value;
+    color_value.slot = 1;
+    s.color.Set(std::move(color_value));
+    check_property(s, SeriesProp::Color);
+}
+
+TEST(DocStateSeries, ColorLetterColor)
+{
+    spectra::doc::fb::SeriesStateT s;
+    spectra::doc::fb::LetterColorT color_value;
+    color_value.letter = 114;
+    s.color.Set(std::move(color_value));
+    check_property(s, SeriesProp::Color);
+}
+
+TEST(DocStateSeries, Visible)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.visible = false;
+    check_property(s, SeriesProp::Visible);
+}
+
+TEST(DocStateSeries, LineStyle)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.line_style = spectra::doc::fb::LineStyle::None;
+    check_property(s, SeriesProp::LineStyle);
+}
+
+TEST(DocStateSeries, MarkerStyle)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.marker_style = spectra::doc::fb::MarkerStyle::Point;
+    check_property(s, SeriesProp::MarkerStyle);
+}
+
+TEST(DocStateSeries, MarkerSize)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.marker_size = 7.5f;
+    check_property(s, SeriesProp::MarkerSize);
+}
+
+TEST(DocStateSeries, Opacity)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.opacity = 2.5f;
+    check_property(s, SeriesProp::Opacity);
+}
+
+TEST(DocStateSeries, ExcludedFromAutoscale)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.excluded_from_autoscale = true;
+    check_property(s, SeriesProp::ExcludedFromAutoscale);
+}
+
+TEST(DocStateSeries, ShowInLegend)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.show_in_legend = false;
+    check_property(s, SeriesProp::ShowInLegend);
+}
+
+TEST(DocStateSeries, ReferenceLine)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.reference_line = true;
+    check_property(s, SeriesProp::ReferenceLine);
+}
+
+TEST(DocStateSeries, DataBinding)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.data_binding = "data_binding";
+    check_property(s, SeriesProp::DataBinding);
+}
+
+TEST(DocStateSeries, AllProperties)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.label = "label";
+    spectra::doc::fb::ExplicitColorT color_value;
+    color_value.rgba = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.color.Set(std::move(color_value));
+    s.visible = false;
+    s.line_style = spectra::doc::fb::LineStyle::None;
+    s.marker_style = spectra::doc::fb::MarkerStyle::Point;
+    s.marker_size = 7.5f;
+    s.opacity = 2.5f;
+    s.excluded_from_autoscale = true;
+    s.show_in_legend = false;
+    s.reference_line = true;
+    s.data_binding = "data_binding";
+    check_state(s);
+}
+
+TEST(DocStateSeries, ResetsToDefaults)
+{
+    spectra::doc::fb::SeriesStateT s;
+    s.label = "label";
+    spectra::doc::fb::ExplicitColorT color_value;
+    color_value.rgba = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.color.Set(std::move(color_value));
+    s.visible = false;
+    s.line_style = spectra::doc::fb::LineStyle::None;
+    s.marker_style = spectra::doc::fb::MarkerStyle::Point;
+    s.marker_size = 7.5f;
+    s.opacity = 2.5f;
+    s.excluded_from_autoscale = true;
+    s.show_in_legend = false;
+    s.reference_line = true;
+    s.data_binding = "data_binding";
+    check_reset(s);
+}
+
+TEST(DocStateShapes3D, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::Shapes3DStateT>();
+}
+
+TEST(DocStateShapes3D, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < SHAPES3_D_PROPS.size(); ++i)
+        EXPECT_LT(SHAPES3_D_PROPS[i - 1].id, SHAPES3_D_PROPS[i].id) << SHAPES3_D_PROPS[i].name;
+}
+
+TEST(DocStateShapes3D, Shapes)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    check_property(s, Shapes3DProp::Shapes);
+}
+
+TEST(DocStateShapes3D, Ambient)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.ambient = 1.5f;
+    check_property(s, Shapes3DProp::Ambient);
+}
+
+TEST(DocStateShapes3D, Specular)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.specular = 1.5f;
+    check_property(s, Shapes3DProp::Specular);
+}
+
+TEST(DocStateShapes3D, Shininess)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.shininess = 1.5f;
+    check_property(s, Shapes3DProp::Shininess);
+}
+
+TEST(DocStateShapes3D, AllProperties)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    check_state(s);
+}
+
+TEST(DocStateShapes3D, ResetsToDefaults)
+{
+    spectra::doc::fb::Shapes3DStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDef3DT>());
+    s.shapes.back()->type = spectra::doc::fb::Shape3DType::Sphere;
+    s.shapes.back()->color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->params = spectra::doc::fb::Params7(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f);
+    s.shapes.back()->segments = 33;
+    s.shapes.back()->arrow_head_length_frac = 1.7f;
+    s.shapes.back()->arrow_head_radius_mult = 4.0f;
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    check_reset(s);
+}
+
+TEST(DocStateShapes, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ShapesStateT>();
+}
+
+TEST(DocStateShapes, Shapes)
+{
+    spectra::doc::fb::ShapesStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    check_property(s, ShapesProp::Shapes);
+}
+
+TEST(DocStateShapes, AllProperties)
+{
+    spectra::doc::fb::ShapesStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    check_state(s);
+}
+
+TEST(DocStateShapes, ResetsToDefaults)
+{
+    spectra::doc::fb::ShapesStateT s;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    s.shapes.push_back(std::make_unique<spectra::doc::fb::ShapeDefT>());
+    s.shapes.back()->type = spectra::doc::fb::ShapeType::Circle;
+    s.shapes.back()->fill_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->line_color = spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->fill_opacity = 1.9f;
+    s.shapes.back()->line_width = 3.0f;
+    s.shapes.back()->corner_radius = 1.5f;
+    s.shapes.back()->params = spectra::doc::fb::Params4(0.25f, 0.5f, 0.75f, 1.0f);
+    s.shapes.back()->poly_x = {0.25f, 0.5f};
+    s.shapes.back()->poly_y = {0.25f, 0.5f};
+    s.shapes.back()->rotation = 1.5f;
+    s.shapes.back()->segments = 65;
+    s.shapes.back()->arrow_head_frac = 1.65f;
+    s.shapes.back()->arrow_head_width = 1.58f;
+    s.shapes.back()->arrow_head_custom = true;
+    s.shapes.back()->text = "text";
+    s.shapes.back()->text_font_size = 1.5f;
+    s.shapes.back()->text_align = 1;
+    s.shapes.back()->text_valign = 2;
+    check_reset(s);
+}
+
+TEST(DocStateStem, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::StemStateT>();
+}
+
+TEST(DocStateStem, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < STEM_PROPS.size(); ++i)
+        EXPECT_LT(STEM_PROPS[i - 1].id, STEM_PROPS[i].id) << STEM_PROPS[i].name;
+}
+
+TEST(DocStateStem, Baseline)
+{
+    spectra::doc::fb::StemStateT s;
+    s.baseline = 1.5f;
+    check_property(s, StemProp::Baseline);
+}
+
+TEST(DocStateStem, StemWidth)
+{
+    spectra::doc::fb::StemStateT s;
+    s.stem_width = 3.0f;
+    check_property(s, StemProp::StemWidth);
+}
+
+TEST(DocStateStem, ShowHeads)
+{
+    spectra::doc::fb::StemStateT s;
+    s.show_heads = false;
+    check_property(s, StemProp::ShowHeads);
+}
+
+TEST(DocStateStem, AllProperties)
+{
+    spectra::doc::fb::StemStateT s;
+    s.baseline = 1.5f;
+    s.stem_width = 3.0f;
+    s.show_heads = false;
+    check_state(s);
+}
+
+TEST(DocStateStem, ResetsToDefaults)
+{
+    spectra::doc::fb::StemStateT s;
+    s.baseline = 1.5f;
+    s.stem_width = 3.0f;
+    s.show_heads = false;
+    check_reset(s);
+}
+
+TEST(DocStateSurface, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::SurfaceStateT>();
+}
+
+TEST(DocStateSurface, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < SURFACE_PROPS.size(); ++i)
+        EXPECT_LT(SURFACE_PROPS[i - 1].id, SURFACE_PROPS[i].id) << SURFACE_PROPS[i].name;
+}
+
+TEST(DocStateSurface, ColormapBuiltinColormap)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, SurfaceProp::Colormap);
+}
+
+TEST(DocStateSurface, ColormapCustomColormap)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    spectra::doc::fb::CustomColormapT colormap_value;
+    colormap_value.colors = {spectra::doc::fb::Color(0.25f, 0.5f, 0.75f, 1.0f), spectra::doc::fb::Color(1.25f, 1.5f, 1.75f, 2.0f)};
+    s.colormap.Set(std::move(colormap_value));
+    check_property(s, SurfaceProp::Colormap);
+}
+
+TEST(DocStateSurface, ColormapReversed)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.colormap_reversed = true;
+    check_property(s, SurfaceProp::ColormapReversed);
+}
+
+TEST(DocStateSurface, ColormapRange)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    check_property(s, SurfaceProp::ColormapRange);
+}
+
+TEST(DocStateSurface, Ambient)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.ambient = 1.5f;
+    check_property(s, SurfaceProp::Ambient);
+}
+
+TEST(DocStateSurface, Specular)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.specular = 1.5f;
+    check_property(s, SurfaceProp::Specular);
+}
+
+TEST(DocStateSurface, Shininess)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.shininess = 1.5f;
+    check_property(s, SurfaceProp::Shininess);
+}
+
+TEST(DocStateSurface, BlendMode)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    check_property(s, SurfaceProp::BlendMode);
+}
+
+TEST(DocStateSurface, DoubleSided)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.double_sided = false;
+    check_property(s, SurfaceProp::DoubleSided);
+}
+
+TEST(DocStateSurface, Wireframe)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.wireframe = true;
+    check_property(s, SurfaceProp::Wireframe);
+}
+
+TEST(DocStateSurface, ColormapAlpha)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.colormap_alpha = true;
+    check_property(s, SurfaceProp::ColormapAlpha);
+}
+
+TEST(DocStateSurface, ColormapAlphaMin)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.colormap_alpha_min = 1.6f;
+    check_property(s, SurfaceProp::ColormapAlphaMin);
+}
+
+TEST(DocStateSurface, ColormapAlphaMax)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.colormap_alpha_max = 2.5f;
+    check_property(s, SurfaceProp::ColormapAlphaMax);
+}
+
+TEST(DocStateSurface, ShowEdges)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.show_edges = true;
+    check_property(s, SurfaceProp::ShowEdges);
+}
+
+TEST(DocStateSurface, EdgeColor)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, SurfaceProp::EdgeColor);
+}
+
+TEST(DocStateSurface, ContourProjection)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.contour_projection = true;
+    check_property(s, SurfaceProp::ContourProjection);
+}
+
+TEST(DocStateSurface, ContourLevels)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    s.contour_levels = 11;
+    check_property(s, SurfaceProp::ContourLevels);
+}
+
+TEST(DocStateSurface, AllProperties)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.double_sided = false;
+    s.wireframe = true;
+    s.colormap_alpha = true;
+    s.colormap_alpha_min = 1.6f;
+    s.colormap_alpha_max = 2.5f;
+    s.show_edges = true;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.contour_projection = true;
+    s.contour_levels = 11;
+    check_state(s);
+}
+
+TEST(DocStateSurface, ResetsToDefaults)
+{
+    spectra::doc::fb::SurfaceStateT s;
+    spectra::doc::fb::BuiltinColormapT colormap_value;
+    colormap_value.type = spectra::doc::fb::ColormapType::Plasma;
+    s.colormap.Set(std::move(colormap_value));
+    s.colormap_reversed = true;
+    s.colormap_range = std::make_unique<spectra::doc::fb::Range>(0.25f, 0.5f);
+    s.ambient = 1.5f;
+    s.specular = 1.5f;
+    s.shininess = 1.5f;
+    s.blend_mode = spectra::doc::fb::BlendMode::Additive;
+    s.double_sided = false;
+    s.wireframe = true;
+    s.colormap_alpha = true;
+    s.colormap_alpha_min = 1.6f;
+    s.colormap_alpha_max = 2.5f;
+    s.show_edges = true;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    s.contour_projection = true;
+    s.contour_levels = 11;
+    check_reset(s);
+}
+
+TEST(DocStateViolin, DefaultsMatchANewObject)
+{
+    check_defaults<spectra::doc::fb::ViolinStateT>();
+}
+
+TEST(DocStateViolin, PropertyIdsIncrease)
+{
+    for (size_t i = 1; i < VIOLIN_PROPS.size(); ++i)
+        EXPECT_LT(VIOLIN_PROPS[i - 1].id, VIOLIN_PROPS[i].id) << VIOLIN_PROPS[i].name;
+}
+
+TEST(DocStateViolin, ViolinWidth)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.violin_width = 2.3f;
+    check_property(s, ViolinProp::ViolinWidth);
+}
+
+TEST(DocStateViolin, Resolution)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.resolution = 51;
+    check_property(s, ViolinProp::Resolution);
+}
+
+TEST(DocStateViolin, ShowBox)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.show_box = false;
+    check_property(s, ViolinProp::ShowBox);
+}
+
+TEST(DocStateViolin, Gradient)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.gradient = true;
+    check_property(s, ViolinProp::Gradient);
+}
+
+TEST(DocStateViolin, FillAlpha)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.fill_alpha = 0.5f;
+    check_property(s, ViolinProp::FillAlpha);
+}
+
+TEST(DocStateViolin, EdgeWidth)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.edge_width = 2.5f;
+    check_property(s, ViolinProp::EdgeWidth);
+}
+
+TEST(DocStateViolin, EdgeColor)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_property(s, ViolinProp::EdgeColor);
+}
+
+TEST(DocStateViolin, AllProperties)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.violin_width = 2.3f;
+    s.resolution = 51;
+    s.show_box = false;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
+    check_state(s);
+}
+
+TEST(DocStateViolin, ResetsToDefaults)
+{
+    spectra::doc::fb::ViolinStateT s;
+    s.violin_width = 2.3f;
+    s.resolution = 51;
+    s.show_box = false;
+    s.gradient = true;
+    s.fill_alpha = 0.5f;
+    s.edge_width = 2.5f;
+    s.edge_color = std::make_unique<spectra::doc::fb::Color>(0.25f, 0.5f, 0.75f, 1.0f);
     check_reset(s);
 }

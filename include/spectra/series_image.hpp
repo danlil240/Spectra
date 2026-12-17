@@ -4,6 +4,7 @@
 // ContourSeries (iso-lines).  Both drive the axes colorbar
 // (AxesBase::show_colorbar) when they use a colormap.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -61,6 +62,10 @@ class ImageSeries : public Series
 
     /// @brief Data-space rectangle covered by the grid (outer cell edges).
     ImageSeries& extent(double x0, double x1, double y0, double y1);
+    /// @brief True when extent() fixed the rectangle; otherwise it follows the grid size.
+    bool extent_set() const { return extent_set_; }
+    /// @brief Let the rectangle follow the grid size again.
+    ImageSeries& clear_extent();
     /// @brief Colormap for scalar grids (default Viridis; keeps colormap_reversed()).
     ImageSeries& colormap(ColormapType cm);
     /// @brief Built-in, reversed or user colormap (Colormap::from_colors).
@@ -220,12 +225,25 @@ class ContourSeries : public Series
     ContourSeries& set_data(std::span<const float> z, size_t cols, size_t rows);
     /// @brief Uniform node coordinates: x[0] = x0 ... x[cols-1] = x1.
     ContourSeries& extent(double x0, double x1, double y0, double y1);
+    /// @brief The rectangle given to extent() as {x0, x1, y0, y1}, or nothing.
+    std::optional<std::array<double, 4>> explicit_extent() const
+    {
+        if (!extent_set_)
+            return std::nullopt;
+        return std::array<double, 4>{ex0_, ex1_, ey0_, ey1_};
+    }
+    /// @brief Nodes at 0 .. cols-1 and 0 .. rows-1 again (unless set_coordinates()).
+    ContourSeries& clear_extent();
     /// @brief Explicit (rectilinear) node coordinates; sizes must match cols / rows.
     ContourSeries& set_coordinates(std::span<const float> x, std::span<const float> y);
     /// @brief About @p n "nice" levels inside the data range (default 8).
     ContourSeries& levels(int n);
     /// @brief Explicit levels (any order; drawn sorted ascending).
     ContourSeries& levels(std::vector<float> values);
+    /// @brief The level count given to levels(int) (used without explicit levels).
+    int level_count() const { return level_count_; }
+    /// @brief The levels given to levels(std::vector), empty for automatic ones.
+    const std::vector<float>& explicit_levels() const { return explicit_levels_; }
     /// @brief Colormap used to colour the levels (default Viridis; keeps colormap_reversed()).
     ContourSeries& colormap(ColormapType cm);
     /// @brief Built-in, reversed or user colormap (Colormap::from_colors).
@@ -239,6 +257,8 @@ class ContourSeries : public Series
     ContourSeries& colormap_reversed(bool reversed);
     /// @brief Value range mapped onto the colormap (default: level range).
     ContourSeries& colormap_range(float vmin, float vmax);
+    /// @brief Map the level range again.
+    ContourSeries& clear_colormap_range();
     /// @brief Line width in pixels (default 1.5).
     ContourSeries& width(float w)
     {

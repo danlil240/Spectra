@@ -15,7 +15,29 @@
 namespace spectra
 {
 class Axes;
-}
+class Axes3D;
+class Figure;
+class Series;
+class TextAnnotation;
+class LineSeries;
+class ScatterSeries;
+class ChunkedLineSeries;
+class ImageSeries;
+class ContourSeries;
+class BandSeries;
+class BoxPlotSeries;
+class ViolinSeries;
+class HistogramSeries;
+class BarSeries;
+class StemSeries;
+class ShapeSeries;
+class CustomSeries;
+class LineSeries3D;
+class ScatterSeries3D;
+class SurfaceSeries;
+class MeshSeries;
+class ShapeSeries3D;
+}   // namespace spectra
 
 namespace spectra::doc
 {
@@ -46,7 +68,29 @@ std::optional<State> decode(std::span<const uint8_t> bytes)
 // capture() reads every schema property of an object; apply() sets them all.
 // The generated tests (doc_state_tests.inc) fail when either misses one.
 
-fb::AxesStateT capture(const Axes& axes);
-void           apply(const fb::AxesStateT& state, Axes& axes);
+fb::FigureStateT     capture(const Figure& figure);
+void                 apply(const fb::FigureStateT& state, Figure& figure);
+fb::AxesStateT       capture(const Axes& axes);
+void                 apply(const fb::AxesStateT& state, Axes& axes);
+fb::Axes3DStateT     capture(const Axes3D& axes);
+void                 apply(const fb::Axes3DStateT& state, Axes3D& axes);
+fb::AnnotationStateT capture(const TextAnnotation& annotation);
+void                 apply(const fb::AnnotationStateT& state, TextAnnotation& annotation);
+
+// What every series has.
+fb::SeriesStateT capture(const Series& series);
+void             apply(const fb::SeriesStateT& state, Series& series);
+
+// What each series type adds (one pair per member of SeriesKind).
+#define SPECTRA_DOC_DECLARE_KIND(State, Class) \
+    fb::State##T capture(const Class& series); \
+    void         apply(const fb::State##T& state, Class& series);
+SPECTRA_DOC_SERIES_KIND(SPECTRA_DOC_DECLARE_KIND)
+#undef SPECTRA_DOC_DECLARE_KIND
+
+// The type-specific state of any series (empty for a type the schema lacks),
+// and setting it: false when @p kind is not the series' type.
+fb::SeriesKindUnion capture_kind(const Series& series);
+bool                apply_kind(const fb::SeriesKindUnion& kind, Series& series);
 
 }   // namespace spectra::doc

@@ -3,8 +3,18 @@
 // gives them a C++ object to map to and from.
 
 #include <gtest/gtest.h>
+#include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
 
 #include "doc/doc_state.hpp"
 
@@ -19,11 +29,65 @@ template <class S>
 struct Fresh;
 
 template <>
+struct Fresh<fb::FigureStateT>
+{
+    Figure object;
+};
+
+template <>
 struct Fresh<fb::AxesStateT>
 {
     Figure figure;
     Axes&  object = figure.subplot(1, 1, 1);
 };
+
+template <>
+struct Fresh<fb::Axes3DStateT>
+{
+    Figure  figure;
+    Axes3D& object = figure.subplot3d(1, 1, 1);
+};
+
+template <>
+struct Fresh<fb::AnnotationStateT>
+{
+    TextAnnotation object{0.0f, 0.0f, ""};
+};
+
+// What every series has, on a line series.
+template <>
+struct Fresh<fb::SeriesStateT>
+{
+    std::unique_ptr<LineSeries> owner  = std::make_unique<LineSeries>();
+    Series&                     object = *owner;
+};
+
+template <class T>
+std::unique_ptr<T> new_series()
+{
+    return std::make_unique<T>();
+}
+
+template <>
+std::unique_ptr<CustomSeries> new_series<CustomSeries>()
+{
+    return std::make_unique<CustomSeries>("plugin_type");
+}
+
+template <class T>
+struct FreshSeries
+{
+    std::unique_ptr<T> owner  = new_series<T>();
+    T&                 object = *owner;
+};
+
+#define SPECTRA_FRESH_KIND(State, Class)            \
+    template <>                                     \
+    struct Fresh<fb::State##T> : FreshSeries<Class> \
+    {                                               \
+    };
+SPECTRA_DOC_SERIES_KIND(SPECTRA_FRESH_KIND)
+#undef SPECTRA_FRESH_KIND
 
 template <class S>
 void expect_same(const S& got, const S& want, const char* path)

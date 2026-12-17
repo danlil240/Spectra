@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <spectra/axes.hpp>
 #include <spectra/camera.hpp>
 #include <spectra/fwd.hpp>
@@ -40,6 +41,16 @@ class Axes3D : public AxesBase
     void xlim(double min, double max);
     void ylim(double min, double max);
     void zlim(double min, double max);
+
+    /// Fixed limits set with xlim() / ylim() / zlim(), or nothing while the axis
+    /// is autoscaled.
+    std::optional<AxisLimits> explicit_xlim() const { return xlim_; }
+    std::optional<AxisLimits> explicit_ylim() const { return ylim_; }
+    std::optional<AxisLimits> explicit_zlim() const { return zlim_; }
+    /// Autoscale the axis again.
+    void clear_xlim() { xlim_.reset(); }
+    void clear_ylim() { ylim_.reset(); }
+    void clear_zlim() { zlim_.reset(); }
 
     void xlabel(const std::string& lbl);
     void ylabel(const std::string& lbl);

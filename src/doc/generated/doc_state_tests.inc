@@ -1001,6 +1001,20 @@ TEST(DocStateAxes, ReadoutSlope)
     check_property(s, AxesProp::ReadoutSlope);
 }
 
+TEST(DocStateAxes, LiveWindow)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.live_window = 1.5f;
+    check_property(s, AxesProp::LiveWindow);
+}
+
+TEST(DocStateAxes, LiveWindowEdge)
+{
+    spectra::doc::fb::AxesStateT s;
+    s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
+    check_property(s, AxesProp::LiveWindowEdge);
+}
+
 TEST(DocStateAxes, AllProperties)
 {
     spectra::doc::fb::AxesStateT s;
@@ -1045,6 +1059,8 @@ TEST(DocStateAxes, AllProperties)
     s.readout_x_name = "readout_x_name";
     s.readout_y_name = "readout_y_name";
     s.readout_slope = false;
+    s.live_window = 1.5f;
+    s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     check_state(s);
 }
 
@@ -1092,6 +1108,8 @@ TEST(DocStateAxes, ResetsToDefaults)
     s.readout_x_name = "readout_x_name";
     s.readout_y_name = "readout_y_name";
     s.readout_slope = false;
+    s.live_window = 1.5f;
+    s.live_window_edge = std::make_unique<spectra::doc::fb::Coordinate>(0.25);
     check_reset(s);
 }
 

@@ -58,6 +58,12 @@ struct Limits
     upper: double;
 }
 
+// One data coordinate, as a struct so a table can leave it out (absent).
+struct Coordinate
+{
+    value: double;
+}
+
 // Fixed tick marks: labels empty (formatted values) or one per position.
 table Ticks
 {
@@ -329,6 +335,13 @@ table AxesState (node: "spectra::Axes")
     readout_x_name: string (save, undo, affects: "none");
     readout_y_name: string (save, undo, affects: "none");
     readout_slope: bool = true (save, undo, affects: "none");
+    // Live time window (Axes::presented_buffer): show the latest seconds of x
+    // data and follow new data; 0 = none.  Whether it follows right now is
+    // window state (a pan pauses it).
+    live_window: float = 0 (save, undo, affects: "view", range: "0 1e30");
+    // Its pinned right edge (set_presented_buffer_right_edge); absent = the
+    // latest sample.
+    live_window_edge: Coordinate (save, undo, affects: "view");
 }
 
 // 3D axes (spectra::Axes3D).  The camera position follows from its orbit

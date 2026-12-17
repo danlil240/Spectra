@@ -9,8 +9,6 @@
 # saved and is not yet: each one is a known loss, not a decision.
 
 # ─── Known gaps ──────────────────────────────────────────────────────────────
-Axes::presented_buffer  GAP: the live time window of a streaming plot; version 7 did not save it either
-Axes::set_presented_buffer_right_edge  GAP: right edge of the live window (with presented_buffer)
 Axes::sharex  GAP: per-axes x share groups; the figure share modes (Figure::share_x) are saved
 Axes::sharey  GAP: per-axes y share groups; the figure share modes (Figure::share_y) are saved
 Axes::set_topic_auto_zoom  GAP: follows live topic data; becomes the autoscale mode "follow" (plan 5.1)

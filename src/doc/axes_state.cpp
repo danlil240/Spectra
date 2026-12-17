@@ -67,6 +67,9 @@ fb::AxesStateT capture(const Axes& axes)
     s.readout_x_name      = axes.readout().x_name;
     s.readout_y_name      = axes.readout().y_name;
     s.readout_slope       = axes.readout().slope;
+    s.live_window         = axes.presented_buffer_seconds();
+    if (const auto edge = axes.presented_buffer_right_edge())
+        s.live_window_edge = std::make_unique<fb::Coordinate>(*edge);
     return s;
 }
 
@@ -75,6 +78,14 @@ void apply(const fb::AxesStateT& s, Axes& axes)
     axes.title(s.title);
     axes.xlabel(s.xlabel);
     axes.ylabel(s.ylabel);
+
+    // The live window first: turning it on clears the x limits and leaves
+    // Manual autoscale, which the saved mode and limits then set back.
+    axes.presented_buffer(0.0f);   // clears the window and its edge
+    if (s.live_window > 0.0f)
+        axes.presented_buffer(s.live_window);
+    if (s.live_window_edge)
+        axes.set_presented_buffer_right_edge(s.live_window_edge->value());
 
     // The mode before the limits: switching to an automatic mode clears the
     // fixed limits, switching to Manual freezes the current ones.

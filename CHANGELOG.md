@@ -64,6 +64,9 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A saved streaming plot keeps its live time window (`Axes::presented_buffer()` and a pinned right
+  edge); it used to reopen showing all the data. New getter
+  `Axes::presented_buffer_right_edge()`.
 - Saving and opening no longer lose work silently. File > Save fails with an error, and keeps
   the file, the unsaved state and the autosave, when a figure cannot be saved (it used to write
   the workspace without it and delete the autosave). Save Figure writes a temporary file and

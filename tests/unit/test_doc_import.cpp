@@ -254,6 +254,42 @@ TEST(DocImport, Version8KeepsSharedAxesAndStyle)
     EXPECT_EQ(dst.share_y(), ShareAxes::Col);
 }
 
+// The live window of a streaming plot (Axes::presented_buffer) was in neither
+// the document nor version 7 files: a saved live plot lost its time window.
+TEST(DocImport, Version8KeepsTheLiveWindow)
+{
+    Figure src;
+    Axes&  live = src.subplot(1, 2, 1);
+    live.line(test::fixture_ramp(50, 0.1f), test::fixture_ramp(50, 1.0f)).label("live");
+    live.presented_buffer(2.5f);
+    live.ylim(-1.0, 60.0);   // a fixed y range stays with the window
+    Axes& pinned = src.subplot(1, 2, 2);
+    pinned.line(test::fixture_ramp(50, 0.1f), test::fixture_ramp(50, 1.0f)).label("pinned");
+    pinned.presented_buffer(1.0f);
+    pinned.set_presented_buffer_right_edge(3.0);
+
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+
+    ASSERT_EQ(dst.axes().size(), 2u);
+    const Axes& a = *dst.axes()[0];
+    EXPECT_TRUE(a.is_presented_buffer_following());
+    EXPECT_FLOAT_EQ(a.presented_buffer_seconds(), 2.5f);
+    EXPECT_FALSE(a.presented_buffer_right_edge().has_value());
+    ASSERT_TRUE(a.explicit_ylim().has_value());
+    EXPECT_EQ(a.explicit_ylim()->max, 60.0);
+    EXPECT_EQ(a.presented_buffer_head(), live.presented_buffer_head());
+
+    const Axes& b = *dst.axes()[1];
+    EXPECT_FLOAT_EQ(b.presented_buffer_seconds(), 1.0f);
+    ASSERT_TRUE(b.presented_buffer_right_edge().has_value());
+    EXPECT_EQ(*b.presented_buffer_right_edge(), 3.0);
+}
+
 // Version 7 wrote scatter, 3D scatter and surface colormaps as one byte, so a
 // user colormap (Colormap::from_colors) came back as Viridis.
 TEST(DocImport, Version8KeepsUserColormaps)

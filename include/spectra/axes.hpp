@@ -576,6 +576,11 @@ class Axes : public AxesBase
     /// Right edge the live window follows: the pinned right edge when one is
     /// set, else the latest x sample.  nullopt without a presented buffer or data.
     std::optional<double> presented_buffer_head() const;
+    /// The pinned right edge (set_presented_buffer_right_edge()), if any.
+    std::optional<double> presented_buffer_right_edge() const
+    {
+        return presented_buffer_right_edge_;
+    }
 
     /// Re-enable live X-follow without clearing any manual Y override.
     /// No-op if no presented_buffer has been configured.

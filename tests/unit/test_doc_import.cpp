@@ -259,14 +259,20 @@ TEST(DocImport, Version8KeepsSharedAxesAndStyle)
 TEST(DocImport, Version8KeepsTheLiveWindow)
 {
     Figure src;
-    Axes&  live = src.subplot(1, 2, 1);
+    Axes&  live = src.subplot(1, 3, 1);
     live.line(test::fixture_ramp(50, 0.1f), test::fixture_ramp(50, 1.0f)).label("live");
     live.presented_buffer(2.5f);
     live.ylim(-1.0, 60.0);   // a fixed y range stays with the window
-    Axes& pinned = src.subplot(1, 2, 2);
+    Axes& pinned = src.subplot(1, 3, 2);
     pinned.line(test::fixture_ramp(50, 0.1f), test::fixture_ramp(50, 1.0f)).label("pinned");
     pinned.presented_buffer(1.0f);
     pinned.set_presented_buffer_right_edge(3.0);
+    // Panned: explicit x limits pause following but keep the window.
+    Axes& panned = src.subplot(1, 3, 3);
+    panned.line(test::fixture_ramp(50, 0.1f), test::fixture_ramp(50, 1.0f)).label("panned");
+    panned.presented_buffer(2.0f);
+    panned.xlim(1.0, 2.0);
+    ASSERT_FALSE(panned.is_presented_buffer_following());
 
     std::ostringstream out(std::ios::binary);
     ASSERT_TRUE(FigureSerializer::save(out, src));
@@ -275,7 +281,7 @@ TEST(DocImport, Version8KeepsTheLiveWindow)
     ASSERT_TRUE(FigureSerializer::load(in, dst));
     expect_same_figure(dst, src);
 
-    ASSERT_EQ(dst.axes().size(), 2u);
+    ASSERT_EQ(dst.axes().size(), 3u);
     const Axes& a = *dst.axes()[0];
     EXPECT_TRUE(a.is_presented_buffer_following());
     EXPECT_FLOAT_EQ(a.presented_buffer_seconds(), 2.5f);
@@ -288,6 +294,14 @@ TEST(DocImport, Version8KeepsTheLiveWindow)
     EXPECT_FLOAT_EQ(b.presented_buffer_seconds(), 1.0f);
     ASSERT_TRUE(b.presented_buffer_right_edge().has_value());
     EXPECT_EQ(*b.presented_buffer_right_edge(), 3.0);
+
+    const Axes& c = *dst.axes()[2];
+    EXPECT_TRUE(c.has_presented_buffer());
+    EXPECT_FLOAT_EQ(c.presented_buffer_seconds(), 2.0f);
+    EXPECT_FALSE(c.is_presented_buffer_following());
+    ASSERT_TRUE(c.explicit_xlim().has_value());
+    EXPECT_EQ(c.explicit_xlim()->min, 1.0);
+    EXPECT_EQ(c.explicit_xlim()->max, 2.0);
 }
 
 // Version 7 wrote scatter, 3D scatter and surface colormaps as one byte, so a

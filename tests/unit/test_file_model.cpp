@@ -1532,6 +1532,7 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     const fs::path dir = fresh_dir("roundtrip");
     auto           fig = figure_with_line();
     fig->axes()[0]->title("Pressure");
+    fig->axes()[0]->presented_buffer(1.5f);   // a live plot keeps its time window
     const FigureId id = registry_.register_figure(std::move(fig));
     auto&          ui = build(id);
     ASSERT_EQ(ui.fig_mgr->count(), 1u);
@@ -1559,6 +1560,8 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     ASSERT_NE(back, nullptr);
     ASSERT_EQ(back->axes().size(), 1u);
     EXPECT_EQ(back->axes()[0]->get_title(), "Pressure");
+    EXPECT_TRUE(back->axes()[0]->is_presented_buffer_following());
+    EXPECT_FLOAT_EQ(back->axes()[0]->presented_buffer_seconds(), 1.5f);
     ASSERT_EQ(back->axes()[0]->series().size(), 1u);
     auto* line = dynamic_cast<LineSeries*>(back->axes()[0]->series()[0].get());
     ASSERT_NE(line, nullptr);

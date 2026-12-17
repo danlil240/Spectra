@@ -17,6 +17,7 @@
 #include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
+#include "ipc/axes_format_state.hpp"
 #include "ipc/figure_document.hpp"
 #include "ui/app/figure_snapshot.hpp"
 
@@ -458,4 +459,83 @@ TEST_F(DaemonDocuments, AnUpdateLeavesOtherSeriesClean)
     for (const Series* s : ipc::figure_series(*window.figure))
         dirty += s->is_dirty() ? 1 : 0;
     EXPECT_EQ(dirty, 1);
+}
+
+// The op types the tests above do not drive, each in turn: the window's
+// figure must stay the one the old snapshot builds.
+TEST_F(DaemonDocuments, EveryOtherOpMatchesTheSnapshot)
+{
+    const uint32_t LINE = index_of("line"), SCATTER = index_of("scatter");
+    const uint32_t LINE3D = index_of_type("line3d"), BAR = index_of_type("bar");
+    uint32_t       ax3d = 0, last2d = 0;
+    {
+        const auto  snap = model.snapshot({id});
+        const auto& axes = snap.figures.at(0).axes;
+        for (uint32_t i = 0; i < axes.size(); ++i)
+            if (axes[i].is_3d)
+                ax3d = i;
+            else if (axes[i].twin_of < 0)
+                last2d = i;   // a 2D axes with no twin yet
+    }
+    auto applied = [&](ipc::DiffOp op)
+    {
+        EXPECT_TRUE(model.apply_diff_op(op)) << int(op.type);
+        return op;
+    };
+    ipc::DiffOp op;
+
+    step("legend position",
+         {applied(ipc::make_legend_position_op(id, LegendPosition::BottomLeft))});
+    {
+        auto sa    = model.snapshot({id}).figures.at(0).axes.at(0);
+        sa.y_scale = 1;
+        step("axis scale", {applied(ipc::make_axis_scale_op(id, 0, sa))});
+    }
+    step("draw style",
+         {applied(ipc::make_series_draw_style_op(id,
+                                                 0,
+                                                 LINE,
+                                                 DrawStyle::StepsMid,
+                                                 DenseLineMode::Exact))});
+    step("categories",
+         {applied(ipc::make_series_categories_op(id, 0, BAR, {"a", "b", "c", "d", "e"}))});
+    step("3D style",
+         {model.update_series_style_3d(id,
+                                       LINE3D,
+                                       [](ipc::SnapshotSeriesState& s) { s.depth_shade = 0; })});
+    step("3D light",
+         {model.update_axes_light_3d(id,
+                                     ax3d,
+                                     [](ipc::SnapshotAxisState& a)
+                                     {
+                                         a.light_mode = 1;
+                                         a.fog        = 0.25f;
+                                     })});
+    ASSERT_TRUE(model.update_series_colormap(
+        id,
+        SCATTER,
+        [](ipc::SnapshotSeriesState& s) { s.colormap = 2; },
+        &op));
+    step("colormap", {op});
+    ASSERT_TRUE(model.set_series_color_values(id, SCATTER, {0.f, 1.f, 2.f, 3.f, 4.f}, &op));
+    step("colour values", {op});
+    ASSERT_TRUE(model.set_bar_mode(id, 0, 1, &op));
+    step("bar mode", {op});
+
+    // A twin made by a client, as the Python handler announces it.
+    bool          created = false;
+    const int32_t tw      = model.add_twin_axes(id, last2d, &created);
+    ASSERT_GE(tw, 0);
+    ASSERT_TRUE(created);
+    ipc::DiffOp add;
+    add.type       = ipc::DiffOp::Type::ADD_AXES;
+    add.figure_id  = id;
+    add.axes_index = static_cast<uint32_t>(tw);
+    add.f3         = double(last2d) + 1.0;
+    step("a twin", {add});
+    uint32_t on_twin = 0;
+    step("a line on it",
+         {model.add_series_with_diff(id, "on the new twin", "line", uint32_t(tw), on_twin)});
+    step("its data", {model.set_series_data(id, on_twin, {0.f, 5.f, 1.f, 6.f, 2.f, 4.f})});
+    step("its y label", {model.set_axis_ylabel(id, uint32_t(tw), "twin")});
 }

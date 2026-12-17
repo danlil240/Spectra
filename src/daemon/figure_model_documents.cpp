@@ -381,7 +381,9 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
         }
         agent::apply_diff_op_to_figure(live, op, &where, &layout);
         c.touched = true;
-        if (op.type != ipc::DiffOp::Type::SET_SERIES_DATA)
+        // New data, or a scatter's per-point colour values: both are samples.
+        if (op.type != ipc::DiffOp::Type::SET_SERIES_DATA
+            && op.type != ipc::DiffOp::Type::SET_SERIES_COLOR_VALUES)
             continue;
         if (auto index = document_index(live, layout, op.series_index))
             if (std::find(c.samples.begin(), c.samples.end(), *index) == c.samples.end())

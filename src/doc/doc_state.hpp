@@ -103,7 +103,8 @@ bool                apply_kind(const fb::SeriesKindUnion& kind, Series& series);
 // The samples of @p series and its double offsets as fb::SeriesData buffers:
 // one, or for a ChunkedLineSeries one per @p block_points points.  Shape
 // series give one with the offsets only.  Empty when a series other than a
-// chunked line holds more than a buffer can (about 2 GB of samples).
+// chunked line holds more than a buffer can (about 2 GB of samples), or is
+// of a type this code does not know.
 std::vector<std::vector<uint8_t>> encode_samples(const Series& series,
                                                  size_t        block_points = size_t{1} << 20);
 

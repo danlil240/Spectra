@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Fail when a Series subclass is missing from the save code or its tests.
 
-Every class in include/spectra/ that derives from Series must be written by
-the .spectra serializer (src/ui/workspace/figure_serializer.cpp).  savefig(),
-the Export dialog and windowed PNG export draw a copy made through it, so a
-type it skips is lost from saved files and from exported images.
+Every class in include/spectra/ that derives from Series must have its
+samples written by src/doc/series_data.cpp (encode_samples), which .spectra
+files use.  savefig(), the Export dialog and windowed PNG export draw a copy
+made through those files, so a type it skips is lost from saved files and
+from exported images.
 
 It must have a document-state table in the SeriesKind union of
 src/doc/schema/doc_state.fbs (cpp_type: the class), which the generated
@@ -27,7 +28,7 @@ from pathlib import Path
 
 SERIES_CLASS = re.compile(r"^\s*class\s+(\w+)\s*(?:final\s*)?:\s*public\s+(?:spectra::)?Series\b", re.M)
 
-SERIALIZER = "src/ui/workspace/figure_serializer.cpp"
+SERIALIZER = "src/doc/series_data.cpp"
 DOC_PROPS = "src/doc/generated/doc_state_props.hpp"
 DOC_KIND = re.compile(r"#define SPECTRA_DOC_SERIES_KIND\(X\)((?:.*\\\n)*.*)")
 TESTS = [

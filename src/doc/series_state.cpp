@@ -1,5 +1,7 @@
 // Hand mapping between the series classes and their states (see doc_state.hpp).
 
+#include <algorithm>
+#include <cstdint>
 #include <spectra/chunked_series.hpp>
 #include <spectra/custom_series.hpp>
 #include <spectra/series.hpp>
@@ -15,6 +17,10 @@ namespace spectra::doc
 {
 
 using namespace detail;
+
+// Counts from files and messages are bounded to the schema's range (each
+// would size an allocation), as the version 7 reader bounded them.
+constexpr uint64_t MAX_CHUNK_SIZE = uint64_t{1} << 24;
 
 namespace
 {
@@ -216,7 +222,8 @@ void apply(const fb::ChunkedLineStateT& s, ChunkedLineSeries& series)
     series.width(s.width);
     series.enable_lod(s.lod);
     series.set_memory_budget(static_cast<std::size_t>(s.memory_budget));
-    series.set_chunk_size(static_cast<std::size_t>(s.chunk_size));
+    series.set_chunk_size(
+        static_cast<std::size_t>(std::min<uint64_t>(s.chunk_size, MAX_CHUNK_SIZE)));
     series.set_max_visible_points(static_cast<std::size_t>(s.max_visible_points));
     series.set_prefetch_margin(s.prefetch_margin);
 }
@@ -277,7 +284,7 @@ void apply(const fb::ContourStateT& s, ContourSeries& series)
         series.extent(s.extent->x0(), s.extent->x1(), s.extent->y0(), s.extent->y1());
     else
         series.clear_extent();
-    series.levels(s.level_count);   // clears explicit levels
+    series.levels(std::clamp(s.level_count, 1, 1000));   // clears explicit levels
     if (!s.levels.empty())
         series.levels(s.levels);
     apply_colormap(s, series, ColormapType::Viridis);
@@ -334,7 +341,7 @@ fb::ViolinStateT capture(const ViolinSeries& series)
 void apply(const fb::ViolinStateT& s, ViolinSeries& series)
 {
     series.violin_width(s.violin_width);
-    series.resolution(s.resolution);
+    series.resolution(std::clamp(s.resolution, 2, 100000));
     series.show_box(s.show_box);
     series.gradient(s.gradient);
     apply_fill(s, series);
@@ -353,7 +360,7 @@ fb::HistogramStateT capture(const HistogramSeries& series)
 
 void apply(const fb::HistogramStateT& s, HistogramSeries& series)
 {
-    series.bins(s.bins);
+    series.bins(std::clamp(s.bins, 1, 1000000));
     series.cumulative(s.cumulative);
     series.density(s.density);
     series.gradient(s.gradient);
@@ -448,7 +455,7 @@ void apply(const fb::ShapesStateT& s, ShapeSeries& series)
         d.poly_x            = o->poly_x;
         d.poly_y            = o->poly_y;
         d.rotation          = o->rotation;
-        d.segments          = o->segments;
+        d.segments          = std::clamp(o->segments, 3, 65536);
         d.arrow_head_frac   = o->arrow_head_frac;
         d.arrow_head_width  = o->arrow_head_width;
         d.arrow_head_custom = o->arrow_head_custom;
@@ -542,7 +549,7 @@ void apply(const fb::SurfaceStateT& s, SurfaceSeries& series)
     series.show_edges(s.show_edges);
     series.edge_color(s.edge_color ? color_of(*s.edge_color) : SURFACE_EDGE_COLOR);
     series.contour_projection(s.contour_projection);
-    series.contour_levels(s.contour_levels);
+    series.contour_levels(std::clamp(s.contour_levels, 1, 1000));
 }
 
 fb::MeshStateT capture(const MeshSeries& series)
@@ -610,7 +617,7 @@ void apply(const fb::Shapes3DStateT& s, ShapeSeries3D& series)
         d.params[4]              = o->params.p4();
         d.params[5]              = o->params.p5();
         d.params[6]              = o->params.p6();
-        d.segments               = o->segments;
+        d.segments               = std::clamp(o->segments, 3, 65536);
         d.arrow_head_length_frac = o->arrow_head_length_frac;
         d.arrow_head_radius_mult = o->arrow_head_radius_mult;
         series.add_shape(d);

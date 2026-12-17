@@ -9,6 +9,8 @@
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
 #include "doc/doc_state.hpp"
@@ -301,9 +303,13 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
                                   })};
 
     // Shape series: their shapes are a property; only the offsets.
-    Builder b;
-    b.ForceDefaults(true);
-    return {finish(b, s, fb::SeriesSamples::NONE, Off<void>())};
+    if (dynamic_cast<const ShapeSeries*>(&s) || dynamic_cast<const ShapeSeries3D*>(&s))
+    {
+        Builder b;
+        b.ForceDefaults(true);
+        return {finish(b, s, fb::SeriesSamples::NONE, Off<void>())};
+    }
+    return {};   // a series type without samples here
 }
 
 namespace

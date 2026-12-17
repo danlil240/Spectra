@@ -3,6 +3,7 @@
 // gives them a C++ object to map to and from.
 
 #include <gtest/gtest.h>
+#include <limits>
 #include <set>
 #include <string>
 #include <spectra/annotation.hpp>
@@ -286,6 +287,61 @@ TEST(DocDocument, SkipsSeriesOfUnknownType)
     Figure dst;
     ASSERT_TRUE(apply_document(doc, dst));
     EXPECT_EQ(capture_document(dst).series.size(), doc.series.size() - 1);
+}
+
+TEST(DocDocument, BoundsCountsFromOutside)
+{
+    // Each of these sizes an allocation: a file or message cannot ask for more
+    // than the schema's range.
+    constexpr int HUGE_INT = std::numeric_limits<int>::max();
+
+    Figure fig;
+    fig.subplot(1, 1, 1);
+    HistogramSeries     h;
+    fb::HistogramStateT hs;
+    hs.bins = HUGE_INT;
+    apply(hs, h);
+    EXPECT_EQ(h.bins(), 1000000);
+
+    ViolinSeries     v;
+    fb::ViolinStateT vs;
+    vs.resolution = HUGE_INT;
+    apply(vs, v);
+    EXPECT_EQ(v.resolution(), 100000);
+
+    ContourSeries     c;
+    fb::ContourStateT cs;
+    cs.level_count = HUGE_INT;
+    apply(cs, c);
+    EXPECT_EQ(c.level_count(), 1000);
+
+    SurfaceSeries     sf;
+    fb::SurfaceStateT ss;
+    ss.contour_levels = HUGE_INT;
+    apply(ss, sf);
+    EXPECT_EQ(sf.contour_levels(), 1000);
+
+    ChunkedLineSeries     cl;
+    fb::ChunkedLineStateT cls;
+    cls.chunk_size = std::numeric_limits<uint64_t>::max();
+    apply(cls, cl);
+    EXPECT_EQ(cl.chunk_size(), size_t{1} << 24);
+
+    ShapeSeries      sh;
+    fb::ShapesStateT shs;
+    auto             def = std::make_unique<fb::ShapeDefT>();
+    def->segments        = HUGE_INT;
+    shs.shapes.push_back(std::move(def));
+    apply(shs, sh);
+    ASSERT_EQ(sh.shapes().size(), 1u);
+    EXPECT_EQ(sh.shapes()[0].segments, 65536);
+
+    // A grid too large to lay out is refused.
+    fb::FigureDocT doc = capture_document(fig);
+    doc.grid_rows      = 100000;
+    doc.grid_cols      = 100000;
+    Figure dst;
+    EXPECT_FALSE(apply_document(doc, dst));
 }
 
 TEST(DocDocument, RejectsBadIndices)

@@ -612,8 +612,9 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
         if (buffers.empty())
         {
             SPECTRA_LOG_ERROR("io",
-                              "Not saved: series '" + series[i]->label()
-                                  + "' has more samples than a .spectra file can hold");
+                              "Not saved: the samples of series '" + series[i]->label()
+                                  + "' do not fit a .spectra file (over 2 GB, or an unknown "
+                                    "series type)");
             return false;
         }
         for (const auto& bytes : buffers)

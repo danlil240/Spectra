@@ -313,6 +313,15 @@ TEST(DocImport, Version8RejectsMalformedFiles)
     huge.chunk(TAG_DOCUMENT, doc, 0xFFFFFFF0u);
     EXPECT_FALSE(huge.loads());
 
+    // A grid too large to lay out (it would size the axes list).
+    fb::FigureDocT big = capture_document(src);
+    big.grid_rows      = 1 << 20;
+    big.grid_cols      = 1 << 20;
+    V8File huge_grid;
+    huge_grid.chunk(TAG_DOCUMENT, as_string(encode(big)));
+    huge_grid.end();
+    EXPECT_FALSE(huge_grid.loads());
+
     V8File newer;
     newer.bytes[4] = 9;   // version 9
     newer.chunk(TAG_DOCUMENT, doc);

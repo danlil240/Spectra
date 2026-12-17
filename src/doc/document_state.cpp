@@ -23,6 +23,8 @@ namespace spectra::doc
 namespace
 {
 
+constexpr int MAX_GRID_SIDE = 256;
+
 void add_series_entries(fb::FigureDocT& doc, const AxesBase& axes, uint32_t axes_index)
 {
     for (const auto& s : axes.series())
@@ -141,9 +143,12 @@ std::vector<const Series*> document_series(const Figure& figure)
 
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill)
 {
+    // A grid from a file or message sizes the axes list: bound it.
+    if (doc.grid_rows > MAX_GRID_SIDE || doc.grid_cols > MAX_GRID_SIDE)
+        return false;
     const int rows  = std::max(1, doc.grid_rows);
     const int cols  = std::max(1, doc.grid_cols);
-    const int cells = rows * cols;
+    const int cells = rows * cols;   // at most MAX_GRID_SIDE squared
 
     std::vector<AxesBase*> axes;
     for (const auto& e : doc.axes)

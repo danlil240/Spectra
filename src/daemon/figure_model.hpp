@@ -390,6 +390,10 @@ class FigureModel
     // Type name of a series ("line", "bar", ...), or "" when it does not exist.
     std::string series_type(uint64_t figure_id, uint32_t series_index) const;
 
+    // Whether the series' data is a structured payload (box, violin, bar,
+    // image, ...) that appended points would corrupt.
+    bool has_structured_data(uint64_t figure_id, uint32_t series_index) const;
+
     // Whether other clients may change figure @p figure_id; *why says why not
     // (unknown, or drawn by its app).
     bool accepts_requests(uint64_t figure_id, std::string* why = nullptr) const;

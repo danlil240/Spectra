@@ -1835,6 +1835,11 @@ std::string FigureModel::series_type(uint64_t figure_id, uint32_t series_index) 
     return it->second.series[series_index].type;
 }
 
+bool FigureModel::has_structured_data(uint64_t figure_id, uint32_t series_index) const
+{
+    return is_stats_series_type(series_type(figure_id, series_index));
+}
+
 bool FigureModel::get_axis_limits(uint64_t figure_id,
                                   uint32_t axes_index,
                                   double&  x_min,

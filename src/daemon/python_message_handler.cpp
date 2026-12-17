@@ -10,7 +10,6 @@
 #include "../ipc/series_style_state.hpp"
 #include "../ipc/style3d_state.hpp"
 #include "figure_export.hpp"
-#include "ui/app/figure_snapshot.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -958,9 +957,9 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
         return HandleResult::Continue;
     }
 
-    // Statistical series carry a structured payload (figure_snapshot.hpp):
-    // appending floats to it would corrupt it.  Clients resend it with set_data.
-    if (is_stats_series_type(ctx.fig_model.series_type(req->figure_id, req->series_index)))
+    // Statistical series carry a structured payload: appending floats to it
+    // would corrupt it.  Clients resend it with set_data.
+    if (ctx.fig_model.has_structured_data(req->figure_id, req->series_index))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),

@@ -157,6 +157,15 @@ ShapeSeries3D& ShapeSeries3D::arrow_head(float length_frac, float radius_mult)
 
 // ── Bulk operations ─────────────────────────────────────────────────────────
 
+ShapeSeries3D& ShapeSeries3D::add_shape(const ShapeDef3D& def)
+{
+    shapes_.push_back(def);
+    shapes_.back().segments = std::max(def.segments, 3);
+    dirty_                  = true;
+    geometry_stale_         = true;
+    return *this;
+}
+
 ShapeSeries3D& ShapeSeries3D::clear_shapes()
 {
     shapes_.clear();

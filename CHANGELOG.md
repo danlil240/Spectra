@@ -22,9 +22,31 @@ summarise the main changes rather than listing every commit.
   series, over the visible range or all data, with Copy as TSV.
 - An empty view points to where the data is, with arrows at the plot border.
 - Help menu (Keyboard Shortcuts, Documentation, About) in Spectra and spectra-px4.
+- `ShapeSeries::add_shape()`, `ShapeSeries3D::shapes()` and `ShapeSeries3D::add_shape()` copy
+  shape definitions between series; `ChunkedLineSeries::chunk_size()` reads the storage chunk size.
+- `Axes::explicit_xlim()` and `explicit_ylim()` return the fixed limits, or nothing while the
+  axis is autoscaled.
+- `Axes3D` gets the same getters (`explicit_zlim()` too) and `clear_xlim()` / `clear_ylim()` /
+  `clear_zlim()`. `ImageSeries::extent_set()` and `clear_extent()`;
+  `ContourSeries::explicit_extent()`, `clear_extent()`, `level_count()`, `explicit_levels()`,
+  `explicit_coordinates()` and `clear_colormap_range()`; `Colormap::custom_colors()` returns the colours a custom map was made
+  from.
+- `AxesBase::adopt_series()` adds a series made elsewhere and keeps its own colour and sizes.
 
 ### Changed
 
+- `spectra-backend` refuses a client that speaks another IPC protocol version, with a reason
+  that names both versions (error 426), instead of accepting it and failing later. The Python and
+  Rust clients, a C++ app and `spectra-window` show that reason; older releases only reported an
+  unexpected message type.
+- `.spectra` figure files are version 8: every property of the figure, its axes and series in one
+  FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
+  Files and workspaces saved now open only in this version and later; files of every older version
+  still load. Version 8 keeps what version 7 lost or changed: autoscaled 3D limits, image extents
+  and contour levels stay automatic, custom colormaps of scatter and surface series, the camera's
+  up axis, and the double offsets of every 2D series type. A plugin series is limited to about
+  2 GB of data (version 7: 4 GB). Not kept, as nothing draws them: the border, tick, minor grid
+  and despine settings of 3D axes, and the line width of series other than lines.
 - Spectra, spectra-px4 and spectra-ros share one menu layout (File, Edit, View, Plot, app menus,
   Tools, Help) and one shortcut table. Moved keys: spectra-ros Save Session is Ctrl+S (was
   Ctrl+Shift+W), Open Session Ctrl+O, Save Session As Ctrl+Shift+S, Screenshot F12; in
@@ -43,6 +65,23 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A saved streaming plot keeps its live time window (`Axes::presented_buffer()` and a pinned right
+  edge); it used to reopen showing all the data. New getter
+  `Axes::presented_buffer_right_edge()`.
+- Saving and opening no longer lose work silently. File > Save fails with an error, and keeps
+  the file, the unsaved state and the autosave, when a figure cannot be saved (it used to write
+  the workspace without it and delete the autosave). Save Figure writes a temporary file and
+  renames it, so a failed save keeps the old file. A `.spectra` figure cut off before its end, or
+  missing a series' data, is refused instead of opening in part. Open Figure checks the file
+  before replacing the active figure. A workspace with a damaged figure opens the rest with a
+  warning and does not become the save target, so saving cannot overwrite the file without it.
+- Saving a figure, `savefig()`, the Export dialog and windowed PNG export kept stem, 2D shape,
+  3D shape, chunked line and plugin series and the colorbar label out of the file or image.
+  They are saved now; older Spectra versions open the new files and skip what they do not know.
+- A saved figure with 2D and 3D subplots reloaded them into the same grid cell, and an empty
+  cell before a subplot was dropped; each subplot now loads back into its own cell.
+- A C++ program in multi-process mode sends chunked line series to the window. Mesh, shape and
+  plugin series are still not shown there; a warning names them.
 - About 150 findings from the round-2 UI/UX QA (IDs in each commit), among them: large Copy Data
   and Copy as Image work on X11 and XWayland without xclip, xsel or wl-copy; undo puts series
   back at their legend place and removes subplots it created; the unsaved dot no longer appears

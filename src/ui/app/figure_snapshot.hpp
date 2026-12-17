@@ -19,10 +19,15 @@
 #include <span>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/logger.hpp>
 #include <spectra/series.hpp>
 #include <spectra/series3d.hpp>
 #include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 #include <string>
 #include <utility>
@@ -308,7 +313,8 @@ inline Series* add_contour_from_payload(Axes& ax, const float p[4], PayloadReade
 // carry.
 inline const char* snapshot_series_type(const Series& s)
 {
-    if (dynamic_cast<const LineSeries*>(&s))
+    // A chunked line is sent as a plain line with all its samples.
+    if (dynamic_cast<const LineSeries*>(&s) || dynamic_cast<const ChunkedLineSeries*>(&s))
         return "line";
     if (dynamic_cast<const ScatterSeries*>(&s))
         return "scatter";
@@ -335,6 +341,22 @@ inline const char* snapshot_series_type(const Series& s)
     if (dynamic_cast<const ContourSeries*>(&s))
         return "contour";
     return "";
+}
+
+// What a series the snapshot does not carry is called in the warning
+// figure_to_snapshot() logs.  The float payload cannot hold mesh indices,
+// shape text or plugin bytes exactly.
+inline const char* snapshot_unsent_series_kind(const Series& s)
+{
+    if (dynamic_cast<const MeshSeries*>(&s))
+        return "mesh";
+    if (dynamic_cast<const ShapeSeries*>(&s))
+        return "shapes";
+    if (dynamic_cast<const ShapeSeries3D*>(&s))
+        return "3D shapes";
+    if (dynamic_cast<const CustomSeries*>(&s))
+        return "plugin series";
+    return "unknown series type";
 }
 
 inline bool is_stats_series_type(const std::string& t)
@@ -379,6 +401,12 @@ inline bool encode_snapshot_series_data(const Series& s, ipc::SnapshotSeriesStat
     if (auto* line = dynamic_cast<const LineSeries*>(&s))
     {
         interleave2(line->x_data(), line->y_data());
+        return true;
+    }
+    if (auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
+    {
+        const size_t n = chunked->point_count();
+        interleave2(chunked->x_range(0, n), chunked->y_range(0, n));
         return true;
     }
     if (auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
@@ -891,6 +919,8 @@ inline ipc::SnapshotFigureState figure_to_snapshot(const Figure& fig, uint64_t f
                 ss.draw_style = ipc::draw_style_to_wire(line->draw_style());
                 ss.dense_mode = ipc::dense_mode_to_wire(line->dense_mode());
             }
+            else if (auto* chunked = dynamic_cast<const ChunkedLineSeries*>(&s))
+                ss.line_width = chunked->width();
             else if (auto* scatter = dynamic_cast<const ScatterSeries*>(&s))
                 ss.marker_size = scatter->size();
             else if (auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
@@ -926,6 +956,35 @@ inline ipc::SnapshotFigureState figure_to_snapshot(const Figure& fig, uint64_t f
             }
             snap.series.push_back(std::move(ss));
         });
+
+    // Series the snapshot cannot carry are not shown by the window: name them.
+    std::string not_sent;
+    size_t      not_sent_count = 0;
+    auto        note_unsent    = [&](const AxesBase* ax)
+    {
+        if (!ax)
+            return;
+        for (const auto& s_ptr : ax->series())
+        {
+            if (!s_ptr || snapshot_series_type(*s_ptr)[0] != '\0')
+                continue;
+            if (!not_sent.empty())
+                not_sent += ", ";
+            not_sent += "'" + s_ptr->label() + "' (" + snapshot_unsent_series_kind(*s_ptr) + ")";
+            ++not_sent_count;
+        }
+    };
+    for (size_t slot = 0; slot < slots; ++slot)
+        note_unsent(snapshot_axes_at(fig, slot));
+    for (size_t host : snapshot_twin_hosts(fig))
+        note_unsent(fig.axes()[host]->twin());
+    if (not_sent_count > 0)
+        SPECTRA_LOG_WARN("ipc",
+                         "figure {}: {} series not shown in multi-process windows (not "
+                         "supported there yet): {}",
+                         figure_id,
+                         not_sent_count,
+                         not_sent);
 
     return snap;
 }

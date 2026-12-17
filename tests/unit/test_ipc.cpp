@@ -132,6 +132,52 @@ TEST(IpcCodec, PayloadDecoderEmptyBuffer)
 // Hello/Welcome Payload Round-Trip
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// The backend refuses another protocol major version with a reason the
+// client can show (handle_hello answers RESP_ERR ERR_PROTOCOL_VERSION).
+TEST(IpcCodec, ProtocolMismatchHasAReason)
+{
+    HelloPayload hello;
+    EXPECT_FALSE(protocol_mismatch_reason(hello).has_value());
+    hello.protocol_minor = PROTOCOL_MINOR + 5;   // minors only add messages
+    EXPECT_FALSE(protocol_mismatch_reason(hello).has_value());
+
+    hello.protocol_major = PROTOCOL_MAJOR + 1;
+    const auto reason    = protocol_mismatch_reason(hello);
+    ASSERT_TRUE(reason.has_value());
+    EXPECT_NE(reason->find("protocol " + std::to_string(PROTOCOL_MAJOR)), std::string::npos);
+    EXPECT_NE(reason->find("protocol " + std::to_string(PROTOCOL_MAJOR + 1)), std::string::npos);
+
+    // The reason survives the RESP_ERR codec unchanged.
+    const auto bytes = encode_resp_err({0, ERR_PROTOCOL_VERSION, *reason});
+    const auto back  = decode_resp_err(bytes);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_EQ(back->code, ERR_PROTOCOL_VERSION);
+    EXPECT_EQ(back->message, *reason);
+}
+
+// The C++ clients log the backend's refusal reason when HELLO gets RESP_ERR.
+TEST(IpcCodec, HandshakeFailureNamesTheRefusal)
+{
+    HelloPayload hello;
+    hello.protocol_major = PROTOCOL_MAJOR + 1;
+    const auto reason    = protocol_mismatch_reason(hello);
+    ASSERT_TRUE(reason.has_value());
+
+    Message refusal;
+    refusal.header.type    = MessageType::RESP_ERR;
+    refusal.payload        = encode_resp_err({0, ERR_PROTOCOL_VERSION, *reason});
+    const std::string text = handshake_failure(refusal);
+    EXPECT_NE(text.find("426"), std::string::npos) << text;
+    EXPECT_NE(text.find(*reason), std::string::npos) << text;
+
+    refusal.payload = {1, 2, 3};
+    EXPECT_NE(handshake_failure(refusal).find("does not decode"), std::string::npos);
+    EXPECT_NE(handshake_failure(std::nullopt).find("closed"), std::string::npos);
+    Message other;
+    other.header.type = MessageType::STATE_SNAPSHOT;
+    EXPECT_NE(handshake_failure(other).find("instead of WELCOME"), std::string::npos);
+}
+
 TEST(IpcCodec, HelloRoundTrip)
 {
     HelloPayload hello;

@@ -372,7 +372,7 @@ void App::run_multiproc()
         auto welcome_msg = conn->recv();
         if (!welcome_msg || welcome_msg->header.type != ipc::MessageType::WELCOME)
         {
-            SPECTRA_LOG_ERROR("app", "Did not receive WELCOME from backend");
+            SPECTRA_LOG_ERROR("app", "No WELCOME: {}", ipc::handshake_failure(welcome_msg));
             return;
         }
         auto wp = ipc::decode_welcome(welcome_msg->payload);

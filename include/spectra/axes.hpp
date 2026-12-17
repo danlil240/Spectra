@@ -107,6 +107,11 @@ class AxesBase
     /// Always prefer this over series_mut().clear().
     void clear_series();
 
+    /// Add a series made elsewhere (a copy, a loaded file).  Unlike the
+    /// factories (line(), scatter(), ...) it keeps the series' own colour and
+    /// sizes.  Returns the series.
+    Series& adopt_series(std::unique_ptr<Series> series);
+
     /// Remove a single series by index (0-based).  Returns false if out of range.
     bool remove_series(size_t index);
 
@@ -401,6 +406,11 @@ class Axes : public AxesBase
     void clear_xlim();
     /// @brief Remove the fixed y limits and return to autoscale.
     void clear_ylim();
+    /// @brief The fixed x limits (xlim(), or frozen by AutoscaleMode::Manual),
+    /// or nothing while x is autoscaled.
+    std::optional<AxisLimits> explicit_xlim() const { return xlim_; }
+    /// @brief The fixed y limits, or nothing while y is autoscaled.
+    std::optional<AxisLimits> explicit_ylim() const { return ylim_; }
     /// @brief Set the axes title.
     void title(const std::string& t);
     /// @brief Set the x-axis label.
@@ -566,6 +576,11 @@ class Axes : public AxesBase
     /// Right edge the live window follows: the pinned right edge when one is
     /// set, else the latest x sample.  nullopt without a presented buffer or data.
     std::optional<double> presented_buffer_head() const;
+    /// The pinned right edge (set_presented_buffer_right_edge()), if any.
+    std::optional<double> presented_buffer_right_edge() const
+    {
+        return presented_buffer_right_edge_;
+    }
 
     /// Re-enable live X-follow without clearing any manual Y override.
     /// No-op if no presented_buffer has been configured.

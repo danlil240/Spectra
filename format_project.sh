@@ -148,7 +148,8 @@ is_excluded()
 {
     case "$1" in
         third_party/* | */third_party/* | _deps/* | */_deps/* | build/* | build[-_]*/* \
-            | src/gpu/shaders/* | tests/golden/baseline/* | tests/golden/output/*)
+            | src/gpu/shaders/* | src/doc/generated/* | tests/golden/baseline/* \
+            | tests/golden/output/*)
             return 0
             ;;
     esac

@@ -158,6 +158,25 @@ foreach(FBS_FILE ${SPECTRA_FBS_FILES})
     )
 endforeach()
 
+# Document state (src/doc/schema): the object API is the state type, so it also
+# gets operator== (--gen-compare).  tools/generate_doc_state.py writes the rest
+# of the document code from the same schema.
+set(SPECTRA_DOC_FBS "${CMAKE_CURRENT_SOURCE_DIR}/src/doc/schema/doc_state.fbs")
+set(_spectra_doc_header "${SPECTRA_FBS_CPP_OUT}/doc_state_generated.h")
+list(APPEND FLATBUFFERS_GENERATED_HEADERS ${_spectra_doc_header})
+add_custom_command(
+    OUTPUT  ${_spectra_doc_header}
+    COMMAND ${_spectra_flatc_cmd}
+            --cpp
+            --gen-object-api
+            --gen-compare
+            --scoped-enums
+            -o "${SPECTRA_FBS_CPP_OUT}"
+            "${SPECTRA_DOC_FBS}"
+    DEPENDS ${SPECTRA_DOC_FBS} ${_spectra_flatc_dep}
+    COMMENT "FlatBuffers: compiling doc_state.fbs -> C++"
+)
+
 add_custom_target(spectra_flatbuffers_gen
     DEPENDS ${FLATBUFFERS_GENERATED_HEADERS}
 )

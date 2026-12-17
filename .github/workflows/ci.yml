@@ -49,6 +49,21 @@ jobs:
       - name: Check core includes no add-on code
         run: python3 tools/check_core_addon_free.py
 
+      # Rendering, file export and the headless core should not depend on the
+      # UI: the counts of such includes may only go down.
+      - name: Check layer include limits
+        run: python3 tools/check_layer_includes.py
+
+      # Every Series subclass is saved to .spectra files (and so to savefig and
+      # export copies) and is part of the every-type round-trip tests.
+      - name: Check every series type is saved and tested
+        run: python3 tools/check_series_coverage.py
+
+      # Every public setter of the figure classes is in the document state
+      # (src/doc) or listed in src/doc/schema/excluded_setters.txt with a reason.
+      - name: Check every public setter is saved or excluded
+        run: python3 tools/check_doc_properties.py
+
       # Scripts must stay LF (see .gitattributes); a CRLF shebang breaks them
       # under WSL / Linux with "env: 'bash\r': No such file or directory".
       - name: Check scripts have LF line endings
@@ -481,6 +496,10 @@ jobs:
 
       - name: Generated FlatBuffers code is up to date
         run: rust/generate_flatbuffers.sh --check
+
+      # src/doc/generated comes from src/doc/schema/doc_state.fbs (same flatc).
+      - name: Generated document-state code is up to date
+        run: python3 tools/generate_doc_state.py --check
 
       - name: Pin Vulkan ICD to lavapipe
         uses: ./.github/actions/pin-lavapipe

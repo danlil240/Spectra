@@ -1,0 +1,423 @@
+// Round trips of every document-state property.  The tests themselves are
+// generated from src/doc/schema/doc_state.fbs (doc_state_tests.inc); this file
+// gives them a C++ object to map to and from.
+
+#include <gtest/gtest.h>
+#include <limits>
+#include <set>
+#include <string>
+#include <spectra/annotation.hpp>
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/custom_series.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
+
+#include "doc/doc_state.hpp"
+#include "doc_compare.hpp"
+#include "doc_fixture.hpp"
+
+using namespace spectra;
+using namespace spectra::doc;
+
+namespace
+{
+
+// A new C++ object of the node type of state S, kept alive by its owner.
+template <class S>
+struct Fresh;
+
+template <>
+struct Fresh<fb::FigureStateT>
+{
+    Figure object;
+};
+
+template <>
+struct Fresh<fb::AxesStateT>
+{
+    Figure figure;
+    Axes&  object = figure.subplot(1, 1, 1);
+};
+
+template <>
+struct Fresh<fb::Axes3DStateT>
+{
+    Figure  figure;
+    Axes3D& object = figure.subplot3d(1, 1, 1);
+};
+
+template <>
+struct Fresh<fb::AnnotationStateT>
+{
+    TextAnnotation object{0.0f, 0.0f, ""};
+};
+
+// What every series has, on a line series.
+template <>
+struct Fresh<fb::SeriesStateT>
+{
+    std::unique_ptr<LineSeries> owner  = std::make_unique<LineSeries>();
+    Series&                     object = *owner;
+};
+
+template <class T>
+std::unique_ptr<T> new_series()
+{
+    return std::make_unique<T>();
+}
+
+template <>
+std::unique_ptr<CustomSeries> new_series<CustomSeries>()
+{
+    return std::make_unique<CustomSeries>("plugin_type");
+}
+
+template <class T>
+struct FreshSeries
+{
+    std::unique_ptr<T> owner  = new_series<T>();
+    T&                 object = *owner;
+};
+
+#define SPECTRA_FRESH_KIND(State, Class)            \
+    template <>                                     \
+    struct Fresh<fb::State##T> : FreshSeries<Class> \
+    {                                               \
+    };
+SPECTRA_DOC_SERIES_KIND(SPECTRA_FRESH_KIND)
+#undef SPECTRA_FRESH_KIND
+
+template <class S>
+void expect_same(const S& got, const S& want, const char* path)
+{
+    const auto d = diff(want, got);
+    EXPECT_TRUE(d.empty()) << path << " changed: " << prop_names<S>(d);
+}
+
+template <class S>
+S through_file(const S& s)
+{
+    const std::vector<uint8_t> bytes = encode(s);
+    std::optional<S>           back  = decode<S>(bytes);
+    EXPECT_TRUE(back.has_value()) << "encoded state does not verify";
+    return back ? std::move(*back) : S{};
+}
+
+template <class S>
+S through_object(const S& s)
+{
+    Fresh<S> fresh;
+    apply(s, fresh.object);
+    return capture(fresh.object);
+}
+
+template <class S>
+void check_defaults()
+{
+    Fresh<S> fresh;
+    expect_same(capture(fresh.object), S{}, "a new object");
+}
+
+template <class S>
+void check_state(const S& s)
+{
+    expect_same(through_file(s), s, "the file encoding");
+    expect_same(through_object(s), s, "the mapping to the C++ object");
+}
+
+// Every property set, then every property back to its default: the paths that
+// clear or reset a value run with something to clear.
+template <class S>
+void check_reset(const S& s)
+{
+    Fresh<S> fresh;
+    apply(s, fresh.object);
+    apply(S{}, fresh.object);
+    expect_same(capture(fresh.object), S{}, "a reset to the defaults");
+}
+
+template <class S, class P>
+void check_property(const S& s, P prop)
+{
+    // The sample must differ from the default in this property alone, or the
+    // round trips below would prove nothing about it.
+    ASSERT_EQ(diff(S{}, s), std::vector<P>{prop});
+    check_state(s);
+}
+
+}   // namespace
+
+TEST(DocState, EncodeWritesDefaults)
+{
+    const std::vector<uint8_t> bytes = encode(fb::FigureStateT{});
+    // flatc's tables derive from flatbuffers::Table privately.
+    const auto* root = reinterpret_cast<const flatbuffers::Table*>(
+        flatbuffers::GetRoot<fb::FigureState>(bytes.data()));
+    EXPECT_TRUE(root->CheckField(fb::FigureState::VT_WIDTH));
+    EXPECT_TRUE(root->CheckField(fb::FigureState::VT_CONSTRAINED_LAYOUT));
+    // An absent table or struct stays absent: it means "automatic".
+    EXPECT_FALSE(root->CheckField(fb::FigureState::VT_BACKGROUND));
+}
+
+TEST(DocState, DecodeRejectsGarbage)
+{
+    const std::vector<uint8_t> bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+    EXPECT_FALSE(decode<fb::AxesStateT>(bytes).has_value());
+    EXPECT_FALSE(decode<fb::AxesStateT>({}).has_value());
+}
+
+TEST(DocDocument, CapturesEverySeriesType)
+{
+    Figure fig;
+    test::build_fixture_figure(fig);
+    const fb::FigureDocT     doc = capture_document(fig);
+    std::set<fb::SeriesKind> kinds;
+    for (const auto& e : doc.series)
+        kinds.insert(e->kind.type);
+    std::set<fb::SeriesKind> every;
+    for (auto k = static_cast<int>(fb::SeriesKind::MIN) + 1;
+         k <= static_cast<int>(fb::SeriesKind::MAX);
+         ++k)
+        every.insert(static_cast<fb::SeriesKind>(k));
+    EXPECT_EQ(kinds, every);
+}
+
+TEST(DocDocument, RoundTripsThroughBytesAndANewFigure)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    const fb::FigureDocT want = capture_document(src);
+
+    std::optional<fb::FigureDocT> back = decode<fb::FigureDocT>(encode(want));
+    ASSERT_TRUE(back.has_value());
+    test::expect_same_doc(*back, want);
+
+    Figure dst;
+    ASSERT_TRUE(apply_document(*back, dst));
+    test::expect_same_doc(capture_document(dst), want);
+}
+
+TEST(DocSamples, RoundTripEverySeriesType)
+{
+    // Blocks of 4 points: the chunked lines come in several buffers.
+    constexpr size_t BLOCK = 4;
+    Figure           src;
+    test::build_fixture_figure(src);
+    test::add_sample_variety(src);
+
+    const fb::FigureDocT                           doc = capture_document(src);
+    std::vector<std::vector<std::vector<uint8_t>>> bytes;
+    for (const Series* s : document_series(src))
+        bytes.push_back(encode_samples(*s, BLOCK));
+    ASSERT_EQ(bytes.size(), doc.series.size());
+
+    Figure dst;
+    ASSERT_TRUE(apply_document(doc, dst, test::fill_from(bytes)));
+    test::expect_same_doc(capture_document(dst), doc);
+    test::expect_same_samples(test::samples_of(dst, BLOCK), test::samples_of(src, BLOCK));
+
+    // The samples are really there (not just equally empty).
+    size_t buffers = 0;
+    for (const auto& b : bytes)
+        buffers += b.size();
+    EXPECT_GT(buffers, bytes.size());   // the chunked lines split
+}
+
+TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
+{
+    constexpr size_t BLOCK = 4;
+    Figure           fig;
+    test::build_fixture_figure(fig);
+    test::add_sample_variety(fig);
+    for (const Series* s : document_series(fig))
+    {
+        std::vector<std::vector<uint8_t>> written;
+        ASSERT_TRUE(write_samples(
+            *s,
+            [&written](std::span<const uint8_t> b)
+            {
+                written.emplace_back(b.begin(), b.end());
+                return true;
+            },
+            BLOCK));
+        EXPECT_EQ(written, encode_samples(*s, BLOCK)) << s->label();
+    }
+
+    // A writer that stops stops the series.
+    ChunkedLineSeries c;
+    c.append_batch(test::fixture_ramp(10, 1.0f), test::fixture_ramp(10, 2.0f));
+    int calls = 0;
+    EXPECT_FALSE(write_samples(
+        c,
+        [&calls](std::span<const uint8_t>)
+        {
+            ++calls;
+            return false;
+        },
+        BLOCK));
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(DocDocument, BuildAndFinishMatchApplyDocument)
+{
+    constexpr size_t BLOCK = 4;
+    Figure           src;
+    test::build_fixture_figure(src);
+    test::add_sample_variety(src);
+    const fb::FigureDocT doc     = capture_document(src);
+    const auto           samples = test::samples_of(src, BLOCK);
+
+    Figure dst;
+    auto   series = build_document(doc, dst);
+    ASSERT_TRUE(series.has_value());
+    ASSERT_EQ(series->size(), doc.series.size());
+    const std::vector<const Series*> srcs = document_series(src);
+    for (size_t i = 0; i < series->size(); ++i)
+    {
+        ASSERT_NE((*series)[i], nullptr);
+        for (const auto& bytes : encode_samples(*srcs[i], BLOCK))
+            ASSERT_TRUE(apply_samples(bytes, *(*series)[i]));
+    }
+    finish_document(doc, *series);
+
+    test::expect_same_doc(capture_document(dst), doc);
+    test::expect_same_samples(test::samples_of(dst, BLOCK), samples);
+}
+
+TEST(DocSamples, HistogramKeepsItsBins)
+{
+    Figure src;
+    src.subplot(1, 1, 1).histogram(test::fixture_ramp(50, 1.0f), 7);
+    const auto bytes = encode_samples(*document_series(src)[0]);
+    Figure     dst;
+    ASSERT_TRUE(apply_document(capture_document(src), dst, test::fill_from({bytes})));
+    auto* h = dynamic_cast<const HistogramSeries*>(document_series(dst)[0]);
+    ASSERT_NE(h, nullptr);
+    EXPECT_EQ(h->bins(), 7);
+    EXPECT_EQ(h->raw_values().size(), 50u);
+}
+
+TEST(DocSamples, RejectsBadBuffers)
+{
+    Figure fig;
+    Axes&  a = fig.subplot(1, 1, 1);
+    auto&  l = a.line(std::vector<float>{1, 2}, std::vector<float>{3, 4});
+    auto&  s = a.scatter(std::vector<float>{1}, std::vector<float>{2});
+    auto&  b = a.band(std::vector<float>{1, 2}, std::vector<float>{0, 0}, std::vector<float>{1, 1});
+    const std::vector<uint8_t> garbage = {1, 2, 3, 4, 5, 6, 7, 8};
+    EXPECT_FALSE(apply_samples(garbage, l));
+    EXPECT_FALSE(apply_samples(encode_samples(l)[0], s));   // another type
+
+    // Sizes that disagree leave the series as it was.
+    flatbuffers::FlatBufferBuilder fbb;
+    const std::vector<float>       three = {1, 2, 3};
+    const std::vector<float>       two   = {1, 2};
+    auto                           band  = fb::CreateBandData(fbb,
+                                   fbb.CreateVector(three),
+                                   fbb.CreateVector(two),
+                                   fbb.CreateVector(three));
+    fbb.Finish(fb::CreateSeriesData(fbb, 0.0, 0.0, fb::SeriesSamples::BandData, band.Union()));
+    EXPECT_FALSE(apply_samples({fbb.GetBufferPointer(), fbb.GetSize()}, b));
+    EXPECT_EQ(b.x_values().size(), 2u);
+
+    // A mesh index past the last vertex.
+    Axes3D&                        a3 = fig.subplot3d(1, 2, 2);
+    std::vector<float>             v(18, 0.0f);
+    std::vector<uint32_t>          i = {0, 1, 2};
+    auto&                          m = a3.mesh(v, i);
+    flatbuffers::FlatBufferBuilder mb;
+    const std::vector<uint32_t>    bad = {0, 1, 3};
+    auto mesh = fb::CreateMeshData(mb, mb.CreateVector(v), mb.CreateVector(bad));
+    mb.Finish(fb::CreateSeriesData(mb, 0.0, 0.0, fb::SeriesSamples::MeshData, mesh.Union()));
+    EXPECT_FALSE(apply_samples({mb.GetBufferPointer(), mb.GetSize()}, m));
+}
+
+TEST(DocDocument, SkipsSeriesOfUnknownType)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    fb::FigureDocT doc = capture_document(src);
+    doc.series.front()->kind.Reset();   // as a newer type reads here
+    Figure dst;
+    ASSERT_TRUE(apply_document(doc, dst));
+    EXPECT_EQ(capture_document(dst).series.size(), doc.series.size() - 1);
+}
+
+TEST(DocDocument, BoundsCountsFromOutside)
+{
+    // Each of these sizes an allocation: a file or message cannot ask for more
+    // than the schema's range.
+    constexpr int HUGE_INT = std::numeric_limits<int>::max();
+
+    Figure fig;
+    fig.subplot(1, 1, 1);
+    HistogramSeries     h;
+    fb::HistogramStateT hs;
+    hs.bins = HUGE_INT;
+    apply(hs, h);
+    EXPECT_EQ(h.bins(), 1000000);
+
+    ViolinSeries     v;
+    fb::ViolinStateT vs;
+    vs.resolution = HUGE_INT;
+    apply(vs, v);
+    EXPECT_EQ(v.resolution(), 100000);
+
+    ContourSeries     c;
+    fb::ContourStateT cs;
+    cs.level_count = HUGE_INT;
+    apply(cs, c);
+    EXPECT_EQ(c.level_count(), 1000);
+
+    SurfaceSeries     sf;
+    fb::SurfaceStateT ss;
+    ss.contour_levels = HUGE_INT;
+    apply(ss, sf);
+    EXPECT_EQ(sf.contour_levels(), 1000);
+
+    ChunkedLineSeries     cl;
+    fb::ChunkedLineStateT cls;
+    cls.chunk_size = std::numeric_limits<uint64_t>::max();
+    apply(cls, cl);
+    EXPECT_EQ(cl.chunk_size(), size_t{1} << 24);
+
+    ShapeSeries      sh;
+    fb::ShapesStateT shs;
+    auto             def = std::make_unique<fb::ShapeDefT>();
+    def->segments        = HUGE_INT;
+    shs.shapes.push_back(std::move(def));
+    apply(shs, sh);
+    ASSERT_EQ(sh.shapes().size(), 1u);
+    EXPECT_EQ(sh.shapes()[0].segments, 65536);
+
+    // A grid too large to lay out is refused.
+    fb::FigureDocT doc = capture_document(fig);
+    doc.grid_rows      = 100000;
+    doc.grid_cols      = 100000;
+    Figure dst;
+    EXPECT_FALSE(apply_document(doc, dst));
+}
+
+TEST(DocDocument, RejectsBadIndices)
+{
+    Figure src;
+    test::build_fixture_figure(src);
+    fb::FigureDocT doc      = capture_document(src);
+    doc.series.back()->axes = static_cast<uint32_t>(doc.axes.size());
+    Figure dst;
+    EXPECT_FALSE(apply_document(doc, dst));
+
+    fb::FigureDocT twin    = capture_document(src);
+    twin.axes.back()->cell = twin.grid_rows * twin.grid_cols;
+    Figure dst2;
+    EXPECT_FALSE(apply_document(twin, dst2));
+}
+
+#include "doc/generated/doc_state_tests.inc"

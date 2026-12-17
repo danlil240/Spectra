@@ -645,6 +645,22 @@ pub(crate) fn decode_resp_ok(data: &[u8]) -> u64 {
         .unwrap_or(0)
 }
 
+/// An error response as the backend sends it (tests only: clients never send one).
+#[cfg(test)]
+pub(crate) fn encode_resp_err(request_id: u64, code: u32, message: &str) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128);
+    let message = fbb.create_string(message);
+    let root = fb::RespErrPayload::create(
+        &mut fbb,
+        &fb::RespErrPayloadArgs {
+            request_id,
+            code,
+            message: Some(message),
+        },
+    );
+    finish(fbb, root)
+}
+
 pub(crate) fn decode_resp_err(data: &[u8]) -> (u64, u32, String) {
     if is_fb(data) {
         if let Ok(r) = root::<fb::RespErrPayload>(data) {

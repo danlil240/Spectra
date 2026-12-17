@@ -39,3 +39,7 @@ packaging/apt/* text eol=lf
 *.ttf           binary
 *.otf           binary
 *.spv           binary
+*.spectra       binary
+
+# Written by tools/generate_doc_state.py; collapsed in diffs.
+src/doc/generated/** linguist-generated=true

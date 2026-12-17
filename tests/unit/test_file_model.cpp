@@ -11,7 +11,9 @@
     #include <cstdlib>
     #include <filesystem>
     #include <fstream>
+    #include <iterator>
     #include <memory>
+    #include <optional>
     #include <spectra/axes.hpp>
     #include <spectra/figure.hpp>
     #include <spectra/figure_registry.hpp>
@@ -701,6 +703,69 @@ TEST(DocumentSession, AutosaveWritesWhileModifiedAndCleansUp)
         files += e.is_regular_file() ? 1 : 0;
     EXPECT_EQ(files, 2u);
     EXPECT_TRUE(fs::exists(DocumentSession::recovery_info_path(autosave_path)));
+    fs::remove_all(dir);
+}
+
+// A figure that cannot be encoded fails the save: the old file, the modified
+// state and the autosave are all kept.
+TEST(DocumentSession, FailedEncodeKeepsFileStateAndAutosave)
+{
+    const fs::path dir  = fresh_dir("encode_fails");
+    const fs::path path = dir / "kept.spectra";
+    auto           fig  = figure_with_line();
+    {
+        std::ofstream f(path, std::ios::binary);
+        f << "old contents";
+    }
+
+    bool            fail = false;
+    ui::ToastQueue  toasts;
+    DocumentSession doc;
+    doc.set_toasts(&toasts);
+    doc.set_snapshot_fn([&]() { return snapshot_of({{1, fig.get()}}); });
+    doc.set_encode_fn(
+        [&]() -> std::optional<std::string>
+        {
+            if (fail)
+                return std::nullopt;
+            return WorkspaceDocument::encode({"{}", {}});
+        });
+    doc.enable_autosave((dir / "autosave").string());
+    doc.autosave().set_debounce(std::chrono::seconds(0));
+    doc.autosave().set_interval(std::chrono::seconds(0));
+    const std::string autosave_path = doc.autosave().autosave_path();
+
+    doc.detect_changes();
+    fig->axes()[0]->title("edited");
+    doc.detect_changes();
+    doc.tick_autosave();
+    ASSERT_TRUE(fs::exists(autosave_path));
+    const auto autosave_size = fs::file_size(autosave_path);
+
+    fail = true;
+    EXPECT_FALSE(doc.save_to(path.string()));
+    EXPECT_TRUE(doc.is_modified());
+    EXPECT_TRUE(fs::exists(autosave_path));
+    {
+        // Closed again before the next save: Windows cannot rename over an open file.
+        std::ifstream in(path, std::ios::binary);
+        std::string   contents((std::istreambuf_iterator<char>(in)),
+                             std::istreambuf_iterator<char>());
+        EXPECT_EQ(contents, "old contents");
+    }
+    EXPECT_NE(doc.display_name(), "kept.spectra");
+
+    // A later autosave that cannot encode keeps the last good one.
+    fig->axes()[0]->title("edited again");
+    doc.detect_changes();
+    doc.tick_autosave();
+    ASSERT_TRUE(fs::exists(autosave_path));
+    EXPECT_EQ(fs::file_size(autosave_path), autosave_size);
+    EXPECT_EQ(WorkspaceDocument::sniff_file(autosave_path), SpectraFileKind::WorkspaceDocument);
+
+    fail = false;
+    EXPECT_TRUE(doc.save_to(path.string()));
+    EXPECT_FALSE(doc.is_modified());
     fs::remove_all(dir);
 }
 
@@ -1467,6 +1532,7 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     const fs::path dir = fresh_dir("roundtrip");
     auto           fig = figure_with_line();
     fig->axes()[0]->title("Pressure");
+    fig->axes()[0]->presented_buffer(1.5f);   // a live plot keeps its time window
     const FigureId id = registry_.register_figure(std::move(fig));
     auto&          ui = build(id);
     ASSERT_EQ(ui.fig_mgr->count(), 1u);
@@ -1494,6 +1560,8 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     ASSERT_NE(back, nullptr);
     ASSERT_EQ(back->axes().size(), 1u);
     EXPECT_EQ(back->axes()[0]->get_title(), "Pressure");
+    EXPECT_TRUE(back->axes()[0]->is_presented_buffer_following());
+    EXPECT_FLOAT_EQ(back->axes()[0]->presented_buffer_seconds(), 1.5f);
     ASSERT_EQ(back->axes()[0]->series().size(), 1u);
     auto* line = dynamic_cast<LineSeries*>(back->axes()[0]->series()[0].get());
     ASSERT_NE(line, nullptr);
@@ -1507,6 +1575,35 @@ TEST_F(FileModelFixture, SaveThenOpenRestoresFiguresWithData)
     // Opening a missing file fails with an error toast.
     EXPECT_FALSE(ui2.open_file_fn((dir / "gone.spectra").string()));
     EXPECT_EQ(ui2.toasts.toasts().back().kind, ui::ToastKind::Error);
+    fs::remove_all(dir);
+}
+
+// A damaged figure in a workspace is reported, and the file does not become
+// the save target (saving would write it again without that figure).
+TEST_F(FileModelFixture, DamagedFigureInWorkspaceIsReportedAndNotAdopted)
+{
+    const fs::path dir  = fresh_dir("damaged");
+    const auto     path = (dir / "partly.spectra").string();
+    auto           fig  = figure_with_line();
+    {
+        WorkspaceDocumentContents c;
+        c.workspace_json = "{}";
+        std::ostringstream os(std::ios::binary);
+        ASSERT_TRUE(FigureSerializer::save(os, *fig));
+        c.figure_blobs.push_back(os.str());
+        c.figure_blobs.push_back(os.str().substr(0, os.str().size() / 2));   // cut off
+        std::string error;
+        ASSERT_TRUE(WorkspaceDocument::write_file(path, WorkspaceDocument::encode(c), &error))
+            << error;
+    }
+
+    auto& ui = build(INVALID_FIGURE_ID);
+    ASSERT_EQ(ui.fig_mgr->count(), 0u);
+    ASSERT_TRUE(ui.open_file_fn);
+    ASSERT_TRUE(ui.open_file_fn(path));
+    EXPECT_EQ(ui.fig_mgr->count(), 1u);
+    EXPECT_TRUE(ui.document.path().empty());
+    EXPECT_EQ(ui.toasts.toasts().back().kind, ui::ToastKind::Warning);
     fs::remove_all(dir);
 }
 

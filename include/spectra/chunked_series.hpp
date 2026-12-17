@@ -87,7 +87,8 @@ class ChunkedLineSeries : public Series
     [[nodiscard]] std::size_t memory_budget() const;
 
     /// Set the chunk size (number of floats per chunk).
-    ChunkedLineSeries& set_chunk_size(std::size_t size);
+    ChunkedLineSeries&        set_chunk_size(std::size_t size);
+    [[nodiscard]] std::size_t chunk_size() const;
 
     /// Line width.
     ChunkedLineSeries&  width(float w);

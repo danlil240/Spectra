@@ -121,6 +121,9 @@ class ShapeSeries : public Series
     // Add a text annotation at data-space coordinates (x, y).
     ShapeSeries& text(float x, float y, const std::string& content);
 
+    // Add a complete shape definition (e.g. one read back from shapes()).
+    ShapeSeries& add_shape(ShapeDef def);
+
     // ── Per-shape style modifiers (apply to the last added shape) ──
 
     ShapeSeries& fill_color(const Color& c);

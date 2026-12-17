@@ -1,0 +1,118 @@
+# Public setters that are not part of the document state, with the reason.
+#
+# tools/check_doc_properties.py (CI) requires every public setter of the
+# figure classes in include/spectra/ to be called by the hand mapping
+# (src/doc/*_state.cpp, src/doc/series_data.cpp) or listed here.  An entry for
+# a setter that is gone or mapped now is an error too.
+#
+# Format: Class::setter  reason.  Inherited setters are checked per leaf
+# class: name the leaf (Axes3D::show_border) or the declaring class
+# (Series::append, for every series type).  "GAP:" marks a property that
+# should be saved and is not yet: a known loss, not a decision.
+
+# ─── Known gaps ──────────────────────────────────────────────────────────────
+Axes::sharex  GAP: per-axes x share groups; the figure share modes (Figure::share_x) are saved
+Axes::sharey  GAP: per-axes y share groups; the figure share modes (Figure::share_y) are saved
+Axes::set_topic_auto_zoom  GAP: follows live topic data; becomes the autoscale mode "follow" (plan 5.1)
+
+# ─── Not drawn for 3D axes: version 8 drops them (CHANGELOG, 0.x) ───────────
+Axes3D::show_border  not drawn for 3D axes (the bounding box is box_style)
+Axes3D::despine  not drawn for 3D axes
+Axes3D::minor_grid  not drawn for 3D axes
+Axes3D::minor_ticks  not drawn for 3D axes
+Axes3D::tick_direction  not drawn for 3D axes
+
+# ─── Aliases of mapped setters ───────────────────────────────────────────────
+AxesBase::set_grid_enabled  deprecated alias of grid()
+AxesBase::set_border_enabled  deprecated alias of show_border()
+Axes3D::set_light_dir  deprecated alias of light_dir()
+Axes3D::set_lighting_enabled  deprecated alias of lighting_enabled()
+Axes3D::light_angles  sets light_dir(), which is saved
+Axes3D::show_bounding_box  shorthand for box_style(), which is saved
+SurfaceSeries::set_colormap_range  deprecated alias of colormap_range()
+SurfaceSeries::set_colormap_alpha_range  deprecated alias of colormap_alpha_range()
+TextAnnotation::position  the anchor; apply() rebuilds the annotation from the saved x and y
+Series::plot_style  sets the line style, marker, size, colour and opacity setters at once, which are saved
+LineSeries::format  MATLAB format string: sets colour, line style and marker, which are saved
+ScatterSeries::format  MATLAB format string: sets colour and marker, which are saved
+ChunkedLineSeries::format  MATLAB format string: sets colour, line style and marker, which are saved
+BarSeries::fill_style  sets fill_alpha(), edge_width() and edge_color(), which are saved
+BoxPlotSeries::fill_style  sets fill_alpha(), edge_width() and edge_color(), which are saved
+HistogramSeries::fill_style  sets fill_alpha(), edge_width() and edge_color(), which are saved
+ViolinSeries::fill_style  sets fill_alpha(), edge_width() and edge_color(), which are saved
+AxesBase::apply_style  applies a StyleSheet through setters that are saved
+Figure::apply_style  applies a StyleSheet through setters that are saved; the sheet name is saved
+
+# ─── Samples: saved by src/doc/series_data.cpp ───────────────────────────────
+Series::append  adds samples, saved as SeriesData
+LineSeries::append  adds samples, saved as SeriesData
+ScatterSeries::append  adds samples, saved as SeriesData
+LineSeries3D::append  adds samples, saved as SeriesData
+ScatterSeries3D::append  adds samples, saved as SeriesData
+ChunkedLineSeries::append  adds samples, saved as SeriesData
+ChunkedLineSeries::load_binary  reads samples from a file, saved as SeriesData
+ChunkedLineSeries::load_binary_columns  reads samples from a file, saved as SeriesData
+ChunkedLineSeries::set_data  replaces the samples, saved as SeriesData (loaded with append_batch)
+
+# ─── Shape builders: each adds a ShapeDef or edits the last one, and the
+# ─── shape list is saved (ShapesState, Shapes3DState)
+ShapeSeries::arrow  adds a shape; the shape list is saved
+ShapeSeries::circle  adds a shape; the shape list is saved
+ShapeSeries::ellipse  adds a shape; the shape list is saved
+ShapeSeries::line  adds a shape; the shape list is saved
+ShapeSeries::polygon  adds a shape; the shape list is saved
+ShapeSeries::rect  adds a shape; the shape list is saved
+ShapeSeries::ring  adds a shape; the shape list is saved
+ShapeSeries::fill_color  edits the last shape; the shape list is saved
+ShapeSeries::line_color  edits the last shape; the shape list is saved
+ShapeSeries::line_width  edits the last shape; the shape list is saved
+ShapeSeries::corner_radius  edits the last shape; the shape list is saved
+ShapeSeries::segments  edits the last shape; the shape list is saved
+ShapeSeries::arrow_head  edits the last shape; the shape list is saved
+ShapeSeries::text_align  edits the last shape; the shape list is saved
+ShapeSeries::text_valign  edits the last shape; the shape list is saved
+ShapeSeries::fill_opacity  edits the last shape; the shape list is saved
+ShapeSeries::rotation  edits the last shape; the shape list is saved
+ShapeSeries::text  adds a shape; the shape list is saved
+ShapeSeries3D::arrow3d  adds a shape; the shape list is saved
+ShapeSeries3D::box  adds a shape; the shape list is saved
+ShapeSeries3D::cone  adds a shape; the shape list is saved
+ShapeSeries3D::cylinder  adds a shape; the shape list is saved
+ShapeSeries3D::plane  adds a shape; the shape list is saved
+ShapeSeries3D::sphere  adds a shape; the shape list is saved
+ShapeSeries3D::shape_color  edits the last shape; the shape list is saved
+ShapeSeries3D::segments  edits the last shape; the shape list is saved
+ShapeSeries3D::arrow_head  edits the last shape; the shape list is saved
+
+# ─── View actions: change limits, which are saved ────────────────────────────
+Axes3D::zoom_limits  zooms by changing the limits, which are saved
+Axes3D::zoom_limits_x  zooms by changing the limits, which are saved
+Axes3D::zoom_limits_y  zooms by changing the limits, which are saved
+Axes3D::zoom_limits_z  zooms by changing the limits, which are saved
+Axes3D::pan_limits  pans by changing the limits, which are saved
+
+# ─── Derived: recomputed by layout or drawing ────────────────────────────────
+Axes::set_viewport  plot area from the layout (derived)
+Axes3D::set_viewport  plot area from the layout (derived)
+AxesBase::set_text_scale  export and headless text scale, set per render (derived)
+Figure::set_suptitle_rect  suptitle area from the layout (derived)
+Figure::set_content_height  height of an overflowing grid, from the layout (derived)
+CustomSeries::set_bounds  bounds the plugin computes after each upload (derived)
+
+# ─── Window state: per window, not per document ──────────────────────────────
+Figure::set_scroll_offset_y  scroll position of an overflowing grid in the window
+Axes3D::set_hovered_axis_arrow  mouse hover state
+
+# ─── Runtime: callbacks, wiring and threading ────────────────────────────────
+AnimationBuilder::duration  animation run settings, with its on_frame callback (runtime)
+AnimationBuilder::fps  animation run settings, with its on_frame callback (runtime)
+AnimationBuilder::loop  animation run settings, with its on_frame callback (runtime)
+AnimationBuilder::on_frame  callback (runtime)
+AnimationBuilder::record  recording to a file while it runs (runtime)
+AxesBase::set_destroyed_callback  callback (runtime)
+AxesBase::set_series_removed_callback  callback (runtime)
+AxesBase::set_event_system  event wiring (runtime)
+Series::set_event_context  event wiring (runtime)
+Series::set_wake_fn  redraw callback (runtime)
+Series::set_thread_safe  locking mode for writers on other threads (runtime)
+SeriesDirtyFlag::store  internal redraw flag (runtime)

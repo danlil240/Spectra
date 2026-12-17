@@ -45,6 +45,11 @@ class Colormap
     bool         is_none() const { return type_ == ColormapType::None; }
     bool         is_custom() const { return type_ == ColormapType::Custom; }
     bool         is_reversed() const { return reversed_; }
+    /// The colours a Custom map was made from (from_colors), empty otherwise.
+    std::span<const Color> custom_colors() const
+    {
+        return stops_ ? std::span<const Color>(*stops_) : std::span<const Color>();
+    }
 
     /// Copy with the direction set (true = high values take the low end).
     Colormap reversed(bool on) const
@@ -80,6 +85,8 @@ class Colormap
     bool         reversed_ = false;
     // Custom only: LUT_SIZE colours, shared between copies.
     std::shared_ptr<const std::vector<Color>> custom_;
+    // Custom only: the colours given to from_colors().
+    std::shared_ptr<const std::vector<Color>> stops_;
 };
 
 /// Display / parse name of a built-in colormap ("viridis", "RdBu", "gray").

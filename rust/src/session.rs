@@ -209,6 +209,7 @@ pub(crate) fn handshake_with_mode(
             let w = codec::decode_welcome(&m.payload)?;
             Ok((t, w.session_id, w.mode))
         }
+        Polled::Message(m) if m.header.msg_type == p::RESP_ERR => Err(refused(&m.payload)),
         Polled::Message(m) => Err(Error::protocol(format!(
             "expected WELCOME, got message type 0x{:04X}",
             m.header.msg_type
@@ -217,6 +218,16 @@ pub(crate) fn handshake_with_mode(
         Polled::Closed => Err(Error::connection(
             "backend closed the connection during handshake",
         )),
+    }
+}
+
+/// The backend's answer to a HELLO it refused (another protocol version), with
+/// its reason.
+fn refused(payload: &[u8]) -> Error {
+    let (_, code, message) = codec::decode_resp_err(payload);
+    Error::Backend {
+        code,
+        message: format!("the backend refused this client: {message}"),
     }
 }
 
@@ -749,5 +760,18 @@ mod tests {
     #[test]
     fn timeout_env_parsing_defaults() {
         assert!(base_timeout() > 0.0);
+    }
+
+    #[test]
+    fn refused_handshake_shows_the_backend_reason() {
+        // FlatBuffers, as spectra-backend sends it (ipc::encode_resp_err).
+        let payload = codec::encode_resp_err(0, 426, "this Spectra backend speaks IPC protocol 2");
+        match refused(&payload) {
+            Error::Backend { code, message } => {
+                assert_eq!(code, 426);
+                assert!(message.contains("speaks IPC protocol 2"), "{message}");
+            }
+            other => panic!("expected a backend error, got {other:?}"),
+        }
     }
 }

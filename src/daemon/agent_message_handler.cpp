@@ -18,6 +18,21 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
 {
     auto       hello = ipc::decode_hello(msg.payload);
     ClientType ctype = ClientType::AGENT;
+    // Another protocol major version: say why, then drop the connection.
+    if (hello)
+    {
+        if (const auto reason = ipc::protocol_mismatch_reason(*hello))
+        {
+            std::cerr << "[spectra-backend] HELLO refused (build=" << hello->agent_build
+                      << "): " << *reason << "\n";
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          ipc::ERR_PROTOCOL_VERSION,
+                          *reason);
+            return HandleResult::EraseAndContinue;
+        }
+    }
     if (hello)
     {
         ctype = classify_client(*hello);

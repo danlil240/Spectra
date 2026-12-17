@@ -90,7 +90,7 @@ void append_topic_samples_to_subscribers(DaemonContext&                        c
     if (subs.empty() || samples.empty())
         return;
     // Subscribed series keep a rolling window the size of the topic ring so
-    // memory and the per-publish SET_SERIES_DATA diff stay bounded.
+    // their memory stays bounded; the windows get the new samples only.
     const size_t max_points = ctx.topics.ring_capacity_of(name).value_or(4096u);
     const auto   fdata      = to_float_vector(samples);
     for (const auto& s : subs)

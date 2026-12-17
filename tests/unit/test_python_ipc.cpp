@@ -549,10 +549,15 @@ TEST(FigureModel, AppendSeriesData)
 
     model.set_series_data(fig_id, 0, {1.0f, 2.0f});
     auto op = model.append_series_data(fig_id, 0, {3.0f, 4.0f});
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
-    ASSERT_EQ(op.data.size(), 4u);
-    EXPECT_FLOAT_EQ(op.data[0], 1.0f);
-    EXPECT_FLOAT_EQ(op.data[2], 3.0f);
+    // The op carries the appended point; the model has both.
+    EXPECT_EQ(op.type, DiffOp::Type::APPEND_SERIES_DATA);
+    ASSERT_EQ(op.data.size(), 2u);
+    EXPECT_FLOAT_EQ(op.data[0], 3.0f);
+    EXPECT_EQ(op.f4, 2.0);
+    const auto data = model.snapshot().figures[0].series[0].data;
+    ASSERT_EQ(data.size(), 4u);
+    EXPECT_FLOAT_EQ(data[0], 1.0f);
+    EXPECT_FLOAT_EQ(data[2], 3.0f);
 }
 
 // Python sends epoch-sized values as float offsets plus a "data_origin"
@@ -601,7 +606,7 @@ TEST(FigureModel, AppendSeriesDataCarriesAxesIndexForSubplots)
     model.add_series_with_diff(fig_id, "line2", "line", 1, series_idx);
 
     auto op = model.append_series_data(fig_id, series_idx, {1.0f, 2.0f});
-    EXPECT_EQ(op.type, DiffOp::Type::SET_SERIES_DATA);
+    EXPECT_EQ(op.type, DiffOp::Type::APPEND_SERIES_DATA);
     EXPECT_EQ(op.axes_index, 1u);
 }
 

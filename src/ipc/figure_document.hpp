@@ -19,7 +19,8 @@
 namespace spectra
 {
 class Figure;
-}
+class Series;
+}   // namespace spectra
 
 namespace spectra::ipc
 {
@@ -32,7 +33,8 @@ struct FigureSamples
 {
     uint32_t             series_index = 0;
     bool                 append       = false;
-    std::vector<uint8_t> data;   // one doc::encode_samples() buffer
+    std::vector<uint8_t> data;              // one doc::encode_samples() buffer
+    uint32_t             keep_points = 0;   // after an append, keep the newest (0 = all)
 };
 
 struct FigureDocument
@@ -54,6 +56,24 @@ std::optional<FigureDocument> capture_figure_document(const Figure& figure, uint
 
 // The figure's document alone (properties and structure, no samples).
 std::vector<uint8_t> encode_figure_doc(const Figure& figure);
+
+// The series of @p figure in document order: FigureDoc.series, and the index
+// of STATE_SAMPLES.
+std::vector<const Series*> figure_series(const Figure& figure);
+
+// The samples of @p series, series @p index of its figure's document: one or
+// more blocks of at most DOCUMENT_SAMPLE_BLOCK points (the first replaces,
+// the others append).  Empty when a block does not fit in a message.
+std::vector<FigureSamples> series_samples(const Series& series, uint32_t index);
+
+// Points @p xs / @p ys appended to series @p index, a line or scatter series
+// (@p like gives the type), as STATE_SAMPLES blocks that append and then keep
+// the newest @p keep_points points (0 = all).  Empty for another series type.
+std::vector<FigureSamples> appended_samples(const Series&          like,
+                                            uint32_t               index,
+                                            std::span<const float> xs,
+                                            std::span<const float> ys,
+                                            uint32_t               keep_points);
 
 // A new figure from @p d.  nullptr when the document does not verify or does
 // not build, or a samples buffer does not apply.

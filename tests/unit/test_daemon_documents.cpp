@@ -1,0 +1,363 @@
+// The backend's figures reach the windows as documents (protocol 1.2): every
+// change a request makes to the FigureModel must leave a window's figure,
+// built from the documents and samples the model sends, equal to the figure
+// the old snapshot builds from the model's state.
+
+#include <gtest/gtest.h>
+
+#include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_stats.hpp>
+
+#include "agent/snapshot_figure_builder.hpp"
+#include "daemon/figure_model.hpp"
+#include "doc/doc_state.hpp"
+#include "ipc/figure_document.hpp"
+#include "ui/app/figure_snapshot.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+// A window's copy of one figure, fed the messages the model sends.
+struct Window
+{
+    std::unique_ptr<Figure> figure;
+    std::vector<uint8_t>    doc;
+    ipc::DocumentReceiver   receiver;
+    int                     full = 0, properties = 0, samples = 0;
+    size_t                  sample_bytes = 0;
+
+    void feed(const std::vector<ipc::Message>& messages)
+    {
+        for (const auto& m : messages)
+        {
+            auto event = receiver.receive(m);
+            if (!event)
+                continue;
+            using Kind = ipc::DocumentReceiver::Event::Kind;
+            switch (event->kind)
+            {
+                case Kind::Full:
+                    figure = ipc::build_figure(event->document);
+                    ASSERT_TRUE(figure);
+                    doc = event->document.doc;
+                    ++full;
+                    break;
+                case Kind::Properties:
+                    ASSERT_TRUE(figure);
+                    ASSERT_TRUE(ipc::update_figure(*figure, doc, event->document.doc));
+                    doc = event->document.doc;
+                    ++properties;
+                    break;
+                case Kind::Samples:
+                    ASSERT_TRUE(figure);
+                    ASSERT_TRUE(ipc::apply_figure_samples(*figure, event->samples));
+                    sample_bytes += event->samples.data.size();
+                    ++samples;
+                    break;
+            }
+        }
+    }
+};
+
+// The figure the old window built from the model's snapshot.
+std::unique_ptr<Figure> from_snapshot(daemon::FigureModel& model, uint64_t id)
+{
+    auto snap = model.snapshot({id});
+    EXPECT_EQ(snap.figures.size(), 1u);
+    return agent::build_figure_from_snapshot(snap.figures.at(0));
+}
+
+// Document and samples of @p f, for comparing two figures.
+std::pair<std::vector<uint8_t>, std::vector<std::vector<uint8_t>>> state_of(const Figure& f)
+{
+    auto d = ipc::capture_figure_document(f, 1);
+    EXPECT_TRUE(d);
+    std::vector<std::vector<uint8_t>> s;
+    for (auto& x : d->samples)
+        s.push_back(std::move(x.data));
+    return {std::move(d->doc), std::move(s)};
+}
+
+// Which properties of two FigureDoc buffers differ (figure and axes).
+std::string explain(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+{
+    const auto x = doc::decode<doc::fb::FigureDocT>(a);
+    const auto y = doc::decode<doc::fb::FigureDocT>(b);
+    if (!x || !y)
+        return "a document does not decode";
+    std::string out;
+    if (x->figure && y->figure)
+        out +=
+            "figure: " + doc::prop_names<doc::fb::FigureStateT>(doc::diff(*x->figure, *y->figure));
+    if (x->axes.size() != y->axes.size())
+        return out + "; axes count";
+    for (size_t i = 0; i < x->axes.size(); ++i)
+    {
+        const auto* p = x->axes[i]->axes.AsAxesState();
+        const auto* q = y->axes[i]->axes.AsAxesState();
+        if (p && q)
+            out += "; axes " + std::to_string(i) + ": "
+                   + doc::prop_names<doc::fb::AxesStateT>(doc::diff(*p, *q));
+    }
+    if (x->series.size() != y->series.size())
+        out += "; series count";
+    return out;
+}
+
+// A figure with every kind of axes and series the old snapshot carries,
+// loaded into the model as an app's STATE_SNAPSHOT would be.
+uint64_t load_rich_figure(daemon::FigureModel& model)
+{
+    Figure                   fig;
+    const std::vector<float> x{0.f, 1.f, 2.f, 3.f, 4.f};
+    const std::vector<float> y{1.f, 3.f, 2.f, 5.f, 4.f};
+    const std::vector<float> z{0.f, 1.f, 0.f, 1.f, 0.f};
+
+    auto& a = fig.subplot(2, 2, 1);
+    a.line(x, y).label("line");
+    a.scatter(x, z).label("scatter");
+    a.bar(x, y);
+    a.title("first");
+    a.text(1.f, 2.f, "note");
+    auto& tw = a.twinx();
+    tw.line(x, z).label("on twin");
+
+    auto& b = fig.subplot3d(2, 2, 2);
+    b.line3d(x, y, z);
+    b.scatter3d(x, z, y);
+
+    auto&                    c = fig.subplot(2, 2, 3);
+    const std::vector<float> values{1.f, 2.f, 2.f, 3.f, 7.f, 4.f, 5.f, 6.f};
+    c.box_plot().add_box(1.f, values);
+    c.histogram(values, 4);
+    c.line(y, x).label("late line");
+
+    ipc::StateSnapshotPayload snap;
+    snap.figures.push_back(figure_to_snapshot(fig, 0));
+    const auto ids = model.load_snapshot(snap);
+    EXPECT_EQ(ids.size(), 1u);
+    return ids.at(0);
+}
+
+struct DaemonDocuments : ::testing::Test
+{
+    daemon::FigureModel model;
+    uint64_t            id = 0;
+    Window              window;
+
+    void SetUp() override
+    {
+        id              = load_rich_figure(model);
+        const auto docs = model.documents({id});
+        ASSERT_EQ(docs.size(), 1u);
+        window.feed(ipc::document_messages(docs[0], 1, 1, 1));
+        ASSERT_TRUE(window.figure);
+        expect_same("the first document");
+    }
+
+    // Publishes @p ops the way publish_to_windows() does.
+    ipc::StateDiffPayload publish(std::vector<ipc::DiffOp> ops)
+    {
+        ipc::StateDiffPayload diff, rest;
+        diff.ops = std::move(ops);
+        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }))
+        {
+            EXPECT_EQ(u.figure_id, id);
+            window.feed(u.messages);
+        }
+        return rest;
+    }
+
+    void expect_same(const char* what)
+    {
+        auto expected = from_snapshot(model, id);
+        ASSERT_TRUE(expected) << what;
+        const auto want = state_of(*expected);
+        const auto got  = state_of(*window.figure);
+        EXPECT_TRUE(want.first == got.first)
+            << what << ": the documents differ (" << explain(want.first, got.first) << ")";
+        EXPECT_EQ(want.second.size(), got.second.size()) << what;
+        EXPECT_TRUE(want.second == got.second) << what << ": the samples differ";
+    }
+
+    void step(const char* what, std::vector<ipc::DiffOp> ops)
+    {
+        publish(std::move(ops));
+        expect_same(what);
+    }
+
+    // A series' index in the model's figure-wide list.
+    uint32_t index_of(const std::string& name)
+    {
+        const auto  snap   = model.snapshot({id});
+        const auto& series = snap.figures.at(0).series;
+        for (uint32_t i = 0; i < series.size(); ++i)
+            if (series[i].name == name)
+                return i;
+        std::string names;
+        for (const auto& s : series)
+            names += " '" + s.name + "'";
+        ADD_FAILURE() << "no series " << name << " among" << names;
+        return 0;
+    }
+};
+
+}   // namespace
+
+TEST_F(DaemonDocuments, PropertyChangesSendOnlyProperties)
+{
+    const uint32_t LINE = index_of("line"), SCATTER = index_of("scatter"),
+                   TWIN_LINE = index_of("on twin"), BAR = LINE + 2;
+    const int full = window.full;
+    step("axis limits", {model.set_axis_limits(id, 0, -1, 9, -2, 8)});
+    step("3D limits", {model.set_axis_zlimits(id, 1, -3, 3)});
+    step("grid", {model.set_grid_visible(id, 0, false)});
+    step("colorbar", {model.set_colorbar_visible(id, 2, true)});
+    step("colorbar label", {model.set_colorbar_label(id, 2, "units")});
+    step("x label", {model.set_axis_xlabel(id, 0, "time")});
+    step("y label", {model.set_axis_ylabel(id, 2, "value")});
+    step("axes title", {model.set_axis_title(id, 1, "space")});
+    step("figure title", {model.set_figure_title(id, "renamed")});
+    step("suptitle", {model.set_figure_suptitle(id, "over all")});
+    step("layout", {model.set_figure_layout(id, false, ShareAxes::None, ShareAxes::None)});
+    step("colour", {model.set_series_color(id, LINE, 0.2f, 0.4f, 0.6f, 1.f)});
+    step("colour letter", {model.set_series_color_letter(id, SCATTER, 'r')});
+    step("palette slot", {model.set_series_palette_index(id, TWIN_LINE, 3)});
+    step("visible", {model.set_series_visible(id, SCATTER, false)});
+    step("width", {model.set_line_width(id, LINE, 4.f)});
+    step("marker size", {model.set_marker_size(id, SCATTER, 9.f)});
+    step("line style", {model.set_series_line_style(id, LINE, 2)});
+    step("marker style", {model.set_series_marker_style(id, SCATTER, 3)});
+    step("opacity", {model.set_opacity(id, BAR, 0.5f)});
+    step("label", {model.set_series_label(id, TWIN_LINE, "right")});
+
+    ipc::DiffOp op;
+    ASSERT_TRUE(model.set_axis_format(id, 0, 1, 0, -1, -1, &op));
+    step("log scale", {op});
+    ASSERT_TRUE(model.set_axis_ticks(id, 0, 0, true, {0, 2, 4}, {"a", "b", "c"}, &op));
+    step("ticks", {op});
+
+    EXPECT_EQ(window.full, full) << "a property change resent the document";
+    EXPECT_EQ(window.samples, 0) << "a property change resent samples";
+}
+
+TEST_F(DaemonDocuments, AnnotationsChangeInPlace)
+{
+    ipc::SnapshotAnnotationState a;
+    a.x    = 2.f;
+    a.y    = 3.f;
+    a.text = "added";
+    ipc::DiffOp op;
+    ASSERT_TRUE(model.add_annotation(id, 2, a, &op));
+    step("add", {op});
+    a.text = "edited";
+    ASSERT_TRUE(model.set_annotation(id, 0, 0, a, &op));
+    step("set", {op});
+    ASSERT_TRUE(model.clear_annotations(id, 2, &op));
+    step("clear", {op});
+    EXPECT_EQ(window.samples, 0);
+}
+
+TEST_F(DaemonDocuments, DataReplacesOneSeries)
+{
+    const uint32_t LINE = index_of("line"), SCATTER = index_of("scatter"),
+                   TWIN_LINE = index_of("on twin");
+    step("line data", {model.set_series_data(id, LINE, {0.f, 0.f, 1.f, 1.f, 2.f, 4.f})});
+    EXPECT_EQ(window.samples, 1);
+    step("twin data", {model.set_series_data(id, TWIN_LINE, {5.f, 5.f, 6.f, 7.f})});
+    step("origin", {model.set_series_origin(id, LINE, 100.0, -50.0)});
+    step("append", {model.append_series_data(id, SCATTER, {9.f, 9.f, 10.f, 8.f})});
+    step("rolling append", {model.append_series_data(id, LINE, {3.f, 3.f, 4.f, 2.f}, 3)});
+}
+
+TEST_F(DaemonDocuments, StructureChangesResendTheDocument)
+{
+    const uint32_t SCATTER = index_of("scatter");
+    uint32_t       added   = 0;
+    // Added to the first axes, after every other series in the model's list:
+    // its place in the document is in the middle.
+    step("add series", {model.add_series_with_diff(id, "added", "line", 0, added)});
+    step("its data", {model.set_series_data(id, added, {1.f, 1.f, 2.f, 3.f})});
+    step("its colour", {model.set_series_color(id, added, 1.f, 0.f, 0.f, 1.f)});
+    step("remove a middle series", {model.remove_series(id, SCATTER)});
+    // The added series moved down one in the model's list.
+    step("added, after the removal", {model.set_line_width(id, added - 1, 5.f)});
+
+    ipc::DiffOp op;
+    ASSERT_TRUE(model.set_figure_style(id, "minimal", &op));
+    step("style", {op});
+}
+
+TEST_F(DaemonDocuments, OpsOutsideTheDocumentStayDiffs)
+{
+    ipc::DiffOp knob;
+    knob.type    = ipc::DiffOp::Type::SET_KNOB_VALUE;
+    knob.str_val = "k";
+    ipc::DiffOp fps;
+    fps.type            = ipc::DiffOp::Type::SET_LIVE_FPS;
+    fps.figure_id       = id;
+    ipc::DiffOp unknown = model.set_axis_title(id + 99, 0, "nobody");
+    const auto  rest    = publish({knob, fps, unknown});
+    EXPECT_EQ(rest.ops.size(), 3u);
+}
+
+TEST_F(DaemonDocuments, AFigureNoWindowShowsIsBuiltWhenShown)
+{
+    ipc::StateDiffPayload diff, rest;
+    diff.ops = {model.set_axis_title(id, 0, "unseen")};
+    EXPECT_TRUE(model.window_updates(diff, 1, rest, [](uint64_t) { return false; }).empty());
+    Window late;
+    late.feed(ipc::document_messages(model.documents({id}).at(0), 1, 1, 1));
+    ASSERT_TRUE(late.figure);
+    EXPECT_TRUE(state_of(*late.figure) == state_of(*from_snapshot(model, id)));
+}
+
+// Streaming: an append sends the new points only, and a rolling window keeps
+// the window's copy as long as the model's.
+TEST_F(DaemonDocuments, AppendsSendOnlyTheNewPoints)
+{
+    const uint32_t     line = index_of("line");
+    std::vector<float> big;
+    for (int i = 0; i < 20000; ++i)
+    {
+        big.push_back(float(i));
+        big.push_back(float(i % 7));
+    }
+    step("a long line", {model.set_series_data(id, line, big)});
+    const size_t whole = window.sample_bytes;
+    for (int k = 0; k < 5; ++k)
+    {
+        window.sample_bytes = 0;
+        const float x       = 20000.f + float(k);
+        step("append", {model.append_series_data(id, line, {x, 1.f, x + 0.5f, 2.f})});
+        EXPECT_LT(window.sample_bytes * 100, whole) << "an append resent the series";
+    }
+    for (int k = 0; k < 5; ++k)
+    {
+        const float x = 30000.f + float(k);
+        step("rolling append", {model.append_series_data(id, line, {x, 3.f}, 1000)});
+    }
+    const int full = window.full;
+    step("scatter append", {model.append_series_data(id, index_of("scatter"), {9.f, 9.f})});
+    EXPECT_EQ(window.full, full);
+}
+
+// A window's update touches only what changed: the series whose colour did
+// not change keeps its GPU upload (is not marked dirty).
+TEST_F(DaemonDocuments, AnUpdateLeavesOtherSeriesClean)
+{
+    for (const Series* s : ipc::figure_series(*window.figure))
+        const_cast<Series*>(s)->clear_dirty();
+    step("one colour", {model.set_series_color(id, index_of("line"), 1.f, 0.f, 0.f, 1.f)});
+    step("a title", {model.set_axis_title(id, 0, "clean")});
+    int dirty = 0;
+    for (const Series* s : ipc::figure_series(*window.figure))
+        dirty += s->is_dirty() ? 1 : 0;
+    EXPECT_EQ(dirty, 1);
+}

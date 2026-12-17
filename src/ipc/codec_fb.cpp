@@ -885,7 +885,12 @@ std::vector<uint8_t> encode_fb_state_samples(const StateSamplesPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64 + p.data.size());
     const auto                     data = fbb.CreateVector(p.data);
-    fbb.Finish(fb::CreateStateSamplesPayload(fbb, p.figure_id, p.series_index, p.append, data));
+    fbb.Finish(fb::CreateStateSamplesPayload(fbb,
+                                             p.figure_id,
+                                             p.series_index,
+                                             p.append,
+                                             data,
+                                             p.keep_points));
     return finalize(fbb);
 }
 
@@ -899,6 +904,7 @@ std::optional<StateSamplesPayload> decode_fb_state_samples(std::span<const uint8
     p.figure_id    = f->figure_id();
     p.series_index = f->series_index();
     p.append       = f->append();
+    p.keep_points  = f->keep_points();
     if (f->data())
         p.data.assign(f->data()->begin(), f->data()->end());
     return p;

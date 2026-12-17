@@ -66,6 +66,31 @@ std::vector<uint8_t> encode_figure_doc(const Figure& figure)
     return doc::encode(doc::capture_document(figure));
 }
 
+std::vector<const Series*> figure_series(const Figure& figure)
+{
+    return doc::document_series(figure);
+}
+
+std::vector<FigureSamples> series_samples(const Series& series, uint32_t index)
+{
+    auto                       buffers = doc::encode_samples(series, DOCUMENT_SAMPLE_BLOCK);
+    std::vector<FigureSamples> out;
+    out.reserve(buffers.size());
+    for (size_t b = 0; b < buffers.size(); ++b)
+    {
+        if (buffers[b].size() + 1024 > MAX_PAYLOAD_SIZE)
+        {
+            SPECTRA_LOG_ERROR("ipc",
+                              "series {} has {} bytes of samples, more than a message holds",
+                              index,
+                              buffers[b].size());
+            return {};
+        }
+        out.push_back({index, b > 0, std::move(buffers[b])});
+    }
+    return out;
+}
+
 std::optional<FigureDocument> capture_figure_document(const Figure& figure, uint64_t figure_id)
 {
     FigureDocument d;
@@ -74,22 +99,11 @@ std::optional<FigureDocument> capture_figure_document(const Figure& figure, uint
     uint32_t i  = 0;
     for (const Series* s : doc::document_series(figure))
     {
-        auto buffers = doc::encode_samples(*s, DOCUMENT_SAMPLE_BLOCK);
-        if (buffers.empty())
+        auto blocks = series_samples(*s, i++);
+        if (blocks.empty())
             return std::nullopt;
-        for (size_t b = 0; b < buffers.size(); ++b)
-        {
-            if (buffers[b].size() + 1024 > MAX_PAYLOAD_SIZE)
-            {
-                SPECTRA_LOG_ERROR("ipc",
-                                  "series {} has {} bytes of samples, more than a message holds",
-                                  i,
-                                  buffers[b].size());
-                return std::nullopt;
-            }
-            d.samples.push_back({i, b > 0, std::move(buffers[b])});
-        }
-        ++i;
+        for (auto& b : blocks)
+            d.samples.push_back(std::move(b));
     }
     return d;
 }
@@ -101,11 +115,73 @@ bool update_figure(Figure& figure, std::span<const uint8_t> previous, std::span<
     return prev && nxt && doc::update_document(*prev, *nxt, figure);
 }
 
+namespace
+{
+
+// Appends the points of samples buffer @p bytes (a series of type T) to
+// @p series, then keeps the newest @p keep (0 = all).
+template <class T>
+bool append_points(T& series, std::span<const uint8_t> bytes, uint32_t keep)
+{
+    T scratch;
+    if (!doc::apply_samples(bytes, scratch))
+        return false;
+    const auto xs = scratch.x_data();
+    const auto ys = scratch.y_data();
+    for (size_t i = 0; i < xs.size() && i < ys.size(); ++i)
+        series.append(xs[i], ys[i]);
+    if (keep > 0 && series.trim_to_max_points(keep) == 0 && series.point_count() > keep)
+        return false;   // a type that does not trim
+    return true;
+}
+
+template <class T>
+std::vector<FigureSamples> appended_as(uint32_t               index,
+                                       std::span<const float> xs,
+                                       std::span<const float> ys,
+                                       uint32_t               keep_points)
+{
+    T scratch;
+    scratch.set_x(xs);
+    scratch.set_y(ys);
+    auto out = series_samples(scratch, index);
+    for (auto& s : out)
+    {
+        s.append      = true;
+        s.keep_points = keep_points;
+    }
+    return out;
+}
+
+}   // namespace
+
+std::vector<FigureSamples> appended_samples(const Series&          like,
+                                            uint32_t               index,
+                                            std::span<const float> xs,
+                                            std::span<const float> ys,
+                                            uint32_t               keep_points)
+{
+    if (dynamic_cast<const LineSeries*>(&like))
+        return appended_as<LineSeries>(index, xs, ys, keep_points);
+    if (dynamic_cast<const ScatterSeries*>(&like))
+        return appended_as<ScatterSeries>(index, xs, ys, keep_points);
+    return {};
+}
+
 bool apply_figure_samples(Figure& figure, const FigureSamples& s)
 {
     Series* series = series_at(figure, s.series_index);
     if (!series)
         return false;
+    // Points appended to a line or scatter series (a chunked line appends
+    // every buffer itself).
+    if (s.append && !dynamic_cast<ChunkedLineSeries*>(series))
+    {
+        if (auto* line = dynamic_cast<LineSeries*>(series))
+            return append_points(*line, s.data, s.keep_points);
+        if (auto* scatter = dynamic_cast<ScatterSeries*>(series))
+            return append_points(*scatter, s.data, s.keep_points);
+    }
     // A chunked line's buffers append: replacing starts from nothing.
     if (!s.append)
         if (auto* chunked = dynamic_cast<ChunkedLineSeries*>(series))
@@ -164,6 +240,7 @@ Message samples_message(uint64_t figure_id, const FigureSamples& s, SessionId si
     p.figure_id    = figure_id;
     p.series_index = s.series_index;
     p.append       = s.append;
+    p.keep_points  = s.keep_points;
     p.data         = s.data;
     return make_message(MessageType::STATE_SAMPLES, sid, wid, encode_state_samples(p));
 }
@@ -210,7 +287,7 @@ std::optional<DocumentReceiver::Event> DocumentReceiver::receive(const Message& 
                 SPECTRA_LOG_WARN("ipc", "STATE_SAMPLES does not verify; ignored");
                 return std::nullopt;
             }
-            FigureSamples s{p->series_index, p->append, std::move(p->data)};
+            FigureSamples s{p->series_index, p->append, std::move(p->data), p->keep_points};
             if (auto it = pending_.find(p->figure_id); it != pending_.end())
             {
                 it->second.document.store(std::move(s));

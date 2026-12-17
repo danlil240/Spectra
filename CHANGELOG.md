@@ -45,8 +45,13 @@ summarise the main changes rather than listing every commit.
   annotations, a few formats and series data did), a series added or removed rebuilds the figure
   in the window, and a window keeps its own pan and zoom when an unrelated property changes.
   WELCOME now names the backend's protocol version (1.2); with an older backend, which does not
-  take documents, the app sends its figures as before. Python and Rust clients are not affected
-  yet.
+  take documents, the app sends its figures as before.
+- The backend sends every figure to its windows as a document, Python's and Rust's too: it keeps
+  a figure of its own and sends a window only what changed. A property change sends the
+  properties without the samples. Points streamed with `append()` or from a topic go out alone
+  instead of the whole series each time: 300 appends of 1000 points to a 1M-point line now send
+  the window 2.5 MB instead of 2.8 GB. Adding or removing a series still sends the whole figure
+  again.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version
@@ -73,6 +78,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- A `twinx()` twin follows the x scale and date-time setting its host gets after `twinx()`; it
+  kept the ones it was created with, so its series were drawn on another x scale.
 - A saved streaming plot keeps its live time window (`Axes::presented_buffer()` and a pinned right
   edge); it used to reopen showing all the data. New getter
   `Axes::presented_buffer_right_edge()`.

@@ -4826,6 +4826,7 @@ impl<'a> StateSamplesPayload<'a> {
   pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
   pub const VT_APPEND: flatbuffers::VOffsetT = 8;
   pub const VT_DATA: flatbuffers::VOffsetT = 10;
+  pub const VT_KEEP_POINTS: flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -4838,6 +4839,7 @@ impl<'a> StateSamplesPayload<'a> {
   ) -> flatbuffers::WIPOffset<StateSamplesPayload<'bldr>> {
     let mut builder = StateSamplesPayloadBuilder::new(_fbb);
     builder.add_figure_id(args.figure_id);
+    builder.add_keep_points(args.keep_points);
     if let Some(x) = args.data { builder.add_data(x); }
     builder.add_series_index(args.series_index);
     builder.add_append(args.append);
@@ -4873,6 +4875,13 @@ impl<'a> StateSamplesPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(StateSamplesPayload::VT_DATA, None)}
   }
+  #[inline]
+  pub fn keep_points(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(StateSamplesPayload::VT_KEEP_POINTS, Some(0)).unwrap()}
+  }
 }
 
 impl flatbuffers::Verifiable for StateSamplesPayload<'_> {
@@ -4886,6 +4895,7 @@ impl flatbuffers::Verifiable for StateSamplesPayload<'_> {
      .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
      .visit_field::<bool>("append", Self::VT_APPEND, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("data", Self::VT_DATA, false)?
+     .visit_field::<u32>("keep_points", Self::VT_KEEP_POINTS, false)?
      .finish();
     Ok(())
   }
@@ -4895,6 +4905,7 @@ pub struct StateSamplesPayloadArgs<'a> {
     pub series_index: u32,
     pub append: bool,
     pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub keep_points: u32,
 }
 impl<'a> Default for StateSamplesPayloadArgs<'a> {
   #[inline]
@@ -4904,6 +4915,7 @@ impl<'a> Default for StateSamplesPayloadArgs<'a> {
       series_index: 0,
       append: false,
       data: None,
+      keep_points: 0,
     }
   }
 }
@@ -4930,6 +4942,10 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateSamplesPayloadBuilder<'a, 
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateSamplesPayload::VT_DATA, data);
   }
   #[inline]
+  pub fn add_keep_points(&mut self, keep_points: u32) {
+    self.fbb_.push_slot::<u32>(StateSamplesPayload::VT_KEEP_POINTS, keep_points, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateSamplesPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     StateSamplesPayloadBuilder {
@@ -4951,6 +4967,7 @@ impl core::fmt::Debug for StateSamplesPayload<'_> {
       ds.field("series_index", &self.series_index());
       ds.field("append", &self.append());
       ds.field("data", &self.data());
+      ds.field("keep_points", &self.keep_points());
       ds.finish()
   }
 }

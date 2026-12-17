@@ -1,5 +1,7 @@
 #include "daemon_server.hpp"
 
+#include <algorithm>
+
 #include "python_message_handler.hpp"
 
 #include "../ipc/codec.hpp"
@@ -45,7 +47,7 @@ bool send_state_snapshot(ipc::Connection&                 conn,
 bool send_figures(ipc::Connection&             conn,
                   ipc::WindowId                wid,
                   ipc::SessionId               sid,
-                  const FigureModel&           model,
+                  FigureModel&                 model,
                   const std::vector<uint64_t>& figure_ids)
 {
     const ipc::Revision rev = model.revision();
@@ -53,7 +55,14 @@ bool send_figures(ipc::Connection&             conn,
         for (const auto& m : ipc::document_messages(d, sid, wid, rev))
             if (!conn.send(m))
                 return false;
-    return send_state_snapshot(conn, wid, sid, model.snapshot(figure_ids));
+    // The documents carry the axes and series: the snapshot only names them.
+    auto snap = model.snapshot(figure_ids);
+    for (auto& f : snap.figures)
+    {
+        f.axes.clear();
+        f.series.clear();
+    }
+    return send_state_snapshot(conn, wid, sid, snap);
 }
 
 bool send_state_diff(ipc::Connection&             conn,
@@ -133,26 +142,67 @@ bool send_resp_ok(ipc::Connection& conn,
     return conn.send(msg);
 }
 
-void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff)
+namespace
 {
+bool is_window(const ClientSlot& c)
+{
+    return c.conn && c.handshake_done && c.client_type == ClientType::AGENT;
+}
+}   // namespace
+
+void publish_to_windows(DaemonContext&               ctx,
+                        const ipc::StateDiffPayload& diff,
+                        ipc::WindowId                skip_window)
+{
+    const auto sid      = ctx.graph.session_id();
+    auto       shown_by = [&](const ClientSlot& c, uint64_t id)
+    {
+        const auto shown = ctx.graph.figures_for_window(c.window_id);
+        return std::find(shown.begin(), shown.end(), id) != shown.end();
+    };
+    auto shown = [&](uint64_t id)
+    {
+        return std::any_of(ctx.clients.begin(),
+                           ctx.clients.end(),
+                           [&](const ClientSlot& c) { return is_window(c) && shown_by(c, id); });
+    };
+
+    ipc::StateDiffPayload rest;
+    rest.base_revision = diff.base_revision;
+    rest.new_revision  = diff.new_revision;
+    auto updates       = ctx.fig_model.window_updates(diff, sid, rest, shown);
     for (auto& c : ctx.clients)
     {
-        if (c.conn && c.handshake_done && c.client_type == ClientType::AGENT)
+        if (!is_window(c))
+            continue;
+        if (!rest.ops.empty())
+            send_state_diff(*c.conn, c.window_id, sid, rest);
+        if (c.window_id == skip_window)
+            continue;
+        for (auto& u : updates)
         {
-            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), diff);
+            if (!shown_by(c, u.figure_id))
+                continue;
+            for (auto& m : u.messages)
+            {
+                m.header.window_id = c.window_id;
+                c.conn->send(m);
+            }
         }
     }
 }
 
+void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff)
+{
+    publish_to_windows(ctx, diff);
+}
+
 void broadcast_diff_to_all(DaemonContext& ctx, const ipc::StateDiffPayload& diff)
 {
+    publish_to_windows(ctx, diff);
     for (auto& c : ctx.clients)
-    {
-        if (c.conn && c.handshake_done)
-        {
+        if (c.conn && c.handshake_done && !is_window(c))
             send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), diff);
-        }
-    }
 }
 
 void notify_python_window_closed(DaemonContext&     ctx,

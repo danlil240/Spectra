@@ -72,8 +72,15 @@ class StateSamplesPayload(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # StateSamplesPayload
+    def KeepPoints(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def StateSamplesPayloadStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def Start(builder):
     StateSamplesPayloadStart(builder)
@@ -107,6 +114,12 @@ def StateSamplesPayloadStartDataVector(builder, numElems):
 
 def StartDataVector(builder, numElems):
     return StateSamplesPayloadStartDataVector(builder, numElems)
+
+def StateSamplesPayloadAddKeepPoints(builder, keepPoints):
+    builder.PrependUint32Slot(4, keepPoints, 0)
+
+def AddKeepPoints(builder, keepPoints):
+    StateSamplesPayloadAddKeepPoints(builder, keepPoints)
 
 def StateSamplesPayloadEnd(builder):
     return builder.EndObject()

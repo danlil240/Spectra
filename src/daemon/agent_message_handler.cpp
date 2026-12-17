@@ -460,24 +460,17 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
     fwd_diff.base_revision = base_rev;
     fwd_diff.new_revision  = ctx.fig_model.revision();
 
-    bool from_source = slot.is_source_client;
-    for (auto& c : ctx.clients)
+    // App → windows; a window's own change → the other windows (as
+    // documents) and the app.
+    if (slot.is_source_client)
     {
-        if (!c.conn || !c.handshake_done)
-            continue;
-        if (from_source)
-        {
-            // App → agents: forward to all render agents
-            if (!c.is_source_client)
-                send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
-        }
-        else
-        {
-            // Agent → app: forward to source client
-            if (c.is_source_client)
-                send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
-        }
+        publish_to_windows(ctx, fwd_diff);
+        return HandleResult::Continue;
     }
+    publish_to_windows(ctx, fwd_diff, slot.window_id);
+    for (auto& c : ctx.clients)
+        if (c.conn && c.handshake_done && c.is_source_client)
+            send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
     return HandleResult::Continue;
 }
 

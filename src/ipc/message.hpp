@@ -572,6 +572,12 @@ struct DiffOp
         // Text along the colorbar of an axes (AxesBase::colorbar_label):
         // str_val=label (empty removes it).  51-58 are left to other branches.
         SET_COLORBAR_LABEL = 59,
+        // Points appended to a series (FigureModel::append_series_data):
+        // data=the appended floats, f1=x origin, f2=y origin, f3=the rolling
+        // window in points (0 = none), f4=the series' point count after it.
+        // The backend sends it to the windows as STATE_SAMPLES, never as a
+        // STATE_DIFF op.
+        APPEND_SERIES_DATA = 60,
     };
 
     Type     type         = Type::SET_AXIS_LIMITS;
@@ -621,6 +627,7 @@ struct StateSamplesPayload
     uint64_t             figure_id    = 0;
     uint32_t             series_index = 0;
     bool                 append       = false;
+    uint32_t             keep_points  = 0;   // after an append, keep the newest (0 = all)
     std::vector<uint8_t> data;
 };
 

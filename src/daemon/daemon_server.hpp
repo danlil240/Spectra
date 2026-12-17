@@ -74,13 +74,12 @@ bool send_state_snapshot(ipc::Connection&                 conn,
                          ipc::SessionId                   sid,
                          const ipc::StateSnapshotPayload& snap);
 
-// Sends a window the figures @p figure_ids: the document figures as their
-// documents and samples, then the snapshot (the others in full, the document
-// figures as stubs) and the knobs.
+// Sends a window the figures @p figure_ids: their documents and samples, then
+// the snapshot that names them (without axes and series) and the knobs.
 bool send_figures(ipc::Connection&             conn,
                   ipc::WindowId                wid,
                   ipc::SessionId               sid,
-                  const FigureModel&           model,
+                  FigureModel&                 model,
                   const std::vector<uint64_t>& figure_ids);
 
 bool send_state_diff(ipc::Connection&             conn,
@@ -110,10 +109,19 @@ bool send_resp_ok(ipc::Connection& conn,
                   ipc::RequestId   req_id,
                   ipc::WindowId    wid = ipc::INVALID_WINDOW);
 
-// Broadcast STATE_DIFF to all agents.
+// Sends the windows the changes @p diff made to the model: each window that
+// shows a changed figure gets that figure's update (a document or samples,
+// FigureModel::window_updates()), and every window a STATE_DIFF with the ops
+// that are not part of a document.  @p skip_window (a window whose own change
+// this is) gets no figure updates.
+void publish_to_windows(DaemonContext&               ctx,
+                        const ipc::StateDiffPayload& diff,
+                        ipc::WindowId                skip_window = ipc::INVALID_WINDOW);
+
+// publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);
 
-// Broadcast STATE_DIFF to all handshaked clients.
+// publish_to_windows(), and the STATE_DIFF to every other handshaked client.
 void broadcast_diff_to_all(DaemonContext& ctx, const ipc::StateDiffPayload& diff);
 
 // Notify all Python clients about a window closed event.

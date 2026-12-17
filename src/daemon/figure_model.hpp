@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -268,9 +269,9 @@ class FigureModel
                                   double   y_origin,
                                   bool*    ok_out = nullptr);
 
-    // Append data to existing series (streaming). Returns a DiffOp.
-    // When max_points > 0 the series is trimmed to its newest max_points
-    // points (rolling window), which also bounds the size of the returned diff.
+    // Append data to existing series (streaming).  Returns an
+    // APPEND_SERIES_DATA op with the appended points.  When max_points > 0
+    // the series is trimmed to its newest max_points points (rolling window).
     ipc::DiffOp append_series_data(uint64_t                  figure_id,
                                    uint32_t                  series_index,
                                    const std::vector<float>& data,
@@ -313,22 +314,49 @@ class FigureModel
     // Current revision number.
     ipc::Revision revision() const;
 
-    // --- Document figures (protocol 2) ---
+    // --- What the windows get (protocol 1.2) ---
     //
-    // A figure the app pushed as its document state: the model keeps the
-    // document and samples as received and forwards them; snapshot() lists
-    // it without axes or series.
+    // The model keeps a core Figure of every figure: the one the windows
+    // show, which reaches them as a document (STATE_DOCUMENT and its
+    // samples).  It is built from the figure's state here, or from the
+    // document an app pushed (a "document figure", whose axes and series
+    // snapshot() leaves out and the requests of other clients do not reach).
 
-    // Gives figure @p figure_id (from load_snapshot()) its document.  False
-    // when there is no such figure.
+    // Gives figure @p figure_id (from load_snapshot()) the document its app
+    // pushed.  False when there is no such figure or the document does not
+    // build.
     bool attach_document(uint64_t figure_id, ipc::FigureDocument document);
     // New properties (a FigureDoc buffer) for a document figure.
     bool set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc);
     // Samples for one series of a document figure.
     bool store_document_samples(uint64_t figure_id, ipc::FigureSamples samples);
     bool is_document_figure(uint64_t figure_id) const;
-    // The documents of those of @p figure_ids that are document figures.
-    std::vector<ipc::FigureDocument> documents(const std::vector<uint64_t>& figure_ids) const;
+    // The documents of @p figure_ids, samples included, for windows that do
+    // not have them yet.
+    std::vector<ipc::FigureDocument> documents(const std::vector<uint64_t>& figure_ids);
+    // One figure's change for the windows that show it: messages whose
+    // window id the sender fills in.
+    struct WindowUpdate
+    {
+        uint64_t                  figure_id = 0;
+        std::vector<ipc::Message> messages;
+    };
+    // Brings the kept Figures up to date with the ops of @p diff (already
+    // applied to the model) and returns, for each figure they changed, the
+    // messages that bring a window's copy up to date: a properties-only
+    // document, the samples of the series whose data changed, or the whole
+    // document when the structure changed.  @p rest gets the ops that are
+    // not part of a figure's document (knobs, playback, live redraw, ops on
+    // unknown figures); they still go out as STATE_DIFF.
+    // Only figures @p shown says a window shows are kept up to date; the
+    // others are built again when a window asks for them.
+    std::vector<WindowUpdate> window_updates(const ipc::StateDiffPayload&         diff,
+                                             ipc::SessionId                       sid,
+                                             ipc::StateDiffPayload&               rest,
+                                             const std::function<bool(uint64_t)>& shown);
+    // The kept Figure of @p figure_id (built when needed), for export; null
+    // when there is no such figure.  Valid until the next model call.
+    const Figure* live_figure(uint64_t figure_id);
 
     // --- Queries ---
 
@@ -370,8 +398,15 @@ class FigureModel
         std::string                           style;   // built-in plot style name
         std::vector<ipc::SnapshotAxisState>   axes;
         std::vector<ipc::SnapshotSeriesState> series;
-        std::vector<uint32_t>                 follow_axes;   // axes fitted to topic data
-        std::optional<ipc::FigureDocument>    document;      // a document figure
+        std::vector<uint32_t>                 follow_axes;        // axes fitted to topic data
+        uint32_t                              window_group = 0;   // from the app's document
+
+        // The Figure the windows show, and its FigureDoc as they have it.
+        // Built from the state above when null; a document figure's is the
+        // app's (built from its document) and always set.
+        std::unique_ptr<Figure> live;
+        std::vector<uint8_t>    live_doc;
+        bool                    from_app = false;   // a document figure
     };
 
     std::unordered_map<uint64_t, FigureData> figures_;
@@ -380,6 +415,12 @@ class FigureModel
 
     // Bump revision (caller must hold lock).
     void bump_revision() { ++revision_; }
+
+    // The kept Figure of @p fd, built from its state when there is none
+    // (caller must hold the lock).  Null when it does not build.
+    Figure* ensure_live(FigureData& fd);
+    // @p fd's document as of now, samples included (caller holds the lock).
+    std::optional<ipc::FigureDocument> capture(FigureData& fd);
 
     // Shared axes (share_x / share_y, grouped as Figure::share_x() does):
     // copy the limits of axes `axes_index` to its 2D share peers, so the

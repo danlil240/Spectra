@@ -1054,18 +1054,19 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
     }
     bump_revision();
 
-    // For the diff, we send the full updated data so agents get the complete state.
-    // This is simpler than a partial append diff op and avoids ordering issues.
+    // The windows get the appended points only (FigureModel::window_updates()).
     ipc::DiffOp op;
-    op.type         = ipc::DiffOp::Type::SET_SERIES_DATA;
+    op.type         = ipc::DiffOp::Type::APPEND_SERIES_DATA;
     op.figure_id    = figure_id;
     op.axes_index   = axes_index;
     op.series_index = series_index;
+    op.data         = data;
+    op.f3           = static_cast<double>(max_points);
     if (it != figures_.end() && series_index < it->second.series.size())
     {
-        op.data = it->second.series[series_index].data;
-        op.f1   = it->second.series[series_index].x_origin;
-        op.f2   = it->second.series[series_index].y_origin;
+        op.f1 = it->second.series[series_index].x_origin;
+        op.f2 = it->second.series[series_index].y_origin;
+        op.f4 = it->second.series[series_index].point_count;
     }
     return op;
 }
@@ -1626,65 +1627,6 @@ ipc::Revision FigureModel::revision() const
 {
     std::lock_guard lock(mu_);
     return revision_;
-}
-
-// --- Document figures ---
-
-bool FigureModel::attach_document(uint64_t figure_id, ipc::FigureDocument document)
-{
-    std::lock_guard lock(mu_);
-    auto            it = figures_.find(figure_id);
-    if (it == figures_.end())
-        return false;
-    document.figure_id  = figure_id;
-    it->second.document = std::move(document);
-    it->second.axes.clear();
-    it->second.series.clear();
-    bump_revision();
-    return true;
-}
-
-bool FigureModel::set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc)
-{
-    std::lock_guard lock(mu_);
-    auto            it = figures_.find(figure_id);
-    if (it == figures_.end() || !it->second.document)
-        return false;
-    it->second.document->doc = std::move(doc);
-    bump_revision();
-    return true;
-}
-
-bool FigureModel::store_document_samples(uint64_t figure_id, ipc::FigureSamples samples)
-{
-    std::lock_guard lock(mu_);
-    auto            it = figures_.find(figure_id);
-    if (it == figures_.end() || !it->second.document)
-        return false;
-    it->second.document->store(std::move(samples));
-    bump_revision();
-    return true;
-}
-
-bool FigureModel::is_document_figure(uint64_t figure_id) const
-{
-    std::lock_guard lock(mu_);
-    auto            it = figures_.find(figure_id);
-    return it != figures_.end() && it->second.document.has_value();
-}
-
-std::vector<ipc::FigureDocument> FigureModel::documents(
-    const std::vector<uint64_t>& figure_ids) const
-{
-    std::lock_guard                  lock(mu_);
-    std::vector<ipc::FigureDocument> out;
-    for (uint64_t id : figure_ids)
-    {
-        auto it = figures_.find(id);
-        if (it != figures_.end() && it->second.document)
-            out.push_back(*it->second.document);
-    }
-    return out;
 }
 
 size_t FigureModel::figure_count() const

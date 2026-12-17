@@ -300,6 +300,8 @@ table StateSamplesPayload {
     series_index: uint32 = 0;
     append: bool = false;
     data: [ubyte];
+    // After an append, keep only the newest keep_points points (0 = all).
+    keep_points: uint32 = 0;
 }
 
 table StateDocumentEndPayload {

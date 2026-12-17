@@ -7,6 +7,7 @@ use crate::axes::Axes;
 use crate::codec::{self, PropertyUpdate};
 use crate::color::{Color, ColorSpec, IntoColor};
 use crate::data::{self, Values};
+use crate::doc_state::{self, NodeChange};
 use crate::error::{Error, Result};
 use crate::protocol as p;
 use crate::session::lock;
@@ -187,6 +188,17 @@ impl Series {
     fn send(&self, u: PropertyUpdate) -> Result<&Self> {
         self.check_alive()?;
         self.axes.session().update(u)?;
+        Ok(self)
+    }
+
+    /// `change` by property ID when the backend takes it (protocol 1.2),
+    /// otherwise the old request `old`.
+    fn set_or_send(&self, change: NodeChange, old: PropertyUpdate) -> Result<&Self> {
+        self.check_alive()?;
+        let session = self.axes.session();
+        if !session.set_properties(self.axes.figure_id(), self.index(), &change)? {
+            session.update(old)?;
+        }
         Ok(self)
     }
 
@@ -376,7 +388,7 @@ impl Series {
 
     /// Set the legend label.
     pub fn set_label(&self, label: &str) -> Result<&Self> {
-        self.send(self.prop("label").s(label))?;
+        self.set_or_send(doc_state::series_label(label), self.prop("label").s(label))?;
         *lock(&self.state.label) = label.to_string();
         Ok(self)
     }
@@ -386,14 +398,15 @@ impl Series {
     ///
     /// Letters and `"C<n>"` palette slots follow the window's theme.
     pub fn set_color(&self, color: impl IntoColor) -> Result<&Self> {
-        match color.into_color_spec()? {
-            ColorSpec::Letter(c) => self.send(self.prop("color_letter").s(c.to_string())),
-            ColorSpec::Palette(n) => self.send(self.prop("palette_index").f(n as f64)),
-            ColorSpec::Rgba(c) => self.send(
-                self.prop("color")
-                    .f4(c.r as f64, c.g as f64, c.b as f64, c.a as f64),
-            ),
-        }
+        let spec = color.into_color_spec()?;
+        let old = match spec {
+            ColorSpec::Letter(c) => self.prop("color_letter").s(c.to_string()),
+            ColorSpec::Palette(n) => self.prop("palette_index").f(n as f64),
+            ColorSpec::Rgba(c) => self
+                .prop("color")
+                .f4(c.r as f64, c.g as f64, c.b as f64, c.a as f64),
+        };
+        self.set_or_send(doc_state::series_color(&spec), old)
     }
 
     /// Colour from RGBA components in `0.0..=1.0`.
@@ -406,7 +419,20 @@ impl Series {
         if !(width >= 0.0 && width.is_finite()) {
             return Err(Error::invalid("line width must be >= 0"));
         }
-        self.send(self.prop("line_width").f(width as f64))
+        let old = self.prop("line_width").f(width as f64);
+        match self.kind() {
+            SeriesKind::Line | SeriesKind::Line3d => {
+                let change = doc_state::line_width(self.kind() == SeriesKind::Line3d, width);
+                self.set_or_send(change, old)
+            }
+            // Other types have no width: a 1.2 backend gets nothing (the old
+            // request was ignored).
+            _ if self.axes.session().backend_protocol() >= (1, 2) => {
+                self.check_alive()?;
+                Ok(self)
+            }
+            _ => self.send(old),
+        }
     }
 
     /// Marker size in pixels.
@@ -471,7 +497,10 @@ impl Series {
 
     /// Show or hide the series.
     pub fn set_visible(&self, visible: bool) -> Result<&Self> {
-        self.send(self.prop("visible").b(visible))
+        self.set_or_send(
+            doc_state::series_visible(visible),
+            self.prop("visible").b(visible),
+        )
     }
 
     /// Overall opacity, `0.0..=1.0`.
@@ -479,7 +508,10 @@ impl Series {
         if !(0.0..=1.0).contains(&opacity) {
             return Err(Error::invalid("opacity must be in [0, 1]"));
         }
-        self.send(self.prop("opacity").f(opacity as f64))
+        self.set_or_send(
+            doc_state::series_opacity(opacity),
+            self.prop("opacity").f(opacity as f64),
+        )
     }
 
     /// 3D scatter / line: fade parts farther from the camera (on by default for 3D scatter).

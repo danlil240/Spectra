@@ -7,6 +7,7 @@ use crate::annotation::{AnnotationState, TextAnnotation, TextOptions};
 use crate::codec::{self, PropertyUpdate};
 use crate::color::{Color, IntoColor};
 use crate::data::{self, Values};
+use crate::doc_state::{self, AxesText, NodeChange};
 use crate::error::{Error, Result};
 use crate::figure::Figure;
 use crate::protocol as p;
@@ -664,6 +665,18 @@ impl Axes {
 
     fn send(&self, u: PropertyUpdate) -> Result<&Self> {
         self.session().update(u)?;
+        Ok(self)
+    }
+
+    /// `change` by property ID when the backend takes it (protocol 1.2),
+    /// otherwise the old request `old`.
+    fn set_or_send(&self, change: NodeChange, old: PropertyUpdate) -> Result<&Self> {
+        if !self
+            .session()
+            .set_properties(self.figure_id(), self.index(), &change)?
+        {
+            self.session().update(old)?;
+        }
         Ok(self)
     }
 
@@ -1699,7 +1712,12 @@ impl Axes {
                 "{name} needs two different finite values"
             )));
         }
-        self.send(self.prop(name).f2(lo, hi))?;
+        if axis < 2 {
+            let change = doc_state::axes_limits(self.is_3d(), axis, lo, hi);
+            self.set_or_send(change, self.prop(name).f2(lo, hi))?;
+        } else {
+            self.send(self.prop(name).f2(lo, hi))?;
+        }
         let mut fit = lock(&self.state.fit);
         fit.auto[axis] = false;
         fit.sent[axis] = Some((lo, hi));
@@ -1795,12 +1813,14 @@ impl Axes {
             h.set_xlabel(label)?;
             return Ok(self);
         }
-        self.send(self.prop("xlabel").s(label))
+        let change = doc_state::axes_text(self.is_3d(), AxesText::XLabel, label);
+        self.set_or_send(change, self.prop("xlabel").s(label))
     }
 
     /// Y axis label.
     pub fn set_ylabel(&self, label: &str) -> Result<&Self> {
-        self.send(self.prop("ylabel").s(label))
+        let change = doc_state::axes_text(self.is_3d(), AxesText::YLabel, label);
+        self.set_or_send(change, self.prop("ylabel").s(label))
     }
 
     /// Title above the axes (on a twin: its host's).
@@ -1809,7 +1829,8 @@ impl Axes {
             h.set_title(title)?;
             return Ok(self);
         }
-        self.send(self.prop("axes_title").s(title))
+        let change = doc_state::axes_text(self.is_3d(), AxesText::Title, title);
+        self.set_or_send(change, self.prop("axes_title").s(title))
     }
 
     /// X axis scale.
@@ -1840,7 +1861,8 @@ impl Axes {
 
     /// Show or hide the grid.
     pub fn grid(&self, visible: bool) -> Result<&Self> {
-        self.send(self.prop("grid").b(visible))
+        let change = doc_state::axes_grid(self.is_3d(), visible);
+        self.set_or_send(change, self.prop("grid").b(visible))
     }
 
     /// Fixed x ticks at `ticks` (inside the limits), labelled with `labels`

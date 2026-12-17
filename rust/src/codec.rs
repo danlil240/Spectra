@@ -310,6 +310,30 @@ pub(crate) fn encode_update_property(u: &PropertyUpdate) -> Vec<u8> {
     finish(fbb, root)
 }
 
+/// `REQ_SET_PROPERTIES`: set the properties of one node of a figure
+/// (`index`: the axes or series, as the client numbers them).
+pub(crate) fn encode_set_properties(
+    figure_id: u64,
+    index: u32,
+    change: &crate::doc_state::NodeChange,
+) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(64 + change.state.len());
+    let props = fbb.create_vector(&change.props);
+    let state = fbb.create_vector(&change.state);
+    let root = fb::ReqSetPropertiesPayload::create(
+        &mut fbb,
+        &fb::ReqSetPropertiesPayloadArgs {
+            figure_id,
+            node: change.node,
+            index,
+            annotation: 0,
+            props: Some(props),
+            state: Some(state),
+        },
+    );
+    finish(fbb, root)
+}
+
 pub(crate) fn encode_update_batch(updates: &[PropertyUpdate]) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::with_capacity(256 * updates.len().max(1));
     let offsets: Vec<_> = updates.iter().map(|u| u.build(&mut fbb)).collect();
@@ -610,6 +634,9 @@ pub(crate) struct Welcome {
     pub session_id: u64,
     pub window_id: u64,
     pub mode: String,
+    /// The backend's protocol version; (0, 0) from a backend older than 1.2,
+    /// which does not send it.
+    pub protocol: (u16, u16),
 }
 
 pub(crate) fn decode_welcome(data: &[u8]) -> Result<Welcome> {
@@ -619,6 +646,7 @@ pub(crate) fn decode_welcome(data: &[u8]) -> Result<Welcome> {
             session_id: w.session_id(),
             window_id: w.window_id(),
             mode: w.mode().unwrap_or_default().to_string(),
+            protocol: (w.protocol_major(), w.protocol_minor()),
         });
     }
     let mut out = Welcome::default();
@@ -885,6 +913,40 @@ mod tests {
         assert_eq!(r.f2(), 3.0);
         assert_eq!(r.str_val(), Some("hi"));
         assert_eq!(r.data().unwrap().iter().collect::<Vec<_>>(), vec![1.0, 2.0]);
+    }
+
+    #[test]
+    fn set_properties_roundtrip() {
+        let change = crate::doc_state::axes_limits(false, 1, -1.0, 4.0);
+        let bytes = encode_set_properties(42, 3, &change);
+        assert_eq!(bytes[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
+        let r = root::<fb::ReqSetPropertiesPayload>(&bytes).unwrap();
+        assert_eq!(r.figure_id(), 42);
+        assert_eq!(r.node(), fb::PropertyNode::AXES);
+        assert_eq!(r.index(), 3);
+        assert_eq!(r.annotation(), 0);
+        assert_eq!(r.props().unwrap().iter().collect::<Vec<_>>(), change.props);
+        assert_eq!(r.state().unwrap().bytes(), &change.state[..]);
+    }
+
+    #[test]
+    fn welcome_names_the_protocol() {
+        let mut fbb = FlatBufferBuilder::new();
+        let mode = fbb.create_string("multiproc");
+        let w = fb::WelcomePayload::create(
+            &mut fbb,
+            &fb::WelcomePayloadArgs {
+                session_id: 7,
+                mode: Some(mode),
+                protocol_major: 1,
+                protocol_minor: 2,
+                ..Default::default()
+            },
+        );
+        let w = decode_welcome(&finish(fbb, w)).unwrap();
+        assert_eq!((w.session_id, w.protocol), (7, (1, 2)));
+        // A backend before 1.2 does not say.
+        assert_eq!(decode_welcome(&[]).unwrap().protocol, (0, 0));
     }
 
     #[test]

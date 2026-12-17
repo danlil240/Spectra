@@ -33,6 +33,7 @@ mod axes;
 mod codec;
 mod color;
 mod data;
+mod doc_state;
 mod error;
 mod figure;
 mod generated;
@@ -40,6 +41,8 @@ mod launcher;
 mod protocol;
 mod series;
 mod session;
+#[cfg(test)]
+mod set_properties_it;
 mod style;
 mod topic;
 mod transport;

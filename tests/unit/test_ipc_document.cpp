@@ -4,6 +4,7 @@
 // test_doc_state.cpp, with helpers that go through the messages.
 
 #include <gtest/gtest.h>
+#include <set>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -17,6 +18,7 @@
 #include <spectra/series_shapes3d.hpp>
 #include <spectra/series_stats.hpp>
 
+#include "daemon/figure_model.hpp"
 #include "doc/doc_state.hpp"
 #include "doc_compare.hpp"
 #include "doc_fixture.hpp"
@@ -317,6 +319,103 @@ TEST(IpcDocument, SamplesReplaceAndAppend)
         ASSERT_EQ(e.kind, ipc::DocumentReceiver::Event::Kind::Samples);
         ASSERT_TRUE(ipc::apply_figure_samples(*window, e.samples));
     }
+    test::expect_same_samples(test::samples_of(*window, BLOCK), test::samples_of(app, BLOCK));
+}
+
+// New samples for a series that has some replace them, for every series type
+// a figure can hold.  Box plot and violin series refuse (the window builds
+// the figure again); none may add to what it had.
+TEST(IpcDocument, SamplesReplaceOnEverySeriesType)
+{
+    Figure app;
+    build_full_fixture(app);
+    auto window = send_whole(app);
+    ASSERT_NE(window, nullptr);
+
+    const auto       series = document_series(app);
+    const auto       before = test::samples_of(*window, BLOCK);
+    std::set<size_t> refused;
+    for (uint32_t i = 0; i < series.size(); ++i)
+    {
+        auto blocks = encode_samples(*series[i], BLOCK);
+        ASSERT_FALSE(blocks.empty()) << "series " << i;
+        bool applied = true;
+        for (size_t b = 0; b < blocks.size() && applied; ++b)
+            applied = ipc::apply_figure_samples(*window, {i, b > 0, std::move(blocks[b])});
+        if (!applied)
+        {
+            refused.insert(i);
+            const Series* s = series[i];
+            EXPECT_TRUE(dynamic_cast<const BoxPlotSeries*>(s)
+                        || dynamic_cast<const ViolinSeries*>(s))
+                << "series " << i << " refused new samples";
+        }
+    }
+    const auto after = test::samples_of(*window, BLOCK);
+    const auto want  = test::samples_of(app, BLOCK);
+    ASSERT_EQ(after.size(), want.size());
+    for (size_t i = 0; i < want.size(); ++i)
+    {
+        if (refused.count(i))
+            continue;
+        ASSERT_EQ(after[i].size(), want[i].size()) << "series " << i << ": buffers";
+        for (size_t k = 0; k < want[i].size(); ++k)
+            EXPECT_TRUE(after[i][k] == want[i][k]) << "series " << i << ", buffer " << k;
+    }
+    EXPECT_FALSE(refused.empty()) << "the fixture has box plot and violin series";
+}
+
+// A window that opens after the app has changed its figure gets the figure
+// as the backend keeps it: the document and samples it was sent, then the
+// later properties and samples.
+TEST(IpcDocument, LateWindowGetsTheLatestFigure)
+{
+    Figure app;
+    build_full_fixture(app);
+    auto first = ipc::capture_figure_document(app, FIGURE_ID);
+    ASSERT_TRUE(first.has_value());
+
+    // The backend, as for an app: the snapshot names the figure with a stub.
+    daemon::FigureModel       model;
+    ipc::StateSnapshotPayload snap;
+    snap.figures.emplace_back().figure_id = FIGURE_ID;
+    ASSERT_EQ(model.load_snapshot(snap), std::vector<uint64_t>{FIGURE_ID});
+    ipc::DocumentReceiver from_app;
+    auto                  events = receive(from_app, ipc::document_messages(*first, 1, 2, 3));
+    ASSERT_EQ(events.size(), 1u);
+    ASSERT_TRUE(model.attach_document(FIGURE_ID, std::move(events[0].document)));
+    EXPECT_TRUE(model.is_document_figure(FIGURE_ID));
+
+    // The app changes a title and the data of its first line.
+    app.axes().at(0)->title("changed");
+    auto* line = dynamic_cast<LineSeries*>(app.axes().at(0)->series().at(0).get());
+    ASSERT_NE(line, nullptr);
+    line->set_x(test::fixture_ramp(5, 2.0f)).set_y(test::fixture_ramp(5, -1.0f));
+    ipc::FigureDocument props;
+    props.figure_id = FIGURE_ID;
+    props.doc       = ipc::encode_figure_doc(app);
+    auto samples    = encode_samples(*line, BLOCK);
+    ASSERT_EQ(samples.size(), 1u);
+    std::vector<ipc::Message> changes{
+        ipc::properties_message(props, 1, 2, 4),
+        ipc::samples_message(FIGURE_ID, {0, false, samples[0]}, 1, 2)};
+    for (auto& e : receive(from_app, changes))
+    {
+        if (e.kind == ipc::DocumentReceiver::Event::Kind::Properties)
+            EXPECT_TRUE(model.set_document_properties(FIGURE_ID, std::move(e.document.doc)));
+        else
+            EXPECT_TRUE(model.store_document_samples(FIGURE_ID, std::move(e.samples)));
+    }
+
+    // The late window.
+    const auto docs = model.documents({FIGURE_ID});
+    ASSERT_EQ(docs.size(), 1u);
+    ipc::DocumentReceiver at_window;
+    auto got = receive(at_window, ipc::document_messages(docs[0], 1, 3, model.revision()));
+    ASSERT_EQ(got.size(), 1u);
+    auto window = ipc::build_figure(got[0].document);
+    ASSERT_NE(window, nullptr);
+    test::expect_same_doc(capture_document(*window), capture_document(app));
     test::expect_same_samples(test::samples_of(*window, BLOCK), test::samples_of(app, BLOCK));
 }
 

@@ -62,6 +62,25 @@ bool same_value(const std::vector<std::unique_ptr<T>>& a,
             return false;
     return true;
 }
+template <class T>
+void copy_value(T& dst, const T& src)
+{
+    dst = src;
+}
+template <class T>
+void copy_value(std::unique_ptr<T>& dst, const std::unique_ptr<T>& src)
+{
+    dst = src ? std::make_unique<T>(*src) : nullptr;
+}
+template <class T>
+void copy_value(std::vector<std::unique_ptr<T>>& dst,
+                const std::vector<std::unique_ptr<T>>& src)
+{
+    dst.clear();
+    dst.reserve(src.size());
+    for (const auto& v : src)
+        dst.push_back(v ? std::make_unique<T>(*v) : nullptr);
+}
 }   // namespace detail
 
 // ─── AnnotationState (spectra::TextAnnotation) ──────────────────────
@@ -134,6 +153,60 @@ inline std::vector<AnnotationProp> diff(const spectra::doc::fb::AnnotationStateT
     if (!detail::same_value(a.rotation, b.rotation))
         out.push_back(AnnotationProp::Rotation);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::AnnotationStateT& dst, const spectra::doc::fb::AnnotationStateT& src,
+                       const std::vector<AnnotationProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case AnnotationProp::X:
+            detail::copy_value(dst.x, src.x);
+            break;
+        case AnnotationProp::Y:
+            detail::copy_value(dst.y, src.y);
+            break;
+        case AnnotationProp::Text:
+            detail::copy_value(dst.text, src.text);
+            break;
+        case AnnotationProp::Color:
+            detail::copy_value(dst.color, src.color);
+            break;
+        case AnnotationProp::FontSize:
+            detail::copy_value(dst.font_size, src.font_size);
+            break;
+        case AnnotationProp::Halign:
+            detail::copy_value(dst.halign, src.halign);
+            break;
+        case AnnotationProp::Valign:
+            detail::copy_value(dst.valign, src.valign);
+            break;
+        case AnnotationProp::ArrowTo:
+            detail::copy_value(dst.arrow_to, src.arrow_to);
+            break;
+        case AnnotationProp::Visible:
+            detail::copy_value(dst.visible, src.visible);
+            break;
+        case AnnotationProp::Box:
+            detail::copy_value(dst.box, src.box);
+            break;
+        case AnnotationProp::Halo:
+            detail::copy_value(dst.halo, src.halo);
+            break;
+        case AnnotationProp::HaloColor:
+            detail::copy_value(dst.halo_color, src.halo_color);
+            break;
+        case AnnotationProp::HaloWidth:
+            detail::copy_value(dst.halo_width, src.halo_width);
+            break;
+        case AnnotationProp::Rotation:
+            detail::copy_value(dst.rotation, src.rotation);
+            break;
+        }
+    }
 }
 
 template <>
@@ -298,6 +371,123 @@ inline std::vector<Axes3DProp> diff(const spectra::doc::fb::Axes3DStateT& a, con
     if (!detail::same_value(a.default_marker_size, b.default_marker_size))
         out.push_back(Axes3DProp::DefaultMarkerSize);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::Axes3DStateT& dst, const spectra::doc::fb::Axes3DStateT& src,
+                       const std::vector<Axes3DProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case Axes3DProp::Title:
+            detail::copy_value(dst.title, src.title);
+            break;
+        case Axes3DProp::Xlabel:
+            detail::copy_value(dst.xlabel, src.xlabel);
+            break;
+        case Axes3DProp::Ylabel:
+            detail::copy_value(dst.ylabel, src.ylabel);
+            break;
+        case Axes3DProp::Zlabel:
+            detail::copy_value(dst.zlabel, src.zlabel);
+            break;
+        case Axes3DProp::XLimits:
+            detail::copy_value(dst.x_limits, src.x_limits);
+            break;
+        case Axes3DProp::YLimits:
+            detail::copy_value(dst.y_limits, src.y_limits);
+            break;
+        case Axes3DProp::ZLimits:
+            detail::copy_value(dst.z_limits, src.z_limits);
+            break;
+        case Axes3DProp::EqualAspect:
+            detail::copy_value(dst.equal_aspect, src.equal_aspect);
+            break;
+        case Axes3DProp::Grid:
+            detail::copy_value(dst.grid, src.grid);
+            break;
+        case Axes3DProp::GridPlanes:
+            detail::copy_value(dst.grid_planes, src.grid_planes);
+            break;
+        case Axes3DProp::BoxStyle:
+            detail::copy_value(dst.box_style, src.box_style);
+            break;
+        case Axes3DProp::ColorbarVisible:
+            detail::copy_value(dst.colorbar_visible, src.colorbar_visible);
+            break;
+        case Axes3DProp::ColorbarLabel:
+            detail::copy_value(dst.colorbar_label, src.colorbar_label);
+            break;
+        case Axes3DProp::Lighting:
+            detail::copy_value(dst.lighting, src.lighting);
+            break;
+        case Axes3DProp::LightMode:
+            detail::copy_value(dst.light_mode, src.light_mode);
+            break;
+        case Axes3DProp::LightDir:
+            detail::copy_value(dst.light_dir, src.light_dir);
+            break;
+        case Axes3DProp::Fog:
+            detail::copy_value(dst.fog, src.fog);
+            break;
+        case Axes3DProp::CameraProjection:
+            detail::copy_value(dst.camera_projection, src.camera_projection);
+            break;
+        case Axes3DProp::CameraUpAxis:
+            detail::copy_value(dst.camera_up_axis, src.camera_up_axis);
+            break;
+        case Axes3DProp::CameraTarget:
+            detail::copy_value(dst.camera_target, src.camera_target);
+            break;
+        case Axes3DProp::CameraAzimuth:
+            detail::copy_value(dst.camera_azimuth, src.camera_azimuth);
+            break;
+        case Axes3DProp::CameraElevation:
+            detail::copy_value(dst.camera_elevation, src.camera_elevation);
+            break;
+        case Axes3DProp::CameraDistance:
+            detail::copy_value(dst.camera_distance, src.camera_distance);
+            break;
+        case Axes3DProp::CameraFov:
+            detail::copy_value(dst.camera_fov, src.camera_fov);
+            break;
+        case Axes3DProp::CameraNearClip:
+            detail::copy_value(dst.camera_near_clip, src.camera_near_clip);
+            break;
+        case Axes3DProp::CameraFarClip:
+            detail::copy_value(dst.camera_far_clip, src.camera_far_clip);
+            break;
+        case Axes3DProp::CameraOrthoSize:
+            detail::copy_value(dst.camera_ortho_size, src.camera_ortho_size);
+            break;
+        case Axes3DProp::TickColor:
+            detail::copy_value(dst.tick_color, src.tick_color);
+            break;
+        case Axes3DProp::LabelColor:
+            detail::copy_value(dst.label_color, src.label_color);
+            break;
+        case Axes3DProp::GridColor:
+            detail::copy_value(dst.grid_color, src.grid_color);
+            break;
+        case Axes3DProp::LabelSize:
+            detail::copy_value(dst.label_size, src.label_size);
+            break;
+        case Axes3DProp::TitleSize:
+            detail::copy_value(dst.title_size, src.title_size);
+            break;
+        case Axes3DProp::TickSize:
+            detail::copy_value(dst.tick_size, src.tick_size);
+            break;
+        case Axes3DProp::DefaultLineWidth:
+            detail::copy_value(dst.default_line_width, src.default_line_width);
+            break;
+        case Axes3DProp::DefaultMarkerSize:
+            detail::copy_value(dst.default_marker_size, src.default_marker_size);
+            break;
+        }
+    }
 }
 
 template <>
@@ -480,6 +670,135 @@ inline std::vector<AxesProp> diff(const spectra::doc::fb::AxesStateT& a, const s
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::AxesStateT& dst, const spectra::doc::fb::AxesStateT& src,
+                       const std::vector<AxesProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case AxesProp::Title:
+            detail::copy_value(dst.title, src.title);
+            break;
+        case AxesProp::Xlabel:
+            detail::copy_value(dst.xlabel, src.xlabel);
+            break;
+        case AxesProp::Ylabel:
+            detail::copy_value(dst.ylabel, src.ylabel);
+            break;
+        case AxesProp::XLimits:
+            detail::copy_value(dst.x_limits, src.x_limits);
+            break;
+        case AxesProp::YLimits:
+            detail::copy_value(dst.y_limits, src.y_limits);
+            break;
+        case AxesProp::AutoscaleMode:
+            detail::copy_value(dst.autoscale_mode, src.autoscale_mode);
+            break;
+        case AxesProp::Xscale:
+            detail::copy_value(dst.xscale, src.xscale);
+            break;
+        case AxesProp::Yscale:
+            detail::copy_value(dst.yscale, src.yscale);
+            break;
+        case AxesProp::XDatetime:
+            detail::copy_value(dst.x_datetime, src.x_datetime);
+            break;
+        case AxesProp::YDatetime:
+            detail::copy_value(dst.y_datetime, src.y_datetime);
+            break;
+        case AxesProp::XTimeOrigin:
+            detail::copy_value(dst.x_time_origin, src.x_time_origin);
+            break;
+        case AxesProp::Grid:
+            detail::copy_value(dst.grid, src.grid);
+            break;
+        case AxesProp::MinorGrid:
+            detail::copy_value(dst.minor_grid, src.minor_grid);
+            break;
+        case AxesProp::MinorTicks:
+            detail::copy_value(dst.minor_ticks, src.minor_ticks);
+            break;
+        case AxesProp::Border:
+            detail::copy_value(dst.border, src.border);
+            break;
+        case AxesProp::Despine:
+            detail::copy_value(dst.despine, src.despine);
+            break;
+        case AxesProp::TickDirection:
+            detail::copy_value(dst.tick_direction, src.tick_direction);
+            break;
+        case AxesProp::XTickLabelsVisible:
+            detail::copy_value(dst.x_tick_labels_visible, src.x_tick_labels_visible);
+            break;
+        case AxesProp::YTickLabelsVisible:
+            detail::copy_value(dst.y_tick_labels_visible, src.y_tick_labels_visible);
+            break;
+        case AxesProp::Xticks:
+            detail::copy_value(dst.xticks, src.xticks);
+            break;
+        case AxesProp::Yticks:
+            detail::copy_value(dst.yticks, src.yticks);
+            break;
+        case AxesProp::BarMode:
+            detail::copy_value(dst.bar_mode, src.bar_mode);
+            break;
+        case AxesProp::ColorbarVisible:
+            detail::copy_value(dst.colorbar_visible, src.colorbar_visible);
+            break;
+        case AxesProp::ColorbarLabel:
+            detail::copy_value(dst.colorbar_label, src.colorbar_label);
+            break;
+        case AxesProp::TickColor:
+            detail::copy_value(dst.tick_color, src.tick_color);
+            break;
+        case AxesProp::LabelColor:
+            detail::copy_value(dst.label_color, src.label_color);
+            break;
+        case AxesProp::GridColor:
+            detail::copy_value(dst.grid_color, src.grid_color);
+            break;
+        case AxesProp::TickLength:
+            detail::copy_value(dst.tick_length, src.tick_length);
+            break;
+        case AxesProp::LabelSize:
+            detail::copy_value(dst.label_size, src.label_size);
+            break;
+        case AxesProp::TitleSize:
+            detail::copy_value(dst.title_size, src.title_size);
+            break;
+        case AxesProp::GridWidth:
+            detail::copy_value(dst.grid_width, src.grid_width);
+            break;
+        case AxesProp::TickSize:
+            detail::copy_value(dst.tick_size, src.tick_size);
+            break;
+        case AxesProp::DefaultLineWidth:
+            detail::copy_value(dst.default_line_width, src.default_line_width);
+            break;
+        case AxesProp::DefaultMarkerSize:
+            detail::copy_value(dst.default_marker_size, src.default_marker_size);
+            break;
+        case AxesProp::ReadoutXName:
+            detail::copy_value(dst.readout_x_name, src.readout_x_name);
+            break;
+        case AxesProp::ReadoutYName:
+            detail::copy_value(dst.readout_y_name, src.readout_y_name);
+            break;
+        case AxesProp::ReadoutSlope:
+            detail::copy_value(dst.readout_slope, src.readout_slope);
+            break;
+        case AxesProp::LiveWindow:
+            detail::copy_value(dst.live_window, src.live_window);
+            break;
+        case AxesProp::LiveWindowEdge:
+            detail::copy_value(dst.live_window_edge, src.live_window_edge);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::AxesStateT>
 {
@@ -514,6 +833,27 @@ inline std::vector<BandProp> diff(const spectra::doc::fb::BandStateT& a, const s
     if (!detail::same_value(a.show_edges, b.show_edges))
         out.push_back(BandProp::ShowEdges);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::BandStateT& dst, const spectra::doc::fb::BandStateT& src,
+                       const std::vector<BandProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case BandProp::FillOpacity:
+            detail::copy_value(dst.fill_opacity, src.fill_opacity);
+            break;
+        case BandProp::EdgeWidth:
+            detail::copy_value(dst.edge_width, src.edge_width);
+            break;
+        case BandProp::ShowEdges:
+            detail::copy_value(dst.show_edges, src.show_edges);
+            break;
+        }
+    }
 }
 
 template <>
@@ -572,6 +912,42 @@ inline std::vector<BarProp> diff(const spectra::doc::fb::BarStateT& a, const spe
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::BarStateT& dst, const spectra::doc::fb::BarStateT& src,
+                       const std::vector<BarProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case BarProp::BarWidth:
+            detail::copy_value(dst.bar_width, src.bar_width);
+            break;
+        case BarProp::Baseline:
+            detail::copy_value(dst.baseline, src.baseline);
+            break;
+        case BarProp::Orientation:
+            detail::copy_value(dst.orientation, src.orientation);
+            break;
+        case BarProp::Gradient:
+            detail::copy_value(dst.gradient, src.gradient);
+            break;
+        case BarProp::FillAlpha:
+            detail::copy_value(dst.fill_alpha, src.fill_alpha);
+            break;
+        case BarProp::EdgeWidth:
+            detail::copy_value(dst.edge_width, src.edge_width);
+            break;
+        case BarProp::EdgeColor:
+            detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        case BarProp::Categories:
+            detail::copy_value(dst.categories, src.categories);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::BarStateT>
 {
@@ -624,6 +1000,39 @@ inline std::vector<BoxPlotProp> diff(const spectra::doc::fb::BoxPlotStateT& a, c
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::BoxPlotStateT& dst, const spectra::doc::fb::BoxPlotStateT& src,
+                       const std::vector<BoxPlotProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case BoxPlotProp::BoxWidth:
+            detail::copy_value(dst.box_width, src.box_width);
+            break;
+        case BoxPlotProp::ShowOutliers:
+            detail::copy_value(dst.show_outliers, src.show_outliers);
+            break;
+        case BoxPlotProp::Notched:
+            detail::copy_value(dst.notched, src.notched);
+            break;
+        case BoxPlotProp::Gradient:
+            detail::copy_value(dst.gradient, src.gradient);
+            break;
+        case BoxPlotProp::FillAlpha:
+            detail::copy_value(dst.fill_alpha, src.fill_alpha);
+            break;
+        case BoxPlotProp::EdgeWidth:
+            detail::copy_value(dst.edge_width, src.edge_width);
+            break;
+        case BoxPlotProp::EdgeColor:
+            detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::BoxPlotStateT>
 {
@@ -670,6 +1079,36 @@ inline std::vector<ChunkedLineProp> diff(const spectra::doc::fb::ChunkedLineStat
     if (!detail::same_value(a.prefetch_margin, b.prefetch_margin))
         out.push_back(ChunkedLineProp::PrefetchMargin);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ChunkedLineStateT& dst, const spectra::doc::fb::ChunkedLineStateT& src,
+                       const std::vector<ChunkedLineProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ChunkedLineProp::Width:
+            detail::copy_value(dst.width, src.width);
+            break;
+        case ChunkedLineProp::Lod:
+            detail::copy_value(dst.lod, src.lod);
+            break;
+        case ChunkedLineProp::MemoryBudget:
+            detail::copy_value(dst.memory_budget, src.memory_budget);
+            break;
+        case ChunkedLineProp::ChunkSize:
+            detail::copy_value(dst.chunk_size, src.chunk_size);
+            break;
+        case ChunkedLineProp::MaxVisiblePoints:
+            detail::copy_value(dst.max_visible_points, src.max_visible_points);
+            break;
+        case ChunkedLineProp::PrefetchMargin:
+            detail::copy_value(dst.prefetch_margin, src.prefetch_margin);
+            break;
+        }
+    }
 }
 
 template <>
@@ -724,6 +1163,39 @@ inline std::vector<ContourProp> diff(const spectra::doc::fb::ContourStateT& a, c
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ContourStateT& dst, const spectra::doc::fb::ContourStateT& src,
+                       const std::vector<ContourProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ContourProp::Extent:
+            detail::copy_value(dst.extent, src.extent);
+            break;
+        case ContourProp::LevelCount:
+            detail::copy_value(dst.level_count, src.level_count);
+            break;
+        case ContourProp::Levels:
+            detail::copy_value(dst.levels, src.levels);
+            break;
+        case ContourProp::Colormap:
+            detail::copy_value(dst.colormap, src.colormap);
+            break;
+        case ContourProp::ColormapReversed:
+            detail::copy_value(dst.colormap_reversed, src.colormap_reversed);
+            break;
+        case ContourProp::ColormapRange:
+            detail::copy_value(dst.colormap_range, src.colormap_range);
+            break;
+        case ContourProp::Width:
+            detail::copy_value(dst.width, src.width);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::ContourStateT>
 {
@@ -746,6 +1218,12 @@ inline std::vector<CustomProp> diff(const spectra::doc::fb::CustomStateT& , cons
 {
     std::vector<CustomProp> out;
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::CustomStateT& , const spectra::doc::fb::CustomStateT& ,
+                       const std::vector<CustomProp>& )
+{
 }
 
 template <>
@@ -864,6 +1342,87 @@ inline std::vector<FigureProp> diff(const spectra::doc::fb::FigureStateT& a, con
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::FigureStateT& dst, const spectra::doc::fb::FigureStateT& src,
+                       const std::vector<FigureProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case FigureProp::Width:
+            detail::copy_value(dst.width, src.width);
+            break;
+        case FigureProp::Height:
+            detail::copy_value(dst.height, src.height);
+            break;
+        case FigureProp::TabTitle:
+            detail::copy_value(dst.tab_title, src.tab_title);
+            break;
+        case FigureProp::Suptitle:
+            detail::copy_value(dst.suptitle, src.suptitle);
+            break;
+        case FigureProp::ShareX:
+            detail::copy_value(dst.share_x, src.share_x);
+            break;
+        case FigureProp::ShareY:
+            detail::copy_value(dst.share_y, src.share_y);
+            break;
+        case FigureProp::StyleName:
+            detail::copy_value(dst.style_name, src.style_name);
+            break;
+        case FigureProp::Palette:
+            detail::copy_value(dst.palette, src.palette);
+            break;
+        case FigureProp::Background:
+            detail::copy_value(dst.background, src.background);
+            break;
+        case FigureProp::MarginTop:
+            detail::copy_value(dst.margin_top, src.margin_top);
+            break;
+        case FigureProp::MarginBottom:
+            detail::copy_value(dst.margin_bottom, src.margin_bottom);
+            break;
+        case FigureProp::MarginLeft:
+            detail::copy_value(dst.margin_left, src.margin_left);
+            break;
+        case FigureProp::MarginRight:
+            detail::copy_value(dst.margin_right, src.margin_right);
+            break;
+        case FigureProp::SubplotHgap:
+            detail::copy_value(dst.subplot_hgap, src.subplot_hgap);
+            break;
+        case FigureProp::SubplotVgap:
+            detail::copy_value(dst.subplot_vgap, src.subplot_vgap);
+            break;
+        case FigureProp::MinSubplotHeight:
+            detail::copy_value(dst.min_subplot_height, src.min_subplot_height);
+            break;
+        case FigureProp::ConstrainedLayout:
+            detail::copy_value(dst.constrained_layout, src.constrained_layout);
+            break;
+        case FigureProp::LegendPosition:
+            detail::copy_value(dst.legend_position, src.legend_position);
+            break;
+        case FigureProp::LegendVisible:
+            detail::copy_value(dst.legend_visible, src.legend_visible);
+            break;
+        case FigureProp::LegendFontSize:
+            detail::copy_value(dst.legend_font_size, src.legend_font_size);
+            break;
+        case FigureProp::LegendPadding:
+            detail::copy_value(dst.legend_padding, src.legend_padding);
+            break;
+        case FigureProp::LegendFill:
+            detail::copy_value(dst.legend_fill, src.legend_fill);
+            break;
+        case FigureProp::LegendBorder:
+            detail::copy_value(dst.legend_border, src.legend_border);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::FigureStateT>
 {
@@ -914,6 +1473,39 @@ inline std::vector<HistogramProp> diff(const spectra::doc::fb::HistogramStateT& 
     if (!detail::same_value(a.edge_color, b.edge_color))
         out.push_back(HistogramProp::EdgeColor);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::HistogramStateT& dst, const spectra::doc::fb::HistogramStateT& src,
+                       const std::vector<HistogramProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case HistogramProp::Bins:
+            detail::copy_value(dst.bins, src.bins);
+            break;
+        case HistogramProp::Cumulative:
+            detail::copy_value(dst.cumulative, src.cumulative);
+            break;
+        case HistogramProp::Density:
+            detail::copy_value(dst.density, src.density);
+            break;
+        case HistogramProp::Gradient:
+            detail::copy_value(dst.gradient, src.gradient);
+            break;
+        case HistogramProp::FillAlpha:
+            detail::copy_value(dst.fill_alpha, src.fill_alpha);
+            break;
+        case HistogramProp::EdgeWidth:
+            detail::copy_value(dst.edge_width, src.edge_width);
+            break;
+        case HistogramProp::EdgeColor:
+            detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        }
+    }
 }
 
 template <>
@@ -988,6 +1580,54 @@ inline std::vector<ImageProp> diff(const spectra::doc::fb::ImageStateT& a, const
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ImageStateT& dst, const spectra::doc::fb::ImageStateT& src,
+                       const std::vector<ImageProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ImageProp::Extent:
+            detail::copy_value(dst.extent, src.extent);
+            break;
+        case ImageProp::Colormap:
+            detail::copy_value(dst.colormap, src.colormap);
+            break;
+        case ImageProp::ColormapReversed:
+            detail::copy_value(dst.colormap_reversed, src.colormap_reversed);
+            break;
+        case ImageProp::ColormapRange:
+            detail::copy_value(dst.colormap_range, src.colormap_range);
+            break;
+        case ImageProp::Interpolation:
+            detail::copy_value(dst.interpolation, src.interpolation);
+            break;
+        case ImageProp::Origin:
+            detail::copy_value(dst.origin, src.origin);
+            break;
+        case ImageProp::NodeAligned:
+            detail::copy_value(dst.node_aligned, src.node_aligned);
+            break;
+        case ImageProp::Levels:
+            detail::copy_value(dst.levels, src.levels);
+            break;
+        case ImageProp::ShowValues:
+            detail::copy_value(dst.show_values, src.show_values);
+            break;
+        case ImageProp::ValueDecimals:
+            detail::copy_value(dst.value_decimals, src.value_decimals);
+            break;
+        case ImageProp::XCategories:
+            detail::copy_value(dst.x_categories, src.x_categories);
+            break;
+        case ImageProp::YCategories:
+            detail::copy_value(dst.y_categories, src.y_categories);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::ImageStateT>
 {
@@ -1024,6 +1664,27 @@ inline std::vector<Line3DProp> diff(const spectra::doc::fb::Line3DStateT& a, con
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::Line3DStateT& dst, const spectra::doc::fb::Line3DStateT& src,
+                       const std::vector<Line3DProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case Line3DProp::Width:
+            detail::copy_value(dst.width, src.width);
+            break;
+        case Line3DProp::BlendMode:
+            detail::copy_value(dst.blend_mode, src.blend_mode);
+            break;
+        case Line3DProp::DepthShade:
+            detail::copy_value(dst.depth_shade, src.depth_shade);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::Line3DStateT>
 {
@@ -1058,6 +1719,27 @@ inline std::vector<LineProp> diff(const spectra::doc::fb::LineStateT& a, const s
     if (!detail::same_value(a.dense_mode, b.dense_mode))
         out.push_back(LineProp::DenseMode);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::LineStateT& dst, const spectra::doc::fb::LineStateT& src,
+                       const std::vector<LineProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case LineProp::Width:
+            detail::copy_value(dst.width, src.width);
+            break;
+        case LineProp::DrawStyle:
+            detail::copy_value(dst.draw_style, src.draw_style);
+            break;
+        case LineProp::DenseMode:
+            detail::copy_value(dst.dense_mode, src.dense_mode);
+            break;
+        }
+    }
 }
 
 template <>
@@ -1108,6 +1790,36 @@ inline std::vector<MeshProp> diff(const spectra::doc::fb::MeshStateT& a, const s
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::MeshStateT& dst, const spectra::doc::fb::MeshStateT& src,
+                       const std::vector<MeshProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case MeshProp::Ambient:
+            detail::copy_value(dst.ambient, src.ambient);
+            break;
+        case MeshProp::Specular:
+            detail::copy_value(dst.specular, src.specular);
+            break;
+        case MeshProp::Shininess:
+            detail::copy_value(dst.shininess, src.shininess);
+            break;
+        case MeshProp::BlendMode:
+            detail::copy_value(dst.blend_mode, src.blend_mode);
+            break;
+        case MeshProp::DoubleSided:
+            detail::copy_value(dst.double_sided, src.double_sided);
+            break;
+        case MeshProp::Wireframe:
+            detail::copy_value(dst.wireframe, src.wireframe);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::MeshStateT>
 {
@@ -1156,6 +1868,36 @@ inline std::vector<Scatter3DProp> diff(const spectra::doc::fb::Scatter3DStateT& 
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::Scatter3DStateT& dst, const spectra::doc::fb::Scatter3DStateT& src,
+                       const std::vector<Scatter3DProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case Scatter3DProp::Size:
+            detail::copy_value(dst.size, src.size);
+            break;
+        case Scatter3DProp::BlendMode:
+            detail::copy_value(dst.blend_mode, src.blend_mode);
+            break;
+        case Scatter3DProp::Colormap:
+            detail::copy_value(dst.colormap, src.colormap);
+            break;
+        case Scatter3DProp::ColormapReversed:
+            detail::copy_value(dst.colormap_reversed, src.colormap_reversed);
+            break;
+        case Scatter3DProp::ColormapRange:
+            detail::copy_value(dst.colormap_range, src.colormap_range);
+            break;
+        case Scatter3DProp::DepthShade:
+            detail::copy_value(dst.depth_shade, src.depth_shade);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::Scatter3DStateT>
 {
@@ -1194,6 +1936,30 @@ inline std::vector<ScatterProp> diff(const spectra::doc::fb::ScatterStateT& a, c
     if (!detail::same_value(a.colormap_range, b.colormap_range))
         out.push_back(ScatterProp::ColormapRange);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ScatterStateT& dst, const spectra::doc::fb::ScatterStateT& src,
+                       const std::vector<ScatterProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ScatterProp::Size:
+            detail::copy_value(dst.size, src.size);
+            break;
+        case ScatterProp::Colormap:
+            detail::copy_value(dst.colormap, src.colormap);
+            break;
+        case ScatterProp::ColormapReversed:
+            detail::copy_value(dst.colormap_reversed, src.colormap_reversed);
+            break;
+        case ScatterProp::ColormapRange:
+            detail::copy_value(dst.colormap_range, src.colormap_range);
+            break;
+        }
+    }
 }
 
 template <>
@@ -1264,6 +2030,51 @@ inline std::vector<SeriesProp> diff(const spectra::doc::fb::SeriesStateT& a, con
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::SeriesStateT& dst, const spectra::doc::fb::SeriesStateT& src,
+                       const std::vector<SeriesProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case SeriesProp::Label:
+            detail::copy_value(dst.label, src.label);
+            break;
+        case SeriesProp::Color:
+            detail::copy_value(dst.color, src.color);
+            break;
+        case SeriesProp::Visible:
+            detail::copy_value(dst.visible, src.visible);
+            break;
+        case SeriesProp::LineStyle:
+            detail::copy_value(dst.line_style, src.line_style);
+            break;
+        case SeriesProp::MarkerStyle:
+            detail::copy_value(dst.marker_style, src.marker_style);
+            break;
+        case SeriesProp::MarkerSize:
+            detail::copy_value(dst.marker_size, src.marker_size);
+            break;
+        case SeriesProp::Opacity:
+            detail::copy_value(dst.opacity, src.opacity);
+            break;
+        case SeriesProp::ExcludedFromAutoscale:
+            detail::copy_value(dst.excluded_from_autoscale, src.excluded_from_autoscale);
+            break;
+        case SeriesProp::ShowInLegend:
+            detail::copy_value(dst.show_in_legend, src.show_in_legend);
+            break;
+        case SeriesProp::ReferenceLine:
+            detail::copy_value(dst.reference_line, src.reference_line);
+            break;
+        case SeriesProp::DataBinding:
+            detail::copy_value(dst.data_binding, src.data_binding);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::SeriesStateT>
 {
@@ -1304,6 +2115,30 @@ inline std::vector<Shapes3DProp> diff(const spectra::doc::fb::Shapes3DStateT& a,
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::Shapes3DStateT& dst, const spectra::doc::fb::Shapes3DStateT& src,
+                       const std::vector<Shapes3DProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case Shapes3DProp::Shapes:
+            detail::copy_value(dst.shapes, src.shapes);
+            break;
+        case Shapes3DProp::Ambient:
+            detail::copy_value(dst.ambient, src.ambient);
+            break;
+        case Shapes3DProp::Specular:
+            detail::copy_value(dst.specular, src.specular);
+            break;
+        case Shapes3DProp::Shininess:
+            detail::copy_value(dst.shininess, src.shininess);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::Shapes3DStateT>
 {
@@ -1330,6 +2165,21 @@ inline std::vector<ShapesProp> diff(const spectra::doc::fb::ShapesStateT& a, con
     if (!detail::same_value(a.shapes, b.shapes))
         out.push_back(ShapesProp::Shapes);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ShapesStateT& dst, const spectra::doc::fb::ShapesStateT& src,
+                       const std::vector<ShapesProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ShapesProp::Shapes:
+            detail::copy_value(dst.shapes, src.shapes);
+            break;
+        }
+    }
 }
 
 template <>
@@ -1366,6 +2216,27 @@ inline std::vector<StemProp> diff(const spectra::doc::fb::StemStateT& a, const s
     if (!detail::same_value(a.show_heads, b.show_heads))
         out.push_back(StemProp::ShowHeads);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::StemStateT& dst, const spectra::doc::fb::StemStateT& src,
+                       const std::vector<StemProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case StemProp::Baseline:
+            detail::copy_value(dst.baseline, src.baseline);
+            break;
+        case StemProp::StemWidth:
+            detail::copy_value(dst.stem_width, src.stem_width);
+            break;
+        case StemProp::ShowHeads:
+            detail::copy_value(dst.show_heads, src.show_heads);
+            break;
+        }
+    }
 }
 
 template <>
@@ -1456,6 +2327,66 @@ inline std::vector<SurfaceProp> diff(const spectra::doc::fb::SurfaceStateT& a, c
     return out;
 }
 
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::SurfaceStateT& dst, const spectra::doc::fb::SurfaceStateT& src,
+                       const std::vector<SurfaceProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case SurfaceProp::Colormap:
+            detail::copy_value(dst.colormap, src.colormap);
+            break;
+        case SurfaceProp::ColormapReversed:
+            detail::copy_value(dst.colormap_reversed, src.colormap_reversed);
+            break;
+        case SurfaceProp::ColormapRange:
+            detail::copy_value(dst.colormap_range, src.colormap_range);
+            break;
+        case SurfaceProp::Ambient:
+            detail::copy_value(dst.ambient, src.ambient);
+            break;
+        case SurfaceProp::Specular:
+            detail::copy_value(dst.specular, src.specular);
+            break;
+        case SurfaceProp::Shininess:
+            detail::copy_value(dst.shininess, src.shininess);
+            break;
+        case SurfaceProp::BlendMode:
+            detail::copy_value(dst.blend_mode, src.blend_mode);
+            break;
+        case SurfaceProp::DoubleSided:
+            detail::copy_value(dst.double_sided, src.double_sided);
+            break;
+        case SurfaceProp::Wireframe:
+            detail::copy_value(dst.wireframe, src.wireframe);
+            break;
+        case SurfaceProp::ColormapAlpha:
+            detail::copy_value(dst.colormap_alpha, src.colormap_alpha);
+            break;
+        case SurfaceProp::ColormapAlphaMin:
+            detail::copy_value(dst.colormap_alpha_min, src.colormap_alpha_min);
+            break;
+        case SurfaceProp::ColormapAlphaMax:
+            detail::copy_value(dst.colormap_alpha_max, src.colormap_alpha_max);
+            break;
+        case SurfaceProp::ShowEdges:
+            detail::copy_value(dst.show_edges, src.show_edges);
+            break;
+        case SurfaceProp::EdgeColor:
+            detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        case SurfaceProp::ContourProjection:
+            detail::copy_value(dst.contour_projection, src.contour_projection);
+            break;
+        case SurfaceProp::ContourLevels:
+            detail::copy_value(dst.contour_levels, src.contour_levels);
+            break;
+        }
+    }
+}
+
 template <>
 struct StateTraits<spectra::doc::fb::SurfaceStateT>
 {
@@ -1506,6 +2437,39 @@ inline std::vector<ViolinProp> diff(const spectra::doc::fb::ViolinStateT& a, con
     if (!detail::same_value(a.edge_color, b.edge_color))
         out.push_back(ViolinProp::EdgeColor);
     return out;
+}
+
+// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.
+inline void copy_props(spectra::doc::fb::ViolinStateT& dst, const spectra::doc::fb::ViolinStateT& src,
+                       const std::vector<ViolinProp>& props)
+{
+    for (const auto p : props)
+    {
+        switch (p)
+        {
+        case ViolinProp::ViolinWidth:
+            detail::copy_value(dst.violin_width, src.violin_width);
+            break;
+        case ViolinProp::Resolution:
+            detail::copy_value(dst.resolution, src.resolution);
+            break;
+        case ViolinProp::ShowBox:
+            detail::copy_value(dst.show_box, src.show_box);
+            break;
+        case ViolinProp::Gradient:
+            detail::copy_value(dst.gradient, src.gradient);
+            break;
+        case ViolinProp::FillAlpha:
+            detail::copy_value(dst.fill_alpha, src.fill_alpha);
+            break;
+        case ViolinProp::EdgeWidth:
+            detail::copy_value(dst.edge_width, src.edge_width);
+            break;
+        case ViolinProp::EdgeColor:
+            detail::copy_value(dst.edge_color, src.edge_color);
+            break;
+        }
+    }
 }
 
 template <>

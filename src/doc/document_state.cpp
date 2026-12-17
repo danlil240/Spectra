@@ -112,6 +112,54 @@ void set_series_properties(const fb::SeriesEntryT& e, Series& s)
     apply_kind(e.kind, s);
 }
 
+// The figure's axes in document order.
+std::vector<AxesBase*> document_axes(Figure& figure)
+{
+    std::vector<AxesBase*> out;
+    for_each_axes(figure,
+                  [&](const AxesBase& axes, int, int)
+                  { out.push_back(const_cast<AxesBase*>(&axes)); });
+    return out;
+}
+
+// Gives @p object the properties that differ between @p prev and @p next (an
+// absent state is the defaults); the rest of @p object stays.
+template <class S, class T>
+void update_node(const S* prev, const S* next, T& object)
+{
+    const S    defaults{};
+    const auto props = diff(prev ? *prev : defaults, next ? *next : defaults);
+    if (props.empty())
+        return;
+    S live = capture(object);
+    copy_props(live, next ? *next : defaults, props);
+    apply(live, object);
+}
+
+bool structure_matches(const fb::FigureDocT& a, const fb::FigureDocT& b)
+{
+    if (a.grid_rows != b.grid_rows || a.grid_cols != b.grid_cols || a.axes.size() != b.axes.size()
+        || a.series.size() != b.series.size())
+        return false;
+    for (size_t i = 0; i < a.axes.size(); ++i)
+    {
+        const auto& x = a.axes[i];
+        const auto& y = b.axes[i];
+        if (!x || !y || x->cell != y->cell || x->twin_of != y->twin_of
+            || x->axes.type != y->axes.type)
+            return false;
+    }
+    for (size_t i = 0; i < a.series.size(); ++i)
+    {
+        const auto& x = a.series[i];
+        const auto& y = b.series[i];
+        if (!x || !y || x->axes != y->axes || x->kind.type != y->kind.type
+            || x->plugin_type != y->plugin_type)
+            return false;
+    }
+    return true;
+}
+
 std::unique_ptr<Series> new_series(const fb::SeriesEntryT& e)
 {
 #define SPECTRA_NEW_KIND(State, Class) \
@@ -226,6 +274,64 @@ void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series)
     for (size_t i = 0; i < doc.series.size() && i < series.size(); ++i)
         if (doc.series[i] && series[i])
             set_series_properties(*doc.series[i], *series[i]);
+}
+
+bool same_structure(const fb::FigureDocT& a, const fb::FigureDocT& b)
+{
+    return structure_matches(a, b);
+}
+
+bool update_document(const fb::FigureDocT& previous, const fb::FigureDocT& next, Figure& figure)
+{
+    if (!structure_matches(previous, next))
+        return false;
+    const std::vector<AxesBase*>     axes   = document_axes(figure);
+    const std::vector<const Series*> series = document_series(figure);
+    if (axes.size() != next.axes.size() || series.size() != next.series.size())
+        return false;
+
+    update_node(previous.figure.get(), next.figure.get(), figure);
+    for (size_t i = 0; i < axes.size(); ++i)
+    {
+        const fb::AxesEntryT& p = *previous.axes[i];
+        const fb::AxesEntryT& n = *next.axes[i];
+        if (auto* a3 = dynamic_cast<Axes3D*>(axes[i]); a3 && n.axes.AsAxes3DState())
+            update_node(p.axes.AsAxes3DState(), n.axes.AsAxes3DState(), *a3);
+        else if (auto* a2 = dynamic_cast<Axes*>(axes[i]); a2 && n.axes.AsAxesState())
+        {
+            update_node(p.axes.AsAxesState(), n.axes.AsAxesState(), *a2);
+            if (p.annotations.size() == n.annotations.size()
+                && a2->annotations().size() == n.annotations.size())
+            {
+                for (size_t k = 0; k < n.annotations.size(); ++k)
+                    if (a2->annotations()[k])
+                        update_node(p.annotations[k].get(),
+                                    n.annotations[k].get(),
+                                    *a2->annotations()[k]);
+            }
+            else
+            {
+                a2->clear_annotations();
+                for (const auto& ann : n.annotations)
+                    if (ann)
+                        apply(*ann, a2->text(0.0f, 0.0f, ""));
+            }
+        }
+    }
+    for (size_t i = 0; i < series.size(); ++i)
+    {
+        auto&                   s = const_cast<Series&>(*series[i]);
+        const fb::SeriesEntryT& p = *previous.series[i];
+        const fb::SeriesEntryT& n = *next.series[i];
+        update_node(p.series.get(), n.series.get(), s);
+#define SPECTRA_UPDATE_KIND(State, Class)           \
+    if (const auto* nk = n.kind.As##State())        \
+        if (auto* typed = dynamic_cast<Class*>(&s)) \
+            update_node(p.kind.As##State(), nk, *typed);
+        SPECTRA_DOC_SERIES_KIND(SPECTRA_UPDATE_KIND)
+#undef SPECTRA_UPDATE_KIND
+    }
+    return true;
 }
 
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill)

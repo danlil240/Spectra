@@ -7,7 +7,8 @@ standard library.  It writes, under src/doc/generated/:
 
   doc_state_props.hpp   per node table (`node` attribute): a property ID enum
                         (the field's slot, so IDs are stable), the property
-                        table (name, save / undo flags, `affects`) and diff()
+                        table (name, save / undo flags, `affects`), diff() and
+                        copy_props()
   doc_state_tests.inc   round-trip tests: every property through the file
                         encoding and through the hand mapping to its C++ class
 
@@ -316,7 +317,16 @@ def gen_props(nodes: list[Node], schema: dict) -> str:
              "    if (a.size() != b.size())\n        return false;\n"
              "    for (size_t i = 0; i < a.size(); ++i)\n"
              "        if (!same_value(a[i], b[i]))\n            return false;\n"
-             "    return true;\n}\n}   // namespace detail\n")
+             "    return true;\n}\n"
+             "template <class T>\nvoid copy_value(T& dst, const T& src)\n{\n    dst = src;\n}\n"
+             "template <class T>\nvoid copy_value(std::unique_ptr<T>& dst, const std::unique_ptr<T>& src)\n{\n"
+             "    dst = src ? std::make_unique<T>(*src) : nullptr;\n}\n"
+             "template <class T>\nvoid copy_value(std::vector<std::unique_ptr<T>>& dst,\n"
+             "                const std::vector<std::unique_ptr<T>>& src)\n{\n"
+             "    dst.clear();\n    dst.reserve(src.size());\n"
+             "    for (const auto& v : src)\n"
+             "        dst.push_back(v ? std::make_unique<T>(*v) : nullptr);\n}\n"
+             "}   // namespace detail\n")
     for n in nodes:
         o.append(f"// ─── {n.name} ({n.cpp_class}) " + "─" * max(3, 60 - len(n.name) - len(n.cpp_class)) + "\n")
         enumerators = "".join(f"    {pascal(f['name'])} = {f.get('id', 0)},\n" for f in n.fields)
@@ -336,6 +346,18 @@ def gen_props(nodes: list[Node], schema: dict) -> str:
         o.append(f"// Properties whose values differ between @p a and @p b, in ID order.\n"
                  f"inline std::vector<{n.prop}> diff(const {n.state}& {ab[0]}, const {n.state}& {ab[1]})\n{{\n"
                  f"    std::vector<{n.prop}> out;\n{checks}    return out;\n}}\n")
+        cases = "".join(
+            f"        case {n.prop}::{pascal(f['name'])}:\n"
+            f"            detail::copy_value(dst.{f['name']}, src.{f['name']});\n            break;\n"
+            for f in n.fields
+        )
+        sd = ("dst", "src", "props") if n.fields else ("", "", "")
+        o.append(f"// Gives @p dst the values of @p props in @p src; the rest of @p dst stays.\n"
+                 f"inline void copy_props({n.state}& {sd[0]}, const {n.state}& {sd[1]},\n"
+                 f"                       const std::vector<{n.prop}>& {sd[2]})\n{{\n"
+                 + (f"    for (const auto p : props)\n    {{\n        switch (p)\n        {{\n{cases}"
+                    f"        }}\n    }}\n" if n.fields else "")
+                 + "}\n")
         o.append(f"template <>\nstruct StateTraits<{n.state}>\n{{\n    using Prop = {n.prop};\n"
                  f"    static constexpr const auto&      props    = {n.table};\n"
                  f"    static constexpr std::string_view cpp_type = \"{n.cpp_class}\";\n}};\n")

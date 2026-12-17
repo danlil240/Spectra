@@ -553,6 +553,12 @@ bool apply_one(const fb::SeriesData& d, Series& s)
 
 }   // namespace
 
+bool verify_samples(std::span<const uint8_t> bytes)
+{
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+    return verifier.VerifyBuffer<fb::SeriesData>(nullptr);
+}
+
 bool apply_samples(std::span<const uint8_t> bytes, Series& series)
 {
     flatbuffers::Verifier verifier(bytes.data(), bytes.size());

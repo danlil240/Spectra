@@ -115,6 +115,10 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series,
 // already has data.
 bool apply_samples(std::span<const uint8_t> bytes, Series& series);
 
+// True when @p bytes are a well-formed samples buffer (they may still not fit
+// a given series).
+bool verify_samples(std::span<const uint8_t> bytes);
+
 // ─── Whole figure ────────────────────────────────────────────────────────────
 
 // The figure's state, its axes (by grid cell, each 2D axes followed by its
@@ -147,6 +151,17 @@ bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill&
 // then call finish_document() to set their properties again.
 std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure);
 void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series);
+
+// Gives @p figure, built from @p previous, the properties that differ between
+// @p previous and @p next.  Every other property of the figure stays as it is
+// (a window's own pan or zoom).  False, with the figure unchanged, when the two
+// documents differ in structure (grid, axes, series or their types): build the
+// figure again from @p next.
+bool update_document(const fb::FigureDocT& previous, const fb::FigureDocT& next, Figure& figure);
+
+// True when the two documents have the same grid, axes and series (types and
+// order): update_document() can go from one to the other.
+bool same_structure(const fb::FigureDocT& a, const fb::FigureDocT& b);
 
 // encode_samples() one buffer at a time: @p write gets each buffer, which
 // lives only during the call.  False when a buffer cannot be made (as

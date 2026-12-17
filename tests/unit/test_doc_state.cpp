@@ -150,6 +150,11 @@ void check_property(const S& s, P prop)
     // round trips below would prove nothing about it.
     ASSERT_EQ(diff(S{}, s), std::vector<P>{prop});
     check_state(s);
+
+    // copy_props() moves this property alone (what IPC updates send).
+    S copied;
+    copy_props(copied, s, {prop});
+    expect_same(copied, s, "copy_props()");
 }
 
 }   // namespace

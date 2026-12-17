@@ -86,8 +86,42 @@ class StateDocumentPayload(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # StateDocumentPayload
+    def KeepSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # StateDocumentPayload
+    def SeriesFrom(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # StateDocumentPayload
+    def SeriesFromAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int32Flags, o)
+        return 0
+
+    # StateDocumentPayload
+    def SeriesFromLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StateDocumentPayload
+    def SeriesFromIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
 def StateDocumentPayloadStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(8)
 
 def Start(builder):
     StateDocumentPayloadStart(builder)
@@ -133,6 +167,24 @@ def StateDocumentPayloadStartDocVector(builder, numElems):
 
 def StartDocVector(builder, numElems):
     return StateDocumentPayloadStartDocVector(builder, numElems)
+
+def StateDocumentPayloadAddKeepSamples(builder, keepSamples):
+    builder.PrependBoolSlot(6, keepSamples, 0)
+
+def AddKeepSamples(builder, keepSamples):
+    StateDocumentPayloadAddKeepSamples(builder, keepSamples)
+
+def StateDocumentPayloadAddSeriesFrom(builder, seriesFrom):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(seriesFrom), 0)
+
+def AddSeriesFrom(builder, seriesFrom):
+    StateDocumentPayloadAddSeriesFrom(builder, seriesFrom)
+
+def StateDocumentPayloadStartSeriesFromVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def StartSeriesFromVector(builder, numElems):
+    return StateDocumentPayloadStartSeriesFromVector(builder, numElems)
 
 def StateDocumentPayloadEnd(builder):
     return builder.EndObject()

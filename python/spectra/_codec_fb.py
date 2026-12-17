@@ -52,6 +52,7 @@ from ._fb_generated.spectra.ipc.fb import ReqSetDataPayload as FBReqSetData
 from ._fb_generated.spectra.ipc.fb import ReqAppendDataPayload as FBReqAppendData
 from ._fb_generated.spectra.ipc.fb import ReqUpdatePropertyPayload as FBReqUpdProp
 from ._fb_generated.spectra.ipc.fb import ReqUpdateBatchPayload as FBReqUpdBatch
+from ._fb_generated.spectra.ipc.fb import ReqSetPropertiesPayload as FBReqSetProperties
 from ._fb_generated.spectra.ipc.fb import ReqShowPayload as FBReqShow
 from ._fb_generated.spectra.ipc.fb import ReqDestroyFigurePayload as FBReqDestroyFig
 from ._fb_generated.spectra.ipc.fb import ReqRemoveSeriesPayload as FBReqRemSeries
@@ -221,6 +222,30 @@ def encode_fb_req_append_data(
         FBReqAppendData.AddData(builder, data_off)
     root = builder.EndObject()
     builder.Finish(root)
+    return _finalize(builder)
+
+
+def encode_fb_req_set_properties(
+    figure_id: int, node: int, index: int, annotation: int, props: List[int], state: bytes
+) -> bytes:
+    builder = flatbuffers.Builder(128 + len(state) + 2 * len(props))
+    builder.StartVector(1, len(state), 1)
+    builder.head = builder.head - len(state)
+    builder.Bytes[builder.head:builder.head + len(state)] = state
+    builder.vectorNumElems = len(state)
+    state_off = builder.EndVector()
+    builder.StartVector(2, len(props), 2)
+    for p in reversed(props):
+        builder.PrependUint16(p)
+    props_off = builder.EndVector()
+    FBReqSetProperties.Start(builder)
+    FBReqSetProperties.AddFigureId(builder, figure_id)
+    FBReqSetProperties.AddNode(builder, node)
+    FBReqSetProperties.AddIndex(builder, index)
+    FBReqSetProperties.AddAnnotation(builder, annotation)
+    FBReqSetProperties.AddProps(builder, props_off)
+    FBReqSetProperties.AddState(builder, state_off)
+    builder.Finish(builder.EndObject())
     return _finalize(builder)
 
 
@@ -396,6 +421,9 @@ def decode_fb_welcome(data: bytes) -> dict:
         "process_id": fb.ProcessId(),
         "heartbeat_ms": fb.HeartbeatMs(),
         "mode": (fb.Mode() or b"").decode("utf-8", errors="replace"),
+        # 0.0 from a backend older than 1.2, which does not send it.
+        "protocol_major": fb.ProtocolMajor(),
+        "protocol_minor": fb.ProtocolMinor(),
     }
 
 

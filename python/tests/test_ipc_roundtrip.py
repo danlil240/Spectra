@@ -265,6 +265,91 @@ def test_axes_and_series_properties_round_trip(session):
     assert s["visible"] is False
 
 
+def test_set_properties_matches_the_old_requests(session):
+    """A 1.2 backend gets REQ_SET_PROPERTIES; an older one REQ_UPDATE_PROPERTY.
+    Both leave the backend's figure the same."""
+    sent = []
+    request = session._request
+
+    def spy(msg_type, payload=b""):
+        sent.append(msg_type)
+        return request(msg_type, payload)
+
+    def make():
+        fig = session.figure()
+        ax = fig.subplot(1, 1, 1)
+        a = ax.line([0.0, 1.0], [0.0, 1.0], label="a")
+        b = ax.line([0.0, 1.0], [1.0, 2.0], label="b")
+        c = ax.line([0.0, 1.0], [2.0, 3.0], label="c")
+        del sent[:]
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        ax.set_title("t")
+        ax.grid(False)
+        a.set_label("first")
+        a.set_color(0.25, 0.5, 0.75, 1.0)
+        b.set_color_letter("r")
+        c.set_palette_index(3)
+        b.set_visible(False)
+        c.set_opacity(0.5)
+        kinds = set(sent)
+        state = _snapshot(session)[fig.id]
+        return kinds, state["axes"], state["series"]
+
+    session._request = spy
+    try:
+        assert session._backend_protocol >= (1, 2)
+        kinds, *new = make()
+        assert kinds == {P.REQ_SET_PROPERTIES}
+        session._backend_protocol = (1, 1)
+        kinds, *old = make()
+        assert kinds == {P.REQ_UPDATE_PROPERTY}
+    finally:
+        session._request = request
+        session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
+    assert new == old
+    assert [s["name"] for s in new[1]] == ["first", "b", "c"]
+    assert new[1][1]["visible"] is False
+
+
+def test_set_properties_sends_structs_tables_and_vectors(session):
+    """The encoder writes every kind of field the schema has."""
+    fig = session.figure()
+    ax = fig.subplot(1, 1, 1)
+    ax.line([0.0, 1.0], [1.0, 2.0])
+    assert session._set_properties(fig.id, P.NODE_AXES, 0, "AxesState", {
+        "x_limits": (-1.0, 5.0),                                   # struct
+        "xticks": {"positions": [0.0, 2.5, 5.0],                  # table of vectors
+                   "labels": ["lo", "mid", "hi"]},
+        "tick_color": {"r": 0.5, "g": 0.25, "b": 0.0, "a": 1.0},  # inline struct
+        "tick_direction": "In",                                   # enum by name
+    })
+    a = _snapshot(session)[fig.id]["axes"][0]
+    assert _close(a["xlim"], (-1.0, 5.0))
+    assert a["xticks"] == (True, [0.0, 2.5, 5.0], ["lo", "mid", "hi"])
+
+
+def test_set_properties_refusals_say_why(session):
+    from spectra import BackendError
+    from spectra import _codec as codec
+    from spectra import _doc_encode
+
+    fig = session.figure()
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [1.0, 2.0])
+    props, state = _doc_encode.state_and_ids("SeriesState", {"label": "x"})
+    with pytest.raises(BackendError) as err:
+        session._request(P.REQ_SET_PROPERTIES, codec.encode_req_set_properties(
+            fig.id, P.NODE_SERIES, 7, props, state))
+    assert err.value.code == 400
+    assert "no series 7" in str(err.value)
+    with pytest.raises(BackendError) as err:
+        session._request(P.REQ_SET_PROPERTIES, codec.encode_req_set_properties(
+            fig.id, P.NODE_SERIES, 0, [999], state))
+    assert "property ID" in str(err.value)
+    with pytest.raises(_doc_encode.DocStateError):
+        _doc_encode.state_and_ids("SeriesState", {"no_such_field": 1})
+
+
 def test_draw_style_and_annotation_style_round_trip(session):
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
@@ -328,6 +413,20 @@ def test_native_stats_series_round_trip(session):
     assert _close(hist["data"], [4.0, 0.0, 1.0, 0.0, 4.0, 1.0, 2.0, 2.5, 9.0])
     assert _close(band["data"], [0.5, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, -1.0, -2.0, 1.0, 2.0])
     assert _close(stem["data"], [1.0, 1.5, 1.0, 0.0, 3.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0])
+
+
+def test_series_on_a_missing_axes_is_refused(session):
+    from spectra import BackendError
+    from spectra import _codec as codec
+
+    fig = session.figure()
+    fig.subplot(1, 1, 1).line([0.0, 1.0], [1.0, 2.0])
+    with pytest.raises(BackendError) as err:
+        session._request(P.REQ_ADD_SERIES, codec.encode_req_add_series(
+            figure_id=fig.id, axes_index=5, series_type="line"))
+    assert err.value.code == 400
+    assert "no axes 5" in str(err.value)
+    assert len(_snapshot(session)[fig.id]["series"]) == 1
 
 
 def test_append_to_stats_series_is_rejected(session):

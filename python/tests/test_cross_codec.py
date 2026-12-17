@@ -284,7 +284,7 @@ class TestCrossCodecTagParity:
         # Python requests: 0x0500-0x053F
         for mt in [P.REQ_CREATE_FIGURE, P.REQ_DESTROY_FIGURE, P.REQ_CREATE_AXES,
                     P.REQ_ADD_SERIES, P.REQ_REMOVE_SERIES, P.REQ_SET_DATA,
-                    P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE,
+                    P.REQ_UPDATE_PROPERTY, P.REQ_SHOW, P.REQ_CLOSE_FIGURE, P.REQ_SET_PROPERTIES,
                     P.REQ_GET_SNAPSHOT, P.REQ_LIST_FIGURES, P.REQ_RECONNECT,
                     P.REQ_DISCONNECT]:
             assert 0x0500 <= mt <= 0x053F, f"0x{mt:04X} out of request range"

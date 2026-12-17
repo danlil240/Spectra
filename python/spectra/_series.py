@@ -553,8 +553,18 @@ class Series:
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
+    def _set_properties(self, values: dict) -> bool:
+        """REQ_SET_PROPERTIES on this series' SeriesState; False when the
+        backend predates it (send the REQ_UPDATE_PROPERTY instead)."""
+        return self._session._set_properties(
+            self._figure_id, P.NODE_SERIES, self._index, "SeriesState", values
+        )
+
     def set_label(self, label: str) -> None:
         """Set the series label."""
+        if self._set_properties({"label": label}):
+            self._label = label
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -565,6 +575,8 @@ class Series:
         self._label = label
 
     def set_color(self, r: float, g: float, b: float, a: float = 1.0) -> None:
+        if self._set_properties({"color": ("ExplicitColor", {"rgba": (r, g, b, a)})}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -585,6 +597,8 @@ class Series:
         """
         if len(letter) != 1 or letter not in "rgbcmykw":
             raise ValueError("color letter must be one of r g b c m y k w, got %r" % (letter,))
+        if self._set_properties({"color": ("LetterColor", {"letter": ord(letter)})}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -602,6 +616,8 @@ class Series:
         index = int(index)
         if index < 0:
             raise ValueError("palette index must be >= 0, got %d" % index)
+        if index < 1000000 and self._set_properties({"color": ("PaletteColor", {"slot": index})}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -811,6 +827,8 @@ class Series:
             self.set_marker_style(marker)
 
     def set_visible(self, visible: bool) -> None:
+        if self._set_properties({"visible": bool(visible)}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,
@@ -820,6 +838,8 @@ class Series:
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_opacity(self, opacity: float) -> None:
+        if self._set_properties({"opacity": float(opacity)}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             series_index=self._index,

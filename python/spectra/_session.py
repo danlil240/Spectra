@@ -2,7 +2,7 @@
 
 import os
 import threading
-from typing import Optional, List, TYPE_CHECKING
+from typing import Optional, List, Tuple, TYPE_CHECKING
 
 from . import _protocol as P
 from . import _codec as codec
@@ -89,6 +89,8 @@ class Session:
         self._transport: Optional[Transport] = None
         self._session_id: int = 0
         self._backend_mode: str = ""
+        # The backend's protocol version from WELCOME ((0, 0) before 1.2).
+        self._backend_protocol: Tuple[int, int] = (0, 0)
         self._next_request_id: int = 0
         self._lock = threading.Lock()
         self._figures: List["Figure"] = []
@@ -172,6 +174,10 @@ class Session:
             welcome = welcome_or_raise(self._transport.recv())
             self._session_id = welcome["session_id"]
             self._backend_mode = welcome.get("mode", "") or ""
+            self._backend_protocol = (
+                welcome.get("protocol_major", 0),
+                welcome.get("protocol_minor", 0),
+            )
             log.info("connected, session_id=%d", self._session_id)
         except Exception:
             # Clean up failed transport so retry starts fresh
@@ -196,6 +202,27 @@ class Session:
         """Increment and return next request ID. Caller must hold self._lock."""
         self._next_request_id += 1
         return self._next_request_id
+
+    def _set_properties(
+        self, figure_id: int, node: int, index: int, table: str, values: dict, annotation: int = 0
+    ) -> bool:
+        """Set properties of one node with REQ_SET_PROPERTIES.
+
+        @p table is the node's state table in src/doc/schema/doc_state.fbs
+        ("SeriesState", "AxesState", ...), @p values its field values.  False,
+        with nothing sent, when the backend is older than protocol 1.2: the
+        caller then sends its REQ_UPDATE_PROPERTY.
+        """
+        if self._backend_protocol < (1, 2):
+            return False
+        from . import _doc_encode
+
+        props, state = _doc_encode.state_and_ids(table, values)
+        payload = codec.encode_req_set_properties(
+            figure_id, node, index, props, state, annotation=annotation
+        )
+        self._request(P.REQ_SET_PROPERTIES, payload)
+        return True
 
     def _request(self, msg_type: int, payload: bytes = b"") -> dict:
         """Send a request and wait for the matching response.
@@ -361,6 +388,10 @@ class Session:
             self._transport.send(msg_type=P.HELLO, payload=hello_payload)
             welcome = welcome_or_raise(self._transport.recv(), "reconnect handshake")
             self._session_id = welcome["session_id"]
+            self._backend_protocol = (
+                welcome.get("protocol_major", 0),
+                welcome.get("protocol_minor", 0),
+            )
 
         sid = session_id if session_id != 0 else self._session_id
         payload = codec.encode_req_reconnect(session_id=sid, session_token=session_token)

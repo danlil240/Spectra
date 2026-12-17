@@ -538,9 +538,19 @@ class Axes:
         )
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
+    def _set_properties(self, values: dict) -> bool:
+        """REQ_SET_PROPERTIES on this axes' state table; False when the
+        backend predates it (send the REQ_UPDATE_PROPERTY instead)."""
+        table = "Axes3DState" if self._is_3d else "AxesState"
+        return self._session._set_properties(
+            self._figure_id, P.NODE_AXES, self._index, table, values
+        )
+
     def set_xlabel(self, label: str) -> None:
         if self._twin_host is not None:   # the host draws the x axis and title
             self._twin_host.set_xlabel(label)
+            return
+        if self._set_properties({"xlabel": label}):
             return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
@@ -551,6 +561,8 @@ class Axes:
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def set_ylabel(self, label: str) -> None:
+        if self._set_properties({"ylabel": label}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,
@@ -562,6 +574,8 @@ class Axes:
     def set_title(self, title: str) -> None:
         if self._twin_host is not None:   # the host draws the x axis and title
             self._twin_host.set_title(title)
+            return
+        if self._set_properties({"title": title}):
             return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
@@ -638,6 +652,8 @@ class Axes:
         self._session._request(P.REQ_UPDATE_PROPERTY, payload)
 
     def grid(self, visible: bool = True) -> None:
+        if self._set_properties({"grid": bool(visible)}):
+            return
         payload = codec.encode_req_update_property(
             figure_id=self._figure_id,
             axes_index=self._index,

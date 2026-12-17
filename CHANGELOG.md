@@ -41,7 +41,8 @@ summarise the main changes rather than listing every commit.
   still load. Version 8 keeps what version 7 lost or changed: autoscaled 3D limits, image extents
   and contour levels stay automatic, custom colormaps of scatter and surface series, the camera's
   up axis, and the double offsets of every 2D series type. A plugin series is limited to about
-  2 GB of data (version 7: 4 GB).
+  2 GB of data (version 7: 4 GB). Not kept, as nothing draws them: the border, tick, minor grid
+  and despine settings of 3D axes, and the line width of series other than lines.
 - Spectra, spectra-px4 and spectra-ros share one menu layout (File, Edit, View, Plot, app menus,
   Tools, Help) and one shortcut table. Moved keys: spectra-ros Save Session is Ctrl+S (was
   Ctrl+Shift+W), Open Session Ctrl+O, Save Session As Ctrl+Shift+S, Screenshot F12; in

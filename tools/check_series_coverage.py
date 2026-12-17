@@ -6,6 +6,11 @@ the .spectra serializer (src/ui/workspace/figure_serializer.cpp).  savefig(),
 the Export dialog and windowed PNG export draw a copy made through it, so a
 type it skips is lost from saved files and from exported images.
 
+It must have a document-state table in the SeriesKind union of
+src/doc/schema/doc_state.fbs (cpp_type: the class), which the generated
+SPECTRA_DOC_SERIES_KIND list in src/doc/generated/doc_state_props.hpp names;
+the document mapping and its round-trip tests go through that list.
+
 The class must also be named in the tests that build one series of every type:
 CopyKeepsEverySeriesType (tests/unit/test_figure_serializer.cpp) and
 SeriesTypesNotSentAreKnown (tests/unit/test_multiproc_snapshot.cpp).
@@ -23,6 +28,8 @@ from pathlib import Path
 SERIES_CLASS = re.compile(r"^\s*class\s+(\w+)\s*(?:final\s*)?:\s*public\s+(?:spectra::)?Series\b", re.M)
 
 SERIALIZER = "src/ui/workspace/figure_serializer.cpp"
+DOC_PROPS = "src/doc/generated/doc_state_props.hpp"
+DOC_KIND = re.compile(r"#define SPECTRA_DOC_SERIES_KIND\(X\)((?:.*\\\n)*.*)")
 TESTS = [
     "tests/unit/test_figure_serializer.cpp",
     "tests/unit/test_multiproc_snapshot.cpp",
@@ -45,11 +52,19 @@ def main() -> int:
 
     serializer = (root / SERIALIZER).read_text(encoding="utf-8", errors="replace")
     tests = {t: (root / t).read_text(encoding="utf-8", errors="replace") for t in TESTS}
+    m = DOC_KIND.search((root / DOC_PROPS).read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        print(f"{DOC_PROPS}: no SPECTRA_DOC_SERIES_KIND list")
+        return 1
+    doc_kinds = set(re.findall(r"X\(\w+,\s*spectra::(\w+)\)", m.group(1)))
 
     findings: list[str] = []
     for name, header in classes:
         if not re.search(rf"dynamic_cast<\s*(?:const\s+)?{name}\s*\*\s*>", serializer):
             findings.append(f"{header}: {name} is not saved by {SERIALIZER}")
+        if name not in doc_kinds:
+            findings.append(f"{header}: {name} has no table in the SeriesKind union of "
+                            "src/doc/schema/doc_state.fbs")
         for test, text in tests.items():
             if not re.search(rf"\b{name}\b", text):
                 findings.append(f"{header}: {name} is not named in {test}")

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "codec_fb.hpp"
@@ -40,6 +41,11 @@ std::optional<RespOkPayload> decode_resp_ok(std::span<const uint8_t> data);
 
 std::vector<uint8_t>          encode_resp_err(const RespErrPayload& p);
 std::optional<RespErrPayload> decode_resp_err(std::span<const uint8_t> data);
+
+// Why a HELLO got no WELCOME, for the log: the backend's refusal with its
+// reason (RESP_ERR, such as ERR_PROTOCOL_VERSION), or what came instead.
+// @p answer is the message received after HELLO, nullopt when none came.
+std::string handshake_failure(const std::optional<Message>& answer);
 
 std::vector<uint8_t>                   encode_cmd_assign_figures(const CmdAssignFiguresPayload& p);
 std::optional<CmdAssignFiguresPayload> decode_cmd_assign_figures(std::span<const uint8_t> data);

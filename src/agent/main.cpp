@@ -705,7 +705,7 @@ int main(int argc, char* argv[])
     auto welcome_msg = conn->recv();
     if (!welcome_msg || welcome_msg->header.type != spectra::ipc::MessageType::WELCOME)
     {
-        SPECTRA_LOG_ERROR("window", "Did not receive WELCOME");
+        SPECTRA_LOG_ERROR("window", "No WELCOME: {}", spectra::ipc::handshake_failure(welcome_msg));
         return 1;
     }
     auto welcome = spectra::ipc::decode_welcome(welcome_msg->payload);

@@ -37,13 +37,14 @@ summarise the main changes rather than listing every commit.
 
 - `spectra-backend` refuses a client that speaks another IPC protocol version, with a reason
   that names both versions (error 426), instead of accepting it and failing later. The Python and
-  Rust clients show that reason; older releases only reported an unexpected message type.
+  Rust clients, a C++ app and `spectra-window` show that reason; older releases only reported an
+  unexpected message type.
 - A C++ app attached to a backend (`AppConfig::socket_path` or `SPECTRA_SOCKET`) sends its figures
   to the windows as their document state, the same one `.spectra` files hold. While it animates,
   a change to any property a `.spectra` file keeps reaches the windows (earlier only axis limits,
-  annotations, a few formats and series data did), a series added or removed rebuilds the figure in the window, and a window
-  keeps its own pan and zoom when an unrelated property changes. Python and Rust clients are not
-  affected yet.
+  annotations, a few formats and series data did), a series added or removed rebuilds the figure
+  in the window, and a window keeps its own pan and zoom when an unrelated property changes.
+  Python and Rust clients are not affected yet.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version

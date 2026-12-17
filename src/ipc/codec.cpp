@@ -175,6 +175,21 @@ std::optional<RespErrPayload> decode_resp_err(std::span<const uint8_t> data)
     IPC_DECODE_FB_ONLY(resp_err, data);
 }
 
+std::string handshake_failure(const std::optional<Message>& answer)
+{
+    if (!answer)
+        return "the backend closed the connection without answering HELLO";
+    if (answer->header.type == MessageType::RESP_ERR)
+    {
+        if (const auto err = decode_resp_err(answer->payload))
+            return "the backend refused this client (error " + std::to_string(err->code)
+                   + "): " + err->message;
+        return "the backend refused this client and its reason does not decode";
+    }
+    return "the backend answered HELLO with message type "
+           + std::to_string(static_cast<unsigned>(answer->header.type)) + " instead of WELCOME";
+}
+
 std::vector<uint8_t> encode_cmd_assign_figures(const CmdAssignFiguresPayload& p)
 {
     IPC_ENCODE_FB(cmd_assign_figures, p);

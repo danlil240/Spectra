@@ -746,9 +746,13 @@ TEST(DocumentSession, FailedEncodeKeepsFileStateAndAutosave)
     EXPECT_FALSE(doc.save_to(path.string()));
     EXPECT_TRUE(doc.is_modified());
     EXPECT_TRUE(fs::exists(autosave_path));
-    std::ifstream in(path, std::ios::binary);
-    std::string   contents((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    EXPECT_EQ(contents, "old contents");
+    {
+        // Closed again before the next save: Windows cannot rename over an open file.
+        std::ifstream in(path, std::ios::binary);
+        std::string   contents((std::istreambuf_iterator<char>(in)),
+                             std::istreambuf_iterator<char>());
+        EXPECT_EQ(contents, "old contents");
+    }
     EXPECT_NE(doc.display_name(), "kept.spectra");
 
     // A later autosave that cannot encode keeps the last good one.

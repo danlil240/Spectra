@@ -155,6 +155,29 @@ TEST(IpcCodec, ProtocolMismatchHasAReason)
     EXPECT_EQ(back->message, *reason);
 }
 
+// The C++ clients log the backend's refusal reason when HELLO gets RESP_ERR.
+TEST(IpcCodec, HandshakeFailureNamesTheRefusal)
+{
+    HelloPayload hello;
+    hello.protocol_major = PROTOCOL_MAJOR + 1;
+    const auto reason    = protocol_mismatch_reason(hello);
+    ASSERT_TRUE(reason.has_value());
+
+    Message refusal;
+    refusal.header.type    = MessageType::RESP_ERR;
+    refusal.payload        = encode_resp_err({0, ERR_PROTOCOL_VERSION, *reason});
+    const std::string text = handshake_failure(refusal);
+    EXPECT_NE(text.find("426"), std::string::npos) << text;
+    EXPECT_NE(text.find(*reason), std::string::npos) << text;
+
+    refusal.payload = {1, 2, 3};
+    EXPECT_NE(handshake_failure(refusal).find("does not decode"), std::string::npos);
+    EXPECT_NE(handshake_failure(std::nullopt).find("closed"), std::string::npos);
+    Message other;
+    other.header.type = MessageType::STATE_SNAPSHOT;
+    EXPECT_NE(handshake_failure(other).find("instead of WELCOME"), std::string::npos);
+}
+
 TEST(IpcCodec, HelloRoundTrip)
 {
     HelloPayload hello;

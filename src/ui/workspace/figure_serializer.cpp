@@ -608,21 +608,23 @@ bool FigureSerializer::save(std::ostream& f, const Figure& figure, const Overlay
     const std::vector<const Series*> series = doc::document_series(figure);
     for (size_t i = 0; i < series.size(); ++i)
     {
-        const auto buffers = doc::encode_samples(*series[i]);
-        if (buffers.empty())
+        // One buffer at a time: a chunked line is never copied whole.
+        const bool written = doc::write_samples(*series[i],
+                                                [&w, i](std::span<const uint8_t> bytes)
+                                                {
+                                                    auto pos = w.begin_chunk(TAG_SERIES_SAMPLES);
+                                                    w.write_u32(static_cast<uint32_t>(i));
+                                                    w.write_bytes(bytes.data(), bytes.size());
+                                                    w.end_chunk(pos);
+                                                    return true;
+                                                });
+        if (!written)
         {
             SPECTRA_LOG_ERROR("io",
                               "Not saved: the samples of series '" + series[i]->label()
                                   + "' do not fit a .spectra file (over 2 GB, or an unknown "
                                     "series type)");
             return false;
-        }
-        for (const auto& bytes : buffers)
-        {
-            auto pos = w.begin_chunk(TAG_SERIES_SAMPLES);
-            w.write_u32(static_cast<uint32_t>(i));
-            w.write_bytes(bytes.data(), bytes.size());
-            w.end_chunk(pos);
         }
     }
 
@@ -733,9 +735,11 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     int grid_rows = 1;
     int grid_cols = 1;
 
-    // v8: the document and the sample buffers of each of its series.
-    std::optional<doc::fb::FigureDocT>             document;
-    std::vector<std::vector<std::vector<uint8_t>>> samples;
+    // v8: the document, and its series as built, by document position.  Each
+    // sample buffer is applied as it is read.
+    std::optional<doc::fb::FigureDocT> document;
+    std::vector<Series*>               built;
+    std::vector<uint8_t>               sample_bytes;
     // Bytes of a v8 chunk, refusing a length the stream cannot hold before
     // allocating.
     std::streampos stream_end = -1;
@@ -2422,7 +2426,10 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 document = doc::decode<doc::fb::FigureDocT>(bytes);
                 if (!document)
                     return false;
-                samples.resize(document->series.size());
+                auto series = doc::build_document(*document, figure);
+                if (!series)
+                    return false;
+                built = std::move(*series);
                 break;
             }
 
@@ -2431,7 +2438,10 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 if (!document || len < 4)
                     return false;
                 const uint32_t index = r.read_u32();
-                if (index >= samples.size() || !read_blob(len - 4, samples[index].emplace_back()))
+                if (index >= built.size() || !read_blob(len - 4, sample_bytes))
+                    return false;
+                // A series of a type this build does not know was not built.
+                if (built[index] && !doc::apply_samples(sample_bytes, *built[index]))
                     return false;
                 break;
             }
@@ -2467,16 +2477,8 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     {
         if (!document)
             return false;
-        const bool built = doc::apply_document(*document,
-                                               figure,
-                                               [&samples](size_t index, Series& s)
-                                               {
-                                                   for (const auto& bytes : samples[index])
-                                                       if (!doc::apply_samples(bytes, s))
-                                                           return false;
-                                                   return true;
-                                               });
-        return built && (r.good() || f.eof());
+        doc::finish_document(*document, built);
+        return r.good() || f.eof();
     }
 
     // Treat saved limits as the auto-fit when they match it to the precision

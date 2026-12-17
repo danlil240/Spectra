@@ -140,4 +140,19 @@ using SeriesFill = std::function<bool(size_t index, Series& series)>;
 // points nowhere) or @p fill fails; the figure is then partly built.
 bool apply_document(const fb::FigureDocT& doc, Figure& figure, const SeriesFill& fill = {});
 
+// apply_document() in steps, for samples that arrive one buffer at a time:
+// build_document() builds the tree and sets every property once.  It returns
+// the new series by document position (nullptr for a type this build does not
+// know), or nothing when @p doc is malformed.  Give the series their samples,
+// then call finish_document() to set their properties again.
+std::optional<std::vector<Series*>> build_document(const fb::FigureDocT& doc, Figure& figure);
+void finish_document(const fb::FigureDocT& doc, std::span<Series* const> series);
+
+// encode_samples() one buffer at a time: @p write gets each buffer, which
+// lives only during the call.  False when a buffer cannot be made (as
+// encode_samples() returning nothing) or @p write returns false.
+bool write_samples(const Series&                                        series,
+                   const std::function<bool(std::span<const uint8_t>)>& write,
+                   size_t block_points = size_t{1} << 20);
+
 }   // namespace spectra::doc

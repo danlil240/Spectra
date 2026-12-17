@@ -59,26 +59,29 @@ std::vector<uint8_t> one(const Series& s, Write&& write)
     return finish(b, s, fb::SeriesSamplesTraits<T>::enum_value, off.Union());
 }
 
-std::vector<std::vector<uint8_t>> chunked_buffers(const ChunkedLineSeries& s, size_t block)
+// The chunked line in buffers of @p block points, each passed to @p write.
+template <class Write>
+bool write_chunked(const ChunkedLineSeries& s, size_t block, Write&& write)
 {
-    std::vector<std::vector<uint8_t>> out;
-    const size_t                      n = s.point_count();
-    for (size_t off = 0; off < n || out.empty(); off += block)
+    const size_t n   = s.point_count();
+    size_t       off = 0;
+    do
     {
-        const size_t       k  = std::min(block, n - off);
-        std::vector<float> xs = s.x_range(off, k);
-        std::vector<float> ys = s.y_range(off, k);
-        out.push_back(one<fb::ChunkedLineData>(s,
-                                               [&](Builder& b)
-                                               {
-                                                   auto x = floats(b, xs);
-                                                   auto y = floats(b, ys);
-                                                   return fb::CreateChunkedLineData(b, x, y);
-                                               }));
-        if (n == 0)
-            break;
-    }
-    return out;
+        const size_t       k   = std::min(block, n - off);
+        std::vector<float> xs  = s.x_range(off, k);
+        std::vector<float> ys  = s.y_range(off, k);
+        const auto         buf = one<fb::ChunkedLineData>(s,
+                                                  [&](Builder& b)
+                                                  {
+                                                      auto x = floats(b, xs);
+                                                      auto y = floats(b, ys);
+                                                      return fb::CreateChunkedLineData(b, x, y);
+                                                  });
+        if (!write(std::span<const uint8_t>(buf)))
+            return false;
+        off += k;
+    } while (off < n);
+    return true;
 }
 
 // Bytes of the arrays one buffer of @p s holds (a chunked line: none, it is
@@ -132,7 +135,17 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
     const size_t block = std::clamp<size_t>(block_points, 1, MAX_SAMPLE_BYTES / 16);
 
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
-        return chunked_buffers(*c, block);
+    {
+        std::vector<std::vector<uint8_t>> out;
+        write_chunked(*c,
+                      block,
+                      [&out](std::span<const uint8_t> b)
+                      {
+                          out.emplace_back(b.begin(), b.end());
+                          return true;
+                      });
+        return out;
+    }
     if (array_bytes(s) > MAX_SAMPLE_BYTES)
         return {};
     if (const auto* l = dynamic_cast<const LineSeries*>(&s))
@@ -310,6 +323,21 @@ std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t bl
         return {finish(b, s, fb::SeriesSamples::NONE, Off<void>())};
     }
     return {};   // a series type without samples here
+}
+
+bool write_samples(const Series&                                        series,
+                   const std::function<bool(std::span<const uint8_t>)>& write,
+                   size_t                                               block_points)
+{
+    if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&series))
+        return write_chunked(*c, std::clamp<size_t>(block_points, 1, MAX_SAMPLE_BYTES / 16), write);
+    const auto buffers = encode_samples(series, block_points);
+    if (buffers.empty())
+        return false;
+    for (const auto& b : buffers)
+        if (!write(b))
+            return false;
+    return true;
 }
 
 namespace

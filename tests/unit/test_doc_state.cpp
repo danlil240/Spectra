@@ -230,6 +230,67 @@ TEST(DocSamples, RoundTripEverySeriesType)
     EXPECT_GT(buffers, bytes.size());   // the chunked lines split
 }
 
+TEST(DocSamples, WriteSamplesGivesTheSameBuffers)
+{
+    constexpr size_t BLOCK = 4;
+    Figure           fig;
+    test::build_fixture_figure(fig);
+    test::add_sample_variety(fig);
+    for (const Series* s : document_series(fig))
+    {
+        std::vector<std::vector<uint8_t>> written;
+        ASSERT_TRUE(write_samples(
+            *s,
+            [&written](std::span<const uint8_t> b)
+            {
+                written.emplace_back(b.begin(), b.end());
+                return true;
+            },
+            BLOCK));
+        EXPECT_EQ(written, encode_samples(*s, BLOCK)) << s->label();
+    }
+
+    // A writer that stops stops the series.
+    ChunkedLineSeries c;
+    c.append_batch(test::fixture_ramp(10, 1.0f), test::fixture_ramp(10, 2.0f));
+    int calls = 0;
+    EXPECT_FALSE(write_samples(
+        c,
+        [&calls](std::span<const uint8_t>)
+        {
+            ++calls;
+            return false;
+        },
+        BLOCK));
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(DocDocument, BuildAndFinishMatchApplyDocument)
+{
+    constexpr size_t BLOCK = 4;
+    Figure           src;
+    test::build_fixture_figure(src);
+    test::add_sample_variety(src);
+    const fb::FigureDocT doc     = capture_document(src);
+    const auto           samples = test::samples_of(src, BLOCK);
+
+    Figure dst;
+    auto   series = build_document(doc, dst);
+    ASSERT_TRUE(series.has_value());
+    ASSERT_EQ(series->size(), doc.series.size());
+    const std::vector<const Series*> srcs = document_series(src);
+    for (size_t i = 0; i < series->size(); ++i)
+    {
+        ASSERT_NE((*series)[i], nullptr);
+        for (const auto& bytes : encode_samples(*srcs[i], BLOCK))
+            ASSERT_TRUE(apply_samples(bytes, *(*series)[i]));
+    }
+    finish_document(doc, *series);
+
+    test::expect_same_doc(capture_document(dst), doc);
+    test::expect_same_samples(test::samples_of(dst, BLOCK), samples);
+}
+
 TEST(DocSamples, HistogramKeepsItsBins)
 {
     Figure src;

@@ -465,3 +465,21 @@ TEST(LegendOutside, SvgDrawsTheLegendOutsideThePlot)
     ASSERT_TRUE(std::regex_search(tail, m, re));
     EXPECT_GE(std::stof(m[1].str()), ax.viewport().x + ax.viewport().w);
 }
+
+// A twin shares its host's x axis: an x scale or date-time axis set on the
+// host after twinx() reaches the twin too (it used to keep the one it was
+// created with, so its series were mapped with another x scale).
+TEST(TwinAxes, FollowsItsHostsXAxisSetLater)
+{
+    spectra::Figure fig;
+    auto&           host = fig.subplot(1, 1, 1);
+    auto&           twin = host.twinx();
+    host.xscale(spectra::ScaleType::Log10);
+    host.xaxis_datetime(true);
+    EXPECT_EQ(twin.xscale(), spectra::ScaleType::Log10);
+    EXPECT_TRUE(twin.xaxis_datetime());
+    host.xscale(spectra::ScaleType::Linear);
+    host.xaxis_datetime(false);
+    EXPECT_EQ(twin.xscale(), spectra::ScaleType::Linear);
+    EXPECT_FALSE(twin.xaxis_datetime());
+}

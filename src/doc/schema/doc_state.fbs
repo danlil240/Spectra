@@ -8,7 +8,8 @@
 //
 // Rules for editing:
 // - Append fields; never reorder, retype or remove one (mark it deprecated).
-//   A field's position is its property ID and its slot in saved files.
+//   A field's position is its property ID and its slot in saved files.  The
+//   generator checks this against baseline/doc_state.fbs.
 // - Every field of a node table says how it behaves:
 //     save            written to files and sent to other processes
 //     undo            changes are undoable
@@ -18,7 +19,8 @@
 // - A scalar default is the default of a new C++ object (the generated tests
 //   check it).  Saved bytes hold every scalar, defaults too, so changing a
 //   default later changes new objects only; it also becomes the value of
-//   files written before the field existed.
+//   files written before the field existed.  flatc --conform refuses a
+//   changed default, so the baseline copy has to change with it.
 // - A table or struct field that is absent means "automatic" (for example
 //   x_limits: autoscaled limits); give it no default.
 // - range: "lo hi" on a number gives the values its setter accepts (others

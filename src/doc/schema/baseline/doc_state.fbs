@@ -1,0 +1,633 @@
+// Baseline for tools/generate_doc_state.py: doc_state.fbs must stay an
+// evolution of this copy (flatc --conform).  Do not edit by hand; see the
+// generator's description for when to copy the schema over it.
+
+// Document state of a figure, one table per node type.
+//
+// tools/generate_doc_state.py reads this schema (through flatc's binary
+// schema export) and writes src/doc/generated/: property IDs, property
+// metadata, a per-property diff and the round-trip tests.  The C++ state types
+// themselves are flatc's object API (fb::AxesStateT, ...), compiled at build
+// time by cmake/CompileFlatBuffers.cmake.
+//
+// Rules for editing:
+// - Append fields; never reorder, retype or remove one (mark it deprecated).
+//   A field's position is its property ID and its slot in saved files.  The
+//   generator checks this against baseline/doc_state.fbs.
+// - Every field of a node table says how it behaves:
+//     save            written to files and sent to other processes
+//     undo            changes are undoable
+//     affects: "..."  what a change invalidates: "layout" (sizes and positions
+//                     of axes elements), "view" (data-to-screen mapping),
+//                     "style" (a redraw only) or "none"
+// - A scalar default is the default of a new C++ object (the generated tests
+//   check it).  Saved bytes hold every scalar, defaults too, so changing a
+//   default later changes new objects only; it also becomes the value of
+//   files written before the field existed.  flatc --conform refuses a
+//   changed default, so the baseline copy has to change with it.
+// - A table or struct field that is absent means "automatic" (for example
+//   x_limits: autoscaled limits); give it no default.
+// - range: "lo hi" on a number gives the values its setter accepts (others
+//   are clamped or ignored); the generated tests pick samples inside it.
+//   sample: "..." on a string is the value the tests set when the C++ side
+//   accepts only some strings (a style name).
+// - An enum with cpp_type mirrors that C++ enum value for value; the generated
+//   tests check it.
+
+namespace spectra.doc.fb;
+
+attribute "save";
+attribute "undo";
+attribute "affects";
+attribute "node";       // table: a document node, mapped to the named C++ class
+attribute "cpp_type";   // enum: the C++ enum it mirrors
+attribute "range";      // number: "lo hi", the values the C++ setter keeps
+attribute "sample";     // string: a value the C++ setter accepts, for the tests
+
+// ─── Values ──────────────────────────────────────────────────────────────────
+
+struct Color
+{
+    r: float;
+    g: float;
+    b: float;
+    a: float;
+}
+
+// Not min / max: flatc makes them accessor functions, which the Windows
+// min() / max() macros break.
+struct Limits
+{
+    lower: double;
+    upper: double;
+}
+
+// Fixed tick marks: labels empty (formatted values) or one per position.
+table Ticks
+{
+    positions: [double];
+    labels: [string];
+}
+
+enum ScaleType : ubyte (cpp_type: "spectra::ScaleType") { Linear, Log10, Log2, Sqrt }
+
+enum AutoscaleMode : ubyte (cpp_type: "spectra::AutoscaleMode") { Fit, Tight, Padded, Manual }
+
+enum TickDirection : ubyte (cpp_type: "spectra::TickDirection") { Out, In }
+
+enum BarMode : ubyte (cpp_type: "spectra::BarMode") { Grouped, Stacked, Overlay }
+
+enum LegendPosition : ubyte (cpp_type: "spectra::LegendPosition")
+{
+    TopRight, TopLeft, BottomRight, BottomLeft, None, Best, OutsideRight
+}
+
+enum ShareAxes : ubyte (cpp_type: "spectra::ShareAxes") { None, All, Row, Col }
+
+enum BoxStyle : ubyte (cpp_type: "spectra::BoxStyle") { Back, Full, None }
+
+enum LightMode : ubyte (cpp_type: "spectra::LightMode") { Fixed, Headlight }
+
+enum Projection : ubyte (cpp_type: "spectra::Camera::ProjectionMode") { Perspective, Orthographic }
+
+enum UpAxis : ubyte (cpp_type: "spectra::Camera::UpAxis") { Y, Z }
+
+enum HAlign : ubyte (cpp_type: "spectra::TextAnnotation::HAlign") { Left, Center, Right }
+
+enum VAlign : ubyte (cpp_type: "spectra::TextAnnotation::VAlign") { Top, Middle, Bottom }
+
+struct Vec2
+{
+    x: float;
+    y: float;
+}
+
+struct Vec3
+{
+    x: double;
+    y: double;
+    z: double;
+}
+
+enum LineStyle : ubyte (cpp_type: "spectra::LineStyle")
+{
+    None, Solid, Dashed, Dotted, DashDot, DashDotDot
+}
+
+enum MarkerStyle : ubyte (cpp_type: "spectra::MarkerStyle")
+{
+    None, Point, Circle, Plus, Cross, Star, Square, Diamond, TriangleUp, TriangleDown,
+    TriangleLeft, TriangleRight, Pentagon, Hexagon, FilledCircle, FilledSquare, FilledDiamond,
+    FilledTriangleUp
+}
+
+enum DrawStyle : ubyte (cpp_type: "spectra::DrawStyle") { Default, StepsPre, StepsMid, StepsPost }
+
+enum DenseLineMode : ubyte (cpp_type: "spectra::DenseLineMode") { Auto, Exact, Density }
+
+enum BlendMode : ubyte (cpp_type: "spectra::BlendMode") { Alpha, Additive, Premultiplied }
+
+enum ColormapType : ubyte (cpp_type: "spectra::ColormapType")
+{
+    None, Viridis, Plasma, Inferno, Magma, Jet, Coolwarm, Grayscale, Cividis, Turbo, Twilight,
+    RdBu, PuOr, Hot, Custom
+}
+
+enum Interpolation : ubyte (cpp_type: "spectra::ImageInterpolation") { Nearest, Bilinear }
+
+enum ImageOrigin : ubyte (cpp_type: "spectra::ImageOrigin") { Upper, Lower }
+
+enum BarOrientation : ubyte (cpp_type: "spectra::BarOrientation") { Vertical, Horizontal }
+
+enum ShapeType : ubyte (cpp_type: "spectra::ShapeDef::Type")
+{
+    Rect, Circle, Ellipse, Line, Arrow, Polygon, Ring, Text
+}
+
+enum Shape3DType : ubyte (cpp_type: "spectra::ShapeDef3D::Type")
+{
+    Box, Sphere, Cylinder, Cone, Arrow3D, Plane
+}
+
+// A value range of a colormap.
+struct Range
+{
+    lower: float;
+    upper: float;
+}
+
+// The data rectangle a grid covers.
+struct Extent
+{
+    x0: double;
+    x1: double;
+    y0: double;
+    y1: double;
+}
+
+struct Params4
+{
+    p0: float;
+    p1: float;
+    p2: float;
+    p3: float;
+}
+
+struct Params7
+{
+    p0: float;
+    p1: float;
+    p2: float;
+    p3: float;
+    p4: float;
+    p5: float;
+    p6: float;
+}
+
+// Where a series colour comes from (one of).
+table ExplicitColor
+{
+    rgba: Color (native_inline);
+}
+
+// A slot of the data palette: the colour follows the theme and palette.
+table PaletteColor
+{
+    slot: int;
+}
+
+// A format-string letter (r g b c m y k w): a shade tuned per theme.
+table LetterColor
+{
+    letter: ubyte (sample: "114");
+}
+
+union ColorSource { ExplicitColor, PaletteColor, LetterColor }
+
+table BuiltinColormap
+{
+    type: ColormapType (sample: "Plasma");
+}
+
+// A colormap made from colours spread evenly over [0, 1].
+table CustomColormap
+{
+    colors: [Color];
+}
+
+union ColormapSource { BuiltinColormap, CustomColormap }
+
+// One shape of a ShapeSeries (spectra::ShapeDef).
+table ShapeDef
+{
+    type: ShapeType = Rect;
+    fill_color: Color (native_inline);   // alpha 0 = the series colour
+    line_color: Color (native_inline);   // alpha 0 = the series colour; also text colour
+    fill_opacity: float = 0.4;
+    line_width: float = 1.5;
+    corner_radius: float = 0;
+    params: Params4 (native_inline);     // per type, see ShapeDef::params
+    poly_x: [float];                     // Polygon vertices
+    poly_y: [float];
+    rotation: float = 0;                 // radians about the centre
+    segments: int = 64;
+    arrow_head_frac: float = 0.15;
+    arrow_head_width: float = 0.08;
+    arrow_head_custom: bool = false;
+    text: string;
+    text_font_size: float = 0;
+    text_align: int = 0;                 // 0 left, 1 centre, 2 right
+    text_valign: int = 1;                // 0 top, 1 middle, 2 bottom
+}
+
+// One shape of a ShapeSeries3D (spectra::ShapeDef3D).
+table ShapeDef3D
+{
+    type: Shape3DType = Box;
+    color: Color (native_inline);        // alpha 0 = the series colour
+    params: Params7 (native_inline);     // per type, see ShapeDef3D::params
+    segments: int = 32;
+    arrow_head_length_frac: float = 0.2;
+    arrow_head_radius_mult: float = 2.5;
+}
+
+// Box behind an annotation's text.
+table TextBox
+{
+    pad: float = 4;
+    fill: Color;    // absent = the theme's plot background, 90% opaque
+    edge: Color;    // absent = the theme's axis border colour at 50%
+    edge_width: float = 1;
+}
+
+// ─── Nodes ───────────────────────────────────────────────────────────────────
+
+// A figure (spectra::Figure).  Its axes and series are in FigureDoc.
+table FigureState (node: "spectra::Figure")
+{
+    width: uint = 1500 (save, undo, affects: "layout");    // pixels, also the export size
+    height: uint = 900 (save, undo, affects: "layout");
+    tab_title: string (save, undo, affects: "none");
+    suptitle: string (save, undo, affects: "layout");
+    share_x: ShareAxes = None (save, undo, affects: "view");
+    share_y: ShareAxes = None (save, undo, affects: "view");
+    style_name: string (save, undo, affects: "none", sample: "paper");   // for axes added later
+    palette: string (save, undo, affects: "style");        // empty = the app's palette
+    background: Color (save, undo, affects: "style");      // absent = the theme's canvas
+    margin_top: float = 40 (save, undo, affects: "layout");
+    margin_bottom: float = 60 (save, undo, affects: "layout");
+    margin_left: float = 70 (save, undo, affects: "layout");
+    margin_right: float = 20 (save, undo, affects: "layout");
+    subplot_hgap: float = 40 (save, undo, affects: "layout");
+    subplot_vgap: float = 50 (save, undo, affects: "layout");
+    min_subplot_height: float = 150 (save, undo, affects: "layout");
+    constrained_layout: bool = true (save, undo, affects: "layout");
+    legend_position: LegendPosition = Best (save, undo, affects: "layout");
+    legend_visible: bool = true (save, undo, affects: "layout");
+    legend_font_size: float = 0 (save, undo, affects: "layout");   // 0 = the font's size
+    legend_padding: float = 8 (save, undo, affects: "layout");
+    legend_fill: Color (save, undo, affects: "style");     // absent = the theme's
+    legend_border: Color (save, undo, affects: "style");   // absent = the theme's
+}
+
+// 2D axes (spectra::Axes).  Its annotations, twin and grid cell are in
+// AxesEntry.  Not here yet: the live-data follow settings (presented buffer,
+// topic auto-zoom), which should become a third autoscale mode.  Derived
+// values (autoscaled range, ticks, layout) never belong here.
+table AxesState (node: "spectra::Axes")
+{
+    title: string (save, undo, affects: "layout");
+    xlabel: string (save, undo, affects: "layout");
+    ylabel: string (save, undo, affects: "layout");
+    x_limits: Limits (save, undo, affects: "view");   // absent = autoscaled
+    y_limits: Limits (save, undo, affects: "view");
+    autoscale_mode: AutoscaleMode = Padded (save, undo, affects: "view");
+    xscale: ScaleType = Linear (save, undo, affects: "layout");
+    yscale: ScaleType = Linear (save, undo, affects: "layout");
+    x_datetime: bool = false (save, undo, affects: "layout");
+    y_datetime: bool = false (save, undo, affects: "layout");
+    x_time_origin: double = 0 (save, undo, affects: "none");
+    grid: bool = true (save, undo, affects: "style");
+    minor_grid: bool = true (save, undo, affects: "style");
+    minor_ticks: bool = false (save, undo, affects: "style");
+    border: bool = true (save, undo, affects: "style");
+    despine: bool = false (save, undo, affects: "style");
+    tick_direction: TickDirection = Out (save, undo, affects: "layout");
+    x_tick_labels_visible: bool = true (save, undo, affects: "layout");
+    y_tick_labels_visible: bool = true (save, undo, affects: "layout");
+    xticks: Ticks (save, undo, affects: "layout");   // absent = automatic
+    yticks: Ticks (save, undo, affects: "layout");
+    bar_mode: BarMode = Grouped (save, undo, affects: "style");
+    colorbar_visible: bool = false (save, undo, affects: "layout");
+    colorbar_label: string (save, undo, affects: "layout");
+    tick_color: Color (native_inline, save, undo, affects: "style");    // alpha 0 = theme
+    label_color: Color (native_inline, save, undo, affects: "style");
+    grid_color: Color (native_inline, save, undo, affects: "style");
+    tick_length: float = 5 (save, undo, affects: "layout");
+    label_size: float = 15 (save, undo, affects: "layout");   // <= 0 = theme
+    title_size: float = 18 (save, undo, affects: "layout");
+    grid_width: float = 1 (save, undo, affects: "style");
+    tick_size: float = 0 (save, undo, affects: "layout");
+    default_line_width: float = 2 (save, undo, affects: "none");   // of new series
+    default_marker_size: float = 6 (save, undo, affects: "none");
+    readout_x_name: string (save, undo, affects: "none");
+    readout_y_name: string (save, undo, affects: "none");
+    readout_slope: bool = true (save, undo, affects: "none");
+}
+
+// 3D axes (spectra::Axes3D).  The camera position follows from its orbit
+// (target, azimuth, elevation, distance).
+table Axes3DState (node: "spectra::Axes3D")
+{
+    title: string (save, undo, affects: "layout");
+    xlabel: string (save, undo, affects: "layout");
+    ylabel: string (save, undo, affects: "layout");
+    zlabel: string (save, undo, affects: "layout");
+    x_limits: Limits (save, undo, affects: "view");   // absent = autoscaled
+    y_limits: Limits (save, undo, affects: "view");
+    z_limits: Limits (save, undo, affects: "view");
+    equal_aspect: bool = false (save, undo, affects: "view");
+    grid: bool = true (save, undo, affects: "style");
+    grid_planes: ubyte = 7 (save, undo, affects: "style");   // Axes3D::GridPlane bits
+    box_style: BoxStyle = Back (save, undo, affects: "style");
+    colorbar_visible: bool = false (save, undo, affects: "layout");
+    colorbar_label: string (save, undo, affects: "layout");
+    lighting: bool = true (save, undo, affects: "style");
+    light_mode: LightMode = Fixed (save, undo, affects: "style");
+    light_dir: Vec3 (save, undo, affects: "style");    // absent = (1, 1, 1)
+    fog: float = 0 (save, undo, affects: "style", range: "0 1");
+    camera_projection: Projection = Perspective (save, undo, affects: "view");
+    camera_up_axis: UpAxis = Z (save, undo, affects: "view");
+    camera_target: Vec3 (native_inline, save, undo, affects: "view");
+    camera_azimuth: float = 45 (save, undo, affects: "view");
+    camera_elevation: float = 30 (save, undo, affects: "view");
+    camera_distance: float = 13.2000008 (save, undo, affects: "view");   // 2.2 box widths, in float
+    camera_fov: float = 45 (save, undo, affects: "view");
+    camera_near_clip: float = 0.01 (save, undo, affects: "view");
+    camera_far_clip: float = 1000 (save, undo, affects: "view");
+    camera_ortho_size: float = 10 (save, undo, affects: "view");
+    tick_color: Color (native_inline, save, undo, affects: "style");    // alpha 0 = theme
+    label_color: Color (native_inline, save, undo, affects: "style");
+    grid_color: Color (native_inline, save, undo, affects: "style");
+    label_size: float = 15 (save, undo, affects: "layout");   // <= 0 = theme
+    title_size: float = 18 (save, undo, affects: "layout");
+    tick_size: float = 0 (save, undo, affects: "layout");
+    default_line_width: float = 2 (save, undo, affects: "none");   // of new series
+    default_marker_size: float = 6 (save, undo, affects: "none");
+}
+
+// Text on 2D axes (spectra::TextAnnotation), at data coordinates.
+table AnnotationState (node: "spectra::TextAnnotation")
+{
+    x: float = 0 (save, undo, affects: "style");
+    y: float = 0 (save, undo, affects: "style");
+    text: string (save, undo, affects: "style");
+    color: Color (save, undo, affects: "style");      // absent = the theme's text colour
+    font_size: float = 0 (save, undo, affects: "style");   // 0 = axis-label size
+    halign: HAlign = Left (save, undo, affects: "style");
+    valign: VAlign = Bottom (save, undo, affects: "style");
+    arrow_to: Vec2 (save, undo, affects: "style");    // absent = no arrow
+    visible: bool = true (save, undo, affects: "style");
+    box: TextBox (save, undo, affects: "style");      // absent = no box
+    halo: bool = false (save, undo, affects: "style");
+    halo_color: Color (save, undo, affects: "style"); // absent = the theme's background
+    halo_width: float = 2 (save, undo, affects: "style");
+    rotation: float = 0 (save, undo, affects: "style");   // degrees, counter-clockwise
+}
+
+// ─── Series ──────────────────────────────────────────────────────────────────
+// SeriesState holds what every series has; one more table per type holds what
+// that type adds.  Samples are not here: they travel beside the document.
+// An absent colour or colormap is the type's default (blue; the type's map).
+
+table SeriesState (node: "spectra::Series")
+{
+    label: string (save, undo, affects: "layout");
+    color: ColorSource (save, undo, affects: "style");
+    visible: bool = true (save, undo, affects: "view");
+    line_style: LineStyle = Solid (save, undo, affects: "style");
+    marker_style: MarkerStyle = None (save, undo, affects: "style");
+    marker_size: float = 6 (save, undo, affects: "style");
+    opacity: float = 1 (save, undo, affects: "style");
+    excluded_from_autoscale: bool = false (save, undo, affects: "view");
+    show_in_legend: bool = true (save, undo, affects: "layout");
+    reference_line: bool = false (save, undo, affects: "none");   // hline() / vline()
+    data_binding: string (save, undo, affects: "none");            // topic://, csv://, ...
+}
+
+table LineState (node: "spectra::LineSeries")
+{
+    width: float = 2 (save, undo, affects: "style");
+    draw_style: DrawStyle = Default (save, undo, affects: "style");
+    dense_mode: DenseLineMode = Auto (save, undo, affects: "style");
+}
+
+table ScatterState (node: "spectra::ScatterSeries")
+{
+    size: float = 6 (save, undo, affects: "style");
+    colormap: ColormapSource (save, undo, affects: "style");
+    colormap_reversed: bool = false (save, undo, affects: "style");
+    colormap_range: Range (save, undo, affects: "style");   // absent = the data range
+}
+
+table ChunkedLineState (node: "spectra::ChunkedLineSeries")
+{
+    width: float = 2 (save, undo, affects: "style");
+    lod: bool = false (save, undo, affects: "none");
+    memory_budget: ulong = 0 (save, undo, affects: "none");   // bytes, 0 = unlimited
+    chunk_size: ulong = 1048576 (save, undo, affects: "none");
+    max_visible_points: ulong = 65536 (save, undo, affects: "none");
+    prefetch_margin: float = 0.1 (save, undo, affects: "none");
+}
+
+table ImageState (node: "spectra::ImageSeries")
+{
+    extent: Extent (save, undo, affects: "view");   // absent = follows the grid size
+    colormap: ColormapSource (save, undo, affects: "style");
+    colormap_reversed: bool = false (save, undo, affects: "style");
+    colormap_range: Range (save, undo, affects: "style");
+    interpolation: Interpolation = Nearest (save, undo, affects: "style");
+    origin: ImageOrigin = Upper (save, undo, affects: "style");
+    node_aligned: bool = false (save, undo, affects: "view");
+    levels: [float] (save, undo, affects: "style");   // filled-contour bands, empty = continuous
+    show_values: bool = false (save, undo, affects: "style");
+    value_decimals: int = 2 (save, undo, affects: "style", range: "0 9");
+    x_categories: [string] (save, undo, affects: "layout");
+    y_categories: [string] (save, undo, affects: "layout");
+}
+
+table ContourState (node: "spectra::ContourSeries")
+{
+    extent: Extent (save, undo, affects: "view");   // absent = node coordinates
+    level_count: int = 8 (save, undo, affects: "style", range: "1 1000");
+    levels: [float] (save, undo, affects: "style");   // explicit, empty = level_count levels
+    colormap: ColormapSource (save, undo, affects: "style");
+    colormap_reversed: bool = false (save, undo, affects: "style");
+    colormap_range: Range (save, undo, affects: "style");
+    width: float = 1.5 (save, undo, affects: "style");
+}
+
+table BandState (node: "spectra::BandSeries")
+{
+    fill_opacity: float = 0.25 (save, undo, affects: "style", range: "0 1");
+    edge_width: float = 1 (save, undo, affects: "style");
+    show_edges: bool = true (save, undo, affects: "style");
+}
+
+table BoxPlotState (node: "spectra::BoxPlotSeries")
+{
+    box_width: float = 0.6 (save, undo, affects: "view");
+    show_outliers: bool = true (save, undo, affects: "style");
+    notched: bool = false (save, undo, affects: "style");
+    gradient: bool = false (save, undo, affects: "style");
+    fill_alpha: float = 0.88 (save, undo, affects: "style", range: "0 1");
+    edge_width: float = 1 (save, undo, affects: "style");
+    edge_color: Color (save, undo, affects: "style");   // absent = a shade of the fill
+}
+
+table ViolinState (node: "spectra::ViolinSeries")
+{
+    violin_width: float = 0.8 (save, undo, affects: "view");
+    resolution: int = 50 (save, undo, affects: "style", range: "2 100000");
+    show_box: bool = true (save, undo, affects: "style");
+    gradient: bool = false (save, undo, affects: "style");
+    fill_alpha: float = 0.88 (save, undo, affects: "style", range: "0 1");
+    edge_width: float = 1 (save, undo, affects: "style");
+    edge_color: Color (save, undo, affects: "style");
+}
+
+table HistogramState (node: "spectra::HistogramSeries")
+{
+    bins: int = 30 (save, undo, affects: "view", range: "1 1000000");
+    cumulative: bool = false (save, undo, affects: "view");
+    density: bool = false (save, undo, affects: "view");
+    gradient: bool = false (save, undo, affects: "style");
+    fill_alpha: float = 0.88 (save, undo, affects: "style", range: "0 1");
+    edge_width: float = 1 (save, undo, affects: "style");
+    edge_color: Color (save, undo, affects: "style");
+}
+
+table BarState (node: "spectra::BarSeries")
+{
+    bar_width: float = 0.8 (save, undo, affects: "view");
+    baseline: float = 0 (save, undo, affects: "view");
+    orientation: BarOrientation = Vertical (save, undo, affects: "view");
+    gradient: bool = false (save, undo, affects: "style");
+    fill_alpha: float = 0.88 (save, undo, affects: "style", range: "0 1");
+    edge_width: float = 1 (save, undo, affects: "style");
+    edge_color: Color (save, undo, affects: "style");
+    categories: [string] (save, undo, affects: "layout");   // one name per bar
+}
+
+table StemState (node: "spectra::StemSeries")
+{
+    baseline: float = 0 (save, undo, affects: "view");
+    stem_width: float = 1.5 (save, undo, affects: "style");
+    show_heads: bool = true (save, undo, affects: "style");
+}
+
+table ShapesState (node: "spectra::ShapeSeries")
+{
+    shapes: [ShapeDef] (save, undo, affects: "view");
+}
+
+// A plugin series: its type name is in SeriesEntry, its bytes beside the document.
+table CustomState (node: "spectra::CustomSeries")
+{
+}
+
+table Line3DState (node: "spectra::LineSeries3D")
+{
+    width: float = 2 (save, undo, affects: "style");
+    blend_mode: BlendMode = Alpha (save, undo, affects: "style");
+    depth_shade: bool = false (save, undo, affects: "style");
+}
+
+table Scatter3DState (node: "spectra::ScatterSeries3D")
+{
+    size: float = 6 (save, undo, affects: "style");
+    blend_mode: BlendMode = Alpha (save, undo, affects: "style");
+    colormap: ColormapSource (save, undo, affects: "style");
+    colormap_reversed: bool = false (save, undo, affects: "style");
+    colormap_range: Range (save, undo, affects: "style");
+    depth_shade: bool = true (save, undo, affects: "style");
+}
+
+table SurfaceState (node: "spectra::SurfaceSeries")
+{
+    colormap: ColormapSource (save, undo, affects: "style");
+    colormap_reversed: bool = false (save, undo, affects: "style");
+    colormap_range: Range (save, undo, affects: "style");   // absent = the z range
+    ambient: float = 0 (save, undo, affects: "style");      // 0 = the shader's
+    specular: float = 0 (save, undo, affects: "style");
+    shininess: float = 0 (save, undo, affects: "style");
+    blend_mode: BlendMode = Alpha (save, undo, affects: "style");
+    double_sided: bool = true (save, undo, affects: "style");
+    wireframe: bool = false (save, undo, affects: "style");
+    colormap_alpha: bool = false (save, undo, affects: "style");
+    colormap_alpha_min: float = 0.1 (save, undo, affects: "style");
+    colormap_alpha_max: float = 1 (save, undo, affects: "style");
+    show_edges: bool = false (save, undo, affects: "style");
+    edge_color: Color (save, undo, affects: "style");       // absent = (0, 0, 0, 0.35)
+    contour_projection: bool = false (save, undo, affects: "style");
+    contour_levels: int = 10 (save, undo, affects: "style", range: "1 1000");
+}
+
+table MeshState (node: "spectra::MeshSeries")
+{
+    ambient: float = 0 (save, undo, affects: "style");
+    specular: float = 0 (save, undo, affects: "style");
+    shininess: float = 0 (save, undo, affects: "style");
+    blend_mode: BlendMode = Alpha (save, undo, affects: "style");
+    double_sided: bool = true (save, undo, affects: "style");
+    wireframe: bool = false (save, undo, affects: "style");
+}
+
+table Shapes3DState (node: "spectra::ShapeSeries3D")
+{
+    shapes: [ShapeDef3D] (save, undo, affects: "view");
+    ambient: float = 0 (save, undo, affects: "style");
+    specular: float = 0 (save, undo, affects: "style");
+    shininess: float = 0 (save, undo, affects: "style");
+}
+
+// ─── The tree ────────────────────────────────────────────────────────────────
+// Not nodes: these hold the nodes and their places.  Positions in these lists
+// are the addresses until nodes get stable IDs.
+
+union AxesKind { AxesState, Axes3DState }
+
+union SeriesKind
+{
+    LineState, ScatterState, ChunkedLineState, ImageState, ContourState, BandState,
+    BoxPlotState, ViolinState, HistogramState, BarState, StemState, ShapesState, CustomState,
+    Line3DState, Scatter3DState, SurfaceState, MeshState, Shapes3DState
+}
+
+table AxesEntry
+{
+    axes: AxesKind;
+    cell: int = -1;                      // grid slot, row-major; -1 for a twin
+    twin_of: int = -1;                   // index of the host axes (twinx), -1 = none
+    annotations: [AnnotationState];      // 2D only, in draw order
+}
+
+table SeriesEntry
+{
+    axes: uint;                          // index into FigureDoc.axes
+    series: SeriesState;
+    kind: SeriesKind;
+    plugin_type: string;                 // CustomSeries type name
+}
+
+table FigureDoc
+{
+    figure: FigureState;
+    grid_rows: int = 1;
+    grid_cols: int = 1;
+    axes: [AxesEntry];
+    series: [SeriesEntry];               // per axes in draw order
+}
+
+root_type FigureDoc;
+

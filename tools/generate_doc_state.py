@@ -14,6 +14,12 @@ standard library.  It writes, under src/doc/generated/:
 The state types are flatc's object API (fb::AxesStateT), compiled at build
 time by cmake/CompileFlatBuffers.cmake; this script does not write them.
 
+Before generating it checks with `flatc --conform` that the schema is an
+evolution of src/doc/schema/baseline/doc_state.fbs: fields only appended or
+deprecated, none retyped, moved or removed.  Saved files and messages depend on
+that.  Copy the schema over the baseline only when no saved data uses the
+fields that changed.
+
 flatc is the one the C++ build fetches (build/_deps/flatbuffers-build/flatc)
 unless --flatc or FLATC says otherwise; reflection.fbs is found next to its
 sources, or given with --reflection.  CI runs it with --check.
@@ -33,6 +39,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "src/doc/schema/doc_state.fbs"
+BASELINE = ROOT / "src/doc/schema/baseline/doc_state.fbs"
 OUT_DIR = ROOT / "src/doc/generated"
 
 AFFECTS = {"none": "None", "style": "Style", "view": "View", "layout": "Layout"}
@@ -65,6 +72,17 @@ def find_reflection(arg: str | None, flatc: Path) -> Path:
         if cand and Path(cand).is_file():
             return Path(cand)
     raise SchemaError("reflection.fbs not found: pass --reflection")
+
+
+def check_conform(flatc: Path) -> None:
+    if not BASELINE.is_file():
+        raise SchemaError(f"{BASELINE.relative_to(ROOT).as_posix()} is missing")
+    r = subprocess.run([str(flatc), "--conform", str(BASELINE), str(SCHEMA)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        raise SchemaError("the schema does not conform to "
+                          f"{BASELINE.relative_to(ROOT).as_posix()}: {msg[-1] if msg else r.returncode}")
 
 
 def load_schema(flatc: Path, reflection: Path) -> dict:
@@ -405,6 +423,7 @@ def main() -> int:
             schema = json.loads(Path(args.schema_json).read_text(encoding="utf-8"))
         else:
             flatc = find_flatc(args.flatc)
+            check_conform(flatc)
             schema = load_schema(flatc, find_reflection(args.reflection, flatc))
         files = generate(schema)
     except (SchemaError, subprocess.CalledProcessError) as e:

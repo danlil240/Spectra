@@ -31,6 +31,7 @@ summarise the main changes rather than listing every commit.
   `ContourSeries::explicit_extent()`, `clear_extent()`, `level_count()`, `explicit_levels()` and
   `clear_colormap_range()`; `Colormap::custom_colors()` returns the colours a custom map was made
   from.
+- `AxesBase::adopt_series()` adds a series made elsewhere and keeps its own colour and sizes.
 
 ### Changed
 

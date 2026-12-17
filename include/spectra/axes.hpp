@@ -107,6 +107,11 @@ class AxesBase
     /// Always prefer this over series_mut().clear().
     void clear_series();
 
+    /// Add a series made elsewhere (a copy, a loaded file).  Unlike the
+    /// factories (line(), scatter(), ...) it keeps the series' own colour and
+    /// sizes.  Returns the series.
+    Series& adopt_series(std::unique_ptr<Series> series);
+
     /// Remove a single series by index (0-based).  Returns false if out of range.
     bool remove_series(size_t index);
 

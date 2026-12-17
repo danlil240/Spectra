@@ -93,4 +93,16 @@ SPECTRA_DOC_SERIES_KIND(SPECTRA_DOC_DECLARE_KIND)
 fb::SeriesKindUnion capture_kind(const Series& series);
 bool                apply_kind(const fb::SeriesKindUnion& kind, Series& series);
 
+// ─── Whole figure ────────────────────────────────────────────────────────────
+
+// The figure's state, its axes (by grid cell, each 2D axes followed by its
+// twin) with their annotations, and every series in draw order.  No samples.
+fb::FigureDocT capture_document(const Figure& figure);
+
+// Builds the axes, annotations and series of @p doc in @p figure, which should
+// have none, and sets every property.  The series have no samples yet.  False
+// when @p doc is malformed (a cell outside the grid, a bad index, a series
+// type this build does not know); the figure is then partly built.
+bool apply_document(const fb::FigureDocT& doc, Figure& figure);
+
 }   // namespace spectra::doc

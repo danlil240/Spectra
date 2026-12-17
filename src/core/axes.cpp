@@ -69,6 +69,16 @@ AxesBase::~AxesBase()
     }
 }
 
+Series& AxesBase::adopt_series(std::unique_ptr<Series> series)
+{
+    Series& ref = *series;
+    ref.set_event_context(event_system_, this);
+    series_.push_back(std::move(series));
+    if (event_system_)
+        event_system_->series_added().emit({this, &ref});
+    return ref;
+}
+
 void AxesBase::clear_series()
 {
     for (auto& s : series_)

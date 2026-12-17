@@ -458,8 +458,9 @@ TEST_F(FigureManagerTest, DuplicateKeepsEverySeriesType)
     EXPECT_EQ(copied, every_type.size());
 }
 
-// The properties the hand-written copy kept before the duplicate went through
-// the figure serializer, user colormaps included.
+// The settings the hand-written copy set before the duplicate went through
+// the figure serializer, user colormaps included.  The hand copy lost fixed
+// axis limits: it set the autoscale mode after them.
 TEST_F(FigureManagerTest, DuplicateKeepsAxesAndSeriesStyle)
 {
     auto  owned_fig         = std::make_unique<Figure>();

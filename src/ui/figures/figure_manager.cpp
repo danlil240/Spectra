@@ -1,18 +1,75 @@
 #include "figure_manager.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <spectra/axes3d.hpp>
-#include <spectra/camera.hpp>
 #include <spectra/logger.hpp>
 #include <spectra/series3d.hpp>
-#include <spectra/series_stats.hpp>
 #include <spectra/window_defaults.hpp>
+#include <sstream>
 
 #include "tab_bar.hpp"
-#include "../workspace/series_color_source.hpp"
+#include "../workspace/figure_serializer.hpp"
 
 namespace spectra
 {
+
+namespace
+{
+
+// The .spectra file keeps a user colormap (Colormap::from_colors) only for
+// image and contour series; on scatter, 3D scatter and surface series it
+// loads as Viridis.  Give the copy's series the source's maps.  Both figures
+// hold the same axes and series in the same order.
+void keep_user_colormaps(const AxesBase& from, AxesBase& to)
+{
+    const auto& in  = from.series();
+    auto&       out = to.series_mut();
+    if (in.size() != out.size())
+        return;
+    for (size_t i = 0; i < in.size(); ++i)
+    {
+        const Series* s = in[i].get();
+        Series*       d = out[i].get();
+        if (auto* a = dynamic_cast<const ScatterSeries*>(s); a && a->cmap().is_custom())
+        {
+            if (auto* b = dynamic_cast<ScatterSeries*>(d))
+                b->colormap(a->cmap());
+        }
+        else if (auto* a3 = dynamic_cast<const ScatterSeries3D*>(s); a3 && a3->cmap().is_custom())
+        {
+            if (auto* b3 = dynamic_cast<ScatterSeries3D*>(d))
+                b3->colormap(a3->cmap());
+        }
+        else if (auto* sf = dynamic_cast<const SurfaceSeries*>(s); sf && sf->cmap().is_custom())
+        {
+            if (auto* bf = dynamic_cast<SurfaceSeries*>(d))
+                bf->colormap(sf->cmap());
+        }
+    }
+}
+
+void keep_user_colormaps(const Figure& from, Figure& to)
+{
+    const size_t slots = std::max(from.all_axes().size(), from.axes().size());
+    for (size_t i = 0; i < slots; ++i)
+    {
+        if (i < from.all_axes().size() && i < to.all_axes().size() && from.all_axes()[i]
+            && to.all_axes()[i] && dynamic_cast<const Axes3D*>(from.all_axes()[i].get()))
+        {
+            keep_user_colormaps(*from.all_axes()[i], *to.all_axes()[i]);
+            continue;
+        }
+        if (i < from.axes().size() && i < to.axes().size() && from.axes()[i] && to.axes()[i])
+        {
+            keep_user_colormaps(*from.axes()[i], *to.axes()[i]);
+            if (from.axes()[i]->twin() && to.axes()[i]->twin())
+                keep_user_colormaps(*from.axes()[i]->twin(), *to.axes()[i]->twin());
+        }
+    }
+}
+
+}   // namespace
 
 FigureManager::FigureManager(FigureRegistry& registry) : registry_(registry)
 {
@@ -375,266 +432,22 @@ FigureId FigureManager::duplicate_figure(FigureId index)
         return INVALID_FIGURE_ID;
     }
 
-    // Create a new figure with the same dimensions
+    // Copy through the .spectra serializer, as savefig() does, so the copy
+    // has every series type and figure setting the file format holds.
     FigureConfig cfg;
     cfg.width         = src->width();
     cfg.height        = src->height();
     auto  new_fig_ptr = std::make_unique<Figure>(cfg);
     auto& new_fig     = *new_fig_ptr;
-
-    // ── Deep-copy 2D axes with all series data ──────────────────────
-    for (size_t i = 0; i < src->axes().size(); ++i)
     {
-        if (!src->axes()[i])
-            continue;
-
-        auto& src_ax = *src->axes()[i];
-        auto& dst_ax = new_fig.subplot(src->grid_rows(), src->grid_cols(), static_cast<int>(i + 1));
-
-        // Copy axis properties
-        dst_ax.xlim(src_ax.x_limits().min, src_ax.x_limits().max);
-        dst_ax.ylim(src_ax.y_limits().min, src_ax.y_limits().max);
-        if (!src_ax.get_title().empty())
-            dst_ax.title(src_ax.get_title());
-        if (!src_ax.get_xlabel().empty())
-            dst_ax.xlabel(src_ax.get_xlabel());
-        if (!src_ax.get_ylabel().empty())
-            dst_ax.ylabel(src_ax.get_ylabel());
-        dst_ax.grid(src_ax.grid_enabled());
-        dst_ax.show_border(src_ax.border_enabled());
-        dst_ax.autoscale_mode(src_ax.get_autoscale_mode());
-        dst_ax.bar_mode(src_ax.bar_mode());
-        dst_ax.axis_style() = src_ax.axis_style();
-
-        // Deep-copy 2D series
-        for (const auto& s : src_ax.series())
+        std::stringstream copy(std::ios::in | std::ios::out | std::ios::binary);
+        if (!FigureSerializer::save(copy, *src) || !FigureSerializer::load(copy, new_fig))
         {
-            const size_t before = dst_ax.series().size();
-            if (auto* ls = dynamic_cast<const LineSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.line(ls->x_data(), ls->y_data());
-                dup.color(ls->color());
-                dup.width(ls->width());
-                if (!ls->label().empty())
-                    dup.label(ls->label());
-                dup.visible(ls->visible());
-                dup.plot_style(ls->plot_style());
-            }
-            else if (auto* ss = dynamic_cast<const ScatterSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.scatter(ss->x_data(), ss->y_data());
-                dup.color(ss->color());
-                dup.size(ss->size());
-                if (!ss->label().empty())
-                    dup.label(ss->label());
-                dup.visible(ss->visible());
-                dup.plot_style(ss->plot_style());
-                if (!ss->color_values_data().empty())
-                    dup.color_values(ss->color_values_data()).colormap(ss->cmap());
-                if (ss->colormap_range_set())
-                    dup.colormap_range(ss->colormap_min(), ss->colormap_max());
-            }
-            else if (auto* band = dynamic_cast<const BandSeries*>(s.get()))
-            {
-                auto& dup =
-                    dst_ax.band(band->x_values(), band->lower_values(), band->upper_values());
-                dup.color(band->color());
-                dup.fill_opacity(band->fill_opacity());
-                dup.edge_width(band->edge_width());
-                dup.show_edges(band->show_edges());
-                if (!band->label().empty())
-                    dup.label(band->label());
-                dup.visible(band->visible());
-                dup.opacity(band->opacity());
-                dup.plot_style(band->plot_style());
-            }
-            else if (auto* bp = dynamic_cast<const BoxPlotSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.box_plot();
-                for (size_t bi = 0; bi < bp->positions().size(); ++bi)
-                    dup.add_box(bp->positions()[bi], bp->stats()[bi]);
-                dup.color(bp->color());
-                dup.box_width(bp->box_width());
-                dup.show_outliers(bp->show_outliers());
-                dup.notched(bp->notched());
-                dup.gradient(bp->gradient());
-                dup.fill_style(bp->fill_style());
-                if (!bp->label().empty())
-                    dup.label(bp->label());
-                dup.visible(bp->visible());
-                dup.opacity(bp->opacity());
-            }
-            else if (auto* vn = dynamic_cast<const ViolinSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.violin();
-                for (const auto& vd : vn->violins())
-                    dup.add_violin(vd.x_position, vd.values);
-                dup.color(vn->color());
-                dup.violin_width(vn->violin_width());
-                dup.resolution(vn->resolution());
-                dup.show_box(vn->show_box());
-                dup.gradient(vn->gradient());
-                dup.fill_style(vn->fill_style());
-                if (!vn->label().empty())
-                    dup.label(vn->label());
-                dup.visible(vn->visible());
-                dup.opacity(vn->opacity());
-            }
-            else if (auto* hs = dynamic_cast<const HistogramSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.histogram(hs->raw_values(), hs->bins());
-                dup.color(hs->color());
-                dup.cumulative(hs->cumulative());
-                dup.density(hs->density());
-                dup.gradient(hs->gradient());
-                dup.fill_style(hs->fill_style());
-                if (!hs->label().empty())
-                    dup.label(hs->label());
-                dup.visible(hs->visible());
-                dup.opacity(hs->opacity());
-            }
-            else if (auto* bs = dynamic_cast<const BarSeries*>(s.get()))
-            {
-                auto& dup = dst_ax.bar(bs->bar_positions(), bs->bar_heights());
-                dup.color(bs->color());
-                dup.bar_width(bs->bar_width());
-                dup.baseline(bs->baseline());
-                dup.orientation(bs->orientation());
-                dup.gradient(bs->gradient());
-                dup.fill_style(bs->fill_style());
-                dup.categories(bs->categories());
-                if (!bs->label().empty())
-                    dup.label(bs->label());
-                dup.visible(bs->visible());
-                dup.opacity(bs->opacity());
-            }
-            // Keep palette / format-letter colours theme-aware in the copy.
-            if (s && dst_ax.series().size() > before)
-                copy_color_source(*dst_ax.series_mut().back(), *s);
+            SPECTRA_LOG_ERROR("figure", "Duplicate Figure: could not copy figure id={}", index);
+            return INVALID_FIGURE_ID;
         }
     }
-
-    // ── Deep-copy 3D axes (all_axes_) with all series data ──────────
-    for (size_t i = 0; i < src->all_axes().size(); ++i)
-    {
-        if (!src->all_axes()[i])
-            continue;
-
-        auto* src_ax3d = dynamic_cast<const Axes3D*>(src->all_axes()[i].get());
-        if (!src_ax3d)
-            continue;
-
-        auto& dst_ax3d =
-            new_fig.subplot3d(src->grid_rows(), src->grid_cols(), static_cast<int>(i + 1));
-
-        // Copy 3D axis properties
-        dst_ax3d.xlim(src_ax3d->x_limits().min, src_ax3d->x_limits().max);
-        dst_ax3d.ylim(src_ax3d->y_limits().min, src_ax3d->y_limits().max);
-        dst_ax3d.zlim(src_ax3d->z_limits().min, src_ax3d->z_limits().max);
-        if (!src_ax3d->get_xlabel().empty())
-            dst_ax3d.xlabel(src_ax3d->get_xlabel());
-        if (!src_ax3d->get_ylabel().empty())
-            dst_ax3d.ylabel(src_ax3d->get_ylabel());
-        if (!src_ax3d->get_zlabel().empty())
-            dst_ax3d.zlabel(src_ax3d->get_zlabel());
-        if (!src_ax3d->get_title().empty())
-            dst_ax3d.title(src_ax3d->get_title());
-        dst_ax3d.grid(src_ax3d->grid_enabled());
-        dst_ax3d.grid_planes(src_ax3d->grid_planes());
-        dst_ax3d.box_style(src_ax3d->box_style());
-        dst_ax3d.light_dir(src_ax3d->light_dir());
-        dst_ax3d.lighting_enabled(src_ax3d->lighting_enabled());
-        dst_ax3d.equal_aspect(src_ax3d->equal_aspect());
-
-        // Copy camera state
-        dst_ax3d.camera().target          = src_ax3d->camera().target;
-        dst_ax3d.camera().up              = src_ax3d->camera().up;
-        dst_ax3d.camera().azimuth         = src_ax3d->camera().azimuth;
-        dst_ax3d.camera().elevation       = src_ax3d->camera().elevation;
-        dst_ax3d.camera().distance        = src_ax3d->camera().distance;
-        dst_ax3d.camera().fov             = src_ax3d->camera().fov;
-        dst_ax3d.camera().near_clip       = src_ax3d->camera().near_clip;
-        dst_ax3d.camera().far_clip        = src_ax3d->camera().far_clip;
-        dst_ax3d.camera().projection_mode = src_ax3d->camera().projection_mode;
-        dst_ax3d.camera().ortho_size      = src_ax3d->camera().ortho_size;
-        dst_ax3d.camera().update_position_from_orbit();
-
-        // Deep-copy 3D series
-        for (const auto& s : src_ax3d->series())
-        {
-            const size_t before = dst_ax3d.series().size();
-            if (auto* ls3 = dynamic_cast<const LineSeries3D*>(s.get()))
-            {
-                auto& dup = dst_ax3d.line3d(ls3->x_data(), ls3->y_data(), ls3->z_data());
-                dup.color(ls3->color());
-                dup.width(ls3->width());
-                if (!ls3->label().empty())
-                    dup.label(ls3->label());
-                dup.visible(ls3->visible());
-                dup.plot_style(ls3->plot_style());
-                dup.blend_mode(ls3->blend_mode());
-                dup.opacity(ls3->opacity());
-            }
-            else if (auto* ss3 = dynamic_cast<const ScatterSeries3D*>(s.get()))
-            {
-                auto& dup = dst_ax3d.scatter3d(ss3->x_data(), ss3->y_data(), ss3->z_data());
-                dup.color(ss3->color());
-                dup.size(ss3->size());
-                if (!ss3->label().empty())
-                    dup.label(ss3->label());
-                dup.visible(ss3->visible());
-                dup.plot_style(ss3->plot_style());
-                dup.blend_mode(ss3->blend_mode());
-                dup.opacity(ss3->opacity());
-                dup.colormap(ss3->cmap());
-                dup.color_values(ss3->color_values_data());
-                if (ss3->colormap_range_set())
-                    dup.colormap_range(ss3->colormap_min(), ss3->colormap_max());
-                dup.sizes(ss3->sizes_data());
-            }
-            else if (auto* sf = dynamic_cast<const SurfaceSeries*>(s.get()))
-            {
-                auto& dup = dst_ax3d.surface(sf->x_grid(), sf->y_grid(), sf->z_values());
-                dup.color(sf->color());
-                if (!sf->label().empty())
-                    dup.label(sf->label());
-                dup.visible(sf->visible());
-                dup.colormap(sf->cmap());
-                if (sf->colormap_range_set())
-                    dup.colormap_range(sf->colormap_min(), sf->colormap_max());
-                dup.ambient(sf->ambient());
-                dup.specular(sf->specular());
-                dup.shininess(sf->shininess());
-                dup.blend_mode(sf->blend_mode());
-                dup.double_sided(sf->double_sided());
-                dup.wireframe(sf->wireframe());
-                dup.colormap_alpha(sf->colormap_alpha());
-                dup.colormap_alpha_range(sf->colormap_alpha_min(), sf->colormap_alpha_max());
-                dup.opacity(sf->opacity());
-            }
-            else if (auto* ms = dynamic_cast<const MeshSeries*>(s.get()))
-            {
-                auto& dup = dst_ax3d.mesh(ms->vertices(), ms->indices());
-                dup.color(ms->color());
-                if (!ms->label().empty())
-                    dup.label(ms->label());
-                dup.visible(ms->visible());
-                dup.ambient(ms->ambient());
-                dup.specular(ms->specular());
-                dup.shininess(ms->shininess());
-                dup.blend_mode(ms->blend_mode());
-                dup.double_sided(ms->double_sided());
-                dup.wireframe(ms->wireframe());
-                dup.opacity(ms->opacity());
-            }
-            if (s && dst_ax3d.series().size() > before)
-                copy_color_source(*dst_ax3d.series_mut().back(), *s);
-        }
-    }
-
-    // Copy figure style and legend
-    new_fig.style()  = src->style();
-    new_fig.legend() = src->legend();
+    keep_user_colormaps(*src, new_fig);
 
     // NOTE: Animation callbacks are NOT copied to duplicates.
     // The on_frame callback captures references to the original figure's

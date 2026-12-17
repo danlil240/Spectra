@@ -764,14 +764,9 @@ mod tests {
 
     #[test]
     fn refused_handshake_shows_the_backend_reason() {
-        let mut e = codec::TlvEncoder::default();
-        e.put_u64(p::TAG_REQUEST_ID, 0);
-        e.put_u32(p::TAG_ERROR_CODE, 426);
-        e.put_str(
-            p::TAG_ERROR_MESSAGE,
-            "this Spectra backend speaks IPC protocol 2",
-        );
-        match refused(&e.take()) {
+        // FlatBuffers, as spectra-backend sends it (ipc::encode_resp_err).
+        let payload = codec::encode_resp_err(0, 426, "this Spectra backend speaks IPC protocol 2");
+        match refused(&payload) {
             Error::Backend { code, message } => {
                 assert_eq!(code, 426);
                 assert!(message.contains("speaks IPC protocol 2"), "{message}");

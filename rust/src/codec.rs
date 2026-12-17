@@ -498,10 +498,6 @@ impl TlvEncoder {
     pub fn put_u16(&mut self, tag: u8, v: u16) {
         self.put_raw(tag, &v.to_le_bytes());
     }
-    #[cfg(test)]
-    pub fn put_str(&mut self, tag: u8, v: &str) {
-        self.put_raw(tag, v.as_bytes());
-    }
     pub fn put_u32(&mut self, tag: u8, v: u32) {
         self.put_raw(tag, &v.to_le_bytes());
     }
@@ -647,6 +643,22 @@ pub(crate) fn decode_resp_ok(data: &[u8]) -> u64 {
         .find(|(t, _)| *t == p::TAG_REQUEST_ID)
         .map(|(_, v)| tlv_u64(v))
         .unwrap_or(0)
+}
+
+/// An error response as the backend sends it (tests only: clients never send one).
+#[cfg(test)]
+pub(crate) fn encode_resp_err(request_id: u64, code: u32, message: &str) -> Vec<u8> {
+    let mut fbb = FlatBufferBuilder::with_capacity(128);
+    let message = fbb.create_string(message);
+    let root = fb::RespErrPayload::create(
+        &mut fbb,
+        &fb::RespErrPayloadArgs {
+            request_id,
+            code,
+            message: Some(message),
+        },
+    );
+    finish(fbb, root)
 }
 
 pub(crate) fn decode_resp_err(data: &[u8]) -> (u64, u32, String) {

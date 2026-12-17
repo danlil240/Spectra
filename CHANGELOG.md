@@ -79,6 +79,8 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Switching an axes to an automatic limits mode now clears the x limits it shares with its twin too.
+  The twin kept them, so a figure rebuilt from both showed the host at the twin's old limits.
 - A `twinx()` twin follows the x scale and date-time setting its host gets after `twinx()`; it
   kept the ones it was created with, so its series were drawn on another x scale.
 - A saved streaming plot keeps its live time window (`Axes::presented_buffer()` and a pinned right

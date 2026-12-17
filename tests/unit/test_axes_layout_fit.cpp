@@ -483,3 +483,18 @@ TEST(TwinAxes, FollowsItsHostsXAxisSetLater)
     EXPECT_EQ(twin.xscale(), spectra::ScaleType::Linear);
     EXPECT_FALSE(twin.xaxis_datetime());
 }
+
+// Switching the host to an automatic mode clears the x limits it shares with
+// its twin (the twin used to keep them, so a figure rebuilt from both showed
+// the host at the twin's fixed limits).
+TEST(TwinAxes, AnAutomaticModeClearsTheSharedXLimits)
+{
+    spectra::Figure fig;
+    auto&           host = fig.subplot(1, 1, 1);
+    host.xlim(0.0, 10.0);
+    auto& twin = host.twinx();
+    ASSERT_TRUE(twin.explicit_xlim());
+    host.autoscale_mode(spectra::AutoscaleMode::Padded);
+    EXPECT_FALSE(host.explicit_xlim());
+    EXPECT_FALSE(twin.explicit_xlim());
+}

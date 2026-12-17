@@ -743,9 +743,11 @@ void Axes::autoscale_mode(AutoscaleMode mode)
     else if (mode != AutoscaleMode::Manual)
     {
         // Switching to an auto mode: clear explicit limits so the
-        // auto-computed limits take effect immediately.
-        xlim_.reset();
-        ylim_.reset();
+        // auto-computed limits take effect immediately.  The axes that share
+        // an axis with this one (a twin shares x) drop theirs too, or they
+        // would keep a fixed view of the axis this one autoscales.
+        clear_xlim();
+        clear_ylim();
     }
     autoscale_mode_ = mode;
 }

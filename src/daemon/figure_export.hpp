@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 
+#include "../ipc/figure_document.hpp"
 #include "../ipc/message.hpp"
 
 namespace spectra::daemon
@@ -37,8 +38,10 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
 
 // Build `figure` and write it to req.path.  The image is written to a temporary
 // file next to the destination and renamed over it only once complete, so a
-// failed export leaves an existing file untouched.  Blocks until done.
+// failed export leaves an existing file untouched.  Blocks until done.  A
+// figure with a document (@p document) is built from it.
 FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    figure,
-                                          const ipc::ReqExportFigurePayload& req);
+                                          const ipc::ReqExportFigurePayload& req,
+                                          const ipc::FigureDocument*         document = nullptr);
 
 }   // namespace spectra::daemon

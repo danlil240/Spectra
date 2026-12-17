@@ -1628,6 +1628,65 @@ ipc::Revision FigureModel::revision() const
     return revision_;
 }
 
+// --- Document figures ---
+
+bool FigureModel::attach_document(uint64_t figure_id, ipc::FigureDocument document)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end())
+        return false;
+    document.figure_id  = figure_id;
+    it->second.document = std::move(document);
+    it->second.axes.clear();
+    it->second.series.clear();
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.document)
+        return false;
+    it->second.document->doc = std::move(doc);
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::store_document_samples(uint64_t figure_id, ipc::FigureSamples samples)
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.document)
+        return false;
+    it->second.document->store(std::move(samples));
+    bump_revision();
+    return true;
+}
+
+bool FigureModel::is_document_figure(uint64_t figure_id) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    return it != figures_.end() && it->second.document.has_value();
+}
+
+std::vector<ipc::FigureDocument> FigureModel::documents(
+    const std::vector<uint64_t>& figure_ids) const
+{
+    std::lock_guard                  lock(mu_);
+    std::vector<ipc::FigureDocument> out;
+    for (uint64_t id : figure_ids)
+    {
+        auto it = figures_.find(id);
+        if (it != figures_.end() && it->second.document)
+            out.push_back(*it->second.document);
+    }
+    return out;
+}
+
 size_t FigureModel::figure_count() const
 {
     std::lock_guard lock(mu_);

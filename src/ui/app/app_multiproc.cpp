@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "anim/frame_scheduler.hpp"
+#include "doc/doc_state.hpp"
 #include "ipc/axes_format_state.hpp"
 #include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
 #include "ipc/message.hpp"
 #include "ipc/transport.hpp"
 #include "render/renderer.hpp"
@@ -420,6 +422,24 @@ void App::run_multiproc()
     for (auto id : registry_.all_ids())
         reg_to_ipc[id] = fig_counter++;
 
+    // 1-based window group of each figure (0: none).
+    std::unordered_map<FigureId, uint32_t> group_of;
+    for (uint32_t gi = 0; gi < window_groups.size(); ++gi)
+        for (auto reg_id : window_groups[gi])
+            group_of[reg_id] = gi + 1;
+
+    // Figures sent as their document state (protocol 2), with the document
+    // the windows have; the snapshot names them with a stub.  A figure whose
+    // samples do not fit a message goes in the snapshot as before.
+    std::unordered_map<FigureId, ipc::FigureDocument> sent_docs;
+    auto send_document = [&](const ipc::FigureDocument& d)
+    {
+        for (const auto& m : ipc::document_messages(d, session_id, window_id, 1))
+            if (!conn->send(m))
+                return false;
+        return true;
+    };
+
     fig_counter = 100;
     for (auto id : registry_.all_ids())
     {
@@ -440,6 +460,16 @@ void App::run_multiproc()
         // back as SET_ANIM_PLAYBACK.
         if (fig->anim_.on_frame && fig_snap.live_fps <= 0.0f)
             fig_snap.live_fps = fig->anim_fps() > 0.0f ? fig->anim_fps() : 60.0f;
+        if (auto d = ipc::capture_figure_document(*fig, reg_to_ipc[id]))
+        {
+            d->window_group = group_of[id];
+            d->live_fps     = fig_snap.live_fps;
+            send_document(*d);
+            d->samples.clear();
+            sent_docs[id] = std::move(*d);
+            fig_snap.axes.clear();
+            fig_snap.series.clear();
+        }
         snap.figures.push_back(std::move(fig_snap));
     }
 
@@ -534,6 +564,49 @@ void App::run_multiproc()
                                           + " playhead " + std::to_string(op.f1));
                 }
             }
+        }
+    };
+
+    // Sends what changed in a document figure since the last call: its
+    // properties (or, after a structure change, the whole figure again) and
+    // the samples of the series whose data changed.
+    auto sync_document = [&](Figure& fig, ipc::FigureDocument& sent)
+    {
+        auto now = ipc::encode_figure_doc(fig);
+        if (now != sent.doc)
+        {
+            const auto prev = doc::decode<doc::fb::FigureDocT>(sent.doc);
+            const auto next = doc::decode<doc::fb::FigureDocT>(now);
+            if (!prev || !next || !doc::same_structure(*prev, *next))
+            {
+                if (auto full = ipc::capture_figure_document(fig, sent.figure_id))
+                {
+                    full->window_group = sent.window_group;
+                    full->live_fps     = sent.live_fps;
+                    send_document(*full);
+                    for (const Series* s : doc::document_series(fig))
+                        const_cast<Series*>(s)->clear_dirty();
+                    sent.doc = std::move(full->doc);
+                    return;
+                }
+            }
+            sent.doc = std::move(now);
+            conn->send(ipc::properties_message(sent, session_id, window_id, 0));
+        }
+        uint32_t index = 0;
+        for (const Series* s : doc::document_series(fig))
+        {
+            if (s->is_dirty())
+            {
+                auto blocks = doc::encode_samples(*s, ipc::DOCUMENT_SAMPLE_BLOCK);
+                for (size_t b = 0; b < blocks.size(); ++b)
+                    conn->send(ipc::samples_message(sent.figure_id,
+                                                    {index, b > 0, std::move(blocks[b])},
+                                                    session_id,
+                                                    window_id));
+                const_cast<Series*>(s)->clear_dirty();
+            }
+            ++index;
         }
     };
 
@@ -741,6 +814,11 @@ void App::run_multiproc()
 
                 if (fig)
                 {
+                    if (auto sent = sent_docs.find(id); sent != sent_docs.end())
+                    {
+                        sync_document(*fig, sent->second);
+                        continue;
+                    }
                     uint32_t axes_idx = 0;
                     for (const auto& ax_ptr : fig->axes())
                     {

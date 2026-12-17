@@ -19,6 +19,7 @@
 #include "../ipc/annotation_state.hpp"
 #include "../ipc/axes_format_state.hpp"
 #include "../ipc/codec.hpp"
+#include "../ipc/figure_document.hpp"
 #include "../ipc/style_state.hpp"
 #include "figure_cache.hpp"
 #include "live_series_index.hpp"
@@ -499,12 +500,46 @@ bool send_ipc(spectra::ipc::Connection& conn,
     return conn.send(msg);
 }
 
+// The figures the backend sent as documents (protocol 2), by IPC figure id.
+using DocumentCache = std::unordered_map<uint64_t, spectra::ipc::FigureDocument>;
+
+// Takes a document event into @p cache and, where it can, into the built
+// figure @p live (nullptr when it is not built).  True when the figures must
+// be built again from the cache.
+bool apply_document_event(DocumentCache&                          cache,
+                          spectra::ipc::DocumentReceiver::Event&& e,
+                          spectra::Figure*                        live)
+{
+    using Kind        = spectra::ipc::DocumentReceiver::Event::Kind;
+    const uint64_t id = e.document.figure_id;
+    if (e.kind == Kind::Full)
+    {
+        cache[id] = std::move(e.document);
+        return true;
+    }
+    auto it = cache.find(id);
+    if (it == cache.end())
+        return false;   // a change for a figure this window does not have
+    if (e.kind == Kind::Properties)
+    {
+        const bool updated =
+            !live || spectra::ipc::update_figure(*live, it->second.doc, e.document.doc);
+        it->second.doc = std::move(e.document.doc);
+        return !updated;
+    }
+    const bool applied = !live || spectra::ipc::apply_figure_samples(*live, e.samples);
+    it->second.store(std::move(e.samples));
+    return !applied;
+}
+
 // ─── Rebuild FigureRegistry from IPC cache ───────────────────────────────────
-// Re-creates Figure objects from snapshot cache and registers them.
+// Re-creates Figure objects from snapshot cache and registers them.  A figure
+// with a document is built from it; its snapshot entry is a stub then.
 // Returns the list of new FigureId values.
 std::vector<spectra::FigureId> rebuild_registry_from_cache(
     spectra::FigureRegistry&                              registry,
     const std::vector<spectra::ipc::SnapshotFigureState>& cache,
+    const DocumentCache&                                  documents,
     uint32_t                                              width,
     uint32_t                                              height)
 {
@@ -515,8 +550,29 @@ std::vector<spectra::FigureId> rebuild_registry_from_cache(
     std::vector<spectra::FigureId> ids;
     for (const auto& snap : cache)
     {
-        auto fig = build_figure_from_snapshot(snap, width, height);
-        auto id  = registry.register_figure(std::move(fig));
+        std::unique_ptr<spectra::Figure> fig;
+        if (auto d = documents.find(snap.figure_id); d != documents.end())
+        {
+            fig = spectra::ipc::build_figure(d->second);
+            if (!fig)
+                SPECTRA_LOG_WARN("window",
+                                 "figure {} does not build from its document",
+                                 snap.figure_id);
+            else
+            {
+                if (width > 0 && height > 0)
+                    fig->set_size(width, height);
+                const float fps = std::max(snap.live_fps, d->second.live_fps);
+                if (fps > 0.0f)
+                {
+                    fig->anim_.live_streaming = true;
+                    fig->anim_.fps            = fps;
+                }
+            }
+        }
+        if (!fig)
+            fig = build_figure_from_snapshot(snap, width, height);
+        auto id = registry.register_figure(std::move(fig));
         ids.push_back(id);
     }
     return ids;
@@ -676,6 +732,8 @@ int main(int argc, char* argv[])
     std::vector<spectra::ipc::SnapshotKnobState>   knob_cache;
     spectra::ipc::Revision                         current_revision = 0;
     bool                                           cache_dirty      = false;
+    DocumentCache                                  document_cache;
+    spectra::ipc::DocumentReceiver                 document_receiver;
 
     // Drain initial messages (CMD_ASSIGN_FIGURES + STATE_SNAPSHOT)
     {
@@ -697,7 +755,12 @@ int main(int argc, char* argv[])
             if (!msg_opt)
                 break;
             auto& msg = *msg_opt;
-            if (msg.header.type == spectra::ipc::MessageType::CMD_ASSIGN_FIGURES)
+            if (spectra::ipc::DocumentReceiver::handles(msg.header.type))
+            {
+                if (auto e = document_receiver.receive(msg))
+                    apply_document_event(document_cache, std::move(*e), nullptr);
+            }
+            else if (msg.header.type == spectra::ipc::MessageType::CMD_ASSIGN_FIGURES)
             {
                 auto payload = spectra::ipc::decode_cmd_assign_figures(msg.payload);
                 if (payload)
@@ -755,8 +818,8 @@ int main(int argc, char* argv[])
     // No size override: each figure keeps the size it was created with
     // (FigureConfig / REQ_CREATE_FIGURE), exactly like App::run_inproc.
     spectra::FigureRegistry registry;
-    auto                    all_ids = rebuild_registry_from_cache(registry, figure_cache, 0, 0);
-    cache_dirty                     = false;
+    auto all_ids = rebuild_registry_from_cache(registry, figure_cache, document_cache, 0, 0);
+    cache_dirty  = false;
 
     // If the daemon has no figures yet (e.g. a publisher launched it before
     // any UI was opened), we run with an empty registry and let the shared
@@ -1192,6 +1255,22 @@ int main(int argc, char* argv[])
                     session.request_exit();
                     break;
 
+                case spectra::ipc::MessageType::STATE_DOCUMENT:
+                case spectra::ipc::MessageType::STATE_SAMPLES:
+                case spectra::ipc::MessageType::STATE_DOCUMENT_END:
+                {
+                    auto e = document_receiver.receive(msg);
+                    if (!e)
+                        break;
+                    spectra::Figure* live = nullptr;
+                    for (size_t mi = 0; mi < assigned_figures.size() && mi < all_ids.size(); ++mi)
+                        if (assigned_figures[mi] == e->document.figure_id)
+                            live = registry.get(all_ids[mi]);
+                    if (apply_document_event(document_cache, std::move(*e), live))
+                        cache_dirty = true;
+                    break;
+                }
+
                 case spectra::ipc::MessageType::STATE_SNAPSHOT:
                 {
                     auto snap = spectra::ipc::decode_state_snapshot(msg.payload);
@@ -1421,7 +1500,7 @@ int main(int argc, char* argv[])
         {
             uint32_t sw = backend->swapchain_width();
             uint32_t sh = backend->swapchain_height();
-            all_ids     = rebuild_registry_from_cache(registry, figure_cache, sw, sh);
+            all_ids = rebuild_registry_from_cache(registry, figure_cache, document_cache, sw, sh);
             if (!all_ids.empty())
             {
                 // Use ipc_active_figure_id to find the correct figure.

@@ -1,5 +1,6 @@
 #include "agent_message_handler.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <spectra/window_defaults.hpp>
 #include <unordered_map>
@@ -96,8 +97,7 @@ HandleResult handle_hello(DaemonContext& ctx, ClientSlot& slot, const ipc::Messa
             send_assign_figures(*slot.conn, wid, ctx.graph.session_id(), assigned, assigned[0]);
         }
 
-        auto snap = ctx.fig_model.snapshot(assigned);
-        send_state_snapshot(*slot.conn, wid, ctx.graph.session_id(), snap);
+        send_figures(*slot.conn, wid, ctx.graph.session_id(), ctx.fig_model, assigned);
 
         std::cerr << "[spectra-backend] Assigned window_id=" << wid << " with " << assigned.size()
                   << " figures\n";
@@ -355,9 +355,7 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
     return HandleResult::Continue;
 }
 
-HandleResult handle_state_snapshot(DaemonContext& ctx,
-                                   ClientSlot& /*slot*/,
-                                   const ipc::Message& msg)
+HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     // App client pushes its figures to the backend.
     auto incoming = ipc::decode_state_snapshot(msg.payload);
@@ -371,6 +369,15 @@ HandleResult handle_state_snapshot(DaemonContext& ctx,
               << " figure(s) from app\n";
 
     auto new_ids = ctx.fig_model.load_snapshot(*incoming);
+
+    // Figures the app sent as documents (protocol 2) come as stubs here.
+    for (uint64_t id : new_ids)
+    {
+        auto doc = slot.unclaimed_documents.find(id);
+        if (doc != slot.unclaimed_documents.end())
+            ctx.fig_model.attach_document(id, std::move(doc->second));
+    }
+    slot.unclaimed_documents.clear();
 
     // Register all figures in session graph
     for (size_t i = 0; i < new_ids.size(); ++i)
@@ -468,6 +475,72 @@ HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::
             if (c.is_source_client)
                 send_state_diff(*c.conn, c.window_id, ctx.graph.session_id(), fwd_diff);
         }
+    }
+    return HandleResult::Continue;
+}
+
+HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+{
+    if (!slot.is_source_client)
+        return HandleResult::Continue;   // only an app pushes its figures
+    auto event = slot.documents.receive(msg);
+    if (!event)
+        return HandleResult::Continue;
+
+    using Kind         = ipc::DocumentReceiver::Event::Kind;
+    const uint64_t id  = event->document.figure_id;
+    const auto     sid = ctx.graph.session_id();
+
+    // The windows that show figure id get what the model accepted.
+    auto forward = [&](auto&& send_to)
+    {
+        for (auto& c : ctx.clients)
+        {
+            if (!c.conn || !c.handshake_done || c.is_source_client)
+                continue;
+            const auto shown = ctx.graph.figures_for_window(c.window_id);
+            if (std::find(shown.begin(), shown.end(), id) != shown.end())
+                send_to(c);
+        }
+    };
+
+    switch (event->kind)
+    {
+        case Kind::Full:
+            if (!ctx.fig_model.is_document_figure(id))
+            {
+                slot.unclaimed_documents[id] = std::move(event->document);
+                break;
+            }
+            // A structure change of a figure the windows have.
+            ctx.fig_model.attach_document(id, event->document);
+            forward(
+                [&](ClientSlot& c)
+                {
+                    for (const auto& m : ipc::document_messages(event->document,
+                                                                sid,
+                                                                c.window_id,
+                                                                ctx.fig_model.revision()))
+                        c.conn->send(m);
+                });
+            break;
+        case Kind::Properties:
+            if (ctx.fig_model.set_document_properties(id, event->document.doc))
+                forward(
+                    [&](ClientSlot& c)
+                    {
+                        c.conn->send(ipc::properties_message(event->document,
+                                                             sid,
+                                                             c.window_id,
+                                                             ctx.fig_model.revision()));
+                    });
+            break;
+        case Kind::Samples:
+            if (ctx.fig_model.store_document_samples(id, event->samples))
+                forward(
+                    [&](ClientSlot& c)
+                    { c.conn->send(ipc::samples_message(id, event->samples, sid, c.window_id)); });
+            break;
     }
     return HandleResult::Continue;
 }

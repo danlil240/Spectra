@@ -844,6 +844,79 @@ std::optional<AckStatePayload> decode_fb_ack_state(std::span<const uint8_t> data
     return p;
 }
 
+// ─── Document state ──────────────────────────────────────────────────────────
+
+std::vector<uint8_t> encode_fb_state_document(const StateDocumentPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.doc.size());
+    const auto                     doc = fbb.CreateVector(p.doc);
+    fbb.Finish(fb::CreateStateDocumentPayload(fbb,
+                                              p.figure_id,
+                                              p.revision,
+                                              p.window_group,
+                                              p.live_fps,
+                                              p.full,
+                                              doc));
+    return finalize(fbb);
+}
+
+std::optional<StateDocumentPayload> decode_fb_state_document(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateDocumentPayload>())
+        return std::nullopt;
+    const auto*          f = flatbuffers::GetRoot<fb::StateDocumentPayload>(data.data());
+    StateDocumentPayload p;
+    p.figure_id    = f->figure_id();
+    p.revision     = f->revision();
+    p.window_group = f->window_group();
+    p.live_fps     = f->live_fps();
+    p.full         = f->full();
+    if (f->doc())
+        p.doc.assign(f->doc()->begin(), f->doc()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_state_samples(const StateSamplesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(64 + p.data.size());
+    const auto                     data = fbb.CreateVector(p.data);
+    fbb.Finish(fb::CreateStateSamplesPayload(fbb, p.figure_id, p.series_index, p.append, data));
+    return finalize(fbb);
+}
+
+std::optional<StateSamplesPayload> decode_fb_state_samples(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateSamplesPayload>())
+        return std::nullopt;
+    const auto*         f = flatbuffers::GetRoot<fb::StateSamplesPayload>(data.data());
+    StateSamplesPayload p;
+    p.figure_id    = f->figure_id();
+    p.series_index = f->series_index();
+    p.append       = f->append();
+    if (f->data())
+        p.data.assign(f->data()->begin(), f->data()->end());
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_state_document_end(const StateDocumentEndPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(32);
+    fbb.Finish(fb::CreateStateDocumentEndPayload(fbb, p.figure_id));
+    return finalize(fbb);
+}
+
+std::optional<StateDocumentEndPayload> decode_fb_state_document_end(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::StateDocumentEndPayload>())
+        return std::nullopt;
+    StateDocumentEndPayload p;
+    p.figure_id = flatbuffers::GetRoot<fb::StateDocumentEndPayload>(data.data())->figure_id();
+    return p;
+}
+
 // ─── Input events ────────────────────────────────────────────────────────────
 
 std::vector<uint8_t> encode_fb_evt_input(const EvtInputPayload& p)

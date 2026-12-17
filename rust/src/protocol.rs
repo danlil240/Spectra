@@ -35,6 +35,10 @@ pub const RESP_ERR: u16 = 0x0011;
 
 pub const STATE_SNAPSHOT: u16 = 0x0300;
 pub const STATE_DIFF: u16 = 0x0301;
+/// A figure as its document state (backend to windows; not sent by this client).
+pub const STATE_DOCUMENT: u16 = 0x0303;
+pub const STATE_SAMPLES: u16 = 0x0304;
+pub const STATE_DOCUMENT_END: u16 = 0x0305;
 
 pub const REQ_CREATE_FIGURE: u16 = 0x0500;
 pub const REQ_DESTROY_FIGURE: u16 = 0x0501;

@@ -180,6 +180,7 @@ set(SPECTRA_UNIT_TESTS
     test_figure_serializer
     test_doc_state
     test_doc_import
+    test_ipc_document
     test_native_dialog_policy
     test_file_dialog
     test_clipboard_image

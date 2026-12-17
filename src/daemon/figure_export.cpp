@@ -107,7 +107,8 @@ FigureExportResult validate_export_request(const ipc::ReqExportFigurePayload& re
 }
 
 FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    figure,
-                                          const ipc::ReqExportFigurePayload& req)
+                                          const ipc::ReqExportFigurePayload& req,
+                                          const ipc::FigureDocument*         document)
 {
     FigureExportResult valid = validate_export_request(req);
     if (!valid.ok())
@@ -127,7 +128,10 @@ FigureExportResult export_figure_snapshot(const ipc::SnapshotFigureState&    fig
         if (!app.ok())
             return fail(503, "export: no render backend available (Vulkan failed to initialize)");
 
-        std::unique_ptr<Figure> fig = agent::build_figure_from_snapshot(figure);
+        std::unique_ptr<Figure> fig =
+            document ? ipc::build_figure(*document) : agent::build_figure_from_snapshot(figure);
+        if (!fig)
+            return fail(500, "export: the figure's document does not build");
         // A file is one frame: never let a live-streaming figure keep the
         // headless runtime spinning.
         fig->anim_ = FigureAnimState{};

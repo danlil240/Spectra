@@ -265,6 +265,31 @@ std::optional<AckStatePayload> decode_ack_state(std::span<const uint8_t> data)
     IPC_DECODE_FB_ONLY(ack_state, data);
 }
 
+std::vector<uint8_t> encode_state_document(const StateDocumentPayload& p)
+{
+    IPC_ENCODE_FB(state_document, p);
+}
+std::optional<StateDocumentPayload> decode_state_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_document, data);
+}
+std::vector<uint8_t> encode_state_samples(const StateSamplesPayload& p)
+{
+    IPC_ENCODE_FB(state_samples, p);
+}
+std::optional<StateSamplesPayload> decode_state_samples(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_samples, data);
+}
+std::vector<uint8_t> encode_state_document_end(const StateDocumentEndPayload& p)
+{
+    IPC_ENCODE_FB(state_document_end, p);
+}
+std::optional<StateDocumentEndPayload> decode_state_document_end(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(state_document_end, data);
+}
+
 std::vector<uint8_t> encode_evt_input(const EvtInputPayload& p)
 {
     IPC_ENCODE_FB(evt_input, p);

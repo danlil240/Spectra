@@ -49,6 +49,11 @@ enum class MessageType : uint16_t
     STATE_SNAPSHOT = 0x0300,
     STATE_DIFF     = 0x0301,
     ACK_STATE      = 0x0302,
+    // A figure as its document state (src/doc): STATE_DOCUMENT, then for a
+    // full one its samples (STATE_SAMPLES) and STATE_DOCUMENT_END.
+    STATE_DOCUMENT     = 0x0303,
+    STATE_SAMPLES      = 0x0304,
+    STATE_DOCUMENT_END = 0x0305,
 
     // Events (Agent → Backend)
     EVT_INPUT     = 0x0400,
@@ -579,6 +584,35 @@ struct StateDiffPayload
 struct AckStatePayload
 {
     Revision revision = 0;
+};
+
+// One figure's document (a doc::fb::FigureDoc buffer).  A full document is a
+// new figure or a structure change: its samples and a STATE_DOCUMENT_END
+// follow.  Otherwise it carries changed properties for a figure the receiver
+// has (doc::update_document()).
+struct StateDocumentPayload
+{
+    uint64_t             figure_id    = 0;
+    Revision             revision     = 0;
+    uint32_t             window_group = 0;      // as SnapshotFigureState::window_group
+    float                live_fps     = 0.0f;   // as SnapshotFigureState::live_fps
+    bool                 full         = false;
+    std::vector<uint8_t> doc;
+};
+
+// One samples buffer (doc::encode_samples()) of series @p series_index, in
+// the order of FigureDoc.series.  append: add to what the series has.
+struct StateSamplesPayload
+{
+    uint64_t             figure_id    = 0;
+    uint32_t             series_index = 0;
+    bool                 append       = false;
+    std::vector<uint8_t> data;
+};
+
+struct StateDocumentEndPayload
+{
+    uint64_t figure_id = 0;
 };
 
 // ─── Input event payloads ───────────────────────────────────────────────────

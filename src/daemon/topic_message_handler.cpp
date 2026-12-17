@@ -252,8 +252,7 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
 
         auto assigned = ctx.graph.figures_for_window(slot.window_id);
         send_assign_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), assigned, fid);
-        auto snap = ctx.fig_model.snapshot(assigned);
-        send_state_snapshot(*slot.conn, slot.window_id, ctx.graph.session_id(), snap);
+        send_figures(*slot.conn, slot.window_id, ctx.graph.session_id(), ctx.fig_model, assigned);
 
         req->figure_id  = fid;
         req->axes_index = 0;

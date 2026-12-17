@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include <spectra/figure.hpp>
 
+#include "../ipc/figure_document.hpp"
 #include "../ipc/message.hpp"
 
 namespace spectra::daemon
@@ -311,6 +313,23 @@ class FigureModel
     // Current revision number.
     ipc::Revision revision() const;
 
+    // --- Document figures (protocol 2) ---
+    //
+    // A figure the app pushed as its document state: the model keeps the
+    // document and samples as received and forwards them; snapshot() lists
+    // it without axes or series.
+
+    // Gives figure @p figure_id (from load_snapshot()) its document.  False
+    // when there is no such figure.
+    bool attach_document(uint64_t figure_id, ipc::FigureDocument document);
+    // New properties (a FigureDoc buffer) for a document figure.
+    bool set_document_properties(uint64_t figure_id, std::vector<uint8_t> doc);
+    // Samples for one series of a document figure.
+    bool store_document_samples(uint64_t figure_id, ipc::FigureSamples samples);
+    bool is_document_figure(uint64_t figure_id) const;
+    // The documents of those of @p figure_ids that are document figures.
+    std::vector<ipc::FigureDocument> documents(const std::vector<uint64_t>& figure_ids) const;
+
     // --- Queries ---
 
     // Type name of a series ("line", "bar", ...), or "" when it does not exist.
@@ -352,6 +371,7 @@ class FigureModel
         std::vector<ipc::SnapshotAxisState>   axes;
         std::vector<ipc::SnapshotSeriesState> series;
         std::vector<uint32_t>                 follow_axes;   // axes fitted to topic data
+        std::optional<ipc::FigureDocument>    document;      // a document figure
     };
 
     std::unordered_map<uint64_t, FigureData> figures_;

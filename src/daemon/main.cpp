@@ -409,6 +409,11 @@ int main(int argc, char* argv[])
                 case MessageType::STATE_DIFF:
                     result = handle_state_diff(ctx, *it, msg);
                     break;
+                case MessageType::STATE_DOCUMENT:
+                case MessageType::STATE_SAMPLES:
+                case MessageType::STATE_DOCUMENT_END:
+                    result = handle_document_message(ctx, *it, msg);
+                    break;
                 case MessageType::ACK_STATE:
                     break;
 

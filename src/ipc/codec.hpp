@@ -68,8 +68,14 @@ std::optional<StateSnapshotPayload> decode_state_snapshot(std::span<const uint8_
 std::vector<uint8_t>            encode_state_diff(const StateDiffPayload& p);
 std::optional<StateDiffPayload> decode_state_diff(std::span<const uint8_t> data);
 
-std::vector<uint8_t>           encode_ack_state(const AckStatePayload& p);
-std::optional<AckStatePayload> decode_ack_state(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_ack_state(const AckStatePayload& p);
+std::optional<AckStatePayload>         decode_ack_state(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_document(const StateDocumentPayload& p);
+std::optional<StateDocumentPayload>    decode_state_document(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_samples(const StateSamplesPayload& p);
+std::optional<StateSamplesPayload>     decode_state_samples(std::span<const uint8_t> data);
+std::vector<uint8_t>                   encode_state_document_end(const StateDocumentEndPayload& p);
+std::optional<StateDocumentEndPayload> decode_state_document_end(std::span<const uint8_t> data);
 
 std::vector<uint8_t>           encode_evt_input(const EvtInputPayload& p);
 std::optional<EvtInputPayload> decode_evt_input(std::span<const uint8_t> data);

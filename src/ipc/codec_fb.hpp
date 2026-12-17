@@ -53,6 +53,9 @@ std::vector<uint8_t> encode_fb_cmd_close_window(const CmdCloseWindowPayload& p);
 std::vector<uint8_t> encode_fb_state_snapshot(const StateSnapshotPayload& p);
 std::vector<uint8_t> encode_fb_state_diff(const StateDiffPayload& p);
 std::vector<uint8_t> encode_fb_ack_state(const AckStatePayload& p);
+std::vector<uint8_t> encode_fb_state_document(const StateDocumentPayload& p);
+std::vector<uint8_t> encode_fb_state_samples(const StateSamplesPayload& p);
+std::vector<uint8_t> encode_fb_state_document_end(const StateDocumentEndPayload& p);
 
 std::vector<uint8_t> encode_fb_evt_input(const EvtInputPayload& p);
 
@@ -95,9 +98,12 @@ std::optional<CmdRemoveFigurePayload>  decode_fb_cmd_remove_figure(std::span<con
 std::optional<CmdSetActivePayload>     decode_fb_cmd_set_active(std::span<const uint8_t> data);
 std::optional<CmdCloseWindowPayload>   decode_fb_cmd_close_window(std::span<const uint8_t> data);
 
-std::optional<StateSnapshotPayload> decode_fb_state_snapshot(std::span<const uint8_t> data);
-std::optional<StateDiffPayload>     decode_fb_state_diff(std::span<const uint8_t> data);
-std::optional<AckStatePayload>      decode_fb_ack_state(std::span<const uint8_t> data);
+std::optional<StateSnapshotPayload>    decode_fb_state_snapshot(std::span<const uint8_t> data);
+std::optional<StateDiffPayload>        decode_fb_state_diff(std::span<const uint8_t> data);
+std::optional<AckStatePayload>         decode_fb_ack_state(std::span<const uint8_t> data);
+std::optional<StateDocumentPayload>    decode_fb_state_document(std::span<const uint8_t> data);
+std::optional<StateSamplesPayload>     decode_fb_state_samples(std::span<const uint8_t> data);
+std::optional<StateDocumentEndPayload> decode_fb_state_document_end(std::span<const uint8_t> data);
 
 std::optional<EvtInputPayload> decode_fb_evt_input(std::span<const uint8_t> data);
 

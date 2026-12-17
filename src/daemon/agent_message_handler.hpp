@@ -22,5 +22,7 @@ HandleResult handle_evt_window(DaemonContext& ctx, ClientSlot& slot, const ipc::
 HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 HandleResult handle_state_snapshot(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 HandleResult handle_state_diff(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+// STATE_DOCUMENT, STATE_SAMPLES and STATE_DOCUMENT_END from an app.
+HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 }   // namespace spectra::daemon

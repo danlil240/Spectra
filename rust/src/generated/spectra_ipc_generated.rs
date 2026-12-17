@@ -4590,6 +4590,433 @@ impl core::fmt::Debug for AckStatePayload<'_> {
       ds.finish()
   }
 }
+pub enum StateDocumentPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct StateDocumentPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StateDocumentPayload<'a> {
+  type Inner = StateDocumentPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StateDocumentPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_REVISION: flatbuffers::VOffsetT = 6;
+  pub const VT_WINDOW_GROUP: flatbuffers::VOffsetT = 8;
+  pub const VT_LIVE_FPS: flatbuffers::VOffsetT = 10;
+  pub const VT_FULL: flatbuffers::VOffsetT = 12;
+  pub const VT_DOC: flatbuffers::VOffsetT = 14;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StateDocumentPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args StateDocumentPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<StateDocumentPayload<'bldr>> {
+    let mut builder = StateDocumentPayloadBuilder::new(_fbb);
+    builder.add_revision(args.revision);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.doc { builder.add_doc(x); }
+    builder.add_live_fps(args.live_fps);
+    builder.add_window_group(args.window_group);
+    builder.add_full(args.full);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateDocumentPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn revision(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateDocumentPayload::VT_REVISION, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn window_group(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(StateDocumentPayload::VT_WINDOW_GROUP, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn live_fps(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(StateDocumentPayload::VT_LIVE_FPS, Some(0.0)).unwrap()}
+  }
+  #[inline]
+  pub fn full(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(StateDocumentPayload::VT_FULL, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn doc(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(StateDocumentPayload::VT_DOC, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for StateDocumentPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u64>("revision", Self::VT_REVISION, false)?
+     .visit_field::<u32>("window_group", Self::VT_WINDOW_GROUP, false)?
+     .visit_field::<f32>("live_fps", Self::VT_LIVE_FPS, false)?
+     .visit_field::<bool>("full", Self::VT_FULL, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("doc", Self::VT_DOC, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StateDocumentPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub revision: u64,
+    pub window_group: u32,
+    pub live_fps: f32,
+    pub full: bool,
+    pub doc: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+}
+impl<'a> Default for StateDocumentPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    StateDocumentPayloadArgs {
+      figure_id: 0,
+      revision: 0,
+      window_group: 0,
+      live_fps: 0.0,
+      full: false,
+      doc: None,
+    }
+  }
+}
+
+pub struct StateDocumentPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateDocumentPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(StateDocumentPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_revision(&mut self, revision: u64) {
+    self.fbb_.push_slot::<u64>(StateDocumentPayload::VT_REVISION, revision, 0);
+  }
+  #[inline]
+  pub fn add_window_group(&mut self, window_group: u32) {
+    self.fbb_.push_slot::<u32>(StateDocumentPayload::VT_WINDOW_GROUP, window_group, 0);
+  }
+  #[inline]
+  pub fn add_live_fps(&mut self, live_fps: f32) {
+    self.fbb_.push_slot::<f32>(StateDocumentPayload::VT_LIVE_FPS, live_fps, 0.0);
+  }
+  #[inline]
+  pub fn add_full(&mut self, full: bool) {
+    self.fbb_.push_slot::<bool>(StateDocumentPayload::VT_FULL, full, false);
+  }
+  #[inline]
+  pub fn add_doc(&mut self, doc: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateDocumentPayload::VT_DOC, doc);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateDocumentPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StateDocumentPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StateDocumentPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StateDocumentPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StateDocumentPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("revision", &self.revision());
+      ds.field("window_group", &self.window_group());
+      ds.field("live_fps", &self.live_fps());
+      ds.field("full", &self.full());
+      ds.field("doc", &self.doc());
+      ds.finish()
+  }
+}
+pub enum StateSamplesPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct StateSamplesPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StateSamplesPayload<'a> {
+  type Inner = StateSamplesPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StateSamplesPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_SERIES_INDEX: flatbuffers::VOffsetT = 6;
+  pub const VT_APPEND: flatbuffers::VOffsetT = 8;
+  pub const VT_DATA: flatbuffers::VOffsetT = 10;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StateSamplesPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args StateSamplesPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<StateSamplesPayload<'bldr>> {
+    let mut builder = StateSamplesPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.data { builder.add_data(x); }
+    builder.add_series_index(args.series_index);
+    builder.add_append(args.append);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateSamplesPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn series_index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(StateSamplesPayload::VT_SERIES_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn append(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(StateSamplesPayload::VT_APPEND, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn data(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(StateSamplesPayload::VT_DATA, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for StateSamplesPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<u32>("series_index", Self::VT_SERIES_INDEX, false)?
+     .visit_field::<bool>("append", Self::VT_APPEND, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("data", Self::VT_DATA, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StateSamplesPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub series_index: u32,
+    pub append: bool,
+    pub data: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+}
+impl<'a> Default for StateSamplesPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    StateSamplesPayloadArgs {
+      figure_id: 0,
+      series_index: 0,
+      append: false,
+      data: None,
+    }
+  }
+}
+
+pub struct StateSamplesPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateSamplesPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(StateSamplesPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_series_index(&mut self, series_index: u32) {
+    self.fbb_.push_slot::<u32>(StateSamplesPayload::VT_SERIES_INDEX, series_index, 0);
+  }
+  #[inline]
+  pub fn add_append(&mut self, append: bool) {
+    self.fbb_.push_slot::<bool>(StateSamplesPayload::VT_APPEND, append, false);
+  }
+  #[inline]
+  pub fn add_data(&mut self, data: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateSamplesPayload::VT_DATA, data);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateSamplesPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StateSamplesPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StateSamplesPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StateSamplesPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StateSamplesPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("series_index", &self.series_index());
+      ds.field("append", &self.append());
+      ds.field("data", &self.data());
+      ds.finish()
+  }
+}
+pub enum StateDocumentEndPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct StateDocumentEndPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for StateDocumentEndPayload<'a> {
+  type Inner = StateDocumentEndPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> StateDocumentEndPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    StateDocumentEndPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args StateDocumentEndPayloadArgs
+  ) -> flatbuffers::WIPOffset<StateDocumentEndPayload<'bldr>> {
+    let mut builder = StateDocumentEndPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(StateDocumentEndPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for StateDocumentEndPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct StateDocumentEndPayloadArgs {
+    pub figure_id: u64,
+}
+impl<'a> Default for StateDocumentEndPayloadArgs {
+  #[inline]
+  fn default() -> Self {
+    StateDocumentEndPayloadArgs {
+      figure_id: 0,
+    }
+  }
+}
+
+pub struct StateDocumentEndPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateDocumentEndPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(StateDocumentEndPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateDocumentEndPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    StateDocumentEndPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<StateDocumentEndPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for StateDocumentEndPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("StateDocumentEndPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.finish()
+  }
+}
 pub enum EvtInputPayloadOffset {}
 #[derive(Copy, Clone, PartialEq)]
 

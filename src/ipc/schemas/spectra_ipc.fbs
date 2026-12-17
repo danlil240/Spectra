@@ -280,6 +280,29 @@ table AckStatePayload {
     revision: uint64 = 0;
 }
 
+// A figure as its document state.  doc is a FigureDoc buffer
+// (src/doc/schema/doc_state.fbs), verified on its own by the receiver.
+table StateDocumentPayload {
+    figure_id: uint64 = 0;
+    revision: uint64 = 0;
+    window_group: uint32 = 0;
+    live_fps: float = 0.0;
+    full: bool = false;          // samples and STATE_DOCUMENT_END follow
+    doc: [ubyte];
+}
+
+// One SeriesData buffer of series series_index (FigureDoc.series order).
+table StateSamplesPayload {
+    figure_id: uint64 = 0;
+    series_index: uint32 = 0;
+    append: bool = false;
+    data: [ubyte];
+}
+
+table StateDocumentEndPayload {
+    figure_id: uint64 = 0;
+}
+
 // ─── Input events ────────────────────────────────────────────────────────────
 
 enum InputType : uint8 {

@@ -42,6 +42,10 @@ RESP_ERR = 0x0011
 STATE_SNAPSHOT = 0x0300
 STATE_DIFF = 0x0301
 ACK_STATE = 0x0302
+# A figure as its document state (backend → windows; not sent by this client)
+STATE_DOCUMENT = 0x0303
+STATE_SAMPLES = 0x0304
+STATE_DOCUMENT_END = 0x0305
 
 # Python → Backend: figure/series lifecycle
 REQ_CREATE_FIGURE = 0x0500

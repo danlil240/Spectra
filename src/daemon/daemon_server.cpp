@@ -42,6 +42,20 @@ bool send_state_snapshot(ipc::Connection&                 conn,
     return conn.send(msg);
 }
 
+bool send_figures(ipc::Connection&             conn,
+                  ipc::WindowId                wid,
+                  ipc::SessionId               sid,
+                  const FigureModel&           model,
+                  const std::vector<uint64_t>& figure_ids)
+{
+    const ipc::Revision rev = model.revision();
+    for (const auto& d : model.documents(figure_ids))
+        for (const auto& m : ipc::document_messages(d, sid, wid, rev))
+            if (!conn.send(m))
+                return false;
+    return send_state_snapshot(conn, wid, sid, model.snapshot(figure_ids));
+}
+
 bool send_state_diff(ipc::Connection&             conn,
                      ipc::WindowId                wid,
                      ipc::SessionId               sid,

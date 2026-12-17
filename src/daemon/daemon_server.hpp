@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -27,6 +28,10 @@ struct ClientSlot
     bool       is_source_client = false;   // true = app pushing figures (not a render agent)
     ClientType client_type      = ClientType::UNKNOWN;
     uint64_t   client_id        = 0;   // monotonic, set on accept
+    // Protocol 2 document messages from an app, and its full documents
+    // waiting for the STATE_SNAPSHOT that names their figures.
+    ipc::DocumentReceiver                             documents;
+    std::unordered_map<uint64_t, ipc::FigureDocument> unclaimed_documents;
 };
 
 // Return value from message handlers — tells the event loop how to advance.
@@ -68,6 +73,15 @@ bool send_state_snapshot(ipc::Connection&                 conn,
                          ipc::WindowId                    wid,
                          ipc::SessionId                   sid,
                          const ipc::StateSnapshotPayload& snap);
+
+// Sends a window the figures @p figure_ids: the document figures as their
+// documents and samples, then the snapshot (the others in full, the document
+// figures as stubs) and the knobs.
+bool send_figures(ipc::Connection&             conn,
+                  ipc::WindowId                wid,
+                  ipc::SessionId               sid,
+                  const FigureModel&           model,
+                  const std::vector<uint64_t>& figure_ids);
 
 bool send_state_diff(ipc::Connection&             conn,
                      ipc::WindowId                wid,

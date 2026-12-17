@@ -867,8 +867,11 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
                                     assigned,
                                     assigned.empty() ? req->figure_id : assigned[0]);
 
-                auto snap = ctx.fig_model.snapshot(assigned);
-                send_state_snapshot(*c.conn, req->window_id, ctx.graph.session_id(), snap);
+                send_figures(*c.conn,
+                             req->window_id,
+                             ctx.graph.session_id(),
+                             ctx.fig_model,
+                             assigned);
                 break;
             }
         }
@@ -1278,7 +1281,9 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       req->path);
     // Rendering blocks this loop for the export (typically well under a
     // second); window heartbeats tolerate that.
-    const FigureExportResult res = export_figure_snapshot(snap.figures.front(), *req);
+    const auto               docs = ctx.fig_model.documents({req->figure_id});
+    const FigureExportResult res =
+        export_figure_snapshot(snap.figures.front(), *req, docs.empty() ? nullptr : &docs.front());
     if (!res.ok())
     {
         SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", req->figure_id, res.message);

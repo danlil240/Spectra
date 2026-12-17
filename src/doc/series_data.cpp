@@ -25,6 +25,9 @@ using Off = flatbuffers::Offset<T>;
 template <class T>
 using Vec = flatbuffers::Vector<T>;
 
+// Arrays of one buffer, leaving room under FlatBuffers' 2 GB for the rest.
+constexpr size_t MAX_SAMPLE_BYTES = (size_t{1} << 31) - (size_t{64} << 20);
+
 Off<Vec<float>> floats(Builder& b, std::span<const float> v)
 {
     return b.CreateVector(v.data(), v.size());
@@ -76,15 +79,60 @@ std::vector<std::vector<uint8_t>> chunked_buffers(const ChunkedLineSeries& s, si
     return out;
 }
 
+// Bytes of the arrays one buffer of @p s holds (a chunked line: none, it is
+// split).  FlatBuffers only asserts past its 2 GB limit, so this is checked
+// before building.
+size_t array_bytes(const Series& s)
+{
+    size_t n = 0;
+    auto   f = [&n](size_t count, size_t size = sizeof(float)) { n += count * size; };
+    if (const auto* l = dynamic_cast<const LineSeries*>(&s))
+        f(l->x_data().size() + l->y_data().size());
+    else if (const auto* sc = dynamic_cast<const ScatterSeries*>(&s))
+        f(sc->x_data().size() + sc->y_data().size() + sc->color_values_data().size());
+    else if (const auto* im = dynamic_cast<const ImageSeries*>(&s))
+        f(im->data().size());
+    else if (const auto* ct = dynamic_cast<const ContourSeries*>(&s))
+        f(ct->z_data().size() + ct->x_coords().size() + ct->y_coords().size());
+    else if (const auto* bd = dynamic_cast<const BandSeries*>(&s))
+        f(bd->x_values().size() * 3);
+    else if (const auto* bp = dynamic_cast<const BoxPlotSeries*>(&s))
+        for (const auto& st : bp->stats())
+            f(st.outliers.size() + 16);
+    else if (const auto* vs = dynamic_cast<const ViolinSeries*>(&s))
+        for (const auto& v : vs->violins())
+            f(v.values.size() + 8);
+    else if (const auto* h = dynamic_cast<const HistogramSeries*>(&s))
+        f(h->raw_values().size());
+    else if (const auto* br = dynamic_cast<const BarSeries*>(&s))
+        f(br->bar_positions().size() + br->bar_heights().size());
+    else if (const auto* st = dynamic_cast<const StemSeries*>(&s))
+        f(st->stem_x().size() + st->stem_y().size());
+    else if (const auto* cs = dynamic_cast<const CustomSeries*>(&s))
+        f(cs->data_byte_size(), 1);
+    else if (const auto* l3 = dynamic_cast<const LineSeries3D*>(&s))
+        f(l3->x_data().size() * 3);
+    else if (const auto* s3 = dynamic_cast<const ScatterSeries3D*>(&s))
+        f(s3->x_data().size() * 3 + s3->color_values_data().size() + s3->sizes_data().size());
+    else if (const auto* sf = dynamic_cast<const SurfaceSeries*>(&s))
+        f(sf->x_grid().size() + sf->y_grid().size() + sf->z_values().size());
+    else if (const auto* m = dynamic_cast<const MeshSeries*>(&s))
+        f(m->vertices().size() + m->indices().size());
+    return n;
+}
+
 }   // namespace
 
 std::vector<std::vector<uint8_t>> encode_samples(const Series& series, size_t block_points)
 {
-    const Series& s     = series;
-    const size_t  block = std::max<size_t>(1, block_points);
+    const Series& s = series;
+    // A chunked line's points are 8 bytes; keep each block well inside a buffer.
+    const size_t block = std::clamp<size_t>(block_points, 1, MAX_SAMPLE_BYTES / 16);
 
     if (const auto* c = dynamic_cast<const ChunkedLineSeries*>(&s))
         return chunked_buffers(*c, block);
+    if (array_bytes(s) > MAX_SAMPLE_BYTES)
+        return {};
     if (const auto* l = dynamic_cast<const LineSeries*>(&s))
         return {one<fb::LineData>(s,
                                   [&](Builder& b)

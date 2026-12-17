@@ -94,4 +94,26 @@ inline void build_fixture_figure(Figure& fig)
     c.shapes3d().sphere(0.0f, 0.0f, 0.0f, 1.0f);
 }
 
+// Sample cases the fixture lacks, in the free cell and on the 3D axes.
+inline void add_sample_variety(Figure& fig)
+{
+    const auto x = fixture_ramp(10, 1.0f);
+    const auto y = fixture_ramp(10, 2.0f, -3.0f);
+    Axes&      d = fig.subplot(2, 2, 3);
+    d.line(x, y).x_offset(1.0e9).y_offset(-5.0);
+    d.scatter(x, y).color_values(fixture_ramp(10, 0.1f));
+    d.bar(x, y).x_offset(100.0);
+    d.contour(fixture_ramp(12, 1.0f), 4, 3)
+        .set_coordinates(std::vector<float>{0.0f, 1.0f, 3.0f, 7.0f},
+                         std::vector<float>{0.0f, 0.5f, 2.0f});
+    d.imshow({}, 0, 0).set_rgba(fixture_ramp(2 * 2 * 4, 0.05f), 2, 2, 4);
+    auto& c = d.chunked_line();
+    c.append_batch(x, y);
+    c.x_offset(-2.0);
+
+    if (auto* a3 =
+            fig.all_axes().size() > 3 ? dynamic_cast<Axes3D*>(fig.all_axes()[3].get()) : nullptr)
+        a3->scatter3d(x, y, x).color_values(y).sizes(fixture_ramp(10, 1.0f, 2.0f));
+}
+
 }   // namespace spectra::test

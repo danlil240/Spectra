@@ -4,14 +4,20 @@
 //
 // Both files are test::build_fixture_figure() saved as version 7, the format
 // of every release so far and the last before the document state:
-// - v7_all_types.spectra by DISABLED_WriteFixture at 8cbc3092, the last
-//   version 7 writer, which saves every series type;
+// - v7_all_types.spectra by DISABLED_WriteFixture at 8cbc3092 (without the
+//   sample variety), the last version 7 writer, which saves every series type;
 // - v7_v0.5.3_all_types.spectra by release 0.5.3.
+// v8_all_types.spectra is the fixture with the sample variety, saved as
+// version 8 (the document state) by DISABLED_WriteFixture; it must load
+// exactly.
 
 #include <gtest/gtest.h>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <set>
+#include <sstream>
+#include <string_view>
 #include <spectra/figure.hpp>
 #include <string>
 
@@ -33,13 +39,15 @@ std::string fixture_path(const char* name)
 
 }   // namespace
 
-// Writes the fixture with the writer of this build, to $SPECTRA_FIXTURE_OUT.
+// Writes the fixture, with test::add_sample_variety(), using the writer of
+// this build, to $SPECTRA_FIXTURE_OUT.
 TEST(DocImport, DISABLED_WriteFixture)
 {
     const char* out = std::getenv("SPECTRA_FIXTURE_OUT");
     ASSERT_NE(out, nullptr);
     Figure fig;
     test::build_fixture_figure(fig);
+    test::add_sample_variety(fig);
     ASSERT_TRUE(FigureSerializer::save(out, fig));
 }
 
@@ -169,4 +177,145 @@ TEST(DocImport, Version7FileFromRelease053Loads)
                                 }
                             }
                         });
+}
+
+// ─── Version 8 ───────────────────────────────────────────────────────────────
+
+namespace
+{
+
+void expect_same_figure(const Figure& got, const Figure& want)
+{
+    constexpr size_t BLOCK = size_t{1} << 20;
+    test::expect_same_doc(capture_document(got), capture_document(want));
+    test::expect_same_samples(test::samples_of(got, BLOCK), test::samples_of(want, BLOCK));
+}
+
+void build_full_fixture(Figure& fig)
+{
+    test::build_fixture_figure(fig);
+    test::add_sample_variety(fig);
+}
+
+}   // namespace
+
+TEST(DocImport, Version8FileLoads)
+{
+    Figure loaded;
+    ASSERT_TRUE(FigureSerializer::load(fixture_path("v8_all_types.spectra"), loaded));
+    Figure built;
+    build_full_fixture(built);
+    expect_same_figure(loaded, built);
+}
+
+TEST(DocImport, Version8RoundTripsThroughAStream)
+{
+    Figure src;
+    build_full_fixture(src);
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+}
+
+namespace
+{
+
+// A hand-built version 8 file.
+struct V8File
+{
+    std::string bytes;
+    V8File()
+    {
+        put<uint32_t>(0x53504346);   // "SPCF"
+        put<uint32_t>(8);
+    }
+    template <class T>
+    void put(T v)
+    {
+        bytes.append(reinterpret_cast<const char*>(&v), sizeof v);
+    }
+    void chunk(uint16_t tag, std::string_view body, std::optional<uint32_t> len = {})
+    {
+        put<uint16_t>(tag);
+        put<uint32_t>(len.value_or(static_cast<uint32_t>(body.size())));
+        bytes.append(body);
+    }
+    void end() { chunk(0xFFFF, {}); }
+    bool loads() const
+    {
+        std::istringstream in(bytes, std::ios::binary);
+        Figure             fig;
+        return FigureSerializer::load(in, fig);
+    }
+};
+
+constexpr uint16_t TAG_DOCUMENT       = 0x0070;
+constexpr uint16_t TAG_SERIES_SAMPLES = 0x0071;
+
+std::string as_string(const std::vector<uint8_t>& v)
+{
+    return {reinterpret_cast<const char*>(v.data()), v.size()};
+}
+
+std::string samples_body(uint32_t index, const std::vector<uint8_t>& data)
+{
+    std::string s(reinterpret_cast<const char*>(&index), 4);
+    return s + as_string(data);
+}
+
+}   // namespace
+
+TEST(DocImport, Version8RejectsMalformedFiles)
+{
+    Figure src;
+    src.subplot(1, 1, 1).line(std::vector<float>{1, 2}, std::vector<float>{3, 4});
+    const std::string doc  = as_string(encode(capture_document(src)));
+    const auto        data = encode_samples(*document_series(src)[0])[0];
+
+    V8File good;
+    good.chunk(TAG_DOCUMENT, doc);
+    good.chunk(TAG_SERIES_SAMPLES, samples_body(0, data));
+    good.end();
+    EXPECT_TRUE(good.loads());
+
+    V8File no_document;
+    no_document.end();
+    EXPECT_FALSE(no_document.loads());
+
+    V8File samples_first;
+    samples_first.chunk(TAG_SERIES_SAMPLES, samples_body(0, data));
+    samples_first.chunk(TAG_DOCUMENT, doc);
+    samples_first.end();
+    EXPECT_FALSE(samples_first.loads());
+
+    V8File bad_index;
+    bad_index.chunk(TAG_DOCUMENT, doc);
+    bad_index.chunk(TAG_SERIES_SAMPLES, samples_body(1, data));
+    bad_index.end();
+    EXPECT_FALSE(bad_index.loads());
+
+    V8File two_documents;
+    two_documents.chunk(TAG_DOCUMENT, doc);
+    two_documents.chunk(TAG_DOCUMENT, doc);
+    two_documents.end();
+    EXPECT_FALSE(two_documents.loads());
+
+    V8File garbage_document;
+    garbage_document.chunk(TAG_DOCUMENT, "not a flatbuffer at all");
+    garbage_document.end();
+    EXPECT_FALSE(garbage_document.loads());
+
+    // A length past the end of the stream: refused before allocating 4 GB.
+    V8File huge;
+    huge.chunk(TAG_DOCUMENT, doc, 0xFFFFFFF0u);
+    EXPECT_FALSE(huge.loads());
+
+    V8File newer;
+    newer.bytes[4] = 9;   // version 9
+    newer.chunk(TAG_DOCUMENT, doc);
+    newer.end();
+    EXPECT_FALSE(newer.loads());
 }

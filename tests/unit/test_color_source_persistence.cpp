@@ -56,7 +56,9 @@ void populate(Figure& fig)
     ax.scatter(kX, kY).label("explicit").color(Color{0.3f, 0.6f, 0.9f, 1.0f});
 }
 
-void expect_sources(const Figure& fig)
+// @p provisional: the auto series still holds its last resolved colour.  A
+// .spectra file keeps the palette slot only; the next draw resolves it.
+void expect_sources(const Figure& fig, bool provisional = true)
 {
     ASSERT_EQ(fig.axes().size(), 1u);
     const auto& series = fig.axes()[0]->series();
@@ -65,7 +67,10 @@ void expect_sources(const Figure& fig)
     const Series& autos = *series[2];
     EXPECT_TRUE(autos.has_auto_color());
     EXPECT_EQ(autos.auto_color_index(), 2);
-    EXPECT_TRUE(same_rgb(autos.color(), kResolvedPalette));   // provisional = last resolved
+    if (provisional)
+    {
+        EXPECT_TRUE(same_rgb(autos.color(), kResolvedPalette));   // = last resolved
+    }
 
     const Series& letter = *series[3];
     EXPECT_FALSE(letter.has_auto_color());
@@ -104,7 +109,7 @@ TEST(ColorSourcePersistence, FigureFileKeepsPaletteLetterAndExplicit)
 
     Figure dst;
     ASSERT_TRUE(FigureSerializer::load(tmp.path(), dst));
-    expect_sources(dst);
+    expect_sources(dst, false);
 }
 
 TEST(ColorSourcePersistence, FigureFileKeepsSourceFor3DAndStatSeries)

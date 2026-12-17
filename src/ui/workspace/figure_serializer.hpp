@@ -18,8 +18,9 @@ namespace spectra
 // Format: Magic(4) + Version(4) + Chunks...
 //   Each chunk: Tag(2) + Length(4) + Data(Length)
 //
-// Optimized for speed (direct memcpy of float arrays) and disk space
-// (no text overhead, float data stored as raw bytes).
+// Version 8 writes the figure as its document state (src/doc): one chunk
+// with every property, one chunk per buffer of series samples, then the
+// overlay chunks.  Files of every older version still load.
 
 class FigureSerializer
 {

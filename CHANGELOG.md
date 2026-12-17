@@ -35,6 +35,13 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `.spectra` figure files are version 8: every property of the figure, its axes and series in one
+  FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
+  Files and workspaces saved now open only in this version and later; files of every older version
+  still load. Version 8 keeps what version 7 lost or changed: autoscaled 3D limits, image extents
+  and contour levels stay automatic, custom colormaps of scatter and surface series, the camera's
+  up axis, and the double offsets of every 2D series type. A plugin series is limited to about
+  2 GB of data (version 7: 4 GB).
 - Spectra, spectra-px4 and spectra-ros share one menu layout (File, Edit, View, Plot, app menus,
   Tools, Help) and one shortcut table. Moved keys: spectra-ros Save Session is Ctrl+S (was
   Ctrl+Shift+W), Open Session Ctrl+O, Save Session As Ctrl+Shift+S, Screenshot F12; in

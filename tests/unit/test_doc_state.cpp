@@ -203,40 +203,13 @@ TEST(DocDocument, RoundTripsThroughBytesAndANewFigure)
     test::expect_same_doc(capture_document(dst), want);
 }
 
-namespace
-{
-
-// Sample cases the fixture lacks, in the free cell and on the 3D axes.
-void add_sample_variety(Figure& fig)
-{
-    const auto x = test::fixture_ramp(10, 1.0f);
-    const auto y = test::fixture_ramp(10, 2.0f, -3.0f);
-    Axes&      d = fig.subplot(2, 2, 3);
-    d.line(x, y).x_offset(1.0e9).y_offset(-5.0);
-    d.scatter(x, y).color_values(test::fixture_ramp(10, 0.1f));
-    d.bar(x, y).x_offset(100.0);
-    d.contour(test::fixture_ramp(12, 1.0f), 4, 3)
-        .set_coordinates(std::vector<float>{0.0f, 1.0f, 3.0f, 7.0f},
-                         std::vector<float>{0.0f, 0.5f, 2.0f});
-    d.imshow({}, 0, 0).set_rgba(test::fixture_ramp(2 * 2 * 4, 0.05f), 2, 2, 4);
-    auto& c = d.chunked_line();
-    c.append_batch(x, y);
-    c.x_offset(-2.0);
-
-    auto* a3 = dynamic_cast<Axes3D*>(fig.all_axes()[3].get());
-    ASSERT_NE(a3, nullptr);
-    a3->scatter3d(x, y, x).color_values(y).sizes(test::fixture_ramp(10, 1.0f, 2.0f));
-}
-
-}   // namespace
-
 TEST(DocSamples, RoundTripEverySeriesType)
 {
     // Blocks of 4 points: the chunked lines come in several buffers.
     constexpr size_t BLOCK = 4;
     Figure           src;
     test::build_fixture_figure(src);
-    add_sample_variety(src);
+    test::add_sample_variety(src);
 
     const fb::FigureDocT                           doc = capture_document(src);
     std::vector<std::vector<std::vector<uint8_t>>> bytes;

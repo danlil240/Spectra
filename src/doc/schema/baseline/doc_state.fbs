@@ -629,5 +629,63 @@ table FigureDoc
     series: [SeriesEntry];               // per axes in draw order
 }
 
+// ─── Samples ─────────────────────────────────────────────────────────────────
+// What a series draws, apart from its properties: one SeriesData buffer per
+// series, beside the FigureDoc (a file chunk, a snapshot field).  These are
+// values, not nodes: no property IDs, no undo.  A reader checks the sizes
+// before handing them to the setters.
+
+table LineData { x: [float]; y: [float]; }
+table ScatterData { x: [float]; y: [float]; color_values: [float]; }   // color_values: n or none
+// A chunked line may come in several buffers, appended in order.
+table ChunkedLineData { x: [float]; y: [float]; }
+// values: rows * cols * channels, row-major, RGBA interleaved when channels = 4.
+table ImageData { cols: uint; rows: uint; channels: ubyte = 1; values: [float]; }
+// z: rows * cols, row-major from the bottom row.  x_coords / y_coords (cols,
+// rows) only for explicit rectilinear coordinates; otherwise the extent.
+table ContourData { cols: uint; rows: uint; z: [float]; x_coords: [float]; y_coords: [float]; }
+table BandData { x: [float]; lower: [float]; upper: [float]; }
+table BoxStats
+{
+    position: float;
+    median: float;
+    q1: float;
+    q3: float;
+    whisker_low: float;
+    whisker_high: float;
+    outliers: [float];
+    count: uint;                         // samples the stats came from, 0 = unknown
+}
+table BoxPlotData { boxes: [BoxStats]; }
+table ViolinValues { position: float; values: [float]; }
+table ViolinData { violins: [ViolinValues]; }
+table HistogramData { values: [float]; }   // the raw values; bins are a property
+table BarData { positions: [float]; heights: [float]; }
+table StemData { x: [float]; y: [float]; }
+table CustomData { element_count: ulong; bytes: [ubyte]; }
+table Line3DData { x: [float]; y: [float]; z: [float]; }
+table Scatter3DData { x: [float]; y: [float]; z: [float]; color_values: [float]; sizes: [float]; }
+// z: rows * cols, z[row * cols + col], with cols = x_grid size.
+table SurfaceData { x_grid: [float]; y_grid: [float]; z: [float]; }
+// vertices: {x, y, z, nx, ny, nz} per vertex; indices: triangles.
+table MeshData { vertices: [float]; indices: [uint]; }
+
+// Shape series have no samples: their shapes are a property.
+union SeriesSamples
+{
+    LineData, ScatterData, ChunkedLineData, ImageData, ContourData, BandData, BoxPlotData,
+    ViolinData, HistogramData, BarData, StemData, CustomData, Line3DData, Scatter3DData,
+    SurfaceData, MeshData
+}
+
+table SeriesData
+{
+    // Double-precision origins: a sample's value is origin + sample
+    // (Series::x_offset() / y_offset()), for data far from zero.
+    x_offset: double;
+    y_offset: double;
+    samples: SeriesSamples;
+}
+
 root_type FigureDoc;
 

@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
+#include <memory>
 #include <spectra/annotation.hpp>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
@@ -511,6 +513,37 @@ TEST(SetProperties, BadRequestsAreRefusedWithAReason)
     refused(r, "does not verify");
 }
 
+// Values a verifying buffer can still carry: inverted and NaN limits, an enum
+// value the enum lacks, a level count outside the schema's range, NaN and
+// negative sizes.  The model takes them as the C++ API does, and the backend,
+// the window and a rebuild from the window's cache still agree.
+TEST(SetProperties, OddValuesKeepTheBackendAndTheWindowsTogether)
+{
+    Harness      h;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    fb::AxesStateT ax;
+    ax.x_limits = std::make_unique<fb::Limits>(5.0, 1.0);
+    set(h, ax, {AxesProp::XLimits}, "inverted x limits");
+    ax.x_limits = std::make_unique<fb::Limits>(nan, nan);
+    set(h, ax, {AxesProp::XLimits}, "NaN x limits");
+
+    fb::SeriesStateT se;
+    se.line_style  = static_cast<fb::LineStyle>(200);
+    se.opacity     = std::numeric_limits<float>::quiet_NaN();
+    se.marker_size = -5.0f;
+    set(h,
+        se,
+        {SeriesProp::LineStyle, SeriesProp::Opacity, SeriesProp::MarkerSize},
+        "an unknown line style, NaN opacity, a negative marker size");
+
+    fb::ContourStateT ct;
+    ct.level_count = 0;
+    set(h, ct, {ContourProp::LevelCount}, "no contour levels");
+    ct.level_count = 1'000'000;
+    set(h, ct, {ContourProp::LevelCount}, "a million contour levels");
+}
+
 // A statistics series before its data is a hidden stand-in: its own
 // properties wait for the data, and the client's visibility is kept for it.
 TEST(SetProperties, AStatisticsSeriesWithoutDataKeepsTheClientsValues)
@@ -673,4 +706,154 @@ TEST(SetProperties, ASeriesThatIsNotDrawnKeepsItsName)
     st.visible = false;
     EXPECT_FALSE(send(model, series_request(id, s, st, {SeriesProp::Visible}), &why));
     EXPECT_NE(why.find("is not drawn"), std::string::npos) << why;
+}
+
+namespace
+{
+
+// The nodes whose properties differ between two FigureDoc buffers, as
+// "axes 0: title" entries.
+std::vector<std::string> changed_nodes(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+{
+    std::vector<std::string> out;
+    const auto               x = decode<fb::FigureDocT>(a);
+    const auto               y = decode<fb::FigureDocT>(b);
+    if (!x || !y || x->axes.size() != y->axes.size() || x->series.size() != y->series.size())
+        return {"structure"};
+    if (x->figure && y->figure)
+        if (auto d = diff(*x->figure, *y->figure); !d.empty())
+            out.push_back("figure: " + prop_names<fb::FigureStateT>(d));
+    for (size_t i = 0; i < x->axes.size(); ++i)
+    {
+        const auto* p = x->axes[i]->axes.AsAxesState();
+        const auto* q = y->axes[i]->axes.AsAxesState();
+        if (p && q)
+            if (auto d = diff(*p, *q); !d.empty())
+                out.push_back("axes " + std::to_string(i) + ": " + prop_names<fb::AxesStateT>(d));
+    }
+    for (size_t i = 0; i < x->series.size(); ++i)
+    {
+        const auto& p = *x->series[i];
+        const auto& q = *y->series[i];
+        if (p.series && q.series)
+            if (auto d = diff(*p.series, *q.series); !d.empty())
+                out.push_back("series " + std::to_string(i) + ": "
+                              + prop_names<fb::SeriesStateT>(d));
+        const auto* pl = p.kind.AsLineState();
+        const auto* ql = q.kind.AsLineState();
+        if (pl && ql)
+            if (auto d = diff(*pl, *ql); !d.empty())
+                out.push_back("series " + std::to_string(i)
+                              + " (line): " + prop_names<fb::LineStateT>(d));
+    }
+    return out;
+}
+
+std::string joined(const std::vector<std::string>& parts)
+{
+    std::string s;
+    for (const auto& p : parts)
+        s += (s.empty() ? "" : "; ") + p;
+    return s;
+}
+
+}   // namespace
+
+// A figure built the way the Python client builds one (figure, axes, lines,
+// data), then changed by the old requests and by ID: each change reaches the
+// window as a document that differs from the last in that property only, so
+// the window touches one node.
+TEST(SetProperties, AChangeReachesTheWindowAsThatPropertyOnly)
+{
+    daemon::FigureModel model;
+    const uint64_t      id = model.create_figure("bench");
+    model.set_grid(id, 1, 1);
+    model.add_axes(id);
+    constexpr uint32_t LINES = 6;
+    for (uint32_t k = 0; k < LINES; ++k)
+    {
+        uint32_t           s = 0;
+        std::vector<float> xy;
+        for (int i = 0; i < 50; ++i)
+        {
+            xy.push_back(static_cast<float>(i));
+            xy.push_back(static_cast<float>((i * (k + 1)) % 7));
+        }
+        model.add_series_with_diff(id, "s" + std::to_string(k), "line", 0, s);
+        model.set_series_data(id, s, xy);
+    }
+    const auto docs = model.documents({id});
+    ASSERT_EQ(docs.size(), 1u);
+    Window window;
+    window.feed(ipc::document_messages(docs[0], 1, 1, 1));
+    ASSERT_TRUE(window.figure);
+
+    auto publish = [&](const ipc::StateDiffPayload& diff, const std::string& what, const char* want)
+    {
+        const auto            before = window.cache.doc;
+        const int             full   = window.full;
+        ipc::StateDiffPayload rest;
+        const uint64_t        changed[] = {id};
+        for (auto& u : model.window_updates(diff, 1, rest, [](uint64_t) { return true; }, changed))
+            window.feed(u.messages);
+        EXPECT_EQ(window.full, full) << what;
+        EXPECT_EQ(window.rebuilds, 0) << what;
+        const auto nodes = changed_nodes(before, window.cache.doc);
+        EXPECT_EQ(nodes.size(), 1u) << what << ": " << joined(nodes);
+        EXPECT_NE(joined(nodes).find(want), std::string::npos) << what << ": " << joined(nodes);
+    };
+
+    for (int i = 0; i < 3; ++i)
+    {
+        ipc::StateDiffPayload d;
+        d.ops.push_back(model.set_axis_title(id, 0, "title " + std::to_string(i)));
+        publish(d, "old request: title", "title");
+        d.ops = {model.set_series_color(id, i % LINES, 0.1f * i, 0.5f, 0.2f, 1.f)};
+        publish(d, "old request: colour", "color");
+        d.ops = {model.set_line_width(id, (i + 1) % LINES, 3.5f + i)};
+        publish(d, "old request: line width", "width");
+
+        LineSeries colored;
+        colored.color(Color{0.2f, 0.1f * static_cast<float>(i), 0.3f, 1.f});
+        const auto  st = capture(static_cast<const Series&>(colored));
+        std::string why;
+        ASSERT_TRUE(send(model, series_request(id, i % LINES, st, {SeriesProp::Color}), &why))
+            << why;
+        publish({}, "by ID: colour", "color");
+    }
+}
+
+// The backend publishes a change as properties while the structure stays: a
+// property change keeps it, an added series, axes or twin changes it, and a
+// buffer that does not verify never matches.
+TEST(SetProperties, StructureIsComparedInPlace)
+{
+    Figure                   fig;
+    Axes&                    a = fig.subplot(1, 2, 1);
+    const std::vector<float> x{0.f, 1.f, 2.f}, y{1.f, 0.f, 1.f};
+    a.line(x, y);
+    const auto first = ipc::encode_figure_doc(fig);
+
+    a.title("changed");
+    a.series_mut()[0]->label("renamed");
+    const auto props = ipc::encode_figure_doc(fig);
+    EXPECT_NE(first, props);
+    EXPECT_TRUE(ipc::same_document_structure(first, props));
+
+    a.scatter(x, y);
+    const auto series = ipc::encode_figure_doc(fig);
+    EXPECT_FALSE(ipc::same_document_structure(props, series));
+
+    fig.subplot(1, 2, 2);
+    const auto axes = ipc::encode_figure_doc(fig);
+    EXPECT_FALSE(ipc::same_document_structure(series, axes));
+
+    a.twinx();
+    const auto twin = ipc::encode_figure_doc(fig);
+    EXPECT_FALSE(ipc::same_document_structure(axes, twin));
+    EXPECT_TRUE(ipc::same_document_structure(twin, twin));
+
+    const std::vector<uint8_t> junk(64, 0xAB);
+    EXPECT_FALSE(ipc::same_document_structure(junk, twin));
+    EXPECT_FALSE(ipc::same_document_structure(twin, {}));
 }

@@ -88,8 +88,10 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
-- Switching an axes to an automatic limits mode now clears the x limits it shares with its twin too.
-  The twin kept them, so a figure rebuilt from both showed the host at the twin's old limits.
+- Switching an axes to an automatic limits mode now clears the limits of the axes that share an axis
+  with it too: a `twinx()` twin's x limits and those of `sharex()`/`sharey()` members. They kept
+  them, so shared axes showed different views, and a figure rebuilt from them showed the host at the
+  twin's old limits.
 - A contour's extent set by property ID reaches the windows with the samples it changes: the extent
   replaces the contour's node coordinates, and a window that rebuilt the figure later brought the
   old coordinates back.

@@ -497,4 +497,14 @@ TEST(TwinAxes, AnAutomaticModeClearsTheSharedXLimits)
     host.autoscale_mode(spectra::AutoscaleMode::Padded);
     EXPECT_FALSE(host.explicit_xlim());
     EXPECT_FALSE(twin.explicit_xlim());
+
+    // The same holds for axes joined with sharey().
+    auto& left  = fig.subplot(1, 2, 1);
+    auto& right = fig.subplot(1, 2, 2);
+    right.sharey(left);
+    left.ylim(-1.0, 1.0);
+    ASSERT_TRUE(right.explicit_ylim());
+    right.autoscale_mode(spectra::AutoscaleMode::Fit);
+    EXPECT_FALSE(left.explicit_ylim());
+    EXPECT_FALSE(right.explicit_ylim());
 }

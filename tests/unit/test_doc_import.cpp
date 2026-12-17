@@ -2,13 +2,16 @@
 // earlier writers; each test loads one and compares the figure it gives with
 // the figure that wrote it, through the document state.
 //
-// v7_all_types.spectra: version 7, the last before the document state, saved
-// from test::build_fixture_figure() by DISABLED_WriteFixture at 8cbc3092.  All
-// releases so far wrote version 7; this writer is their superset (newer
-// releases only added chunks, which older readers skip).
+// Both files are test::build_fixture_figure() saved as version 7, the format
+// of every release so far and the last before the document state:
+// - v7_all_types.spectra by DISABLED_WriteFixture at 8cbc3092, the last
+//   version 7 writer, which saves every series type;
+// - v7_v0.5.3_all_types.spectra by release 0.5.3.
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <functional>
+#include <set>
 #include <spectra/figure.hpp>
 #include <string>
 
@@ -40,14 +43,26 @@ TEST(DocImport, DISABLED_WriteFixture)
     ASSERT_TRUE(FigureSerializer::save(out, fig));
 }
 
-TEST(DocImport, Version7FileLoads)
+namespace
+{
+
+// Loads @p name and compares it with the fixture figure, allowing for what
+// version 7 stores as fixed that was automatic.
+using Adjust = std::function<void(fb::FigureDocT& want, const fb::FigureDocT& got)>;
+
+// @p not_written: series types the writer skipped.  @p adjust: what else the
+// writer lost, set in @p want from @p got.
+void check_version7_file(const char*                     name,
+                         const std::set<fb::SeriesKind>& not_written = {},
+                         const Adjust&                   adjust      = {})
 {
     Figure loaded;
-    ASSERT_TRUE(FigureSerializer::load(fixture_path("v7_all_types.spectra"), loaded));
+    ASSERT_TRUE(FigureSerializer::load(fixture_path(name), loaded));
     Figure built;
     test::build_fixture_figure(built);
     const fb::FigureDocT got  = capture_document(loaded);
     fb::FigureDocT       want = capture_document(built);
+    std::erase_if(want.series, [&](const auto& e) { return not_written.contains(e->kind.type); });
 
     // Version 7 stored these automatic values as fixed ones, so they load as
     // set: the 3D axes' x and y limits, the image's extent, and the contour's
@@ -79,5 +94,54 @@ TEST(DocImport, Version7FileLoads)
             w->colormap_range = std::make_unique<fb::Range>(*g->colormap_range);
         }
     }
+    if (adjust)
+        adjust(want, got);
     test::expect_same_doc(got, want);
+}
+
+}   // namespace
+
+TEST(DocImport, Version7FileLoads)
+{
+    check_version7_file("v7_all_types.spectra");
+}
+
+TEST(DocImport, Version7FileFromRelease053Loads)
+{
+    // Release 0.5.3 did not save these series types, colorbar labels or grid
+    // cells (the 3D axes moves up to the next free cell).  It saved the label
+    // size of its day, 14 px, the default then.  Its loader keeps saved
+    // limits that differ from the autoscale as fixed: without the skipped
+    // series the first axes' y range is narrower, so it loads as set.
+    check_version7_file("v7_v0.5.3_all_types.spectra",
+                        {fb::SeriesKind::StemState,
+                         fb::SeriesKind::ChunkedLineState,
+                         fb::SeriesKind::ShapesState,
+                         fb::SeriesKind::CustomState,
+                         fb::SeriesKind::Shapes3DState},
+                        [](fb::FigureDocT& want, const fb::FigureDocT& got)
+                        {
+                            for (size_t i = 0; i < want.axes.size(); ++i)
+                            {
+                                auto&       w = *want.axes[i];
+                                const auto& g = *got.axes[i];
+                                if (auto* a = w.axes.AsAxesState())
+                                {
+                                    a->label_size     = 14.0f;
+                                    a->colorbar_label = "";
+                                }
+                                if (auto* a = w.axes.AsAxes3DState())
+                                {
+                                    a->label_size = 14.0f;
+                                    w.cell        = 2;
+                                }
+                                if (i == 0)
+                                {
+                                    const auto* ga = g.axes.AsAxesState();
+                                    ASSERT_TRUE(ga && ga->y_limits);
+                                    w.axes.AsAxesState()->y_limits =
+                                        std::make_unique<fb::Limits>(*ga->y_limits);
+                                }
+                            }
+                        });
 }

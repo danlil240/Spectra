@@ -15,6 +15,10 @@
 //     affects: "..."  what a change invalidates: "layout" (sizes and positions
 //                     of axes elements), "view" (data-to-screen mapping),
 //                     "style" (a redraw only) or "none"
+// - A scalar default is the default of a new C++ object (the generated tests
+//   check it).  Saved bytes hold every scalar, defaults too, so changing a
+//   default later changes new objects only; it also becomes the value of
+//   files written before the field existed.
 // - A table or struct field that is absent means "automatic" (for example
 //   x_limits: autoscaled limits); give it no default.
 // - range: "lo hi" on a number gives the values its setter accepts (others

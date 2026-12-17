@@ -153,6 +153,18 @@ void check_property(const S& s, P prop)
 
 }   // namespace
 
+TEST(DocState, EncodeWritesDefaults)
+{
+    const std::vector<uint8_t> bytes = encode(fb::FigureStateT{});
+    // flatc's tables derive from flatbuffers::Table privately.
+    const auto* root = reinterpret_cast<const flatbuffers::Table*>(
+        flatbuffers::GetRoot<fb::FigureState>(bytes.data()));
+    EXPECT_TRUE(root->CheckField(fb::FigureState::VT_WIDTH));
+    EXPECT_TRUE(root->CheckField(fb::FigureState::VT_CONSTRAINED_LAYOUT));
+    // An absent table or struct stays absent: it means "automatic".
+    EXPECT_FALSE(root->CheckField(fb::FigureState::VT_BACKGROUND));
+}
+
 TEST(DocState, DecodeRejectsGarbage)
 {
     const std::vector<uint8_t> bytes = {1, 2, 3, 4, 5, 6, 7, 8};

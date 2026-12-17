@@ -43,10 +43,14 @@ namespace spectra::doc
 {
 
 // The FlatBuffers bytes of @p state: what files store and messages carry.
+// Every scalar is written, defaults too, so the bytes do not depend on the
+// schema's defaults: a default changed later cannot change what a saved file
+// means.  Only a field the writer did not know reads as its default.
 template <class State>
 std::vector<uint8_t> encode(const State& state)
 {
     flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
     fbb.Finish(State::TableType::Pack(fbb, &state));
     const uint8_t* p = fbb.GetBufferPointer();
     return {p, p + fbb.GetSize()};

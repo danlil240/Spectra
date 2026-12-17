@@ -220,6 +220,30 @@ TEST(DocImport, Version8RoundTripsThroughAStream)
     expect_same_figure(dst, src);
 }
 
+// Figure-level state is applied when the document is read, before the
+// samples: shared axes and a style sheet must survive the samples arriving.
+TEST(DocImport, Version8KeepsSharedAxesAndStyle)
+{
+    Figure src;
+    ASSERT_TRUE(src.apply_style("paper"));
+    const auto x = test::fixture_ramp(8, 1.0f);
+    src.subplot(2, 1, 1).line(x, test::fixture_ramp(8, 2.0f)).label("a");
+    src.subplot(2, 1, 2).line(x, test::fixture_ramp(8, -1.0f, 5.0f)).label("b");
+    src.subplot(2, 1, 2).xlim(-1.0, 20.0);
+    src.share_x(ShareAxes::All);
+    src.share_y(ShareAxes::Col);
+
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+    EXPECT_EQ(dst.style_name(), "paper");
+    EXPECT_EQ(dst.share_x(), ShareAxes::All);
+    EXPECT_EQ(dst.share_y(), ShareAxes::Col);
+}
+
 namespace
 {
 

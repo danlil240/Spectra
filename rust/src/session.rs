@@ -767,7 +767,10 @@ mod tests {
         let mut e = codec::TlvEncoder::default();
         e.put_u64(p::TAG_REQUEST_ID, 0);
         e.put_u32(p::TAG_ERROR_CODE, 426);
-        e.put_str(p::TAG_ERROR_MESSAGE, "this Spectra backend speaks IPC protocol 2");
+        e.put_str(
+            p::TAG_ERROR_MESSAGE,
+            "this Spectra backend speaks IPC protocol 2",
+        );
         match refused(&e.take()) {
             Error::Backend { code, message } => {
                 assert_eq!(code, 426);

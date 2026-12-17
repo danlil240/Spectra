@@ -12,13 +12,23 @@
 // exactly.
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <streambuf>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string_view>
 #include <spectra/figure.hpp>
+#include <spectra/series.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/colormap.hpp>
+#include <spectra/axes3d.hpp>
 #include <string>
 
 #include "doc/doc_state.hpp"
@@ -244,6 +254,48 @@ TEST(DocImport, Version8KeepsSharedAxesAndStyle)
     EXPECT_EQ(dst.share_y(), ShareAxes::Col);
 }
 
+// Version 7 wrote scatter, 3D scatter and surface colormaps as one byte, so a
+// user colormap (Colormap::from_colors) came back as Viridis.
+TEST(DocImport, Version8KeepsUserColormaps)
+{
+    const std::vector<Color> stops{{1.0f, 0.0f, 0.0f, 1.0f},
+                                   {0.0f, 1.0f, 0.0f, 0.5f},
+                                   {0.0f, 0.0f, 1.0f, 1.0f}};
+    const Colormap           user = Colormap::from_colors(stops).reversed(true);
+    const auto               x    = test::fixture_ramp(9, 1.0f);
+
+    Figure src;
+    src.subplot(1, 2, 1).scatter(x, x).color_values(x).colormap(user);
+    Axes3D& a3 = src.subplot3d(1, 2, 2);
+    a3.scatter3d(x, x, x).color_values(x).colormap(user);
+    const auto g = test::fixture_ramp(3, 1.0f);
+    a3.surface(g, g, test::fixture_ramp(9, 0.5f)).colormap(user);
+
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    std::istringstream in(out.str(), std::ios::binary);
+    Figure             dst;
+    ASSERT_TRUE(FigureSerializer::load(in, dst));
+    expect_same_figure(dst, src);
+
+    const auto series = document_series(dst);
+    ASSERT_EQ(series.size(), 3u);
+    const Colormap* got[] = {&dynamic_cast<const ScatterSeries*>(series[0])->cmap(),
+                             &dynamic_cast<const ScatterSeries3D*>(series[1])->cmap(),
+                             &dynamic_cast<const SurfaceSeries*>(series[2])->cmap()};
+    for (const Colormap* cm : got)
+    {
+        EXPECT_TRUE(cm->is_custom());
+        EXPECT_TRUE(cm->is_reversed());
+        ASSERT_EQ(cm->custom_colors().size(), stops.size());
+        for (size_t i = 0; i < stops.size(); ++i)
+        {
+            EXPECT_EQ(cm->custom_colors()[i].g, stops[i].g);
+            EXPECT_EQ(cm->custom_colors()[i].a, stops[i].a);
+        }
+    }
+}
+
 namespace
 {
 
@@ -305,6 +357,17 @@ TEST(DocImport, Version8RejectsMalformedFiles)
     good.end();
     EXPECT_TRUE(good.loads());
 
+    // A series without its samples, and a file without its end marker.
+    V8File no_samples;
+    no_samples.chunk(TAG_DOCUMENT, doc);
+    no_samples.end();
+    EXPECT_FALSE(no_samples.loads());
+
+    V8File no_end;
+    no_end.chunk(TAG_DOCUMENT, doc);
+    no_end.chunk(TAG_SERIES_SAMPLES, samples_body(0, data));
+    EXPECT_FALSE(no_end.loads());
+
     V8File no_document;
     no_document.end();
     EXPECT_FALSE(no_document.loads());
@@ -351,4 +414,173 @@ TEST(DocImport, Version8RejectsMalformedFiles)
     newer.chunk(TAG_DOCUMENT, doc);
     newer.end();
     EXPECT_FALSE(newer.loads());
+}
+
+// ─── File safety ─────────────────────────────────────────────────────────────
+
+namespace
+{
+
+// Offsets of every chunk start in a .spectra stream, and the end marker's.
+std::vector<size_t> chunk_starts(const std::string& bytes)
+{
+    std::vector<size_t> out;
+    size_t              pos = 8;   // magic, version
+    while (pos + 6 <= bytes.size())
+    {
+        out.push_back(pos);
+        uint16_t tag = 0;
+        uint32_t len = 0;
+        std::memcpy(&tag, bytes.data() + pos, 2);
+        std::memcpy(&len, bytes.data() + pos + 2, 4);
+        if (tag == 0xFFFF)
+            break;
+        pos += 6 + len;
+    }
+    return out;
+}
+
+bool loads(const std::string& bytes)
+{
+    std::istringstream in(bytes, std::ios::binary);
+    Figure             fig;
+    return FigureSerializer::load(in, fig);
+}
+
+// A stream buffer that takes @p limit bytes, then fails.
+class FailingBuf : public std::streambuf
+{
+   public:
+    explicit FailingBuf(size_t limit) : left_(limit) {}
+
+   protected:
+    int_type overflow(int_type c) override
+    {
+        if (left_ == 0 || traits_type::eq_int_type(c, traits_type::eof()))
+            return traits_type::eof();
+        --left_;
+        return c;
+    }
+    std::streamsize xsputn(const char*, std::streamsize n) override
+    {
+        const auto k = std::min<std::streamsize>(n, static_cast<std::streamsize>(left_));
+        left_ -= static_cast<size_t>(k);
+        return k;
+    }
+
+   private:
+    size_t left_;
+};
+
+}   // namespace
+
+// A file cut off anywhere before its end marker is refused.
+TEST(DocImport, Version8RefusesTruncatedFiles)
+{
+    Figure src;
+    build_full_fixture(src);
+    std::ostringstream out(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(out, src));
+    const std::string bytes = out.str();
+    ASSERT_TRUE(loads(bytes));
+
+    const auto starts = chunk_starts(bytes);
+    ASSERT_GT(starts.size(), 3u);
+    ASSERT_EQ(starts.back() + 6, bytes.size());   // ends with the end marker
+    for (size_t cut : starts)
+    {
+        EXPECT_FALSE(loads(bytes.substr(0, cut))) << "cut at chunk start " << cut;
+        EXPECT_FALSE(loads(bytes.substr(0, cut + 3))) << "cut in chunk header " << cut;
+    }
+    // And inside a chunk body.
+    for (size_t i = 0; i + 1 < starts.size(); ++i)
+    {
+        if (starts[i + 1] - starts[i] > 8)
+        {
+            EXPECT_FALSE(loads(bytes.substr(0, (starts[i] + starts[i + 1]) / 2)));
+        }
+    }
+}
+
+TEST(DocImport, SaveFailsWhenTheStreamFails)
+{
+    Figure src;
+    build_full_fixture(src);
+    std::ostringstream full(std::ios::binary);
+    ASSERT_TRUE(FigureSerializer::save(full, src));
+    const size_t size = full.str().size();
+    for (size_t limit : {size_t{0}, size_t{4}, size / 3, size / 2, size - 1})
+    {
+        FailingBuf   buf(limit);
+        std::ostream os(&buf);
+        EXPECT_FALSE(FigureSerializer::save(os, src)) << "stream fails after " << limit;
+    }
+}
+
+// Saving to a path writes beside it and renames: a failed save keeps the file.
+TEST(DocImport, FailedSaveKeepsTheOldFile)
+{
+    namespace fs         = std::filesystem;
+    const fs::path  dir  = fs::temp_directory_path() / "spectra_doc_import_save";
+    const fs::path  path = dir / "kept.spectra";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+
+    Figure first;
+    first.subplot(1, 1, 1).line(std::vector<float>{1, 2}, std::vector<float>{3, 4}).label("first");
+    ASSERT_TRUE(FigureSerializer::save(path.string(), first));
+    EXPECT_FALSE(fs::exists(path.string() + ".tmp"));
+
+    // The temporary file cannot be made (a folder has its name).
+    fs::create_directories(path.string() + ".tmp");
+    Figure second;
+    second.subplot(1, 1, 1)
+        .line(std::vector<float>{5, 6}, std::vector<float>{7, 8})
+        .label("second");
+    EXPECT_FALSE(FigureSerializer::save(path.string(), second));
+
+    Figure loaded;
+    ASSERT_TRUE(FigureSerializer::load(path.string(), loaded));
+    expect_same_figure(loaded, first);
+
+    fs::remove(path.string() + ".tmp", ec);
+    ASSERT_TRUE(FigureSerializer::save(path.string(), second));
+    Figure again;
+    ASSERT_TRUE(FigureSerializer::load(path.string(), again));
+    expect_same_figure(again, second);
+    fs::remove_all(dir, ec);
+}
+
+// A figure file that does not load leaves the figure it was opened into as it
+// was (File > Open Figure into the active figure).
+TEST(DocImport, ReadCheckedRefusesADamagedFile)
+{
+    namespace fs         = std::filesystem;
+    const fs::path  dir  = fs::temp_directory_path() / "spectra_doc_import_checked";
+    const fs::path  good = dir / "good.spectra";
+    const fs::path  bad  = dir / "bad.spectra";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+
+    Figure src;
+    build_full_fixture(src);
+    ASSERT_TRUE(FigureSerializer::save(good.string(), src));
+    std::string bytes;
+    {
+        std::ifstream f(good, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    {
+        std::ofstream f(bad, std::ios::binary);
+        f << bytes.substr(0, bytes.size() / 2);
+    }
+
+    const auto checked = FigureSerializer::read_checked(good.string());
+    ASSERT_TRUE(checked.has_value());
+    EXPECT_EQ(*checked, bytes);
+    EXPECT_FALSE(FigureSerializer::read_checked(bad.string()).has_value());
+    EXPECT_FALSE(FigureSerializer::read_checked((dir / "missing.spectra").string()).has_value());
+    fs::remove_all(dir, ec);
 }

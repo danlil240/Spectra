@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <istream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <spectra/axes.hpp>
 #include <spectra/axes3d.hpp>
 #include <spectra/camera.hpp>
@@ -581,10 +584,29 @@ bool FigureSerializer::save(const std::string&     path,
                             const Figure&          figure,
                             const OverlaySnapshot* overlay)
 {
-    std::ofstream f(path, std::ios::binary);
-    if (!f.is_open())
+    // Write beside the file and rename it over: a save that fails leaves the
+    // old file as it was.
+    namespace fs          = std::filesystem;
+    const std::string tmp = path + ".tmp";
+    bool              ok  = false;
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f.is_open())
+            return false;
+        ok = save(f, figure, overlay);
+        f.flush();
+        ok = ok && f.good();
+    }
+    std::error_code ec;
+    if (ok)
+        fs::rename(tmp, path, ec);
+    if (!ok || ec)
+    {
+        std::error_code ignored;
+        fs::remove(tmp, ignored);
         return false;
-    return save(f, figure, overlay) && f.good();
+    }
+    return true;
 }
 
 bool FigureSerializer::save(std::ostream& f, const Figure& figure, const OverlaySnapshot* overlay)
@@ -739,7 +761,9 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
     // sample buffer is applied as it is read.
     std::optional<doc::fb::FigureDocT> document;
     std::vector<Series*>               built;
+    std::vector<bool>                  has_samples;
     std::vector<uint8_t>               sample_bytes;
+    bool                               saw_end = false;   // v8 requires the end marker
     // Bytes of a v8 chunk, refusing a length the stream cannot hold before
     // allocating.
     std::streampos stream_end = -1;
@@ -821,7 +845,10 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
             break;
 
         if (tag == TAG_END)
+        {
+            saw_end = true;
             break;
+        }
 
         // Series created by this chunk and the RGB saved with it (v7: the
         // colour source at the end of the chunk is applied after the switch).
@@ -2430,6 +2457,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 if (!series)
                     return false;
                 built = std::move(*series);
+                has_samples.assign(built.size(), false);
                 break;
             }
 
@@ -2443,6 +2471,7 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
                 // A series of a type this build does not know was not built.
                 if (built[index] && !doc::apply_samples(sample_bytes, *built[index]))
                     return false;
+                has_samples[index] = true;
                 break;
             }
 
@@ -2475,10 +2504,15 @@ bool FigureSerializer::load(std::istream& f, Figure& figure, OverlaySnapshot* ov
 
     if (version >= 8)
     {
-        if (!document)
+        // A file is complete or it is refused: the end marker, and samples
+        // for every series this build made (each writes at least one buffer).
+        if (!document || !saw_end)
             return false;
+        for (size_t i = 0; i < built.size(); ++i)
+            if (built[i] && !has_samples[i])
+                return false;
         doc::finish_document(*document, built);
-        return r.good() || f.eof();
+        return true;
     }
 
     // Treat saved limits as the auto-fit when they match it to the precision
@@ -2534,7 +2568,31 @@ bool FigureSerializer::load_with_dialog(Figure& figure, OverlaySnapshot* overlay
     const auto path = ask_open_path("Open Figure", {}, {"*.spectra"}, "Spectra Figure");
     if (!path)
         return false;
-    return load(*path, figure, overlay);
+    const auto bytes = read_checked(*path);
+    if (!bytes)
+        return false;
+    std::istringstream in(*bytes, std::ios::binary);
+    return load(in, figure, overlay);
+}
+
+std::optional<std::string> FigureSerializer::read_checked(const std::string& path)
+{
+    // Read once, so the check and the caller's load see the same bytes.
+    std::string bytes;
+    {
+        std::ifstream f(path, std::ios::binary);
+        if (!f.is_open())
+            return std::nullopt;
+        bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        if (f.bad())
+            return std::nullopt;
+    }
+    Figure             check;
+    OverlaySnapshot    check_overlay;
+    std::istringstream in(bytes, std::ios::binary);
+    if (!load(in, check, &check_overlay))
+        return std::nullopt;
+    return bytes;
 }
 
 }   // namespace spectra

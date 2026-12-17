@@ -79,8 +79,10 @@ class DocumentSession
 {
    public:
     using SnapshotFn = std::function<DocumentTracker::Snapshot()>;
-    // Encodes the window as a workspace document (WorkspaceDocument bytes).
-    using EncodeFn = std::function<std::string()>;
+    // Encodes the window as a workspace document (WorkspaceDocument bytes), or
+    // nothing when part of it cannot be encoded (the reason is logged): the
+    // save then fails and the file, the saved state and the autosave are kept.
+    using EncodeFn = std::function<std::optional<std::string>()>;
     // Native save dialog: returns the chosen path or nullopt (cancelled).
     using AskSavePathFn = std::function<std::optional<std::string>(const std::string& suggested)>;
     // Non-blocking save dialog: calls @p done with the chosen path once the

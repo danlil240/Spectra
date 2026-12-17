@@ -61,6 +61,13 @@ summarise the main changes rather than listing every commit.
 
 ### Fixed
 
+- Saving and opening no longer lose work silently. File > Save fails with an error, and keeps
+  the file, the unsaved state and the autosave, when a figure cannot be saved (it used to write
+  the workspace without it and delete the autosave). Save Figure writes a temporary file and
+  renames it, so a failed save keeps the old file. A `.spectra` figure cut off before its end, or
+  missing a series' data, is refused instead of opening in part. Open Figure checks the file
+  before replacing the active figure. A workspace with a damaged figure opens the rest with a
+  warning and does not become the save target, so saving cannot overwrite the file without it.
 - Saving a figure, `savefig()`, the Export dialog and windowed PNG export kept stem, 2D shape,
   3D shape, chunked line and plugin series and the colorbar label out of the file or image.
   They are saved now; older Spectra versions open the new files and skip what they do not know.

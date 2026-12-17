@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 
 #include "core/config_paths.hpp"
@@ -138,7 +139,11 @@ void DocumentSession::set_encode_fn(EncodeFn fn)
     autosave_.set_serialize_fn(
         [this]() -> std::string
         {
-            std::string bytes = encode_fn_ ? encode_fn_() : std::string();
+            std::optional<std::string> encoded = encode_fn_ ? encode_fn_() : std::string();
+            // Keep the last good autosave (WorkspaceAutosave logs this).
+            if (!encoded)
+                throw std::runtime_error("a figure could not be encoded");
+            std::string bytes = std::move(*encoded);
             if (!bytes.empty() && !autosave_.autosave_path().empty())
             {
                 RecoveryInfo info;
@@ -230,9 +235,14 @@ bool DocumentSession::save_to(const std::string& path)
         toast_error("Could not save " + name, "nothing to save in this window");
         return false;
     }
-    std::string bytes = encode_fn_();
+    const std::optional<std::string> bytes = encode_fn_();
+    if (!bytes)
+    {
+        toast_error("Could not save " + name, "a figure could not be saved (see the log)");
+        return false;
+    }
     std::string error;
-    if (!WorkspaceDocument::write_file(path, bytes, &error))
+    if (!WorkspaceDocument::write_file(path, *bytes, &error))
     {
         toast_error("Could not save " + name, error);
         return false;

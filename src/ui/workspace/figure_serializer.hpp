@@ -2,6 +2,7 @@
 
 #include <spectra/figure.hpp>
 #include <iosfwd>
+#include <optional>
 #include <spectra/fwd.hpp>
 #include <string>
 #include <string_view>
@@ -44,6 +45,11 @@ class FigureSerializer
                      const Figure&          figure,
                      const OverlaySnapshot* overlay = nullptr);
     static bool load(std::istream& in, Figure& figure, OverlaySnapshot* overlay = nullptr);
+
+    // The bytes of the figure file at @p path once they load into a new
+    // figure, nothing otherwise.  Load an existing figure from them, so a
+    // file that does not load leaves that figure as it was.
+    static std::optional<std::string> read_checked(const std::string& path);
 
     // True if @p head (the first bytes of a file) starts with the figure magic.
     static bool has_figure_magic(std::string_view head);

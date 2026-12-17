@@ -1,6 +1,5 @@
 #include "figure_manager.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <spectra/axes3d.hpp>
 #include <spectra/logger.hpp>
@@ -13,63 +12,6 @@
 
 namespace spectra
 {
-
-namespace
-{
-
-// The .spectra file keeps a user colormap (Colormap::from_colors) only for
-// image and contour series; on scatter, 3D scatter and surface series it
-// loads as Viridis.  Give the copy's series the source's maps.  Both figures
-// hold the same axes and series in the same order.
-void keep_user_colormaps(const AxesBase& from, AxesBase& to)
-{
-    const auto& in  = from.series();
-    auto&       out = to.series_mut();
-    if (in.size() != out.size())
-        return;
-    for (size_t i = 0; i < in.size(); ++i)
-    {
-        const Series* s = in[i].get();
-        Series*       d = out[i].get();
-        if (auto* a = dynamic_cast<const ScatterSeries*>(s); a && a->cmap().is_custom())
-        {
-            if (auto* b = dynamic_cast<ScatterSeries*>(d))
-                b->colormap(a->cmap());
-        }
-        else if (auto* a3 = dynamic_cast<const ScatterSeries3D*>(s); a3 && a3->cmap().is_custom())
-        {
-            if (auto* b3 = dynamic_cast<ScatterSeries3D*>(d))
-                b3->colormap(a3->cmap());
-        }
-        else if (auto* sf = dynamic_cast<const SurfaceSeries*>(s); sf && sf->cmap().is_custom())
-        {
-            if (auto* bf = dynamic_cast<SurfaceSeries*>(d))
-                bf->colormap(sf->cmap());
-        }
-    }
-}
-
-void keep_user_colormaps(const Figure& from, Figure& to)
-{
-    const size_t slots = std::max(from.all_axes().size(), from.axes().size());
-    for (size_t i = 0; i < slots; ++i)
-    {
-        if (i < from.all_axes().size() && i < to.all_axes().size() && from.all_axes()[i]
-            && to.all_axes()[i] && dynamic_cast<const Axes3D*>(from.all_axes()[i].get()))
-        {
-            keep_user_colormaps(*from.all_axes()[i], *to.all_axes()[i]);
-            continue;
-        }
-        if (i < from.axes().size() && i < to.axes().size() && from.axes()[i] && to.axes()[i])
-        {
-            keep_user_colormaps(*from.axes()[i], *to.axes()[i]);
-            if (from.axes()[i]->twin() && to.axes()[i]->twin())
-                keep_user_colormaps(*from.axes()[i]->twin(), *to.axes()[i]->twin());
-        }
-    }
-}
-
-}   // namespace
 
 FigureManager::FigureManager(FigureRegistry& registry) : registry_(registry)
 {
@@ -447,7 +389,6 @@ FigureId FigureManager::duplicate_figure(FigureId index)
             return INVALID_FIGURE_ID;
         }
     }
-    keep_user_colormaps(*src, new_fig);
 
     // NOTE: Animation callbacks are NOT copied to duplicates.
     // The on_frame callback captures references to the original figure's

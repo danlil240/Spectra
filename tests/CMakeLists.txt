@@ -124,6 +124,7 @@ set(SPECTRA_UNIT_TESTS
     test_daemon_documents
     test_set_properties
     test_daemon_refusals
+    test_publish_pacer
     test_bugfix_data
     test_bugfix_embed
     test_bugfix_io_misc
@@ -635,7 +636,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
         continue()
     endif()
     # The backend's message handlers on socket pairs (POSIX), built with spectra-backend.
-    if(_test STREQUAL "test_daemon_refusals" AND (WIN32 OR NOT TARGET spectra-backend))
+    if(_test MATCHES "^test_(daemon_refusals|publish_pacer)$" AND (WIN32 OR NOT TARGET spectra-backend))
         continue()
     endif()
     # test_multi_window provides its own main() to avoid multi-VkInstance teardown
@@ -682,7 +683,7 @@ foreach(_test ${SPECTRA_UNIT_TESTS})
             target_sources(unit_${_test} PRIVATE ${CMAKE_SOURCE_DIR}/src/daemon/figure_export.cpp)
         endif()
         # The backend's message handlers (spectra-backend without its main()).
-        if(_test STREQUAL "test_daemon_refusals")
+        if(_test MATCHES "^test_(daemon_refusals|publish_pacer)$")
             target_sources(unit_${_test} PRIVATE
                 ${CMAKE_SOURCE_DIR}/src/daemon/daemon_server.cpp
                 ${CMAKE_SOURCE_DIR}/src/daemon/agent_message_handler.cpp

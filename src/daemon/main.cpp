@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -219,6 +221,7 @@ int main(int argc, char* argv[])
     uint64_t                next_client_id = 1;
 
     SetDataChunkAssembler set_data_chunks;
+    PublishPacer          pacer;
     DaemonContext         ctx{graph,
                       fig_model,
                       proc_mgr,
@@ -227,7 +230,8 @@ int main(int argc, char* argv[])
                       topics,
                       idle_exit,
                       &set_data_chunks,
-                              {}};
+                              {},
+                      &pacer};
 
     bool had_agents = false;
 
@@ -281,8 +285,12 @@ int main(int argc, char* argv[])
             pfds.push_back({c.conn ? c.conn->fd() : -1, POLLIN, 0});
 
         // Wake immediately on socket activity; avoid spinning at 1,000 Hz when idle.
-        const int poll_timeout_ms = udp_bridge ? 5 : 100;
-        int       poll_ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), poll_timeout_ms);
+        // Wake in time for a client change that waits for the windows.
+        int       poll_timeout_ms = udp_bridge ? 5 : 100;
+        const int waiting_ms      = publish_timeout_ms(ctx);
+        if (waiting_ms >= 0)
+            poll_timeout_ms = std::min(poll_timeout_ms, waiting_ms);
+        int poll_ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), poll_timeout_ms);
 
         if (poll_ret < 0)
         {
@@ -379,6 +387,10 @@ int main(int argc, char* argv[])
             auto&        msg    = *msg_opt;
             HandleResult result = HandleResult::Continue;
 
+            // A client's change may reach the windows later; any other
+            // message first sends what waits.
+            std::optional<PublishScope> publish_scope;
+            publish_scope.emplace(ctx, msg.header.type);
             switch (msg.header.type)
             {
                 // ─── Agent / app messages ───────────────────────────────────
@@ -499,6 +511,7 @@ int main(int argc, char* argv[])
                               << " from window=" << it->window_id << "\n";
                     break;
             }
+            publish_scope.reset();
 
             // Handle iterator advancement based on handler result
             switch (result)
@@ -521,7 +534,12 @@ int main(int argc, char* argv[])
         }
 
         // --- Bridge samples queued since the last iteration ---
-        drain_topic_ingest(ctx, ingest_queue);
+        {
+            PublishScope bridge_samples(ctx, MessageType::REQ_PUBLISH_TOPIC_SAMPLES);
+            drain_topic_ingest(ctx, ingest_queue);
+        }
+        // --- Client changes whose time to reach the windows came ---
+        flush_due(ctx);
 
         // --- Heartbeat monitor: stale agents + process reaping ---
         heartbeat.tick(ctx);
@@ -556,6 +574,9 @@ int main(int argc, char* argv[])
             }
         }
     }
+
+    // The changes that still wait, for windows that stay open.
+    flush_waiting(ctx);
 
     // Cleanup
     if (udp_bridge)

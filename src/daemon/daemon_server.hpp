@@ -14,6 +14,7 @@
 #include "client_router.hpp"
 #include "figure_model.hpp"
 #include "process_manager.hpp"
+#include "publish_pacer.hpp"
 #include "session_graph.hpp"
 #include "topic_registry.hpp"
 
@@ -60,6 +61,9 @@ struct DaemonContext
     // Windows a client asked to close before their agent process had connected;
     // the close is delivered as soon as the agent says HELLO.
     std::unordered_set<ipc::WindowId> closing_windows;
+    // Owned by the daemon main loop; paces client changes to the windows.
+    // Null: every change goes at once.
+    PublishPacer* pacer = nullptr;
 };
 
 // ─── Helper functions (shared across handlers) ─────────────────────────────
@@ -120,6 +124,34 @@ void publish_to_windows(DaemonContext&               ctx,
                         const ipc::StateDiffPayload& diff,
                         ipc::WindowId                skip_window = ipc::INVALID_WINDOW,
                         std::span<const uint64_t>    changed     = {});
+
+// Whether a message of type @p t is a client's change that the windows may
+// get later (PublishPacer).  Every other message first sends what waits.
+bool defers_publish(ipc::MessageType t);
+
+// While alive, publish_to_windows() may hold back the change a message of
+// type @p t makes (defers_publish()); a message of any other type first
+// sends everything that waits.  No-op without ctx.pacer.
+class PublishScope
+{
+   public:
+    PublishScope(DaemonContext& ctx, ipc::MessageType t);
+    ~PublishScope();
+    PublishScope(const PublishScope&)            = delete;
+    PublishScope& operator=(const PublishScope&) = delete;
+
+   private:
+    DaemonContext& ctx_;
+};
+
+// Sends every waiting figure's update now.
+void flush_waiting(DaemonContext& ctx);
+// Sends the waiting figures that are due and whose windows can take data
+// without blocking, and those past PublishPacer::CAP whatever their windows.
+void flush_due(DaemonContext& ctx);
+// How long the loop may sleep before flush_due() has work, in ms; -1 when
+// nothing waits.
+int publish_timeout_ms(const DaemonContext& ctx);
 
 // publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);

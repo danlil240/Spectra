@@ -364,6 +364,19 @@ class FigureModel
                                              ipc::StateDiffPayload&               rest,
                                              const std::function<bool(uint64_t)>& shown,
                                              std::span<const uint64_t>            changed = {});
+    // window_updates() in two steps, so that a figure's update can be sent
+    // later: the figures @p diff and @p changed changed, in order (the ops
+    // outside documents go to @p rest) ...
+    std::vector<uint64_t> changed_figures(const ipc::StateDiffPayload& diff,
+                                          ipc::StateDiffPayload&       rest,
+                                          std::span<const uint64_t>    changed = {}) const;
+    // ... and the messages for @p figure_ids: everything they changed since
+    // their last update (the properties, the structure with the index map
+    // from what the windows have, replaced series and the points appended
+    // since), however many requests that took.  Unknown figures get nothing.
+    std::vector<WindowUpdate> window_updates(std::span<const uint64_t>            figure_ids,
+                                             ipc::SessionId                       sid,
+                                             const std::function<bool(uint64_t)>& shown);
 
     // REQ_SET_PROPERTIES: sets the properties @p props (property IDs of the
     // node's doc state table) of one node of a figure this model draws to

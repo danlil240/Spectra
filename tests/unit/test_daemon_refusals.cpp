@@ -42,7 +42,7 @@ struct FakeBackend
     std::atomic<bool>               running{true};
     daemon::TopicRegistry           topics;
     daemon::DaemonContext
-        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}};
+        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}, nullptr};
 
     // The Python client's end; the backend's end is clients[0].
     std::unique_ptr<ipc::Connection> python;

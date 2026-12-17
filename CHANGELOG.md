@@ -62,6 +62,10 @@ summarise the main changes rather than listing every commit.
   labels, titles, grids and limits with one message for every property of the document state
   (`REQ_SET_PROPERTIES`, protocol 1.2: the node, the property IDs and a state table that holds their
   values); with an older backend it sends the old requests.
+- The backend sends a client's changes to a figure's windows at most every 16 ms: a change goes at
+  once, and what changes in the next 16 ms follows in one update (at the latest 250 ms later when a
+  window is still drawing). A client that changes a figure faster than its window draws no longer
+  waits for each frame; the reply still means the backend's figure has the change.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version

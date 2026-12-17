@@ -242,6 +242,14 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
     const std::function<bool(uint64_t)>& shown,
     std::span<const uint64_t>            also)
 {
+    const auto ids = changed_figures(diff, rest, also);
+    return window_updates(ids, sid, shown);
+}
+
+std::vector<uint64_t> FigureModel::changed_figures(const ipc::StateDiffPayload& diff,
+                                                   ipc::StateDiffPayload&       rest,
+                                                   std::span<const uint64_t>    also) const
+{
     std::lock_guard lock(mu_);
 
     // The figures the ops changed (in their Figure already), in the order
@@ -269,11 +277,23 @@ std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
             && std::find(changed.begin(), changed.end(), id) == changed.end())
             changed.push_back(id);
     }
+    return changed;
+}
+
+std::vector<FigureModel::WindowUpdate> FigureModel::window_updates(
+    std::span<const uint64_t>            figure_ids,
+    ipc::SessionId                       sid,
+    const std::function<bool(uint64_t)>& shown)
+{
+    std::lock_guard lock(mu_);
 
     std::vector<WindowUpdate> out;
-    for (uint64_t id : changed)
+    for (uint64_t id : figure_ids)
     {
-        FigureData& fd = figures_.at(id);
+        auto it = figures_.find(id);
+        if (it == figures_.end() || it->second.from_app)
+            continue;   // destroyed while its update waited, or an app's
+        FigureData& fd = it->second;
         if (!shown(id))
         {
             // No window has it: one that shows it later asks for its document.

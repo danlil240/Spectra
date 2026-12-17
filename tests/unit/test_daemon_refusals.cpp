@@ -1,0 +1,271 @@
+// The backend's handlers refuse a request that names a figure an app draws
+// (403) or no figure at all (404), with a reason, and change nothing.  The
+// handlers run here as the backend runs them, on a DaemonContext, with the
+// clients on socket pairs: no window and no backend process.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <spectra/axes.hpp>
+#include <spectra/figure.hpp>
+#include <string>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <vector>
+
+#include "daemon/daemon_server.hpp"
+#include "daemon/figure_model.hpp"
+#include "daemon/process_manager.hpp"
+#include "daemon/python_message_handler.hpp"
+#include "daemon/session_graph.hpp"
+#include "daemon/topic_message_handler.hpp"
+#include "daemon/topic_registry.hpp"
+#include "doc/doc_state.hpp"
+#include "ipc/codec.hpp"
+#include "ipc/figure_document.hpp"
+#include "ipc/transport.hpp"
+#include "ui/app/figure_snapshot.hpp"
+
+using namespace spectra;
+
+namespace
+{
+
+struct FakeBackend
+{
+    daemon::SessionGraph            graph;
+    daemon::FigureModel             model;
+    daemon::ProcessManager          processes;
+    std::vector<daemon::ClientSlot> clients;
+    std::atomic<bool>               running{true};
+    daemon::TopicRegistry           topics;
+    daemon::DaemonContext
+        ctx{graph, model, processes, clients, running, topics, false, nullptr, {}};
+
+    // The Python client's end; the backend's end is clients[0].
+    std::unique_ptr<ipc::Connection> python;
+    ipc::RequestId                   next_request = 0;
+
+    uint64_t app_figure     = 0;   // drawn by its app
+    uint64_t backend_figure = 0;   // made by a client
+
+    FakeBackend()
+    {
+        int fds[2] = {-1, -1};
+        EXPECT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+        python = std::make_unique<ipc::Connection>(fds[1]);
+        daemon::ClientSlot slot;
+        slot.conn           = std::make_unique<ipc::Connection>(fds[0]);
+        slot.handshake_done = true;
+        slot.client_type    = daemon::ClientType::PYTHON;
+        clients.push_back(std::move(slot));
+
+        // An app's figure, as the backend takes one: its snapshot, then its document.
+        Figure app;
+        app.subplot(1, 1, 1).line(std::vector<float>{0.f, 1.f}, std::vector<float>{1.f, 2.f});
+        ipc::StateSnapshotPayload snap;
+        snap.figures.push_back(figure_to_snapshot(app, 0));
+        const auto ids = model.load_snapshot(snap);
+        EXPECT_EQ(ids.size(), 1u);
+        if (ids.empty())
+            return;
+        app_figure = ids[0];
+        auto doc   = ipc::capture_figure_document(app, app_figure);
+        EXPECT_TRUE(doc && model.attach_document(app_figure, *doc));
+        graph.register_figure(app_figure, "app");
+
+        backend_figure = model.create_figure("client");
+        model.add_axes(backend_figure);
+        uint32_t s = 0;
+        model.add_series_with_diff(backend_figure, "line", "line", 0, s);
+        graph.register_figure(backend_figure, "client");
+    }
+
+    ipc::Message request(ipc::MessageType type, std::vector<uint8_t> payload)
+    {
+        ipc::Message m;
+        m.header.type        = type;
+        m.header.request_id  = ++next_request;
+        m.header.payload_len = static_cast<uint32_t>(payload.size());
+        m.payload            = std::move(payload);
+        return m;
+    }
+
+    // The backend's answer to the last request: 0 for RESP_OK, else the error code.
+    uint32_t answer(std::string* why = nullptr)
+    {
+        auto m = python->recv();
+        EXPECT_TRUE(m);
+        if (!m)
+            return 0;
+        EXPECT_EQ(m->header.request_id, next_request);
+        if (m->header.type == ipc::MessageType::RESP_OK)
+            return 0;
+        EXPECT_EQ(m->header.type, ipc::MessageType::RESP_ERR);
+        const auto err = ipc::decode_resp_err(m->payload);
+        EXPECT_TRUE(err);
+        if (!err)
+            return 0;
+        if (why)
+            *why = err->message;
+        return err->code;
+    }
+
+    std::vector<uint8_t> document(uint64_t id)
+    {
+        const auto docs = model.documents({id});
+        return docs.empty() ? std::vector<uint8_t>{} : docs[0].doc;
+    }
+};
+
+constexpr uint64_t NO_FIGURE = 987654321;
+
+ipc::ReqUpdatePropertyPayload title(uint64_t figure_id, const std::string& text)
+{
+    ipc::ReqUpdatePropertyPayload p;
+    p.figure_id = figure_id;
+    p.property  = "title";
+    p.str_val   = text;
+    return p;
+}
+
+}   // namespace
+
+// Each kind of change a client asks for: refused for an app's figure (403) and
+// for an unknown one (404), with the reason, and the app's figure unchanged.
+TEST(DaemonRefusals, AnAppsFigureAndAnUnknownOne)
+{
+    FakeBackend b;
+    const auto  before = b.document(b.app_figure);
+    ASSERT_FALSE(before.empty());
+
+    using Handler =
+        daemon::HandleResult (*)(daemon::DaemonContext&, daemon::ClientSlot&, const ipc::Message&);
+    struct Case
+    {
+        const char*                                   what;
+        ipc::MessageType                              type;
+        Handler                                       handler;
+        std::function<std::vector<uint8_t>(uint64_t)> payload;
+    };
+    const std::vector<Case> cases{
+        {"REQ_UPDATE_PROPERTY",
+         ipc::MessageType::REQ_UPDATE_PROPERTY,
+         daemon::handle_req_update_property,
+         [](uint64_t id) { return ipc::encode_req_update_property(title(id, "x")); }},
+        {"REQ_SET_PROPERTIES",
+         ipc::MessageType::REQ_SET_PROPERTIES,
+         daemon::handle_req_set_properties,
+         [](uint64_t id)
+         {
+             doc::fb::AxesStateT st;
+             st.title = "x";
+             ipc::ReqSetPropertiesPayload p;
+             p.figure_id = id;
+             p.node      = ipc::PropertyNode::Axes;
+             p.props     = {static_cast<uint16_t>(doc::AxesProp::Title)};
+             p.state     = doc::encode(st);
+             return ipc::encode_req_set_properties(p);
+         }},
+        {"REQ_ADD_SERIES",
+         ipc::MessageType::REQ_ADD_SERIES,
+         daemon::handle_req_add_series,
+         [](uint64_t id)
+         {
+             ipc::ReqAddSeriesPayload p;
+             p.figure_id   = id;
+             p.series_type = "line";
+             return ipc::encode_req_add_series(p);
+         }},
+        {"REQ_CREATE_AXES",
+         ipc::MessageType::REQ_CREATE_AXES,
+         daemon::handle_req_create_axes,
+         [](uint64_t id)
+         {
+             ipc::ReqCreateAxesPayload p;
+             p.figure_id  = id;
+             p.grid_rows  = 1;
+             p.grid_cols  = 2;
+             p.grid_index = 2;
+             return ipc::encode_req_create_axes(p);
+         }},
+        {"REQ_APPEND_DATA",
+         ipc::MessageType::REQ_APPEND_DATA,
+         daemon::handle_req_append_data,
+         [](uint64_t id)
+         {
+             ipc::ReqAppendDataPayload p;
+             p.figure_id = id;
+             p.data      = {2.f, 3.f};
+             return ipc::encode_req_append_data(p);
+         }},
+        {"REQ_SUBSCRIBE_TOPIC",
+         ipc::MessageType::REQ_SUBSCRIBE_TOPIC,
+         daemon::handle_req_subscribe_topic,
+         [](uint64_t id)
+         {
+             ipc::ReqSubscribeTopicPayload p;
+             p.name      = "sensor/x";
+             p.figure_id = id;
+             return ipc::encode_req_subscribe_topic(p);
+         }},
+    };
+
+    for (const auto& c : cases)
+    {
+        std::string why;
+        c.handler(b.ctx, b.clients[0], b.request(c.type, c.payload(b.app_figure)));
+        EXPECT_EQ(b.answer(&why), 403u) << c.what;
+        EXPECT_NE(why.find("drawn by the app"), std::string::npos) << c.what << ": " << why;
+
+        why.clear();
+        c.handler(b.ctx, b.clients[0], b.request(c.type, c.payload(NO_FIGURE)));
+        EXPECT_EQ(b.answer(&why), 404u) << c.what;
+        EXPECT_NE(why.find("not found"), std::string::npos) << c.what << ": " << why;
+    }
+    EXPECT_EQ(b.document(b.app_figure), before) << "a refused request changed the app's figure";
+
+    // The same requests on the client's own figure are applied: the refusals
+    // above are the handlers' own.
+    const auto own = b.document(b.backend_figure);
+    daemon::handle_req_update_property(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_UPDATE_PROPERTY,
+                  ipc::encode_req_update_property(title(b.backend_figure, "applied"))));
+    EXPECT_EQ(b.answer(), 0u);
+    EXPECT_NE(b.document(b.backend_figure), own);
+}
+
+// A batch that names an app's figure is refused whole: the update it holds
+// for the client's own figure is not applied either.
+TEST(DaemonRefusals, ABatchWithAnAppsFigureIsRefusedWhole)
+{
+    FakeBackend b;
+    const auto  app_before     = b.document(b.app_figure);
+    const auto  backend_before = b.document(b.backend_figure);
+
+    ipc::ReqUpdateBatchPayload batch;
+    batch.updates.push_back(title(b.backend_figure, "applied?"));
+    batch.updates.push_back(title(b.app_figure, "refused"));
+    daemon::handle_req_update_batch(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
+    std::string why;
+    EXPECT_EQ(b.answer(&why), 403u);
+    EXPECT_NE(why.find("drawn by the app"), std::string::npos) << why;
+    EXPECT_EQ(b.document(b.app_figure), app_before);
+    EXPECT_EQ(b.document(b.backend_figure), backend_before);
+
+    // Without the app's figure the batch is applied.
+    batch.updates.pop_back();
+    daemon::handle_req_update_batch(
+        b.ctx,
+        b.clients[0],
+        b.request(ipc::MessageType::REQ_UPDATE_BATCH, ipc::encode_req_update_batch(batch)));
+    EXPECT_EQ(b.answer(), 0u);
+    EXPECT_NE(b.document(b.backend_figure), backend_before);
+}

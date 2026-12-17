@@ -35,6 +35,9 @@ summarise the main changes rather than listing every commit.
 
 ### Changed
 
+- `spectra-backend` refuses a client that speaks another IPC protocol version, with a reason
+  that names both versions (error 426), instead of accepting it and failing later. The Python and
+  Rust clients show that reason; older releases only reported an unexpected message type.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version

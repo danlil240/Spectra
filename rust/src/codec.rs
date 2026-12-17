@@ -498,6 +498,9 @@ impl TlvEncoder {
     pub fn put_u16(&mut self, tag: u8, v: u16) {
         self.put_raw(tag, &v.to_le_bytes());
     }
+    pub fn put_str(&mut self, tag: u8, v: &str) {
+        self.put_raw(tag, v.as_bytes());
+    }
     pub fn put_u32(&mut self, tag: u8, v: u32) {
         self.put_raw(tag, &v.to_le_bytes());
     }

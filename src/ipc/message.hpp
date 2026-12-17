@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <spectra/window_defaults.hpp>
@@ -152,6 +153,22 @@ struct HelloPayload
     uint32_t    capabilities = 0;   // bitmask: CAPABILITY_FLATBUFFERS etc.
     std::string client_type;        // "python" or "agent" (empty = legacy agent)
 };
+
+// RESP_ERR code answering a HELLO whose protocol_major this backend does not
+// speak; the message says which versions meet.  The connection is closed.
+static constexpr uint32_t ERR_PROTOCOL_VERSION = 426;
+
+// Why a client with @p hello cannot talk to this backend, or nothing when it
+// can.  Minor versions only add messages, so only the major must match.
+inline std::optional<std::string> protocol_mismatch_reason(const HelloPayload& hello)
+{
+    if (hello.protocol_major == PROTOCOL_MAJOR)
+        return std::nullopt;
+    return "this Spectra backend speaks IPC protocol " + std::to_string(PROTOCOL_MAJOR)
+           + " and the client speaks protocol " + std::to_string(hello.protocol_major)
+           + "; install the same Spectra release for both (pip install -U spectra-plot, the "
+             "spectra-plot crate and the spectra app)";
+}
 
 struct WelcomePayload
 {

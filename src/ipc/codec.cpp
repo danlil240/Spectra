@@ -422,6 +422,15 @@ std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uin
     IPC_DECODE_FB_OR_TLV(req_update_batch, tlv_decode_req_update_batch, data);
 }
 
+std::vector<uint8_t> encode_req_set_properties(const ReqSetPropertiesPayload& p)
+{
+    IPC_ENCODE_FB(req_set_properties, p);
+}
+std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_set_properties, data);
+}
+
 std::vector<uint8_t> encode_req_reconnect(const ReqReconnectPayload& p)
 {
     IPC_ENCODE_FB(req_reconnect, p);

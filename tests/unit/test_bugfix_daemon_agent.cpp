@@ -90,7 +90,8 @@ TEST(BugfixDaemonAgent, AppendSeriesDataUnboundedByDefault)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
 
     for (int i = 0; i < 10; ++i)
@@ -108,7 +109,8 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints2D)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line", 0, si);
 
     ipc::DiffOp op;
@@ -130,7 +132,8 @@ TEST(BugfixDaemonAgent, AppendSeriesDataTrimsToMaxPoints3D)
 {
     FigureModel model;
     auto        fid = model.create_figure("f");
-    uint32_t    si  = 0;
+    model.add_axes(fid, 0, 1, 0, 1, true);
+    uint32_t si = 0;
     model.add_series_with_diff(fid, "s", "line3d", 0, si);
 
     // One call with 5 points, window of 2.

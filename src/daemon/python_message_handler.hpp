@@ -228,6 +228,9 @@ HandleResult handle_req_remove_series(DaemonContext&      ctx,
 HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
 HandleResult handle_req_update_batch(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+HandleResult handle_req_set_properties(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg);
 
 HandleResult handle_req_destroy_figure(DaemonContext&      ctx,
                                        ClientSlot&         slot,

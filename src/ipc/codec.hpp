@@ -122,6 +122,9 @@ std::optional<ReqExportFigurePayload> decode_req_export_figure(std::span<const u
 std::vector<uint8_t>                 encode_req_update_batch(const ReqUpdateBatchPayload& p);
 std::optional<ReqUpdateBatchPayload> decode_req_update_batch(std::span<const uint8_t> data);
 
+std::vector<uint8_t>                   encode_req_set_properties(const ReqSetPropertiesPayload& p);
+std::optional<ReqSetPropertiesPayload> decode_req_set_properties(std::span<const uint8_t> data);
+
 std::vector<uint8_t>               encode_req_reconnect(const ReqReconnectPayload& p);
 std::optional<ReqReconnectPayload> decode_req_reconnect(std::span<const uint8_t> data);
 

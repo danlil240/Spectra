@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -113,10 +114,12 @@ bool send_resp_ok(ipc::Connection& conn,
 // shows a changed figure gets that figure's update (a document or samples,
 // FigureModel::window_updates()), and every window a STATE_DIFF with the ops
 // that are not part of a document.  @p skip_window (a window whose own change
-// this is) gets no figure updates.
+// this is) gets no properties-only document, but the samples and structure
+// changes all the same.  @p changed names figures changed without an op.
 void publish_to_windows(DaemonContext&               ctx,
                         const ipc::StateDiffPayload& diff,
-                        ipc::WindowId                skip_window = ipc::INVALID_WINDOW);
+                        ipc::WindowId                skip_window = ipc::INVALID_WINDOW,
+                        std::span<const uint64_t>    changed     = {});
 
 // publish_to_windows().
 void broadcast_diff_to_agents(DaemonContext& ctx, const ipc::StateDiffPayload& diff);

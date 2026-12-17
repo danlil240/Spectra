@@ -292,6 +292,12 @@ table StateDocumentPayload {
     live_fps: float = 0.0;
     full: bool = false;          // samples and STATE_DOCUMENT_END follow
     doc: [ubyte];
+    // A full document of a figure the receiver has, whose series keep their
+    // samples: series_from[i] is the index, in the receiver's previous
+    // document, of the series whose samples series i keeps, or -1 for a new
+    // series.  Only the samples of new and changed series follow.
+    keep_samples: bool = false;
+    series_from: [int];
 }
 
 // One SeriesData buffer of series series_index (FigureDoc.series order).
@@ -414,6 +420,31 @@ table ReqUpdateBatchPayload {
 table ReqReconnectPayload {
     session_id: uint64 = 0;
     session_token: string;
+}
+
+// The node of a figure a REQ_SET_PROPERTIES names, and its state table
+// (src/doc/schema/doc_state.fbs).
+enum PropertyNode : ubyte {
+    FIGURE      = 0,   // FigureState
+    AXES        = 1,   // AxesState, or Axes3DState for a 3D axes
+    SERIES      = 2,   // SeriesState
+    SERIES_KIND = 3,   // the series type's own table (LineState, BarState, ...)
+    ANNOTATION  = 4,   // AnnotationState of a 2D axes' annotation
+}
+
+// Sets the properties props (property IDs of the node's table,
+// src/doc/generated/doc_state_props.hpp) of one node to their values in
+// state, a buffer of that table which may hold only them.  The node's other
+// properties keep their values.  The buffers carry no type tag: a table of
+// another node that verifies and uses IDs this node has is taken as this
+// node's, so a client must send the node's own table.
+table ReqSetPropertiesPayload {
+    figure_id: uint64 = 0;
+    node: PropertyNode = FIGURE;
+    index: uint32 = 0;        // the axes or series, as the client numbers them
+    annotation: uint32 = 0;   // ANNOTATION: its index among the axes' annotations
+    props: [ushort];
+    state: [ubyte];
 }
 
 // ─── Python responses ────────────────────────────────────────────────────────

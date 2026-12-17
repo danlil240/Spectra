@@ -51,6 +51,8 @@ pub const REQ_SHOW: u16 = 0x0507;
 pub const REQ_CLOSE_FIGURE: u16 = 0x0508;
 pub const REQ_APPEND_DATA: u16 = 0x0509;
 pub const REQ_UPDATE_BATCH: u16 = 0x050A;
+/// Properties of one node by ID (protocol 1.2); the Rust client does not send it yet.
+pub const REQ_SET_PROPERTIES: u16 = 0x050B;
 
 pub const REQ_GET_SNAPSHOT: u16 = 0x0510;
 pub const REQ_LIST_FIGURES: u16 = 0x0511;
@@ -128,6 +130,7 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_CLOSE_FIGURE => "REQ_CLOSE_FIGURE",
         REQ_APPEND_DATA => "REQ_APPEND_DATA",
         REQ_UPDATE_BATCH => "REQ_UPDATE_BATCH",
+        REQ_SET_PROPERTIES => "REQ_SET_PROPERTIES",
         REQ_GET_SNAPSHOT => "REQ_GET_SNAPSHOT",
         REQ_LIST_FIGURES => "REQ_LIST_FIGURES",
         REQ_EXPORT_FIGURE => "REQ_EXPORT_FIGURE",

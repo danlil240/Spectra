@@ -52,7 +52,16 @@ summarise the main changes rather than listing every commit.
   Points streamed with `append()` or from a topic go out alone instead of the whole series each
   time: 300 appends of 1000 points to a 1M-point line send the window 2.5 MB instead of 2.8 GB,
   and a topic fed 300 batches of 1000 samples costs the window 3 s of CPU instead of 38 s.
-  Adding or removing axes or a series still sends the whole figure again.
+  Adding or removing axes or a series sends the new layout with a map of where each series was:
+  the windows keep the samples they have and get only those of the new series.
+- The backend keeps one copy of each figure, the same `Figure` the windows draw, so a request
+  changes it in place. A request that names a C++ app's figure is refused with a reason (error
+  403: the app owns it), and a series on axes the figure does not have with error 400 (it was
+  accepted and never drawn).
+- The Python client sets series labels, colours, visibility and opacity, and axes labels, titles
+  and grids with one message for every property of the document state (`REQ_SET_PROPERTIES`,
+  protocol 1.2: the node, the property IDs and a state table that holds their values); with an
+  older backend it sends the old requests.
 - `.spectra` figure files are version 8: every property of the figure, its axes and series in one
   FlatBuffers document (`src/doc/schema/doc_state.fbs`), and the samples of each series beside it.
   Files and workspaces saved now open only in this version and later; files of every older version
@@ -81,6 +90,9 @@ summarise the main changes rather than listing every commit.
 
 - Switching an axes to an automatic limits mode now clears the x limits it shares with its twin too.
   The twin kept them, so a figure rebuilt from both showed the host at the twin's old limits.
+- A contour's extent set by property ID reaches the windows with the samples it changes: the extent
+  replaces the contour's node coordinates, and a window that rebuilt the figure later brought the
+  old coordinates back.
 - A `twinx()` twin follows the x scale and date-time setting its host gets after `twinx()`; it
   kept the ones it was created with, so its series were drawn on another x scale.
 - A saved streaming plot keeps its live time window (`Axes::presented_buffer()` and a pinned right

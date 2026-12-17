@@ -22,30 +22,17 @@ namespace spectra::agent
 {
 
 // ─── Apply a DiffOp directly to a live Figure object ─────────────────────────
-// `where` locates a series op's target in the live Figure (op.series_index is
-// figure-wide); without it op.axes_index / op.series_index are used as is.
-inline void apply_diff_op_to_figure(spectra::Figure&                         fig,
-                                    const spectra::ipc::DiffOp&              op,
-                                    const spectra::agent::LiveSeriesIndex*   where  = nullptr,
-                                    const spectra::ipc::SnapshotFigureState* cached = nullptr)
+// @p base is the axes the op names (op.axes_index), @p series the series
+// (op.series_index); either may be null when the op names none or it does
+// not exist.
+inline void apply_diff_op_to(spectra::Figure&            fig,
+                             const spectra::ipc::DiffOp& op,
+                             spectra::AxesBase*          base,
+                             spectra::Series*            series)
 {
-    // Locate the live series addressed by a series-level op.
-    auto find_live_series = [&]() -> spectra::Series*
-    {
-        const uint32_t axes_index   = where ? where->axes_index : op.axes_index;
-        const uint32_t series_index = where ? where->series_index : op.series_index;
-        auto*          ax           = live_axes_at(fig, axes_index, cached);
-        if (!ax)
-            return nullptr;
-        auto& series_vec = ax->series_mut();
-        if (series_index >= series_vec.size() || !series_vec[series_index])
-            return nullptr;
-        return series_vec[series_index].get();
-    };
-
-    auto* base = live_axes_at(fig, op.axes_index, cached);
-    auto* ax2d = dynamic_cast<spectra::Axes*>(base);
-    auto* ax3d = dynamic_cast<spectra::Axes3D*>(base);
+    auto  find_live_series = [series]() { return series; };
+    auto* ax2d             = dynamic_cast<spectra::Axes*>(base);
+    auto* ax3d             = dynamic_cast<spectra::Axes3D*>(base);
 
     switch (op.type)
     {
@@ -341,6 +328,26 @@ inline void apply_diff_op_to_figure(spectra::Figure&                         fig
         default:
             break;
     }
+}
+
+// The same, with the op's axes and series located in @p fig: @p where locates
+// a series op's target (op.series_index is figure-wide); without it
+// op.axes_index / op.series_index are used as is.
+inline void apply_diff_op_to_figure(spectra::Figure&                         fig,
+                                    const spectra::ipc::DiffOp&              op,
+                                    const spectra::agent::LiveSeriesIndex*   where  = nullptr,
+                                    const spectra::ipc::SnapshotFigureState* cached = nullptr)
+{
+    const uint32_t   axes_index   = where ? where->axes_index : op.axes_index;
+    const uint32_t   series_index = where ? where->series_index : op.series_index;
+    spectra::Series* series       = nullptr;
+    if (auto* ax = live_axes_at(fig, axes_index, cached))
+    {
+        auto& series_vec = ax->series_mut();
+        if (series_index < series_vec.size())
+            series = series_vec[series_index].get();
+    }
+    apply_diff_op_to(fig, op, live_axes_at(fig, op.axes_index, cached), series);
 }
 
 }   // namespace spectra::agent

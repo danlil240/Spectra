@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <spectra/logger.hpp>
 #include <spectra/window_defaults.hpp>
 #include <unordered_map>
 
@@ -298,21 +299,26 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
     {
         case ipc::EvtInputPayload::InputType::SCROLL:
         {
-            auto snap = ctx.fig_model.snapshot({input->figure_id});
-            if (!snap.figures.empty() && input->axes_index < snap.figures[0].axes.size())
+            double x_min = 0, x_max = 0, y_min = 0, y_max = 0;
+            if (ctx.fig_model.accepts_requests(input->figure_id)
+                && ctx.fig_model.get_axis_limits(input->figure_id,
+                                                 input->axes_index,
+                                                 x_min,
+                                                 x_max,
+                                                 y_min,
+                                                 y_max))
             {
-                const auto& ax   = snap.figures[0].axes[input->axes_index];
-                double      zoom = 1.0 - input->y * 0.1;
+                double zoom = 1.0 - input->y * 0.1;
                 if (zoom < 0.1)
                     zoom = 0.1;
                 if (zoom > 10.0)
                     zoom = 10.0;
                 // Zooming by hand stops a topic-fed axes from following its data.
                 ctx.fig_model.set_follow_data(input->figure_id, input->axes_index, false);
-                double cx = (ax.x_min + ax.x_max) * 0.5;
-                double cy = (ax.y_min + ax.y_max) * 0.5;
-                double hw = (ax.x_max - ax.x_min) * 0.5 * zoom;
-                double hh = (ax.y_max - ax.y_min) * 0.5 * zoom;
+                double cx = (x_min + x_max) * 0.5;
+                double cy = (y_min + y_max) * 0.5;
+                double hw = (x_max - x_min) * 0.5 * zoom;
+                double hh = (y_max - y_min) * 0.5 * zoom;
                 auto   op = ctx.fig_model.set_axis_limits(input->figure_id,
                                                         input->axes_index,
                                                         cx - hw,
@@ -328,10 +334,10 @@ HandleResult handle_evt_input(DaemonContext& ctx, ClientSlot& /*slot*/, const ip
         {
             if (input->key == 'G' || input->key == 'g')
             {
-                auto snap = ctx.fig_model.snapshot({input->figure_id});
-                if (!snap.figures.empty() && input->axes_index < snap.figures[0].axes.size())
+                bool cur = false;
+                if (ctx.fig_model.accepts_requests(input->figure_id)
+                    && ctx.fig_model.get_grid_visible(input->figure_id, input->axes_index, cur))
                 {
-                    bool cur = snap.figures[0].axes[input->axes_index].grid_visible;
                     auto op =
                         ctx.fig_model.set_grid_visible(input->figure_id, input->axes_index, !cur);
                     diff.ops.push_back(op);
@@ -502,6 +508,13 @@ HandleResult handle_document_message(DaemonContext& ctx, ClientSlot& slot, const
     switch (event->kind)
     {
         case Kind::Full:
+            if (event->series_from)
+            {
+                // The backend's own message to windows: an app sends whole
+                // figures.
+                SPECTRA_LOG_WARN("daemon", "an app sent a kept-samples document; ignored");
+                break;
+            }
             if (!ctx.fig_model.is_document_figure(id))
             {
                 slot.unclaimed_documents[id] = std::move(event->document);

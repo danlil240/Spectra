@@ -448,6 +448,9 @@ int main(int argc, char* argv[])
                 case MessageType::REQ_UPDATE_BATCH:
                     result = handle_req_update_batch(ctx, *it, msg);
                     break;
+                case MessageType::REQ_SET_PROPERTIES:
+                    result = handle_req_set_properties(ctx, *it, msg);
+                    break;
                 case MessageType::REQ_DESTROY_FIGURE:
                     result = handle_req_destroy_figure(ctx, *it, msg);
                     break;

@@ -372,6 +372,103 @@ impl<'a> flatbuffers::Verifiable for InputType {
 }
 
 impl flatbuffers::SimpleToVerifyInSlice for InputType {}
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MIN_PROPERTY_NODE: u8 = 0;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MAX_PROPERTY_NODE: u8 = 4;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+#[allow(non_camel_case_types)]
+pub const ENUM_VALUES_PROPERTY_NODE: [PropertyNode; 5] = [
+  PropertyNode::FIGURE,
+  PropertyNode::AXES,
+  PropertyNode::SERIES,
+  PropertyNode::SERIES_KIND,
+  PropertyNode::ANNOTATION,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(transparent)]
+pub struct PropertyNode(pub u8);
+#[allow(non_upper_case_globals)]
+impl PropertyNode {
+  pub const FIGURE: Self = Self(0);
+  pub const AXES: Self = Self(1);
+  pub const SERIES: Self = Self(2);
+  pub const SERIES_KIND: Self = Self(3);
+  pub const ANNOTATION: Self = Self(4);
+
+  pub const ENUM_MIN: u8 = 0;
+  pub const ENUM_MAX: u8 = 4;
+  pub const ENUM_VALUES: &'static [Self] = &[
+    Self::FIGURE,
+    Self::AXES,
+    Self::SERIES,
+    Self::SERIES_KIND,
+    Self::ANNOTATION,
+  ];
+  /// Returns the variant's name or "" if unknown.
+  pub fn variant_name(self) -> Option<&'static str> {
+    match self {
+      Self::FIGURE => Some("FIGURE"),
+      Self::AXES => Some("AXES"),
+      Self::SERIES => Some("SERIES"),
+      Self::SERIES_KIND => Some("SERIES_KIND"),
+      Self::ANNOTATION => Some("ANNOTATION"),
+      _ => None,
+    }
+  }
+}
+impl core::fmt::Debug for PropertyNode {
+  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+    if let Some(name) = self.variant_name() {
+      f.write_str(name)
+    } else {
+      f.write_fmt(format_args!("<UNKNOWN {:?}>", self.0))
+    }
+  }
+}
+impl<'a> flatbuffers::Follow<'a> for PropertyNode {
+  type Inner = Self;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    let b = flatbuffers::read_scalar_at::<u8>(buf, loc);
+    Self(b)
+  }
+}
+
+impl flatbuffers::Push for PropertyNode {
+    type Output = PropertyNode;
+    #[inline]
+    unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
+        flatbuffers::emplace_scalar::<u8>(dst, self.0);
+    }
+}
+
+impl flatbuffers::EndianScalar for PropertyNode {
+  type Scalar = u8;
+  #[inline]
+  fn to_little_endian(self) -> u8 {
+    self.0.to_le()
+  }
+  #[inline]
+  #[allow(clippy::wrong_self_convention)]
+  fn from_little_endian(v: u8) -> Self {
+    let b = u8::from_le(v);
+    Self(b)
+  }
+}
+
+impl<'a> flatbuffers::Verifiable for PropertyNode {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    u8::run_verifier(v, pos)
+  }
+}
+
+impl flatbuffers::SimpleToVerifyInSlice for PropertyNode {}
 pub enum HelloPayloadOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -4646,6 +4743,8 @@ impl<'a> StateDocumentPayload<'a> {
   pub const VT_LIVE_FPS: flatbuffers::VOffsetT = 10;
   pub const VT_FULL: flatbuffers::VOffsetT = 12;
   pub const VT_DOC: flatbuffers::VOffsetT = 14;
+  pub const VT_KEEP_SAMPLES: flatbuffers::VOffsetT = 16;
+  pub const VT_SERIES_FROM: flatbuffers::VOffsetT = 18;
 
   #[inline]
   pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
@@ -4659,9 +4758,11 @@ impl<'a> StateDocumentPayload<'a> {
     let mut builder = StateDocumentPayloadBuilder::new(_fbb);
     builder.add_revision(args.revision);
     builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.series_from { builder.add_series_from(x); }
     if let Some(x) = args.doc { builder.add_doc(x); }
     builder.add_live_fps(args.live_fps);
     builder.add_window_group(args.window_group);
+    builder.add_keep_samples(args.keep_samples);
     builder.add_full(args.full);
     builder.finish()
   }
@@ -4709,6 +4810,20 @@ impl<'a> StateDocumentPayload<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(StateDocumentPayload::VT_DOC, None)}
   }
+  #[inline]
+  pub fn keep_samples(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(StateDocumentPayload::VT_KEEP_SAMPLES, Some(false)).unwrap()}
+  }
+  #[inline]
+  pub fn series_from(&self) -> Option<flatbuffers::Vector<'a, i32>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, i32>>>(StateDocumentPayload::VT_SERIES_FROM, None)}
+  }
 }
 
 impl flatbuffers::Verifiable for StateDocumentPayload<'_> {
@@ -4724,6 +4839,8 @@ impl flatbuffers::Verifiable for StateDocumentPayload<'_> {
      .visit_field::<f32>("live_fps", Self::VT_LIVE_FPS, false)?
      .visit_field::<bool>("full", Self::VT_FULL, false)?
      .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("doc", Self::VT_DOC, false)?
+     .visit_field::<bool>("keep_samples", Self::VT_KEEP_SAMPLES, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, i32>>>("series_from", Self::VT_SERIES_FROM, false)?
      .finish();
     Ok(())
   }
@@ -4735,6 +4852,8 @@ pub struct StateDocumentPayloadArgs<'a> {
     pub live_fps: f32,
     pub full: bool,
     pub doc: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub keep_samples: bool,
+    pub series_from: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, i32>>>,
 }
 impl<'a> Default for StateDocumentPayloadArgs<'a> {
   #[inline]
@@ -4746,6 +4865,8 @@ impl<'a> Default for StateDocumentPayloadArgs<'a> {
       live_fps: 0.0,
       full: false,
       doc: None,
+      keep_samples: false,
+      series_from: None,
     }
   }
 }
@@ -4780,6 +4901,14 @@ impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> StateDocumentPayloadBuilder<'a,
     self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateDocumentPayload::VT_DOC, doc);
   }
   #[inline]
+  pub fn add_keep_samples(&mut self, keep_samples: bool) {
+    self.fbb_.push_slot::<bool>(StateDocumentPayload::VT_KEEP_SAMPLES, keep_samples, false);
+  }
+  #[inline]
+  pub fn add_series_from(&mut self, series_from: flatbuffers::WIPOffset<flatbuffers::Vector<'b , i32>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(StateDocumentPayload::VT_SERIES_FROM, series_from);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> StateDocumentPayloadBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     StateDocumentPayloadBuilder {
@@ -4803,6 +4932,8 @@ impl core::fmt::Debug for StateDocumentPayload<'_> {
       ds.field("live_fps", &self.live_fps());
       ds.field("full", &self.full());
       ds.field("doc", &self.doc());
+      ds.field("keep_samples", &self.keep_samples());
+      ds.field("series_from", &self.series_from());
       ds.finish()
   }
 }
@@ -7103,6 +7234,188 @@ impl core::fmt::Debug for ReqReconnectPayload<'_> {
     let mut ds = f.debug_struct("ReqReconnectPayload");
       ds.field("session_id", &self.session_id());
       ds.field("session_token", &self.session_token());
+      ds.finish()
+  }
+}
+pub enum ReqSetPropertiesPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqSetPropertiesPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqSetPropertiesPayload<'a> {
+  type Inner = ReqSetPropertiesPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqSetPropertiesPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_NODE: flatbuffers::VOffsetT = 6;
+  pub const VT_INDEX: flatbuffers::VOffsetT = 8;
+  pub const VT_ANNOTATION: flatbuffers::VOffsetT = 10;
+  pub const VT_PROPS: flatbuffers::VOffsetT = 12;
+  pub const VT_STATE: flatbuffers::VOffsetT = 14;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqSetPropertiesPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqSetPropertiesPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<ReqSetPropertiesPayload<'bldr>> {
+    let mut builder = ReqSetPropertiesPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    if let Some(x) = args.state { builder.add_state(x); }
+    if let Some(x) = args.props { builder.add_props(x); }
+    builder.add_annotation(args.annotation);
+    builder.add_index(args.index);
+    builder.add_node(args.node);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqSetPropertiesPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn node(&self) -> PropertyNode {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<PropertyNode>(ReqSetPropertiesPayload::VT_NODE, Some(PropertyNode::FIGURE)).unwrap()}
+  }
+  #[inline]
+  pub fn index(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetPropertiesPayload::VT_INDEX, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn annotation(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(ReqSetPropertiesPayload::VT_ANNOTATION, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn props(&self) -> Option<flatbuffers::Vector<'a, u16>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u16>>>(ReqSetPropertiesPayload::VT_PROPS, None)}
+  }
+  #[inline]
+  pub fn state(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(ReqSetPropertiesPayload::VT_STATE, None)}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqSetPropertiesPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<PropertyNode>("node", Self::VT_NODE, false)?
+     .visit_field::<u32>("index", Self::VT_INDEX, false)?
+     .visit_field::<u32>("annotation", Self::VT_ANNOTATION, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u16>>>("props", Self::VT_PROPS, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("state", Self::VT_STATE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqSetPropertiesPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub node: PropertyNode,
+    pub index: u32,
+    pub annotation: u32,
+    pub props: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u16>>>,
+    pub state: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+}
+impl<'a> Default for ReqSetPropertiesPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    ReqSetPropertiesPayloadArgs {
+      figure_id: 0,
+      node: PropertyNode::FIGURE,
+      index: 0,
+      annotation: 0,
+      props: None,
+      state: None,
+    }
+  }
+}
+
+pub struct ReqSetPropertiesPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqSetPropertiesPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqSetPropertiesPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_node(&mut self, node: PropertyNode) {
+    self.fbb_.push_slot::<PropertyNode>(ReqSetPropertiesPayload::VT_NODE, node, PropertyNode::FIGURE);
+  }
+  #[inline]
+  pub fn add_index(&mut self, index: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetPropertiesPayload::VT_INDEX, index, 0);
+  }
+  #[inline]
+  pub fn add_annotation(&mut self, annotation: u32) {
+    self.fbb_.push_slot::<u32>(ReqSetPropertiesPayload::VT_ANNOTATION, annotation, 0);
+  }
+  #[inline]
+  pub fn add_props(&mut self, props: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u16>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetPropertiesPayload::VT_PROPS, props);
+  }
+  #[inline]
+  pub fn add_state(&mut self, state: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(ReqSetPropertiesPayload::VT_STATE, state);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqSetPropertiesPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqSetPropertiesPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqSetPropertiesPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqSetPropertiesPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqSetPropertiesPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("node", &self.node());
+      ds.field("index", &self.index());
+      ds.field("annotation", &self.annotation());
+      ds.field("props", &self.props());
+      ds.field("state", &self.state());
       ds.finish()
   }
 }

@@ -853,14 +853,17 @@ std::optional<AckStatePayload> decode_fb_ack_state(std::span<const uint8_t> data
 std::vector<uint8_t> encode_fb_state_document(const StateDocumentPayload& p)
 {
     flatbuffers::FlatBufferBuilder fbb(64 + p.doc.size());
-    const auto                     doc = fbb.CreateVector(p.doc);
+    const auto                     doc  = fbb.CreateVector(p.doc);
+    const auto                     from = p.keep_samples ? fbb.CreateVector(p.series_from) : 0;
     fbb.Finish(fb::CreateStateDocumentPayload(fbb,
                                               p.figure_id,
                                               p.revision,
                                               p.window_group,
                                               p.live_fps,
                                               p.full,
-                                              doc));
+                                              doc,
+                                              p.keep_samples,
+                                              from));
     return finalize(fbb);
 }
 
@@ -878,6 +881,9 @@ std::optional<StateDocumentPayload> decode_fb_state_document(std::span<const uin
     p.full         = f->full();
     if (f->doc())
         p.doc.assign(f->doc()->begin(), f->doc()->end());
+    p.keep_samples = f->keep_samples();
+    if (f->series_from())
+        p.series_from.assign(f->series_from()->begin(), f->series_from()->end());
     return p;
 }
 
@@ -1298,6 +1304,41 @@ std::optional<ReqAppendDataPayload> decode_fb_req_append_data(std::span<const ui
         for (auto v2 : *fb->data())
             p.data.push_back(v2);
     }
+    return p;
+}
+
+std::vector<uint8_t> encode_fb_req_set_properties(const ReqSetPropertiesPayload& p)
+{
+    flatbuffers::FlatBufferBuilder fbb(128 + p.state.size() + 2 * p.props.size());
+    const auto                     props = fbb.CreateVector(p.props);
+    const auto                     state = fbb.CreateVector(p.state);
+    fbb.Finish(fb::CreateReqSetPropertiesPayload(fbb,
+                                                 p.figure_id,
+                                                 static_cast<fb::PropertyNode>(p.node),
+                                                 p.index,
+                                                 p.annotation,
+                                                 props,
+                                                 state));
+    return finalize(fbb);
+}
+
+std::optional<ReqSetPropertiesPayload> decode_fb_req_set_properties(std::span<const uint8_t> data)
+{
+    flatbuffers::Verifier v(data.data(), data.size());
+    if (!v.VerifyBuffer<fb::ReqSetPropertiesPayload>())
+        return std::nullopt;
+    const auto* f = flatbuffers::GetRoot<fb::ReqSetPropertiesPayload>(data.data());
+    if (static_cast<uint8_t>(f->node()) > static_cast<uint8_t>(PropertyNode::Annotation))
+        return std::nullopt;
+    ReqSetPropertiesPayload p;
+    p.figure_id  = f->figure_id();
+    p.node       = static_cast<PropertyNode>(f->node());
+    p.index      = f->index();
+    p.annotation = f->annotation();
+    if (f->props())
+        p.props.assign(f->props()->begin(), f->props()->end());
+    if (f->state())
+        p.state.assign(f->state()->begin(), f->state()->end());
     return p;
 }
 

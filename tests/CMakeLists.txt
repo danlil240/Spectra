@@ -122,6 +122,7 @@ set(SPECTRA_UNIT_TESTS
     test_bugfix_core_stats
     test_bugfix_daemon_agent
     test_daemon_documents
+    test_set_properties
     test_bugfix_data
     test_bugfix_embed
     test_bugfix_io_misc

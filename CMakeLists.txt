@@ -1290,7 +1290,11 @@ if(SPECTRA_BUILD_APPS AND SPECTRA_RUNTIME_MODE STREQUAL "multiproc")
         target_include_directories(spectra-backend PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
             ${CMAKE_CURRENT_BINARY_DIR}/generated
+            ${CMAKE_CURRENT_BINARY_DIR}/generated/flatbuffers   # document state (src/doc)
         )
+        # The model sets properties through the document state (src/doc).
+        target_include_directories(spectra-backend SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
+        add_dependencies(spectra-backend spectra_flatbuffers_gen)
     endif()
 
     # spectra-window agent — uses the SAME UI stack as inproc

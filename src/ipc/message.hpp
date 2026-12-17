@@ -73,6 +73,7 @@ enum class MessageType : uint16_t
     REQ_CLOSE_FIGURE    = 0x0508,
     REQ_APPEND_DATA     = 0x0509,
     REQ_UPDATE_BATCH    = 0x050A,   // Multiple property changes in one message
+    REQ_SET_PROPERTIES  = 0x050B,   // Properties of one node by ID (protocol 1.2)
 
     // Python → Backend: queries
     REQ_GET_SNAPSHOT  = 0x0510,
@@ -618,6 +619,11 @@ struct StateDocumentPayload
     float                live_fps     = 0.0f;   // as SnapshotFigureState::live_fps
     bool                 full         = false;
     std::vector<uint8_t> doc;
+    // full only: the receiver's samples are kept, moved by series_from
+    // (series i takes those of its previous series series_from[i]; -1 = a
+    // new series).  The samples that follow are the new and changed ones.
+    bool                 keep_samples = false;
+    std::vector<int32_t> series_from;
 };
 
 // One samples buffer (doc::encode_samples()) of series @p series_index, in
@@ -769,6 +775,29 @@ struct ReqAppendDataPayload
 struct ReqUpdateBatchPayload
 {
     std::vector<ReqUpdatePropertyPayload> updates;
+};
+
+// The node of a figure a REQ_SET_PROPERTIES names (spectra_ipc.fbs).
+enum class PropertyNode : uint8_t
+{
+    Figure     = 0,   // doc::fb::FigureState
+    Axes       = 1,   // AxesState, or Axes3DState for a 3D axes
+    Series     = 2,   // SeriesState
+    SeriesKind = 3,   // the series type's own table (LineState, BarState, ...)
+    Annotation = 4,   // AnnotationState of a 2D axes' annotation
+};
+
+// Client → Backend: set properties @p props (property IDs of the node's
+// table, doc_state_props.hpp) of one node to their values in @p state, a
+// buffer of that table which may hold only them.
+struct ReqSetPropertiesPayload
+{
+    uint64_t              figure_id  = 0;
+    PropertyNode          node       = PropertyNode::Figure;
+    uint32_t              index      = 0;   // the axes or series, client numbering
+    uint32_t              annotation = 0;   // Annotation: its index in the axes
+    std::vector<uint16_t> props;
+    std::vector<uint8_t>  state;
 };
 
 // Python → Backend: reconnect to existing session.

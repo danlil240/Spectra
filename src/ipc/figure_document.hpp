@@ -101,6 +101,24 @@ std::vector<Message> document_messages(const FigureDocument& d,
                                        WindowId              wid,
                                        Revision              revision);
 
+// The messages of a structure change for receivers that have the figure:
+// its document, @p series_from (series i keeps the samples of the receiver's
+// series series_from[i], -1 for a new series), then d.samples, the samples
+// of the new and changed series only.
+std::vector<Message> restructure_messages(const FigureDocument&    d,
+                                          std::span<const int32_t> series_from,
+                                          SessionId                sid,
+                                          WindowId                 wid,
+                                          Revision                 revision);
+
+// A receiver's copy after a structure change: gives @p next the samples of
+// @p previous (moved out of it) moved by @p series_from, before the samples
+// @p next brought.  False, and @p next unchanged, when the map does not fit
+// the two documents (wrong size, an index out of range or twice).
+bool keep_samples(FigureDocument&          previous,
+                  FigureDocument&          next,
+                  std::span<const int32_t> series_from);
+
 // A changed-properties STATE_DOCUMENT and a lone STATE_SAMPLES.
 Message properties_message(const FigureDocument& d, SessionId sid, WindowId wid, Revision revision);
 Message samples_message(uint64_t figure_id, const FigureSamples& s, SessionId sid, WindowId wid);
@@ -121,6 +139,10 @@ class DocumentReceiver
         Revision       revision = 0;
         FigureDocument document;
         FigureSamples  samples;
+        // Full only: a structure change of a figure the receiver has.  Its
+        // samples are those of the new and changed series; the rest come from
+        // the receiver's copy (with_kept_samples()).
+        std::optional<std::vector<int32_t>> series_from;
     };
 
     static bool handles(MessageType type);
@@ -132,8 +154,9 @@ class DocumentReceiver
    private:
     struct Pending
     {
-        FigureDocument document;
-        Revision       revision = 0;
+        FigureDocument                      document;
+        Revision                            revision = 0;
+        std::optional<std::vector<int32_t>> series_from;
     };
     std::unordered_map<uint64_t, Pending> pending_;
 };

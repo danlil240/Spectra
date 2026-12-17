@@ -261,13 +261,14 @@ HandleResult handle_req_subscribe_topic(DaemonContext&      ctx,
                   << " for topic drag-drop: " << req->name << "\n";
     }
 
-    if (!ctx.fig_model.has_figure(req->figure_id))
+    if (std::string why; !ctx.fig_model.accepts_requests(req->figure_id, &why))
     {
+        // An unknown figure, or one its app draws.
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
-                      404,
-                      "Figure not found");
+                      ctx.fig_model.has_figure(req->figure_id) ? 403 : 404,
+                      why);
         return HandleResult::Continue;
     }
     if (!ctx.topics.exists(req->name))

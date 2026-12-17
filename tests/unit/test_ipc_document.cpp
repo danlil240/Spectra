@@ -476,6 +476,20 @@ TEST(IpcDocument, PayloadsRoundTrip)
     EXPECT_EQ(back->live_fps, 30.0f);
     EXPECT_TRUE(back->full);
     EXPECT_EQ(back->doc, p.doc);
+    EXPECT_FALSE(back->keep_samples);
+    EXPECT_TRUE(back->series_from.empty());
+
+    p.keep_samples = true;
+    p.series_from  = {2, -1, 0};
+    back           = ipc::decode_state_document(ipc::encode_state_document(p));
+    ASSERT_TRUE(back.has_value());
+    EXPECT_TRUE(back->keep_samples);
+    EXPECT_EQ(back->series_from, p.series_from);
+    p.series_from = {};   // a figure left with no series keeps none
+    back          = ipc::decode_state_document(ipc::encode_state_document(p));
+    ASSERT_TRUE(back.has_value());
+    EXPECT_TRUE(back->keep_samples);
+    EXPECT_TRUE(back->series_from.empty());
 
     ipc::StateSamplesPayload s;
     s.figure_id    = 7;
@@ -491,4 +505,43 @@ TEST(IpcDocument, PayloadsRoundTrip)
     auto eback = ipc::decode_state_document_end(ipc::encode_state_document_end({7}));
     ASSERT_TRUE(eback.has_value());
     EXPECT_EQ(eback->figure_id, 7u);
+}
+
+// A structure change keeps the samples a receiver has: the map moves them,
+// and only the new series' samples travel.  A map that does not fit the two
+// documents is refused, leaving the new document as it came.
+TEST(IpcDocument, AStructureChangeKeepsTheReceiversSamples)
+{
+    Figure                   app;
+    auto&                    ax = app.subplot(1, 1, 1);
+    const std::vector<float> x{0.f, 1.f, 2.f};
+    ax.line(x, std::vector<float>{1.f, 2.f, 3.f}).label("a");
+    ax.line(x, std::vector<float>{4.f, 5.f, 6.f}).label("b");
+    auto before = ipc::capture_figure_document(app, 1);
+    ASSERT_TRUE(before);
+
+    // A new series in front, "a" removed: the new order is new, b.
+    ax.remove_series(0);
+    ax.scatter(x, std::vector<float>{7.f, 8.f, 9.f}).label("new");
+    std::swap(ax.series_mut()[0], ax.series_mut()[1]);
+    auto after = ipc::capture_figure_document(app, 1);
+    ASSERT_TRUE(after);
+    ipc::FigureDocument next;
+    next.figure_id = 1;
+    next.doc       = after->doc;
+    for (const auto& s : after->samples)
+        if (s.series_index == 0)
+            next.store(s);   // the new series only
+
+    ipc::FigureDocument bad_next = next, kept = *before;
+    EXPECT_FALSE(ipc::keep_samples(kept, bad_next, std::vector<int32_t>{-1}));      // size
+    EXPECT_FALSE(ipc::keep_samples(kept, bad_next, std::vector<int32_t>{-1, 2}));   // range
+    EXPECT_FALSE(ipc::keep_samples(kept, bad_next, std::vector<int32_t>{1, 1}));    // twice
+    EXPECT_EQ(bad_next.samples.size(), next.samples.size());
+
+    ASSERT_TRUE(ipc::keep_samples(kept, next, std::vector<int32_t>{-1, 1}));
+    auto built = ipc::build_figure(next);
+    ASSERT_TRUE(built);
+    test::expect_same_doc(capture_document(*built), capture_document(app));
+    test::expect_same_samples(test::samples_of(*built, BLOCK), test::samples_of(app, BLOCK));
 }

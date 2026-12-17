@@ -152,7 +152,8 @@ bool is_window(const ClientSlot& c)
 
 void publish_to_windows(DaemonContext&               ctx,
                         const ipc::StateDiffPayload& diff,
-                        ipc::WindowId                skip_window)
+                        ipc::WindowId                skip_window,
+                        std::span<const uint64_t>    changed)
 {
     const auto sid      = ctx.graph.session_id();
     auto       shown_by = [&](const ClientSlot& c, uint64_t id)
@@ -170,21 +171,24 @@ void publish_to_windows(DaemonContext&               ctx,
     ipc::StateDiffPayload rest;
     rest.base_revision = diff.base_revision;
     rest.new_revision  = diff.new_revision;
-    auto updates       = ctx.fig_model.window_updates(diff, sid, rest, shown);
+    auto updates       = ctx.fig_model.window_updates(diff, sid, rest, shown, changed);
     for (auto& c : ctx.clients)
     {
         if (!is_window(c))
             continue;
         if (!rest.ops.empty())
             send_state_diff(*c.conn, c.window_id, sid, rest);
-        if (c.window_id == skip_window)
-            continue;
         for (auto& u : updates)
         {
             if (!shown_by(c, u.figure_id))
                 continue;
-            for (auto& m : u.messages)
+            // The window a change came from has its properties (and may be
+            // panning past them); samples and structure it takes like the
+            // others, so that every window holds what the model sent.
+            const size_t first = c.window_id == skip_window && u.properties_first ? 1 : 0;
+            for (size_t i = first; i < u.messages.size(); ++i)
             {
+                auto& m            = u.messages[i];
                 m.header.window_id = c.window_id;
                 c.conn->send(m);
             }

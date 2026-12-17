@@ -194,6 +194,17 @@ bool apply_document_event(DocumentCache&                          cache,
     const uint64_t id = e.document.figure_id;
     if (e.kind == Kind::Full)
     {
+        if (e.series_from)
+        {
+            auto had = cache.find(id);
+            if (had == cache.end()
+                || !spectra::ipc::keep_samples(had->second, e.document, *e.series_from))
+                // Only the backend's own mistake gets here: the series that
+                // kept their samples are empty in this window.
+                SPECTRA_LOG_WARN("window",
+                                 "figure {}: the series map does not fit what this window has",
+                                 id);
+        }
         cache[id] = std::move(e.document);
         return true;
     }

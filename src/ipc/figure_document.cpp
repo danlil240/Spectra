@@ -28,11 +28,12 @@ Message make_message(MessageType type, SessionId sid, WindowId wid, std::vector<
     return m;
 }
 
-Message document_message(const FigureDocument& d,
-                         bool                  full,
-                         SessionId             sid,
-                         WindowId              wid,
-                         Revision              revision)
+Message document_message(const FigureDocument&           d,
+                         bool                            full,
+                         SessionId                       sid,
+                         WindowId                        wid,
+                         Revision                        revision,
+                         const std::span<const int32_t>* series_from = nullptr)
 {
     StateDocumentPayload p;
     p.figure_id    = d.figure_id;
@@ -41,6 +42,11 @@ Message document_message(const FigureDocument& d,
     p.live_fps     = d.live_fps;
     p.full         = full;
     p.doc          = d.doc;
+    if (series_from)
+    {
+        p.keep_samples = true;
+        p.series_from.assign(series_from->begin(), series_from->end());
+    }
     return make_message(MessageType::STATE_DOCUMENT, sid, wid, encode_state_document(p));
 }
 
@@ -272,14 +278,17 @@ std::unique_ptr<Figure> build_figure(const FigureDocument& d)
     return figure;
 }
 
-std::vector<Message> document_messages(const FigureDocument& d,
-                                       SessionId             sid,
-                                       WindowId              wid,
-                                       Revision              revision)
+namespace
+{
+std::vector<Message> full_messages(const FigureDocument&           d,
+                                   SessionId                       sid,
+                                   WindowId                        wid,
+                                   Revision                        revision,
+                                   const std::span<const int32_t>* series_from)
 {
     std::vector<Message> out;
     out.reserve(d.samples.size() + 2);
-    out.push_back(document_message(d, true, sid, wid, revision));
+    out.push_back(document_message(d, true, sid, wid, revision, series_from));
     for (const FigureSamples& s : d.samples)
         out.push_back(samples_message(d.figure_id, s, sid, wid));
     out.push_back(make_message(MessageType::STATE_DOCUMENT_END,
@@ -287,6 +296,58 @@ std::vector<Message> document_messages(const FigureDocument& d,
                                wid,
                                encode_state_document_end({d.figure_id})));
     return out;
+}
+}   // namespace
+
+std::vector<Message> document_messages(const FigureDocument& d,
+                                       SessionId             sid,
+                                       WindowId              wid,
+                                       Revision              revision)
+{
+    return full_messages(d, sid, wid, revision, nullptr);
+}
+
+std::vector<Message> restructure_messages(const FigureDocument&    d,
+                                          std::span<const int32_t> series_from,
+                                          SessionId                sid,
+                                          WindowId                 wid,
+                                          Revision                 revision)
+{
+    return full_messages(d, sid, wid, revision, &series_from);
+}
+
+bool keep_samples(FigureDocument&          previous,
+                  FigureDocument&          next,
+                  std::span<const int32_t> series_from)
+{
+    const auto old_doc = doc::decode<doc::fb::FigureDocT>(previous.doc);
+    const auto new_doc = doc::decode<doc::fb::FigureDocT>(next.doc);
+    if (!old_doc || !new_doc || series_from.size() != new_doc->series.size())
+        return false;
+    // Old index -> new index.
+    std::vector<int64_t> to(old_doc->series.size(), -1);
+    for (size_t i = 0; i < series_from.size(); ++i)
+    {
+        const int32_t k = series_from[i];
+        if (k < -1 || k >= static_cast<int64_t>(to.size()) || (k >= 0 && to[size_t(k)] >= 0))
+            return false;
+        if (k >= 0)
+            to[size_t(k)] = static_cast<int64_t>(i);
+    }
+    std::vector<FigureSamples> brought = std::move(next.samples);
+    next.samples.clear();
+    // The kept buffers in the order the receiver had them (a series' first
+    // buffer replaces, the others append).
+    for (FigureSamples& s : previous.samples)
+        if (s.series_index < to.size() && to[s.series_index] >= 0)
+        {
+            s.series_index = static_cast<uint32_t>(to[s.series_index]);
+            next.samples.push_back(std::move(s));
+        }
+    previous.samples.clear();
+    for (FigureSamples& s : brought)
+        next.store(std::move(s));
+    return true;
 }
 
 Message properties_message(const FigureDocument& d, SessionId sid, WindowId wid, Revision revision)
@@ -330,7 +391,10 @@ std::optional<DocumentReceiver::Event> DocumentReceiver::receive(const Message& 
             d.doc          = std::move(p->doc);
             if (p->full)
             {
-                pending_[d.figure_id] = {std::move(d), p->revision};
+                Pending pending{std::move(d), p->revision, std::nullopt};
+                if (p->keep_samples)
+                    pending.series_from = std::move(p->series_from);
+                pending_[pending.document.figure_id] = std::move(pending);
                 return std::nullopt;
             }
             Event e;
@@ -368,9 +432,10 @@ std::optional<DocumentReceiver::Event> DocumentReceiver::receive(const Message& 
             if (it == pending_.end())
                 return std::nullopt;
             Event e;
-            e.kind     = Event::Kind::Full;
-            e.revision = it->second.revision;
-            e.document = std::move(it->second.document);
+            e.kind        = Event::Kind::Full;
+            e.revision    = it->second.revision;
+            e.document    = std::move(it->second.document);
+            e.series_from = std::move(it->second.series_from);
             pending_.erase(it);
             return e;
         }

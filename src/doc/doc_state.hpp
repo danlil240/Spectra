@@ -163,6 +163,29 @@ bool update_document(const fb::FigureDocT& previous, const fb::FigureDocT& next,
 // order): update_document() can go from one to the other.
 bool same_structure(const fb::FigureDocT& a, const fb::FigureDocT& b);
 
+// ─── Properties by ID ───────────────────────────────────────────────────────
+// Set the properties @p props (property IDs of the node's table,
+// doc_state_props.hpp) of a node from @p state, a buffer of that table which
+// may hold only them; the node's other properties keep their values.  False,
+// with the node unchanged, when the buffer does not verify or an ID is not
+// one of the table's.  set_kind_properties() takes the series type's own
+// table (LineState, BarState, ...).
+
+bool set_properties(Figure&                   figure,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_properties(Axes& axes, std::span<const uint16_t> props, std::span<const uint8_t> state);
+bool set_properties(Axes3D& axes, std::span<const uint16_t> props, std::span<const uint8_t> state);
+bool set_properties(TextAnnotation&           annotation,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_properties(Series&                   series,
+                    std::span<const uint16_t> props,
+                    std::span<const uint8_t>  state);
+bool set_kind_properties(Series&                   series,
+                         std::span<const uint16_t> props,
+                         std::span<const uint8_t>  state);
+
 // encode_samples() one buffer at a time: @p write gets each buffer, which
 // lives only during the call.  False when a buffer cannot be made (as
 // encode_samples() returning nothing) or @p write returns false.

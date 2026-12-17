@@ -462,6 +462,24 @@ static bool apply_property_update(FigureModel&              fig_model,
 
 // ─── Handlers ──────────────────────────────────────────────────────────────
 
+// Whether a request may change figure @p figure_id; if not, the client gets
+// an error with the reason (unknown figure: 404; one its app draws: 403).
+static bool may_change(DaemonContext&      ctx,
+                       ClientSlot&         slot,
+                       const ipc::Message& msg,
+                       uint64_t            figure_id)
+{
+    std::string why;
+    if (ctx.fig_model.accepts_requests(figure_id, &why))
+        return true;
+    send_resp_err(*slot.conn,
+                  ctx.graph.session_id(),
+                  msg.header.request_id,
+                  ctx.fig_model.has_figure(figure_id) ? 403 : 404,
+                  why);
+    return false;
+}
+
 HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_create_figure(msg.payload);
@@ -498,13 +516,14 @@ HandleResult handle_req_create_figure(DaemonContext& ctx, ClientSlot& slot, cons
 HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_create_axes(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
     {
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      404,
-                      "Figure not found");
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
         return HandleResult::Continue;
     }
 
@@ -596,13 +615,26 @@ HandleResult handle_req_create_axes(DaemonContext& ctx, ClientSlot& slot, const 
 HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_add_series(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
+    {
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
+        return HandleResult::Continue;
+    }
+
+    // A series goes on an axes the figure has (it is built there at once).
+    if (!ctx.fig_model.has_axes(req->figure_id, req->axes_index))
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
                       msg.header.request_id,
-                      404,
-                      "Figure not found");
+                      400,
+                      "Figure " + std::to_string(req->figure_id) + " has no axes "
+                          + std::to_string(req->axes_index));
         return HandleResult::Continue;
     }
 
@@ -655,13 +687,14 @@ HandleResult handle_req_add_series(DaemonContext& ctx, ClientSlot& slot, const i
 HandleResult handle_req_set_data(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_set_data(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
     {
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      404,
-                      "Figure not found");
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
         return HandleResult::Continue;
     }
 
@@ -720,13 +753,14 @@ HandleResult handle_req_update_property(DaemonContext&      ctx,
                                         const ipc::Message& msg)
 {
     auto req = ipc::decode_req_update_property(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
     {
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      404,
-                      "Figure not found");
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
         return HandleResult::Continue;
     }
 
@@ -913,13 +947,14 @@ HandleResult handle_req_show(DaemonContext& ctx, ClientSlot& slot, const ipc::Me
 HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_append_data(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
     {
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      404,
-                      "Figure not found");
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
         return HandleResult::Continue;
     }
 
@@ -950,13 +985,14 @@ HandleResult handle_req_append_data(DaemonContext& ctx, ClientSlot& slot, const 
 HandleResult handle_req_remove_series(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_remove_series(msg.payload);
-    if (!req || !ctx.fig_model.has_figure(req->figure_id))
+    if (!req || !may_change(ctx, slot, msg, req->figure_id))
     {
-        send_resp_err(*slot.conn,
-                      ctx.graph.session_id(),
-                      msg.header.request_id,
-                      404,
-                      "Figure not found");
+        if (!req)
+            send_resp_err(*slot.conn,
+                          ctx.graph.session_id(),
+                          msg.header.request_id,
+                          404,
+                          "Figure not found");
         return HandleResult::Continue;
     }
 
@@ -1052,6 +1088,43 @@ HandleResult handle_req_close_figure(DaemonContext& ctx, ClientSlot& slot, const
     return HandleResult::Continue;
 }
 
+HandleResult handle_req_set_properties(DaemonContext&      ctx,
+                                       ClientSlot&         slot,
+                                       const ipc::Message& msg)
+{
+    auto req = ipc::decode_req_set_properties(msg.payload);
+    if (!req || req->props.empty())
+    {
+        send_resp_err(*slot.conn,
+                      ctx.graph.session_id(),
+                      msg.header.request_id,
+                      400,
+                      "Bad REQ_SET_PROPERTIES payload");
+        return HandleResult::Continue;
+    }
+    if (!may_change(ctx, slot, msg, req->figure_id))
+        return HandleResult::Continue;
+    std::string why;
+    if (!ctx.fig_model.set_properties(req->figure_id,
+                                      req->node,
+                                      req->index,
+                                      req->annotation,
+                                      req->props,
+                                      req->state,
+                                      &why))
+    {
+        send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, 400, why);
+        return HandleResult::Continue;
+    }
+    ipc::StateDiffPayload none;
+    none.base_revision       = ctx.fig_model.revision() - 1;
+    none.new_revision        = ctx.fig_model.revision();
+    const uint64_t changed[] = {req->figure_id};
+    publish_to_windows(ctx, none, ipc::INVALID_WINDOW, changed);
+    send_resp_ok(*slot.conn, ctx.graph.session_id(), msg.header.request_id);
+    return HandleResult::Continue;
+}
+
 HandleResult handle_req_update_batch(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
 {
     auto req = ipc::decode_req_update_batch(msg.payload);
@@ -1067,6 +1140,14 @@ HandleResult handle_req_update_batch(DaemonContext& ctx, ClientSlot& slot, const
 
     ipc::StateDiffPayload diff;
     auto                  base_rev = ctx.fig_model.revision();
+
+    // A batch that names a figure its app draws is refused whole.
+    for (const auto& upd : req->updates)
+        if (ctx.fig_model.is_document_figure(upd.figure_id))
+        {
+            may_change(ctx, slot, msg, upd.figure_id);
+            return HandleResult::Continue;
+        }
 
     for (const auto& upd : req->updates)
     {

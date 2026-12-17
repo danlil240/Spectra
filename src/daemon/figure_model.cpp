@@ -1576,7 +1576,13 @@ ipc::DiffOp FigureModel::append_series_data(uint64_t                  figure_id,
     {
         op.f1 = now->x_offset();
         op.f2 = now->y_offset();
-        op.f4 = static_cast<double>(series_state(*fd, series_index).point_count);
+        // The count alone: series_state() copies every point.
+        const auto* line_now = slot.placeholder ? nullptr : dynamic_cast<const LineSeries*>(now);
+        const auto* scatter_now =
+            slot.placeholder ? nullptr : dynamic_cast<const ScatterSeries*>(now);
+        op.f4 = static_cast<double>(line_now      ? line_now->point_count()
+                                    : scatter_now ? scatter_now->point_count()
+                                                  : series_state(*fd, series_index).point_count);
     }
     bump_revision();
     return op;

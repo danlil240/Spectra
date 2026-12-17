@@ -108,9 +108,51 @@ std::optional<FigureDocument> capture_figure_document(const Figure& figure, uint
 
 bool same_document_structure(std::span<const uint8_t> a, std::span<const uint8_t> b)
 {
-    const auto x = doc::decode<doc::fb::FigureDocT>(a);
-    const auto y = doc::decode<doc::fb::FigureDocT>(b);
-    return x && y && doc::same_structure(*x, *y);
+    // Read in place: unpacking two documents of a few hundred series costs
+    // more than publishing the property change that asks.
+    auto root = [](std::span<const uint8_t> bytes) -> const doc::fb::FigureDoc*
+    {
+        flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+        if (!verifier.VerifyBuffer<doc::fb::FigureDoc>(nullptr))
+            return nullptr;
+        return flatbuffers::GetRoot<doc::fb::FigureDoc>(bytes.data());
+    };
+    auto same_text = [](const flatbuffers::String* p, const flatbuffers::String* q)
+    {
+        return (p ? p->string_view() : std::string_view{})
+               == (q ? q->string_view() : std::string_view{});
+    };
+    const auto* x = root(a);
+    const auto* y = root(b);
+    if (!x || !y || x->grid_rows() != y->grid_rows() || x->grid_cols() != y->grid_cols())
+        return false;
+    const auto* xa = x->axes();
+    const auto* ya = y->axes();
+    const auto  na = xa ? xa->size() : 0u;
+    if (na != (ya ? ya->size() : 0u))
+        return false;
+    for (flatbuffers::uoffset_t i = 0; i < na; ++i)
+    {
+        const auto* p = xa->Get(i);
+        const auto* q = ya->Get(i);
+        if (!p || !q || p->cell() != q->cell() || p->twin_of() != q->twin_of()
+            || p->axes_type() != q->axes_type())
+            return false;
+    }
+    const auto* xs = x->series();
+    const auto* ys = y->series();
+    const auto  ns = xs ? xs->size() : 0u;
+    if (ns != (ys ? ys->size() : 0u))
+        return false;
+    for (flatbuffers::uoffset_t i = 0; i < ns; ++i)
+    {
+        const auto* p = xs->Get(i);
+        const auto* q = ys->Get(i);
+        if (!p || !q || p->axes() != q->axes() || p->kind_type() != q->kind_type()
+            || !same_text(p->plugin_type(), q->plugin_type()))
+            return false;
+    }
+    return true;
 }
 
 bool update_figure(Figure& figure, std::span<const uint8_t> previous, std::span<const uint8_t> next)

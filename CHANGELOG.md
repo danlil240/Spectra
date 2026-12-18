@@ -11,6 +11,11 @@ summarise the main changes rather than listing every commit.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+Figures are saved as version 8 files, which keep every property and series type; 0.5.3 and older
+cannot open them. `spectra-backend` refuses clients of another IPC protocol version and says why.
+
 ### Added
 
 - Scatter, bar and histogram plots from the GUI: "Plot as" in the CSV column picker, the Plot
@@ -651,7 +656,8 @@ First tagged release.
 - Packaging: `.deb`, `.rpm`, AppImage, macOS and Windows installers, man page and shell
   completions.
 
-[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/danlil240/Spectra/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/danlil240/Spectra/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/danlil240/Spectra/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/danlil240/Spectra/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/danlil240/Spectra/compare/v0.5.0...v0.5.1

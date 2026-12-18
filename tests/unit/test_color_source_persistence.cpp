@@ -400,7 +400,8 @@ TEST(ColorSourcePersistence, DuplicateFigureKeepsColorSources)
     const FigureId dup_id = mgr.duplicate_figure(src_id);
     Figure*        dup    = registry.get(dup_id);
     ASSERT_NE(dup, nullptr);
-    expect_sources(*dup);
+    // The copy goes through the .spectra file, which keeps the palette slot only.
+    expect_sources(*dup, false);
 }
 
 // ─── Daemon: Python named colours as letters ────────────────────────────────

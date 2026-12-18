@@ -80,6 +80,9 @@ summarise the main changes rather than listing every commit.
   They are saved now; older Spectra versions open the new files and skip what they do not know.
 - A saved figure with 2D and 3D subplots reloaded them into the same grid cell, and an empty
   cell before a subplot was dropped; each subplot now loads back into its own cell.
+- Duplicate Figure (and Split with a copy) dropped image, contour, stem, 2D shape, 3D shape,
+  chunked line and plugin series, twin axes, the colorbar and fixed axis limits. The copy now
+  goes through the figure file format, so it keeps everything a saved figure keeps.
 - A C++ program in multi-process mode sends chunked line series to the window. Mesh, shape and
   plugin series are still not shown there; a warning names them.
 - About 150 findings from the round-2 UI/UX QA (IDs in each commit), among them: large Copy Data

@@ -13,8 +13,9 @@ SPECTRA_DOC_SERIES_KIND list in src/doc/generated/doc_state_props.hpp names;
 the document mapping and its round-trip tests go through that list.
 
 The class must also be named in the tests that build one series of every type:
-CopyKeepsEverySeriesType (tests/unit/test_figure_serializer.cpp) and
-SeriesTypesNotSentAreKnown (tests/unit/test_multiproc_snapshot.cpp).
+CopyKeepsEverySeriesType (tests/unit/test_figure_serializer.cpp),
+SeriesTypesNotSentAreKnown (tests/unit/test_multiproc_snapshot.cpp) and
+DuplicateKeepsEverySeriesType (tests/unit/test_figure_manager.cpp).
 
 Usage: tools/check_series_coverage.py [--root DIR]
 """
@@ -34,6 +35,7 @@ DOC_KIND = re.compile(r"#define SPECTRA_DOC_SERIES_KIND\(X\)((?:.*\\\n)*.*)")
 TESTS = [
     "tests/unit/test_figure_serializer.cpp",
     "tests/unit/test_multiproc_snapshot.cpp",
+    "tests/unit/test_figure_manager.cpp",
 ]
 
 

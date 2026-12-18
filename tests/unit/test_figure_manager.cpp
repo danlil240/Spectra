@@ -1,8 +1,22 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <memory>
+#include <set>
 #include <spectra/axes.hpp>
+#include <spectra/axes3d.hpp>
+#include <spectra/chunked_series.hpp>
+#include <spectra/colormap.hpp>
+#include <spectra/custom_series.hpp>
 #include <spectra/figure.hpp>
+#include <spectra/frame.hpp>
+#include <spectra/series3d.hpp>
+#include <spectra/series_image.hpp>
+#include <spectra/series_shapes.hpp>
+#include <spectra/series_shapes3d.hpp>
+#include <spectra/series_stats.hpp>
 #include <string>
+#include <typeindex>
+#include <typeinfo>
 #include <vector>
 
 #include "ui/figures/figure_manager.hpp"
@@ -278,6 +292,289 @@ TEST_F(FigureManagerTest, DuplicateTitleUsesNextAvailableName)
     std::string dup_title = mgr.get_title(dup_id);
     // Duplicate gets next available "Figure N" name, not a copy suffix
     EXPECT_EQ(dup_title, "Figure 2");
+}
+
+namespace
+{
+
+// A figure keeps its 2D axes in axes() and its 3D axes in all_axes(), each
+// with empty slots where the other kind is.
+size_t axes_slots(const Figure& fig)
+{
+    return std::max(fig.axes().size(), fig.all_axes().size());
+}
+
+const AxesBase* axes_at(const Figure& fig, size_t slot)
+{
+    if (slot < fig.all_axes().size() && fig.all_axes()[slot])
+        return fig.all_axes()[slot].get();
+    if (slot < fig.axes().size() && fig.axes()[slot])
+        return fig.axes()[slot].get();
+    return nullptr;
+}
+
+std::vector<float> ramp(size_t n, float scale)
+{
+    std::vector<float> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = static_cast<float>(i) * scale;
+    return v;
+}
+
+void expect_same_color(const Color& a, const Color& b)
+{
+    EXPECT_FLOAT_EQ(a.r, b.r);
+    EXPECT_FLOAT_EQ(a.g, b.g);
+    EXPECT_FLOAT_EQ(a.b, b.b);
+    EXPECT_FLOAT_EQ(a.a, b.a);
+}
+
+}   // namespace
+
+// One series of every Series subclass, each with its own label and colour:
+// the duplicate has the same series, in the same axes and order.
+// tools/check_series_coverage.py fails when a Series subclass is missing here.
+TEST_F(FigureManagerTest, DuplicateKeepsEverySeriesType)
+{
+    FigureConfig cfg;
+    cfg.width       = 800;
+    cfg.height      = 600;
+    auto  owned_fig = std::make_unique<Figure>(cfg);
+    auto& src       = *owned_fig;
+
+    const auto           x   = ramp(8, 1.0f);
+    const auto           y   = ramp(8, 0.5f);
+    const auto           img = ramp(16, 1.0f);
+    std::vector<Series*> made;
+
+    auto& a2 = src.subplot(1, 2, 1);
+    made.push_back(&a2.line(x, y));
+    made.push_back(&a2.scatter(x, y));
+    made.push_back(&a2.imshow(img, 4, 4));
+    made.push_back(&a2.contour(img, 4, 4, 3));
+    made.push_back(&a2.band(x, y, x));
+    auto& box = a2.box_plot();
+    box.add_box(1.0f, y);
+    made.push_back(&box);
+    auto& violin = a2.violin();
+    violin.add_violin(1.0f, y);
+    made.push_back(&violin);
+    made.push_back(&a2.histogram(y, 4));
+    made.push_back(&a2.bar(x, y));
+    made.push_back(&a2.stem(x, y));
+    auto& shapes = a2.shapes();
+    shapes.rect(0.0f, 0.0f, 1.0f, 1.0f);
+    made.push_back(&shapes);
+    auto& chunked = a2.chunked_line();
+    chunked.set_data(x, y);
+    made.push_back(&chunked);
+    auto plugin = std::make_unique<CustomSeries>("plugin_type");
+    made.push_back(plugin.get());
+    a2.series_mut().push_back(std::move(plugin));
+
+    auto&                 a3  = src.subplot3d(1, 2, 2);
+    std::vector<float>    g   = {0.0f, 1.0f};
+    std::vector<float>    z   = {0.0f, 1.0f, 1.0f, 0.0f};
+    std::vector<float>    tri = {0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1};
+    std::vector<uint32_t> idx = {0, 1, 2};
+    made.push_back(&a3.line3d(x, y, x));
+    made.push_back(&a3.scatter3d(x, y, x));
+    made.push_back(&a3.surface(g, g, z));
+    made.push_back(&a3.mesh(tri, idx));
+    auto& shapes3d = a3.shapes3d();
+    shapes3d.sphere(0.0f, 0.0f, 0.0f, 1.0f);
+    made.push_back(&shapes3d);
+
+    for (size_t i = 0; i < made.size(); ++i)
+    {
+        const float t = static_cast<float>(i) / static_cast<float>(made.size());
+        made[i]->label("series " + std::to_string(i));
+        made[i]->color(Color{t, 0.5f, 1.0f - t, 1.0f});
+    }
+
+    // The figure holds exactly one of each Series subclass.
+    const std::set<std::type_index> every_type = {
+        typeid(LineSeries),
+        typeid(ScatterSeries),
+        typeid(ImageSeries),
+        typeid(ContourSeries),
+        typeid(BandSeries),
+        typeid(BoxPlotSeries),
+        typeid(ViolinSeries),
+        typeid(HistogramSeries),
+        typeid(BarSeries),
+        typeid(StemSeries),
+        typeid(ShapeSeries),
+        typeid(ChunkedLineSeries),
+        typeid(CustomSeries),
+        typeid(LineSeries3D),
+        typeid(ScatterSeries3D),
+        typeid(SurfaceSeries),
+        typeid(MeshSeries),
+        typeid(ShapeSeries3D),
+    };
+    std::set<std::type_index> built;
+    for (const Series* s : made)
+        built.insert(typeid(*s));
+    ASSERT_EQ(built, every_type);
+    ASSERT_EQ(made.size(), every_type.size());
+
+    registry_.clear();
+    const FigureId src_id = registry_.register_figure(std::move(owned_fig));
+    FigureManager  mgr(registry_);
+    const FigureId dup_id = mgr.duplicate_figure(src_id);
+    ASSERT_NE(dup_id, INVALID_FIGURE_ID);
+    const Figure* dup = registry_.get(dup_id);
+    ASSERT_NE(dup, nullptr);
+    ASSERT_NE(dup, &src);
+
+    EXPECT_EQ(dup->grid_rows(), src.grid_rows());
+    EXPECT_EQ(dup->grid_cols(), src.grid_cols());
+    ASSERT_EQ(axes_slots(*dup), axes_slots(src));
+    size_t copied = 0;
+    for (size_t a = 0; a < axes_slots(src); ++a)
+    {
+        const AxesBase* in_ax  = axes_at(src, a);
+        const AxesBase* out_ax = axes_at(*dup, a);
+        ASSERT_NE(in_ax, nullptr) << "axes " << a;
+        ASSERT_NE(out_ax, nullptr) << "axes " << a;
+        EXPECT_EQ(typeid(*out_ax), typeid(*in_ax)) << "axes " << a;
+        const auto& in  = in_ax->series();
+        const auto& out = out_ax->series();
+        EXPECT_EQ(out.size(), in.size()) << "axes " << a;
+        for (size_t i = 0; i < std::min(in.size(), out.size()); ++i)
+        {
+            const Series& s = *in[i];
+            const Series& d = *out[i];
+            SCOPED_TRACE("axes " + std::to_string(a) + " series " + std::to_string(i) + " "
+                         + typeid(s).name());
+            EXPECT_EQ(typeid(d), typeid(s));
+            EXPECT_EQ(d.label(), s.label());
+            expect_same_color(d.color(), s.color());
+            EXPECT_NE(&d, &s);
+        }
+        copied += out.size();
+    }
+    EXPECT_EQ(copied, every_type.size());
+}
+
+// The settings the hand-written copy set before the duplicate went through
+// the figure serializer, user colormaps included.  The hand copy lost fixed
+// axis limits: it set the autoscale mode after them.
+TEST_F(FigureManagerTest, DuplicateKeepsAxesAndSeriesStyle)
+{
+    auto  owned_fig         = std::make_unique<Figure>();
+    auto& src               = *owned_fig;
+    src.style().margin_left = 90.0f;
+    src.legend().position   = LegendPosition::TopLeft;
+
+    std::vector<Color> stops = {Color{1.0f, 0.0f, 0.0f, 1.0f},
+                                Color{0.0f, 1.0f, 0.0f, 1.0f},
+                                Color{0.0f, 0.0f, 1.0f, 1.0f}};
+    const Colormap     user  = Colormap::from_colors(stops);
+    const auto         x     = ramp(8, 1.0f);
+    const auto         y     = ramp(8, 0.5f);
+
+    auto& ax = src.subplot(1, 2, 1);
+    ax.title("two d");
+    ax.xlabel("time");
+    ax.ylabel("value");
+    ax.xlim(-1.0, 9.0);
+    ax.ylim(-2.0, 5.0);
+    ax.grid(false);
+    ax.line(x, y).width(3.5f);
+    auto& sc = ax.scatter(x, y);
+    sc.size(7.0f);
+    sc.color_values(y).colormap(user);
+    sc.colormap_range(0.0f, 10.0f);
+    ax.bar(x, y).bar_width(0.4f).categories({"a", "b", "c", "d", "e", "f", "g", "h"});
+
+    auto& a3 = src.subplot3d(1, 2, 2);
+    a3.title("three d");
+    a3.zlim(-3.0, 3.0);
+    a3.camera().azimuth   = 30.0f;
+    a3.camera().elevation = 10.0f;
+    auto& sc3             = a3.scatter3d(x, y, x);
+    sc3.colormap(user);
+    sc3.color_values(y);
+    std::vector<float> g = {0.0f, 1.0f};
+    std::vector<float> z = {0.0f, 1.0f, 1.0f, 0.0f};
+    a3.surface(g, g, z).colormap(user).wireframe(true);
+
+    registry_.clear();
+    const FigureId src_id = registry_.register_figure(std::move(owned_fig));
+    FigureManager  mgr(registry_);
+    const Figure*  dup = registry_.get(mgr.duplicate_figure(src_id));
+    ASSERT_NE(dup, nullptr);
+
+    EXPECT_FLOAT_EQ(dup->style().margin_left, 90.0f);
+    EXPECT_EQ(dup->legend().position, LegendPosition::TopLeft);
+
+    ASSERT_FALSE(dup->axes().empty());
+    const Axes* dax = dup->axes()[0].get();
+    ASSERT_NE(dax, nullptr);
+    EXPECT_EQ(dax->get_title(), "two d");
+    EXPECT_EQ(dax->get_xlabel(), "time");
+    EXPECT_EQ(dax->get_ylabel(), "value");
+    EXPECT_DOUBLE_EQ(dax->x_limits().min, -1.0);
+    EXPECT_DOUBLE_EQ(dax->x_limits().max, 9.0);
+    EXPECT_DOUBLE_EQ(dax->y_limits().min, -2.0);
+    EXPECT_FALSE(dax->grid_enabled());
+    ASSERT_EQ(dax->series().size(), 3u);
+    const auto* dl = dynamic_cast<const LineSeries*>(dax->series()[0].get());
+    const auto* ds = dynamic_cast<const ScatterSeries*>(dax->series()[1].get());
+    const auto* db = dynamic_cast<const BarSeries*>(dax->series()[2].get());
+    ASSERT_NE(dl, nullptr);
+    ASSERT_NE(ds, nullptr);
+    ASSERT_NE(db, nullptr);
+    EXPECT_FLOAT_EQ(dl->width(), 3.5f);
+    EXPECT_EQ(dl->x_data().size(), x.size());
+    EXPECT_FLOAT_EQ(ds->size(), 7.0f);
+    EXPECT_EQ(ds->color_values_data().size(), y.size());
+    EXPECT_TRUE(ds->cmap().is_custom());
+    EXPECT_EQ(ds->cmap().rgba8(), user.rgba8());
+    EXPECT_TRUE(ds->colormap_range_set());
+    EXPECT_FLOAT_EQ(ds->colormap_max(), 10.0f);
+    EXPECT_FLOAT_EQ(db->bar_width(), 0.4f);
+    EXPECT_EQ(db->categories().size(), 8u);
+
+    const Axes3D* d3 = nullptr;
+    for (const auto& a : dup->all_axes())
+        if (auto* p = dynamic_cast<const Axes3D*>(a.get()))
+            d3 = p;
+    ASSERT_NE(d3, nullptr);
+    EXPECT_EQ(d3->get_title(), "three d");
+    EXPECT_DOUBLE_EQ(d3->z_limits().min, -3.0);
+    EXPECT_FLOAT_EQ(d3->camera().azimuth, 30.0f);
+    EXPECT_FLOAT_EQ(d3->camera().elevation, 10.0f);
+    ASSERT_EQ(d3->series().size(), 2u);
+    const auto* ds3 = dynamic_cast<const ScatterSeries3D*>(d3->series()[0].get());
+    const auto* dsf = dynamic_cast<const SurfaceSeries*>(d3->series()[1].get());
+    ASSERT_NE(ds3, nullptr);
+    ASSERT_NE(dsf, nullptr);
+    EXPECT_TRUE(ds3->cmap().is_custom());
+    EXPECT_EQ(ds3->cmap().rgba8(), user.rgba8());
+    EXPECT_TRUE(dsf->cmap().is_custom());
+    EXPECT_EQ(dsf->cmap().rgba8(), user.rgba8());
+    EXPECT_TRUE(dsf->wireframe());
+}
+
+// A duplicate is a still copy: the source's frame callback would change the
+// source's series, so it is not copied.
+TEST_F(FigureManagerTest, DuplicateOfAnimatedFigureIsStatic)
+{
+    Figure* src = registry_.get(first_id_);
+    ASSERT_NE(src, nullptr);
+    src->subplot(1, 1, 1).line(ramp(4, 1.0f), ramp(4, 2.0f));
+    src->animate().fps(30.0f).on_frame([](Frame&) {}).play();
+    ASSERT_TRUE(src->has_animation());
+
+    FigureManager mgr(registry_);
+    const Figure* dup = registry_.get(mgr.duplicate_figure(first_id_));
+    ASSERT_NE(dup, nullptr);
+    EXPECT_FALSE(dup->has_animation());
+    ASSERT_FALSE(dup->axes().empty());
+    EXPECT_EQ(dup->axes()[0]->series().size(), 1u);
 }
 
 // ─── Switch ───────────────────────────────────────────────────────────────────

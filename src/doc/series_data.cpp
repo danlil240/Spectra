@@ -42,9 +42,19 @@ std::span<const T> span_of(const Vec<T>* v)
     return v ? std::span<const T>(v->data(), v->size()) : std::span<const T>{};
 }
 
+// Without samples (NONE) the union is left out, its type too: a type without
+// a value is what strict verifiers (Rust's) refuse.
 std::vector<uint8_t> finish(Builder& b, const Series& s, fb::SeriesSamples type, Off<void> samples)
 {
-    b.Finish(fb::CreateSeriesData(b, s.x_offset(), s.y_offset(), type, samples));
+    fb::SeriesDataBuilder data(b);
+    data.add_x_offset(s.x_offset());
+    data.add_y_offset(s.y_offset());
+    if (type != fb::SeriesSamples::NONE)
+    {
+        data.add_samples(samples);
+        data.add_samples_type(type);
+    }
+    b.Finish(data.Finish());
     const uint8_t* p = b.GetBufferPointer();
     return {p, p + b.GetSize()};
 }

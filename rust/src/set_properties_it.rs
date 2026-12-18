@@ -115,12 +115,8 @@ fn document(s: &Session, id: u64) -> String {
     assert_eq!(resp.payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
     let reply = flatbuffers::root::<fb::RespDocumentPayload>(&resp.payload[1..]).unwrap();
     assert_eq!(reply.figure_id(), id);
-    // Not verified: the backend writes every default (doc::encode), the type
-    // of an absent union too (NONE, no value), which the Rust verifier refuses
-    // as inconsistent; reading it is safe.
-    // SAFETY: the backend's own document, which its C++ verifier accepts.
-    let figure =
-        unsafe { flatbuffers::root_unchecked::<doc::FigureDoc>(reply.doc().unwrap().bytes()) };
+    // Verified: the document must pass Rust's strict union checks too.
+    let figure = flatbuffers::root::<doc::FigureDoc>(reply.doc().unwrap().bytes()).unwrap();
     let mut out = format!("{figure:#?}\n");
     for block in reply.samples().into_iter().flatten() {
         let data = flatbuffers::root::<doc::SeriesData>(block.data().unwrap().bytes()).unwrap();

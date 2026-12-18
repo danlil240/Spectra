@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "doc/generated/doc_state_props.hpp"
@@ -43,18 +44,42 @@ class ShapeSeries3D;
 namespace spectra::doc
 {
 
+// In @p buf, a finished buffer whose root is the doc_state.fbs table named
+// @p root_table ("spectra.doc.fb.FigureDoc"), marks the type of every union
+// that has no value as absent.  Returns false, changing nothing, when such a
+// type sits in a vtable that a table of another type shares (the builder
+// shares equal vtables): build without DedupVtables then.  Throws
+// std::invalid_argument for a @p root_table the schema does not have.
+bool drop_empty_union_types(std::span<uint8_t> buf, std::string_view root_table);
+
 // The FlatBuffers bytes of @p state: what files store and messages carry.
 // Every scalar is written, defaults too, so the bytes do not depend on the
 // schema's defaults: a default changed later cannot change what a saved file
-// means.  Only a field the writer did not know reads as its default.
+// means.  Only a field the writer did not know reads as its default.  The
+// type of a union without a value is left out (drop_empty_union_types): it
+// can only be NONE, and verifiers that check unions strictly (Rust's) refuse
+// a type without its value.
 template <class State>
 std::vector<uint8_t> encode(const State& state)
 {
-    flatbuffers::FlatBufferBuilder fbb;
-    fbb.ForceDefaults(true);
-    fbb.Finish(State::TableType::Pack(fbb, &state));
-    const uint8_t* p = fbb.GetBufferPointer();
-    return {p, p + fbb.GetSize()};
+    const auto pack = [&state](bool dedup_vtables)
+    {
+        flatbuffers::FlatBufferBuilder fbb;
+        fbb.ForceDefaults(true);
+        fbb.DedupVtables(dedup_vtables);
+        fbb.Finish(State::TableType::Pack(fbb, &state));
+        const uint8_t* p = fbb.GetBufferPointer();
+        return std::vector<uint8_t>(p, p + fbb.GetSize());
+    };
+    const char*          root = State::TableType::GetFullyQualifiedName();
+    std::vector<uint8_t> out  = pack(true);
+    if (!drop_empty_union_types(out, root))
+    {
+        // A vtable shared by tables of different types: each its own.
+        out = pack(false);
+        drop_empty_union_types(out, root);
+    }
+    return out;
 }
 
 // The state in @p bytes, or nothing when they are not a valid buffer of it.

@@ -185,6 +185,9 @@ set(SPECTRA_UNIT_TESTS
     test_figure_serializer
     test_doc_state
     test_doc_import
+    test_doc_ops
+    test_doc_ops_history
+    test_doc_ops_sync
     test_ipc_document
     test_native_dialog_policy
     test_file_dialog
@@ -1192,6 +1195,14 @@ if(SPECTRA_BUILD_BENCHMARKS)
     add_spectra_bench(bench_render)
     add_spectra_bench(bench_frame_flow)
     add_spectra_bench(bench_ui)
+
+    # Phase 2a prototype (src/doc/ops): needs the document headers and the test fixture.
+    add_spectra_bench(bench_doc_ops)
+    target_include_directories(bench_doc_ops PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit
+        ${CMAKE_BINARY_DIR}/generated/flatbuffers
+    )
+    target_include_directories(bench_doc_ops SYSTEM PRIVATE ${SPECTRA_FLATBUFFERS_INCLUDE_DIRS})
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/bench_phase2.cpp)
         add_spectra_bench(bench_phase2)

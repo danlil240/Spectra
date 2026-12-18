@@ -974,8 +974,10 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       "Bad REQ_EXPORT_FIGURE payload");
         return HandleResult::Continue;
     }
-    auto snap = ctx.fig_model.snapshot({req->figure_id});
-    if (snap.figures.empty())
+    // document(), not documents(): an export must not change what the
+    // windows count as sent.
+    const auto doc = ctx.fig_model.document(req->figure_id, true);
+    if (!doc)
     {
         send_resp_err(*slot.conn,
                       ctx.graph.session_id(),
@@ -991,11 +993,7 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       req->path);
     // Rendering blocks this loop for the export (typically well under a
     // second); window heartbeats tolerate that.
-    // document(), not documents(): an export must not change what the
-    // windows count as sent.
-    const auto               doc = ctx.fig_model.document(req->figure_id, true);
-    const FigureExportResult res =
-        export_figure_snapshot(snap.figures.front(), *req, doc ? &*doc : nullptr);
+    const FigureExportResult res = export_figure(*doc, *req);
     if (!res.ok())
     {
         SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", req->figure_id, res.message);

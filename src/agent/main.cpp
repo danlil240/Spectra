@@ -16,17 +16,9 @@
 #include <spectra/window_defaults.hpp>
 
 #include "../anim/frame_scheduler.hpp"
-#include "../ipc/annotation_state.hpp"
-#include "../ipc/axes_format_state.hpp"
 #include "../ipc/codec.hpp"
 #include "../ipc/figure_document.hpp"
-#include "../ipc/style_state.hpp"
-#include "figure_cache.hpp"
-#include "live_figure_ops.hpp"
-#include "live_series_index.hpp"
-#include "snapshot_figure_builder.hpp"
 #include "../ipc/message.hpp"
-#include "../ipc/style3d_state.hpp"
 #include "../ipc/transport.hpp"
 #include "../render/renderer.hpp"
 #include "../render/vulkan/vk_backend.hpp"
@@ -87,6 +79,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -157,13 +150,6 @@ void signal_handler(int /*sig*/)
     g_running.store(false, std::memory_order_relaxed);
 }
 
-using spectra::agent::build_figure_from_snapshot;
-using spectra::agent::is_3d_series_type;
-using spectra::agent::live_axes_at;
-
-using spectra::agent::apply_diff_op_to_cache;
-using spectra::agent::apply_diff_op_to_figure;
-
 // ─── Send an IPC message helper ──────────────────────────────────────────────
 bool send_ipc(spectra::ipc::Connection& conn,
               spectra::ipc::MessageType type,
@@ -223,9 +209,41 @@ bool apply_document_event(DocumentCache&                          cache,
     return !applied;
 }
 
+// SET_LIVE_FPS: whether figure op.figure_id streams live, and at what rate.
+// Takes it into the built figure @p live (nullptr when it is not built) and
+// into both caches, so that a rebuild keeps it (a disabling op turns it off).
+void apply_live_fps(std::vector<spectra::ipc::SnapshotFigureState>& figures,
+                    DocumentCache&                                  documents,
+                    spectra::Figure*                                live,
+                    const spectra::ipc::DiffOp&                     op)
+{
+    float fps = 0.0f;
+    for (auto& f : figures)
+    {
+        if (f.figure_id != op.figure_id)
+            continue;
+        if (!op.bool_val)
+            f.live_fps = 0.0f;
+        else if (op.f1 > 0.0 && std::isfinite(op.f1))
+            f.live_fps = static_cast<float>(op.f1);
+        else if (f.live_fps <= 0.0f)
+            f.live_fps = 60.0f;
+        fps = f.live_fps;
+    }
+    if (auto d = documents.find(op.figure_id); d != documents.end())
+        d->second.live_fps = fps;
+    if (live)
+    {
+        live->anim_.live_streaming = op.bool_val;
+        if (op.f1 > 0.0)
+            live->anim_.fps = static_cast<float>(op.f1);
+    }
+}
+
 // ─── Rebuild FigureRegistry from IPC cache ───────────────────────────────────
-// Re-creates Figure objects from snapshot cache and registers them.  A figure
-// with a document is built from it; its snapshot entry is a stub then.
+// Re-creates the Figure objects of the snapshot's figure list from their
+// documents and registers them, in that order.  A figure without a usable
+// document is registered empty, so the list keeps its positions.
 // Returns the list of new FigureId values.
 std::vector<spectra::FigureId> rebuild_registry_from_cache(
     spectra::FigureRegistry&                              registry,
@@ -261,8 +279,18 @@ std::vector<spectra::FigureId> rebuild_registry_from_cache(
                 }
             }
         }
+        else
+            SPECTRA_LOG_WARN("window", "figure {} came without its document", snap.figure_id);
         if (!fig)
-            fig = build_figure_from_snapshot(snap, width, height);
+        {
+            spectra::FigureConfig cfg;
+            if (width > 0 && height > 0)
+            {
+                cfg.width  = width;
+                cfg.height = height;
+            }
+            fig = std::make_unique<spectra::Figure>(cfg);
+        }
         auto id = registry.register_figure(std::move(fig));
         ids.push_back(id);
     }
@@ -516,7 +544,7 @@ int main(int argc, char* argv[])
     // any UI was opened), we run with an empty registry and let the shared
     // window runtime render the branded welcome screen (build_empty_ui).
     // The user can drag a topic onto the canvas, or create a figure from the
-    // menu, and the daemon will push it back via STATE_DIFF.
+    // menu, and the daemon will push it back as a document.
     if (registry.count() == 0)
         SPECTRA_LOG_INFO("window", "Daemon has no figures yet — opening welcome window");
 
@@ -990,104 +1018,21 @@ int main(int argc, char* argv[])
                     auto diff = spectra::ipc::decode_state_diff(msg.payload);
                     if (diff)
                     {
-                        bool needs_rebuild = false;
+                        // Figures come as documents: of the ops that still
+                        // reach a window, only a figure's live rate changes
+                        // what it shows.
                         for (const auto& op : diff->ops)
                         {
-                            const spectra::ipc::SnapshotFigureState* cached = nullptr;
-                            for (auto& fig : figure_cache)
-                            {
-                                if (fig.figure_id == op.figure_id)
-                                {
-                                    apply_diff_op_to_cache(fig, op);
-                                    cached = &fig;
-                                    break;
-                                }
-                            }
-                            // Structural changes require a full rebuild (series
-                            // removal also shifts every later series index).
-                            // Bar category names are rebuilt from the cache too.
-                            if (op.type == spectra::ipc::DiffOp::Type::ADD_SERIES
-                                || op.type == spectra::ipc::DiffOp::Type::ADD_AXES
-                                || op.type == spectra::ipc::DiffOp::Type::REMOVE_SERIES
-                                || op.type == spectra::ipc::DiffOp::Type::SET_SERIES_CATEGORIES)
-                            {
-                                needs_rebuild = true;
-                            }
-                            else if (spectra::agent::is_annotation_op(op.type))
-                            {
-                                // Re-sync the live axes from the (already updated) cache.
-                                if (cached && op.axes_index < cached->axes.size())
-                                {
-                                    for (size_t mi = 0;
-                                         mi < assigned_figures.size() && mi < all_ids.size();
-                                         ++mi)
-                                    {
-                                        if (assigned_figures[mi] != op.figure_id)
-                                            continue;
-                                        auto* live_fig = registry.get(all_ids[mi]);
-                                        auto* live_ax  = live_fig ? dynamic_cast<spectra::Axes*>(
-                                                                       live_axes_at(*live_fig,
-                                                                                    op.axes_index,
-                                                                                    cached))
-                                                                  : nullptr;
-                                        if (live_ax)
-                                            spectra::agent::sync_live_annotations(
-                                                *live_ax,
-                                                cached->axes[op.axes_index].annotations);
-                                        break;
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                // Apply directly to the matching live Figure object
-                                // (fast path for axis limits, grid toggle, series data
-                                // and style).  Series ops carry a figure-wide index;
-                                // the live Figure addresses series per axes.
-                                spectra::agent::LiveSeriesIndex        where;
-                                const spectra::agent::LiveSeriesIndex* where_ptr = nullptr;
-                                if (spectra::agent::is_series_property_op(op.type))
-                                {
-                                    // A series the window did not build (unknown
-                                    // figure, or a 3D type in a 2D axes or the
-                                    // reverse) must not fall back to the raw
-                                    // index, which names some other series.
-                                    if (!cached
-                                        || !spectra::agent::locate_live_series(*cached,
-                                                                               op.series_index,
-                                                                               where))
-                                        continue;
-                                    // Stats series are rebuilt from their source
-                                    // data rather than patched in place.
-                                    if (op.type == spectra::ipc::DiffOp::Type::SET_SERIES_DATA
-                                        && spectra::is_stats_series_type(
-                                            cached->series[op.series_index].type))
-                                    {
-                                        needs_rebuild = true;
-                                        continue;
-                                    }
-                                    where_ptr = &where;
-                                }
-                                for (size_t mi = 0;
-                                     mi < assigned_figures.size() && mi < all_ids.size();
-                                     ++mi)
-                                {
-                                    if (assigned_figures[mi] == op.figure_id)
-                                    {
-                                        auto* live_fig = registry.get(all_ids[mi]);
-                                        if (live_fig)
-                                            apply_diff_op_to_figure(*live_fig,
-                                                                    op,
-                                                                    where_ptr,
-                                                                    cached);
-                                        break;
-                                    }
-                                }
-                            }
+                            if (op.type != spectra::ipc::DiffOp::Type::SET_LIVE_FPS)
+                                continue;
+                            spectra::Figure* live = nullptr;
+                            for (size_t mi = 0; mi < assigned_figures.size() && mi < all_ids.size();
+                                 ++mi)
+                                if (assigned_figures[mi] == op.figure_id)
+                                    live = registry.get(all_ids[mi]);
+                            apply_live_fps(figure_cache, document_cache, live, op);
                         }
                         current_revision = diff->new_revision;
-                        if (needs_rebuild)
-                            cache_dirty = true;
 
                         // Signal the redraw tracker so the event loop wakes
                         // from glfwWaitEventsTimeout and renders the new data.

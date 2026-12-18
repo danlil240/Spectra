@@ -13,7 +13,6 @@
 #include <spectra/series.hpp>
 #include <vector>
 
-#include "agent/figure_cache.hpp"
 #include "core/figure_layout.hpp"
 #include "agent/snapshot_figure_builder.hpp"
 #include "daemon/figure_model.hpp"
@@ -458,7 +457,7 @@ TEST(ColormapTransport, FigureSnapshotRebuildKeepsColormaps)
     EXPECT_TRUE(sc->has_colormap());
 }
 
-TEST(ColormapTransport, PropertyOpUpdatesModelCacheAndLiveSeries)
+TEST(ColormapTransport, PropertyOpUpdatesModelAndLiveSeries)
 {
     ipc::SnapshotSeriesState parsed;
     EXPECT_FALSE(ipc::parse_colormap_property("no-such-map", {}, parsed));
@@ -472,7 +471,6 @@ TEST(ColormapTransport, PropertyOpUpdatesModelCacheAndLiveSeries)
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, true);
     uint32_t sidx = 0;
     model.add_series_with_diff(fid, "surf", "surface", 0, sidx);
-    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
 
     ipc::DiffOp op;
     EXPECT_FALSE(model.update_series_colormap(fid, 99, [](ipc::SnapshotSeriesState&) {}, &op));
@@ -506,13 +504,6 @@ TEST(ColormapTransport, PropertyOpUpdatesModelCacheAndLiveSeries)
     EXPECT_EQ(ms.colormap, static_cast<uint8_t>(ColormapType::Inferno));
     EXPECT_TRUE(ms.colormap_range_set);
 
-    // Window cache: a rebuild from it keeps the colormap.
-    agent::apply_diff_op_to_cache(cache, round_trip(op));
-    agent::apply_diff_op_to_cache(cache, rop);
-    EXPECT_EQ(cache.series[sidx].colormap, static_cast<uint8_t>(ColormapType::Inferno));
-    EXPECT_TRUE(cache.series[sidx].colormap_reversed);
-    EXPECT_FLOAT_EQ(cache.series[sidx].colormap_min, -3.0f);
-
     // Applied to a live surface in a window.
     Axes3D                   ax;
     std::vector<float>       g    = {0.0f, 1.0f};
@@ -542,14 +533,13 @@ TEST(ColormapTransport, PropertyOpUpdatesModelCacheAndLiveSeries)
     EXPECT_NEAR(surf.cmap().sample(0.0f).r, 0.0f, 1e-5f);
 }
 
-TEST(ColormapTransport, ColorValuesOpUpdatesModelCacheAndLiveScatter)
+TEST(ColormapTransport, ColorValuesOpUpdatesModelAndLiveScatter)
 {
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
     uint32_t sidx = 0;
     model.add_series_with_diff(fid, "pts", "scatter", 0, sidx);
-    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
 
     ipc::DiffOp op;
     EXPECT_FALSE(model.set_series_color_values(fid, 99, {1.0f}, &op));
@@ -559,10 +549,6 @@ TEST(ColormapTransport, ColorValuesOpUpdatesModelCacheAndLiveScatter)
     EXPECT_EQ(op.series_index, sidx);
     EXPECT_EQ(op.data, (std::vector<float>{0.0f, 0.5f, 1.0f}));
     EXPECT_EQ(model.snapshot().figures[0].series[sidx].color_values.size(), 3u);
-
-    // The window cache keeps them for a rebuild.
-    agent::apply_diff_op_to_cache(cache, op);
-    EXPECT_EQ(cache.series[sidx].color_values, op.data);
 
     // A live scatter takes them; an empty op clears them; other types ignore it.
     Axes               ax;
@@ -600,16 +586,13 @@ TEST(ColormapTransport, ColorbarVisibilityTravelsToTheWindow)
     EXPECT_TRUE(built->axes()[0]->colorbar_visible());
     EXPECT_FALSE(built->axes()[1]->colorbar_visible());
 
-    // Python property -> daemon model -> op -> window cache and live axes.
+    // Python property -> daemon model -> op.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
     const auto               op    = round_trip(model.set_colorbar_visible(fid, 0, true));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_VISIBLE);
     EXPECT_TRUE(model.snapshot().figures[0].axes[0].colorbar_visible);
-    agent::apply_diff_op_to_cache(cache, op);
-    EXPECT_TRUE(cache.axes[0].colorbar_visible);
     ipc::DiffOp off = op;
     off.bool_val    = false;
     EXPECT_TRUE(model.apply_diff_op(off));
@@ -631,17 +614,14 @@ TEST(ColormapTransport, ColorbarLabelTravelsToTheWindow)
     auto built = agent::build_figure_from_snapshot(snap);
     EXPECT_EQ(built->axes()[0]->colorbar_label(), "Temperature (K)");
 
-    // Python property -> daemon model -> op -> window cache.
+    // Python property -> daemon model -> op.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
     const auto               op    = round_trip(model.set_colorbar_label(fid, 0, "Depth (m)"));
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_COLORBAR_LABEL);
     EXPECT_EQ(op.str_val, "Depth (m)");
     EXPECT_EQ(model.snapshot().figures[0].axes[0].colorbar_label, "Depth (m)");
-    agent::apply_diff_op_to_cache(cache, op);
-    EXPECT_EQ(cache.axes[0].colorbar_label, "Depth (m)");
     ipc::DiffOp clear = op;
     clear.str_val.clear();
     EXPECT_TRUE(model.apply_diff_op(clear));
@@ -668,22 +648,16 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     EXPECT_EQ(bax->manual_xticks()->positions, (std::vector<double>{1.0, 5.0}));
     ASSERT_NE(bax->manual_yticks(), nullptr);
 
-    // Daemon model -> op (epoch-size values stay precise) -> cache and model.
+    // Daemon model -> op (epoch-size values stay precise) -> model.
     daemon::FigureModel model;
     const auto          fid = model.create_figure("f");
     model.add_axes(fid, 0.0, 1.0, 0.0, 1.0, false);
-    ipc::SnapshotFigureState cache = model.snapshot().figures.at(0);
     ipc::DiffOp              op;
     EXPECT_FALSE(model.set_axis_ticks(fid, 7, 0, true, {1.0}, {}, &op));
     ASSERT_TRUE(
         model.set_axis_ticks(fid, 0, 0, true, {1.7e9, 1.7e9 + 0.5}, {"start", "half"}, &op));
     op = round_trip(op);
     EXPECT_EQ(op.type, ipc::DiffOp::Type::SET_AXIS_TICKS);
-    agent::apply_diff_op_to_cache(cache, op);
-    EXPECT_TRUE(cache.axes[0].xticks_set);
-    ASSERT_EQ(cache.axes[0].xtick_positions.size(), 2u);
-    EXPECT_DOUBLE_EQ(cache.axes[0].xtick_positions[1], 1.7e9 + 0.5);
-    EXPECT_EQ(cache.axes[0].xtick_labels[1], "half");
     EXPECT_EQ(model.snapshot().figures[0].axes[0].xtick_labels[0], "start");
 
     // Back to automatic.
@@ -701,49 +675,6 @@ TEST(AxisTicksTransport, FixedTicksTravelToTheWindow)
     bad.f3      = 3.0;
     bad.str_val = "a";
     EXPECT_FALSE(ipc::axis_ticks_from_op(bad, sa));
-}
-
-// ─── Window agent cache: ops a rebuild must not lose ────────────────────────
-
-TEST(AgentFigureCache, KeepsGridVisibilityAndLiveFps)
-{
-    ipc::SnapshotFigureState cache;
-    cache.figure_id = 5;
-    cache.axes.resize(2);
-    cache.axes[1].is_3d = true;
-
-    ipc::DiffOp grid;
-    grid.type       = ipc::DiffOp::Type::SET_GRID_VISIBLE;
-    grid.figure_id  = 5;
-    grid.axes_index = 1;
-    grid.bool_val   = false;
-    agent::apply_diff_op_to_cache(cache, round_trip(grid));
-    EXPECT_TRUE(cache.axes[0].grid_visible);
-    EXPECT_FALSE(cache.axes[1].grid_visible);
-
-    ipc::DiffOp fps;
-    fps.type     = ipc::DiffOp::Type::SET_LIVE_FPS;
-    fps.f1       = 30.0;
-    fps.bool_val = true;
-    agent::apply_diff_op_to_cache(cache, round_trip(fps));
-    EXPECT_FLOAT_EQ(cache.live_fps, 30.0f);
-
-    // A rebuild from the cache keeps both.
-    auto rebuilt = agent::build_figure_from_snapshot(cache);
-    ASSERT_NE(agent::live_axes_at(*rebuilt, 0), nullptr);
-    ASSERT_NE(agent::live_axes_at(*rebuilt, 1), nullptr);
-    EXPECT_TRUE(agent::live_axes_at(*rebuilt, 0)->grid_enabled());
-    EXPECT_FALSE(agent::live_axes_at(*rebuilt, 1)->grid_enabled());
-    EXPECT_TRUE(rebuilt->anim_.live_streaming);
-    EXPECT_FLOAT_EQ(rebuilt->anim_.fps, 30.0f);
-
-    grid.axes_index = 0;
-    agent::apply_diff_op_to_cache(cache, grid);
-    EXPECT_FALSE(cache.axes[0].grid_visible);
-
-    fps.bool_val = false;
-    agent::apply_diff_op_to_cache(cache, fps);
-    EXPECT_FLOAT_EQ(cache.live_fps, 0.0f);
 }
 
 // ─── twinx(): a second y axis on the right ──────────────────────────────────
@@ -835,7 +766,7 @@ TEST(Twinx, PanAndZoomOfTheHostMoveTheTwinAlong)
     EXPECT_EQ(ax.twin(), nullptr);
 }
 
-TEST(TwinxTransport, TwinTravelsThroughSnapshotModelAndCache)
+TEST(TwinxTransport, TwinTravelsThroughSnapshotAndModel)
 {
     // App snapshot -> wire -> window rebuild.
     Figure fig;
@@ -887,17 +818,6 @@ TEST(TwinxTransport, TwinTravelsThroughSnapshotModelAndCache)
     const auto& m     = msnap.figures[0].axes;
     EXPECT_DOUBLE_EQ(m[1].x_min, 2.0);
     EXPECT_DOUBLE_EQ(m[0].y_min, 0.0);
-
-    // ADD_AXES op carrying the host (f3 = host + 1) builds the cache entry.
-    ipc::SnapshotFigureState cache;
-    cache.axes.resize(1);
-    ipc::DiffOp add;
-    add.type       = ipc::DiffOp::Type::ADD_AXES;
-    add.axes_index = 1;
-    add.f3         = 1.0;
-    agent::apply_diff_op_to_cache(cache, round_trip(add));
-    ASSERT_EQ(cache.axes.size(), 2u);
-    EXPECT_EQ(cache.axes[1].twin_of, 0);
 }
 
 TEST(GridSeriesTransport, ImageHeatmapAndContoursSurviveSnapshotAndRebuild)

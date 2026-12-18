@@ -125,6 +125,11 @@ std::optional<ReqSetColorValuesPayload> decode_req_set_color_values(std::span<co
 std::vector<uint8_t>                   encode_req_set_data_origin(const ReqSetDataOriginPayload& p);
 std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<const uint8_t> data);
 
+std::vector<uint8_t>                 encode_req_get_document(const ReqGetDocumentPayload& p);
+std::optional<ReqGetDocumentPayload> decode_req_get_document(std::span<const uint8_t> data);
+std::vector<uint8_t>                 encode_resp_document(const RespDocumentPayload& p);
+std::optional<RespDocumentPayload>   decode_resp_document(std::span<const uint8_t> data);
+
 std::vector<uint8_t>                encode_req_apply_style(const ReqApplyStylePayload& p);
 std::optional<ReqApplyStylePayload> decode_req_apply_style(std::span<const uint8_t> data);
 

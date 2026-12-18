@@ -53,6 +53,9 @@ summarise the main changes rather than listing every commit.
   once, and what changes in the next 16 ms follows in one update (at the latest 250 ms later when a
   window is still drawing). A client that changes a figure faster than its window draws no longer
   waits for each frame; the reply still means the backend's figure has the change.
+- A client can ask the backend for one figure as it holds it (`REQ_GET_DOCUMENT`): the reply is
+  the figure's document, the bytes its windows and a `.spectra` file get, with the samples when
+  asked for (error 404 for an unknown figure, 413 when the samples do not fit in one message).
 
 ### Fixed
 

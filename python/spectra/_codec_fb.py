@@ -657,6 +657,41 @@ def decode_fb_req_reconnect(data: bytes) -> dict:
     }
 
 
+def encode_fb_req_get_document(figure_id: int, samples: bool = False) -> bytes:
+    from ._fb_generated.spectra.ipc.fb import ReqGetDocumentPayload as R
+
+    builder = flatbuffers.Builder(32)
+    R.Start(builder)
+    R.AddFigureId(builder, figure_id)
+    R.AddSamples(builder, bool(samples))
+    builder.Finish(R.End(builder))
+    return _finalize(builder)
+
+
+def decode_fb_resp_document(data: bytes) -> dict:
+    """RESP_DOCUMENT: {"figure_id", "doc" (a FigureDoc buffer), "samples"
+    ([(series_index, append, SeriesData buffer)]), "window_group", "live_fps"}."""
+    from ._fb_generated.spectra.ipc.fb.RespDocumentPayload import RespDocumentPayload
+
+    def ubytes(tab, voffset):
+        # A [ubyte] field as bytes, sliced in one go (no numpy needed).
+        o = tab.Offset(voffset)
+        if o == 0:
+            return b""
+        start = tab.Vector(o)
+        return bytes(tab.Bytes[start:start + tab.VectorLen(o)])
+
+    raw = _strip(data)
+    fb = RespDocumentPayload.GetRootAs(bytearray(raw), 0)
+    doc = ubytes(fb._tab, 6)  # doc: field 1
+    samples = []
+    for i in range(fb.SamplesLength()):
+        s = fb.Samples(i)
+        samples.append((s.SeriesIndex(), bool(s.Append()), ubytes(s._tab, 10)))  # data: field 3
+    return {"figure_id": fb.FigureId(), "doc": doc, "samples": samples,
+            "window_group": fb.WindowGroup(), "live_fps": fb.LiveFps()}
+
+
 def decode_fb_snapshot_knobs(data: bytes) -> dict:
     """Extract knob name → value from a STATE_SNAPSHOT / RESP_SNAPSHOT payload."""
     from ._fb_generated.spectra.ipc.fb.StateSnapshotPayload import StateSnapshotPayload

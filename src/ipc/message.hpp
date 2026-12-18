@@ -83,6 +83,7 @@ enum class MessageType : uint16_t
     REQ_EXPORT_FIGURE   = 0x0512,   // render a figure to a PNG/SVG file (RESP_OK / RESP_ERR)
     REQ_ADD_KNOB        = 0x0513,   // An interactive parameter knob (protocol 1.2)
     REQ_SET_DATA_ORIGIN = 0x0514,   // A 2D series' double-precision data origins (protocol 1.2)
+    REQ_GET_DOCUMENT    = 0x0515,   // One figure's document (RESP_DOCUMENT; protocol 2.0)
 
     // Python → Backend: animation
     REQ_ANIM_START = 0x0520,
@@ -98,6 +99,7 @@ enum class MessageType : uint16_t
     RESP_SERIES_ADDED   = 0x0542,
     RESP_SNAPSHOT       = 0x0543,
     RESP_FIGURE_LIST    = 0x0544,
+    RESP_DOCUMENT       = 0x0545,
 
     // Backend → Python: events
     EVT_WINDOW_CLOSED    = 0x0550,
@@ -807,6 +809,26 @@ struct ReqSetDataOriginPayload
     uint32_t series_index = 0;
     double   x            = 0.0;   // the data's x values are offsets from this
     double   y            = 0.0;
+};
+
+// Client to backend: one figure's document.  Any client may read any figure.
+// The backend answers RESP_DOCUMENT, or RESP_ERR: 400 bad request, 404
+// unknown figure, 413 when the samples do not fit in one message (ask
+// without them).
+struct ReqGetDocumentPayload
+{
+    uint64_t figure_id = 0;
+    bool     samples   = false;   // with every series' samples
+};
+
+// Backend to client: the answer to REQ_GET_DOCUMENT.
+struct RespDocumentPayload
+{
+    uint64_t                         figure_id = 0;
+    std::vector<uint8_t>             doc;                // a doc::fb::FigureDoc buffer
+    std::vector<StateSamplesPayload> samples;            // when asked for, in the order they apply
+    uint32_t                         window_group = 0;   // as StateDocumentPayload
+    float                            live_fps     = 0.0f;   // as StateDocumentPayload
 };
 
 // Client → Backend: apply a built-in plot style to a whole figure.

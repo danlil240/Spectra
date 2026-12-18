@@ -7431,6 +7431,285 @@ impl core::fmt::Debug for ReqSetDataOriginPayload<'_> {
       ds.finish()
   }
 }
+pub enum ReqGetDocumentPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct ReqGetDocumentPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for ReqGetDocumentPayload<'a> {
+  type Inner = ReqGetDocumentPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> ReqGetDocumentPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_SAMPLES: flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    ReqGetDocumentPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args ReqGetDocumentPayloadArgs
+  ) -> flatbuffers::WIPOffset<ReqGetDocumentPayload<'bldr>> {
+    let mut builder = ReqGetDocumentPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    builder.add_samples(args.samples);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(ReqGetDocumentPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn samples(&self) -> bool {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(ReqGetDocumentPayload::VT_SAMPLES, Some(false)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for ReqGetDocumentPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<bool>("samples", Self::VT_SAMPLES, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct ReqGetDocumentPayloadArgs {
+    pub figure_id: u64,
+    pub samples: bool,
+}
+impl<'a> Default for ReqGetDocumentPayloadArgs {
+  #[inline]
+  fn default() -> Self {
+    ReqGetDocumentPayloadArgs {
+      figure_id: 0,
+      samples: false,
+    }
+  }
+}
+
+pub struct ReqGetDocumentPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> ReqGetDocumentPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(ReqGetDocumentPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_samples(&mut self, samples: bool) {
+    self.fbb_.push_slot::<bool>(ReqGetDocumentPayload::VT_SAMPLES, samples, false);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> ReqGetDocumentPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    ReqGetDocumentPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<ReqGetDocumentPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for ReqGetDocumentPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("ReqGetDocumentPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("samples", &self.samples());
+      ds.finish()
+  }
+}
+pub enum RespDocumentPayloadOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+pub struct RespDocumentPayload<'a> {
+  pub _tab: flatbuffers::Table<'a>,
+}
+
+impl<'a> flatbuffers::Follow<'a> for RespDocumentPayload<'a> {
+  type Inner = RespDocumentPayload<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: flatbuffers::Table::new(buf, loc) }
+  }
+}
+
+impl<'a> RespDocumentPayload<'a> {
+  pub const VT_FIGURE_ID: flatbuffers::VOffsetT = 4;
+  pub const VT_DOC: flatbuffers::VOffsetT = 6;
+  pub const VT_SAMPLES: flatbuffers::VOffsetT = 8;
+  pub const VT_WINDOW_GROUP: flatbuffers::VOffsetT = 10;
+  pub const VT_LIVE_FPS: flatbuffers::VOffsetT = 12;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: flatbuffers::Table<'a>) -> Self {
+    RespDocumentPayload { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args RespDocumentPayloadArgs<'args>
+  ) -> flatbuffers::WIPOffset<RespDocumentPayload<'bldr>> {
+    let mut builder = RespDocumentPayloadBuilder::new(_fbb);
+    builder.add_figure_id(args.figure_id);
+    builder.add_live_fps(args.live_fps);
+    builder.add_window_group(args.window_group);
+    if let Some(x) = args.samples { builder.add_samples(x); }
+    if let Some(x) = args.doc { builder.add_doc(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn figure_id(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(RespDocumentPayload::VT_FIGURE_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn doc(&self) -> Option<flatbuffers::Vector<'a, u8>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, u8>>>(RespDocumentPayload::VT_DOC, None)}
+  }
+  #[inline]
+  pub fn samples(&self) -> Option<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<StateSamplesPayload<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<StateSamplesPayload>>>>(RespDocumentPayload::VT_SAMPLES, None)}
+  }
+  #[inline]
+  pub fn window_group(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(RespDocumentPayload::VT_WINDOW_GROUP, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn live_fps(&self) -> f32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<f32>(RespDocumentPayload::VT_LIVE_FPS, Some(0.0)).unwrap()}
+  }
+}
+
+impl flatbuffers::Verifiable for RespDocumentPayload<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut flatbuffers::Verifier, pos: usize
+  ) -> Result<(), flatbuffers::InvalidFlatbuffer> {
+    use self::flatbuffers::Verifiable;
+    v.visit_table(pos)?
+     .visit_field::<u64>("figure_id", Self::VT_FIGURE_ID, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, u8>>>("doc", Self::VT_DOC, false)?
+     .visit_field::<flatbuffers::ForwardsUOffset<flatbuffers::Vector<'_, flatbuffers::ForwardsUOffset<StateSamplesPayload>>>>("samples", Self::VT_SAMPLES, false)?
+     .visit_field::<u32>("window_group", Self::VT_WINDOW_GROUP, false)?
+     .visit_field::<f32>("live_fps", Self::VT_LIVE_FPS, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct RespDocumentPayloadArgs<'a> {
+    pub figure_id: u64,
+    pub doc: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, u8>>>,
+    pub samples: Option<flatbuffers::WIPOffset<flatbuffers::Vector<'a, flatbuffers::ForwardsUOffset<StateSamplesPayload<'a>>>>>,
+    pub window_group: u32,
+    pub live_fps: f32,
+}
+impl<'a> Default for RespDocumentPayloadArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    RespDocumentPayloadArgs {
+      figure_id: 0,
+      doc: None,
+      samples: None,
+      window_group: 0,
+      live_fps: 0.0,
+    }
+  }
+}
+
+pub struct RespDocumentPayloadBuilder<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: flatbuffers::WIPOffset<flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: flatbuffers::Allocator + 'a> RespDocumentPayloadBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_figure_id(&mut self, figure_id: u64) {
+    self.fbb_.push_slot::<u64>(RespDocumentPayload::VT_FIGURE_ID, figure_id, 0);
+  }
+  #[inline]
+  pub fn add_doc(&mut self, doc: flatbuffers::WIPOffset<flatbuffers::Vector<'b , u8>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RespDocumentPayload::VT_DOC, doc);
+  }
+  #[inline]
+  pub fn add_samples(&mut self, samples: flatbuffers::WIPOffset<flatbuffers::Vector<'b , flatbuffers::ForwardsUOffset<StateSamplesPayload<'b >>>>) {
+    self.fbb_.push_slot_always::<flatbuffers::WIPOffset<_>>(RespDocumentPayload::VT_SAMPLES, samples);
+  }
+  #[inline]
+  pub fn add_window_group(&mut self, window_group: u32) {
+    self.fbb_.push_slot::<u32>(RespDocumentPayload::VT_WINDOW_GROUP, window_group, 0);
+  }
+  #[inline]
+  pub fn add_live_fps(&mut self, live_fps: f32) {
+    self.fbb_.push_slot::<f32>(RespDocumentPayload::VT_LIVE_FPS, live_fps, 0.0);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut flatbuffers::FlatBufferBuilder<'a, A>) -> RespDocumentPayloadBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    RespDocumentPayloadBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> flatbuffers::WIPOffset<RespDocumentPayload<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl core::fmt::Debug for RespDocumentPayload<'_> {
+  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    let mut ds = f.debug_struct("RespDocumentPayload");
+      ds.field("figure_id", &self.figure_id());
+      ds.field("doc", &self.doc());
+      ds.field("samples", &self.samples());
+      ds.field("window_group", &self.window_group());
+      ds.field("live_fps", &self.live_fps());
+      ds.finish()
+  }
+}
 pub enum ReqApplyStylePayloadOffset {}
 #[derive(Copy, Clone, PartialEq)]
 

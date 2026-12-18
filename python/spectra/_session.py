@@ -213,6 +213,21 @@ class Session:
         )
         self._request(P.REQ_SET_PROPERTIES, payload)
 
+    def _get_document(self, figure_id: int, samples: bool = False) -> dict:
+        """Figure @p figure_id as the backend holds it (REQ_GET_DOCUMENT).
+
+        Returns {"figure_id", "doc", "samples", "window_group", "live_fps"}:
+        doc is a FigureDoc buffer (src/doc/schema/doc_state.fbs), the bytes
+        windows and .spectra files get; samples, when asked for, are
+        (series_index, append, SeriesData buffer) in the order they apply.
+        Raises BackendError 404 for an unknown figure, 413 when the samples do
+        not fit in one message.
+        """
+        from . import _codec_fb
+
+        resp = self._request(P.REQ_GET_DOCUMENT, _codec_fb.encode_fb_req_get_document(figure_id, samples))
+        return _codec_fb.decode_fb_resp_document(resp["payload"])
+
     def _add_knob(self, figure_id: int, name: str, value: float, lower: float, upper: float) -> None:
         """An interactive knob (REQ_ADD_KNOB); a name already used is ignored."""
         payload = codec.encode_req_add_knob(figure_id, name, value, lower, upper)

@@ -746,6 +746,8 @@ TEST(PythonMessageTypes, RangeCheck)
     EXPECT_TRUE(check(MessageType::RESP_SERIES_ADDED));
     EXPECT_TRUE(check(MessageType::RESP_SNAPSHOT));
     EXPECT_TRUE(check(MessageType::RESP_FIGURE_LIST));
+    EXPECT_TRUE(check(MessageType::REQ_GET_DOCUMENT));
+    EXPECT_TRUE(check(MessageType::RESP_DOCUMENT));
     EXPECT_TRUE(check(MessageType::EVT_WINDOW_CLOSED));
     EXPECT_TRUE(check(MessageType::EVT_FIGURE_DESTROYED));
 }

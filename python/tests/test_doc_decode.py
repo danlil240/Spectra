@@ -23,10 +23,61 @@ from spectra._protocol import (  # noqa: E402
 )
 from tests.doc_decode import (  # noqa: E402
     change_values,
+    decode_document,
     decode_request,
+    decode_samples,
     decode_set_properties,
     decode_state,
 )
+
+
+def test_decode_document_and_samples():
+    import flatbuffers
+
+    from spectra import _doc_encode
+
+    b = flatbuffers.Builder(256)
+    axes = [_doc_encode._table(b, "AxesEntry", {
+        "axes": ("AxesState", {"title": "top", "grid": True}), "cell": 0,
+        "annotations": [{"text": "note", "x": 1.0}],
+    }), _doc_encode._table(b, "AxesEntry", {"axes": ("Axes3DState", {"zlabel": "z"})})]
+    series = [_doc_encode._table(b, "SeriesEntry", {
+        "axes": 1, "series": {"label": "s"}, "kind": ("LineState", {"width": 2.0}),
+    })]
+    figure = _doc_encode._table(b, "FigureState", {"tab_title": "fig"})
+
+    def vec(offs):
+        b.StartVector(4, len(offs), 4)
+        for o in reversed(offs):
+            b.PrependUOffsetTRelative(o)
+        return b.EndVector()
+
+    axes_vec, series_vec = vec(axes), vec(series)
+    b.StartObject(5)
+    b.PrependUOffsetTRelativeSlot(0, figure, 0)
+    b.PrependInt32Slot(2, 2, 1)  # grid_cols = 2; grid_rows stays absent
+    b.PrependUOffsetTRelativeSlot(3, axes_vec, 0)
+    b.PrependUOffsetTRelativeSlot(4, series_vec, 0)
+    b.Finish(b.EndObject())
+
+    got = decode_document(bytes(b.Output()))
+    assert got["figure"] == {"tab_title": "fig"}
+    assert (got["grid_rows"], got["grid_cols"]) == (1, 2)
+    assert got["axes"][0] == {
+        "axes": ("AxesState", {"title": "top", "grid": True}), "cell": 0, "twin_of": -1,
+        "annotations": [{"text": "note", "x": 1.0}],
+    }
+    assert got["axes"][1] == {"axes": ("Axes3DState", {"zlabel": "z"}), "cell": -1, "twin_of": -1}
+    assert got["series"] == [{
+        "axes": 1, "series": {"label": "s"}, "kind": ("LineState", {"width": 2.0}),
+    }]
+
+    block = encode_state("SeriesData", {
+        "y_offset": 5.0, "samples": ("LineData", {"x": [0.0, 1.0], "y": [2.0, 3.0]}),
+    })
+    assert decode_samples(block) == {
+        "y_offset": 5.0, "samples": ("LineData", {"x": [0.0, 1.0], "y": [2.0, 3.0]}),
+    }
 
 
 def test_decode_state_scalars_struct_and_absent():

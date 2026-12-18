@@ -1,9 +1,9 @@
 """Python IPC round trip against a real spectra-backend.
 
 Data and properties sent from Python must arrive in the backend's figure model
-unchanged: the test sends them over the socket, asks the backend for its state
-snapshot (REQ_GET_SNAPSHOT) and checks the decoded values, not just that a
-capture happened.
+unchanged: the test sends them over the socket, asks the backend for each
+figure's document (REQ_GET_DOCUMENT) and checks the decoded values, not just
+that a capture happened.
 
 Needs a built backend: set SPECTRA_BACKEND_PATH (CI does) or build it at
 build/spectra-backend.  No window is opened (no figure is shown), so no
@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from spectra import _protocol as P  # noqa: E402
 from spectra._session import Session  # noqa: E402
+from tests.doc_decode import decode_document, decode_samples  # noqa: E402
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -155,11 +156,34 @@ def _snapshot(session):
     return figures
 
 
-def _xy(series):
-    """Interleaved [x0, y0, x1, y1, ...] -> absolute (x, y) pairs."""
-    d = series["data"]
-    ox, oy = series["origin"]
-    return [(d[i] + ox, d[i + 1] + oy) for i in range(0, len(d) - 1, 2)]
+def _doc(session, figure_id):
+    """Figure @p figure_id as the backend holds it: decode_document's keys plus
+    "data" ({series index: the decoded SeriesData with the sample blocks applied
+    in order: append=False replaces, append=True extends each sample vector}),
+    "live_fps" and "window_group"."""
+    resp = session._get_document(figure_id, samples=True)
+    out = decode_document(resp["doc"])
+    data = {}
+    for index, append, block in resp["samples"]:
+        sample = decode_samples(block)
+        if append and index in data:
+            current = data[index]
+            for key, value in sample["samples"][1].items():
+                if isinstance(value, list):
+                    current["samples"][1][key].extend(value)
+        else:
+            data[index] = sample
+    out["data"] = data
+    out["live_fps"] = resp["live_fps"]
+    out["window_group"] = resp["window_group"]
+    return out
+
+
+def _xy(data):
+    """One series' decoded SeriesData -> absolute (x, y) pairs."""
+    _table_name, values = data["samples"]
+    ox, oy = data.get("x_offset", 0.0), data.get("y_offset", 0.0)
+    return [(x + ox, y + oy) for x, y in zip(values["x"], values["y"])]
 
 
 def _close(a, b, tol=1e-5):
@@ -174,27 +198,25 @@ def test_series_data_round_trips(session):
     line = ax.line(x, y, label="signal")
     pts = ax.scatter([10.0, 20.0], [-5.5, 7.75], label="events")
 
-    snap = _snapshot(session)
-    assert fig.id in snap
-    f = snap[fig.id]
-    assert f["title"] == "IPC round trip"
-    assert [s["name"] for s in f["series"]] == ["signal", "events"]
+    f = _doc(session, fig.id)
+    assert f["figure"]["tab_title"] == "IPC round trip"
+    assert [s["series"].get("label", "") for s in f["series"]] == ["signal", "events"]
     sig, ev = f["series"]
-    assert sig["type"] == "line" and ev["type"] == "scatter"
-    assert sig["points"] == len(x)
-    pairs = _xy(sig)
+    assert sig["kind"][0] == "LineState" and ev["kind"][0] == "ScatterState"
+    assert len(f["data"][0]["samples"][1]["x"]) == len(x)
+    pairs = _xy(f["data"][0])
     assert len(pairs) == len(x)
     for (px, py), ex, ey in zip(pairs, x, y):
         assert _close((px, py), (ex, ey)), (px, py, ex, ey)
-    assert _close([c for p in _xy(ev) for c in p], [10.0, -5.5, 20.0, 7.75])
+    assert _close([c for p in _xy(f["data"][1]) for c in p], [10.0, -5.5, 20.0, 7.75])
 
     # Replacing and appending data reaches the model too.
     line.set_data([1.0, 2.0], [9.0, 8.0])
     pts.append([30.0], [1.25])
-    sig, ev = _snapshot(session)[fig.id]["series"]
-    assert _close([c for p in _xy(sig) for c in p], [1.0, 9.0, 2.0, 8.0])
-    assert ev["points"] == 3
-    assert _close(_xy(ev)[-1], (30.0, 1.25))
+    f = _doc(session, fig.id)
+    assert _close([c for p in _xy(f["data"][0]) for c in p], [1.0, 9.0, 2.0, 8.0])
+    assert len(f["data"][1]["samples"][1]["x"]) == 3
+    assert _close(_xy(f["data"][1])[-1], (30.0, 1.25))
 
 
 def test_large_epoch_values_keep_precision(session):
@@ -204,13 +226,14 @@ def test_large_epoch_values_keep_precision(session):
     t0 = 1_700_000_000.0
     x = [t0, t0 + 0.25, t0 + 0.5]
     ax.line(x, [1.0, 2.0, 3.0], label="epoch")
-    (sig,) = _snapshot(session)[fig.id]["series"]
-    xs = [p[0] for p in _xy(sig)]
+    f = _doc(session, fig.id)
+    assert len(f["series"]) == 1
+    xs = [p[0] for p in _xy(f["data"][0])]
     # Differences of a quarter second must be preserved (float32 alone has
     # 128 s resolution at this magnitude).
     assert math.isclose(xs[1] - xs[0], 0.25, abs_tol=1e-3), xs
     assert math.isclose(xs[0], t0, rel_tol=0.0, abs_tol=1e-3), xs
-    assert _close([p[1] for p in _xy(sig)], [1.0, 2.0, 3.0])
+    assert _close([p[1] for p in _xy(f["data"][0])], [1.0, 2.0, 3.0])
 
 
 def test_streamed_epoch_values_keep_precision(session):
@@ -221,17 +244,19 @@ def test_streamed_epoch_values_keep_precision(session):
     t0 = 1_700_000_000.0
     live.append([t0, t0 + 0.1], [5.0, 6.0])
     live.append([t0 + 0.2], [7.0])
-    (sig,) = _snapshot(session)[fig.id]["series"]
-    assert sig["points"] == 3
-    xs = [p[0] for p in _xy(sig)]
+    f = _doc(session, fig.id)
+    assert len(f["series"]) == 1
+    assert len(f["data"][0]["samples"][1]["x"]) == 3
+    xs = [p[0] for p in _xy(f["data"][0])]
     assert all(math.isclose(a, b, rel_tol=0.0, abs_tol=1e-3) for a, b in zip(xs, [t0, t0 + 0.1, t0 + 0.2])), xs
-    assert _close([p[1] for p in _xy(sig)], [5.0, 6.0, 7.0])
+    assert _close([p[1] for p in _xy(f["data"][0])], [5.0, 6.0, 7.0])
 
     # Replacing with small values drops the origin again.
     live.set_data([0.0, 1.0], [2.0, 3.0])
-    (sig,) = _snapshot(session)[fig.id]["series"]
-    assert sig["origin"] == (0.0, 0.0)
-    assert _close([c for p in _xy(sig) for c in p], [0.0, 2.0, 1.0, 3.0])
+    f = _doc(session, fig.id)
+    data = f["data"][0]
+    assert data.get("x_offset", 0.0) == 0.0 and data.get("y_offset", 0.0) == 0.0
+    assert _close([c for p in _xy(data) for c in p], [0.0, 2.0, 1.0, 3.0])
 
 
 def test_numpy_epoch_values_keep_precision(session):
@@ -240,8 +265,8 @@ def test_numpy_epoch_values_keep_precision(session):
     ax = fig.subplot(1, 1, 1)
     t = 1_700_000_000.0 + np.arange(4, dtype=np.float64) * 0.05
     ax.line(t, np.array([1.0, 2.0, 3.0, 4.0]), label="np")
-    (sig,) = _snapshot(session)[fig.id]["series"]
-    xs = [p[0] for p in _xy(sig)]
+    f = _doc(session, fig.id)
+    xs = [p[0] for p in _xy(f["data"][0])]
     assert all(math.isclose(a, b, rel_tol=0.0, abs_tol=1e-3) for a, b in zip(xs, t.tolist())), xs
 
 
@@ -260,17 +285,21 @@ def test_axes_and_series_properties_round_trip(session):
     line.set_line_width(3.5)
     line.set_visible(False)
 
-    f = _snapshot(session)[fig.id]
-    a = f["axes"][0]
-    assert _close(a["xlim"], (-2.0, 8.5))
-    assert _close(a["ylim"], (-1.0, 3.0))
-    assert (a["xlabel"], a["ylabel"], a["title"]) == ("time (s)", "volts", "Battery")
-    assert a["grid"] is True
+    f = _doc(session, fig.id)
+    a = f["axes"][0]["axes"][1]
+    xl, yl = a["x_limits"], a["y_limits"]
+    assert _close((xl["lower"], xl["upper"]), (-2.0, 8.5))
+    assert _close((yl["lower"], yl["upper"]), (-1.0, 3.0))
+    assert (a.get("xlabel", ""), a.get("ylabel", ""), a.get("title", "")) == ("time (s)", "volts", "Battery")
+    assert a.get("grid", True) is True
     (s,) = f["series"]
-    assert s["name"] == "after"
-    assert _close(s["color"], (0.25, 0.5, 0.75, 1.0))
-    assert math.isclose(s["line_width"], 3.5)
-    assert s["visible"] is False
+    assert s["series"].get("label", "") == "after"
+    member, color = s["series"]["color"]
+    assert member == "ExplicitColor"
+    rgba = color["rgba"]
+    assert _close((rgba["r"], rgba["g"], rgba["b"], rgba["a"]), (0.25, 0.5, 0.75, 1.0))
+    assert math.isclose(s["kind"][1].get("width", 2), 3.5)
+    assert s["series"]["visible"] is False
 
 
 def _check_golden(name, value):
@@ -320,13 +349,17 @@ def test_set_properties_gives_the_recorded_figure(session):
         c.set_opacity(0.5)
         ax.set_xlim(-2.0, 8.5)
         x_only = _snapshot(session)[fig.id]["axes"]   # the y range as set_xlim left it
+        x_only_doc = _doc(session, fig.id)            # the same moment, as a document
         ax.set_ylim(-1.0, 3.0)
         a.set_line_width(3.5)
         box.set_xlim(-4.0, 4.0)
         box.set_ylim(-3.0, 3.0)
-        kinds = set(sent) - {P.REQ_GET_SNAPSHOT}
+        kinds = set(sent) - {P.REQ_GET_SNAPSHOT, P.REQ_GET_DOCUMENT}
         state = _snapshot(session)[fig.id]
-        return kinds, x_only, state["axes"], state["series"], _snapshot(session)[box._figure_id]["axes"]
+        doc = _doc(session, fig.id)
+        return (kinds, x_only, state["axes"], state["series"],
+                _snapshot(session)[box._figure_id]["axes"],
+                x_only_doc, doc, _doc(session, box._figure_id))
 
     session._request = spy
     try:
@@ -334,8 +367,9 @@ def test_set_properties_gives_the_recorded_figure(session):
     finally:
         session._request = request
     assert kinds == {P.REQ_SET_PROPERTIES}
-    _check_golden("set_properties_golden.json", new)
-    x_only, axes, series, box = new
+    _check_golden("set_properties_golden.json", new[:4])
+    _check_golden("set_properties_doc_golden.json", new[4:])
+    x_only, axes, series, box = new[:4]
     assert [s["name"] for s in series] == ["first", "b", "c"]
     assert series[1]["visible"] is False
     assert _close(x_only[0]["xlim"], (-2.0, 8.5))
@@ -452,9 +486,9 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
         dots.set_color_values([0.5, 1.5])
         line.set_data([1.7e9, 1.7e9 + 1.0, 1.7e9 + 2.0], [0.0, 1.0, 0.5])   # sends an origin
         session._add_knob(fig.id, "gain", 0.5, 0.0, 1.0)
-        kinds = set(sent) - {P.REQ_GET_SNAPSHOT}
+        kinds = set(sent) - {P.REQ_GET_SNAPSHOT, P.REQ_GET_DOCUMENT}
         snap = _snapshot(session)
-        return kinds, snap[fig.id], snap[box_fig.id]
+        return kinds, snap[fig.id], snap[box_fig.id], _doc(session, fig.id), _doc(session, box_fig.id)
 
     session._request = spy
     try:
@@ -470,8 +504,10 @@ def test_every_setter_by_id_gives_the_recorded_figures(session):
     def without_ids(figure):
         return {k: v for k, v in figure.items() if k not in ("id", "figure_id")}
 
-    _check_golden("every_setter_golden.json", [without_ids(f) for f in new])
-    flat, box = new
+    _check_golden("every_setter_golden.json", [without_ids(f) for f in new[:2]])
+    # Documents hold no figure ids, so there is nothing to strip.
+    _check_golden("every_setter_doc_golden.json", new[2:])
+    flat, box = new[:2]
     a = flat["axes"]
     assert (a[1]["xlabel"], a[1]["ylabel"], a[1]["title"]) == ("bx", "by", "bt")
     assert _close(a[1]["xlim"], (-1.0, 3.0)) and _close(a[1]["ylim"], (0.0, 2.0))
@@ -500,7 +536,8 @@ def test_property_changes_in_one_request_stop_at_the_first_refused(session):
         ])
     assert err.value.code == 400
     assert "Change 1 of 3" in str(err.value)
-    assert _snapshot(session)[fig.id]["axes"][0]["title"] == "applied"
+    f = _doc(session, fig.id)
+    assert f["axes"][0]["axes"][1].get("title", "") == "applied"
 
 
 def test_set_properties_sends_structs_tables_and_vectors(session):
@@ -515,9 +552,12 @@ def test_set_properties_sends_structs_tables_and_vectors(session):
         "tick_color": {"r": 0.5, "g": 0.25, "b": 0.0, "a": 1.0},  # inline struct
         "tick_direction": "In",                                   # enum by name
     })
-    a = _snapshot(session)[fig.id]["axes"][0]
-    assert _close(a["xlim"], (-1.0, 5.0))
-    assert a["xticks"] == (True, [0.0, 2.5, 5.0], ["lo", "mid", "hi"])
+    a = _doc(session, fig.id)["axes"][0]["axes"][1]
+    xl = a["x_limits"]
+    assert _close((xl["lower"], xl["upper"]), (-1.0, 5.0))
+    ticks = a.get("xticks")   # set: the table is there
+    assert ticks is not None and ticks.get("positions") == [0.0, 2.5, 5.0]
+    assert ticks.get("labels") == ["lo", "mid", "hi"]
 
 
 def test_set_properties_refusals_say_why(session):
@@ -550,13 +590,16 @@ def test_draw_style_and_annotation_style_round_trip(session):
     ax.text(1.0, 0.5, "boxed", bbox=True, rotation=30)
     ax.text(0.5, 0.5, "plain")
 
-    f = _snapshot(session)[fig.id]
-    assert f["series"][0]["draw_style"] == (3, 2)
-    styles = f["axes"][0]["annotation_styles"]
-    assert len(styles) == 2
-    assert len(styles[0]) == 21 and styles[0][0] == 1.0  # has_bbox
-    assert math.isclose(styles[0][20], 30.0)  # rotation
-    assert styles[1] == []  # plain text carries no style
+    f = _doc(session, fig.id)
+    kind = f["series"][0]["kind"]
+    assert kind[0] == "LineState"
+    assert kind[1].get("draw_style", "Default") == "StepsPost"
+    assert kind[1].get("dense_mode", "Auto") == "Density"
+    notes = f["axes"][0]["annotations"]
+    assert len(notes) == 2
+    assert "box" in notes[0]   # has_bbox
+    assert math.isclose(notes[0].get("rotation", 0.0), 30.0)   # rotation
+    assert "box" not in notes[1] and notes[1].get("rotation", 0.0) == 0.0  # plain text carries no style
 
 
 def test_subplots_and_series_removal(session):
@@ -567,21 +610,21 @@ def test_subplots_and_series_removal(session):
     bottom.line([0.0, 1.0], [5.0, 6.0], label="bottom-a")
     bottom.line([0.0, 1.0], [7.0, 8.0], label="bottom-b")
 
-    f = _snapshot(session)[fig.id]
-    assert f["grid"] == (2, 1)
+    f = _doc(session, fig.id)
+    assert (f["grid_rows"], f["grid_cols"]) == (2, 1)
     assert len(f["axes"]) == 2
-    by_name = {s["name"]: s for s in f["series"]}
+    by_name = {s["series"].get("label", ""): s for s in f["series"]}
     assert by_name["top"]["axes"] == 0
     assert by_name["bottom-a"]["axes"] == 1
     assert by_name["bottom-b"]["axes"] == 1
 
     bottom.remove_series(0)
-    names = [s["name"] for s in _snapshot(session)[fig.id]["series"]]
+    names = [s["series"].get("label", "") for s in _doc(session, fig.id)["series"]]
     assert names == ["top", "bottom-b"], "remove_series(i) addresses the axes' own series"
     with pytest.raises(IndexError):
         bottom.remove_series(5)
     top.remove_series(0)
-    assert [s["name"] for s in _snapshot(session)[fig.id]["series"]] == ["bottom-b"]
+    assert [s["series"].get("label", "") for s in _doc(session, fig.id)["series"]] == ["bottom-b"]
 
 
 # ─── Native statistical series, axis scales and export ───────────────────────
@@ -595,15 +638,33 @@ def test_native_stats_series_round_trip(session):
     ax.band([0.0, 1.0], [-1.0, -2.0], [1.0, 2.0], fill_opacity=0.5, label="band")
     ax.stem([0.0, 1.0, 2.0], [4.0, 5.0, 6.0], baseline=1.0, label="stem")
 
-    bar, hist, band, stem = _snapshot(session)[fig.id]["series"]
-    assert [x["type"] for x in (bar, hist, band, stem)] == ["bar", "histogram", "band", "stem"]
-    assert bar["name"] == "bars"
-    # [width, baseline, orientation, gradient, n, positions..., heights...]
-    assert _close(bar["data"], [0.5, 0.0, 0.0, 0.0, 3.0, 0.0, 1.0, 2.0, 3.0, 7.0, 5.0])
-    assert bar["categories"] == ["a", "b", "c"]
-    assert _close(hist["data"], [4.0, 0.0, 1.0, 0.0, 4.0, 1.0, 2.0, 2.5, 9.0])
-    assert _close(band["data"], [0.5, 1.0, 1.0, 0.0, 2.0, 0.0, 1.0, -1.0, -2.0, 1.0, 2.0])
-    assert _close(stem["data"], [1.0, 1.5, 1.0, 0.0, 3.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0])
+    f = _doc(session, fig.id)
+    bar, hist, band, stem = f["series"]
+    assert [x["kind"][0] for x in (bar, hist, band, stem)] == [
+        "BarState", "HistogramState", "BandState", "StemState"]
+    assert bar["series"].get("label", "") == "bars"
+    bar_k = bar["kind"][1]
+    assert bar_k.get("bar_width", 0.8) == 0.5 and bar_k.get("baseline", 0) == 0.0
+    assert bar_k.get("orientation", "Vertical") == "Vertical" and bar_k.get("gradient", False) is False
+    assert bar_k.get("categories") == ["a", "b", "c"]
+    bar_d = f["data"][0]["samples"][1]
+    assert len(bar_d["heights"]) == 3
+    assert _close(bar_d["positions"], [0.0, 1.0, 2.0]) and _close(bar_d["heights"], [3.0, 7.0, 5.0])
+    hist_k = hist["kind"][1]
+    assert hist_k.get("bins", 30) == 4 and hist_k.get("cumulative", False) is False
+    assert hist_k.get("density", False) is True and hist_k.get("gradient", False) is False
+    assert _close(f["data"][1]["samples"][1]["values"], [1.0, 2.0, 2.5, 9.0])
+    band_k = band["kind"][1]
+    assert band_k.get("fill_opacity", 0.25) == 0.5 and band_k.get("edge_width", 1) == 1.0
+    assert band_k.get("show_edges", True) is True
+    band_d = f["data"][2]["samples"][1]
+    assert _close(band_d["x"], [0.0, 1.0]) and _close(band_d["lower"], [-1.0, -2.0])
+    assert _close(band_d["upper"], [1.0, 2.0])
+    stem_k = stem["kind"][1]
+    assert stem_k.get("baseline", 0) == 1.0 and stem_k.get("stem_width", 1.5) == 1.5
+    assert stem_k.get("show_heads", True) is True
+    stem_d = f["data"][3]["samples"][1]
+    assert _close(stem_d["x"], [0.0, 1.0, 2.0]) and _close(stem_d["y"], [4.0, 5.0, 6.0])
 
 
 def test_series_on_a_missing_axes_is_refused(session):
@@ -617,7 +678,7 @@ def test_series_on_a_missing_axes_is_refused(session):
             figure_id=fig.id, axes_index=5, series_type="line"))
     assert err.value.code == 400
     assert "no axes 5" in str(err.value)
-    assert len(_snapshot(session)[fig.id]["series"]) == 1
+    assert len(_doc(session, fig.id)["series"]) == 1
 
 
 def test_append_to_stats_series_is_rejected(session):
@@ -633,7 +694,8 @@ def test_append_to_stats_series_is_rejected(session):
     with pytest.raises(BackendError):
         session._request(P.REQ_APPEND_DATA, codec.encode_req_append_data(
             figure_id=fig.id, series_index=s.index, data=[1.0, 2.0]))
-    assert len(_snapshot(session)[fig.id]["series"][0]["data"]) == 7  # payload untouched
+    f = _doc(session, fig.id)
+    assert len(f["data"][0]["samples"][1]["heights"]) == 1  # payload untouched
 
 
 def test_axis_scale_and_datetime_round_trip(session):
@@ -645,14 +707,14 @@ def test_axis_scale_and_datetime_round_trip(session):
     ax.set_yscale("log")
     ax.set_xscale("sqrt")
     ax.set_xaxis_datetime(True)
-    a = _snapshot(session)[fig.id]["axes"][0]
-    assert a["scale"] == (3, 1)
-    assert a["datetime"] == (True, False)
+    a = _doc(session, fig.id)["axes"][0]["axes"][1]
+    assert (a.get("xscale", "Linear"), a.get("yscale", "Linear")) == ("Sqrt", "Log10")
+    assert (a.get("x_datetime", False), a.get("y_datetime", False)) == (True, False)
     ax.set_xscale("linear")
     ax.set_xaxis_datetime(False)
-    a = _snapshot(session)[fig.id]["axes"][0]
-    assert a["scale"] == (0, 1)
-    assert a["datetime"] == (False, False)
+    a = _doc(session, fig.id)["axes"][0]["axes"][1]
+    assert (a.get("xscale", "Linear"), a.get("yscale", "Linear")) == ("Linear", "Log10")
+    assert (a.get("x_datetime", False), a.get("y_datetime", False)) == (False, False)
     with pytest.raises(ValueError):
         ax.set_yscale("symlog")
     ax3 = fig.subplot3d(1, 1, 1)
@@ -699,12 +761,6 @@ def test_savefig_writes_png_and_svg(session, tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.png", "out.svg", "rel.png"]
 
 
-# spectra::LineStyle / spectra::MarkerStyle wire values (include/spectra/plot_style.hpp).
-_LS_NONE, _LS_SOLID, _LS_DASHED, _LS_DOTTED, _LS_DASHDOT = 0, 1, 2, 3, 4
-_MS_NONE, _MS_CIRCLE, _MS_SQUARE, _MS_TRIANGLE_UP = 0, 2, 6, 8
-_UNSET = 255
-
-
 def test_line_and_marker_style_round_trip(session):
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
@@ -718,14 +774,15 @@ def test_line_and_marker_style_round_trip(session):
     plain2 = ax.line([0.0, 1.0], [5.0, 6.0])
     plain2.set_line_style("dashdot")
 
-    series = _snapshot(session)[fig.id]["series"]
-    styles = [(se["line_style"], se["marker_style"]) for se in series]
+    series = _doc(session, fig.id)["series"]
+    styles = [(se["series"].get("line_style", "Solid"), se["series"].get("marker_style", "None"))
+              for se in series]
     assert styles == [
-        (_UNSET, _UNSET),                # untouched: the series type's defaults
-        (_LS_DASHED, _MS_CIRCLE),        # "r--o"
-        (_LS_NONE, _MS_TRIANGLE_UP),     # "g^": markers only
-        (_UNSET, _MS_SQUARE),
-        (_LS_DASHDOT, _UNSET),
+        ("Solid", "None"),                # untouched: the series type's defaults
+        ("Dashed", "Circle"),             # "r--o"
+        ("None", "TriangleUp"),           # "g^": markers only
+        ("Solid", "Square"),
+        ("DashDot", "None"),
     ]
 
 
@@ -760,8 +817,8 @@ def test_large_numpy_series_round_trips_quickly(session):
     t0 = time.perf_counter()
     ax.line(x, y)
     elapsed = time.perf_counter() - t0
-    series = _snapshot(session)[fig.id]["series"]
-    assert series[0]["points"] == n
+    f = _doc(session, fig.id)
+    assert len(f["data"][0]["samples"][1]["x"]) == n
     # 1M points used to take ~1.5 s in Python alone; vectorised it is ~0.1 s.
     assert elapsed < 5.0
 
@@ -773,12 +830,12 @@ def test_anim_stop_turns_live_redraw_off(session):
     fig.subplot(1, 1, 1).line([0.0, 1.0], [0.0, 1.0])
     anim = BackendAnimator(session, fig.id, fps=30)
     anim.start()
-    assert _snapshot(session)[fig.id]["live_fps"] == pytest.approx(30.0)
+    assert _doc(session, fig.id)["live_fps"] == pytest.approx(30.0)
     # REQ_ANIM_STOP used to get no reply, so stop() hung until the IPC timeout.
     t0 = time.perf_counter()
     anim.stop()
     assert time.perf_counter() - t0 < 2.0
-    assert _snapshot(session)[fig.id]["live_fps"] == 0.0
+    assert _doc(session, fig.id)["live_fps"] == 0.0
 
 
 def test_topic_subscription_follows_data(session):
@@ -797,18 +854,21 @@ def test_topic_subscription_follows_data(session):
         # used to stay at the 0..1 default.
         deadline = time.monotonic() + 5.0
         while True:
-            a = _snapshot(session)[fig.id]["axes"][0]
-            if a["xlim"][1] > 4.0 or time.monotonic() > deadline:
+            a = _doc(session, fig.id)["axes"][0]["axes"][1]
+            xl = a.get("x_limits", {"lower": 0.0, "upper": 1.0})
+            yl = a.get("y_limits", {"lower": 0.0, "upper": 1.0})
+            if xl["upper"] > 4.0 or time.monotonic() > deadline:
                 break
             time.sleep(0.05)
-        assert a["xlim"][0] < 0.0 < 4.9 < a["xlim"][1]
-        assert a["ylim"][0] < 10.0 and 59.0 < a["ylim"][1] < 70.0
+        assert xl["lower"] < 0.0 < 4.9 < xl["upper"]
+        assert yl["lower"] < 10.0 and 59.0 < yl["upper"] < 70.0
 
         # Limits set by the client stop the axes following the topic.
         ax.set_ylim(-1.0, 1.0)
         pub.publish(5.0, 500.0)
         time.sleep(0.3)
-        assert _snapshot(session)[fig.id]["axes"][0]["ylim"] == (-1.0, 1.0)
+        yl = _doc(session, fig.id)["axes"][0]["axes"][1]["y_limits"]
+        assert (yl["lower"], yl["upper"]) == (-1.0, 1.0)
     finally:
         pub.close()
 
@@ -826,9 +886,10 @@ def test_scatter_color_values_round_trip_and_render(session, tmp_path):
     ax.set_xlim(-1.0, 20.0)
     ax.set_ylim(-1.0, 20.0)
 
-    se = _snapshot(session)[fig.id]["series"][0]
-    assert se["color_values"] == xs
-    assert se["colormap"] != _UNSET
+    f = _doc(session, fig.id)
+    se = f["series"][0]
+    assert f["data"][0]["samples"][1]["color_values"] == xs
+    assert se["kind"][1].get("colormap") is not None   # set (viridis)
 
     try:
         png = fig.savefig(str(tmp_path / "c.png"), width=400, height=400)
@@ -846,7 +907,7 @@ def test_scatter_color_values_round_trip_and_render(session, tmp_path):
 
     # A colorbar takes a strip on the right of the plot.
     ax.colorbar(True)
-    assert _snapshot(session)[fig.id]["axes"][0]["colorbar"] is True
+    assert _doc(session, fig.id)["axes"][0]["axes"][1].get("colorbar_visible", False) is True
     bar = Image.open(fig.savefig(str(tmp_path / "cb.png"), width=400, height=400)).convert("RGB")
     # The low (purple) end of the bar sits right of the plot, where the plot
     # without a colorbar only has background.
@@ -858,7 +919,7 @@ def test_scatter_color_values_round_trip_and_render(session, tmp_path):
     assert purple_in_strip(img) == 0
 
     pts.set_color_values(None)
-    assert _snapshot(session)[fig.id]["series"][0]["color_values"] == []
+    assert _doc(session, fig.id)["data"][0]["samples"][1].get("color_values", []) == []
 
 
 def test_fixed_ticks_round_trip_and_validate(session):
@@ -866,12 +927,16 @@ def test_fixed_ticks_round_trip_and_validate(session):
     ax = fig.subplot(1, 1, 1)
     t0 = 1.7e9
     ax.set_xticks([t0, t0 + 0.5, t0 + 1.0], ["start", "", "end"])
-    assert _snapshot(session)[fig.id]["axes"][0]["xticks"] == (
-        True, [t0, t0 + 0.5, t0 + 1.0], ["start", " ", "end"])
+    a = _doc(session, fig.id)["axes"][0]["axes"][1]
+    ticks = a["xticks"]   # set: the Ticks table is there
+    assert ticks is not None and ticks.get("positions") == [t0, t0 + 0.5, t0 + 1.0]
+    assert ticks.get("labels") == ["start", " ", "end"]
     ax.set_xticks([])
-    assert _snapshot(session)[fig.id]["axes"][0]["xticks"] == (True, [], [])
+    a = _doc(session, fig.id)["axes"][0]["axes"][1]
+    assert a["xticks"] is not None and not a["xticks"].get("positions")
+    assert not a["xticks"].get("labels")
     ax.set_xticks(None)
-    assert _snapshot(session)[fig.id]["axes"][0]["xticks"] == (False, [], [])
+    assert _doc(session, fig.id)["axes"][0]["axes"][1].get("xticks") is None
     with pytest.raises(ValueError):
         ax.set_xticks([0, 1], ["only one"])
 
@@ -888,22 +953,23 @@ def test_twinx_round_trip(session):
     tw.set_ylim(10.0, 20.0)
     tw.set_ylabel("right")
     tw.set_title("shared title")   # goes to the host
-    axes = _snapshot(session)[fig.id]["axes"]
-    assert axes[tw.index]["twin_of"] == ax.index
-    assert axes[ax.index]["twin_of"] == -1
-    assert axes[tw.index]["xlim"] == (2.0, 4.0)
-    assert axes[tw.index]["ylim"] == (10.0, 20.0)
-    assert axes[tw.index]["ylabel"] == "right"
-    assert axes[ax.index]["title"] == "shared title"
+    # Document order: by grid cell, a host followed by its twin.
+    axes = _doc(session, fig.id)["axes"]
+    assert [(e["cell"], e["twin_of"]) for e in axes] == [(0, -1), (-1, 0), (1, -1)]
+    ax_st, tw_st = axes[0]["axes"][1], axes[1]["axes"][1]
+    assert (tw_st["x_limits"]["lower"], tw_st["x_limits"]["upper"]) == (2.0, 4.0)
+    assert (tw_st["y_limits"]["lower"], tw_st["y_limits"]["upper"]) == (10.0, 20.0)
+    assert tw_st.get("ylabel") == "right"
+    assert ax_st.get("title") == "shared title"
     tw.set_xlim(5.0, 6.0)   # a twin's x axis is its host's
-    axes = _snapshot(session)[fig.id]["axes"]
-    assert axes[ax.index]["xlim"] == (5.0, 6.0)
-    assert axes[tw.index]["xlim"] == (5.0, 6.0)
+    axes = _doc(session, fig.id)["axes"]
+    assert axes[0]["axes"][1]["x_limits"] == {"lower": 5.0, "upper": 6.0}
+    assert axes[1]["axes"][1]["x_limits"] == {"lower": 5.0, "upper": 6.0}
 
 
 def test_grid_series_round_trip(session):
-    """imshow / heatmap / contour / contourf reach the model as native payloads
-    (layouts in src/ui/app/figure_snapshot.hpp)."""
+    """imshow / heatmap / contour / contourf reach the model as native document
+    state and SeriesData samples (src/doc/schema/doc_state.fbs)."""
     fig = session.figure()
     ax = fig.subplot(1, 1, 1)
     img = ax.imshow([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], cmap="magma", vmin=0.0)
@@ -914,34 +980,37 @@ def test_grid_series_round_trip(session):
     filled = ax.contourf([[0, 1], [2, 3]], levels=4)
     rgb = ax.imshow([[[255, 0, 0], [0, 255, 0]]])
 
-    series = _snapshot(session)[fig.id]["series"]
-    by_index = {s.index: series[s.index] for s in (img, heat, con, filled, rgb)}
+    f = _doc(session, fig.id)
+    by_index = {s.index: f["series"][s.index] for s in (img, heat, con, filled, rgb)}
 
     d = by_index[img.index]
-    assert d["type"] == "image"
-    assert d["data"][13:16] == [3.0, 2.0, 1.0]           # cols, rows, channels
-    assert d["data"][16:] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    assert d["colormap"] != 255                           # set (magma)
+    assert d["kind"][0] == "ImageState"
+    im = f["data"][img.index]["samples"][1]
+    assert [im["cols"], im["rows"], im["channels"]] == [3, 2, 1]   # cols, rows, channels
+    assert im["values"] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert d["kind"][1].get("colormap") is not None                # set (magma)
 
     h = by_index[heat.index]
-    assert h["data"][3] == 1.0 and h["data"][4] == 1.0   # show_values, decimals
-    assert h["data"][10:12] == [2.0, 2.0]                 # n col names, n row names
-    assert h["categories"] == ["a", "b", "x", "y"]
+    assert h["kind"][1].get("show_values", False) is True         # show_values
+    assert h["kind"][1].get("value_decimals", 2) == 1             # decimals
+    assert h["kind"][1].get("x_categories") == ["a", "b"]         # col names
+    assert h["kind"][1].get("y_categories") == ["x", "y"]         # row names
 
     c = by_index[con.index]
-    assert c["type"] == "contour"
-    assert c["data"][3] == 1.0                            # node coordinates follow
-    assert c["data"][8:11] == [2.0, 0.5, 1.5]             # explicit levels
-    assert c["data"][11:13] == [3.0, 2.0]
-    assert c["data"][13:18] == xs + ys
+    assert c["kind"][0] == "ContourState"
+    cd = f["data"][con.index]["samples"][1]
+    assert cd["x_coords"] == xs and cd["y_coords"] == ys          # node coordinates follow
+    assert c["kind"][1].get("levels") == [0.5, 1.5]               # explicit levels
+    assert [cd["cols"], cd["rows"]] == [3, 2]
 
-    f = by_index[filled.index]
-    assert f["data"][2] == 1.0                            # node aligned
-    assert f["data"][12:14] == [1.0, 4.0]                 # one value = a level count
+    fl = by_index[filled.index]
+    assert fl["kind"][1].get("node_aligned", False) is True       # node aligned
+    # One value is a level count, which the series turns into that many levels.
+    assert fl["kind"][1].get("levels") == [0.0, 1.0, 2.0, 3.0]
 
-    r = by_index[rgb.index]
-    assert r["data"][13:16] == [2.0, 1.0, 4.0]
-    assert r["data"][16:20] == [1.0, 0.0, 0.0, 1.0]
+    im = f["data"][rgb.index]["samples"][1]
+    assert [im["cols"], im["rows"], im["channels"]] == [2, 1, 4]
+    assert im["values"] == [1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]   # red, green as RGBA
 
 
 def test_grid_series_reject_bad_shapes(session):

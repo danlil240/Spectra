@@ -431,6 +431,23 @@ std::optional<ReqSetDataOriginPayload> decode_req_set_data_origin(std::span<cons
     IPC_DECODE_FB_ONLY(req_set_data_origin, data);
 }
 
+std::vector<uint8_t> encode_req_get_document(const ReqGetDocumentPayload& p)
+{
+    IPC_ENCODE_FB(req_get_document, p);
+}
+std::optional<ReqGetDocumentPayload> decode_req_get_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(req_get_document, data);
+}
+std::vector<uint8_t> encode_resp_document(const RespDocumentPayload& p)
+{
+    IPC_ENCODE_FB(resp_document, p);
+}
+std::optional<RespDocumentPayload> decode_resp_document(std::span<const uint8_t> data)
+{
+    IPC_DECODE_FB_ONLY(resp_document, data);
+}
+
 std::vector<uint8_t> encode_req_apply_style(const ReqApplyStylePayload& p)
 {
     IPC_ENCODE_FB(req_apply_style, p);

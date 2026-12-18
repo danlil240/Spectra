@@ -256,6 +256,10 @@ HandleResult handle_req_disconnect(DaemonContext& ctx, ClientSlot& slot, const i
 
 HandleResult handle_req_get_snapshot(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 
+// One figure's document (ipc::ReqGetDocumentPayload): RESP_DOCUMENT, or
+// RESP_ERR 400 / 404 / 413.
+HandleResult handle_req_get_document(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
+
 HandleResult handle_req_anim_start(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);
 // Turn continuous redraw back off; replies RESP_OK (404 for an unknown figure).
 HandleResult handle_req_anim_stop(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg);

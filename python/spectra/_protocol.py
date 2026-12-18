@@ -75,6 +75,7 @@ REQ_LIST_FIGURES = 0x0511
 REQ_EXPORT_FIGURE = 0x0512
 REQ_ADD_KNOB = 0x0513           # protocol 1.2
 REQ_SET_DATA_ORIGIN = 0x0514    # protocol 1.2
+REQ_GET_DOCUMENT = 0x0515       # protocol 2.0
 
 # Python → Backend: animation
 REQ_ANIM_START = 0x0520
@@ -90,6 +91,7 @@ RESP_AXES_CREATED = 0x0541
 RESP_SERIES_ADDED = 0x0542
 RESP_SNAPSHOT = 0x0543
 RESP_FIGURE_LIST = 0x0544
+RESP_DOCUMENT = 0x0545          # protocol 2.0
 
 # Backend → Python: events
 EVT_WINDOW_CLOSED = 0x0550

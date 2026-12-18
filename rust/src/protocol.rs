@@ -68,6 +68,8 @@ pub const REQ_EXPORT_FIGURE: u16 = 0x0512;
 pub const REQ_ADD_KNOB: u16 = 0x0513;
 /// A 2D series' double-precision data origin (protocol 1.2).
 pub const REQ_SET_DATA_ORIGIN: u16 = 0x0514;
+/// One figure's document, as windows and `.spectra` files get it (protocol 2.0).
+pub const REQ_GET_DOCUMENT: u16 = 0x0515;
 
 pub const REQ_ANIM_START: u16 = 0x0520;
 pub const REQ_ANIM_STOP: u16 = 0x0521;
@@ -80,6 +82,8 @@ pub const RESP_AXES_CREATED: u16 = 0x0541;
 pub const RESP_SERIES_ADDED: u16 = 0x0542;
 pub const RESP_SNAPSHOT: u16 = 0x0543;
 pub const RESP_FIGURE_LIST: u16 = 0x0544;
+/// Reply to `REQ_GET_DOCUMENT` (protocol 2.0).
+pub const RESP_DOCUMENT: u16 = 0x0545;
 
 pub const EVT_WINDOW_CLOSED: u16 = 0x0550;
 pub const EVT_FIGURE_DESTROYED: u16 = 0x0552;
@@ -147,6 +151,7 @@ pub fn message_name(msg_type: u16) -> &'static str {
         REQ_EXPORT_FIGURE => "REQ_EXPORT_FIGURE",
         REQ_ADD_KNOB => "REQ_ADD_KNOB",
         REQ_SET_DATA_ORIGIN => "REQ_SET_DATA_ORIGIN",
+        REQ_GET_DOCUMENT => "REQ_GET_DOCUMENT",
         REQ_ANIM_START => "REQ_ANIM_START",
         REQ_ANIM_STOP => "REQ_ANIM_STOP",
         REQ_RECONNECT => "REQ_RECONNECT",

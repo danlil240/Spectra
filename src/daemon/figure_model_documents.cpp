@@ -204,6 +204,30 @@ bool FigureModel::store_document_samples(uint64_t figure_id, ipc::FigureSamples 
     return true;
 }
 
+std::optional<ipc::FigureDocument> FigureModel::document(uint64_t figure_id, bool samples) const
+{
+    std::lock_guard lock(mu_);
+    auto            it = figures_.find(figure_id);
+    if (it == figures_.end() || !it->second.live)
+        return std::nullopt;
+    const FigureData&                  fd = it->second;
+    std::optional<ipc::FigureDocument> d;
+    if (samples)
+        d = ipc::capture_figure_document(*fd.live, fd.id);
+    else
+    {
+        d.emplace();
+        d->figure_id = fd.id;
+        d->doc       = ipc::encode_figure_doc(*fd.live);
+    }
+    if (d)
+    {
+        d->window_group = fd.window_group;
+        d->live_fps     = fd.live_fps;
+    }
+    return d;
+}
+
 bool FigureModel::is_document_figure(uint64_t figure_id) const
 {
     std::lock_guard lock(mu_);

@@ -864,6 +864,51 @@ HandleResult handle_req_get_snapshot(DaemonContext& ctx, ClientSlot& slot, const
     return HandleResult::Continue;
 }
 
+HandleResult handle_req_get_document(DaemonContext& ctx, ClientSlot& slot, const ipc::Message& msg)
+{
+    const auto err = [&](uint32_t code, const std::string& why)
+    {
+        send_resp_err(*slot.conn, ctx.graph.session_id(), msg.header.request_id, code, why);
+        return HandleResult::Continue;
+    };
+    auto req = ipc::decode_req_get_document(msg.payload);
+    if (!req)
+        return err(400, "Bad REQ_GET_DOCUMENT payload");
+    auto d = ctx.fig_model.document(req->figure_id, req->samples);
+    if (!d)
+    {
+        if (!req->samples || !ctx.fig_model.document(req->figure_id, false))
+            return err(404, "Figure not found");
+        return err(413, "The figure's samples do not fit in one message; ask without them");
+    }
+
+    ipc::RespDocumentPayload resp;
+    resp.figure_id    = req->figure_id;
+    resp.window_group = d->window_group;
+    resp.live_fps     = d->live_fps;
+    resp.doc          = std::move(d->doc);
+    resp.samples.reserve(d->samples.size());
+    for (auto& s : d->samples)
+    {
+        ipc::StateSamplesPayload p;
+        p.figure_id    = req->figure_id;
+        p.series_index = s.series_index;
+        p.append       = s.append;
+        p.keep_points  = s.keep_points;
+        p.data         = std::move(s.data);
+        resp.samples.push_back(std::move(p));
+    }
+    const auto payload = ipc::encode_resp_document(resp);
+    if (payload.size() > ipc::MAX_PAYLOAD_SIZE)
+        return err(413, "The figure's samples do not fit in one message; ask without them");
+    send_python_response(*slot.conn,
+                         ipc::MessageType::RESP_DOCUMENT,
+                         ctx.graph.session_id(),
+                         msg.header.request_id,
+                         payload);
+    return HandleResult::Continue;
+}
+
 namespace
 {
 // Switch a figure's continuous redraw on (fps > 0) or off, persist it in the
@@ -946,9 +991,11 @@ HandleResult handle_req_export_figure(DaemonContext& ctx, ClientSlot& slot, cons
                       req->path);
     // Rendering blocks this loop for the export (typically well under a
     // second); window heartbeats tolerate that.
-    const auto               docs = ctx.fig_model.documents({req->figure_id});
+    // document(), not documents(): an export must not change what the
+    // windows count as sent.
+    const auto               doc = ctx.fig_model.document(req->figure_id, true);
     const FigureExportResult res =
-        export_figure_snapshot(snap.figures.front(), *req, docs.empty() ? nullptr : &docs.front());
+        export_figure_snapshot(snap.figures.front(), *req, doc ? &*doc : nullptr);
     if (!res.ok())
     {
         SPECTRA_LOG_WARN("daemon", "Export of figure {} failed: {}", req->figure_id, res.message);

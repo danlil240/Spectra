@@ -95,14 +95,53 @@ fn seen(s: &Session, id: u64) -> (Vec<AxesSeen>, Vec<SeriesSeen>) {
     (axes, series)
 }
 
+/// Figure `id` as the backend holds it (`REQ_GET_DOCUMENT` with samples):
+/// its `FigureDoc`, then each samples block, as Debug text.
+fn document(s: &Session, id: u64) -> String {
+    use crate::generated::doc;
+    let mut fbb = flatbuffers::FlatBufferBuilder::with_capacity(32);
+    let root = fb::ReqGetDocumentPayload::create(
+        &mut fbb,
+        &fb::ReqGetDocumentPayloadArgs {
+            figure_id: id,
+            samples: true,
+        },
+    );
+    fbb.finish_minimal(root);
+    let mut req = vec![p::PAYLOAD_FORMAT_FLATBUFFERS];
+    req.extend_from_slice(fbb.finished_data());
+    let resp = s.request(p::REQ_GET_DOCUMENT, &req).unwrap();
+    assert_eq!(resp.header.msg_type, p::RESP_DOCUMENT);
+    assert_eq!(resp.payload[0], p::PAYLOAD_FORMAT_FLATBUFFERS);
+    let reply = flatbuffers::root::<fb::RespDocumentPayload>(&resp.payload[1..]).unwrap();
+    assert_eq!(reply.figure_id(), id);
+    // Not verified: the backend writes every default (doc::encode), the type
+    // of an absent union too (NONE, no value), which the Rust verifier refuses
+    // as inconsistent; reading it is safe.
+    // SAFETY: the backend's own document, which its C++ verifier accepts.
+    let figure =
+        unsafe { flatbuffers::root_unchecked::<doc::FigureDoc>(reply.doc().unwrap().bytes()) };
+    let mut out = format!("{figure:#?}\n");
+    for block in reply.samples().into_iter().flatten() {
+        let data = flatbuffers::root::<doc::SeriesData>(block.data().unwrap().bytes()).unwrap();
+        out += &format!(
+            "samples {} append {}: {data:#?}\n",
+            block.series_index(),
+            block.append()
+        );
+    }
+    out
+}
+
 type Seen = (
     (Vec<AxesSeen>, Vec<SeriesSeen>),
     (Vec<AxesSeen>, Vec<SeriesSeen>),
 );
 
 /// The same changes, on a 2D figure (two axes and a twin) and a figure with
-/// a 2D axes and a 3D box; the message types sent.
-fn make(s: &Session) -> (Vec<u16>, Seen) {
+/// a 2D axes and a 3D box; the message types sent, and both figures'
+/// documents.
+fn make(s: &Session) -> (Vec<u16>, Seen, String) {
     let fig = s.figure("by id").unwrap();
     let ax = fig.subplot(1, 2, 1).unwrap();
     let right = fig.subplot(1, 2, 2).unwrap();
@@ -165,7 +204,8 @@ fn make(s: &Session) -> (Vec<u16>, Seen) {
     let mut kinds = s.recorded_requests();
     kinds.sort_unstable();
     kinds.dedup();
-    (kinds, (seen(s, fig.id()), seen(s, fig3.id())))
+    let docs = document(s, fig.id()) + "---\n" + &document(s, fig3.id());
+    (kinds, (seen(s, fig.id()), seen(s, fig3.id())), docs)
 }
 
 /// All the snapshot holds of figure `id` but its id: the figure's own
@@ -193,8 +233,8 @@ fn whole(s: &Session, id: u64) -> Vec<String> {
 }
 
 /// Every other setter that sets a document property, on a 2D and a 3D
-/// figure; the message types sent.
-fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
+/// figure; the message types sent, and both figures' documents.
+fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>), String) {
     use crate::annotation::{Halo, TextBox, TextOptions};
     use crate::axes::{BarOptions, HeatmapOptions};
     use crate::style::{BarMode, DenseMode, DrawStyle, LightMode, LineStyle, Marker, Scale, Share};
@@ -322,7 +362,8 @@ fn make_more(s: &Session) -> (Vec<u16>, (Vec<String>, Vec<String>)) {
     let mut kinds = s.recorded_requests();
     kinds.sort_unstable();
     kinds.dedup();
-    (kinds, (whole(s, fig.id()), whole(s, fig3.id())))
+    let docs = document(s, fig.id()) + "---\n" + &document(s, fig3.id());
+    (kinds, (whole(s, fig.id()), whole(s, fig3.id())), docs)
 }
 
 /// `text` equals `rust/tests/data/<name>`, line by line.  The goldens hold
@@ -352,7 +393,7 @@ fn every_setter_by_id_gives_the_recorded_figures() {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    let (kinds, new) = make_more(&s);
+    let (kinds, new, docs) = make_more(&s);
     let mut expected = vec![
         p::REQ_SET_DATA,
         p::REQ_SET_PROPERTIES,
@@ -369,6 +410,7 @@ fn every_setter_by_id_gives_the_recorded_figures() {
         "every_setter_golden.txt",
         &format!("{}\n---\n{}\n", new.0.join("\n"), new.1.join("\n")),
     );
+    check_golden("every_setter_doc_golden.txt", &docs);
     let flat = &new.0;
     assert!(
         flat[0].contains("\"tab\"") && flat[0].contains("\"sup\""),
@@ -390,9 +432,10 @@ fn set_properties_gives_the_recorded_figures() {
         eprintln!("SPECTRA_BACKEND_PATH not set: skipping");
         return;
     };
-    let (kinds, new) = make(&s);
+    let (kinds, new, docs) = make(&s);
     assert_eq!(kinds, vec![p::REQ_SET_PROPERTIES]);
     check_golden("set_properties_golden.txt", &format!("{new:#?}\n"));
+    check_golden("set_properties_doc_golden.txt", &docs);
 
     let ((axes, series), (axes3, series3)) = new;
     assert_eq!(

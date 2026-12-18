@@ -349,6 +349,11 @@ class FigureModel
     // The documents of @p figure_ids, samples included, for windows that do
     // not have them yet.
     std::vector<ipc::FigureDocument> documents(const std::vector<uint64_t>& figure_ids);
+    // Figure @p figure_id's document, with every series' samples when
+    // @p samples, for a client or an export; what the windows were sent stays
+    // as it is.  nullopt when there is no such figure, or (@p samples) when a
+    // series has more samples than a message holds.
+    std::optional<ipc::FigureDocument> document(uint64_t figure_id, bool samples) const;
     // One figure's change for the windows that show it: messages whose
     // window id the sender fills in.
     struct WindowUpdate

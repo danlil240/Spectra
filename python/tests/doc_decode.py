@@ -107,7 +107,7 @@ def _table(name, tab):
     out = {}
     for fname, slot, voff, base, el, ref in OBJECTS[name][3]:
         o = tab.Offset(voff)
-        if o == 0:
+        if o == 0 or base == "UType":  # a union's type comes with its value
             continue
         pos = o + tab.Pos
         if base == "String":
@@ -160,6 +160,53 @@ def change_values(table: str, change: dict) -> dict:
     state = decode_state(table, change["state"])
     names = {f[1]: f[0] for f in OBJECTS[table][3]}
     return {names[p]: state.get(names[p]) for p in change["props"]}
+
+
+def decode_document(doc: bytes) -> dict:
+    """Decode a FigureDoc buffer (Session._get_document, STATE_DOCUMENT,
+    .spectra files) into {"figure": FigureState values, "grid_rows",
+    "grid_cols", "axes": [AxesEntry], "series": [SeriesEntry]}.  An entry's
+    union is (member table, values), e.g. entry["kind"] == ("LineState", {...});
+    grid_rows / grid_cols and the entries' cell, twin_of and axes come with
+    their schema defaults when absent."""
+    buf = bytes(doc)
+    tab = flatbuffers.table.Table(buf, flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, 0))
+
+    def field(voffset):
+        o = tab.Offset(voffset)
+        return o, (o + tab.Pos if o else 0)
+
+    def entries(voffset, name, defaults):
+        o, _ = field(voffset)
+        if not o:
+            return []
+        out = []
+        for e in _vector(tab, o, "Obj", name):
+            out.append({**defaults, **e})
+        return out
+
+    figure = {}
+    o, _ = field(4)
+    if o:
+        sub = flatbuffers.table.Table(buf, 0)
+        tab.Union(sub, o)
+        figure = _table("FigureState", sub)
+    o_rows, rows = field(6)
+    o_cols, cols = field(8)
+    return {
+        "figure": figure,
+        "grid_rows": tab.Get(_nt.Int32Flags, rows) if o_rows else 1,
+        "grid_cols": tab.Get(_nt.Int32Flags, cols) if o_cols else 1,
+        "axes": entries(10, "AxesEntry", {"cell": -1, "twin_of": -1}),
+        "series": entries(12, "SeriesEntry", {"axes": 0}),
+    }
+
+
+def decode_samples(block: bytes) -> dict:
+    """Decode one SeriesData buffer (a Session._get_document samples block):
+    {"x_offset", "y_offset", "samples": (member table, values)} for the
+    fields present."""
+    return decode_state("SeriesData", block)
 
 
 def decode_request(msg_type: int, payload: bytes) -> dict:

@@ -451,6 +451,24 @@ table ReqSetDataOriginPayload {
     y: double = 0.0;
 }
 
+// Client to backend: one figure's document (protocol 2.0).
+table ReqGetDocumentPayload {
+    figure_id: uint64 = 0;
+    samples: bool = false;       // with every series' samples
+}
+
+// Backend to client: the answer to REQ_GET_DOCUMENT.  doc is a FigureDoc
+// buffer, as STATE_DOCUMENT and .spectra files hold it; samples, when asked
+// for, are what STATE_SAMPLES would carry, in the order they apply.
+// window_group and live_fps are as STATE_DOCUMENT gives them.
+table RespDocumentPayload {
+    figure_id: uint64 = 0;
+    doc: [ubyte];
+    samples: [StateSamplesPayload];
+    window_group: uint32 = 0;
+    live_fps: float = 0.0;
+}
+
 // Client → Backend: apply a built-in plot style to a whole figure.
 table ReqApplyStylePayload {
     figure_id: uint64 = 0;

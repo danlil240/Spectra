@@ -20,6 +20,12 @@ from spectra._series import Series  # noqa: E402
 
 
 class _FakeSession:
+    # An older backend: the setters send their REQ_UPDATE_PROPERTY.
+    _backend_protocol = (1, 1)
+
+    def _set_properties(self, *args, **kwargs):
+        return False
+
     def __init__(self):
         self.requests = []
 

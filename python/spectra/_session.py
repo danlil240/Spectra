@@ -224,6 +224,28 @@ class Session:
         self._request(P.REQ_SET_PROPERTIES, payload)
         return True
 
+    def _set_properties_batch(self, changes: list) -> bool:
+        """Several REQ_SET_PROPERTIES changes in one message, applied in order.
+
+        Each change is (figure_id, node, index, table, values) or
+        (figure_id, node, index, table, values, annotation).  False, with
+        nothing sent, when the backend is older than protocol 1.2.
+        """
+        if self._backend_protocol < (1, 2):
+            return False
+        if not changes:
+            return True
+        from . import _doc_encode
+
+        encoded = []
+        for change in changes:
+            figure_id, node, index, table, values = change[:5]
+            annotation = change[5] if len(change) > 5 else 0
+            props, state = _doc_encode.state_and_ids(table, values)
+            encoded.append((figure_id, node, index, annotation, props, state))
+        self._request(P.REQ_SET_PROPERTIES, codec.encode_req_set_properties_batch(encoded))
+        return True
+
     def _request(self, msg_type: int, payload: bytes = b"") -> dict:
         """Send a request and wait for the matching response.
 

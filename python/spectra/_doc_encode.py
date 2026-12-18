@@ -14,6 +14,9 @@ Values:
   table           a dict of its fields
   union           (member table name, dict of its fields)
   vector          a list of the element values
+  None            for a string, struct, table, union or vector: the property
+                  is set to absent (its ID is sent, the field is not written),
+                  e.g. automatic ticks or limits
 """
 
 from typing import Dict, Iterable, List, Tuple
@@ -130,6 +133,10 @@ def _table(builder: flatbuffers.Builder, name: str, values: dict) -> int:
         if key not in fields:
             raise DocStateError("%s has no field %r" % (name, key))
         _n, slot, _o, base, el, ref = fields[key]
+        if value is None:
+            if base not in ("String", "Vector", "Union", "Obj"):
+                raise DocStateError("%s.%s is a scalar: it cannot be absent" % (name, key))
+            continue
         if base == "String":
             offsets[key] = builder.CreateString(str(value))
         elif base == "Vector":
@@ -147,6 +154,8 @@ def _table(builder: flatbuffers.Builder, name: str, values: dict) -> int:
     builder.StartObject(max([f[1] for f in fields.values()] + [0]) + 1)
     for key, value in values.items():
         _n, slot, _o, base, el, ref = fields[key]
+        if value is None:
+            continue
         if key in offsets:
             builder.PrependUOffsetTRelativeSlot(slot, offsets[key], 0)
         elif base == "Obj":

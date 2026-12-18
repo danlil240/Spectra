@@ -324,6 +324,11 @@ def test_axes_set_bar_mode_sends_property():
     sent = []
 
     class _Session:
+        _backend_protocol = (1, 1)   # an older backend: the old requests
+
+        def _set_properties(self, *args, **kwargs):
+            return False
+
         def _request(self, kind, payload):
             sent.append((kind, payload))
 
@@ -449,6 +454,12 @@ def test_savefig_without_figure(monkeypatch):
 
 class _CaptureSession:
     """Records requests; answers REQ_ADD_SERIES with increasing indices."""
+
+    # An older backend: the setters send their REQ_UPDATE_PROPERTY.
+    _backend_protocol = (1, 1)
+
+    def _set_properties(self, *args, **kwargs):
+        return False
 
     def __init__(self):
         self.requests = []

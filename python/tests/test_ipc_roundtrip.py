@@ -340,6 +340,127 @@ def test_set_line_width_without_a_width_sends_nothing(session):
     assert sent == []
 
 
+def test_every_setter_by_id_matches_the_old_requests(session):
+    """Every setter that sets a document property sends REQ_SET_PROPERTIES to a
+    1.2 backend and its old request to an older one; both leave the backend's
+    figures the same.  Properties the snapshot does not report are covered by
+    the message kinds only."""
+    sent = []
+    request = session._request
+
+    def spy(msg_type, payload=b""):
+        sent.append(msg_type)
+        return request(msg_type, payload)
+
+    def make():
+        fig = session.figure()
+        ax = fig.subplot(1, 2, 1)
+        line = ax.line([0.0, 1.0, 2.0], [0.0, 1.0, 0.5], label="line")
+        dots = ax.scatter([0.0, 1.0], [1.0, 2.0], label="dots")
+        bars = ax.bar(["a", "b"], [1.0, 2.0])
+        other = fig.subplot(1, 2, 2)
+        heat = other.heatmap([[1.0, 2.0], [3.0, 4.0]], col_names=["c1", "c2"], row_names=["r1", "r2"])
+        box_fig = session.figure()
+        box = box_fig.subplot3d(1, 1, 1)
+        l3 = box._add_series_3d("line3d", [0.0, 1.0], [0.0, 1.0], [0.0, 1.0])
+        s3 = box._add_series_3d("scatter3d", [0.0, 1.0], [1.0, 0.0], [0.5, 0.5])
+        surf = box._add_series_3d("surface", [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0],
+                                  [0.0, 1.0, 1.0, 2.0])
+        del sent[:]
+
+        fig.title = "tab"
+        box_fig.title = "box"   # else its default name differs between the two runs
+        fig.suptitle("sup")
+        fig.set_layout(constrained=False, sharex="col")
+        ax.set_xscale("log")
+        ax.set_yscale("sqrt")
+        ax.set_bar_mode("stacked")
+        ax.set_xaxis_datetime(True)
+        ax.set_yaxis_datetime(False)
+        ax.set_xticks([0.0, 2.5, 5.0], ["lo", "mid", ""])
+        ax.set_yticks([])
+        other.set_yticks([1.0])
+        other.set_yticks(None)
+        ax.colorbar(True, label="cb")
+        ax.legend(True)
+        line.set_marker_size(7.5)
+        line.set_line_style("--")
+        line.set_marker_style("o")
+        line.set_draw_style("steps-mid")
+        line.set_dense_mode("exact")
+        dots.set_marker_size(3.0)
+        dots.set_colormap("RdBu_r")
+        dots.set_colormap_range(0.0, 2.0)
+        dots.set_colormap(["red", (0.0, 0.0, 1.0)])
+        bars.set_line_style(":")
+        heat.set_colormap("grey")
+        box.set_zlim(-1.0, 1.0)
+        box.set_light_mode("headlight")
+        box.set_light_angles(30.0, 45.0)
+        box.set_fog(0.4)
+        box.colorbar(True)
+        l3.set_depth_shade(True)
+        s3.set_depth_shade(False)
+        s3.set_marker_size(2.0)
+        surf.set_show_edges(True, (1.0, 0.0, 0.0))
+        surf.set_contour_projection(True, 12)
+        surf.set_colormap("plasma")
+        surf.set_colormap_range(-1.0, 1.0)
+        surf.set_colormap_range()
+        with other.batch() as b:
+            b.set_xlim(-1.0, 3.0)
+            b.set_ylim(0.0, 2.0)
+            b.set_xlabel("bx")
+            b.set_ylabel("by")
+            b.set_title("bt")
+            b.grid(True)
+            b.legend(False)
+        kinds = set(sent) - {P.REQ_GET_SNAPSHOT}
+        snap = _snapshot(session)
+        return kinds, snap[fig.id], snap[box_fig.id]
+
+    session._request = spy
+    try:
+        assert session._backend_protocol >= (1, 2)
+        kinds, *new = make()
+        assert kinds == {P.REQ_SET_PROPERTIES}
+        session._backend_protocol = (1, 1)
+        kinds, *old = make()
+        assert kinds == {P.REQ_UPDATE_PROPERTY, P.REQ_UPDATE_BATCH}
+    finally:
+        session._request = request
+        session._backend_protocol = (P.PROTOCOL_MAJOR, P.PROTOCOL_MINOR)
+
+    def without_ids(figure):
+        return {k: v for k, v in figure.items() if k not in ("id", "figure_id")}
+
+    assert [without_ids(f) for f in new] == [without_ids(f) for f in old]
+    flat, box = new
+    a = flat["axes"]
+    assert (a[1]["xlabel"], a[1]["ylabel"], a[1]["title"]) == ("bx", "by", "bt")
+    assert _close(a[1]["xlim"], (-1.0, 3.0)) and _close(a[1]["ylim"], (0.0, 2.0))
+    assert a[0]["xticks"][1] == [0.0, 2.5, 5.0]
+
+
+def test_property_changes_in_one_request_stop_at_the_first_refused(session):
+    """Several changes in one REQ_SET_PROPERTIES: the ones before a refused
+    change are applied, the error names it."""
+    from spectra import BackendError
+
+    fig = session.figure()
+    ax = fig.subplot(1, 1, 1)
+    ax.line([0.0, 1.0], [1.0, 2.0])
+    with pytest.raises(BackendError) as err:
+        session._set_properties_batch([
+            (fig.id, P.NODE_AXES, 0, "AxesState", {"title": "applied"}),
+            (fig.id, P.NODE_AXES, 4, "AxesState", {"title": "no such axes"}),
+            (fig.id, P.NODE_AXES, 0, "AxesState", {"title": "not applied"}),
+        ])
+    assert err.value.code == 400
+    assert "Change 1 of 3" in str(err.value)
+    assert _snapshot(session)[fig.id]["axes"][0]["title"] == "applied"
+
+
 def test_set_properties_sends_structs_tables_and_vectors(session):
     """The encoder writes every kind of field the schema has."""
     fig = session.figure()
@@ -493,7 +614,7 @@ def test_axis_scale_and_datetime_round_trip(session):
     with pytest.raises(ValueError):
         ax.set_yscale("symlog")
     ax3 = fig.subplot3d(1, 1, 1)
-    with pytest.raises(BackendError):
+    with pytest.raises(ValueError):   # a 3D axes has no scale (the backend refused it too)
         ax3.set_xscale("log")
 
 

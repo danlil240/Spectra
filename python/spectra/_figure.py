@@ -69,12 +69,8 @@ class Figure:
 
     @title.setter
     def title(self, value: str) -> None:
-        payload = codec.encode_req_update_property(
-            figure_id=self._id,
-            prop="title",
-            str_val=value,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        # The window tab's title (FigureModel::set_figure_title).
+        self._set_or_update({"tab_title": value}, prop="title", str_val=value)
         self._title = value
 
     @property
@@ -103,12 +99,7 @@ class Figure:
     def suptitle(self, text: str) -> None:
         """Set the figure title drawn centred above the subplot grid ("" removes it)."""
         text = str(text)
-        payload = codec.encode_req_update_property(
-            figure_id=self._id,
-            prop="suptitle",
-            str_val=text,
-        )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+        self._set_or_update({"suptitle": text}, prop="suptitle", str_val=text)
         self._suptitle = text
 
     def get_suptitle(self) -> str:
@@ -127,14 +118,26 @@ class Figure:
         for i, mode in ((1, sharex), (2, sharey)):
             if mode is not None:
                 self._layout[i] = share_mode(mode)
-        payload = codec.encode_req_update_property(
-            figure_id=self._id,
+        self._set_or_update(
+            {   # ShareAxes is in the wire values' order
+                "constrained_layout": bool(self._layout[0]),
+                "share_x": self._layout[1],
+                "share_y": self._layout[2],
+            },
             prop="figure_layout",
             f1=1.0 if self._layout[0] else 0.0,
             f2=float(self._layout[1]),
             f3=float(self._layout[2]),
         )
-        self._session._request(P.REQ_UPDATE_PROPERTY, payload)
+
+    def _set_or_update(self, values: dict, **old) -> None:
+        """REQ_SET_PROPERTIES on FigureState, or with an older backend the
+        REQ_UPDATE_PROPERTY @p old (encode_req_update_property arguments)."""
+        if self._session._set_properties(self._id, P.NODE_FIGURE, 0, "FigureState", values):
+            return
+        self._session._request(
+            P.REQ_UPDATE_PROPERTY, codec.encode_req_update_property(figure_id=self._id, **old)
+        )
 
     def tight_layout(self) -> None:
         """Turn on constrained layout (labels sized into the subplot spacing)."""

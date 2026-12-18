@@ -232,6 +232,7 @@ class TestAxesBatchContext:
         ax._figure_id = 1
         ax._index = 0
         ax._series_list = []
+        ax._is_3d = False
 
         ctx = _AxesBatchContext(ax)
         ctx.set_xlim(0, 10)
@@ -251,6 +252,7 @@ class TestAxesBatchContext:
         ax._figure_id = 42
         ax._index = 3
         ax._series_list = []
+        ax._is_3d = False
 
         ctx = _AxesBatchContext(ax)
         ctx.set_xlim(0, 10)

@@ -32,8 +32,10 @@ summarise the main changes rather than listing every commit.
   changes it in place. A request that names a C++ app's figure is refused with a reason (error
   403: the app owns it), and a series on axes the figure does not have with error 400 (it was
   accepted and never drawn).
-- The Python and Rust clients set series labels, colours, visibility, opacity and line widths, and axes
-  labels, titles, grids and limits with one message for every property of the document state
+- The Python client sets every property its setters reach (series, axes, 3D axes, figure and the
+  `batch()` context: limits, scales, ticks, colorbars, light, styles, colormaps, categories, layout
+  and the rest), and the Rust client series labels, colours, visibility, opacity and line widths
+  and axes labels, titles, grids and limits, with one message for every property of the document state
   (`REQ_SET_PROPERTIES`, protocol 1.2: one or more changes, each a node, the property IDs and a
   state table that holds their values); with an older backend they send the old requests. The
   changes are applied in order: a request with a change to an app's figure is refused whole,
